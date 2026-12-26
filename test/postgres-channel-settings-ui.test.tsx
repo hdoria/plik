@@ -1,7 +1,7 @@
 // Channel settings through the renderer and its real store, up to the RPC boundary.
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CoreEvent } from '../src/shared/rpc'
 import type { Conversation, Person } from '../src/shared/types'
 import type { Dialog } from '../src/renderer/src/store'
@@ -214,4 +214,20 @@ it('shows both names for duplicate labels and updates to the plain #name when a 
   await act(async () => emit({ type: 'conversation', conversation: channel }))
   expect(document.querySelector('.topbar__name h1')?.textContent).toBe('vendas')
   expect(document.querySelector('.topbar__name small')).toBeNull()
+})
+
+describe('a #name that only repeats the label', () => {
+  it("is written nowhere but in the tooltip of the channel's row", async () => {
+    const same = { ...channel, name: 'comissao-de-vendas', label: 'Comissão de Vendas' }
+    emit({ type: 'conversation', conversation: same })
+    await act(async () => { root.render(<><Sidebar /><ConversationView id="ch" /></>) })
+    const row = [...document.querySelectorAll('.nav-item')].find((item) => item.querySelector('.nav-item__label')?.textContent === same.label)
+    expect(row?.textContent).toBe(same.label)
+    expect(row?.querySelector('.nav-item__label')?.getAttribute('title')).toBe('Comissão de Vendas · #comissao-de-vendas')
+    expect(document.querySelector('.topbar__name')?.textContent).toBe(same.label)
+    // Another channel with the same label keeps its number in sight.
+    await act(async () => { emit({ type: 'conversation', conversation: { ...same, name: 'comissao-de-vendas-2' } }) })
+    expect(row?.querySelector('small')?.textContent).toBe('#comissao-de-vendas-2')
+    expect(document.querySelector('.topbar__name small')?.textContent).toBe('#comissao-de-vendas-2')
+  })
 })
