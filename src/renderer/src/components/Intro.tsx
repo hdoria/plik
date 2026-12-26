@@ -330,7 +330,7 @@ function Pending(): ReactNode {
 }
 
 function LangToggle(): ReactNode {
-  const language = useStore((s) => s.settings.language)
+  const language = useStore((s) => s.languagePicked ?? s.settings.language)
   return (
     <span className="intro-lang" role="radiogroup" {...radioKeys('moves')} aria-label="Idioma · Language">
       {LANGS.map((l, i) => (

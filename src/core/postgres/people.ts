@@ -94,6 +94,12 @@ export class PostgresPeople {
     return rows[0] && toPerson(rows[0])
   }
 
+  // The language they chose, as it was saved.
+  async languageOf(id: string): Promise<unknown> {
+    const { rows } = await this.pool.query<{ language: unknown }>("SELECT prefs->'language' AS language FROM people WHERE id = $1 AND active", [id])
+    return rows[0]?.language
+  }
+
   // The person a key opens, while they have access. Notes when the key was last used, as on SQLite.
   async authenticate(key: unknown, now = Date.now()): Promise<Person | undefined> {
     if (typeof key !== 'string' || !KEY.test(key)) return undefined

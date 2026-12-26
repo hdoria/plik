@@ -27645,7 +27645,7 @@
   },
   "src/server/index.ts": {
     "curly": {
-      "count": 35
+      "count": 34
     },
     "import/consistent-type-specifier-style": {
       "count": 6
@@ -27666,7 +27666,7 @@
       "count": 5
     },
     "no-void": {
-      "count": 16
+      "count": 15
     },
     "promise/always-return": {
       "count": 1
@@ -28107,7 +28107,7 @@
       "count": 65
     },
     "import/consistent-type-specifier-style": {
-      "count": 9
+      "count": 8
     },
     "no-await-in-loop": {
       "count": 2
@@ -28158,7 +28158,7 @@
       "count": 2
     },
     "typescript/dot-notation": {
-      "count": 6
+      "count": 5
     },
     "typescript/no-confusing-void-expression": {
       "count": 17

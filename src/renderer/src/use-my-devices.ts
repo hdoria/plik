@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { inLang, L, LANGS } from "../../shared/lang";
+import { isSaidIn } from "../../shared/lang";
 import type { Device } from "../../shared/types";
 import { myDevices, removeDevice } from "./store";
 import { useReadAgain } from "./use-read-again";
@@ -19,11 +19,7 @@ export interface DeviceList {
 // not be this page's.
 const alreadyOut = (error: unknown): boolean =>
   error instanceof Error &&
-  LANGS.some(
-    (code) =>
-      error.message ===
-      inLang(code, () => L("shared.devices.alreadyDisconnected"))
-  );
+  isSaidIn("shared.devices.alreadyDisconnected", error.message);
 
 // My devices, for each page that lists them: read when it opens, each time
 // `when` changes, and after each try to sign one out. One that is out leaves

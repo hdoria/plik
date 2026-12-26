@@ -3272,7 +3272,7 @@ export function Toggle({ on, onChange, disabled, label, describedBy }: { on: boo
 
 // Labeled in both languages, so anyone can find it. A personal picker supplies its own save action.
 export function LanguagePicker({ className = '', onChange = (language) => updateSettings({ language }) }: { className?: string; onChange?: (language: string) => void }): ReactNode {
-  const language = useStore((s) => s.settings.language)
+  const language = useStore((s) => s.languagePicked ?? s.settings.language)
   return (
     <div className={`segmented lang-picker ${className}`} role="radiogroup" {...radioKeys('moves')} aria-label="Idioma · Language">
       {LANGS.map((l) => (

@@ -5,7 +5,9 @@ import type { EnvPair, KeyRequestAnswer, VaultKey, VaultKeyInput, VaultLogin, Va
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ThoughtCache, type RetainedThought } from './thoughts'
 import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } from '../../shared/harness-keys'
-import { L, setLang } from '../../shared/lang'
+import { L, lang, langName, setLang } from '../../shared/lang'
+import type { Lang } from '../../shared/lang'
+import { awaitLanguagesWith, bringLanguage, hasLanguage, languageToShow } from './languages'
 import { expireInbox, nextDeadline } from '../../shared/inbox-expiry'
 import type { Answer } from '../../shared/questions'
 import type { Skin } from '../../shared/skins'
@@ -173,6 +175,8 @@ export interface State {
   // What receives someone an invite just brought (components/ArrivalCard.tsx).
   arrival: Arrival | null
   settings: Settings
+  // Picked here and on its way: its texts, then its saving.
+  languagePicked?: Lang
   models: Model[]
   agents: Agent[]
   connectors: Connector[]
@@ -312,7 +316,7 @@ let state: State = {
     defaultLimit: 0,
     approvalTtlHours: 24,
     theme: 'system',
-    language: 'pt'
+    language: lang()
   },
   models: MODELS,
   agents: [],
@@ -905,6 +909,9 @@ function withSettings(s: State, settings: Settings): State {
   return withMe({ ...s, settings })
 }
 
+// The settings the server says, in a language that this page has the texts of.
+const withTexts = (settings: Settings): Settings => ({ ...settings, language: languageToShow(settings.language) })
+
 // Whether what this conversation had to read is back with it: it is new here, or no longer set aside.
 const cameBack = (next: Conversation): boolean => next.kind === 'channel' && next.archived !== true && state.conversations.every((c) => c.id !== next.id || c.archived === true)
 
@@ -1225,9 +1232,9 @@ function apply(e: CoreEvent): void {
       case 'settings': {
         // On PostgreSQL a personal change never includes what is the installation's: its picture, and the agents' pause.
         const { paused, workspacePicture } = s.settings
-        return withSettings(s, onPostgres()
+        return withSettings(s, withTexts(onPostgres()
           ? { ...e.settings, ...(workspacePicture === undefined ? {} : { workspacePicture }), ...(paused === undefined ? {} : { paused }) }
-          : e.settings)
+          : e.settings))
       }
       case 'connector':
         return { ...s, connectors: upsert(s.connectors, e.connector) }
@@ -1520,7 +1527,7 @@ export async function start(): Promise<void> {
     const current = snap.postgres && s.view?.kind === 'conversation' ? stillThere(s.view, snap) : s.view
     const view: View = current ?? arrival ?? there ?? (snap.settings.viewMode === 'leve' ? { kind: 'home' } : chatStart(snap.conversations))
     return recheckReports({
-      ...withSettings({ ...s, you: snap.you, people: snap.people }, snap.settings),
+      ...withSettings({ ...s, you: snap.you, people: snap.people }, withTexts(snap.settings)),
       ready: true,
       tasks: null,
       recents: restoredIds('recent', snap.conversations),
@@ -1856,9 +1863,32 @@ export function setMyTyping(hidden: boolean): void {
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyTyping', { hidden })
 }
 
+// One chosen on another device, or that wasn't known when the page was made.
+awaitLanguagesWith({
+  onCome: (language) => { set((s) => withSettings(s, { ...s.settings, language })) },
+  onLate: (language) => { toast(L('ui.store.yourLanguageHasntCome', { language: langName(language) })) }
+})
+
+// A language picked here: its texts come first, and without them nothing is saved. The last one picked is the one that
+// counts.
+async function pickLanguage(language: Lang, save: () => Promise<void> | void): Promise<void> {
+  set((s) => ({ ...s, languagePicked: language }))
+  try {
+    await bringLanguage(language)
+    if (state.languagePicked === language) {
+      await save()
+    }
+  } catch {
+    if (state.languagePicked === language) {
+      toast(L('ui.store.iCouldntBringTheLanguage', { language: langName(language) }))
+    }
+  }
+  set((s) => (s.languagePicked === language ? { ...s, languagePicked: undefined } : s))
+}
+
 // Changing language remounts the app. Wait for the settings event so a refusal leaves the page intact.
 export function setMyLanguage(language: Settings['language']): void {
-  void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyLanguage', { language })
+  void pickLanguage(language, async () => { await fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyLanguage', { language }) })
 }
 
 // A settings event or a snapshot replaces the whole list. Until then, replay just the clicks
@@ -1890,8 +1920,17 @@ export function setMyFold(key: string, marked: boolean): void {
 }
 
 export function updateSettings(patch: Partial<Omit<Settings, 'engines'>>): void {
+  const { language } = patch
+  if (language !== undefined && !hasLanguage(language)) {
+    void pickLanguage(language, () => { updateSettings(patch) })
+    return
+  }
   // optimistic, so typing stays instant; the owner's name given here (the introduction) is the name asked once
-  set((s) => ({ ...withSettings(s, { ...s.settings, ...patch }), needsName: patch.workspaceName?.trim() ? false : s.needsName }))
+  set((s) => ({
+    ...withSettings(s, { ...s.settings, ...patch }),
+    needsName: patch.workspaceName?.trim() ? false : s.needsName,
+    ...(language === undefined ? {} : { languagePicked: undefined })
+  }))
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'updateSettings', { patch })
 }
 
