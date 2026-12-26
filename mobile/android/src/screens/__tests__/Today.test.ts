@@ -2,6 +2,7 @@ import { createElement as h, type ComponentProps, type ReactElement } from 'reac
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { Question, WaitingDocument, type JSON as Json } from '../../core/Models'
 import { AgentReply } from '../../core/Replies'
+import { followsFinger } from '../../ui/Standing'
 import { InboxScreen, NeedsYou } from '../Today'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
@@ -161,5 +162,41 @@ describe('in Today, a question that took the place of a proposal', () => {
     now += 500
     await tap(today, title)
     expect([sent, told]).toEqual([['first', ...answered], [IGNORED]])
+  })
+})
+
+describe('a tap the app gets to late', () => {
+  afterEach(() => followsFinger.onTouchEnd())
+  const touch = () => followsFinger.onTouchStartCapture({ nativeEvent: { timestamp: now } })
+
+  test('decides nothing when the finger went down before the card had been there long enough', async () => {
+    waits.proposals = [proposal('first')]
+    onScreen(today())
+    now += 100
+    touch()
+    now += 900
+    await tap(today, 'Aprovar')
+    expect([sent, told]).toEqual([[], [IGNORED]])
+  })
+
+  test('decides when the finger went down in time', async () => {
+    waits.proposals = [proposal('first')]
+    onScreen(today())
+    now += 600
+    touch()
+    now += 900
+    await tap(today, 'Aprovar')
+    expect([sent, told]).toEqual([['first'], []])
+  })
+
+  test('counts from now when a screen reader gives it, with no finger down', async () => {
+    waits.proposals = [proposal('first')]
+    onScreen(today())
+    now += 100
+    touch()
+    followsFinger.onTouchEnd()
+    now += 900
+    await tap(today, 'Aprovar')
+    expect(sent).toEqual(['first'])
   })
 })
