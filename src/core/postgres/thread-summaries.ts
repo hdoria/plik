@@ -120,7 +120,8 @@ export class ThreadSummaries {
     return this.save(actorId, rootId, text, expectedAt)
   }
 
-  async summarize(actorId: string, rootId: string): Promise<void> {
+  // `stopped`: aborted when the server stops, which lets go of the question.
+  async summarize(actorId: string, rootId: string, stopped?: AbortSignal): Promise<void> {
     const askedAt = Date.now()
     if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
     let started = false
@@ -140,12 +141,12 @@ export class ThreadSummaries {
           instructions, input: draft.input, maxOutputTokens: AGENT_LIMITS.outputTokens,
           still: still(this.pool, async (again) =>
             isDeepStrictEqual(draft, await context(again, rootId, await reach(again, actorId, rootId, true, askedAt), draft.lastSeq)))
-        })
+        }, stopped)
           .catch(() => undefined)
         return { draft, response }
       })
       const result = await response
-      refuseUnanswered(result)
+      refuseUnanswered(result, stopped)
       if (!result?.ok || result.calls?.length || !result.text.trim() || result.cut) throw new Refusal(L('core.dmSummary.failed'))
       await this.save(actorId, rootId, result.text, draft.root.version ?? 0, { draft, askedAt })
     } finally {

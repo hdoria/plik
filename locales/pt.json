@@ -1608,6 +1608,7 @@
   "core.ai.accountPrivate": "A assinatura escolhida aqui não responde a você. Um administrador pode escolher outro modelo em Pessoas e papéis.",
   "core.ai.spendingLimit": "O limite de IA deste mês não tem mais espaço para isso. Um administrador pode subir o limite em Uso.",
   "core.ai.accountNotYours": "Só quem entrou nesta assinatura pode fazer isso.",
+  "core.ai.answerCutShort": "O servidor parou antes de a IA responder. Tente de novo em instantes.",
   "core.remote.addressInvalid": "Isso não é um endereço de servidor. Cole o endereço inteiro, começando com https://.",
   "core.remote.agentGone": "Este agente não está mais aqui.",
   "core.computers.away": "O computador não está conectado a este servidor ou não responde agora.",

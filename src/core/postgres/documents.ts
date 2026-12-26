@@ -434,7 +434,8 @@ export class PostgresDocuments {
   }
 
   // Store privately first. A declined, unavailable or failed suggestion leaves
-  // the file where it is. No suggestion can publish it to a shared folder.
+  // the file where it is, and so does one the server's stop cut short. No
+  // suggestion can publish it to a shared folder.
   async arrive(actor: string, p: Params<'docInboxAdd'>, now = Date.now(), stopped?: AbortSignal): Promise<Doc> {
     const askedAt = Date.now()
     const name = cleanFileName(p.name) || notAKind()
@@ -445,6 +446,7 @@ export class PostgresDocuments {
       this.cataloguing.add(actor)
     }
     const abort = new AbortController()
+    const signal = stopped === undefined ? abort.signal : AbortSignal.any([abort.signal, stopped])
     try {
       await this.ensureRoot(actor, now)
       const folderId = await this.read(actor, async ({ w }) => personalRoot(w))
@@ -459,7 +461,7 @@ export class PostgresDocuments {
         }
       }
       const started = await this.write(actor, async ({ c, db, w }) =>
-        same(await startCatalogue(c, db, w, doc, { services: this.services, signal: abort.signal, now, still })), undefined, askedAt)
+        same(await startCatalogue(c, db, w, doc, { services: this.services, signal, now, still })), undefined, askedAt)
       const proposal = await started.value?.response
       if (!proposal) return doc
       const kept = await this.write(actor, async ({ c, db, w }) =>

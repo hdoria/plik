@@ -30,7 +30,7 @@ The server asks for consent before catalogue suggestions and before answering a 
 
 ## Private arrivals and reminders
 
-Chegada stores each upload in the sender’s personal folder (`docInboxAdd`). The default choice sends nothing to AI. Opting in for that file lets the configured service receive its name, up to 12,000 characters and up to 40 visible paths of editable team folders. The service can suggest a name, folder, summary and up to six future dates. If the sender has a review in progress or the installation has two, the server refuses the request for analysis before saving. The sender can save without analysis or try later. Once accepted, the upload commits before the service call. The page waits for the suggestion before offering the next file. After a lost response, check the personal folder before retrying.
+Chegada stores each upload in the sender’s personal folder (`docInboxAdd`). The default choice sends nothing to AI. Opting in for that file lets the configured service receive its name, up to 12,000 characters and up to 40 visible paths of editable team folders. The service can suggest a name, folder, summary and up to six future dates. If the sender has a review in progress or the installation has two, the server refuses the request for analysis before saving. The sender can save without analysis or try later. Once accepted, the upload commits before the service call. The page waits for the suggestion before offering the next file. If [the server stops](server.md) meanwhile, the file stays without the suggestion. After a lost response, check the personal folder before retrying.
 
 Only the uploader sees suggestions. A move requires the reviewed version and, for a team destination, its current audience. `docUnfile` can return a filed document to the uploader’s personal folder only if nobody else can see it. New versions discard the earlier suggestions and dates.
 
@@ -52,7 +52,7 @@ Each question requires confirmation, including a retry. Choose a file, a folder 
 
 The service receives the question, file names and up to six excerpts of 1,500 characters each. A question about one file with no match in its text can send the first 6,000 characters of that file. The server skips the trash, drafts and files awaiting approval, even when they have an earlier approved version. It sends no file bytes or conversation history. The answer cites numbered excerpts. The server supplies the links and preview text.
 
-The server allows one question per person at a time. It checks every file it sent again before returning an answer. Losing access, replacing, moving or renaming a file invalidates the result. The page clears displayed answers when its documents change and warns if this interrupts an outstanding question. The service can still charge for a request it received.
+The server allows one question per person at a time. It checks every file it sent again before returning an answer. Losing access, replacing, moving or renaming a file invalidates the result. The page clears displayed answers when its documents change and warns if this interrupts an outstanding question. If the server stops first, the person is told to ask again. The service can still charge for a request it received.
 
 ## Who sees what
 
@@ -191,7 +191,7 @@ The document version tests cover stale edits, restoration, quota accounting and 
 `test/postgres-documents.test.ts` (personal folders) and `test/postgres-documents-team.test.ts` (team folders: who sees what, granting and revoking access, refusals for agent writes and sectors, files changing hands, histories, events after the commit, and writes in turns) run against real PostgreSQL servers in Docker, so they run only with `POSTGRES_PROOF=1`:
 
 ```sh
-POSTGRES_PROOF=1 npx vitest run test/postgres-documents.test.ts test/postgres-documents-team.test.ts test/postgres-document-versions.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-documents.test.ts test/postgres-documents-team.test.ts test/postgres-document-versions.test.ts test/postgres-stop-ai.test.ts
 ```
 
 `test/postgres-document-audit.test.ts` covers the team's log: each entry, a refusal and a rollback leaving none, who reads them, and the limit on reminders when two are asked at once. Run it with `POSTGRES_PROOF=1`.

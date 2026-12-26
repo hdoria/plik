@@ -1608,6 +1608,7 @@
   "core.ai.accountPrivate": "The subscription chosen here doesn't answer you. An administrator can choose another model in People and roles.",
   "core.ai.spendingLimit": "This month’s AI limit has no room left for this. An administrator can raise it in Usage.",
   "core.ai.accountNotYours": "Only the person who signed in to this subscription can do that.",
+  "core.ai.answerCutShort": "The server stopped before the AI answered. Try again in a moment.",
   "core.remote.addressInvalid": "That isn't a server address. Paste the whole address, starting with https://.",
   "core.remote.agentGone": "This agent isn't here anymore.",
   "core.computers.away": "The computer isn't connected to this server, or doesn't answer now.",

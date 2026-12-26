@@ -107,9 +107,16 @@ async function ask(
   });
   const over =
     signal === undefined ? late.signal : AbortSignal.any([signal, late.signal]);
+  if (over.aborted) {
+    const outcome = { ok: false, reason: "timeout", unsent: true } as const;
+    return { late: false, outcome, said: false };
+  }
+  // `signal` may last as long as the server: left listening on it, a call that
+  // ended would keep all it sent in memory.
+  const ended = new AbortController();
   // Whatever the service does with its signal.
   const stopped = async (): Promise<ReplyOutcome> => {
-    await once(over, "abort");
+    await once(over, "abort", { signal: ended.signal });
     return { ok: false, reason: "timeout" };
   };
   let said = false;
@@ -140,11 +147,13 @@ async function ask(
     return { late: late.signal.aborted, outcome, said };
   } finally {
     time.end();
+    ended.abort();
   }
 }
 
 // One question to a model, and its answer or its end in time. Whoever asks only
-// once asks here, so that no call has a limit without a wait of its own.
+// once asks here, so that no call has a limit without a wait of its own. Once
+// `signal` is aborted it waits no more, and asks nothing.
 export async function askOnce(
   service: AgentService,
   request: Question,

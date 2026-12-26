@@ -16,10 +16,10 @@ type Method = 'addMemory' | 'editMemory' | 'confirmMemory' | 'forgetMemory' | 'p
 
 export function serveKnowledge(pages: Pick<PostgresChatPages, 'register' | 'tell' | 'chat'>, pool: Pool, service?: AiSource): void {
   const questions = new DocumentQuestions(pool, service)
-  pages.register('docAsk', async ({ person, params }) => {
+  pages.register('docAsk', async ({ person, params, stopped }) => {
     const wrong = paramsError('docAsk', params) ?? limitError('docAsk', params)
     if (wrong) throw new Refusal(wrong)
-    return questions.ask(person.id, params as Params<'docAsk'>)
+    return questions.ask(person.id, params as Params<'docAsk'>, stopped)
   })
   const notes = new PersonalMemories(pool, (event, person) => pages.tell(event, person))
   const summaries = new DmSummaries(pool, pages.chat, service)
@@ -30,11 +30,11 @@ export function serveKnowledge(pages: Pick<PostgresChatPages, 'register' | 'tell
     return channels.read(person.id, (params as Params<'channelSummary'>).conversationId)
   })
   const threads = new ThreadSummaries(pool, service, (id, root) => pages.chat.refreshThreadSummary(id, root))
-  const on = <M extends Method>(method: M, apply: (who: string, p: Params<M>, now: number) => Promise<void>): void => {
-    pages.register(method, async ({ person, params, now }) => {
+  const on = <M extends Method>(method: M, apply: (who: string, p: Params<M>, now: number, stopped?: AbortSignal) => Promise<void>): void => {
+    pages.register(method, async ({ person, params, now, stopped }) => {
       const wrong = paramsError(method, params) ?? limitError(method, params)
       if (wrong) throw new Refusal(wrong)
-      await apply(person.id, params as Params<M>, now)
+      await apply(person.id, params as Params<M>, now, stopped)
     })
   }
   on('addMemory', (who, { text, scope }, now) => notes.save(who, { op: 'add', scope, text }, now))
@@ -50,9 +50,9 @@ export function serveKnowledge(pages: Pick<PostgresChatPages, 'register' | 'tell
     if (expectedAt === undefined) throw new Refusal(L('core.postgresTasks.invalid'))
     return threads.edit(who, rootId, text, expectedAt)
   })
-  on('summarizeThreadNow', (who, { rootId }) => threads.summarize(who, rootId))
-  on('summarizeNow', async (who, { conversationId, expectedAt }) => {
-    if (expectedAt === undefined) return summaries.generate(who, conversationId)
-    await channels.generate(who, conversationId, expectedAt === 0 ? null : expectedAt)
+  on('summarizeThreadNow', (who, { rootId }, _now, stopped) => threads.summarize(who, rootId, stopped))
+  on('summarizeNow', async (who, { conversationId, expectedAt }, _now, stopped) => {
+    if (expectedAt === undefined) return summaries.generate(who, conversationId, stopped)
+    await channels.generate(who, conversationId, expectedAt === 0 ? null : expectedAt, stopped)
   })
 }
