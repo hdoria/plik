@@ -89,12 +89,15 @@ interface End {
   onmessage?: (event: { data: unknown }) => void;
   postMessage: (data: unknown) => void;
 }
+// While it is there, what is sent stays on its way.
+let onItsWay: Promise<void> | undefined;
 function channel(): { port1: End; port2: End } {
   let last = Promise.resolve();
   const send = async (hear: () => void): Promise<void> => {
     const before = last;
     const mine = (async () => {
       await before;
+      await onItsWay;
       hear();
       await isDone();
     })();
@@ -667,6 +670,25 @@ describe("a page whose app is still being read", () => {
     await expect(later(page)).resolves.toStrictEqual(OVER);
   });
 
+  it("gives the app nothing when access ends with its request on its way", async () => {
+    const page = await reading();
+    const request = new Gate();
+    onItsWay = request.passed();
+    await page.hello();
+    await page.stateComes();
+    await page.read();
+    expect(page.connected()).toBeTruthy();
+    page.signOut();
+    page.lines[0]?.refused();
+    await settle();
+    onItsWay = undefined;
+    request.open();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(page.document.body.textContent).toContain("signed out");
+    expect(page.app()).toBe("waiting");
+    expect(page.heard).toStrictEqual([]);
+  });
+
   it("asks again on the line that the browser brings back, and the app gets only that state", async () => {
     const page = await reading();
     await page.hello("line-1");
@@ -737,6 +759,73 @@ describe("a page whose app is still being read", () => {
       await page.read();
       expect(page.app()).toStrictEqual(STATE);
       await vi.advanceTimersByTimeAsync(MINUTE);
+      expect(page.reloads()).toBe(0);
+    }
+  );
+
+  it.each([0, 410, 429, 502])(
+    "after a %i, the app that is read meanwhile waits for the next line, and nothing loads again",
+    async (status) => {
+      const page = await reading(status);
+      await page.hello("line-1");
+      await vi.advanceTimersByTimeAsync(500);
+      await page.read();
+      expect(page.connected()).toBeFalsy();
+      page.takes(204);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(page.lines).toHaveLength(2);
+      await page.hello("line-2");
+      await page.stateComes();
+      expect(page.heard).toStrictEqual([STATE]);
+      expect(page.reloads()).toBe(0);
+    }
+  );
+
+  it("goes on with its line when the state comes all the same during that wait", async () => {
+    const page = await reading(502);
+    await page.hello();
+    await page.read();
+    await vi.advanceTimersByTimeAsync(900);
+    await page.stateComes();
+    expect(page.app()).toStrictEqual(STATE);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(page.lines).toHaveLength(1);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it("leaves alone the line that came back during that wait", async () => {
+    const page = await reading(502);
+    await page.hello("line-1");
+    await vi.advanceTimersByTimeAsync(500);
+    page.takes(204);
+    await page.hello("line-2");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(page.lines).toHaveLength(1);
+    await page.stateComes();
+    await page.read();
+    expect(page.heard).toStrictEqual([STATE]);
+  });
+
+  // The page checks every 10 s.
+  it.each([
+    ["a minute of silence after its state", true, 70_000],
+    ["five minutes of silence before it", false, 310_000],
+  ])(
+    "asks for another line, and doesn't load again, after %s",
+    async (_what, came, silence) => {
+      const page = await reading();
+      await page.hello("line-1");
+      if (came) {
+        await page.stateComes({ you: "before" });
+      }
+      await vi.advanceTimersByTimeAsync(silence - 1);
+      expect(page.lines).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(page.lines).toHaveLength(2);
+      await page.hello("line-2");
+      await page.stateComes();
+      await page.read();
+      expect(page.heard).toStrictEqual([STATE]);
       expect(page.reloads()).toBe(0);
     }
   );

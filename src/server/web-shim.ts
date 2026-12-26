@@ -144,7 +144,7 @@ export const ACCESS_SHIM = `const access = (() => {
       pt: { title: 'Este aparelho foi desconectado de ' + name + '.', why: 'Para entrar de novo, gere um código em outro aparelho conectado ou peça um novo convite.', back: 'Entrar de novo' },
       tr: { title: 'Bu cihazın ' + name + ' oturumu kapatıldı.', why: 'Yeniden giriş yapmak için bağlı başka bir cihazdan kod al veya yeni bir davet iste.', back: 'Yeniden giriş yap' }
     }
-    // The app gives the page its person's language as it starts. Until then it is the browser's, as in lost-app.js.
+    // The app gives the page its person's language. Before the app is there, it is the browser's, as in lost-app.js.
     const lang = access.unread ? navigator.language || '' : document.documentElement.lang
     const said = words[lang.slice(0, 2)] || words.en
     const main = document.createElement('main')

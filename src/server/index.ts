@@ -773,12 +773,12 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     if (waitingRetry !== null) retry()
   }
   // One for the page, however many lines it asks for: its port is handed over once, when the app asks for it and a line
-  // is up.
+  // is up that isn't about to give its place to another.
   const ch = new MessageChannel()
   let wanted = false
   let given = false
   const give = () => {
-    if (!wanted || given || client === null || access.gone) return
+    if (!wanted || given || client === null || startingOver !== null || access.gone) return
     given = true
     window.postMessage('core:port', '*', [ch.port1])
   }
@@ -796,6 +796,8 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   ch.port2.onmessage = (m) => {
     if (appAsk !== null || !m.data || m.data.method !== 'snapshot') return ask(m.data)
     appAsk = m.data.id
+    // Signed out with this on its way: what waited here is no longer for this page.
+    if (access.gone) kept = []
     kept.splice(0).forEach((held) => toApp(held))
   }
   const ask = (call) => {
@@ -879,13 +881,16 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       if (m && m.notify) return notify(m.notify)
       if (!loaded && m && m.id === EARLY) {
         // The server failed to read the first state, and may read it next time (its database was restarting). No state
-        // came, so the page starts over, and the app isn't told, as when its request fails for a moment (below). A
+        // came, so the page starts over, and the app isn't told, as when its request fails for a moment (ask). A
         // refusal comes without the mark: the app is told, and the page stays, for reloading can't change it.
         if (m.passing === true) return startOver()
+        clearTimeout(startingOver)
+        startingOver = null
         loaded = true
         try {
           sessionStorage.removeItem(TRIES)
         } catch {}
+        give()
       }
       toApp(m)
     }
