@@ -296,14 +296,11 @@ function Invitation({ pairing, desk, top }: { pairing: Pairing; desk: JoinDesk; 
         <Text style={[body(15), { color: alpha(T.onInk, owner == null && problem === null ? 0.35 : 0.78), flexShrink: 1 }]}>{line}</Text>
       </View>
       <View style={{ gap: 4 }}>
-        <Text numberOfLines={2} ellipsizeMode="tail" style={[display(30, 'black'), { color: T.onInk }]}>
+        {/* The address is never cut: its end says whose server it is. */}
+        <Text {...(owner != null ? { numberOfLines: 2, ellipsizeMode: 'tail' } : {})} style={[display(30, 'black'), { color: T.onInk }]}>
           {title}
         </Text>
-        {owner != null ? (
-          <Text numberOfLines={1} ellipsizeMode="tail" style={[body(14), { color: alpha(T.onInk, 0.6) }]}>
-            {pairing.name}
-          </Text>
-        ) : null}
+        {owner != null ? <Text style={[body(14), { color: alpha(T.onInk, 0.6) }]}>{pairing.name}</Text> : null}
         {joinsAs !== null ? <Text style={[body(15), { color: alpha(T.onInk, 0.78), paddingTop: 6 }]}>{joinsAs}</Text> : null}
       </View>
     </View>

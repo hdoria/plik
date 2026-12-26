@@ -280,7 +280,8 @@ const COMING_IN: Record<string, RegExp> = {
     /case \.confirm: "\\\(String\(localized: "Vamos enviar um código para \\\(desk\.codeTo \?\? ""\) e confirmar que é você\."\)\) \\\(Self\.notYours\)"[\s\S]*case \.code: desk\.codeTo == nil \? sent : "\\\(sent\) \\\(Self\.notYours\)"\s+case \.stopped:\s+desk\.codeTo == nil \? /,
   'the code goes from the screen once its step is over': /\.onChange\(of: desk\.step\) \{ if desk\.step != \.code \{ code = "" \} \}/,
   'what went wrong and what changed show, and are said': /if desk\.changed \{\s+Text\(Self\.changed\)[\s\S]*if let words = desk\.problem\?\.words \{\s+Label\(words[\s\S]*\n {8}\.announces\(said\)\n[\s\S]*return desk\.problem\?\.words \?\? \(desk\.changed \? Self\.changed : /,
-  "the server's address always shows": /\?\? pairing\.name\)\n[^\n]*\n[^\n]*\n\s+if owner != nil \{ Text\(pairing\.name\)/,
+  "the server's address always shows, whole: its end says whose it is":
+    /\?\? pairing\.name\)\n[^\n]*\n\s+\.lineLimit\(owner == nil \? nil : 2\)[^\n]*\n\s+if owner != nil \{ Text\(pairing\.name\)(?:(?!lineLimit|truncationMode)[^\n])*\.fixedSize\(horizontal: false, vertical: true\) \}\n/,
   'what was typed holds while it is on its way': /var emailField: (?:(?!\n {4}\}\n)[\s\S])*\.disabled\(desk\.busy\)[\s\S]*var codeField: (?:(?!VStack)[\s\S])*\.disabled\(desk\.busy\)/,
   'who invited and what one comes in as show': /desk\.invited\.map \{ \$0\.by \?\? "" \} \?\? owner[\s\S]*if let joinsAs = desk\.invited\?\.joinsAs \{\s+Text\(verbatim: joinsAs\)/,
 }

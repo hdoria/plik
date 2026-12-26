@@ -471,6 +471,18 @@ describe("coming in by a link for several people", () => {
     expect(await texts()).toContain("ana.example.com");
   });
 
+  // Its end says whose server it is.
+  it("never cuts the server's address, however long", async () => {
+    const address = () =>
+      onScreen(sheet()).filter(
+        ({ props }) => props.children === "ana.example.com"
+      );
+    const cut = ({ props }: Piece) => "numberOfLines" in props;
+    expect(address().map(cut)).toStrictEqual([false]); // nobody said whose it is
+    await shown();
+    expect(address().map(cut)).toStrictEqual([false]);
+  });
+
   it("asks nothing more of the server once it left the screen", async () => {
     await shown();
     (await piece("BigField"))?.onValueChange?.("rui@example.com");
