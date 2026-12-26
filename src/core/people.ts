@@ -977,8 +977,13 @@ export class People {
     must(by, { kind: 'person', target: p, role })
     if (p.role === role) return p
     this.db.setRole(id, role)
+    const now = this.db.person(id)!
+    // A member again: what was picked for them counts again, so they cover for no one (as in setPersonAccess).
+    if (restricted(now)) {
+      this.db.dropCoversBy(id)
+    }
     this.db.addActivity({ personId: by.id, kind: 'person.role', target: id, detail: { from: p.role, to: role } })
-    return this.db.person(id)!
+    return now
   }
 
   // What a member sees (the owner and admins always see everything). Admins change members', the owner anyone's.
