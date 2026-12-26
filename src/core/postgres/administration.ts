@@ -39,6 +39,7 @@ import {
   type RoleView,
   targetRefusal
 } from '../../shared/administration'
+import type { SharedInviteEnd } from '../../shared/shared-invite'
 import { EVERYTHING } from '../../shared/access'
 import { L, lang } from '../../shared/lang'
 import { isPersonPictureContent } from '../../shared/person-picture'
@@ -149,6 +150,7 @@ const MESSAGES: Record<RefusalCode, () => string> = {
   'email-required': () => L('core.people.emailRequired'),
   'email-invalid': () => L('core.people.invalidEmail'),
   'email-taken': () => L('core.people.emailTaken'),
+  'needs-email': () => 'This server sends no email.',
   limit: () => 'There are too many already.',
   changed: () => 'That changed while you were editing it.'
 }
@@ -260,7 +262,7 @@ function inviteRefusal(by: Named | undefined, role: InviteRow['role'], scoped: b
 
 // SQL NULL is the legacy unrestricted invitation. A malformed grant, including JSON null,
 // is invalid even if it was stored by another version of the application.
-async function inviteAccess(c: PoolClient, actor: Named, role: InviteRow['role'], asked: unknown): Promise<PersonAccess | null> {
+export async function inviteAccess(c: PoolClient, actor: Named, role: InviteRow['role'], asked: unknown): Promise<PersonAccess | null> {
   check(inviteRefusal(actor, role, asked !== undefined))
   if (asked === undefined) return null
   const next = await memberAccessIn(drizzleOn(c), actor, asked)
@@ -290,6 +292,30 @@ async function tookBack(c: PoolClient, rows: { hash: string }[], p: { actor: str
   return revoked
 }
 
+// Turns off the link for several people, when there is one, and says which it was. `id`: only that one. A page already
+// open with it lets nobody in from the commit on, and a code still to go for someone new is not sent.
+export async function closeSharedInvite(c: PoolClient, p: { actor: string; id?: string; now: number; reason: SharedInviteEnd }): Promise<string[]> {
+  const { rows } = await c.query<{ hash: string }>(
+    'UPDATE shared_invites SET closed_at = $1, closed_why = $2 WHERE closed_at IS NULL AND ($3::text IS NULL OR hash = $3) RETURNING hash',
+    [p.now, p.reason, p.id ?? null]
+  )
+  // One at most is open at a time.
+  const [closed] = rows
+  if (!closed) {
+    return []
+  }
+  await audit(c, { actor: p.actor, kind: 'shared_invite.closed', target: closed.hash, detail: { reason: p.reason }, at: p.now })
+  return [closed.hash]
+}
+
+// It stands on whoever made it, who must still be the owner or an admin.
+async function sweepSharedInvite(c: PoolClient, { actor, now, people }: { actor: string; now: number; people: Map<string, Named> }): Promise<string[]> {
+  const { rows } = await c.query<{ created_by: string }>('SELECT created_by FROM shared_invites WHERE closed_at IS NULL')
+  const [link] = rows
+  const maker = link && people.get(link.created_by)
+  return !link || (maker && isAdmin(maker)) ? [] : await closeSharedInvite(c, { actor, now, reason: 'maker' })
+}
+
 // Take back unused invites in the same transaction as a loss of permission or access.
 async function sweepInvites(c: PoolClient, actor: string, people: Map<string, Named>, now: number): Promise<string[]> {
   const pending = (await c.query<Pick<InviteRow, 'hash' | 'role' | 'created_by' | 'scoped'>>(
@@ -298,9 +324,10 @@ async function sweepInvites(c: PoolClient, actor: string, people: Map<string, Na
   const stale = pending
     .filter((r) => inviteRefusal(people.get(r.created_by), r.role, r.scoped))
     .map((r) => r.hash)
-  if (!stale.length) return []
+  const link = await sweepSharedInvite(c, { actor, now, people })
+  if (!stale.length) return link
   const { rows } = await c.query<{ hash: string }>('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = ANY($1) AND used_at IS NULL AND revoked_at IS NULL RETURNING hash', [stale, now])
-  return await tookBack(c, rows, { actor, now, reason: 'maker-may-not-invite' })
+  return [...link, ...(await tookBack(c, rows, { actor, now, reason: 'maker-may-not-invite' }))]
 }
 
 // Take back every invite still waiting for this address, late ones too, since those can be renewed. The address is
@@ -771,7 +798,9 @@ export class PostgresAdministration {
       await c.query('UPDATE people SET suspended_at = $2 WHERE id = $1', [personId, now])
       const stopped = await stopEverythingOf(c, personId, now)
       await narrowAccountsOf(drizzleOn(c), personId, { at: now, by: actor.id })
-      const invitesRevoked = await sweepInvites(c, actor.id, await holders(c), now)
+      // They may hold the link for several people, and could come in again as someone else.
+      const link = await closeSharedInvite(c, { actor: actor.id, now, reason: 'person-gone' })
+      const invitesRevoked = [...link, ...(await sweepInvites(c, actor.id, await holders(c), now))]
       await audit(c, { actor: actor.id, kind: 'person.suspended', target: personId, at: now })
       return { notices: [{ type: 'person-removed', id: personId }], invitesRevoked, stopped, changedChannels: await closedChannelsOf(c, personId) }
     })
@@ -849,7 +878,8 @@ export class PostgresAdministration {
     await forgetCompanyAccount(c, personId)
     await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
     await c.query('DELETE FROM team_people WHERE person_id = $1', [personId])
-    const invitesRevoked = [...theirs, ...(await sweepInvites(c, actorId, await holders(c), now))].toSorted()
+    const link = await closeSharedInvite(c, { actor: actorId, now, reason: 'person-gone' })
+    const invitesRevoked = [...link, ...theirs, ...(await sweepInvites(c, actorId, await holders(c), now))].toSorted()
     // Their own sign-ins with an AI provider: nobody is left here who may use them.
     const accounts = await removeAccountsOf(drizzleOn(c), personId, { at: now, by: actorId })
     return {
@@ -886,7 +916,7 @@ export class PostgresAdministration {
       const expiresAt = now + INVITE_DAYS * 86_400_000
       const invite = await c.query<{ first: boolean }>(
         `INSERT INTO invites (hash, role, name, about, created_by, created_at, expires_at, access, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         RETURNING NOT EXISTS (SELECT 1 FROM invites WHERE hash <> $1) AS first`,
+         RETURNING NOT EXISTS (SELECT 1 FROM invites WHERE hash <> $1) AND NOT EXISTS (SELECT 1 FROM shared_invites) AS first`,
         [id, p.role, name || null, (typeof p.about === 'string' ? p.about : '').trim().slice(0, 500), actor.id, now, expiresAt, access, email]
       )
       await keepTeams(c, id, teams)

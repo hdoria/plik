@@ -61,6 +61,8 @@ export type RefusalCode =
   | 'email-invalid'
   // Someone here signs in with it already.
   | 'email-taken'
+  // The link for several people proves who each one is by email, and this server sends none.
+  | 'needs-email'
   | 'limit'
   | 'changed' // what was edited changed since whoever edits it read it
 
@@ -182,6 +184,8 @@ export const AUDIT_KINDS = [
   'invite.created',
   'invite.revoked',
   'invite.renewed',
+  'shared_invite.created',
+  'shared_invite.closed',
   'team.created',
   'team.renamed',
   'team.deleted',

@@ -25,6 +25,11 @@ _Evitar_ “administrador”, que tem atribuições na empresa.
 
 **Acesso efetivo** é o conjunto de recursos que a pessoa pode usar agora, consideradas as concessões, a situação da conta e as restrições de cada conversa.
 
+**Convite** é o que deixa uma pessoa nova entrar, com o papel e o acesso escolhidos por quem convida. Serve a uma pessoa e acaba quando ela entra.
+
+**Link para várias pessoas** é um link que deixa várias pessoas entrarem como membro, cada uma com o próprio e-mail confirmado. Só um vale por vez.
+_Evitar_ “convite geral”.
+
 ## Conversas
 
 **Canal fechado** é um canal que exige participação explícita. Um papel base ou personalizado, por si só, não dá acesso ao conteúdo.

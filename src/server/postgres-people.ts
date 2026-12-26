@@ -16,6 +16,7 @@ import type { PostgresAiAccounts } from '../core/postgres/ai-accounts'
 import { endArrival } from '../core/postgres/arrival'
 import { firstSetup, putOffFirstSetup } from '../core/postgres/first-setup'
 import { Refusal } from '../core/postgres/refusal'
+import { PostgresSharedInvites } from '../core/postgres/shared-invites'
 import { PostgresTeams } from '../core/postgres/teams'
 import { type AccessView, AdministrationRefusal, type RefusalCode } from '../shared/administration'
 import { L, LANGS } from '../shared/lang'
@@ -43,6 +44,7 @@ export const REFUSED: Record<RefusalCode, () => string> = {
   'email-required': () => L('core.people.emailRequired'),
   'email-invalid': () => L('core.people.invalidEmail'),
   'email-taken': () => L('core.people.emailTaken'),
+  'needs-email': () => L('server.postgresPeople.sharedLinkNeedsEmail'),
   limit: () => L('server.postgresPeople.thereAreTooManyAlready'),
   changed: () => L('server.postgresPeople.thatChangedWhileYouWereEditing')
 }
@@ -65,6 +67,7 @@ export function servePeople(
 ): void {
   const emails = sends?.invites
   const admin = new PostgresAdministration(pool, emails, { needsEmail: sends !== undefined })
+  const shared = new PostgresSharedInvites(pool, { available: sends !== undefined })
   const teams = new PostgresTeams(pool)
   serveDevices(pages, pool)
 
@@ -124,6 +127,16 @@ export function servePeople(
     const { id, code, expiresAt, mail, ...effects } = await admin.renewInvite(person.id, p.id, now, p.email)
     after(effects, { invites: true })
     return { id, code, expiresAt, ...(mail ? { mail } : {}) }
+  })
+  // The link for several people. Its code goes out once, in the answer to whoever made it.
+  on('sharedInvite', async (person, _p, now) => await shared.state(person.id, now))
+  on('createSharedInvite', async (person, p, now) => {
+    const { id, code, expiresAt, ...effects } = await shared.create(person.id, p, now)
+    after(effects, { invites: true })
+    return { id, code, expiresAt }
+  })
+  on('closeSharedInvite', async (person, p, now) => {
+    after(await shared.close(person.id, p.id, now), { invites: true })
   })
   // A change to a role names the role as the page read it: one changed since is refused, never written over.
   on('saveRole', async (person, p, now) => {

@@ -26,6 +26,8 @@ export interface CodeRow {
   id: string;
   lang: string;
   proven_at: string | null;
+  // The link for several people it was asked from, by its hash.
+  shared_invite: string | null;
   unsent: boolean;
 }
 
@@ -37,7 +39,7 @@ export interface Wrong {
 }
 
 export const CODE_COLUMNS =
-  "id, email, code_hash, lang, attempts, created_at, expires_at, proven_at, unsent";
+  "id, email, code_hash, lang, attempts, created_at, expires_at, proven_at, unsent, shared_invite";
 
 // Once the code was right there is no wait for another (EmailSignIn.ask).
 export const pendingOf = (row: CodeRow): PendingEmail => ({
@@ -83,13 +85,13 @@ export const isSpent = (row: CodeRow): boolean => row.code_hash === "";
 // no tries.
 export async function writeProof(
   c: PoolClient,
-  { email, lang }: CodeRow,
+  { email, lang, shared_invite: shared }: CodeRow,
   p: { expiresAt: number; id: string; now: number }
 ): Promise<void> {
   await c.query(
-    `INSERT INTO email_codes (id, purpose, email, code_hash, lang, attempts, created_at, expires_at, proven_at)
-     VALUES ($1, 'sign-in', $2, 'proved', $3, $4, $5, $6, $5)`,
-    [p.id, email, lang, MOST_TRIES, p.now, p.expiresAt]
+    `INSERT INTO email_codes (id, purpose, email, code_hash, lang, attempts, created_at, expires_at, proven_at, shared_invite)
+     VALUES ($1, 'sign-in', $2, 'proved', $3, $4, $5, $6, $5, $7)`,
+    [p.id, email, lang, MOST_TRIES, p.now, p.expiresAt, shared]
   );
 }
 
@@ -157,14 +159,15 @@ export async function writeCode(
     lang: Lang;
     now: number;
     personId?: string;
+    shared?: string | null;
   }
 ): Promise<PendingEmail> {
   const code = String(randomInt(10 ** CODE_DIGITS)).padStart(CODE_DIGITS, "0");
   const expiresAt = p.now + CODE_MS;
   const kind = p.personId === undefined ? "sign-in" : "confirm";
   await c.query(
-    `INSERT INTO email_codes (id, purpose, email, person_id, code_hash, lang, created_at, expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    `INSERT INTO email_codes (id, purpose, email, person_id, code_hash, lang, created_at, expires_at, shared_invite)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
     [
       p.id,
       kind,
@@ -174,6 +177,7 @@ export async function writeCode(
       p.lang,
       p.now,
       expiresAt,
+      p.shared ?? null,
     ]
   );
   await queueEmail(c, secrets, {
