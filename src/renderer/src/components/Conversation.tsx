@@ -4659,7 +4659,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const onComputers = allOn(computing)
   const shareable = agentsOff === undefined && callees.length > 0 && images.some((a) => onComputers || !isFile(a) || /\.pdf$/i.test(a.name))
   const offered = { any: onComputers, items: images, to: calleeIds }
-  const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared } = useFilesChoice({ draft, text }, shareable, offered)
+  const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared, refused: filesRefused } = useFilesChoice({ draft, text }, shareable, offered)
   const words = filesWords(onComputers, callees.length)
   // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts).
   const searchers = callees.filter(searchesWeb)
@@ -4720,11 +4720,11 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     const now = draft.read()
     // What was chosen on the screen, if what would go now is still the same.
     const agreed = shareFiles && stands(offered, { any: allOn(computingNow()), items: now.items, to: callsWith(now.text).map((a) => a.id).join(' ') })
-    const share = agreed && offered.any ? 'any' : agreed
+    const leave = agreed ? { any: offered.any, refused: () => { filesRefused(offered) }, to: callees.map((a) => a.id) } : undefined
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
     // Agreed for who gets it now, and never beside files.
-    const searchWeb = searches && share === false && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
-    void searchSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, share, docs, searchWeb), share, docs, searchWeb))
+    const searchWeb = searches && leave === undefined && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
+    void searchSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, leave, docs, searchWeb), leave, docs, searchWeb))
     setMention(null)
   }
 

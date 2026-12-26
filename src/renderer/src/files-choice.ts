@@ -17,6 +17,15 @@ export interface FilesOffer {
 export const stands = (chosen: FilesOffer, now: FilesOffer): boolean =>
   chosen.items === now.items && chosen.to === now.to && chosen.any === now.any;
 
+// The choice as it goes with a message: the agents the option named, and any
+// file or not. The server refuses a message that calls any other agent
+// (`FILES_OTHER_AGENTS`), and `refused` hears of it.
+export interface FilesLeave {
+  any: boolean;
+  refused: () => void;
+  to: readonly string[];
+}
+
 // What the option says. A person has one computer at a time
 // (src/core/postgres/computers.ts), so of several agents one runs code, and
 // another that asks meanwhile answers without it.
@@ -106,5 +115,12 @@ export function useFilesChoice(
     },
     chosen: held.chosen,
     cleared: held.cleared,
+    // The server said no to what was sent with this choice. One made since then
+    // for something else stays.
+    refused: (sent: FilesOffer): void => {
+      setLast((current) =>
+        stands(current.now, sent) ? { ...current, chosen: false } : current
+      );
+    },
   };
 }

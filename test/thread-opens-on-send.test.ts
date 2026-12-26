@@ -94,7 +94,7 @@ it("doesn't pull me back if I moved to another conversation before it came back"
 describe('the web search of a message', () => {
   it('asks for a web search only for the message sent with it', async () => {
     store.navigate({ kind: 'conversation', id: 'chat' })
-    await store.sendMessage('chat', 'what do plans cost?', [], undefined, [], undefined, undefined, 'c1', false, false, true)
+    await store.sendMessage('chat', 'what do plans cost?', [], undefined, [], undefined, undefined, 'c1', undefined, false, true)
     await store.sendMessage('chat', 'thanks')
     expect(sent).toMatchObject([{ clientId: 'c1', searchWeb: true, text: 'what do plans cost?' }, { text: 'thanks' }])
     expect(sent[1]).not.toHaveProperty('searchWeb')

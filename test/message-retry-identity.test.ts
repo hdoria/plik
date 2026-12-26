@@ -26,6 +26,8 @@ const { MessageDraft } = await import('../src/renderer/src/components/Attachment
 const drafts = await import('../src/renderer/src/composer-drafts')
 const { sendMessage } = await import('../src/renderer/src/store')
 
+// The choice to send the files to one agent, made anew each time.
+const toLia = () => ({ any: false, refused: vi.fn<() => void>(), to: ['lia'] })
 const UUID = /^[0-9a-f-]{36}$/
 
 describe('the composer draft asking again for a send', () => {
@@ -65,12 +67,23 @@ describe('the composer draft asking again for a send', () => {
     draft.setText('imagem')
     draft.setItems([{ name: 'a.png', mime: 'image/png', data: 'AAAA', url: 'blob:a' }])
     await draft.send(deliver)
-    await draft.send(deliver, true)
-    await draft.send(deliver, true)
-    await draft.send(deliver, false)
+    await draft.send(deliver, toLia())
+    await draft.send(deliver, toLia())
+    await draft.send(deliver)
     expect(ids[1]).not.toBe(ids[0])
     expect(ids[2]).toBe(ids[1])
     expect(ids[3]).not.toBe(ids[2])
+  })
+
+  it('makes a distinct attempt when the file goes to other agents, or any file goes', async () => {
+    const draft = new MessageDraft()
+    const { ids, deliver } = sends(false, false, false)
+    draft.setText('imagem')
+    draft.setItems([{ data: 'AAAA', mime: 'image/png', name: 'a.png', url: 'blob:a' }])
+    await draft.send(deliver, toLia())
+    await draft.send(deliver, { ...toLia(), to: ['lia', 'rex'] })
+    await draft.send(deliver, { ...toLia(), any: true })
+    expect(new Set(ids).size).toBe(3)
   })
 
   it('gives other content a new id: the text edited, or an attachment added or taken out', async () => {
@@ -212,7 +225,7 @@ describe('the drafts of each account', () => {
       ids.push(id)
       return false
     }
-    await drafts.draftFor('dm').send(deliver, false, true)
+    await drafts.draftFor('dm').send(deliver, undefined, true)
     drafts.keepForReload()
     vi.resetModules()
     const page = await import('../src/renderer/src/composer-drafts')
@@ -241,5 +254,16 @@ describe('the store sending a message', () => {
     rpc.mockRejectedValueOnce(new Error('no confirmation'))
     expect(await sendMessage('c1', 'oi', [], undefined, [], undefined, undefined, 'page-id-2')).toBe(false)
     expect(rpc).toHaveBeenCalledTimes(1)
+  })
+
+  it('names the agents the files may go to, and any file only when that was chosen', async () => {
+    await sendMessage('c1', 'oi', [], undefined, [], undefined, undefined, 'a', toLia())
+    await sendMessage('c1', 'oi', [], undefined, [], undefined, undefined, 'b', { ...toLia(), any: true, to: ['lia', 'rex'] })
+    await sendMessage('c1', 'oi', [], undefined, [], undefined, undefined, 'c')
+    expect(rpc.mock.calls.map(([, params]): unknown => params)).toStrictEqual([
+      { clientId: 'a', conversationId: 'c1', shareFiles: true, shareFilesWith: ['lia'], text: 'oi' },
+      { clientId: 'b', conversationId: 'c1', shareAnyFile: true, shareFiles: true, shareFilesWith: ['lia', 'rex'], text: 'oi' },
+      { clientId: 'c', conversationId: 'c1', text: 'oi' }
+    ])
   })
 })

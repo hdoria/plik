@@ -3,6 +3,7 @@
 import { L } from '../../../shared/lang'
 import { withMessage } from '../../../shared/attach'
 import { decodedLength, MESSAGE_ATTACHMENTS } from '../../../shared/message-attachments'
+import type { FilesLeave } from '../files-choice'
 import { onPostgres } from '../served'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type SetStateAction, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -120,8 +121,8 @@ const requestOf = (text: string, hash: string | undefined, { personalDocs, searc
 const sameRequest = (a: KeptDraft, b: KeptDraft): boolean =>
   a.text === b.text && a.uploadHash === b.uploadHash && a.personalDocs === b.personalDocs && a.searchWeb === b.searchWeb
 
-async function uploadHash(uploads: ReturnType<typeof uploadsOf>, shareFiles: boolean | 'any'): Promise<string> {
-  const bytes = new TextEncoder().encode(JSON.stringify(shareFiles === false ? uploads : { ...uploads, shareFiles }))
+async function uploadHash(uploads: ReturnType<typeof uploadsOf>, leave: FilesLeave | undefined): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(leave === undefined ? uploads : { ...uploads, shareFiles: { any: leave.any, to: leave.to } }))
   const hash = await crypto.subtle.digest('SHA-256', bytes)
   return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('')
 }
@@ -150,13 +151,13 @@ export class MessageDraft {
   setItems = (items: SetStateAction<Attached[]>): void => this.update({ items: typeof items === 'function' ? items(this.state.items) : items })
   setNote = (note: string): void => this.update({ note })
 
-  async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>, clientId: string) => Promise<boolean>, shareFiles: boolean | 'any' = false, personalDocs = false, searchWeb = false): Promise<boolean> {
+  async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>, clientId: string) => Promise<boolean>, leave?: FilesLeave, personalDocs = false, searchWeb = false): Promise<boolean> {
     const { text, items, pending, sending } = this.state
     if (pending || sending || (!text.trim() && !items.length)) return false
     this.update({ sending: true })
     try {
       const uploads = uploadsOf(items)
-      const hash = items.length ? await uploadHash(uploads, shareFiles) : undefined
+      const hash = items.length ? await uploadHash(uploads, leave) : undefined
       const previous = this.attempt
       const request = requestOf(text, hash, { personalDocs, searchWeb })
       const attempt = previous && sameRequest(previous, request) ? previous : { ...request, clientId: crypto.randomUUID() }
