@@ -432,6 +432,27 @@
 .connect-service__app {
   margin: 14px 0;
 }
+.connect-service__can {
+  margin: 0 0 14px;
+}
+.connect-service__can dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  margin: 8px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.connect-service__can dt {
+  font-weight: 600;
+}
+.connect-service__can dd {
+  margin: 0;
+}
+.connect-service__can dd span {
+  display: block;
+}
+.connect-service__can h3,
 .connect-service__app h3,
 .connection__part h3 {
   margin: 0 0 4px;
