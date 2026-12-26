@@ -163,6 +163,11 @@ public struct History: Sendable {
         return Page(conversationId: conversationId, before: cursors[conversationId] ?? 9_007_199_254_740_991, asked: tick())
     }
 
+    /// To ask for the last messages, whatever is here: one of them may have been written without this phone being told.
+    public mutating func latest(_ conversationId: String) -> Page {
+        Page(conversationId: conversationId, before: 9_007_199_254_740_991, asked: tick())
+    }
+
     /// The page still counts: this person didn't lose the conversation since, even for a moment, and no snapshot came.
     public func counts(_ page: Page) -> Bool {
         page.asked > max(opened, left[page.conversationId] ?? 0)
@@ -175,6 +180,11 @@ public struct History: Sendable {
         let next = since ?? old.map(\.at).min() ?? 0
         if next != 0 && next >= page.before { throw WrongPage() }
         if next == 0 { whole.insert(page.conversationId) } else { cursors[page.conversationId] = next }
+        found(page, old)
+    }
+
+    /// What wasn't here comes in. How far back the conversation goes here stays as it was.
+    public mutating func found(_ page: Page, _ old: [Message]) {
         for m in old where messages[m.id] == nil {
             if let now = asNow(m, page.asked) { index.put(visible(now)) }
         }

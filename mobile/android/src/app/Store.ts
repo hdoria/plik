@@ -6,7 +6,8 @@ import { Link } from '../core/Link'
 import { comesBack, contentOf, conversationOf, filesWithout, revives, withoutManaging } from '../core/Access'
 import { History } from '../core/History'
 import { pushHandle } from '../core/Push'
-import { Outgoing } from '../core/Outgoing'
+import { Outgoing, type SendEnd, afterSend } from '../core/Outgoing'
+import { SameSend } from '../core/SameSend'
 import {
   Agent,
   WaitingDocument,
@@ -255,6 +256,8 @@ export class Store {
       this.toldBadly = new Told()
       this.ownWords.clear()
       this.typedWords.clear()
+      this.todaySends.clear()
+      this.suggestedSends.clear()
       this.visit++
       for (const shelf of this.shelves) shelf.forget()
       for (const shelf of this.sources) shelf.forget()
@@ -376,7 +379,7 @@ export class Store {
   }
   retryPending(item:PendingSend) {
     if(item.state!=='failed') return
-    try {this.offline.setState(item,'queued')} catch {this.problem=t('Não consegui guardar o envio neste aparelho.');return}
+    try {this.offline.setState(item,{state:'queued'})} catch {this.problem=t('Não consegui guardar o envio neste aparelho.');return}
     this.changed()
     void this.flushQueue()
   }
@@ -394,31 +397,32 @@ export class Store {
         const item=this.offline.pending.find(p=>p.state==='queued')
         if(!item) break
         if(!this.conversation(item.conversation)){
-          this.offline.setState(item,'failed')
+          this.offline.setState(item,{state:'failed'})
           this.changed()
           continue
         }
         // While it waited, a channel's agents or its people may have changed: its files go to no one else.
         if(item.leave && !sameAgents(item.leave, this.calledBy(item.text,item.conversation))){
-          this.offline.setState(item,'failed')
+          this.offline.setState(item,{state:'failed'})
           this.problem=t('A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos.')
           this.changed()
           continue
         }
-        this.offline.setState(item,'sending')
+        this.offline.setState(item,{state:'sending'})
         this.changed()
-        const ok=await this.send(item.text,item.conversation,item.thread,
+        const end=await this.deliver(item.text,item.conversation,item.thread,
           item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})),{clientId:item.id,...leaveParams(item.leave??null)})
         if(this.closed || !this.offline.pending.includes(item)) return
-        if(ok || this.history.gone(item.conversation)) this.offline.discard(item)
-        else if(ok===null && checked!==item.id){
-          checked=item.id
-          this.offline.setState(item,'queued')
-          await this.reload()
-          continue
-        } else {
-          if(ok===null) this.problem=t('Não consegui enviar a mensagem.')
-          this.offline.setState(item,'failed')
+        const after=afterSend(end,this.history.gone(item.conversation),checked===item.id)
+        if(after==='over') this.offline.discard(item)
+        else {
+          this.offline.setState(item,after)
+          if(after.state==='queued'){
+            checked=item.id
+            await this.reload()
+            continue
+          }
+          if(end==='unsent') this.problem=t('Não consegui enviar a mensagem.')
         }
         this.changed()
       }
@@ -1020,13 +1024,27 @@ export class Store {
 
   // MARK: actions
 
+  /** The ids of what Today asks and of what a new conversation suggests: after a doubt, each goes again as the same message. */
+  readonly todaySends = new SameSend()
+  readonly suggestedSends = new SameSend()
+
+  /** Sends one that isn't in the queue. True once the server has it, and false when this phone was signed out meanwhile. */
+  async send(text: string, conversationId: string, same: SameSend): Promise<boolean> {
+    const { visit } = this
+    const end = await this.deliver(text, conversationId, null, [], [], { clientId: same.id(conversationId, text) })
+    if (visit !== this.visit || end !== 'sent') return false
+    same.went(conversationId, text)
+    return true
+  }
+
   /**
-   * True once the server has it. A line that broke mid-way may have delivered it anyway: then it
-   * shows up in the conversation in a few seconds, and that counts as sent (no double).
-   * `more`: the send's own id, and the leave for the agents to have the files (leaveParams). With a leave, null when the
+   * A line that broke mid-way, or a server that failed, may have delivered it anyway: then it is in the
+   * conversation in a few seconds, and that counts as sent (no double).
+   * `more`: the send's own id, and the leave for the agents to have the files (leaveParams). With a leave, 'unsent' when the
    * line went before the message did: nothing was written, and who it calls has to be checked again.
    */
-  async send(text: string, conversationId: string, thread: string | null = null, images: Record<string, JSON>[] = [], files: Record<string, JSON>[] = [], more: Record<string, JSON> = {}): Promise<boolean | null> {
+  private async deliver(text: string, conversationId: string, thread: string | null, images: Record<string, JSON>[], files: Record<string, JSON>[], more: Record<string, JSON>): Promise<SendEnd> {
+    const { visit } = this
     const p: Record<string, JSON> = { conversationId, text, ...more }
     if (thread !== null) p.threadId = thread
     if (images.length > 0) p.images = images
@@ -1035,21 +1053,35 @@ export class Store {
     const outgoing = new Outgoing(conversationId, thread, text, this.stored.values())
     try {
       await this.link.call('sendMessage', p)
-      return true
+      return 'sent'
     } catch (e) {
-      if (e instanceof Link.Failure.Refused) {
+      if (visit !== this.visit) return 'unsure' // another session: it hears nothing of this one
+      if (e instanceof Link.Failure.Refused && refused(e)) {
         this.problem = notSent(e.why, e.code)
         if (behind(e.code)) void this.reload()
-        return false
+        return 'refused'
       }
-      if (more.shareFiles === true && e instanceof Link.Failure.Gone) return null
+      if (more.shareFiles === true && e instanceof Link.Failure.Gone) return 'unsent'
+      void this.readLatest(conversationId, thread)
       for (let i = 0; i < 20; i++) {
-        for (const m of this.stored.values()) if (outgoing.matches(m) && this.isMine(m.author)) return true
+        for (const m of this.stored.values()) if (outgoing.matches(m) && this.isMine(m.author)) return 'sent'
         await delay(500)
+        if (visit !== this.visit) return 'unsure'
       }
       this.problem = t('Envio sem confirmação. Confira a conversa antes de repetir.')
-      return false
+      return 'unsure'
     }
+  }
+
+  /** The end of a conversation, back to `thread`: a server that failed after it wrote a message told no one of it. Says nothing when it fails. */
+  private async readLatest(conversationId: string, thread: string | null): Promise<void> {
+    const asked = this.history.latest(conversationId)
+    try {
+      const o = obj(await this.link.call('olderMessages', { conversationId, before: asked.before, ...(thread !== null && { through: thread }) }))
+      if (!this.history.counts(asked) || !Array.isArray(o?.messages)) return
+      this.history.found(asked, Message.list(o.messages))
+      this.bumpRevision()
+    } catch { /* The message stays in doubt. */ }
   }
 
   private calledBy(text: string, conversationId: string): Agent[] {

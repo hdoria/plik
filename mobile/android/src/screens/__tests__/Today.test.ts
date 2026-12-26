@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { Question, WaitingDocument, type JSON as Json } from '../../core/Models'
 import { AgentReply } from '../../core/Replies'
 import { followsFinger } from '../../ui/Standing'
-import { InboxScreen, NeedsYou } from '../Today'
+import { AskBar, InboxScreen, NeedsYou } from '../Today'
+import { SameSend } from '../../core/SameSend'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown> }))
@@ -11,7 +12,8 @@ const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({
   ...named('ActivityIndicator', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View', 'KeyboardAvoidingView', 'TextInput'),
-  Animated: {}, AppState: {}, Easing: {}, Keyboard: {}, Linking: {}, StyleSheet: { create: (x: unknown) => x }, Platform: { OS: 'android' },
+  Animated: { View: 'Animated.View', Value: class { setValue() {} interpolate() {} }, timing: () => ({ start() {} }) },
+  AppState: {}, Easing: { bezier: () => null }, Keyboard: { dismiss() {} }, Linking: {}, StyleSheet: { create: (x: unknown) => x }, Platform: { OS: 'android' },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
 }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: {} }))
@@ -85,6 +87,57 @@ beforeEach(() => {
   }
 })
 afterEach(() => vi.restoreAllMocks())
+
+/** What the field of Today asks goes with an id, which a doubt keeps: the Store has its tests (SendFiles.test.ts). */
+describe('the field of Today', () => {
+  const opened = vi.fn()
+  const field = () => {
+    const all = onScreen(h(AskBar, { dictation: {} as ComponentProps<typeof AskBar>['dictation'], openConversation: opened }))
+    return all.find((p) => p.type === 'Field')!.props as { value: string; onValueChange: (text: string) => void; onDone: () => void }
+  }
+  let sends: SameSend
+  let end: (went: boolean) => void
+  beforeEach(() => {
+    opened.mockReset()
+    sends = new SameSend()
+    Object.assign(phone.store, {
+      conversations: [], team: [{ id: 'lia', name: 'Lia', handle: 'lia' }], todaySends: sends, dm: async () => 'd',
+      send: (text: string, to: string, same: SameSend) => {
+        sent.push([text, to, same === sends])
+        return new Promise<boolean>((done) => { end = done })
+      },
+    })
+  })
+
+  test('sends one message for two quick taps, and another once the first ended', async () => {
+    field().onValueChange('Plan it')
+    const { onDone } = field()
+    onDone()
+    onDone()
+    await vi.waitFor(() => expect(sent).toEqual([['Plan it', 'd', true]]))
+    end(false)
+    await Promise.all(working)
+    expect(field().value).toBe('Plan it')
+    field().onDone()
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    end(true)
+    await Promise.all(working)
+    expect([field().value, opened.mock.calls]).toEqual(['', [['d']]])
+  })
+
+  test('keeps the id of what was written until the field is empty', () => {
+    field().onValueChange('Plan it')
+    field()
+    const id = sends.id('d', 'Plan it')
+    field().onValueChange('Plan it now')
+    field().onValueChange('Plan it')
+    field()
+    expect(sends.id('d', 'Plan it')).toBe(id)
+    field().onValueChange('')
+    field()
+    expect(sends.id('d', 'Plan it')).not.toBe(id)
+  })
+})
 
 const today = (): ReactElement => {
   const all: ComponentProps<typeof NeedsYou>['all'] = [

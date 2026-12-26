@@ -506,6 +506,27 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Root.swift', /onChange\(of: store\.loaded \? store\.look\(black: black\) : nil, initial: true\)/],
     ['Root.swift', /store\.setLook\(look\) \{ black = \$0 \}/],
   ],
+  // What becomes of a send is the Core's to say (AgentFilesTests.swift, OutgoingTests.swift); the Store of Android has these in SendFiles.test.ts.
+  'a message whose answer says nothing sure is looked for, and stays in doubt with its own id': [
+    ['Store.swift', /return \.refused\n {12}\}\n[^\n]*\n {12}Task \{ await readLatest\(conversationId, thread: thread\) \}\n {12}for _ in 0\.\.<20 \{\n[^\n]*outgoing\.matches\(\$0\) && isMine\(\$0\.author\)[^\n]*return \.sent \}\n/],
+    ['Store.swift', /\n {12}problem = String\(localized: "Envio sem confirmação\. Confira a conversa antes de repetir\."\)\n {12}return \.unsure\n/],
+    ['Store.swift', /let asked = history\.latest\(conversationId\)\n[^\n]*\.olderMessages\(conversationId, before: asked\.before, through: thread\)\),\n\s+history\.counts\(asked\), [^\n]*\n {8}history\.found\(asked, page\)\n {8}revision \+= 1/],
+    ['Store.swift', /same: SameSend\) async -> Bool \{\n[^\n]*\n[^\n]*id: same\.id\(conversationId, text\)\)[^\n]*\n {8}guard visit == self\.visit, end == \.sent else \{ return false \}\n {8}same\.went\(conversationId, text\)/],
+    ['Today.swift', /store\.send\(text, to: id, same: store\.todaySends\)/],
+    ['Today.swift', /\.onChange\(of: empty\) \{ if \$1 \{ store\.todaySends\.clear\(\) \} \}/],
+    ['Chat.swift', /guard sending == nil else \{ return \}[^}]*store\.send\(e, to: conversationId, same: store\.suggestedSends\)/],
+    ['Offline.swift', /item\.reopened\(\)\n\s+pending\.append\(item\)/],
+  ],
+  'signed out, a send says nothing to the next session': [
+    ['Store.swift', /private func deliver\([^\n]*\n {8}let visit = visit\n[\s\S]*?\} catch \{\n {12}guard visit == self\.visit else \{ return \.unsure \}[^\n]*\n[\s\S]*?Task\.sleep[^\n]*\n {16}guard visit == self\.visit else \{ return \.unsure \}\n/],
+    ['Store.swift', /todaySends\.clear\(\)\n\s+suggestedSends\.clear\(\)\n\s+visit \+= 1/],
+    ['Offline.swift', /guard !stopped, offline\.pending\.contains\(where: \{ \$0\.id == item\.id \}\) else \{ return \}/],
+  ],
+  'a message in doubt says so, and warns before it goes back to the field': [
+    ['Offline.swift', /Text\(item\.doubt \? "Sem confirmação" : "Não enviado"\)/],
+    ['Offline.swift', /Button\("Editar"\) \{ if item\.doubt \{ editing = item \} else \{ edit\(item\) \} \}/],
+    ['Offline.swift', /confirmationDialog\("Esta mensagem pode já estar na conversa"[^\n]*presenting: editing\) \{ item in\s+Button\("Editar"\) \{ edit\(item\) \}\s+\} message: \{ _ in Text\("Confira a conversa antes\. Editada, ela vai como outra mensagem\."\) \}/],
+  ],
   // Which failure is a no is the Core's to say (InviteDeskTests.swift); the Store of Android has these in Store.test.ts.
   'a server that failed is a doubt, as an answer that never came, and only its no takes away what was here': [
     ['Store.swift', /do \{ try await request\("decideApproval", decision\) \} catch \{ failed = error \}(?:(?!\n {4}\}\n)[\s\S])*\n {12}let lost = \(failed as\? Refusal\)\.map \{ !refused\(\$0\) \} \?\? false\n/],

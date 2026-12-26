@@ -1212,15 +1212,13 @@ describe('what goes up', () => {
     server.calls = []
     store.markRead('c')
     store.markRead('c')
-    await store.send('Hi', 'c')
-    await store.send('There', 'c', 'm1', [{ name: 'a.png', mime: 'image/png', data: 'AA' }], [{ name: 'a.pdf', data: 'BB' }])
+    await store.send('Hi', 'c', store.todaySends)
     await store.answer(store.asked[0]!, 'Tomorrow')
     await store.answerDecision('m1', 1, null)
     await store.submitDecisions('m1')
     expect(sent()).toEqual([
       ['markRead', { conversationId: 'c' }],
-      ['sendMessage', { conversationId: 'c', text: 'Hi' }],
-      ['sendMessage', { conversationId: 'c', text: 'There', threadId: 'm1', images: [{ name: 'a.png', mime: 'image/png', data: 'AA' }], files: [{ name: 'a.pdf', data: 'BB' }] }],
+      ['sendMessage', { conversationId: 'c', text: 'Hi', clientId: expect.any(String) }],
       ['answerQuestion', { id: 'q1', text: 'Tomorrow' }],
       ['answerDecision', { messageId: 'm1', index: 1, answer: null }],
       ['submitDecisions', { messageId: 'm1' }],

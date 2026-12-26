@@ -14,8 +14,9 @@ const { line, Refused, Offline, Gone } = vi.hoisted(() => ({
     there: true,
     reconnect: (): void => {},
   },
-  Refused: class {
-    constructor(readonly why: string, readonly code: string | null = null) {}
+  Refused: class extends Error {
+    readonly offline = false
+    constructor(readonly why: string, readonly code: string | null = null) { super(why) }
   },
   Offline: class {},
   Gone: class {},
@@ -309,6 +310,117 @@ describe('a message with files', () => {
     expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
     expect(store.offline.pending).toMatchObject([{ text: 'read', docs: [PDF], state: 'failed' }])
   })
+})
+
+// The server wrote it, or not, and its answer doesn't say: the iPhone goes the same way (Methods.test.ts).
+describe.each([
+  ['whose answer was lost', () => new Offline()],
+  ['answered by a server that failed', () => new Refused('The server could not answer.', 'failed')],
+])('a message %s', (_what, doubt) => {
+  let pages: () => Json
+  const reads = (): Json[] => vi.mocked(line.call).mock.calls.filter(([method]) => method === 'olderMessages').map(([, params]) => params as Json)
+  const written = (text: string, more: Record<string, Json> = {}): Json => ({ id: 'm9', conversationId: 'd', author: { kind: 'person', id: 'me' }, text, at: Date.now(), ...more })
+  beforeEach(() => {
+    const others = line.call
+    pages = () => ({ messages: [], since: 0 })
+    line.call = vi.fn((method: string, params: unknown) => method === 'olderMessages' ? pages() : others(method, params))
+    answer = () => { throw doubt() }
+  })
+
+  test('is looked for in the conversation, and stays in doubt when it isn’t there', async () => {
+    store.enqueue('d', null, 'read', media)
+    await settled()
+    expect(reads()).toEqual([{ conversationId: 'd', before: Number.MAX_SAFE_INTEGER }])
+    expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
+    expect(store.offline.pending).toMatchObject([{ text: 'read', docs: [PDF], state: 'failed', doubt: true }])
+  })
+
+  test('is found where the server wrote it without telling anyone, in a thread too', async () => {
+    pages = () => ({ messages: [written('read')], since: 0 })
+    store.enqueue('d', null, 'read', media)
+    await settled()
+    pages = () => ({ messages: [written('again', { id: 'm10', threadId: 'root' })], since: 0 })
+    store.enqueue('d', 'root', 'again', media)
+    await settled()
+    expect(reads()[1]).toEqual({ conversationId: 'd', before: Number.MAX_SAFE_INTEGER, through: 'root' })
+    expect([store.offline.pending, store.problem]).toEqual([[], null])
+    expect(store.messages.has('m9')).toBe(true)
+  })
+
+  test('stays in doubt when the conversation can’t be read, and says only that', async () => {
+    pages = () => { throw new Offline() }
+    store.enqueue('d', null, 'read', media)
+    await settled()
+    expect(store.offline.pending).toMatchObject([{ state: 'failed', doubt: true }])
+    expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
+  })
+
+  test('goes again with the same id and the same content, and a refusal then doesn’t end the doubt', async () => {
+    store.enqueue('d', null, 'read', media, leave)
+    await settled()
+    answer = () => { throw new Refused('No PDFs.') }
+    store.retryPending(store.offline.pending[0]!)
+    await settled()
+    expect(store.problem).toBe('Não consegui enviar a mensagem. No PDFs.')
+    expect(store.offline.pending).toMatchObject([{ state: 'failed', doubt: true }])
+    answer = () => null
+    store.retryPending(store.offline.pending[0]!)
+    await settled()
+    expect(sent).toHaveLength(3)
+    expect([sent[1], sent[2]]).toEqual([sent[0], sent[0]])
+    expect(store.offline.pending).toEqual([])
+  })
+
+  test('keeps its id outside the queue, until the server has it', async () => {
+    const ids = (): unknown[] => sent.map((p) => (p as { clientId: string }).clientId)
+    expect(await store.send('Hi', 'd', store.todaySends)).toBe(false)
+    expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
+    answer = () => null
+    expect(await store.send('Hi', 'd', store.todaySends)).toBe(true)
+    expect(await store.send('Hi', 'd', store.todaySends)).toBe(true)
+    expect(ids()).toEqual([expect.any(String), ids()[0], expect.any(String)])
+    expect(ids()[2]).not.toBe(ids()[0])
+  })
+
+  test('says nothing once this phone was signed out, and the next session starts with other ids', async () => {
+    const [today, suggested] = [store.todaySends.id('d', 'Hi'), store.suggestedSends.id('d', 'Hi')]
+    answer = () => {
+      store.phase = 'signedOut'
+      throw doubt()
+    }
+    expect(await store.send('Hi', 'd', store.todaySends)).toBe(false)
+    expect([store.problem, reads()]).toEqual([null, []])
+    expect([store.todaySends.id('d', 'Hi') === today, store.suggestedSends.id('d', 'Hi') === suggested]).toEqual([false, false])
+  })
+
+  test('stops being looked for when this phone is signed out', async () => {
+    pages = () => {
+      store.phase = 'signedOut'
+      return { messages: [written('Hi')], since: 0 }
+    }
+    expect(await store.send('Hi', 'd', store.todaySends)).toBe(false)
+    expect([store.problem, store.messages.size]).toEqual([null, 0])
+  })
+})
+
+test('a message the server refused ends at once: the conversation isn’t read, and there is no doubt', async () => {
+  const asks = vi.spyOn(line, 'call')
+  answer = () => { throw new Refused('No PDFs.', 'conflict') }
+  store.enqueue('d', null, 'read', media)
+  await settled()
+  expect(asks.mock.calls.map(([method]) => method)).toEqual(['sendMessage'])
+  expect(store.problem).toBe('Não consegui enviar a mensagem. No PDFs.')
+  expect(store.offline.pending[0]!.doubt).toBeUndefined()
+  asks.mockRestore()
+})
+
+test('one the server took as this phone was signed out opens nothing in the next session', async () => {
+  answer = () => {
+    store.phase = 'signedOut'
+    return null
+  }
+  expect(await store.send('Hi', 'd', store.todaySends)).toBe(false)
+  expect(store.problem).toBeNull()
 })
 
 describe('the option to send the files', () => {

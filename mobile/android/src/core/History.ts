@@ -162,6 +162,9 @@ export class History {
     return { conversationId, before: this.cursors.get(conversationId) ?? Number.MAX_SAFE_INTEGER, asked: ++this.clock }
   }
 
+  /** To ask for the last messages, whatever is here: one of them may have been written without this phone being told. */
+  latest(conversationId: string): OlderPage { return { conversationId, before: Number.MAX_SAFE_INTEGER, asked: ++this.clock } }
+
   /** The page still counts: this person didn't lose the conversation since, even for a moment, and no snapshot came. */
   counts(page: OlderPage): boolean {
     return page.asked > Math.max(this.opened, this.left.get(page.conversationId) ?? 0)
@@ -173,6 +176,11 @@ export class History {
     if (next !== 0 && next >= page.before) throw new Error('Invalid cursor')
     if (next === 0) this.complete.add(page.conversationId)
     else this.cursors.set(page.conversationId, next)
+    this.found(page, messages)
+  }
+
+  /** What wasn't here comes in. How far back the conversation goes here stays as it was. */
+  found(page: OlderPage, messages: readonly Message[]): void {
     for (const old of messages) {
       if (this.messages.has(old.id)) continue
       const m = this.asNow(old, page.asked)

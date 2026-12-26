@@ -376,6 +376,7 @@ struct TodayScreen: View {
             LinearGradient(colors: [Theme.bg.opacity(0), Theme.bg], startPoint: .top, endPoint: .center).padding(.top, -24).ignoresSafeArea(edges: .bottom)
         }
         .animation(.spring(duration: 0.25), value: empty)
+        .onChange(of: empty) { if $1 { store.todaySends.clear() } } // written from the start, the same words are another message
     }
 
     private var askPlaceholder: String {
@@ -391,7 +392,7 @@ struct TodayScreen: View {
         sending = true
         Task {
             if let id = await destination(target) {
-                if await store.send(text, to: id) {
+                if await store.send(text, to: id, same: store.todaySends) {
                     ask = ""
                     askFocused = false
                     openConversation = id

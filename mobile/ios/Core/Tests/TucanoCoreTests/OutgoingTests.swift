@@ -20,6 +20,22 @@ struct OutgoingTests {
         #expect(!outgoing.matches(next))
     }
 
+    @MainActor @Test("outside the queue, the same words to the same conversation keep their id until the server has them")
+    func same() {
+        let sends = SameSend()
+        let first = sends.id("c", "Hi")
+        #expect(sends.id("c", "Hi") == first)
+        #expect(Set([first, sends.id("d", "Hi"), sends.id("c", "Hi!")]).count == 3)
+        sends.went("d", "Hi")
+        #expect(sends.id("c", "Hi") == first)
+        sends.went("c", "Hi")
+        let second = sends.id("c", "Hi")
+        #expect(second != first)
+        // And what was written is gone.
+        sends.clear()
+        #expect(sends.id("c", "Hi") != second)
+    }
+
     @MainActor @Test("a draft waits for attachments, survives failure and clears once accepted")
     func draft() {
         var saved = "olá"
