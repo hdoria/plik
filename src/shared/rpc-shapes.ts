@@ -432,6 +432,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setMyLanguage: { language: 's' },
   setMyFold: { key: 's', marked: 'b' },
   setMyTyping: { hidden: 'b' },
+  setMySeenVersion: { version: 's' },
   webPush: {},
   setWebPush: { level: `[${PUSH_LEVELS.join(',')}]`, lang: 's?', endpoint: 's?', p256dh: 's?', auth: 's?' },
   firstSetup: {},

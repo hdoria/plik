@@ -865,7 +865,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
   // the owner.
   it("answers its person alone until they say so, and nobody once they are suspended", async () => {
     await admin.query(
-      "INSERT INTO people (id, name, role, created_at) VALUES ('person-bia', 'Bia Ficticia', 'admin', 1)"
+      `INSERT INTO people (id, name, role, prefs, created_at) VALUES ('person-bia', 'Bia Ficticia', 'admin', '{"seenVersion":"99.0.0"}', 1)`
     );
     const ours = await open(1280);
     await enter(ours);
@@ -1050,7 +1050,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
 
     // What the setup said before the choice holds.
     await admin.query(
-      "INSERT INTO people (id, name, role, created_at) VALUES ('person-rui', 'Rui Ficticio', 'admin', 1)"
+      `INSERT INTO people (id, name, role, prefs, created_at) VALUES ('person-rui', 'Rui Ficticio', 'admin', '{"seenVersion":"99.0.0"}', 1)`
     );
     const rui = await open(1280);
     await enter(rui, "Rui Ficticio");

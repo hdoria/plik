@@ -18,6 +18,7 @@ import { isPersonPictureContent } from '../../shared/person-picture'
 import { maskedEmail } from '../../shared/sign-in-email'
 import type { Invite, InviteInfo, Person, PersonAccess, Role, Settings } from '../../shared/types'
 import { cut } from '../clip'
+import { VERSION } from '../version'
 import { cleanName, hashSecret, MAX_NAME, nameLongError, nameTakenError, newKey } from '../people-rules'
 import { setEmail } from './person-emails'
 import { openInviteById, openSharedInvite } from './invite-rows'
@@ -38,6 +39,8 @@ const INVITE_PAGE_LIST = 6
 const READ = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
 const KEY = /^p_[\w-]{43}$/
 export { NAME_LOCK }
+// The news of a version are for whoever was here before it (seen-version.ts).
+const KNOWN: Pick<Settings, 'seenVersion'> = { seenVersion: VERSION }
 
 // What listeners hear once a join committed: who came in and who invited them. Never a key or a code.
 export interface PersonJoined {
@@ -166,7 +169,7 @@ export class PostgresPeople {
       const { rows } = await c.query<{ n: number }>('SELECT count(*)::int AS n FROM people')
       if (rows[0]!.n > 0) return 'This installation already has people (an owner, someone removed, or people restored from a copy): its owner is activated only once, in an empty installation'
       const id = randomUUID()
-      const person = (await c.query<PersonRow>("INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'owner', $3) RETURNING id, name, role, about, effective_access(id, access) AS access", [id, clean, now])).rows[0]!
+      const person = (await c.query<PersonRow>("INSERT INTO people (id, name, role, prefs, created_at) VALUES ($1, $2, 'owner', $3, $4) RETURNING id, name, role, about, effective_access(id, access) AS access", [id, clean, KNOWN, now])).rows[0]!
       await c.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), id, 'owner activation', now])
       await firstChannel(c, now)
       await addActivity(c, { personId: id, kind: 'owner.activated', target: id, at: now })
@@ -312,7 +315,8 @@ export class PostgresPeople {
       const prefs = {
         onboarding: { done: true, tour: { done: ['first'] }, guest: { ...(by ? { by: by.name, byId: invite.created_by } : {}), ...(about ? { about } : {}), at: now } },
         ...(view === 'leve' ? { viewMode: view } : {}),
-        ...(lang ? { language: lang } : {})
+        ...(lang ? { language: lang } : {}),
+        ...KNOWN
       }
       const id = randomUUID()
       await c.query('INSERT INTO people (id, name, role, about, prefs, access, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)', [id, clean, invite.role, about, prefs, invite.access, now])

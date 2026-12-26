@@ -16,13 +16,16 @@ import type { PostgresAiAccounts } from '../core/postgres/ai-accounts'
 import { endArrival } from '../core/postgres/arrival'
 import { firstSetup, putOffFirstSetup } from '../core/postgres/first-setup'
 import { Refusal } from '../core/postgres/refusal'
+import { saveSeenVersion } from '../core/postgres/seen-version'
 import { PostgresSharedInvites } from '../core/postgres/shared-invites'
 import { PostgresTeams } from '../core/postgres/teams'
+import { VERSION } from '../core/version'
 import { type AccessView, AdministrationRefusal, type RefusalCode } from '../shared/administration'
 import { L, LANGS } from '../shared/lang'
 import { isPersonalFold, isTheme } from '../shared/people-view'
 import { isSkin } from '../shared/skins'
 import { isPersonPictureContent } from '../shared/person-picture'
+import { compareVersions, isVersion } from '../shared/release-notes'
 import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { Method, Params, Result } from '../shared/rpc'
 import type { PairingLink } from '../shared/servers'
@@ -261,6 +264,16 @@ export function servePeople(
   })
   on('setMyTyping', async (person, { hidden }) => {
     await saveDisplay(person.id, { typingHidden: hidden })
+  })
+  // Never one newer than this server: its news come with that version.
+  on('setMySeenVersion', async (person, { version }) => {
+    if (!isVersion(version) || compareVersions(version, VERSION) > 0) {
+      throw new Refusal(REFUSED.invalid())
+    }
+    const saved = await saveSeenVersion(pool, person.id, version)
+    if (saved !== null) {
+      settingsOf(person.id, saved)
+    }
   })
 
   // What a new installation still lacks, for its owner (src/shared/first-setup.ts).
