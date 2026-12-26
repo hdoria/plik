@@ -11,7 +11,7 @@ import pg from 'pg'
 import type { Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
-import { PostgresAdministration } from '../src/core/postgres/administration'
+import { ADMINISTRATION_LOCK, PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import type { AiServices } from '../src/core/postgres/ai-services'
 import { FILES_RULE } from '../src/core/postgres/files-note'
@@ -363,6 +363,49 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
       const sent = refusal(share('@swap-one look', { shareFilesWith: [one.id] }))
       await expect(sent).resolves.toBe(L('core.postgresAgentFiles.otherAgents'))
       await expect(sent).resolves.not.toContain('swap')
+      await s.settle()
+      await expect(count(conversationId)).resolves.toBe(0)
+      expect(fake.bodies).toHaveLength(0)
+    }, 60_000)
+
+    it('refuses when the name passes to another agent while the send waits for that change', async () => {
+      const { conversationId, fake, one, s, share, two } = await place('wait')
+      const change = await sql.connect()
+      try {
+        await change.query('BEGIN')
+        await change.query('SELECT pg_advisory_xact_lock($1)', [ADMINISTRATION_LOCK])
+        const sent = refusal(share('@wait-one look', { shareFilesWith: [one.id] }))
+        await waitFor('the send waiting', async () => {
+          const { rowCount } = await sql.query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+          return rowCount === 1
+        })
+        await change.query("UPDATE agents SET handle = 'wait-old' WHERE id = $1", [one.id])
+        await change.query("UPDATE agents SET handle = 'wait-one' WHERE id = $1", [two.id])
+        await change.query('COMMIT')
+        await expect(sent).resolves.toBe(L('core.postgresAgentFiles.otherAgents'))
+      } finally {
+        await change.query('ROLLBACK')
+        change.release()
+      }
+      await s.settle()
+      await expect(count(conversationId)).resolves.toBe(0)
+      expect(fake.bodies).toHaveLength(0)
+    }, 60_000)
+
+    // The name passes on inside the send itself, so only its own transaction can tell.
+    it('checks the agents as the transaction that writes the message sees them', async () => {
+      const { conversationId, fake, one, s, share, two } = await place('inside')
+      await sql.query(`CREATE FUNCTION proof_swap() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+        UPDATE public.agents SET handle = 'inside-old' WHERE id = '${one.id}';
+        UPDATE public.agents SET handle = 'inside-one' WHERE id = '${two.id}';
+        RETURN NEW; END $$`)
+      await sql.query(`CREATE TRIGGER proof_swap AFTER INSERT ON messages FOR EACH ROW WHEN (NEW.text = '@inside-one look') EXECUTE FUNCTION proof_swap()`)
+      try {
+        await expect(refusal(share('@inside-one look', { shareFilesWith: [one.id] }))).resolves.toBe(L('core.postgresAgentFiles.otherAgents'))
+      } finally {
+        await sql.query('DROP TRIGGER proof_swap ON messages')
+        await sql.query('DROP FUNCTION proof_swap()')
+      }
       await s.settle()
       await expect(count(conversationId)).resolves.toBe(0)
       expect(fake.bodies).toHaveLength(0)
