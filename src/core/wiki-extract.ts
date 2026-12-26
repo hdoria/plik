@@ -148,7 +148,9 @@ function numberText(n: number, format: string): string {
     return String(n)
   }
   const amount = amountText(n, digits)
-  return money.index < format.search(/General|[0#?]/u) ? `${sign} ${amount}` : `${amount} ${sign}`
+  // Where the number goes, past what only looks like it in quotes or brackets.
+  const at = format.replaceAll(/"[^"]*"|\[[^\]]*\]/gu, (words) => ' '.repeat(words.length)).search(/General|[0#?]/u)
+  return money.index < at ? `${sign} ${amount}` : `${amount} ${sign}`
 }
 
 // A spreadsheet's cell as it reads in the sheet. ExcelJS gives an object for formatted text, a link, an error and a
@@ -185,7 +187,10 @@ async function withWordsQuoted(data: Buffer): Promise<Buffer> {
   const { default: JSZip } = await import('jszip')
   const zip = await JSZip.loadAsync(data)
   const styles = (await zip.file('xl/styles.xml')?.async('string')) ?? ''
-  const quoted = styles.replaceAll(/formatCode="[^"]*"/gu, (code) => code.replaceAll(/\\(?<word>[%dhmsy])/giu, '&quot;$<word>&quot;'))
+  const quoted = styles.replaceAll(/formatCode="[^"]*"/gu, (code) =>
+    // What is in quotes already stays as it is.
+    code.replaceAll(/&quot;.*?&quot;|\\(?:&quot;|.)/gu, (part) => (/^\\[%dhmsy]$/iu.test(part) ? `&quot;${part.slice(1)}&quot;` : part))
+  )
   return quoted === styles ? data : await zip.file('xl/styles.xml', quoted).generateAsync({ compression: 'DEFLATE', type: 'nodebuffer' })
 }
 
