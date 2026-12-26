@@ -286,9 +286,9 @@ function DefaultModel({ settings }: { settings: AiSettings }): ReactNode {
   );
 }
 
-// The settings as the server has them now, whether they could not be read, and
-// how to ask again.
-function useAiSettings(): [AiSettings | null, boolean, () => void] {
+// The settings as the server has them now, how many times they could not be read
+// since, and how to ask again.
+function useAiSettings(): [AiSettings | null, number, () => void] {
   const rev = useStore((s) => s.aiRev);
   // How many agents chose each provider is in the list too.
   const chosen = useStore((s) =>
@@ -300,7 +300,7 @@ function useAiSettings(): [AiSettings | null, boolean, () => void] {
       .join(",")
   );
   const [settings, setSettings] = useState<AiSettings | null>(null);
-  const [unread, setUnread] = useState(false);
+  const [lost, setLost] = useState(0);
   const [tries, setTries] = useState(0);
   useEffect(
     () =>
@@ -308,12 +308,12 @@ function useAiSettings(): [AiSettings | null, boolean, () => void] {
         async () => await call("aiSettings"),
         (found) => {
           setSettings(found);
-          setUnread(false);
+          setLost(0);
         },
-        (again, lost) => {
+        (again, before) => {
           // The first one lost is not worth a word: the next is on its way.
-          if (lost > 0 || !again) {
-            setUnread(true);
+          if (before > 0 || !again) {
+            setLost((n) => n + 1);
           }
         }
       ),
@@ -322,7 +322,7 @@ function useAiSettings(): [AiSettings | null, boolean, () => void] {
   );
   return [
     settings,
-    unread,
+    lost,
     () => {
       setTries((n) => n + 1);
     },
@@ -332,7 +332,7 @@ function useAiSettings(): [AiSettings | null, boolean, () => void] {
 // Every account agents answer through, added from one button: subscriptions,
 // then providers' keys, then the model that answers by default.
 export function AiProvidersCard(): ReactNode {
-  const [settings, unread, retry] = useAiSettings();
+  const [settings, lost, retry] = useAiSettings();
   const [adding, setAdding] = useState(false);
   // The provider whose key is being replaced.
   const [typing, setTyping] = useState<KeyProvider | null>(null);
@@ -361,8 +361,8 @@ export function AiProvidersCard(): ReactNode {
       lead={L("ui.aiProviders.lead")}
       title={L("ui.aiProviders.title")}
     >
-      {unread && <LoadFailed retry={retry} />}
-      {settings === null && !unread && (
+      <LoadFailed lost={lost} name={L("ui.aiProviders.title")} retry={retry} />
+      {settings === null && lost === 0 && (
         <p className="muted small" role="status">
           {L("ui.account.loading")}
         </p>

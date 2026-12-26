@@ -283,10 +283,13 @@ export const AgentMemories = ({
     [agentId]
   );
   const answer = useAnswer(read, rev);
-  const { failed, value } = answer;
+  const { lost, value } = answer;
   const found = value?.memories.filter((m) => hit?.(m) ?? true) ?? [];
   const lacks =
-    value !== undefined && !failed && found.length === 0 && none !== undefined;
+    value !== undefined &&
+    lost === 0 &&
+    found.length === 0 &&
+    none !== undefined;
   return (
     <>
       {!lacks && head}

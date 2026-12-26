@@ -96,7 +96,7 @@ const Asked = ({
     [id]
   );
   // The store lists every routine anew when one changes, or when who reads or answers does.
-  const { found, retry, said } = useReadAgain(read, routine);
+  const { found, retry, said, times } = useReadAgain(read, routine);
   useLayoutEffect(() => {
     onSize?.();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the first two say what it shows is another
@@ -112,7 +112,7 @@ const Asked = ({
       {/* It stays from the wait to the answer, so a screen reader says the answer too. A failure is said apart, and
           empties it: a list from before says nothing of now once the server can't be asked. */}
       <div role="status">{!said && shown}</div>
-      {said && <NoAnswerCame onRetry={retry} />}
+      {said && <NoAnswerCame lost={times} onRetry={retry} />}
     </Place>
   );
 };

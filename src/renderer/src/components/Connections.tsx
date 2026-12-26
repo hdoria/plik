@@ -133,31 +133,31 @@ function Dialogs({
 export function ConnectionsCard(): ReactNode {
   const rev = useStore((s) => s.connectionsRev);
   const [view, setView] = useState<ConnectionsView | null>(null);
-  const [unread, setUnread] = useState(false);
+  const [lost, setLost] = useState(0);
   const [tries, setTries] = useState(0);
   const [open, setOpen] = useState<Open | null>(null);
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = async (lost: number): Promise<void> => {
+    const read = async (before: number): Promise<void> => {
       try {
         const found = await call("connections");
         if (live) {
           setView(found);
-          setUnread(false);
+          setLost(0);
         }
       } catch (error) {
         if (!live) {
           return;
         }
-        const wait = againIn(error, lost);
+        const wait = againIn(error, before);
         // The first one lost is not worth a word: the next is on its way.
-        if (lost > 0 || wait === undefined) {
-          setUnread(true);
+        if (before > 0 || wait === undefined) {
+          setLost((n) => n + 1);
         }
         if (wait !== undefined) {
           timer = setTimeout(() => {
-            read(lost + 1).catch(failed);
+            read(before + 1).catch(failed);
           }, wait);
         }
       }
@@ -188,14 +188,14 @@ export function ConnectionsCard(): ReactNode {
         lead={L("ui.connections.lead")}
         title={L("ui.connections.title")}
       >
-        {unread && (
-          <LoadFailed
-            retry={() => {
-              setTries((n) => n + 1);
-            }}
-          />
-        )}
-        {view === null && !unread && (
+        <LoadFailed
+          lost={lost}
+          name={L("ui.connections.title")}
+          retry={() => {
+            setTries((n) => n + 1);
+          }}
+        />
+        {view === null && lost === 0 && (
           <p className="muted small" role="status">
             {L("ui.account.loading")}
           </p>
