@@ -12,13 +12,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { hashSecret } from "../src/core/people-rules";
 import { catalogs } from "../src/shared/lang";
+import { PRODUCT } from "../src/shared/product";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { withoutFirstSetup } from "./helpers/first-setup";
 
 const LATE = 60_000;
 const SHOTS = process.env.LANGUAGE_SHOTS ?? "";
-const NAME = "Pomar";
+const NAME = PRODUCT.displayName;
 const LOADING = {
   en: `Loading ${NAME}`,
   pt: `Carregando ${NAME}`,
@@ -140,7 +141,7 @@ const lose = async (
 
 describe.skipIf(!builtServerReady)("the page in each one's language", () => {
   beforeAll(async () => {
-    server = await builtServer(NAME);
+    server = await builtServer("Pomar");
     server.command("owner", "Ana Prado");
     await server.start({});
     await withoutFirstSetup(server.admin);

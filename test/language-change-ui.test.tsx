@@ -266,6 +266,36 @@ describe("a page that came with one language", () => {
   });
 });
 
+// A part of the app may be read before the texts are kept
+// (src/renderer/src/languages.ts), and what it said then would stay an id.
+describe("the app, as it is read", () => {
+  it("says nothing before it draws", async () => {
+    const said: string[] = [];
+    vi.doMock(import("../src/shared/lang"), async (original) => {
+      const real = await original();
+      return {
+        ...real,
+        L: (id, values) => {
+          said.push(id);
+          return real.L(id, values);
+        },
+      };
+    });
+    try {
+      const page = await openPage();
+      const drawn = said.length;
+      expect(page.now().save).toBe(SAVE.pt);
+      expect(said.length).toBeGreaterThan(drawn);
+      vi.resetModules();
+      said.length = 0;
+      await import("../src/renderer/src/App");
+      expect(said).toStrictEqual([]);
+    } finally {
+      vi.doUnmock("../src/shared/lang");
+    }
+  });
+});
+
 describe("a language chosen on another device", () => {
   it("shows once its texts are here, and never without them", async () => {
     const page = await openPage();

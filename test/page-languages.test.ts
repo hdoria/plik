@@ -173,6 +173,25 @@ describe("the page of whoever opens it", () => {
   });
 });
 
+// The page has the texts of one: said in another, they would be ids.
+describe("the page's code", () => {
+  it("speaks no other language for a moment: what it knows in all goes by isSaidIn", () => {
+    const speaking = ["renderer/src", "shared"].flatMap((folder) =>
+      readdirSync(path.join(SOURCE, folder), {
+        encoding: "utf-8",
+        recursive: true,
+      })
+        .filter((file) => /\.tsx?$/u.test(file) && file !== "lang.ts")
+        .filter((file) =>
+          /\binLang\b/u.test(
+            readFileSync(path.join(SOURCE, folder, file), "utf-8")
+          )
+        )
+    );
+    expect(speaking).toStrictEqual([]);
+  });
+});
+
 describe("a language's file, read by a page that is open", () => {
   const file = textsFile({ code: "en", texts: { "ui.a": 'He said "hi";' } });
 
