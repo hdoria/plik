@@ -552,7 +552,7 @@ describe("a proposal nobody could approve for now", () => {
     [
       "who answers there",
       () => ({
-        conversation: { ...dm(), answers: "mentions" },
+        conversation: { ...dm(), answers: "mention" },
         type: "conversation",
       }),
     ],

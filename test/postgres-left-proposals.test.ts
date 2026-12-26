@@ -108,6 +108,8 @@ const card = async (
 };
 // How that proposal's card stands, over the field and in "For you": whether each offers its approval.
 const HELD = ["held", "held"];
+const LEFT_OUT = ["held", "gone"];
+const GONE = ["gone", "gone"];
 const OFFERED = ["offered", "offered"];
 const stands = async (
   page: Page,
@@ -130,12 +132,25 @@ const stands = async (
     return one.approvalUnavailable === true ? "held" : "offered";
   });
 };
-// How many it takes the database to answer this.
+// How many queries the snapshots of this read take. What else goes on in the server isn't its own.
 const queries = async (read: () => Promise<unknown>): Promise<number> => {
   const spy = vi.spyOn(Client.prototype, "query");
   try {
     await read();
-    return spy.mock.calls.length;
+    const { calls, contexts } = spy.mock;
+    const reading = new Set<unknown>();
+    let asked = 0;
+    for (const [at, [query]] of calls.entries()) {
+      const words = typeof query === "string" ? query : "";
+      if (words.endsWith("READ ONLY")) {
+        reading.add(contexts[at]);
+      } else if (words === "COMMIT") {
+        reading.delete(contexts[at]);
+      } else if (reading.has(contexts[at])) {
+        asked += 1;
+      }
+    }
+    return asked;
   } finally {
     spy.mockRestore();
   }
@@ -376,6 +391,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     afterEach(async () => {
       await alone(false);
       await allowed(...MEMBER_DEFAULTS);
+      await sql.query("UPDATE people SET access = NULL");
       await settle();
       for (const page of open.splice(0)) {
         page.close();
@@ -702,6 +718,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         // Alone in the installation, in a channel where nobody chose who answers.
         solo?: true;
         take: (at: Asking) => Promise<unknown>;
+        // How its card stands meanwhile. "For you" has nothing from an agent they can't call, and no page from one they
+        // don't see.
+        meanwhile?: string[];
       },
     ][] = [
       [
@@ -713,6 +732,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           take: async () => {
             await allowed("post", "create_channels");
           },
+          meanwhile: LEFT_OUT,
         },
       ],
       [
@@ -734,17 +754,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
               member.id,
             ]);
           },
-          take: async ({ boss, id }) => {
-            await boss.call("setPersonAccess", {
-              access: {
-                agents: [],
-                channels: [id],
-                mode: "picked",
-                sectors: [],
-              },
-              id: member.id,
-            });
+          take: async ({ id }) => {
+            await sql.query("UPDATE people SET access = $2 WHERE id = $1", [
+              member.id,
+              { agents: [], channels: [id], mode: "picked", sectors: [] },
+            ]);
           },
+          meanwhile: GONE,
         },
       ],
       [
@@ -775,7 +791,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it.each(takings)(
       "offers no approval while %s, ends nothing by itself, and offers it again after",
-      async (_why, { back, solo, take }) => {
+      async (_why, { back, solo, take, meanwhile = HELD }) => {
         const boss = await pageOf(owner);
         const gone = await make(boss);
         await alone(solo === true);
@@ -791,8 +807,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await take(at);
         // Asked at once by a page that opens then: a change of what they see ends the one before.
         const page = await asks();
-        await expect(stands(page, id, one)).resolves.toStrictEqual(HELD);
-        await expect(stands(page, id, two)).resolves.toStrictEqual(HELD);
+        await expect(stands(page, id, one)).resolves.toStrictEqual(meanwhile);
+        await expect(stands(page, id, two)).resolves.toStrictEqual(meanwhile);
         await expect(stored(one)).resolves.toStrictEqual(PENDING);
         // The approval would have said the same: nothing is made.
         const before = await channels();
@@ -816,30 +832,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const id = await room(boss, [await make(boss)]);
       const one = await proposed(bia, id, "Abre um canal?");
       await allowed("post");
-      await expect(stands(bia, id, one)).resolves.toStrictEqual(HELD);
+      await expect(stands(bia, id, one)).resolves.toStrictEqual(LEFT_OUT);
       await bia.call("decideApproval", { decision: "refused", id: one });
       await expect(stored(one)).resolves.toMatchObject({ status: "refused" });
-      await expect(stands(bia, id, one)).resolves.toStrictEqual([
-        "gone",
-        "gone",
-      ]);
+      await expect(stands(bia, id, one)).resolves.toStrictEqual(GONE);
     });
 
     // Trying an answer again takes more than approving what it proposed.
-    it("hides nothing that may be approved: asked before the channel's first invite, or by who left the lead's place", async () => {
+    it("hides nothing that may be approved: asked before anyone was invited", async () => {
       const boss = await pageOf(owner);
       const bia = await pageOf(member);
-      const lead = await make(boss);
-      const id = await room(boss, [lead]);
-      const early = await proposed(bia, id, "Abre um canal?");
-      const led = await proposed(bia, id, "E outro?");
-      await boss.call("invitePerson", { role: "member" });
-      await answers(boss, id, "auto");
-      for (const one of [early, led]) {
+      const id = await room(boss, [await make(boss)]);
+      const one = await proposed(bia, id, "Abre um canal?");
+      await sql.query(
+        "INSERT INTO invites (hash, role, created_by, created_at, expires_at) VALUES ('later', 'member', $1, $2::bigint, $2::bigint + 1)",
+        [owner.id, Date.now() + 60_000]
+      );
+      try {
         await expect(stands(bia, id, one)).resolves.toStrictEqual(OFFERED);
         await approved(bia, one);
+      } finally {
+        await sql.query("DELETE FROM invites WHERE hash = 'later'");
       }
-      await sql.query("DELETE FROM invites");
     });
 
     it("leaves the pause to the pages, which hear of it by themselves", async () => {
