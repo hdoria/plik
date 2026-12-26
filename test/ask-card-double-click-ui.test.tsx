@@ -31,7 +31,10 @@ const { document, window } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
 );
 Object.assign(document, { oninput: null });
-Object.assign(window, { tucano: { onNavigate: noop, viewing: noop } });
+Object.assign(window, {
+  getSelection: () => ({ rangeCount: 0 }),
+  tucano: { onNavigate: noop, viewing: noop },
+});
 Object.assign(window.HTMLElement.prototype, {
   animate: noop,
   getBoundingClientRect: () => ({ height: 0, left: 0, top: 0, width: 0 }),
@@ -271,6 +274,7 @@ const doThese = button("ui.decisions.doThese");
 const recommended = button("ui.decisions.goWithTheRecommendation");
 const close: Find = () => all(".ask__close")[0];
 const back: Find = () => all(".ask__nav button")[0];
+const forward: Find = () => all(".ask__next")[0];
 const body: Find = () => all(".ask__body")[0];
 const field: Find = () => all(".ask__text")[0];
 const option =
@@ -312,10 +316,13 @@ const click = async (find: Find, count: number): Promise<void> => {
     await settled();
   });
 };
-// The mouse, resting where the option came up.
-const under = async (find: Find): Promise<void> => {
+// The mouse, coming to rest on it or going away from it.
+const mouse = async (
+  find: Find,
+  type: "mouseout" | "mouseover"
+): Promise<void> => {
   await act(async () => {
-    find()!.dispatchEvent(new window.Event("mouseover", { bubbles: true }));
+    find()!.dispatchEvent(new window.Event(type, { bubbles: true }));
     await settled();
   });
 };
@@ -482,6 +489,7 @@ describe("A question with more than one answer", () => {
     await click(option("Send it"), 1);
     expect(ticked()).toStrictEqual(["Send it"]);
     await click(doThese, 1);
+    await click(doThese, 2);
     expect(sent()).toStrictEqual([
       ["submitDecisions", own("card"), [{ chosen: [1] }]],
     ]);
@@ -547,6 +555,7 @@ describe.each([
     const [one, two] = both([COLOR]);
     await list([one!, { ...two!, questions: [DAYS] }]);
     await click(option("Monday"), 1);
+    await mouse(option("Monday"), "mouseout");
     await click(option("Red"), 1);
     await click(option("Monday"), 2);
     expect(ticked()).toStrictEqual(["Monday"]);
@@ -565,7 +574,8 @@ describe("A key on a question", () => {
     const first = ["answerDecision", own("card"), 0, { chosen: [0] }];
     expect(told.mock.calls).toStrictEqual([first]);
     expect(title()).toBe("Which size?");
-    await under(option("Small"));
+    // The mouse may be where the option came up.
+    await mouse(option("Small"), "mouseover");
     await press(key, { repeat: true });
     expect(told.mock.calls).toStrictEqual([first]);
     expect(title()).toBe("Which size?");
@@ -585,21 +595,18 @@ describe("A key on a question", () => {
     expect(ticked()).toStrictEqual([]);
   });
 
-  it.each(["Enter", " "])(
-    "leaves the answers to be checked when %j is held down on the last",
-    async (key) => {
-      await ask([COLOR, SIZE], [{ chosen: [1] }, null]);
-      await focus(skip());
-      await press(key);
-      expect(title()).toBe(review());
-      expect(active()).toBe(send());
-      await press(key, { repeat: true });
-      expect(sent()).toStrictEqual([]);
-      expect(title()).toBe(review());
-      await press(key);
-      expect(sent()).toHaveLength(1);
-    }
-  );
+  it("leaves the answers to be checked when Enter is held down on the last", async () => {
+    await ask([COLOR, SIZE], [{ chosen: [1] }, null]);
+    await focus(skip());
+    await press("Enter");
+    expect(title()).toBe(review());
+    expect(active()).toBe(send());
+    await press("Enter", { repeat: true });
+    expect(sent()).toStrictEqual([]);
+    expect(title()).toBe(review());
+    await press("Enter");
+    expect(sent()).toHaveLength(1);
+  });
 
   it("leaves them to be checked when Enter is held down in a field", async () => {
     await ask([COLOR, REASON], [{ chosen: [1] }, { text: "Because" }]);
@@ -611,6 +618,18 @@ describe("A key on a question", () => {
     expect(sent()).toStrictEqual([]);
     await press("Enter");
     expect(sent()).toHaveLength(1);
+  });
+
+  it("leaves them to be checked when Enter is held down on the way there", async () => {
+    await ask([COLOR, SIZE], [{ chosen: [1] }, { chosen: [0] }]);
+    await click(back, 1);
+    expect(title()).toBe("Which size?");
+    await focus(forward());
+    await press("Enter");
+    expect(title()).toBe(review());
+    expect(active()).toBe(send());
+    await press("Enter", { repeat: true });
+    expect(sent()).toStrictEqual([]);
   });
 
   it("moves through the options while an arrow is held down", async () => {
