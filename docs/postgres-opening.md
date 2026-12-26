@@ -57,9 +57,9 @@ One answer brings the runs from `from` until `before`, each with its whole threa
 
 The last runs come routine by routine, from the index `messages_by_routine` ([migration 0104](../db/migrations/0104_messages_by_routine.sql)), in each conversation where the routine ran and the person reads. So finding them takes as long after 100,000 runs as after 10,000, with a routine that runs once a month next to one that runs every hour, or one that ran for a year where the person can't read, or before their history limit.
 
-`from` and `before` are whole numbers of milliseconds that a page can hold exactly. Anything else is refused before the database reads it.
+`from` and `before` are whole numbers of milliseconds that a page can hold exactly. Anything else is refused before the database reads it. The `before` of `olderMessages` is checked the same way.
 
-It gives out what `olderMessages` would: only runs in conversations the person reads, and from the history limit on, with nothing that says there were others. And only of the routines they see, the ones the page draws. Runs of a deleted routine, or of someone else's personal one, come only with the conversation's pages, so nothing here tells one from the other. A routine that starts to be shown to someone while their page is open has its older runs there at the next opening.
+`routineRuns` gives out what `olderMessages` would: only runs in conversations the person reads, and from the history limit on, with nothing that says there were others. And only of the routines they see, the ones the page draws. Runs of a deleted routine, or of someone else's personal one, come only with the conversation's pages, so nothing here tells one from the other. A routine that starts to be shown to someone while their page is open has its older runs there at the next opening.
 
 A page keeps what it read until the next opening, and never asks twice for the same days. If the runs don't come, it says so and offers to try again, since days without them would read as days without a run. A page asks nothing of a server from before this call.
 
@@ -170,6 +170,7 @@ Compare latency only between runs on the same machine under the same load.
 ## Limits
 
 - On a server from before `routineRuns`, a page opened from a newer one draws only the runs its opening brought.
+- After an update, a page in a browser may still have the code of the version before. One that was open loads itself again once the server answers, and comes back with the new code. But a page that gets its first line of events (`/events`) from the new server doesn't know that anything changed: its files had just come when the older server stopped, or the browser brought it back from what it keeps, as Back does. It has the older code until someone reloads it or its line drops. When that code is from before `routineRuns`, older runs are missing from the routines page, and a routine's card counts too few. Nothing is lost on the server. `test/postgres-page-update.test.ts` checks this in Chromium.
 - The historical table covers people, conversations, unread counts and message pages. The server adds the [inbox](postgres-agents.md#inbox) to the web snapshot.
 - An open request can fall outside the first page. Its author still receives the request and any answer needed for a board card, subject to current history limits. This does not pull in the entire thread.
 - Paging back (`olderMessages`) and threads (`threadMessages`) are checked outside the timed openings. Search is outside this proof.
