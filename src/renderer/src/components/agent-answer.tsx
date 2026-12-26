@@ -131,11 +131,11 @@ const LostFocus = createContext<RefObject<boolean> | undefined>(undefined);
 // (Place, WhatCame) has the focus then. React calls what this returns just before
 // it takes the element off the page, the last moment the browser still says where
 // the focus is.
-export const useLeaving = (): ((el: HTMLElement) => () => void) => {
+export const useLeaving = (): ((el: HTMLElement | null) => () => void) => {
   const lost = useContext(LostFocus);
   return useCallback(
-    (el: HTMLElement) => () => {
-      if (lost !== undefined && el.contains(document.activeElement)) {
+    (el: HTMLElement | null) => () => {
+      if (lost !== undefined && el?.contains(document.activeElement) === true) {
         lost.current = true;
       }
     },
