@@ -890,6 +890,12 @@ describe("the focus in a sheet", () => {
         )
     );
     expect(added.mock.calls.map(([type]) => type)).toContain("keyup");
+    // Before the page hears it, which is how a held Enter is kept from a field.
+    expect(added.mock.calls).toContainEqual([
+      "keydown",
+      expect.any(Function),
+      true,
+    ]);
     expect(left).toStrictEqual([]);
     Object.assign(window, { addEventListener, removeEventListener });
   });

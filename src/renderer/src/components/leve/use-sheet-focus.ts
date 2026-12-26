@@ -40,13 +40,13 @@ const keepTab = (box: HTMLElement, event: KeyboardEvent): void => {
 
 // Follows Enter from when a sheet opens, and returns what to call as it closes.
 // One still held down at either moment would act on what has the focus by now:
-// as it opens, a field, which sends the sheet before anything is typed; as it
-// closes, as a rule what opened the sheet, which opens it again. Until it is let
-// go, it does nothing. Space needs none of this: it presses a button only as it
-// is let go.
+// as it opens, a field, which would send the sheet before anything is typed, or
+// a button; as it closes, as a rule what opened the sheet, which would open it
+// again. Until it is let go, it does nothing. Space needs none of this: it
+// presses a button only as it is let go.
 const followEnter = (): (() => void) => {
-  // Held down now, it would be since before the sheet opened: a repeat comes
-  // with no press before it.
+  // Until Enter is pressed or let go with the sheet open: a repeat before that
+  // is of a press older than the sheet.
   let isOlder = true;
   let isDown = false;
   let isClosed = false;
@@ -155,8 +155,8 @@ export function useSheetFocus(onClose: () => void): RefCallback<HTMLElement> {
           event.repeat &&
           here?.matches("button") === true
         ) {
-          // Held down since it pressed another button of the sheet: it would press
-          // the one that has the focus now, which may be the answer to a question.
+          // Held down since it pressed a button of the sheet: it would press the
+          // one that has the focus now, which may be the answer to a question.
           event.preventDefault();
         }
       };
