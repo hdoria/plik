@@ -1233,7 +1233,9 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
   const hadTrigger = useWayBack<Trigger | undefined>()
   const startOn = (k: 'clock' | Trigger['kind']): Trigger | undefined => {
     const had = hadTrigger(t?.kind ?? 'clock', t, k)
-    if (k === 'clock' || had) {
+    // Left before there was a connector to read, it had nothing: there may be one by now.
+    const empty = had?.kind === 'poll' && had.connectorId === ''
+    if (k === 'clock' || (had && !empty)) {
       return had
     }
     return k === 'poll' ? pollTrigger() : k === 'quiet' ? { kind: 'quiet', minutes: 30 } : { kind: 'webhook', token: '' }

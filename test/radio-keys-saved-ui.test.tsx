@@ -626,13 +626,16 @@ describe("the way back in a form", () => {
     schedule: { days: [1, 3], time: "09:00", times: ["09:00", "14:00"] },
     scope: "me",
   };
-  const edit = async (routine: Routine): Promise<void> => {
+  const edit = async (
+    routine: Routine,
+    connectors: Connector[] = [TASKS, { ...READS, id: "t2" }]
+  ): Promise<void> => {
     await open({
       group: "",
       show: () => <RoutinesPage />,
       state: {
         agents: [LIA, THEO],
-        connectors: [TASKS, { ...READS, id: "t2" }],
+        connectors,
         conversations: ROOMS,
         routines: [routine],
       },
@@ -705,6 +708,19 @@ describe("the way back in a form", () => {
       routine: {
         schedule: { days: [1, 2, 3, 4, 5], times: ["09:00", "14:00"] },
       },
+    });
+  });
+
+  it("takes a connector that got there after the option was left", async () => {
+    await edit(WEEKLY, []);
+    await around("When it runs", "ArrowRight");
+    await settled(() => {
+      state = { ...state, connectors: [{ ...READS, id: "t2" }] };
+      root.render(<RoutinesPage />);
+    });
+    await press("ArrowRight");
+    await expect(saved()).resolves.toMatchObject({
+      routine: { trigger: { connectorId: "t2", kind: "poll" } },
     });
   });
 
