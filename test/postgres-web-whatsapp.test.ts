@@ -147,7 +147,8 @@ describe.skipIf(!enabled)('WhatsApp on the PostgreSQL web server', () => {
     await expect(owner.call('whatsappSetAccess', { ...before, access: [] })).rejects.toMatchObject({ code: 'changed' })
     await expect(owner.call('whatsappHistory', { ...reviewed, chat: '303@lid' })).rejects.toThrow()
     await expect(owner.call('whatsappAdd', { number })).rejects.toMatchObject({ code: 'limit' })
-    // Whoever doesn't administer hears no code, of a number that changed or not.
+    // Whoever doesn't administer hears only that, with no code, whether the number changed or not.
+    await expect(member.call('whatsappRemove', before)).rejects.toThrow(/admin/iu)
     await expect(member.call('whatsappRemove', before)).rejects.not.toHaveProperty('code')
     await expect(member.call('whatsappRemove', reviewed)).rejects.not.toHaveProperty('code')
     for (const [method, params] of Object.entries(calls)) await expect(member.call(method, params && 'id' in params ? { ...params, ...reviewed } : params), method).rejects.toThrow(/admin/i)
