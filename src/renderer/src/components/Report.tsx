@@ -86,6 +86,11 @@ function WeeklyReport(): ReactNode {
   }, [pg, report, thisWeek])
 
   const failed = reading === 'failed'
+  // It waits from the press on: an answer that fails at once would otherwise find the same failure still there, and not be said.
+  const askAgain = (): void => {
+    setReading('asked')
+    setRetry((n) => n + 1)
+  }
   const active = report?.agents.filter((a) => a.total.replies > 0).sort((a, b) => b.total.replies - a.total.replies) ?? []
   const quiet = report?.agents.filter((a) => a.total.replies === 0) ?? []
 
@@ -125,7 +130,7 @@ function WeeklyReport(): ReactNode {
         </div>
       }
     >
-      <LoadFailed className="read-empty" lost={failed ? 1 : 0} name={L('ui.report.report')} retry={() => { setRetry((n) => n + 1) }} text={L('ui.report.loadFailed')} waits={reading === 'asked'} />
+      <LoadFailed className="read-empty" lost={failed ? 1 : 0} name={L('ui.report.report')} retry={askAgain} text={L('ui.report.loadFailed')} waits={reading === 'asked'} />
       {failed ? null : !report ? (
         <p className="read-empty">{L('ui.report.doingTheMath')}</p>
       ) : (

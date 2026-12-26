@@ -687,6 +687,11 @@ function DeleteTeamDialog({ team, onDelete, onClose }: { team: TeamView; onDelet
     ...known.channels.map((x) => ({ ...x, name: channelNames(conversations).get(x.id) })),
     ...known.agents.map((x) => ({ ...x, name: agentNames(agents).get(x.id) }))
   ].filter((r) => r.name)
+  // It waits from the press on: an answer that fails at once would otherwise find the same failure still there, and not be said.
+  const askAgain = (): void => {
+    setLost(null)
+    setTries((n) => n + 1)
+  }
   const go = (): void => {
     setBusy(true)
     setError('')
@@ -695,7 +700,7 @@ function DeleteTeamDialog({ team, onDelete, onClose }: { team: TeamView; onDelet
   }
   return (
     <Modal title={L('ui.teams.deleteNamed', { team: team.name })} className="team-delete" onClose={onClose}>
-      <LoadFailed lost={lost === 'failed' ? 1 : 0} name={L('ui.teams.whatIsLost')} retry={() => { setTries((n) => n + 1) }} text={L('ui.teams.lossUnknown')} waits={!known} />
+      <LoadFailed lost={lost === 'failed' ? 1 : 0} name={L('ui.teams.whatIsLost')} retry={askAgain} text={L('ui.teams.lossUnknown')} waits={!known} />
       {lost !== 'failed' && (
         <p role="status" className="small modal__lead">{known ? L('ui.teams.deleteImpact', { n: known.people.length }) : L('ui.teams.readingLosses')}</p>
       )}
