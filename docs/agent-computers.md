@@ -85,7 +85,7 @@ To see what the link says, run `docker compose --file deploy/runner.yaml logs li
 | Not isolated | Run the check above on that machine. It says what each box reaches |
 | An environment didn't answer the check | Wait a minute, since the link checks it again. If it stays so, see whether the box is running with `docker compose --file deploy/runner.yaml ps` |
 
-When you update the server, build both images again from the same version and start the runner again. A server answers only a link that speaks as it does. To any other, the link's log says `The server doesn't answer. Trying again`.
+When you update the server, build the images again from the same version and start the runner again. A server refuses a link whose question it can't read, and that link's log says `The server doesn't answer. Trying again`.
 
 ## Who may use it
 
@@ -157,7 +157,7 @@ While it answers, the agent may write a bash script and get back what it printed
 - **What isn't checked.** The server reads those lists, not what is inside. An Office file is an archive too: a part it doesn't list goes with it, and only comes out if someone unpacks it. A spreadsheet made there keeps its formulas and its links to other files and addresses, unlike one the agent writes without a computer. Open it with the care you would give a file from someone else.
 - **What ends it before.** The person stops the answer, the answer runs out of time, the server stops, or [someone may no longer use it](#who-may-use-it).
 - **One source.** An answer that ran a script reads no [connected service](postgres-connectors.md#in-an-answer) and no [web page](postgres-agents.md#reading-a-web-page), and one that read either runs nothing. A script goes with the wiki, documents and skills, never with a search of the person's notes or of earlier threads. An answer that starts over, because a page it had read was edited, forgets what it ran and counts as new. This keeps text from outside from choosing what runs, and what is in a file from going to a service.
-- **No action by itself.** After a script, the agent can't propose a channel, a to-do, a routine, a page of the wiki or a document in that answer. It can still ask to change something in a connected service, which a person reads and approves. The card then says that code may have run before, since what is written in a file can shape what the agent asks for. Once decided it still says so, as what happened, and [so does the history](postgres-connectors.md#what-is-stored). It says so when this answer ran a script, and when another of the same conversation asked to run one, however long ago. A picture, a PDF or a web page the model read has [its own notice](postgres-connectors.md#approve-a-change). The card says nothing of what came from another conversation, through the person's notes, the wiki or a document.
+- **No action by itself.** After a script, the agent can't propose a channel, a to-do, a routine, a page of the wiki or a document in that answer. It can still ask to change something in a connected service, which a person reads and approves. The card then says that code may have run before, since what is written in a file can shape what the agent asks for. Once decided it still says so, as what happened, and [so does the history](postgres-connectors.md#what-is-stored). It says so when this answer ran a script, and when another of the same conversation asked to run one, however long ago. A file, a document, a web page or a connected service the model read has [its own notice](postgres-connectors.md#approve-a-change). The card says nothing of what came from another conversation, through the person's notes or the wiki.
 - **Where it never runs.** Routines, new attempts at an answer, and answers to messages that called no one.
 - **One for each person.** While an answer to someone has a computer open, their other answers don't get one, so nobody takes every box. This includes two agents called in the same message: the second is told that the computer is in use. Neither is told that it is this person's, since in a channel others would read that they have another conversation going.
 - **When there is none.** With every box in use, or with the computer gone, the agent is told so and says it in the answer. The server never repeats a script.
@@ -176,6 +176,10 @@ While a script runs, the person sees **Running code** beside the agent's name. T
 ## When the connection drops
 
 If the server or the link goes away for 60 seconds, each ends what was open. The server never repeats a step by itself.
+
+A step can also be lost on its way when the connection drops for a moment. Each time the link asks what to do, it says which steps came with the last answer. The server fails the ones that didn't come, and their environments end. A step that came goes on.
+
+A link from an earlier version doesn't say it. It works as it did, but a step lost on its way to it fails only when its time runs out: a bit over a minute to open an environment, two for a file, and the script's own time and 30 seconds more for a script. To change that, build the images again from the server's version and start the runner again.
 
 A [restored copy](postgres-restore.md#connecting-the-agents-computer-again) has no runner, and no agent has access.
 
