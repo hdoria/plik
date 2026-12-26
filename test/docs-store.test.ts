@@ -432,6 +432,70 @@ describe('changing folders', () => {
     expect(docs.saveFolder(adm, { id: sub.id, parentId: fin.id, name: sub.name, rule: '', access: wide }).access?.everyone).toBe('edit')
   })
 
+  it('changes only the rows one person marked, over what the folder says by then', () => {
+    share('Financeiro', { maria: 'edit' })
+    const fin = folder('Financeiro')
+    const { sectors } = fin.access!
+    const says = (): FolderAccess | null => folder('Financeiro').access
+    // Someone else takes Maria out; whoever opened the sheet before marks Pedro.
+    docs.saveFolder(adm, { id: fin.id, accessChange: { people: { maria: null } } })
+    docs.saveFolder(ana, { id: fin.id, accessChange: { people: { pedro: 'view' } } })
+    expect(says()).toStrictEqual({ people: { pedro: 'view' }, sectors, agents: {} })
+    // On the same row, the last one counts.
+    docs.saveFolder(ana, { id: fin.id, accessChange: { people: { pedro: 'edit' } } })
+    docs.saveFolder(adm, { id: fin.id, accessChange: { people: { pedro: null } } })
+    expect(says()).toStrictEqual({ people: {}, sectors, agents: {} })
+    // Sectors and agents too, and never someone who isn't here.
+    docs.saveFolder(ana, { id: fin.id, accessChange: { sectors: { tec: 'read' }, agents: { bia: 'write', ghost: 'read' }, people: { ghost: 'edit' } } })
+    expect(says()).toStrictEqual({ people: {}, sectors: { ...sectors, tec: 'read' }, agents: { bia: 'write' } })
+    docs.saveFolder(ana, { id: fin.id, accessChange: { sectors: { tec: null }, agents: { bia: null } } })
+    expect(says()).toStrictEqual({ people: {}, sectors, agents: {} })
+  })
+
+  it('starts a folder that follows the one above from what that one says now, and leaves it following when nothing changes', () => {
+    const fin = folder('Financeiro')
+    const sub = docs.saveFolder(ana, { parentId: fin.id, name: 'Relatórios', rule: '' })
+    docs.saveFolder(ana, { id: fin.id, accessChange: { everyone: 'view', people: { maria: 'edit' } } })
+    expect(docs.saveFolder(ana, { id: sub.id, accessChange: { people: { maria: 'edit', pedro: null } } }).access).toBeNull()
+    // The one above closes to everyone while the sheet is open.
+    docs.saveFolder(adm, { id: fin.id, accessChange: { everyone: null, people: { maria: null } } })
+    const { sectors } = fin.access!
+    expect(docs.saveFolder(ana, { id: sub.id, accessChange: { people: { pedro: 'view' } } }).access).toStrictEqual({ people: { pedro: 'view' }, sectors, agents: {} })
+    expect(docs.saveFolder(ana, { id: sub.id, accessChange: { follows: true } }).access).toBeNull()
+    expect(docs.saveFolder(ana, { id: sub.id, accessChange: { follows: false } }).access).toStrictEqual({ people: {}, sectors, agents: {} })
+  })
+
+  it('keeps who gets in, the name and the place out of a save that says nothing of them', () => {
+    share('Financeiro', { maria: 'edit' })
+    const fin = folder('Financeiro')
+    docs.saveFolder(adm, { id: fin.id, name: 'Finanças', accessChange: { people: { maria: null, pedro: 'edit' } } })
+    docs.saveFolder(ana, { id: fin.id, rule: 'notas' })
+    docs.saveFolder(ana, { id: fin.id, needsApproval: true })
+    expect(docs.index.folders().find((f) => f.id === fin.id)).toStrictEqual({ ...fin, name: 'Finanças', rule: 'notas', needsApproval: true, access: { ...fin.access, people: { pedro: 'edit' } } })
+  })
+
+  it('starts from the folder it goes to, when it moves and changes who gets in at once', () => {
+    share('Financeiro', { maria: 'edit' })
+    const fin = folder('Financeiro')
+    const sub = docs.saveFolder(ana, { parentId: fin.id, name: 'Notas', rule: '' })
+    const closed = docs.saveFolder(ana, { parentId: null, name: 'Diretoria', rule: '' })
+    const moved = docs.saveFolder(ana, { id: sub.id, parentId: closed.id, accessChange: { people: { pedro: 'view' } } })
+    expect([moved.parentId, moved.access]).toStrictEqual([closed.id, { people: { pedro: 'view' }, sectors: {}, agents: {} }])
+  })
+
+  it('refuses a change of who gets in from who may not make it, and one of a folder that is not there yet', () => {
+    share('Financeiro', { maria: 'edit' })
+    const fin = folder('Financeiro')
+    // Not even one that changes nothing.
+    expect(() => docs.saveFolder(maria, { id: fin.id, accessChange: { people: { maria: 'edit' } } })).toThrow('Só o dono ou um admin')
+    const mine = docs.tree(ana).folders.find((f) => f.privateTo === 'ana')!
+    expect(() => docs.saveFolder(ana, { id: mine.id, accessChange: { everyone: 'view' } })).toThrow('Uma pasta pessoal')
+    expect(() => docs.saveFolder(ana, { parentId: null, name: 'Nova', rule: '', accessChange: { everyone: 'view' } })).toThrow('Pedido inválido')
+    expect(() => docs.saveFolder(ana, { name: 'Nova', rule: '' })).toThrow('Pedido inválido')
+    expect(folder('Nova')).toBeUndefined()
+    expect(folder('Financeiro')).toStrictEqual(fin)
+  })
+
   it('lets an admin move a folder, and what is in it goes along', async () => {
     const sub = docs.saveFolder(ana, { parentId: folder('Financeiro').id, name: 'Relatórios', rule: '' })
     const doc = await docs.add(ana, { folderId: sub.id, name: 'maio.md', data: Buffer.from('maio') })

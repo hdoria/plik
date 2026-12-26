@@ -310,8 +310,8 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     // Caio keeps the role, the seat and the folder's name, and may do less through each.
     await olga.call('saveRole', { id: ids['leads'], name: 'Leads', permissions: ['manage_agents'], wasName: 'Leads', wasPermissions: ['manage_agents', 'manage_members'] })
     await olga.call('setMemberPermissions', { add: [], remove: ['create_channels'] })
-    await olga.call('docFolderSave', { id: ids['folder'], parentId: null, name: 'Contracts', rule: '', access: { everyone: 'view', people: {}, sectors: {}, agents: {} } })
-    await olga.call('docFolderSave', { id: ids['fees'], parentId: ids['folder'], name: 'Fees', rule: '', access: { people: {}, sectors: {}, agents: {} } })
+    await olga.call('docFolderSave', { id: ids['folder'], accessChange: { everyone: 'view' } })
+    await olga.call('docFolderSave', { id: ids['fees'], accessChange: { people: { [ids['caio']!]: null } } })
     await olga.call('archiveAgent', { id: ids['leo'], archived: true })
     olga.close()
     const r = await backup('registry')

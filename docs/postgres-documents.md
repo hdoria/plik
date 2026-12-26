@@ -11,7 +11,7 @@ The server asks for consent before catalogue suggestions and before answering a 
 | Method | What it does on PostgreSQL |
 | --- | --- |
 | `docs()` | The caller's personal folders and the team folders they see, with every file in them, the trashed ones included, and `can` (`view` or `edit`) per folder. Makes their personal folder the first time they look. |
-| `docFolderSave` | Makes a folder, or renames, describes, moves or shares one (below). |
+| `docFolderSave` | Makes a folder, or renames, describes, moves or shares one (below). What a change leaves out stays as it is. |
 | `docFolderRemove` | Removes a folder when nothing is left in it. |
 | `docAdd` | Keeps a file in a folder the caller may change. |
 | `docSaveArtifact` | Copies a chat attachment, sent by a person or [made by an agent](postgres-agents.md#files-the-agent-makes), into a folder after confirmation. |
@@ -66,11 +66,19 @@ The server allows one question per person at a time. It checks every file it sen
 
 ## Sharing
 
-`docFolderSave` with `access` decides who sees a team folder. Left out, the access stays; `null` makes the folder follow the one above; an object says it here.
+`docFolderSave` decides who sees a team folder: with `access`, the whole list, when it makes one, and with `accessChange`, row by row, when the folder exists. Left out, the access stays.
+
+`accessChange` names only the rows that change: a level, or `null` to take away what the folder says for that row. The server lays them over what the folder says once the save has its turn, in the same transaction:
+
+- Two people changing different rows both get what they asked. Someone taken out meanwhile stays out, and on the same row the last save counts.
+- A folder that follows the one above gets its own access, made of what the one above says at that moment and the rows. If that comes out the same as the one above, the folder still follows it. `follows: false` gives it its own access even then.
+- `follows: true` drops what the folder says of its own. It follows the one above again, or says the rows over it when some come along.
+- The limit of people and agents a folder may name counts what it would name after the change.
+- With an `id`, a request that brings `access` is refused with "This page is out of date. Reload it to change who gets into the folder.". It comes from a page opened before `accessChange` existed, whose list could let in someone taken out since.
 
 - **Owner and admins** change any team folder's access, give `everyone`, and switch a folder between its own access and the one above.
 - Editors can change files and create subfolders. Only owners and admins can change who has access, including through a direct request.
-- Taking access away holds from its commit on: the next read, search, history, text or download refuses as for a file that isn't there. A person named on a folder who is later removed stops counting at once and drops out of `access` the next time it is written.
+- Taking access away holds from its commit on: the next read, search, history, text or download refuses as for a file that isn't there. A person named on a folder who is later removed stops counting at once and drops out of the folder's access the next time it is written.
 - A person given access keeps it if whoever gave it later loses theirs: access belongs to the folder, not to who gave it.
 
 ## Folders

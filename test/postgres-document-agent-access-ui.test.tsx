@@ -1,7 +1,8 @@
 // "Quem entra em <pasta>" on PostgreSQL (components/docs/DocAccess.tsx): an owner or an admin lets agents read a team
 // folder, every agent or one by one, with only "can't read" and "reads" to pick, no sector and no saving. Members see
-// a summary. Revoking the grant for all agents takes an explicit null, since the server keeps an omitted grant. On the
-// SQLite core the dialog stays as it was, sectors and "reads and saves" included. Made-up people, agents and folders.
+// a summary. On the SQLite core the dialog stays as it was, sectors and "reads and saves" included. Saving sends only the
+// rows picked here, null for one taken away (the rest of it: folder-access-dialog-ui.test.tsx). Made-up people, agents and
+// folders.
 import { parseHTML } from 'linkedom'
 import { act, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -65,6 +66,9 @@ const pick = (label: string, choice: string): Promise<void> =>
 const save = (): Promise<void> =>
   act(async () => void [...document.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === L('ui.docs.docAccess.save'))!.dispatchEvent(new window.Event('click', { bubbles: true })))
 
+// The one call that Save makes: the folder's id and the rows picked, with nothing else of the folder.
+const saves = (accessChange: object): unknown => [['docFolderSave', { id: 'financeiro', accessChange }]]
+
 beforeEach(() => {
   calls.length = 0
   state = {
@@ -111,7 +115,7 @@ it('sends individual reading grants and explicitly revokes the grant for all age
   await draw(folder())
   await pick('Ajuda Ficticia', L('ui.docs.docAccess.reads'))
   await save()
-  expect(calls).toEqual([['docFolderSave', { id: 'financeiro', parentId: null, name: 'Financeiro ficticio', rule: '', access: { everyone: 'view', people: {}, sectors: {}, agents: { 'agente-ajuda': 'read' }, allAgents: null } }]])
+  expect(calls).toStrictEqual(saves({ agents: { 'agente-ajuda': 'read' } }))
 
   calls.length = 0
   await act(async () => root.unmount())
@@ -120,7 +124,7 @@ it('sends individual reading grants and explicitly revokes the grant for all age
   await pick(L('ui.docs.docAccess.allAgents'), L('ui.docs.docAccess.cantRead'))
   await pick('Ajuda Ficticia', L('ui.docs.docAccess.cantRead'))
   await save()
-  expect(calls).toEqual([['docFolderSave', { id: 'financeiro', parentId: null, name: 'Financeiro ficticio', rule: '', access: { everyone: 'view', people: {}, sectors: {}, agents: {}, allAgents: null } }]])
+  expect(calls).toStrictEqual(saves({ agents: { 'agente-ajuda': null }, allAgents: null }))
 })
 
 it('on the SQLite core keeps sectors and reading and saving', async () => {
@@ -129,7 +133,7 @@ it('on the SQLite core keeps sectors and reading and saving', async () => {
   expect(document.body.textContent).toContain(L('ui.docs.docAccess.pickAgentByAgent'))
   await pick(L('ui.docs.docAccess.wholeTeam'), L('ui.docs.docAccess.edits'))
   await save()
-  expect(calls).toEqual([['docFolderSave', { id: 'financeiro', parentId: null, name: 'Financeiro ficticio', rule: '', access: { everyone: 'edit', people: {}, sectors: { 'agente-chefe': 'write' }, agents: {} } }]])
+  expect(calls).toStrictEqual(saves({ everyone: 'edit' }))
 })
 
 it('shows no agent row for a personal folder', async () => {
@@ -152,8 +156,7 @@ describe('an agent in test', () => {
     await pick('Ajuda Ficticia', L('ui.docs.docAccess.reads'))
     expect(document.body.textContent).not.toContain(why)
     await save()
-    const access = { everyone: 'view', people: {}, sectors: {}, agents: { 'agente-ajuda': 'read' }, allAgents: 'read' }
-    expect(calls).toStrictEqual([['docFolderSave', { id: 'financeiro', parentId: null, name: 'Financeiro ficticio', rule: '', access }]])
+    expect(calls).toStrictEqual(saves({ agents: { 'agente-ajuda': 'read' } }))
   })
 
   it('says nothing of the test where nothing is open to every agent', async () => {

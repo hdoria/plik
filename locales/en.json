@@ -3805,6 +3805,7 @@
   "shared.routineNews.nothingNew": "Nothing new.",
   "shared.rpcShapes.fileTooBigUpToMaxwikifile": "File too big (up to {maxWikiFile} MB).",
   "shared.rpcShapes.invalidRequestField": "Invalid request ({field}).",
+  "shared.rpcShapes.reloadToChangeWhoGetsIn": "This page is out of date. Reload it to change who gets into the folder.",
   "shared.rpcShapes.textTooBigKeyUpToMax2Characters": "Text too big ({key}: up to {max2} characters).",
   "shared.screens.approvals": "Approvals",
   "shared.screens.connectors": "Connectors",

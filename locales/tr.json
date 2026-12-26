@@ -1875,6 +1875,7 @@
   "shared.routineNews.nothingNew": "Yeni bir şey yok.",
   "shared.rpcShapes.fileTooBigUpToMaxwikifile": "Dosya çok büyük (en fazla {maxWikiFile} MB).",
   "shared.rpcShapes.invalidRequestField": "Geçersiz istek ({field}).",
+  "shared.rpcShapes.reloadToChangeWhoGetsIn": "Bu sayfa güncel değil. Klasöre kimlerin gireceğini değiştirmek için sayfayı yenile.",
   "shared.rpcShapes.textTooBigKeyUpToMax2Characters": "Metin çok büyük ({key}: en fazla {max2} karakter).",
   "shared.screens.approvals": "Onaylar",
   "shared.screens.connectors": "Bağlayıcılar",
