@@ -35,7 +35,7 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const LATE = 60_000;
 const OPEN_ELSEWHERE =
-  "This link confirms your email before you join. Open it in a browser or on a computer.";
+  "This link confirms your email before you join. Open it in your browser.";
 
 let pool: Pool;
 let root = "";
