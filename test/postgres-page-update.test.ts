@@ -8,8 +8,9 @@
 // longer has is in test/postgres-lost-app.test.ts.
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import type { Server, ServerResponse } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import path from "node:path";
+import { json } from "node:stream/consumers";
 
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
@@ -56,7 +57,7 @@ let lines = 0;
 let loads = 0;
 
 const listen = async (
-  answer: (at: string, res: ServerResponse) => void
+  answer: (at: string, res: ServerResponse, req: IncomingMessage) => void
 ): Promise<void> => {
   const next = createServer((req, res) => {
     const { pathname } = new URL(req.url ?? "/", "http://site");
@@ -66,7 +67,7 @@ const listen = async (
     if (pathname === "/events") {
       lines += 1;
     }
-    answer(pathname, res);
+    answer(pathname, res, req);
   });
   await new Promise<void>((resolve, reject) => {
     next.once("error", reject);
@@ -103,7 +104,20 @@ const serve = async (version: string, stopping = false): Promise<void> => {
     ["/tucano-web.js", BRIDGE],
     [`/assets/index-${version}.js`, appOf(version)],
   ]);
-  await listen((at, res) => {
+  // Whatever the page asks, by the number it gave it.
+  const answer = async (
+    req: IncomingMessage,
+    res: ServerResponse
+  ): Promise<void> => {
+    const asked = await json(req);
+    res.writeHead(204).end();
+    if (typeof asked === "object" && asked !== null && "id" in asked) {
+      line?.write(
+        `data: ${JSON.stringify({ id: asked.id, result: version })}\n\n`
+      );
+    }
+  };
+  await listen((at, res, req) => {
     if (at === "/events") {
       res.writeHead(200, { "content-type": "text/event-stream" });
       if (stopping) {
@@ -115,8 +129,7 @@ const serve = async (version: string, stopping = false): Promise<void> => {
       return;
     }
     if (at === "/rpc") {
-      res.writeHead(202).end();
-      line?.write(`data: ${JSON.stringify({ id: 1, result: version })}\n\n`);
+      void answer(req, res);
       return;
     }
     const file = files.get(at);
