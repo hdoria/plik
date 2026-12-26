@@ -88,6 +88,7 @@
     "Os agentes respondem por uma assinatura (Claude, ChatGPT ou Grok), que conta nos limites do plano, ou por uma chave de API, que o provedor cobra por uso. O que um agente lê para responder vai para o provedor da conta.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents answer through a subscription (Claude, ChatGPT or Grok), which counts toward the plan's limits, or through an API key, which the provider charges by use. What an agent reads to answer goes to the account's provider."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Os agentes respondem por uma assinatura (Claude, ChatGPT ou Grok), que conta nos limites do plano, ou por uma chave de API, que o provedor cobra por uso. O que um agente lê para responder vai para o provedor da conta."}}}},
     "Os termos da OpenAI não deixam pôr a sua conta à disposição de outras pessoas.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "OpenAI's terms don't let you make your account available to other people."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Os termos da OpenAI não deixam pôr a sua conta à disposição de outras pessoas."}}}},
     "Os termos da xAI podem não deixar a sua conta responder por outras pessoas. Leia antes.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "xAI's terms may not let your account answer for other people. Read them first."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Os termos da xAI podem não deixar a sua conta responder por outras pessoas. Leia antes."}}}},
+    "Para criar um link para várias pessoas, este servidor precisa enviar e-mail: é assim que cada uma confirma quem é.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "To create a link for several people, this server needs to send email: that’s how each person confirms who they are."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Para criar um link para várias pessoas, este servidor precisa enviar e-mail: é assim que cada uma confirma quem é."}}}},
     "Para todos que falam com o agente": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Everyone who talks to the agent"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Para todos que falam com o agente"}}}},
     "Parada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Stopped"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Parada"}}}},
     "Precisa de chave nova": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "New key needed"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Precisa de chave nova"}}}},
@@ -1082,6 +1083,10 @@
       }
     },
     "O link copiado fica %lld minutos na área de transferência.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The copied link stays on the clipboard for %lld minutes."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O link copiado fica %lld minutos na área de transferência."}}}},
+    "O link para várias pessoas foi desligado porque alguém saiu, foi suspenso ou foi removido, e podia ter o link.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The link for several people was turned off because someone left, was suspended or was removed, and might have the link."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O link para várias pessoas foi desligado porque alguém saiu, foi suspenso ou foi removido, e podia ter o link."}}}},
+    "O link para várias pessoas foi desligado porque o servidor voltou de uma cópia.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The link for several people was turned off because the server was restored from a backup."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O link para várias pessoas foi desligado porque o servidor voltou de uma cópia."}}}},
+    "O link para várias pessoas foi desligado porque quem o criou não pode mais convidar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The link for several people was turned off because whoever made it can no longer invite."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O link para várias pessoas foi desligado porque quem o criou não pode mais convidar."}}}},
+    "O link que está valendo para de funcionar assim que você criar este. Quem já entrou continua.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The current link stops working as soon as you create this one. Anyone who already joined stays."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O link que está valendo para de funcionar assim que você criar este. Quem já entrou continua."}}}},
     "O link só aparece agora. Se perder, gere outro em Pessoas.": {
       "localizations": {
         "en": {
@@ -1254,6 +1259,7 @@
     "O arquivo tem %@ e %@.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The file has %@ and %@."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O arquivo tem %@ e %@."}}}},
     "nenhuma skill": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "no skills"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "nenhuma skill"}}}},
     "Releia as instruções e as skills antes de compartilhar o arquivo. Elas foram escritas por pessoas e podem ter nomes, preços ou contatos.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Read the instructions and skills again before you share the file. People wrote them, and they may hold names, prices or contacts."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Releia as instruções e as skills antes de compartilhar o arquivo. Elas foram escritas por pessoas e podem ter nomes, preços ou contatos."}}}},
+    "Valendo": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Active"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Valendo"}}}},
     "Veja estes pontos primeiro": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Look at these first"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Veja estes pontos primeiro"}}}},
     "Senha ou chave": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Password or key"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Senha ou chave"}}}},
     "E-mail": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Email"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "E-mail"}}}},
@@ -2875,6 +2881,7 @@
         }
       }
     },
+    "%@ de %@ entraram": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%1$@ of %2$@ joined"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "%@ de %@ entraram"}}}},
     "%@ de %@ no mês": {
       "localizations": {
         "en": {
@@ -3970,6 +3977,7 @@
         }
       }
     },
+    "A resposta não chegou, e o link pode ter sido criado. Ele não aparece de novo: crie outro para substituir.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The answer didn’t arrive, and the link may have been created. It won’t be shown again: create another to replace it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A resposta não chegou, e o link pode ter sido criado. Ele não aparece de novo: crie outro para substituir."}}}},
     "A wiki está vazia": {
       "localizations": {
         "en": {
@@ -4370,6 +4378,7 @@
         }
       }
     },
+    "Algo que este link liberava não existe mais, então ninguém entra por ele. Gere outro.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Something this link gave access to is gone, so nobody can join with it. Make another one."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Algo que este link liberava não existe mais, então ninguém entra por ele. Gere outro."}}}},
     "Alguém": {
       "localizations": {
         "en": {
@@ -5076,6 +5085,7 @@
         }
       }
     },
+    "Cada pessoa confirma o próprio e-mail e entra como membro.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Each person confirms their own email and joins as a member."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Cada pessoa confirma o próprio e-mail e entra como membro."}}}},
     "Cada pessoa ganha conversas próprias": {
       "localizations": {
         "en": {
@@ -5402,6 +5412,7 @@
         }
       }
     },
+    "Completo": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Full"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Completo"}}}},
     "Computador": {
       "localizations": {
         "en": {
@@ -6221,6 +6232,8 @@
         }
       }
     },
+    "Desligar link": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Turn off link"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Desligar link"}}}},
+    "Desligar o link para várias pessoas?": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Turn off the link for several people?"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Desligar o link para várias pessoas?"}}}},
     "Deslize pra esquerda pra esquecer um servidor neste iPhone. O Tucano dele continua lá, com tudo.": {
       "localizations": {
         "en": {
@@ -6493,6 +6506,7 @@
         }
       }
     },
+    "Ele para de funcionar na hora, até para quem já abriu a página e ainda não confirmou. Quem já entrou continua.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It stops working right away, even for someone who opened the page and hasn’t confirmed yet. Anyone who already joined stays."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Ele para de funcionar na hora, até para quem já abriu a página e ainda não confirmou. Quem já entrou continua."}}}},
     "Em ## %@": {
       "localizations": {
         "en": {
@@ -6648,6 +6662,7 @@
         }
       }
     },
+    "Entre no nosso Tucano por este link (vale por 7 dias)": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Join our Tucano with this link (it works for 7 days)"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Entre no nosso Tucano por este link (vale por 7 dias)"}}}},
     "Entre no nosso Tucano por este link (vale uma vez, por 7 dias)": {
       "localizations": {
         "en": {
@@ -7812,6 +7827,7 @@
         }
       }
     },
+    "Link para várias pessoas": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Link for several people"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Link para várias pessoas"}}}},
     "Link pra wiki": {
       "localizations": {
         "en": {
@@ -7828,6 +7844,7 @@
         }
       }
     },
+    "Link pronto": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Your link is ready"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Link pronto"}}}},
     "Livre": {
       "localizations": {
         "en": {
@@ -8665,6 +8682,7 @@
     "Ação": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Action"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Ação"}}}},
     "Canal criado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Channel created."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Canal criado."}}}},
     "Criar a página da wiki": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Create the wiki page"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Criar a página da wiki"}}}},
+    "Criar link": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Create link"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Criar link"}}}},
     "Criar o canal fechado": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Create the closed channel"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Criar o canal fechado"}}}},
     "Desfazer minhas mudanças": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Undo my changes"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Desfazer minhas mudanças"}}}},
     "Detalhes (opcional)": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Details (optional)"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Detalhes (opcional)"}}}},
@@ -8719,9 +8737,11 @@
     "Pôr nas suas rotinas": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Add to your routines"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Pôr nas suas rotinas"}}}},
     "Pôr no seu quadro": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Add to your board"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Pôr no seu quadro"}}}},
     "Quem faz: %@, quando você começar a tarefa no quadro.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Who does it: %@, once you start it from the board."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Quem faz: %@, quando você começar a tarefa no quadro."}}}},
+    "Quem você quer chamar": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Who you want to invite"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Quem você quer chamar"}}}},
     "Quem vê essa pasta pode ler o documento. Nada é salvo antes da sua aprovação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Whoever sees this folder can read it. Nothing is saved until you approve."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Quem vê essa pasta pode ler o documento. Nada é salvo antes da sua aprovação."}}}},
     "Salvar o documento": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Save the document"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Salvar o documento"}}}},
     "Seg a sex": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Weekdays"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Seg a sex"}}}},
+    "Serve para uma pessoa só. Quem tiver o link pode usar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It lets one person in. Anyone who has the link can use it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Serve para uma pessoa só. Quem tiver o link pode usar."}}}},
     "Serviço": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Service"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Serviço"}}}},
     "Sua decisão foi enviada, mas não consegui ver como terminou. Confira antes de pedir de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Your decision was sent, but I couldn't see how it ended. Check before you ask again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Sua decisão foi enviada, mas não consegui ver como terminou. Confira antes de pedir de novo."}}}},
     "Só os textos mudam, mas um endereço, uma data ou uma opção podem ser um deles. Confira para onde vai antes de aprovar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Only the texts change, but an address, a date or an option can be one of them. Check where it goes before you approve."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Só os textos mudam, mas um endereço, uma data ou uma opção podem ser um deles. Confira para onde vai antes de aprovar."}}}},
@@ -11115,6 +11135,7 @@
         }
       }
     },
+    "Parado": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Not working"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Parado"}}}},
     "Parar": {
       "localizations": {
         "en": {
@@ -12235,6 +12256,7 @@
         }
       }
     },
+    "Quem tiver este link entra no servidor. Mande só para quem deve estar aqui.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Anyone who has this link can join the server. Send it only to people who should be here."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Quem tiver este link entra no servidor. Mande só para quem deve estar aqui."}}}},
     "Quem usa": {
       "localizations": {
         "en": {
@@ -14042,6 +14064,7 @@
         }
       }
     },
+    "Uma pessoa": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "One person"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Uma pessoa"}}}},
     "Uma resposta se perdeu, e você pode já ter entrado. Peça outro código para o mesmo e-mail: se você já entrou, ele abre a sua conta.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "An answer got lost, and you may already be in. Ask for another code for the same email: if you’re in, it opens your account."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Uma resposta se perdeu, e você pode já ter entrado. Peça outro código para o mesmo e-mail: se você já entrou, ele abre a sua conta."}}}},
     "Uma rotina pede algo a um agente em horários certos, ou quando algo novo aparece num conector.": {
       "localizations": {
@@ -14107,6 +14130,7 @@
         }
       }
     },
+    "Vale 7 dias, para até %@ pessoas. Copie agora: ele não aparece de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It works for 7 days, for up to %@ people. Copy it now: it won’t be shown again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Vale 7 dias, para até %@ pessoas. Copie agora: ele não aparece de novo."}}}},
     "Vale por 7 dias, pra uma pessoa.": {
       "localizations": {
         "en": {
@@ -15641,6 +15665,7 @@
         }
       }
     },
+    "venceu em %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "expired on %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "venceu em %@"}}}},
     "você guardou": {
       "localizations": {
         "en": {
