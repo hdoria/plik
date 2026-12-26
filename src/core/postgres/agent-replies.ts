@@ -885,7 +885,7 @@ export class AgentReplies implements ChatAgents {
         // The agent a choice held says nothing, and they may not see it.
         const out = (failed?.rows ?? []).map((r): AgentReplyView => ({ ...toView(r), ...(left?.choosing === true ? { agentId: '' } : {}), leadOut: true }))
         if (!rows.length) return out
-        const proposals = await proposalsOn(c, person.id, ids, now)
+        const proposals = await proposalsOn(c, person.id, rows.map(cardOf), now)
         const questions = await questionsOn(c, person.id, ids, now)
         const result: AgentReplyView[] = []
         for (const r of rows) {
