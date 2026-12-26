@@ -42,10 +42,14 @@ function Root(): ReactNode {
   )
 }
 
-const root = createRoot(document.getElementById('root')!, { onCaughtError: tellCaughtError })
-closeWithAccess(root)
-root.render(
-  <StrictMode>
-    <Root />
-  </StrictMode>
-)
+// Signed out before the app was read, the page says so already and has no place for it (src/server/web-shim.ts).
+const place = document.getElementById('root')
+if (place) {
+  const root = createRoot(place, { onCaughtError: tellCaughtError })
+  closeWithAccess(root)
+  root.render(
+    <StrictMode>
+      <Root />
+    </StrictMode>
+  )
+}

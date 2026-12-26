@@ -1,4 +1,5 @@
 import { DISPLAY_NAME, PRODUCT } from '../shared/product'
+import { FORGET_TEXTS } from './forget-texts'
 
 // What a browser keeps from a page that isn't a secure context. Over plain HTTP on a private
 // address (Tailscale, a home network) it has no crypto.randomUUID, no crypto.subtle and no
@@ -106,9 +107,11 @@ export const INSECURE_CONTEXT_SHIM = `(() => {
 // reconnecting, so nothing seems to work while it silently doesn't. Defines `access` for the bridge:
 // `answer(status)` with a server's answer (true: access is gone), `check()` after the line dropped
 // for good (asks the server once; a network error is not a refusal, nor is no answer in 10 s, twice what the
-// server gives its database).
+// server gives its database), and `unread`, true until the app is there.
 // The app hears `tucano:signed-out` first, and forgets what was written over proposals, and lets go of the
-// camera and the microphone (signed-out.ts).
+// camera and the microphone (signed-out.ts). The answer may come while the app is still being read, and nothing hears
+// it then: so what was written in the tab is forgotten here too, and the message waits for the page to have a body.
+// The app then finds no place of its own in the page, and doesn't start (src/renderer/src/main.tsx).
 // The page names the server by its brand: the name in the page's own copy of it (src/server/brand.ts
 // brandIndex), only when it passes the same check the server made, and only ever as text.
 export const ACCESS_SHIM = `const access = (() => {
@@ -130,13 +133,20 @@ export const ACCESS_SHIM = `const access = (() => {
     if (gone) return
     gone = true
     window.dispatchEvent(new Event('tucano:signed-out'))
+    ${FORGET_TEXTS}
+    if (document.readyState === 'loading') document.addEventListener('readystatechange', say, { once: true })
+    else say()
+  }
+  const say = () => {
     const { name, icon } = pageBrand()
     const words = {
       en: { title: 'This device has been signed out of ' + name + '.', why: 'To sign in again, get a code on another connected device or ask for a new invite.', back: 'Sign in again' },
       pt: { title: 'Este aparelho foi desconectado de ' + name + '.', why: 'Para entrar de novo, gere um código em outro aparelho conectado ou peça um novo convite.', back: 'Entrar de novo' },
       tr: { title: 'Bu cihazın ' + name + ' oturumu kapatıldı.', why: 'Yeniden giriş yapmak için bağlı başka bir cihazdan kod al veya yeni bir davet iste.', back: 'Yeniden giriş yap' }
     }
-    const said = words[document.documentElement.lang.slice(0, 2)] || words.en
+    // The app gives the page its person's language as it starts. Until then it is the browser's, as in lost-app.js.
+    const lang = access.unread ? navigator.language || '' : document.documentElement.lang
+    const said = words[lang.slice(0, 2)] || words.en
     const main = document.createElement('main')
     main.style.cssText = 'font:15px system-ui;max-width:460px;margin:20vh auto 0;padding:24px;line-height:1.5;border-top:3px solid var(--accent,currentColor)'
     if (icon) {
@@ -165,6 +175,7 @@ export const ACCESS_SHIM = `const access = (() => {
     return gone
   }
   return {
+    unread: false,
     get gone() {
       return gone
     },

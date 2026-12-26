@@ -11,6 +11,9 @@
 //    gets the folder's name and stays.
 // 3. The events. The browser has the new key: the old one ends, and its cookie goes.
 //
+// A browser that kept the bridge from before asks for none, and the events do step 2 instead. The page's next request
+// then comes with the new key on the old one's line, is refused (410), and the page asks for the events again: step 3.
+//
 // The page never writes the folder's cookie. Its answer may come late, after another tab went through all three,
 // and would put a key that ended over the new one.
 //
