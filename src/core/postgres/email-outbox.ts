@@ -35,6 +35,7 @@ export interface EmailSays {
 
 interface Row {
   attempts: number;
+  code_id: string | null;
   created_at: string;
   email: string;
   id: string;
@@ -122,7 +123,15 @@ async function stands(c: PoolClient, row: Row, now: number): Promise<boolean> {
       WHERE e.email = $1 AND p.active AND ${openSince("$2")}`,
     [row.email, row.created_at]
   );
-  return here || (await mayJoin(c, row.email, now));
+  if (here) {
+    return true;
+  }
+  const { rows } = await c.query<{ shared_invite: string | null }>(
+    "SELECT shared_invite FROM email_codes WHERE id = $1",
+    [row.code_id]
+  );
+  const shared = rows[0]?.shared_invite ?? null;
+  return await mayJoin(c, { email: row.email, shared }, now);
 }
 
 export class EmailOutbox {
@@ -220,7 +229,7 @@ export class EmailOutbox {
         WHERE id = (SELECT id FROM email_outbox WHERE next_at <= $1 AND expires_at > $1 AND attempts < $3
                        AND ($4 OR kind <> 'invite')
                      ORDER BY kind = 'invite', next_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        RETURNING id, kind, email, person_id, invite_id, lang, sealed, attempts, created_at`,
+        RETURNING id, kind, email, person_id, code_id, invite_id, lang, sealed, attempts, created_at`,
       [now, now + TAKEN_MS, MOST_TRIES, sender === "any"]
     );
     return rows[0];

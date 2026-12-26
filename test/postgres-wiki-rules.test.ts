@@ -60,6 +60,7 @@ describe('what a body holds', () => {
   it('says its first line worth reading', () => {
     expect(summaryOf('# Título\n\n- Cliente de [[Marcos Lima|Marcos]] e **bom**.\n')).toBe('Cliente de Marcos e bom.')
     expect(summaryOf('x'.repeat(200))).toHaveLength(138)
+    expect(summaryOf(`${'x'.repeat(136)}😀${'x'.repeat(50)}`)).toBe(`${'x'.repeat(136)}…`)
     expect(cleanBody('a\r\nb\n\n\n')).toBe('a\nb\n')
   })
 

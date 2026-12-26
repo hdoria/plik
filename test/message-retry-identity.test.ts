@@ -2,7 +2,7 @@
 // id of a send that got no word back, so pressing send again on the same thing asks for the same send; a send that
 // went, or other content, gets a new id, even with the same words. Nothing asks again by itself. The drafts, and the
 // id of a send still waiting, belong to the account that typed them, also across the page's reload. And the store
-// passes the id to the server, one of its own per call when the caller gives none.
+// passes the id to the server, one of its own per call when the caller gives none, and the reply a steer is for.
 import { parseHTML } from 'linkedom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { State } from '../src/renderer/src/store'
@@ -248,6 +248,11 @@ describe('the store sending a message', () => {
     expect(given).toEqual({ conversationId: 'c1', text: 'oi', clientId: 'page-id-1' })
     expect(first!.clientId).toMatch(UUID)
     expect(second!.clientId).not.toBe(first!.clientId)
+  })
+
+  it('says which running reply a steer was written for', async () => {
+    await sendMessage('c1', 'só as abertas', [], 'm1', [], 'steer', 'reply-1', 'page-id-3')
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('sendMessage', { conversationId: 'c1', text: 'só as abertas', threadId: 'm1', mode: 'steer', steerTo: 'reply-1', clientId: 'page-id-3' })
   })
 
   it('asks once when the answer is lost: the failure is told, not retried', async () => {

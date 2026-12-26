@@ -42,7 +42,7 @@ import type { CompanyVisit, Here } from './company-sign-in-http'
 import { serveCompanySignIn } from './postgres-company-sign-in'
 import { serveMyEmail } from './postgres-my-email'
 import { forgettingPage } from './forget-texts'
-import { signInDoorPage, signInHello, signInPost } from './sign-in-http'
+import { sharedInvitePage, signInDoorPage, signInHello, signInPost } from './sign-in-http'
 import type { SignInDoor, Visit } from './sign-in-http'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
@@ -87,7 +87,7 @@ import { serveWebSearch } from './postgres-web-search'
 import { CONNECTOR_CALLBACK, signInReturnLink } from '../shared/sign-in-return'
 import { PostgresComputers } from '../core/postgres/computers'
 import { Runners } from '../core/runners/runners.ts'
-import { serveComputers } from './postgres-computers'
+import { reachesInternet, serveComputers } from './postgres-computers'
 import { EarlyAnswers } from './early-answer'
 import { LastRequests } from './last-requests'
 import { formText } from './too-large'
@@ -324,6 +324,7 @@ async function seePeople(): Promise<void> {
 
 // The desktop page, told it's in a browser: the bridge script first.
 function index(): string {
+  const { icon, ownIcon } = brand.public
   return brandIndex(readFileSync(join(page, 'index.html'), 'utf8'), brand)
     .replace('frame-src tucano:', "frame-src 'self' tucano:")
     .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${WEB_VERSION}"></script>\n    <title>`)
@@ -332,7 +333,7 @@ function index(): string {
     .replace('"./lost-app.js"', `"./lost-app.js?v=${versionOf(join(page, 'lost-app.js')) ?? ''}"`)
     // Shown while the app's script and the workspace come down (seconds, more on a slow connection):
     // the app draws the same screen over it as soon as it starts (src/shared/boot-screen.ts).
-    .replace('<div id="root"></div>', `<div id="root">${bootScreen({ title: L('server.index.loadingYourTucano', { product }), slow: L('server.index.takingLongerThanUsual') })}</div>`)
+    .replace('<div id="root"></div>', `<div id="root">${bootScreen({ title: L('server.index.loadingYourTucano', { product }), slow: L('server.index.takingLongerThanUsual'), icon: ownIcon ? icon : null })}</div>`)
 }
 
 const addressOf = visitorAddress(process.env)
@@ -403,7 +404,7 @@ async function signedInHere(req: IncomingMessage): Promise<Here | undefined> {
   return found && !('removed' in found) && device !== undefined ? { device, name: found.name, personId: found.id } : undefined
 }
 
-const signInDoor = async (): Promise<SignInDoor> => ({ base: brand.base, brand: brand.page, company: await companyOffered(), emails: emails?.signIn, langOf: pageLang, me: signedInHere })
+const signInDoor = async (): Promise<SignInDoor> => ({ appLink: (code) => inviteLink(publicUrl, code), base: brand.base, brand: brand.page, company: await companyOffered(), emails: emails?.signIn, langOf: pageLang, me: signedInHere })
 const isIndex = (path: string): boolean => path === '/' || path === '/index.html'
 const opensPage = (req: IncomingMessage, url: URL): boolean =>
   req.method === 'GET' && isIndex(url.pathname) && (req.headers.accept ?? '').includes('text/html')
@@ -466,7 +467,7 @@ function atRunnerDoor(req: IncomingMessage, res: ServerResponse, url: URL): bool
     }
     return runner
   }
-  const door = { runnerOf, runners }
+  const door = { runnerOf, runners, server: publicUrl }
   answerRunner(door, req, res, url).catch(unavailable(req, res))
   return true
 }
@@ -553,17 +554,30 @@ async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL
   const code = (url.searchParams.get('invite') ?? '').slice(0, 200)
   await seePeople()
   const info = await inviteInfo(code)
-  if (!info.role) doors.fail('join', ip)
   const picked = url.searchParams.get('lang')
+  // The link for several people asks for an email first. One that stopped is no guess: whoever holds it had it from here.
+  const shared = info.role ? undefined : await sharedInvite(code)
+  if (shared) {
+    if (wantsJson(req)) {
+      json(res, 200, { owner: ownerName, ...shared, shared: true, ...joinsAs(shared, picked) })
+    } else {
+      await sharedInvitePage({ door: await signInDoor(), ip, link: code, req, res }, picked)
+    }
+    return
+  }
+  if (!info.role) doors.fail('join', ip)
   if (wantsJson(req)) {
-    // Only for an app that says its language: an older one would show another's words.
-    const joinsAs = info.role && isLang(picked) ? inLang(picked, () => roleLine(info, brand.page.name)) : undefined
-    return json(res, 200, { owner: ownerName, ...info, ...(joinsAs === undefined ? {} : { joinsAs }) })
+    return json(res, 200, { owner: ownerName, ...info, ...joinsAs(info, picked) })
   }
   const pick = pageLang(req, picked)
   const byCompany = await companyOffered()
   htmlPage(res, inLang(pick, () => invitePage({ code, lang: pick, info, owner: ownerName, brand: brand.page, appLink: inviteLink(publicUrl, code), company: byCompany })), info.role ? 200 : 410)
 }
+
+// Only for an app that says its language: an older one would show another's words.
+const joinsAs = (info: InviteInfo, picked: string | null): { joinsAs?: string } => (info.role && isLang(picked) ? { joinsAs: inLang(picked, () => roleLine(info, brand.page.name)) } : {})
+
+const sharedInvite = async (code: string): Promise<InviteInfo | undefined> => await postgresPeople?.sharedInviteInfo(code)
 
 const inviteInfo = async (code: string): Promise<InviteInfo> => (code ? ((await ask<InviteInfo>({ type: 'invite-info', code })) ?? {}) : {})
 
@@ -588,6 +602,16 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
     const info = await inviteInfo(fields.code)
     const byCompany = await companyOffered()
     htmlPage(res, inLang(pick, () => invitePage({ code: fields.code, lang: pick, info, owner: ownerName, brand: brand.page, appLink: inviteLink(publicUrl, fields.code), company: byCompany, error, name: fields.name, ...(fields.about !== undefined ? { about: fields.about } : {}) })), 400)
+  }
+  // An app from before the link for several people sends a name with its code. Nothing is spent, and it is no guess.
+  if (await sharedInvite(fields.code)) {
+    if (app) {
+      json(res, 400, { error: inLang(pick, () => L('server.people.sharedLinkInOlderApp')) })
+      return
+    }
+    res.writeHead(303, { ...BASE_HEADERS, 'cache-control': 'no-store', location: `./?invite=${encodeURIComponent(fields.code)}&lang=${pick}` })
+    res.end()
+    return
   }
   if (!fields.name.trim()) {
     const error = inLang(pick, () => L('core.people.tellUsYourName'))
@@ -1019,7 +1043,7 @@ try {
   // The key agents search the web with never goes to an origin of the company's own network: `internal` is for connectors.
   const search = new PostgresWebSearch(pool, { fetch: remoteFetch(), sealer: sealer(key, database.installation.id, 'web search v1') })
   const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
-  computers = new PostgresComputers(pool, { runners, server: publicUrl })
+  computers = new PostgresComputers(pool, { network: reachesInternet(process.env), runners, server: publicUrl })
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, agents: { service, connectors, computers, search } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
@@ -1067,7 +1091,7 @@ try {
     })
     serveMyEmail(postgresChat, emails.mine, product)
   }
-  servePeople(postgresChat, pool, pairing, service.accounts, emails?.invites)
+  servePeople(postgresChat, pool, pairing, service.accounts, emails)
   company = new PostgresCompanySignIn(pool, {
     callback: `${publicUrl}${COMPANY_CALLBACK}`,
     people: postgresPeople,

@@ -57,12 +57,16 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'computer.connected': ['name'],
   'computer.removed': ['name'],
   'computer.access': ['agent', 'level'],
-  'computer.used': ['agent', 'name'],
-  'company.connected': ['issuer']
+  'computer.used': ['agent', 'name', 'network'],
+  'company.connected': ['issuer'],
+  'shared_invite.closed': ['reason']
 }
 
 // What the limit was and is: numbers, where every other kind shows text.
 const shows = (kind: string, value: unknown): boolean => typeof value === (kind === 'ai.limit' ? 'number' : 'string')
+
+// Whether someone joined by the link for several people.
+const byLink = (kind: string, detail: object): { shared?: true } => (kind === 'person.joined' && 'shared' in detail && detail.shared === true ? { shared: true } : {})
 
 // An invite target is a hash. Its renewal also carries the old hash in "from". Only person.role has public
 // "from" and "to" values. Never pass through arbitrary details, even for a known kind.
@@ -81,7 +85,7 @@ function publicDetail(kind: string, raw: string | null): ActivityEntry['detail']
   if (routine) return 'scope' in detail && (detail.scope === 'me' || detail.scope === 'channel') ? { scope: detail.scope } : undefined
   if (kind === 'person.role') {
     if ('to' in detail && isRole(detail.to)) return { to: detail.to, ...('from' in detail && isRole(detail.from) ? { from: detail.from } : {}) }
-  } else if ('role' in detail && isRole(detail.role)) return { role: detail.role }
+  } else if ('role' in detail && isRole(detail.role)) return { role: detail.role, ...byLink(kind, detail) }
 }
 
 export class PostgresTeamHistory {
@@ -99,7 +103,7 @@ export class PostgresTeamHistory {
 
   activity(reader: string, { personId, kind, before, beforeId }: Params<'activity'> = {}): Promise<Result<'activity'>> {
     return this.read(reader, async (db) => {
-      const kinds = ACTIVITY_KINDS.filter((k) => !kind || k === kind || k.startsWith(`${kind}.`))
+      const kinds = ACTIVITY_KINDS.filter((k) => !kind || k === kind || k.startsWith(`${kind}.`) || (kind === 'invite' && k.startsWith('shared_invite.')))
       if (!kinds.length) return []
       const older = before == null ? undefined : beforeId
         ? sql`(${activity.at}, ${activity.id}) < (${before}, ${beforeId})`

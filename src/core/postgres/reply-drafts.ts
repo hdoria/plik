@@ -1,5 +1,6 @@
 // The words of an answer while it is written, for whoever asked alone (docs/postgres-agents.md). In memory with the
 // call in progress, never in the database: what isn't published is gone with it.
+import { cut } from "../clip";
 
 export interface DraftOptions {
   // How long words wait before they show, together with those that came meanwhile.
@@ -78,7 +79,7 @@ export class ReplyDrafts {
     const draft: Draft = {
       close,
       wrote: (text) => {
-        latest = text.trimStart().slice(0, o.limit);
+        latest = cut(text.trimStart(), o.limit).text;
         later();
       },
     };

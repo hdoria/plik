@@ -39,6 +39,8 @@ export interface PublicBrand {
   custom: boolean
   theme: BrandTheme
   icon: string | null
+  // The icon is the company's (brand.json's `icon`): a company that sets none has the product's there.
+  ownIcon: boolean
   support: { url?: string; email?: string }
   legal: Partial<Record<LegalDoc, string>>
   product: { name: string; basedOn: ProductManifest['basedOn'] }
@@ -175,7 +177,7 @@ export function checkBrandFile(raw: unknown): { brand?: BrandFile; problems: str
 
 // The product's own look: its name, its icon where the web build serves it, Tucano's native theme.
 export function defaultBrand(product: ProductManifest = PRODUCT, icon: string | null = null): PublicBrand {
-  return { name: product.displayName, shortName: product.shortName, custom: false, theme: {}, icon, support: {}, legal: {}, product: { name: product.displayName, basedOn: product.basedOn } }
+  return { name: product.displayName, shortName: product.shortName, custom: false, theme: {}, icon, ownIcon: false, support: {}, legal: {}, product: { name: product.displayName, basedOn: product.basedOn } }
 }
 
 // Where a server serves them, at the root of its host or in a folder (src/shared/base-path.ts).
@@ -193,6 +195,7 @@ export function readPublicBrand(raw: unknown, product: ProductManifest = PRODUCT
   const theme = checkTheme(raw['theme'] ?? {}, problems) ?? {}
   if (problems.length) return fallback
   const icon = typeof raw['icon'] === 'string' && SERVED_ICON.test(raw['icon']) ? raw['icon'] : null
+  const { ownIcon } = raw
   const s = isObject(raw['support']) ? raw['support'] : {}
   const support: PublicBrand['support'] = {}
   const url = safeHttps(s['url'])
@@ -201,7 +204,7 @@ export function readPublicBrand(raw: unknown, product: ProductManifest = PRODUCT
   const l = isObject(raw['legal']) ? raw['legal'] : {}
   const legal: PublicBrand['legal'] = {}
   for (const doc of LEGAL_DOCS) if (typeof l[doc] === 'string' && SERVED_LEGAL.test(l[doc]) && l[doc].endsWith(`/${doc}`)) legal[doc] = l[doc]
-  return { name: raw['name'] as string, shortName: raw['shortName'] as string, custom: raw['custom'] === true, theme, icon, support, legal, product: fallback.product }
+  return { name: raw['name'] as string, shortName: raw['shortName'] as string, custom: raw['custom'] === true, theme, icon, ownIcon: icon !== null && ownIcon === true, support, legal, product: fallback.product }
 }
 
 // The CSS variables a side of the theme sets, for any surface: the app's (--accent, --primary, the

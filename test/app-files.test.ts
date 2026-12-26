@@ -47,6 +47,15 @@ describe("the app's own files", () => {
     expect(plain.headers['content-length']).toBe(String(script.length))
   })
 
+  it('sends the history of versions compressed, as the text it is', () => {
+    const path = join(root, 'assets', 'CHANGELOG-DeF456.md')
+    const history = '## [0.9.0] - 2026-12-24\n'.repeat(400)
+    writeFileSync(path, history)
+    const br = appFile(path, root, 'text/plain; charset=utf-8', { acceptEncoding: 'gzip, br' })
+    expect(br.headers['content-encoding']).toBe('br')
+    expect(brotliDecompressSync(br.body!).toString()).toBe(history)
+  })
+
   it('keeps for good one asked for by its content, and only that content', () => {
     const path = join(root, 'tiny.css')
     const version = versionOf(path)

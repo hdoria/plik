@@ -247,7 +247,7 @@ async function turnOff(linked: number): Promise<void> {
 
 export function CompanySignInCard(): ReactNode {
   const rev = useStore((s) => s.companySignInRev);
-  const { found: view, keep, retry, said } = useReadAgain(askSettings, rev);
+  const { found: view, keep, retry, times } = useReadAgain(askSettings, rev);
   const [open, setOpen] = useState(false);
   const connected = view?.connected;
   return (
@@ -268,8 +268,12 @@ export function CompanySignInCard(): ReactNode {
       lead={L("ui.companySignIn.lead")}
       title={L("ui.companySignIn.title")}
     >
-      {said && <LoadFailed retry={retry} />}
-      {view === undefined && !said && (
+      <LoadFailed
+        lost={times}
+        name={L("ui.companySignIn.title")}
+        retry={retry}
+      />
+      {view === undefined && times === 0 && (
         <p className="muted small" role="status">
           {L("ui.account.loading")}
         </p>
@@ -330,7 +334,7 @@ async function unlink(): Promise<void> {
 // The desktop app has no way back, so it only says where to do it.
 export function MyCompanyAccountRow(): ReactNode {
   const rev = useStore((s) => s.companySignInRev);
-  const { found: mine, over, retry, said } = useReadAgain(askMine, rev);
+  const { found: mine, over, retry, times } = useReadAgain(askMine, rev);
   const [busy, setBusy] = useState(false);
   // No row where the installation has no such way in. Without an answer nobody
   // knows, so it is said only once nothing else will ask for it: before that,
@@ -354,7 +358,11 @@ export function MyCompanyAccountRow(): ReactNode {
       <div className="grow">
         <strong>{L("ui.companySignIn.mineTitle")}</strong>
         {mine !== undefined && <p className="muted small">{mineWords(mine)}</p>}
-        {said && <LoadFailed retry={retry} />}
+        <LoadFailed
+          lost={times}
+          name={L("ui.companySignIn.mineTitle")}
+          retry={retry}
+        />
       </div>
       {mine !== undefined && (linked !== undefined || !hasServers()) && (
         <button

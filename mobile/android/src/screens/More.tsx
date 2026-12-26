@@ -43,7 +43,7 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
   }, [shown, store])
 
   const out = Icons.AutoMirrored.Rounded.OpenInNew
-  const approvals = store.pendingApprovals.length + store.proposals().length
+  const approvals = store.proposals().length
 
   return (
     <>

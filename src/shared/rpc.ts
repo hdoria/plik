@@ -1,4 +1,5 @@
 // The contract between the renderer and the core, carried over a MessagePort.
+import type { RoutineRuns } from './routine-runs'
 import type { TeamBoard, TeamCard, TeamCardComment, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
 import type { AgentDraft } from './agent-draft'
@@ -14,6 +15,7 @@ import type { DestinationRules } from './destinations'
 import type { ComputersView } from './computers'
 import type { PushLevel } from './push'
 import type { Answer } from './questions'
+import type { SharedInviteState } from './shared-invite'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
 import type { CompanySignIn, MyCompanyAccount } from './company-sign-in'
 import type { ChannelAnswers, MiniApp } from './types'
@@ -148,7 +150,10 @@ export interface Api {
   // read only by them and by whoever makes it; agentIds: the agents it starts with.
   createChannel(p: { name: string; threads?: boolean; label?: string; topic?: string; people?: string[]; agentIds?: string[] }): string
   renameChannel(p: { id: string; name: string; label?: string; topic?: string; threads?: boolean }): void // throws a message when the name is taken
-  setChannelPeople(p: { id: string; people: string[] | null }): void // exactly these people (its keeper always stays), which closes it; null opens it to everyone, while no one else was ever in it
+  // Who reads a channel. `people`: exactly these (its keeper always stays), which closes it; null opens it to everyone,
+  // while no one else was ever in it. Or who comes in (`add`) and who goes out (`remove`) of a closed one, over whoever
+  // is in it by then. One way or the other, never both.
+  setChannelPeople(p: { id: string; people?: string[] | null; add?: string[]; remove?: string[] }): void
   leaveChannel(p: { id: string; to?: string }): void // out of a closed channel; its keeper names who looks after it next (`to`); its only person sets it aside instead
   passChannel(p: { id: string; to: string }): void // a closed channel's keeper hands it to another of its people
   restoreChannel(p: { id: string }): void // a channel set aside comes back, with its routines as they were
@@ -184,7 +189,9 @@ export interface Api {
   // saves nothing, and bringing it: every agent in test, with no access.
   exportAgents: (p: { agentIds: string[] }) => Promise<AgentFileExport>
   previewAgentFile: (p: { text: string }) => Promise<AgentFilePreview>
-  importAgentFile: (p: { text: string }) => Promise<AgentFileImport>
+  // clientId: the page's own id for this import, as in sendMessage. Asked again with the same id and the same text, it
+  // answers with what the first one made and makes nothing (src/core/postgres/made-once.ts).
+  importAgentFile: (p: { text: string; clientId?: string }) => Promise<AgentFileImport>
   updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; web?: boolean; webSearch?: boolean; ai?: AiChoice | null }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   // PostgreSQL: stop every agent at once, or let them work again.
@@ -195,10 +202,10 @@ export interface Api {
   // What agents keep of the conversations this person reads, or one agent, the newest first (src/shared/agent-memories.ts).
   agentMemories: (p: { agentId?: string }) => AgentMemoryList
   // Its new words, for whoever reads that conversation from now on. The person of the DM; in a channel, whoever manages
-  // agents or approved it.
-  editAgentMemory: (p: { id: string; text: string }) => void
-  // The same people. Gone for good.
-  removeAgentMemory: (p: { id: string }) => void
+  // agents or approved it. `was`: the words as they read them. Refused ('changed') once someone else changed those.
+  editAgentMemory: (p: { id: string; text: string; was?: string }) => void
+  // The same people, and `was` the same. Gone for good. 'not-found': it already was, or isn't theirs to see.
+  removeAgentMemory: (p: { id: string; was?: string }) => void
   tasks(): Task[] // my to-dos on the board (Quadro), in order
   saveTask(p: { task: TaskInput }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
   removeTask(p: { id: string }): void
@@ -316,6 +323,9 @@ export interface Api {
   listRoutines(): Routine[]
   // What one can look up by itself, asked when it opens.
   routineSources: (p: { id: string }) => RoutineSources
+  // Runs from `from` until `before`, newest first when they don't all fit. `since`: from when they are whole. Without
+  // `before`, each routine's last ones come too, however old.
+  routineRuns: (p: { from: number; before?: number }) => RoutineRuns
   listSkills(): Skill[]
   saveRoutine(p: { routine: RoutineInput }): Routine // throws a message for the form
   setJevKey(p: { key: string | null }): Promise<void> // checks the key with TypeSafe; throws why it's refused
@@ -469,7 +479,7 @@ export interface Api {
   setDelegation(p: { to: string | null; until?: number }): void // someone answers and approves for me until then; null ends it
   createInvite(p: { role: Exclude<Role, 'owner'>; about?: string; name?: string; email?: string; restore?: string; access?: PersonAccess }): { code: string; expiresAt: number } // name: whom it is for (the page fills it in)
   revokeInvite(p: { id: string }): void
-  renewInvite(p: { id: string }): { id: string; code: string; expiresAt: number; mail?: InviteMail } // a new link for an invite not used yet: the old one stops, the new one says the same
+  renewInvite(p: { id: string; email?: string }): { id: string; code: string; expiresAt: number; mail?: InviteMail } // a new link for an invite not used yet: the old one stops, the new one says the same. `email`: for one made without an address
   listInvites(): Invite[]
   removedPeople(p?: { includeUnpurged?: boolean }): (Person & { removedAt: number; purgedAt?: number })[] // admins see recent departures. The PostgreSQL owner can include older accounts awaiting erasure.
   myDevices(): Device[] // my own keys: the browsers and phones signed in as me
@@ -509,6 +519,10 @@ export interface Api {
   myAccess(): AccessView
   peopleAndRoles(): PeopleAndRoles // others' roles and permissions only for whoever manages people or roles
   openInvites(): PendingInvite[] // never their codes
+  // The link that lets several people in: the owner's and admins', and never its code, said only by the call that makes it.
+  sharedInvite: () => SharedInviteState
+  createSharedInvite: (p: { access?: PersonAccess; replaces?: string; teams?: string[] }) => { id: string; code: string; expiresAt: number }
+  closeSharedInvite: (p: { id: string }) => void
   invitePerson(p: { role: Exclude<Role, 'owner'>; name?: string; about?: string; email?: string; access?: PersonAccess; teams?: string[] }): { id: string; code: string; expiresAt: number; mail?: InviteMail } // an admin's, only the owner. `teams`: a member's, those whoever invites may add people to
   saveRole(p: { id?: string; name: string; permissions: Permission[]; wasName?: string; wasPermissions?: Permission[] }): RoleView // a new role, or one changed for everyone who holds it; a change says the role as it was read (was…), and is refused if it changed since
   deleteRole(p: { id: string }): void // taken from everyone who held it
@@ -754,6 +768,8 @@ type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> 
 export const _allEventsListed: _AllListed = true
 
 export type Request = { id: number; method: Method; params: unknown }
-// code: with some refusals, which one it is. passing: with a snapshot the server failed to read, not one it refused, so asking again may work.
+// code: with some refusals, which one it is, and FAILED when it isn't one. passing: with a snapshot the server failed to read, not one it refused, so asking again may work.
+// The server failed at it and nobody knows how far it went: what was asked may be done. A refusal says that nothing was.
+export const FAILED = 'failed'
 export type Response = { id: number; result?: unknown; error?: string; code?: string; passing?: true }
 export type Wire = Response | { event: CoreEvent }

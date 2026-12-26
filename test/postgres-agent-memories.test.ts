@@ -440,6 +440,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const hangUp = link.incoming(() => {});
       try {
         const phone = {
+          agent: () => null,
+          conversation: () => null,
           request: link.call.bind(link),
           you: member.id,
         };

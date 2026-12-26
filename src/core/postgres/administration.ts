@@ -39,12 +39,14 @@ import {
   type RoleView,
   targetRefusal
 } from '../../shared/administration'
+import type { SharedInviteEnd } from '../../shared/shared-invite'
 import { EVERYTHING } from '../../shared/access'
 import { L, lang } from '../../shared/lang'
 import { isPersonPictureContent } from '../../shared/person-picture'
 import { type PeopleAndRoles, readableBy } from '../../shared/people-view'
 import { signInEmail } from '../../shared/sign-in-email'
 import type { PersonAccess, Role } from '../../shared/types'
+import { cut } from '../clip'
 import { cleanName, hashSecret, INVITE_DAYS, MAX_NAME, nameLongError, nameTakenError, newInviteCode } from '../people-rules'
 import { isAdmin, ownerError } from '../policy-people'
 import type { PlanAccount } from '../engines/plan-accounts'
@@ -146,8 +148,10 @@ const MESSAGES: Record<RefusalCode, () => string> = {
   invalid: () => 'That request is not valid.',
   'name-taken': nameTakenError,
   'name-long': nameLongError,
+  'email-required': () => L('core.people.emailRequired'),
   'email-invalid': () => L('core.people.invalidEmail'),
   'email-taken': () => L('core.people.emailTaken'),
+  'needs-email': () => 'This server sends no email.',
   limit: () => 'There are too many already.',
   changed: () => 'That changed while you were editing it.'
 }
@@ -259,7 +263,7 @@ function inviteRefusal(by: Named | undefined, role: InviteRow['role'], scoped: b
 
 // SQL NULL is the legacy unrestricted invitation. A malformed grant, including JSON null,
 // is invalid even if it was stored by another version of the application.
-async function inviteAccess(c: PoolClient, actor: Named, role: InviteRow['role'], asked: unknown): Promise<PersonAccess | null> {
+export async function inviteAccess(c: PoolClient, actor: Named, role: InviteRow['role'], asked: unknown): Promise<PersonAccess | null> {
   check(inviteRefusal(actor, role, asked !== undefined))
   if (asked === undefined) return null
   const next = await memberAccessIn(drizzleOn(c), actor, asked)
@@ -289,6 +293,30 @@ async function tookBack(c: PoolClient, rows: { hash: string }[], p: { actor: str
   return revoked
 }
 
+// Turns off the link for several people, when there is one, and says which it was. `id`: only that one. A page already
+// open with it lets nobody in from the commit on, and a code still to go for someone new is not sent.
+export async function closeSharedInvite(c: PoolClient, p: { actor: string; id?: string; now: number; reason: SharedInviteEnd }): Promise<string[]> {
+  const { rows } = await c.query<{ hash: string }>(
+    'UPDATE shared_invites SET closed_at = $1, closed_why = $2 WHERE closed_at IS NULL AND ($3::text IS NULL OR hash = $3) RETURNING hash',
+    [p.now, p.reason, p.id ?? null]
+  )
+  // One at most is open at a time.
+  const [closed] = rows
+  if (!closed) {
+    return []
+  }
+  await audit(c, { actor: p.actor, kind: 'shared_invite.closed', target: closed.hash, detail: { reason: p.reason }, at: p.now })
+  return [closed.hash]
+}
+
+// It stands on whoever made it, who must still be the owner or an admin.
+async function sweepSharedInvite(c: PoolClient, { actor, now, people }: { actor: string; now: number; people: Map<string, Named> }): Promise<string[]> {
+  const { rows } = await c.query<{ created_by: string }>('SELECT created_by FROM shared_invites WHERE closed_at IS NULL')
+  const [link] = rows
+  const maker = link && people.get(link.created_by)
+  return !link || (maker && isAdmin(maker)) ? [] : await closeSharedInvite(c, { actor, now, reason: 'maker' })
+}
+
 // Take back unused invites in the same transaction as a loss of permission or access.
 async function sweepInvites(c: PoolClient, actor: string, people: Map<string, Named>, now: number): Promise<string[]> {
   const pending = (await c.query<Pick<InviteRow, 'hash' | 'role' | 'created_by' | 'scoped'>>(
@@ -297,9 +325,10 @@ async function sweepInvites(c: PoolClient, actor: string, people: Map<string, Na
   const stale = pending
     .filter((r) => inviteRefusal(people.get(r.created_by), r.role, r.scoped))
     .map((r) => r.hash)
-  if (!stale.length) return []
+  const link = await sweepSharedInvite(c, { actor, now, people })
+  if (!stale.length) return link
   const { rows } = await c.query<{ hash: string }>('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = ANY($1) AND used_at IS NULL AND revoked_at IS NULL RETURNING hash', [stale, now])
-  return await tookBack(c, rows, { actor, now, reason: 'maker-may-not-invite' })
+  return [...link, ...(await tookBack(c, rows, { actor, now, reason: 'maker-may-not-invite' }))]
 }
 
 // Take back every invite still waiting for this address, late ones too, since those can be renewed. The address is
@@ -400,10 +429,13 @@ export async function permissionsOfEveryone(c: Db): Promise<Map<string, Permissi
 
 export class PostgresAdministration {
   // `emails`: sends an invite to whoever it is for. Whoever calls kicks the queue, after the commit.
+  // `needsEmail`: this server sends email, so an invite for one person says their address.
   private readonly emails: Pick<InviteEmails, 'queue'> | undefined
+  private readonly needsEmail: boolean
 
-  constructor(private readonly pool: Pool, emails?: Pick<InviteEmails, 'queue'>) {
+  constructor(private readonly pool: Pool, emails?: Pick<InviteEmails, 'queue'>, { needsEmail = false }: { needsEmail?: boolean } = {}) {
     this.emails = emails
+    this.needsEmail = needsEmail
   }
 
   // ---------- reading ----------
@@ -692,7 +724,7 @@ export class PostgresAdministration {
       const clean = typeof p.name === 'string' ? cleanName(p.name) : ''
       if (!clean) refuse('invalid', L('core.people.tellUsYourName'))
       if (clean.length > MAX_NAME) refuse('name-long')
-      const about = typeof p.about === 'string' ? p.about.trim().slice(0, 500) : null
+      const about = typeof p.about === 'string' ? cut(p.about.trim(), 500).text : null
       await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
       if (clean !== actor.name && (await nameTaken(c, clean, actor.id))) refuse('name-taken')
       const { rows } = await c.query<{ name: string; prefs: Record<string, unknown> }>(
@@ -767,7 +799,9 @@ export class PostgresAdministration {
       await c.query('UPDATE people SET suspended_at = $2 WHERE id = $1', [personId, now])
       const stopped = await stopEverythingOf(c, personId, now)
       await narrowAccountsOf(drizzleOn(c), personId, { at: now, by: actor.id })
-      const invitesRevoked = await sweepInvites(c, actor.id, await holders(c), now)
+      // They may hold the link for several people, and could come in again as someone else.
+      const link = await closeSharedInvite(c, { actor: actor.id, now, reason: 'person-gone' })
+      const invitesRevoked = [...link, ...(await sweepInvites(c, actor.id, await holders(c), now))]
       await audit(c, { actor: actor.id, kind: 'person.suspended', target: personId, at: now })
       return { notices: [{ type: 'person-removed', id: personId }], invitesRevoked, stopped, changedChannels: await closedChannelsOf(c, personId) }
     })
@@ -845,7 +879,8 @@ export class PostgresAdministration {
     await forgetCompanyAccount(c, personId)
     await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
     await c.query('DELETE FROM team_people WHERE person_id = $1', [personId])
-    const invitesRevoked = [...theirs, ...(await sweepInvites(c, actorId, await holders(c), now))].toSorted()
+    const link = await closeSharedInvite(c, { actor: actorId, now, reason: 'person-gone' })
+    const invitesRevoked = [...link, ...theirs, ...(await sweepInvites(c, actorId, await holders(c), now))].toSorted()
     // Their own sign-ins with an AI provider: nobody is left here who may use them.
     const accounts = await removeAccountsOf(drizzleOn(c), personId, { at: now, by: actorId })
     return {
@@ -875,18 +910,15 @@ export class PostgresAdministration {
       const name = cleanName(typeof p.name === 'string' ? p.name : '')
       if (name.length > MAX_NAME) refuse('name-long')
       if (name && (await nameTaken(c, name))) refuse('name-taken')
-      const email = p.email === undefined || p.email === '' ? null : (signInEmail(p.email) ?? refuse('email-invalid'))
-      if (email !== null && (await emailTaken(c, email))) {
-        refuse('email-taken')
-      }
+      const email = await this.invitedEmail(c, p.email)
       await requireInviteSpace(c, now)
       const code = newInviteCode()
       const id = hashSecret(code)
       const expiresAt = now + INVITE_DAYS * 86_400_000
       const invite = await c.query<{ first: boolean }>(
         `INSERT INTO invites (hash, role, name, about, created_by, created_at, expires_at, access, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         RETURNING NOT EXISTS (SELECT 1 FROM invites WHERE hash <> $1) AS first`,
-        [id, p.role, name || null, (typeof p.about === 'string' ? p.about : '').trim().slice(0, 500), actor.id, now, expiresAt, access, email]
+         RETURNING NOT EXISTS (SELECT 1 FROM invites WHERE hash <> $1) AND NOT EXISTS (SELECT 1 FROM shared_invites) AS first`,
+        [id, p.role, name || null, cut((typeof p.about === 'string' ? p.about : '').trim(), 500).text, actor.id, now, expiresAt, access, email]
       )
       await keepTeams(c, id, teams)
       await audit(c, { actor: actor.id, kind: 'invite.created', target: id, detail: { role: p.role, ...(teams.length > 0 ? { teams } : {}) }, at: now })
@@ -894,14 +926,14 @@ export class PostgresAdministration {
     })
   }
 
-  // Taking back an invite no one used yet; an admin's is the owner's. One already used, taken back or never here
-  // changes nothing.
+  // Taking back an invite no one used yet; an admin's is the owner's. One already used, taken back, renewed or never
+  // here is refused: after a renewal the new link still works, and whoever asked would believe it doesn't.
   revokeInvite(actorId: string, inviteId: string, now = Date.now()): Promise<Effects> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
       need(actor, 'invite_members')
       const invite = (await c.query<{ role: Role }>('SELECT role FROM invites WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL FOR UPDATE', [inviteId])).rows[0]
-      if (!invite) return NONE
+      if (!invite) return refuse('not-found', L('core.people.thatInviteIsNoLongerValid'))
       if (invite.role === 'admin' && actor.role !== 'owner') refuse('owner-only')
       await c.query('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = $1', [inviteId, now])
       await dropInviteEmails(c, [inviteId])
@@ -911,8 +943,9 @@ export class PostgresAdministration {
   }
 
   // Another code for an invite no one used yet (lost, or past its week): the old code stops, the new one says the
-  // same for another week, made by whoever renewed it, who must be able to put someone in each of its teams.
-  renewInvite(actorId: string, inviteId: string, now = Date.now()): Promise<NewInvite & Effects> {
+  // same for another week, made by whoever renewed it, who must be able to put someone in each of its teams. One made
+  // without an email takes the one said now. One that has its email keeps it: another person gets another invite.
+  renewInvite(actorId: string, inviteId: string, now = Date.now(), said?: string): Promise<NewInvite & Effects> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
       need(actor, 'invite_members')
@@ -924,17 +957,33 @@ export class PostgresAdministration {
       if (typeof teams === 'string') {
         refuse(teams)
       }
+      if (old.email !== null && said !== undefined && signInEmail(said) !== old.email) {
+        refuse('invalid')
+      }
+      const email = old.email ?? (await this.invitedEmail(c, said))
       if (Number(old.expires_at) <= now) await requireInviteSpace(c, now)
       const code = newInviteCode()
       const id = hashSecret(code)
       const expiresAt = now + INVITE_DAYS * 86_400_000
       await c.query('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = $1', [inviteId, now])
       await dropInviteEmails(c, [inviteId])
-      await c.query('INSERT INTO invites (hash, role, name, about, access, created_by, created_at, expires_at, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', [id, old.role, old.name, old.about, access, actor.id, now, expiresAt, old.email])
+      await c.query('INSERT INTO invites (hash, role, name, about, access, created_by, created_at, expires_at, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', [id, old.role, old.name, old.about, access, actor.id, now, expiresAt, email])
       await keepTeams(c, id, teams)
       await audit(c, { actor: actor.id, kind: 'invite.renewed', target: id, detail: { from: inviteId, role: old.role, ...(teams.length > 0 ? { teams } : {}) }, at: now })
-      return { id, code, expiresAt, ...(await this.emailInvite(c, { email: old.email, id, maker: actor.id, now })), notices: [], invitesRevoked: [inviteId] }
+      return { id, code, expiresAt, ...(await this.emailInvite(c, { email, id, maker: actor.id, now })), notices: [], invitesRevoked: [inviteId] }
     })
+  }
+
+  // The address an invite for one person is made for: one people can sign in with, and nobody's here.
+  private async invitedEmail(c: PoolClient, said: string | undefined): Promise<string | null> {
+    if (said === undefined || said.trim() === '') {
+      return this.needsEmail ? refuse('email-required') : null
+    }
+    const email = signInEmail(said) ?? refuse('email-invalid')
+    if (await emailTaken(c, email)) {
+      refuse('email-taken')
+    }
+    return email
   }
 
   // The message that takes this invite to whoever it is for, in the installation's language: theirs isn't known yet.

@@ -45,8 +45,14 @@ The page of the agent lists what it keeps of the conversations the person reads.
 | Method | What it does | Who |
 | --- | --- | --- |
 | `agentMemories({ agentId? })` | Lists them, with where each one came from, who approved it, who changed it, and whether it is in use | anyone, for the conversations they read |
-| `editAgentMemory({ id, text })` | Changes the words, makes them as old as that moment, and takes the old ones off the card it came from | in a private conversation, its person; in a channel, `manage_agents` or whoever approved it |
-| `removeAgentMemory({ id })` | Deletes it for good, and its words from the card it came from | the same |
+| `editAgentMemory({ id, text, was? })` | Changes the words, makes them as old as that moment, and takes the old ones off the card it came from | in a private conversation, its person; in a channel, `manage_agents` or whoever approved it |
+| `removeAgentMemory({ id, was? })` | Deletes it for good, and its words from the card it came from | the same |
+
+In a channel two people may change the same memory. `was` holds the words as the person read them, and the server compares them with the ones there now and writes in one transaction. When they differ, it changes and deletes nothing and refuses with the code `changed`, without the words: the page reads the list again, which has only what the person may read. Saving the same words a second time is not refused, for whoever never got the first answer. A memory that is gone, or that the person may not see, is refused with `not-found` either way. A call without `was`, from a page or an app from before this, goes over whatever is there.
+
+When the memory being edited is deleted meanwhile, the page and the phone apps keep what was typed, say that the memory is gone and offer no way to save it. Someone who no longer sees its agent or its conversation keeps nothing of it on screen. The server refuses both with `not-found`, so they tell them apart by the agents and conversations they have.
+
+When the answer to a change is lost, the phone apps read the list again and take for saved only what is there, changed by this person.
 
 A memory goes by itself with:
 
@@ -61,8 +67,8 @@ What an agent already said, or the AI service already received, stays as it is. 
 ## Tests
 
 ```sh
-npx vitest run test/tool-proposals.test.ts test/postgres-tool-approvals-ui.test.tsx
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-memories.test.ts --maxWorkers=1
+npx vitest run test/tool-proposals.test.ts test/postgres-tool-approvals-ui.test.tsx test/mobile-memory-text.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-memories.test.ts test/postgres-agent-memory-changes.test.ts test/postgres-phone-memories.test.ts --maxWorkers=1
 ```
 
 The second one needs Docker. The AI service in it is simulated.

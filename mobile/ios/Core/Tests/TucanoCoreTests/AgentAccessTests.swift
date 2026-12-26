@@ -51,6 +51,33 @@ struct AgentAccessTests {
         #expect(!AgentAccess().testsFirst(me, among: [me, other]))
     }
 
+    // Without an AI service none would answer after the pause either, so that is what stops them.
+    @Test func noAgentAnswersWhileTheyArePausedOrWithoutAnAIService() throws {
+        let here = try access(#"{"postgres":{"agents":{"service":"available"}}}"#), out = try access(#"{"postgres":{"agents":{"service":"unavailable"}}}"#)
+        #expect(here.off(paused: false) == nil && here.off(paused: true) == .paused)
+        #expect(out.off(paused: false) == .service && out.off(paused: true) == .service)
+    }
+
+    @Test func aServerThatDoesNotSayWhetherAnAIServiceIsHereDoesNotLackOne() throws {
+        for json in ["{}", #"{"postgres":{}}"#, #"{"postgres":{"agents":{"manage":true}}}"#, #"{"postgres":{"agents":{"service":"starting"}}}"#, #"{"postgres":{"agents":{"service":false}}}"#] {
+            let unsaid = try access(json)
+            #expect(unsaid.answers == nil && unsaid.off(paused: false) == nil && unsaid.off(paused: true) == nil)
+            // The pause is still said to who talks to an agent alone.
+            #expect(unsaid.offOver(alone: true, paused: true) == .paused && unsaid.offOver(alone: true, paused: false) == nil)
+        }
+        let bare = try JSONDecoder().decode(JSON.self, from: Data(#"{"type":"agent_access"}"#.utf8))
+        guard case .agentAccess(let access)? = Event.decode(bare) else { Issue.record("not read as agent access"); return }
+        #expect(access == AgentAccess())
+    }
+
+    @Test func overTheFieldTheMissingServiceIsSaidOnlyToWhoTalksToAnAgentAlone() {
+        let here = AgentAccess(answers: true), out = AgentAccess(answers: false)
+        #expect(out.offOver(alone: true, paused: false) == .service && out.offOver(alone: true, paused: true) == .service)
+        #expect(out.offOver(alone: false, paused: false) == nil && out.offOver(alone: false, paused: true) == nil)
+        #expect(here.offOver(alone: false, paused: true) == .paused && here.offOver(alone: true, paused: true) == .paused)
+        #expect(here.offOver(alone: true, paused: false) == nil)
+    }
+
     @Test func onlyWhoManagesAgentsGivesOneInTestToTheTeam() throws {
         func releases(_ more: String, _ access: AgentAccess = AgentAccess(manage: true)) throws -> Bool {
             access.releases(try JSONDecoder().decode(Agent.self, from: Data(#"{"id":"a"\#(more)}"#.utf8)))

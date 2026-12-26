@@ -141,6 +141,12 @@ public struct ToolProposal: Decodable, Identifiable, Hashable, Sendable {
         }
     }
 
+    /// How it ended, said away from its card: a call to a service may end minutes later, so it says which one it was.
+    public func saidAway(_ words: String) -> String {
+        guard case .servicePropose(let service, let call, _, _, _) = what else { return words }
+        return "\(service.brief), \(call.brief): \(words)"
+    }
+
     /// All a card shows of what it would do. Nil when this phone can't show all of it.
     public var card: ProposalCard? {
         guard let (fields, notes) = what?.shown else { return nil }

@@ -56,6 +56,14 @@ describe("the words of an answer being written", () => {
     expect(d.seen).toStrictEqual(["x".repeat(20)]);
   });
 
+  // Pages take these words for the answer's only while it begins with them.
+  it("ends before an emoji the cut falls in, as the answer does", async () => {
+    const d = setup(yes());
+    d.draft.wrote(`${"x".repeat(19)}😀 and more`);
+    await passes();
+    expect(d.seen).toStrictEqual(["x".repeat(19)]);
+  });
+
   it("takes them back at once when the person may no longer have them", async () => {
     const d = setup(yes());
     d.draft.wrote("Good");

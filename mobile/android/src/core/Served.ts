@@ -16,7 +16,8 @@ const LISTED_ONLY: ReadonlySet<string> = new Set([
   'myCompanyAccount', 'myEmail', 'openInvites', 'pauseAgents', 'peopleAndRoles', 'previewAgentFile',
   'putOffFirstSetup', 'react', 'reactivatePerson', 'readNotices', 'reconnectService', 'releaseAgent',
   'removeAgentMemory', 'removeAiAccount', 'removeAiProvider', 'removeConnection', 'removeRunner', 'removeTeamCard',
-  'removeTeamCardComment', 'renameAiAccount', 'renameConnection', 'retryAgentReply', 'routineSources', 'saveRole',
+  'removeTeamCardComment', 'renameAiAccount', 'renameConnection', 'retryAgentReply', 'routineRuns',
+  'routineSources', 'saveRole',
   'saveTeam', 'saveTeamCard', 'saveTeamCardComment', 'setAiAccountAudience', 'setAiDefault', 'setAiLimit',
   'setChannelAnswers', 'setComputerAccess', 'setConnectionAccess', 'setDestinations', 'setMemberPermissions',
   'setMyFold', 'setMyLanguage', 'setMySkin', 'setMyTheme', 'setMyTyping', 'setPersonRoles', 'setTeamColumns',
@@ -57,5 +58,13 @@ export class Served {
   /** The area is there. Without a list it is: that Tucano has the four, and sends its routines with the snapshot. */
   has(area: Area): boolean {
     return this.methods === null || this.methods.has(AREAS[area])
+  }
+
+  /**
+   * The person silenced this conversation, and that does something here. Where the server takes no push, it sends no
+   * notice to silence, and the way to undo it isn't there: nothing shows it. The choice is kept for one that does.
+   */
+  silences(conversationId: string, muted: readonly string[]): boolean {
+    return this.all('setPush') && muted.includes(conversationId)
   }
 }

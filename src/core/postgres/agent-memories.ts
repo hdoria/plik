@@ -8,7 +8,8 @@
 // built with one that was changed, deleted or lost a reader on the way is not published (AgentReplies).
 //
 // Whoever reads the conversation, and could read its moment, reads it. In a DM only its person changes or deletes it,
-// whatever anyone else's role; in a channel, whoever manages agents and whoever approved it.
+// whatever anyone else's role; in a channel, whoever manages agents and whoever approved it. Whoever does says which
+// words they read: once someone else has changed them, nothing is written ('changed').
 //
 // It goes with the message it came from (message-edits.ts), its conversation, its agent (agent-deletion.ts) and, in a
 // DM, the person (person-purge.ts). The proposal it came from has the same id: it loses its words with the memory, and
@@ -229,7 +230,18 @@ async function managesAgents(c: PoolClient, person: Person): Promise<boolean> {
 }
 
 const missing = (): never => {
-  throw new Refusal(L("core.agentMemories.notFound"));
+  throw new Refusal(L("core.agentMemories.notFound"), "not-found");
+};
+
+// Whether a memory still says what this person read of it. The words may come as they were typed rather than as they
+// were kept, from a page that saved them and couldn't read them again.
+const stillSays = (body: string, was: string): boolean =>
+  body === was || body === memoryText(was);
+
+const unlessChanged = (body: string, was: string | undefined): void => {
+  if (was !== undefined && !stillSays(body, was)) {
+    throw new Refusal(L("core.agentMemories.changed"), "changed");
+  }
 };
 
 // The words on the card of the proposal it came from.
@@ -239,6 +251,13 @@ const forgetWords = async (c: PoolClient, id: string): Promise<void> => {
     [id]
   );
 };
+
+export interface Edited {
+  id: string;
+  text: string;
+  // The words as whoever changes them read them. Nothing: a page from before this, whose change goes over any.
+  was?: string | undefined;
+}
 
 export interface Changed {
   // Whoever approved it, and where: the card it came from changed with it.
@@ -310,15 +329,18 @@ export class AgentMemories {
   // card keeps none: what was approved is not what is kept any more.
   async edit(
     actorId: string,
-    id: string,
-    words: string,
+    { id, text: words, was }: Edited,
     now = Date.now()
   ): Promise<Changed> {
     const text = memoryText(words);
     if (text === undefined || text === "" || text.includes("\0")) {
       throw new Refusal(L("core.postgresTasks.invalid"));
     }
-    return await this.change(actorId, id, now, async (c) => {
+    return await this.change(actorId, id, now, async (c, body) => {
+      // The same change once more, by whoever never heard of the first, takes nothing from anyone.
+      if (body !== text) {
+        unlessChanged(body, was);
+      }
       await c.query(
         "UPDATE agent_memories SET body = $2, edited_by = $3, edited_at = $4, read_at = $4, read_seq = NULL WHERE id = $1",
         [id, text, actorId, now]
@@ -330,21 +352,23 @@ export class AgentMemories {
   // Gone for good, with the words of the proposal it came from.
   async remove(
     actorId: string,
-    id: string,
+    { id, was }: Omit<Edited, "text">,
     now = Date.now()
   ): Promise<Changed> {
-    return await this.change(actorId, id, now, async (c) => {
+    return await this.change(actorId, id, now, async (c, body) => {
+      unlessChanged(body, was);
       await c.query("DELETE FROM agent_memories WHERE id = $1", [id]);
       await forgetWords(c, id);
     });
   }
 
-  // The conversation first and the memory after it, as an answer and a deleted message take them.
+  // The conversation first and the memory after it, as an answer and a deleted message take them. `write` gets the words
+  // there now, which nobody else changes until it is done.
   private async change(
     actorId: string,
     id: string,
     now: number,
-    write: (c: PoolClient) => Promise<void>
+    write: (c: PoolClient, body: string) => Promise<void>
   ): Promise<Changed> {
     return await transaction(this.pool, async (c) => {
       await shareAdministration(c);
@@ -371,7 +395,7 @@ export class AgentMemories {
       if (!mayChange(person, await managesAgents(c, person), memory)) {
         throw new Refusal(L("core.agentMemories.notYours"));
       }
-      await write(c);
+      await write(c, memory.body);
       // Who changed what an agent keeps of a channel, never its words. Of a DM, no one else hears.
       if (!memory.dm) {
         await audit(c, {

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { type Connection, Connections } from '../../core/Connections'
 import { InviteDesk } from '../../core/InviteDesk'
 import { InviteDraft, InviteRights } from '../../core/Invites'
@@ -12,6 +12,7 @@ import { SignInDesk } from '../../core/SignInDesk'
 import { askedState } from '../../core/Questions'
 import type { Look } from '../../core/Preferences'
 import { ImportDesk } from '../../core/AgentTransfer'
+import { endingWords } from '../../ui/ProposalEnding'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 
@@ -109,7 +110,7 @@ beforeEach(async () => {
         conversations: [{ id: 'c', kind: 'channel', name: 'team', members: ['a'] }],
         inbox: server.inbox,
         settings: { ...server.settings },
-        postgres: { ...server.postgres, ...(server.methods && { methods: server.methods }), agents: { service: 'available', manage: false } },
+        postgres: { agents: { service: 'available', manage: false }, ...server.postgres, ...(server.methods && { methods: server.methods }) },
         ...server.snapshot,
       }
     }
@@ -820,6 +821,193 @@ describe('the inbox, with an access that changed', () => {
   })
 })
 
+test('a conversation silenced shows as one only while the server sends notices to silence', async () => {
+  store.muted = ['c']
+  expect(store.silenced('c')).toBe(false)
+  server.methods = [...server.methods!, 'setPush']
+  await store.reload()
+  expect([store.silenced('c'), store.silenced('other')]).toEqual([true, false])
+  expect(store.muted).toEqual(['c'])
+})
+
+describe('the inbox, when a read fails or a time is over', () => {
+  /** What the server sends, with this long left for each question. */
+  const timed = (left: Record<string, number>): Json => ({
+    approvals: [],
+    questions: Object.entries(left).map(([id, ms]) => ({ ...(question(id) as object), deadlineAt: 5_000_000 + ms })),
+    refreshInMs: Math.min(...Object.values(left)),
+  })
+  const after = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms)
+  const reads = (): number => asked('inbox').length
+
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => {
+    store.close()
+    vi.useRealTimers()
+  })
+
+  test('a question dismissed leaves, also with the reads that follow failing, and they are tried again', async () => {
+    const serves = refusing('inbox')
+    const dismissing = store.dismissQuestion(store.asked[0]!)
+    await news({ type: 'agent_replies', conversationId: 'c', replies: [reply('r1', 'done')] })
+    await dismissing
+    await after(0)
+    expect([waiting(), reads()]).toEqual([[], 1])
+    await after(1_999)
+    expect(reads()).toBe(1)
+    await after(1)
+    expect(reads()).toBe(2)
+    await after(3_999)
+    expect(reads()).toBe(2)
+    serves()
+    server.inbox = inbox('q2')
+    await after(1)
+    expect([waiting(), reads()]).toEqual([['q2'], 3])
+    await after(600_000)
+    expect(reads()).toBe(3)
+  })
+
+  test('a read from before it was dismissed does not bring it back', async () => {
+    const answers = held('inbox')
+    await news({ type: 'inbox' })
+    await store.dismissQuestion(store.asked[0]!)
+    answers[0]!(inbox('q1', 'q2'))
+    await after(0)
+    expect(waiting()).toEqual(['q2'])
+  })
+
+  test('one the server refuses to dismiss stays', async () => {
+    refusing('cancelQuestion')
+    await expect(store.dismissQuestion(store.asked[0]!)).rejects.toMatchObject({ why: 'not now' })
+    expect(waiting()).toEqual(['q1'])
+  })
+
+  test('two taps dismiss once, each question on its own, and both hear how it ended', async () => {
+    await news({ type: 'inbox', inbox: inbox('q1', 'q2') })
+    const [q1, q2] = ['q1', 'q2'].map((id) => store.asked.find((q) => q.id === id)!)
+    const answers = held('cancelQuestion')
+    const taps = [store.dismissQuestion(q1!), store.dismissQuestion(q1!), store.dismissQuestion(q2!)]
+    expect(asked('cancelQuestion')).toEqual([{ messageId: 'q1' }, { messageId: 'q2' }])
+    answers[1]!(null)
+    await taps[2]
+    expect(waiting()).toEqual(['q1'])
+    void store.dismissQuestion(q1!)
+    expect(asked('cancelQuestion')).toHaveLength(2)
+    answers[0]!(null)
+    await Promise.all(taps)
+    expect(waiting()).toEqual([])
+  })
+
+  const signOut = (): unknown => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+  const signIn = async (): Promise<void> => {
+    await line.hear({ kind: 'hello', client: 'y' })
+    await after(0)
+    expect([store.phase, waiting()]).toEqual(['live', ['q1']])
+  }
+
+  test.each([
+    ['taken', null],
+    ['refused', new Refused('late')],
+    ['without an answer', new Timeout()],
+  ])('one dismissed before signing out, then %s, changes nothing in the next session', async (_how, failure) => {
+    const answers = held('cancelQuestion')
+    const dismissing = store.dismissQuestion(store.asked[0]!)
+    await signOut()
+    await signIn()
+    answers[0]!((failure === null ? null : Promise.reject(failure)) as Json)
+    const ended = await dismissing // not refused: there is no one to tell
+    expect([waiting(), store.problem, store.notice]).toEqual([['q1'], null, null])
+    expect(ended).toBe(false)
+    // Nor later: a read of this session still brings it.
+    await news({ type: 'inbox', inbox: inbox('q1', 'q2') })
+    expect(waiting().sort()).toEqual(['q1', 'q2'])
+  })
+
+  test('the next session dismisses the same question by itself, and its second tap waits for its own first', async () => {
+    const answers = held('cancelQuestion')
+    const old = store.dismissQuestion(store.asked[0]!)
+    await signOut()
+    await signIn()
+    const q1 = store.asked[0]!
+    const taps = [store.dismissQuestion(q1)]
+    expect(asked('cancelQuestion')).toHaveLength(2)
+    answers[0]!(null)
+    await old
+    expect(waiting()).toEqual(['q1'])
+    taps.push(store.dismissQuestion(q1))
+    expect(asked('cancelQuestion')).toHaveLength(2)
+    answers[1]!(null)
+    expect(await Promise.all(taps)).toEqual([true, true])
+    expect(waiting()).toEqual([])
+  })
+
+  test('nothing is tried while the line is out, and the next one brings the whole state', async () => {
+    refusing('inbox')
+    await news({ type: 'inbox' })
+    await after(0)
+    expect(reads()).toBe(1)
+    await line.hear({ kind: 'down' })
+    await after(600_000)
+    expect(reads()).toBe(1)
+    server.inbox = inbox('q5')
+    await line.hear({ kind: 'hello', client: 'y' })
+    await after(600_000)
+    expect([waiting(), reads()]).toEqual([['q5'], 1])
+  })
+
+  test('a question whose time is over leaves by itself, whatever the phone’s date says', async () => {
+    await news({ type: 'inbox', inbox: timed({ q1: 5_000, q2: 60_000 }) })
+    const redraws = vi.fn()
+    store.subscribe(redraws)
+    vi.setSystemTime(Date.now() + 999_999_999)
+    await after(4_999)
+    expect(waiting().sort()).toEqual(['q1', 'q2'])
+    expect(redraws).not.toHaveBeenCalled()
+    server.inbox = timed({ q2: 55_000 })
+    await after(2)
+    expect([waiting(), reads()]).toEqual([['q2'], 1])
+    expect(redraws).toHaveBeenCalled()
+  })
+
+  test('it leaves without the line too, and as the app comes back from a sleep', async () => {
+    await news({ type: 'inbox', inbox: timed({ q1: 5_000, q2: 60_000, q3: 900_000 }) })
+    await line.hear({ kind: 'down' })
+    await after(5_001)
+    expect(waiting().sort()).toEqual(['q2', 'q3'])
+    refusing('snapshot')
+    store.pause()
+    vi.setSystemTime(Date.now() + 120_000)
+    store.resume()
+    expect(waiting()).toEqual(['q3'])
+    await after(0)
+    expect([waiting(), reads()]).toEqual([['q3'], 0])
+  })
+
+  test.each([['signing out', () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })], ['leaving this Tucano', () => store.stop()]])(
+    'after %s, nothing that was waiting for its turn goes', async (_what, leave) => {
+      await news({ type: 'inbox', inbox: timed({ q1: 5_000 }) })
+      refusing('inbox')
+      await news({ type: 'inbox' })
+      await after(0)
+      expect([reads(), vi.getTimerCount()]).toEqual([1, 1])
+      await leave()
+      expect(vi.getTimerCount()).toBe(0)
+      await after(600_000)
+      expect(reads()).toBe(1)
+    })
+
+  test('a read that fails after signing out leaves nothing to try in the next session', async () => {
+    const answers = held('inbox')
+    await news({ type: 'inbox' })
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    server.inbox = inbox('new')
+    await line.hear({ kind: 'hello', client: 'y' })
+    answers[0]!('not an inbox')
+    await after(600_000)
+    expect([waiting(), reads()]).toEqual([['new'], 1])
+  })
+})
+
 describe('the people and the pictures', () => {
   test("a person's picture comes and goes without the others", async () => {
     await news({ type: 'people', people: [{ id: 'me', name: 'Me' }, { id: 'p', name: 'Pat', picture: 'data:image/png;base64,AA' }] })
@@ -922,6 +1110,50 @@ describe('what goes up', () => {
     ])
   })
 
+  describe("a channel's agents, changed", () => {
+    const old = 'Invalid request (agentIds).'
+    /** The server says no to the change, and takes the whole list. */
+    const refuses = (no: unknown): void => {
+      const others = line.call
+      line.call = (method, params) => {
+        const answer = others(method, params)
+        if (method === 'setChannelMembers' && !('agentIds' in (params as object))) throw no
+        return answer
+      }
+    }
+    const change = { add: ['b'], remove: ['gone'] }
+    beforeEach(async () => {
+      server.snapshot = { conversations: [{ id: 'c', kind: 'channel', name: 'team', members: ['a', 'gone'] }] }
+      await store.reload()
+      // Someone else puts one in, after the screen opened.
+      await news({ type: 'conversation', conversation: { id: 'c', kind: 'channel', name: 'team', members: ['a', 'gone', 'later'] } })
+      server.calls = []
+    })
+
+    test('go up as who comes in and who goes out', async () => {
+      await store.changeAgents('c', change)
+      expect(sent()).toEqual([['setChannelMembers', { id: 'c', ...change }]])
+    })
+
+    test('go whole to a server from before that, with who someone else put in', async () => {
+      refuses(new Refused(old))
+      await store.changeAgents('c', change)
+      expect(sent()).toEqual([['setChannelMembers', { id: 'c', ...change }], ['setChannelMembers', { id: 'c', agentIds: ['a', 'later', 'b'] }]])
+    })
+
+    test.each([
+      ['is refused to this person', new Refused('no'), { why: 'no', offline: false }],
+      ['has no answer', new Error('the line fell'), { offline: true }],
+      ['takes too long', new Timeout(), { offline: true }],
+      ['is of a channel that is gone', new Refused(old), { why: old }],
+    ])('go once when it %s', async (which, no, said) => {
+      if (which.includes('gone')) await news({ type: 'conversation_removed', id: 'c' })
+      refuses(no)
+      await expect(store.changeAgents('c', change)).rejects.toMatchObject(said)
+      expect(asked('setChannelMembers')).toEqual([{ id: 'c', ...change }])
+    })
+  })
+
   test("a channel's summary is read as it is now, and changed with the time it was read at", async () => {
     server.methods = [...server.methods!, 'channelSummary']
     server.answers.channelSummary = { text: 'So far', updatedAt: 7, until: 3, canEdit: true }
@@ -988,22 +1220,15 @@ describe('what goes up', () => {
     ])
   })
 
-  test('an approval, with a reason or for always, and a document at the version that was seen', async () => {
+  test('a document, at the version that was seen', async () => {
     server.inbox = {
-      approvals: [{ id: 'ap', agentId: 'a', conversationId: 'c', messageId: 'm1', state: 'pending' }], questions: [],
+      questions: [],
       documents: [{ doc: { id: 'd1', name: 'Plan', kind: 'markdown', version: 4 }, folderPath: ['Team'] }],
     }
     await store.reload()
     server.calls = []
-    const approval = store.pendingApprovals[0]!
-    await store.decide(approval, true, null, true)
-    await store.decide(approval, false, 'Not today')
     await store.decideDocument(store.waitingDocuments[0]!, false, 'Shorter')
-    expect(sent()).toEqual([
-      ['decideApproval', { id: 'ap', decision: 'approved', always: true }],
-      ['decideApproval', { id: 'ap', decision: 'refused', reason: 'Not today' }],
-      ['docDecide', { id: 'd1', ok: false, version: 4, note: 'Shorter' }],
-    ])
+    expect(sent()).toEqual([['docDecide', { id: 'd1', ok: false, version: 4, note: 'Shorter' }]])
   })
 
   test("a page of the wiki goes with the hash it was read at, and a change is decided by its id", async () => {
@@ -1782,6 +2007,74 @@ describe('what an agent proposes', () => {
     expect(waits()).toEqual(['p2'])
   })
 
+  test("whose end the news brought first says it when it can't be read again", async () => {
+    const [p1] = store.proposals()
+    const others = line.call
+    line.call = (method, params) => {
+      if (method === 'agentReplies') throw new Refused('not now')
+      return others(method, params)
+    }
+    decide = async () => {
+      await news({ type: 'agent_replies', conversationId: 'c', replies: [proposing('p2'), proposing('p1', 'done')] })
+      return null
+    }
+    expect(await store.decideProposal(p1!, true)).toMatchObject({ id: 'p1', status: 'done' })
+    expect([store.notice, store.problem]).toEqual([null, null])
+  })
+
+  describe('that a service was still running', () => {
+    const nowIs = (status: string): Json[] => [
+      proposing('p2'),
+      reply('rp1', 'done', { proposal: { id: 'p1', tool: 'service_propose', status, service: 'Mail', call: 'send_message', arguments: '{}', createdAt: 1, expiresAt: 9 } }),
+    ]
+    beforeEach(async () => {
+      await news({ type: 'agent_replies', conversationId: 'c', replies: nowIs('pending') })
+      decide = () => {
+        server.replies = nowIs('running')
+        return null
+      }
+      const running = await store.decideProposal(store.proposals().find((r) => r.proposal?.id === 'p1')!, true)
+      expect(running).toMatchObject({ status: 'running' })
+    })
+
+    test('and failed later is told then, wherever this person is, and only once', async () => {
+      expect([store.notice, store.problem]).toEqual([null, null])
+      await news({ type: 'agent_replies', conversationId: 'c', replies: nowIs('failed') })
+      expect(store.problem).toBe(`Mail, send_message: ${endingWords('serviceFailed')}`)
+      store.problem = null
+      await news({ type: 'agent_replies', conversationId: 'c', replies: nowIs('failed') })
+      expect(store.problem).toBeNull()
+    })
+
+    test('and ended with the line down is told once it is back', async () => {
+      server.replies = nowIs('unknown')
+      await line.hear({ kind: 'down' })
+      await line.hear({ kind: 'hello', client: 'y' })
+      await settled()
+      expect(store.problem).toBe(`Mail, send_message: ${endingWords('serviceUnknown')}`)
+    })
+
+    test('and ended as another did tells both, each by its service', async () => {
+      const both = (status: string): Json[] => ['p1', 'p2'].map((id, i) =>
+        reply(`r${id}`, 'done', { proposal: { id, tool: 'service_propose', status, service: ['Mail', 'Agenda'][i]!, call: 'send', arguments: '{}', createdAt: 1, expiresAt: 9 } }))
+      await news({ type: 'agent_replies', conversationId: 'c', replies: [nowIs('running')[1]!, both('pending')[1]!] })
+      decide = () => {
+        server.replies = both('running')
+        return null
+      }
+      await store.decideProposal(store.proposals().find((r) => r.proposal?.id === 'p2')!, true)
+      await news({ type: 'agent_replies', conversationId: 'c', replies: both('done') })
+      expect(store.notice).toBe(`Mail, send: ${endingWords('serviceDone')} Agenda, send: ${endingWords('serviceDone')}`)
+    })
+
+    test('is told to nobody else', async () => {
+      store.phase = 'signedOut'
+      await live()
+      await news({ type: 'agent_replies', conversationId: 'c', replies: nowIs('failed') })
+      expect(store.problem).toBeNull()
+    })
+  })
+
   test('two quick taps decide it once, and one refused lets go only of its own', async () => {
     const [p1, p2] = store.proposals()
     const refusals: (() => void)[] = []
@@ -2381,7 +2674,11 @@ describe('a change whose answer never came', () => {
   let reaches: boolean
   let me: Record<string, Json>
 
+  const lacking = { firstSetup: { later: false }, arrival: { agentIds: ['a'], byId: 'p' } }
+
   beforeEach(async () => {
+    server.agents = []
+    server.postgres = { ...lacking }
     taken = true
     reaches = true
     me = { id: 'me', name: 'Me', about: '', picture: null }
@@ -2400,6 +2697,10 @@ describe('a change whose answer never came', () => {
         if (taken) server.settings.language = sent.language!
       } else if (name === 'setMyName' || name === 'setMyPicture') {
         if (taken) me = { ...me, ...sent }
+      } else if (name === 'putOffFirstSetup') {
+        if (taken) server.postgres = { ...server.postgres, firstSetup: { later: sent.later! } }
+      } else if (name === 'endArrival') {
+        if (taken) server.postgres = { firstSetup: server.postgres.firstSetup! }
       } else return answer
       throw new Error('the line went')
     }
@@ -2441,6 +2742,51 @@ describe('a change whose answer never came', () => {
     await expect(store.setMyName('Me')).rejects.toMatchObject({ why: PROFILE_UNSURE })
   })
 
+  test('of a step of the opening is told as any other: only when nobody knows', async () => {
+    await store.leftStep('firstAgent', true)
+    await store.leftStep('team')
+    expect([store.firstSetup, store.arrival, store.problem]).toEqual([{ agentId: null, later: true }, null, null])
+
+    for (const [step, later] of [['firstAgent', true], ['team', false]] as const) {
+      server.postgres = { ...lacking }
+      reaches = true
+      await store.reload()
+      store.problem = null
+      reaches = false
+      await store.leftStep(step, later)
+      expect(store.problem).toBe(UNSURE)
+      // The line is back: what the server took shows.
+      reaches = true
+      await store.reload()
+      expect(step === 'team' ? store.arrival : store.firstSetup).toEqual(step === 'team' ? null : { agentId: null, later: true })
+
+      server.postgres = { ...lacking }
+      taken = false
+      await store.reload()
+      store.problem = null
+      await store.leftStep(step, later)
+      expect([store.problem, store.firstSetup, store.arrival]).toEqual([UNSURE, { agentId: null, later: false }, { agentIds: ['a'], byId: 'p' }])
+      taken = true
+    }
+  })
+
+  test.each([['firstAgent', true, 'putOffFirstSetup'], ['team', false, 'endArrival']] as const)('of the step %s, refused, says why, and says nothing to who comes next', async (step, later, method) => {
+    const others = line.call
+    let end = (_: unknown): void => {}
+    line.call = (name, params) => (name === method ? new Promise((_, fail) => { end = fail }) : others(name, params))
+    const refused = store.leftStep(step, later)
+    end(new Refused('Agora não.'))
+    await refused
+    expect(store.problem).toBe(`${REFUSED} Agora não.`)
+
+    store.problem = null
+    const left = store.leftStep(step, later)
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    end(new Error('the line went'))
+    await left
+    expect([store.problem, store.firstSetup, store.arrival]).toEqual([null, null, null])
+  })
+
   test('says nothing of who was here to who comes next', async () => {
     const others = line.call
     let lose = (): void => {}
@@ -2474,7 +2820,7 @@ describe('the pause, for who is not an administrator', () => {
     }
     await store.reload()
   })
-  const said = (): boolean[] => [store.paused, ...['d', 'c', 'p'].map((id) => store.pausedOver(id, null))]
+  const said = (): boolean[] => [store.paused, ...['d', 'c', 'p'].map((id) => store.offOver(id, null) === 'paused')]
 
   test('shows as it opens and as it changes, and goes with it', async () => {
     expect([store.isAdmin, ...said()]).toEqual([false, false, false, false, false])
@@ -2490,6 +2836,54 @@ describe('the pause, for who is not an administrator', () => {
     delete server.settings.paused
     await store.reload()
     expect(said()).toEqual([false, false, false, false])
+  })
+
+  /** Why no agent answers: everywhere, with an agent alone, in a channel, and with a person. */
+  const why = (): unknown[] => [store.agentsOff, ...['d', 'c', 'p'].map((id) => store.offOver(id, null))]
+
+  test('is why no agent answers only while an AI service is here, and each changes with the app open', async () => {
+    const mine = Routine.decode({ id: 'r1', name: 'r1', agentId: 'a', owner: 'me' })
+    const theirs = Routine.decode({ id: 'r2', name: 'r2', agentId: 'a', scope: 'channel' })
+    const runs = (): boolean[] => [store.runs(mine), store.runs(theirs)]
+    const access = (service: string) => news({ type: 'agent_access', access: { service, manage: false } })
+    await access('available')
+    expect([why(), runs()]).toEqual([[null, null, null, null], [true, false]])
+    await news({ type: 'agents_paused', paused: true })
+    expect([why(), runs()]).toEqual([['paused', 'paused', null, null], [false, false]])
+    await access('unavailable')
+    expect([why(), runs()]).toEqual([['service', 'service', null, null], [false, false]])
+    await news({ type: 'agents_paused', paused: false })
+    expect([why(), runs()]).toEqual([['service', 'service', null, null], [false, false]])
+    await access('available')
+    expect([why(), runs()]).toEqual([[null, null, null, null], [true, false]])
+  })
+
+  test('leaves the screens as they were where the server does not say whether an AI service is here', async () => {
+    const mine = Routine.decode({ id: 'r1', name: 'r1', agentId: 'a', owner: 'me' })
+    const unsaid: Record<string, Json>[] = [{ type: 'agent_access', access: { manage: false } }, { type: 'agent_access' }]
+    for (const event of unsaid) {
+      await news(event)
+      expect([why(), store.runs(mine)]).toEqual([[null, null, null, null], true])
+    }
+    server.postgres = { agents: { service: 'unavailable', manage: false } }
+    await store.reload()
+    expect(why()).toEqual(['service', 'service', null, null])
+    // One that can't be read says nothing new, and one that comes without it takes it back.
+    const others = line.call
+    line.call = (name, params) => { if (name === 'snapshot') throw new Error('no line'); return others(name, params) }
+    await store.reload()
+    expect(why()).toEqual(['service', 'service', null, null])
+    line.call = others
+    server.postgres = {}
+    await store.reload()
+    expect(why()).toEqual([null, null, null, null])
+  })
+
+  test('that comes as "Rodar agora" is tapped is what the app says, and not that it ran', async () => {
+    const others = line.call
+    line.call = (name, params) => { if (name === 'runRoutine') throw new Refused('Os agentes estão pausados.'); return others(name, params) }
+    await store.run(Routine.decode({ id: 'r1', name: 'r1', agentId: 'a', owner: 'me' }))
+    expect([store.problem, store.notice]).toEqual(['Não consegui rodar a rotina. Os agentes estão pausados.', null])
   })
 })
 
@@ -2559,6 +2953,101 @@ describe('the first opening', () => {
     expect(store.arrival).toEqual({ agentIds: ['a'], byId: 'p' })
   })
 
+  describe('who answers whom an invite brought', () => {
+    let answers: { bring: (body: Json) => Promise<void>; lose: () => Promise<void> }[]
+    beforeEach(async () => {
+      server.methods?.push('arrival')
+      server.postgres = { agents: { service: 'unavailable', manage: false }, arrival: { agentIds: [], byId: 'p' } }
+      answers = []
+      const others = line.call
+      line.call = (name, params) => {
+        const known = others(name, params)
+        if (name !== 'arrival') return known
+        return new Promise((done, fail) => answers.push({ bring: (body) => { done(body); return settled() }, lose: () => { fail(new Error('the line went')); return settled() } }))
+      }
+      await store.reload()
+      server.calls = []
+    })
+    const connected = async (): Promise<void> => {
+      await news({ type: 'ai' })
+      await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
+      await news({ type: 'agent_access', access: { service: 'available', manage: false } })
+      await news({ type: 'agent', agent: { id: 'a', name: 'Ana' } })
+    }
+
+    test('is read again when an AI service is connected, once at a time, and the last read stays', async () => {
+      expect([store.agentsOff, store.arrival?.agentIds]).toEqual(['service', []])
+      await connected()
+      expect(asked('arrival')).toHaveLength(1)
+      await answers[0]!.bring({ agentIds: [], byId: 'p' })
+      expect(asked('arrival')).toHaveLength(2)
+      await answers[1]!.bring({ agentIds: ['a'], byId: 'p' })
+      expect([asked('arrival').length, store.agentsOff, store.arrival]).toEqual([2, null, { agentIds: ['a'], byId: 'p' }])
+    })
+
+    test.each<[string, Record<string, Json>]>([
+      ['an AI service', { type: 'ai' }],
+      ['the people', { type: 'people', people: [{ id: 'me', name: 'Me' }] }],
+      ['an agent', { type: 'agent', agent: { id: 'a', name: 'Ana' } }],
+    ])('is read again with news of %s, and after the whole state that was on its way when it came', async (_, event) => {
+      await news(event)
+      await answers[0]!.bring({ agentIds: ['a'], byId: 'p' })
+      expect([asked('arrival').length, store.arrival?.agentIds]).toEqual([1, ['a']])
+      let state = (): void => {}
+      const others = line.call
+      line.call = (name, params) => {
+        const known = others(name, params)
+        return name === 'snapshot' ? new Promise((done) => { state = () => done(known) }) : known
+      }
+      await line.hear({ kind: 'down' })
+      void line.hear({ kind: 'hello', client: 'y' })
+      await settled()
+      await news(event)
+      expect(asked('arrival')).toHaveLength(1)
+      state()
+      await settled()
+      expect([store.phase, asked('arrival').length, store.arrival?.agentIds]).toEqual(['live', 2, []])
+    })
+
+    test('stays as it was without an answer that can be read, and nothing is said', async () => {
+      const was = store.arrival
+      await news({ type: 'ai' })
+      await answers[0]!.lose()
+      await news({ type: 'ai' })
+      await answers[1]!.bring({})
+      expect([store.arrival, store.problem]).toEqual([was, null])
+    })
+
+    test('is over when the server says so, and is asked for no more', async () => {
+      await news({ type: 'ai' })
+      await answers[0]!.bring(null)
+      await news({ type: 'ai' })
+      expect([store.arrival, asked('arrival').length]).toEqual([null, 1])
+    })
+
+    test('gives way to a whole state that came meanwhile, and to a sign out', async () => {
+      await news({ type: 'ai' })
+      server.postgres.arrival = { agentIds: ['a'], byId: 'p' }
+      await store.reload()
+      await answers[0]!.bring({ agentIds: [], byId: 'p' })
+      expect(store.arrival?.agentIds).toEqual(['a'])
+      await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+      await answers[1]!.bring({ agentIds: ['b'], byId: 'p' })
+      expect(store.arrival).toBeNull()
+    })
+
+    test('is not asked for where the server has no such method, nor for who no invite brought', async () => {
+      server.methods = server.methods?.filter((name) => name !== 'arrival')
+      await store.reload()
+      await connected()
+      server.methods?.push('arrival')
+      server.postgres = {}
+      await store.reload()
+      await connected()
+      expect(asked('arrival')).toEqual([])
+    })
+  })
+
   test('is put off, and closed, by its own methods', async () => {
     await store.putOffFirstSetup()
     await store.endArrival()
@@ -2615,9 +3104,9 @@ describe('the first opening', () => {
       return others(name, params)
     }
     const a = store.agent('a')!
-    const was = agentFields(a, store.conversations)
+    const was = agentFields(a)
     const mayBeSaved = vi.fn()
-    const saving = store.updateAgent(a, was, { ...was, role: 'Meu', channels: new Set() }, mayBeSaved)
+    const saving = store.updateAgent(a, was, { ...was, role: 'Meu', channels: { add: [], remove: ['c'] } }, mayBeSaved)
     await (fails === null ? saving : expect(saving).rejects.toMatchObject({ offline: fails.lost }))
     expect(mayBeSaved).toHaveBeenCalledTimes(saved ? 1 : 0)
   })

@@ -3,10 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg, { type Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { INVITE_DAYS } from '../src/core/people-rules'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import { PostgresChat } from '../src/core/postgres/chat'
 import { Refusal } from '../src/core/postgres/refusal'
+import { PostgresSharedInvites } from '../src/core/postgres/shared-invites'
 import { PostgresWikiMessages, sharedMessage } from '../src/core/postgres/wiki-messages'
 import { PostgresWikiSources } from '../src/core/postgres/wiki-sources'
 import type { PostgresMethod } from '../src/server/postgres-chat'
@@ -151,6 +153,21 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('message publication on P
       ('used', 'member', $1, $2, $3, $5, $3, $6)`, [restricted, owner, at + 1, at + 5, at + 1000, member])
     expect(await call(member, 'start')).toBe(0)
     expect(await sources.list(owner)).toHaveLength(1)
+  })
+
+  it('includes whoever may still come in by the link for several people, and no longer once it stopped or expired', async () => {
+    const links = new PostgresSharedInvites(pool, { available: true })
+    const picked = { agents: [], channels: [], mode: 'picked' as const, sectors: [] }
+    const link = await links.create(owner, { access: picked }, at + 1)
+    await expect(call(owner, 'start')).rejects.toThrow(denied)
+    await expect(sources.list(owner)).resolves.toStrictEqual([])
+    await links.close(owner, link.id, at + 2)
+    await expect(call(member, 'start')).resolves.toBe(0)
+    await sql.query('DELETE FROM wiki_sources')
+    const late = await links.create(owner, { access: picked }, at + 5 - INVITE_DAYS * 86_400_000)
+    await expect(call(member, 'start')).resolves.toBe(0)
+    // It is older than the first invite, which says from when on newcomers may read.
+    await sql.query('DELETE FROM shared_invites WHERE hash = $1', [late.id])
   })
 
   it('gives the same refusal for unknown and private messages, including history before the first invitation', async () => {

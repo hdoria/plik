@@ -100,6 +100,36 @@ struct ProposalsTests {
         #expect(b.proposal("c", "p")?.status == "done")
     }
 
+    @Test("one whose end the news brought before the answer to its decision keeps it")
+    func endedFirst() throws {
+        var b = book(try proposing("p"))
+        b.heard("c", [try proposing("p", "done")])
+        b.decided("c", reply: "rp")
+        #expect(b.proposal("c", "p")?.status == "done")
+    }
+
+    @Test("one said to be running is told again once it ends, and one that had ended is not")
+    func running() throws {
+        var b = book(try proposing("p"))
+        b.heard("c", [try proposing("p", "running")])
+        let first = b.saying("c", try #require(b.proposal("c", "p")))
+        #expect(first.status == "running" && b.doubtful == ["c"] && b.cleared().isEmpty)
+        b.heard("c", [try proposing("p", "failed")])
+        #expect(b.cleared().map(\.status) == ["failed"])
+        let last = b.saying("c", try #require(b.proposal("c", "p")))
+        #expect(last.status == "failed" && b.doubtful.isEmpty && b.cleared().isEmpty)
+    }
+
+    @Test("one that ended before it was said to be running is said as it ended, once")
+    func endedMeanwhile() throws {
+        var b = book(try proposing("p"))
+        b.heard("c", [try proposing("p", "running")])
+        let running = try #require(b.proposal("c", "p"))
+        b.heard("c", [try proposing("p", "failed")])
+        let said = b.saying("c", running)
+        #expect(said.status == "failed" && b.cleared().isEmpty)
+    }
+
     @Test("the message it came with waits as long as its card does, and no other")
     func message() throws {
         var b = book(try proposing("p", answer: "m2"), try proposing("q"))

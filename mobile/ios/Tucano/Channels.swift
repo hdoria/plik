@@ -2,13 +2,15 @@ import SwiftUI
 import TucanoCore
 import UIKit
 
+extension Refusal: WordedFailure {}
+
 /// A new channel: a name and who's in it.
 struct NewChannelSheet: View {
     var created: (String) -> Void
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
-    @State private var members = Set<String>()
+    @State private var members = Choice()
     @State private var error: String?
     @State private var busy = false
     @State private var made: String? // the channel, once created: a retry only sets who's in it
@@ -23,7 +25,7 @@ struct NewChannelSheet: View {
                     }
                     .disabled(made != nil)
                 } footer: { Text("Um lugar pra um assunto, com quem do time trabalha nele.") }
-                MemberPicker(selected: $members)
+                MemberPicker(turned: $members)
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
@@ -44,7 +46,7 @@ struct NewChannelSheet: View {
         do {
             if made == nil { made = try await store.createChannel(name.trimmingCharacters(in: .whitespaces)) }
             guard let id = made else { return }
-            if !members.isEmpty { try await store.setMembers(id, Array(members)) }
+            if !members.add.isEmpty { try await store.setMembers(id, members.add) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
             created(id)
@@ -54,9 +56,10 @@ struct NewChannelSheet: View {
     }
 }
 
-/// Who's in a channel: the team, each with a toggle.
+/// Who's in a channel: the team, each with a toggle. `members`: who is in it now; what the person turned stays over them.
 struct MemberPicker: View {
-    @Binding var selected: Set<String>
+    @Binding var turned: Choice
+    var members: [String] = []
     @Environment(Store.self) private var store
     var body: some View {
         // One in test isn't offered: the server would leave it out, and say nothing.
@@ -65,9 +68,10 @@ struct MemberPicker: View {
     }
 
     private func row(_ a: Agent) -> some View {
-        Button {
+        let now = members.contains(a.id), on = turned.isOn(a.id, now: now)
+        return Button {
             UISelectionFeedbackGenerator().selectionChanged()
-            if selected.contains(a.id) { selected.remove(a.id) } else { selected.insert(a.id) }
+            turned.turn(a.id, !on, now: now)
         } label: {
             HStack(spacing: 12) {
                 AgentFace(agent: a, size: 34)
@@ -76,8 +80,8 @@ struct MemberPicker: View {
                     Text(a.role).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
                 }
                 Spacer()
-                Image(systemName: selected.contains(a.id) ? "checkmark.circle.fill" : "circle").font(.title3)
-                    .foregroundStyle(selected.contains(a.id) ? Theme.accent : Theme.text3)
+                Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3)
+                    .foregroundStyle(on ? Theme.accent : Theme.text3)
                     .contentTransition(.symbolEffect(.replace))
             }
         }
@@ -91,7 +95,7 @@ struct ChannelSettings: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var topic = ""
-    @State private var members = Set<String>()
+    @State private var turned = Choice() // of its agents, over whoever is in it now
     @State private var error: String?
     @State private var deleting = false
     @State private var busy = false
@@ -106,7 +110,7 @@ struct ChannelSettings: View {
                     }
                 }
                 Section("Assunto") { TextField("Do que se fala aqui", text: $topic, axis: .vertical).lineLimit(1...4) }
-                MemberPicker(selected: $members)
+                MemberPicker(turned: $turned, members: store.conversation(id)?.members ?? [])
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
                 Section {
                     Button("Apagar canal", role: .destructive) { deleting = true }
@@ -129,7 +133,7 @@ struct ChannelSettings: View {
         .tint(Theme.accent)
         .onAppear {
             guard let c = store.conversation(id) else { return }
-            name = c.name; topic = c.topic ?? ""; members = Set(c.members)
+            name = c.name; topic = c.topic ?? ""
         }
     }
 
@@ -141,7 +145,7 @@ struct ChannelSettings: View {
             let n = name.trimmingCharacters(in: .whitespaces)
             if n != c.name { try await store.renameChannel(id, n) }
             if topic != (c.topic ?? "") { try await store.setTopic(id, topic) }
-            if members != Set(c.members) { try await store.setMembers(id, Array(members)) }
+            try await store.changeAgents(id, turned)
             dismiss()
         } catch { self.error = error.localizedDescription }
     }

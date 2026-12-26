@@ -6,12 +6,15 @@
 //   POST /runner/next           what it has; answered with what to do
 //   POST /runner/file?job=…     the bytes to put in a box
 //   POST /runner/answer?job=…   how a job went: JSON, or a file's bytes
+//   POST /runner/reach?env=…    where a box's code wants to go; whether it may
 import type { BoxProblem } from "./box-error.ts";
 import { boxRequest, isBoxKind, isBoxRefusal, isRecord } from "./protocol.ts";
 import type { BoxKind, BoxRequest } from "./protocol.ts";
 
 export const WIRE = {
   boxes: 64,
+  // In one answer. The rest wait for the next one.
+  jobs: 200,
   // Without a word for this long, each side takes the other for gone, and
   // every environment between them ends.
   lostMs: 60_000,
@@ -55,7 +58,7 @@ export interface BoxState {
   standing: BoxStanding;
 }
 
-export type JobRequest = Exclude<BoxRequest, { op: "close" }>;
+export type JobRequest = Exclude<BoxRequest, { op: "close" | "out" }>;
 export type Job = JobRequest & { id: string; kind: BoxKind };
 
 // hold: every environment that should still be open. The link ends any other,
@@ -69,7 +72,17 @@ export interface Next {
 // on its way leaves it with an old one, and nobody else can tell.
 export interface Question {
   boxes: BoxState[];
+  // Undefined: a link from before it said so.
+  got?: Got | undefined;
   hold: string[];
+}
+
+// jobs: the ids of those in the last answer it heard, so what else was sent is
+// lost. nth: which of its questions this is, from 1, since one that took long on
+// its way can be read after another it asked later.
+export interface Got {
+  jobs: string[];
+  nth: number;
 }
 
 // unsafe: every box it could use reaches something it shouldn't.
@@ -115,14 +128,33 @@ const stateOf = (v: unknown): BoxState | undefined => {
     : undefined;
 };
 
-const envOf = (v: unknown): string | undefined => (isWireId(v) ? v : undefined);
+const wireId = (v: unknown): string | undefined =>
+  isWireId(v) ? v : undefined;
+
+const gotOf = (v: unknown): Got | undefined => {
+  if (!isRecord(v)) {
+    return undefined;
+  }
+  const jobs = listOf(v.jobs, wireId);
+  const nth = Number.isSafeInteger(v.nth) ? Number(v.nth) : 0;
+  return jobs !== undefined && jobs.length <= WIRE.jobs && nth > 0
+    ? { jobs, nth }
+    : undefined;
+};
 
 // Undefined: not a question of a link.
 export function questionOf(v: unknown): Question | undefined {
-  const boxes = isRecord(v) ? listOf(v.boxes, stateOf) : undefined;
-  const hold = isRecord(v) ? listOf(v.hold, envOf) : undefined;
-  return boxes !== undefined && hold !== undefined && boxes.length <= WIRE.boxes
-    ? { boxes, hold }
+  if (!isRecord(v)) {
+    return undefined;
+  }
+  const boxes = listOf(v.boxes, stateOf);
+  const hold = listOf(v.hold, wireId);
+  const got = gotOf(v.got);
+  return boxes !== undefined &&
+    hold !== undefined &&
+    boxes.length <= WIRE.boxes &&
+    (got !== undefined || v.got === undefined)
+    ? { boxes, got, hold }
     : undefined;
 }
 
@@ -132,19 +164,91 @@ const jobOf = (v: unknown): Job | undefined => {
     isWireId(v.id) &&
     isBoxKind(v.kind) &&
     request !== undefined &&
-    request.op !== "close"
+    request.op !== "close" &&
+    request.op !== "out"
     ? { ...request, id: v.id, kind: v.kind }
     : undefined;
 };
 
 // Undefined: not an answer of a server this link knows how to talk to. A job it
-// doesn't know is left out, and the server gives up on that one alone.
+// doesn't know is left out: it says so with its next question, and the server
+// gives up on that one alone.
 export function nextOf(v: unknown): Next | undefined {
   if (!isRecord(v)) {
     return undefined;
   }
-  const hold = listOf(v.hold, envOf);
+  const hold = listOf(v.hold, wireId);
   return hold !== undefined && Array.isArray(v.jobs)
     ? { hold, jobs: v.jobs.flatMap((job) => jobOf(job) ?? []) }
+    : undefined;
+}
+
+// Why a box's code was not let out to a place. inside: it is of the runner's
+// own network, or the server itself. list: not among the installation's allowed
+// destinations. much: the environment has sent and received all it may. port:
+// not a web address's, and no list names it.
+export const REFUSED_FOR = ["inside", "list", "much", "port"] as const;
+export type RefusedFor = (typeof REFUSED_FOR)[number];
+
+export interface Refused {
+  place: string;
+  why: RefusedFor;
+}
+
+// Of the ones a script was refused, the most that are told.
+export const REFUSED_TOLD = 10;
+const PLACE = /^[\w.:[\]-]{1,262}$/u;
+
+const refusedOne = (v: unknown): Refused | undefined => {
+  const why = isRecord(v) && REFUSED_FOR.find((r) => r === v.why);
+  return isRecord(v) &&
+    typeof v.place === "string" &&
+    PLACE.test(v.place) &&
+    typeof why === "string"
+    ? { place: v.place, why }
+    : undefined;
+};
+
+// What a link says was refused while a script ran. A place is a name the code
+// chose, so only what a name may have is taken.
+export const refusedOf = (v: unknown): Refused[] =>
+  Array.isArray(v)
+    ? v.slice(0, REFUSED_TOLD).flatMap((one) => refusedOne(one) ?? [])
+    : [];
+
+// The name in an address, an IPv6 one without its brackets.
+export const bareName = (url: URL | string): string =>
+  new URL(url).hostname.replaceAll(/^\[|\]$/gu, "");
+
+// The address of a place, as both sides write it: https, but for port 80.
+// Undefined: not one.
+export function placeUrl(host: string, port: number): URL | undefined {
+  const text = `${port === 80 ? "http" : "https"}://${host}:${port}/`;
+  const url = URL.canParse(text) ? new URL(text) : undefined;
+  return url?.href === `${url?.origin}/` ? url : undefined;
+}
+
+// What a server says of a place. server: what people call it, whose address the
+// code is kept from too.
+export interface Verdict {
+  may: RefusedFor | "yes";
+  server?: string;
+}
+
+// Undefined: not an answer.
+export function verdictOf(v: unknown): Verdict | undefined {
+  const may =
+    isRecord(v) &&
+    (["yes", ...REFUSED_FOR] as const).find((said) => said === v.may);
+  if (!isRecord(v) || typeof may !== "string") {
+    return undefined;
+  }
+  const { server } = v;
+  if (server === undefined) {
+    return { may };
+  }
+  // Not a no: a server that names itself badly would leave a hole.
+  return typeof server === "string" && PLACE.test(server)
+    ? { may, server }
     : undefined;
 }

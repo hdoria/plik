@@ -8,7 +8,7 @@ import { typedServer } from "../shared/server-address";
 import { serverName } from "../shared/servers";
 import { signInEmail } from "../shared/sign-in-email";
 import { stepView } from "./door-view";
-import type { DoorView, JoinProof, Step } from "./door-view";
+import type { DoorView, JoinProof, SharedLink, Step } from "./door-view";
 import type { InviteWords, ServerDoor } from "./server-door";
 
 export interface DoorDeps {
@@ -31,11 +31,15 @@ export type DoorAction = Partial<
 const noAnswer = (): string => L("main.door.noAnswer");
 const deadInvite = (): string =>
   `${L("shared.invite.deadTitle")}. ${L("shared.invite.deadText")}`;
+const deadLink = (): string =>
+  `${L("shared.invite.deadTitle")}. ${L("shared.invite.sharedDeadText")}`;
 const minutes = (seconds: number): number => Math.ceil(seconds / 60);
 
 export class Door {
   readonly #deps: DoorDeps;
   #error: string | undefined;
+  // The link for several people they came by, while they are at its server.
+  #link: SharedLink | undefined;
   #server: { door: ServerDoor; name?: string } | undefined;
   #step: Step;
   // Counts what the person set out to do: an answer to something they left
@@ -51,6 +55,7 @@ export class Door {
   // From the start: at the address the app was made for, or asking for one.
   restart(): void {
     const origin = this.#deps.server();
+    this.#link = undefined;
     this.#server =
       origin === undefined ? undefined : { door: this.#deps.door(origin) };
     this.#go(
@@ -74,6 +79,7 @@ export class Door {
     this.#error = undefined;
     if (what === "elsewhere") {
       const typed = this.#server?.door.origin;
+      this.#link = undefined;
       this.#go({
         address: typed === undefined ? "" : serverName(typed),
         at: "address",
@@ -95,7 +101,8 @@ export class Door {
   }
 
   // An invite's link, after the person agreed to its server: their name is all
-  // that's missing. Reading the invite spends nothing.
+  // that's missing, or their email first when it is for several people. Reading
+  // the invite spends nothing.
   async openInvite(origin: string, code: string): Promise<void> {
     const door = this.#deps.door(origin);
     this.#turn += 1;
@@ -104,7 +111,17 @@ export class Door {
     if (turn !== this.#turn) {
       return;
     }
-    if (typeof invite === "object") {
+    this.#link = undefined;
+    if (typeof invite === "object" && invite.shared) {
+      const { by, joinsAs } = invite;
+      this.#server = { door };
+      this.#link = {
+        code,
+        ...(by === undefined ? {} : { by }),
+        ...(joinsAs === undefined ? {} : { joinsAs }),
+      };
+      this.#go({ at: "email", email: "" });
+    } else if (typeof invite === "object") {
       this.#server = { door };
       this.#toJoin(invite, { code });
     } else {
@@ -180,7 +197,10 @@ export class Door {
       return;
     }
     const turn = this.#turn;
-    const asked = await server.door.ask(email, this.#deps.lang(), from?.flow);
+    const asked = await server.door.ask(email, this.#deps.lang(), {
+      flow: from?.flow,
+      link: this.#link?.code,
+    });
     if (turn !== this.#turn) {
       return;
     }
@@ -194,6 +214,8 @@ export class Door {
       });
     } else if (asked.status === "no-email") {
       this.#go({ at: "no-email" });
+    } else if (asked.status === "closed") {
+      this.#stopped(email);
     } else if (asked.status === "limited") {
       this.#error = L("shared.signIn.limited", {
         minutes: minutes(asked.retryIn),
@@ -202,6 +224,13 @@ export class Door {
       this.#error =
         asked.status === "bad-email" ? L("shared.signIn.badEmail") : noAnswer();
     }
+  }
+
+  // The link they came by lets nobody in anymore. Someone who has an account
+  // still signs in from here.
+  #stopped(email: string): void {
+    this.#link = undefined;
+    this.#go({ at: "email", email }, deadLink());
   }
 
   async #code(step: Extract<Step, { at: "code" }>, code: string) {
@@ -222,6 +251,8 @@ export class Door {
     }
     if (used.status === "join") {
       this.#toJoin(used.invite, { flow: used.flow });
+    } else if (used.status === "closed") {
+      this.#stopped(step.email);
     } else if (used.status === "unreachable") {
       this.#error = noAnswer();
     } else if (used.status === "wrong" && used.left > 0) {
@@ -282,7 +313,7 @@ export class Door {
 
   view(): DoorView {
     const origin = this.#server?.door.origin;
-    const shown = stepView(this.#step, this.#server?.name);
+    const shown = stepView(this.#step, this.#server?.name, this.#link);
     return {
       ...shown,
       ...(this.#error === undefined ? {} : { error: this.#error }),

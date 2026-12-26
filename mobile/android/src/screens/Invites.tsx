@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import QRCodeSvg from 'react-native-qrcode-svg'
 import { Refusal, type Store, useStore } from '../app/Store'
 import { InviteAccess } from '../core/InviteAccess'
-import { InviteDesk, type MadeInvite } from '../core/InviteDesk'
+import { aboutEmail, InviteDesk, MadeInvite } from '../core/InviteDesk'
 import { INVITE_LIMITS, InviteDraft, InviteRights, type InviteRole, type InviteSummary, InviteTeam, type OpenInvite, pickable } from '../core/Invites'
 import { BigButton, GroupLabel, Icon, Icons, Pill, QuietButton, SoftButton, card } from '../ui/Design'
 import { L10n, t } from '../ui/L10n'
@@ -34,11 +34,12 @@ export function useInviteAccess(): InviteAccess {
   return access
 }
 
-/** The desk where this screen's invites are made and handled, drawing it again when it changes. */
-function useInviteDesk(): InviteDesk {
+/** The desk where this screen's invites are made and handled, by these rights, drawing it again when it changes. */
+function useInviteDesk(rights: InviteRights | null): InviteDesk {
   const store = useStore()
   const [, redraw] = useState(0)
   const [desk] = useState(() => new InviteDesk(store, store.server.origin, () => redraw((n) => n + 1)))
+  useEffect(() => desk.follow(rights), [desk, rights])
   useClosedOut(() => desk.close())
   return desk
 }
@@ -101,10 +102,12 @@ function InviteForm({ opened, now, onDismiss }: { opened: InviteRights; now: Inv
   const store = useStore()
   const haptics = rememberHaptics()
   const T = useTheme()
-  const desk = useInviteDesk()
+  const desk = useInviteDesk(now)
   const [draft, setDraft] = useState(() => new InviteDraft())
   const [teams, setTeams] = useState<readonly InviteTeam[]>([])
   const [teamsLost, setTeamsLost] = useState(false)
+  // The server's no about the address.
+  const [emailError, setEmailError] = useState<string | null>(null)
   const [tries, setTries] = useState(0)
   const givesTeams = store.serves('teams')
   const edit = (p: Parameters<InviteDraft['copy']>[0]) => setDraft((d) => d.copy(p))
@@ -126,24 +129,38 @@ function InviteForm({ opened, now, onDismiss }: { opened: InviteRights; now: Inv
     }
   }, [store, givesTeams, tries])
 
-  const [ready] = desk.ready
-  if (ready !== undefined) return <InviteReady ready={ready} onDismiss={onDismiss} />
+  const { face } = desk
+  if (face instanceof MadeInvite) return <InviteReady ready={face} onDismiss={onDismiss} />
+  if (face !== 'form') {
+    return (
+      <Sheet onDismiss={onDismiss} title={t('Convidar alguém')} cancel={t('Fechar')}>
+        <View style={{ padding: 24 }}>
+          <Text accessibilityLiveRegion="polite" style={[body(15), { color: face === 'taken' ? T.danger : T.text3, textAlign: 'center' }]}>
+            {face === 'taken' ? t('O que você pode fazer aqui mudou. Feche e abra o formulário de novo.') : t('Carregando…')}
+          </Text>
+        </View>
+      </Sheet>
+    )
+  }
 
   const member = draft.role === 'member'
   const scoped = draft.asksAccess(opened)
-  const here = pickable(store.agents, store.conversations, teams)
+  const asksEmail = store.serves('myEmail')
+  const here = pickable(store.agents, store.conversations, teams, asksEmail)
   const blocked = desk.blocked(draft, opened, now, here)
   const busy = desk.sending
   const teamGives = teams.some((x) => x.gives && draft.teams.includes(x.id))
   const nothing = !draft.seesAll && draft.agents.length + draft.channels.length === 0 && !teamGives
 
   const make = () => {
+    setEmailError(null)
     void desk.make(draft, opened, now, here).then(
       (made) => {
         if (made !== null) haptics.success()
       },
       (e) => {
-        store.problem = words(e)
+        if (aboutEmail(e)) setEmailError(words(e))
+        else store.problem = words(e)
       },
     )
   }
@@ -165,6 +182,25 @@ function InviteForm({ opened, now, onDismiss }: { opened: InviteRights; now: Inv
           </View>
         ) : null}
         {blocked === 'rights' ? <FormError text={t('O que você pode fazer aqui mudou. Feche e abra o formulário de novo.')} /> : null}
+        {asksEmail ? (
+          <>
+            <FormSection footer={t('Com ele, a pessoa também pode entrar com um código enviado a esse e-mail.')}>
+              <FormField
+                value={draft.email}
+                onValueChange={(v) => {
+                  setEmailError(null)
+                  edit({ email: v.slice(0, INVITE_LIMITS.email) })
+                }}
+                placeholder={t('E-mail')}
+                capitalization="none"
+                autoCorrect={false}
+                keyboardType="email"
+                enabled={!busy}
+              />
+            </FormSection>
+            {emailError !== null ? <FormError text={emailError} /> : null}
+          </>
+        ) : null}
         <View style={{ paddingHorizontal: 16, gap: 8 }}>
           <GroupLabel text={t('Entra como')} style={{ paddingLeft: 4 }} />
           {opened.roles.map((r) => (
@@ -184,19 +220,6 @@ function InviteForm({ opened, now, onDismiss }: { opened: InviteRights; now: Inv
           <FormField value={draft.name} onValueChange={(v) => edit({ name: v.slice(0, INVITE_LIMITS.name) })} placeholder={t('Nome')} capitalization="words" enabled={!busy} />
           <FormField value={draft.about} onValueChange={(v) => edit({ about: v.slice(0, INVITE_LIMITS.about) })} placeholder={t('O que a pessoa faz')} enabled={!busy} />
         </FormSection>
-        {store.serves('myEmail') ? (
-          <FormSection footer={t('Com ele, a pessoa também pode entrar com um código enviado a esse e-mail.')}>
-            <FormField
-              value={draft.email}
-              onValueChange={(v) => edit({ email: v.slice(0, INVITE_LIMITS.email) })}
-              placeholder={t('E-mail (opcional)')}
-              capitalization="none"
-              autoCorrect={false}
-              keyboardType="email"
-              enabled={!busy}
-            />
-          </FormSection>
-        ) : null}
         {scoped ? (
           <>
             <FormSection
@@ -325,10 +348,9 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
   const store = useStore()
   const T = useTheme()
   const { invitesRevision } = store
-  const desk = useInviteDesk()
-  const { list, lost } = desk
+  const desk = useInviteDesk(rights)
+  const { list, lost, link } = desk
   const [canceling, setCanceling] = useState<OpenInvite | null>(null)
-  const [ready] = desk.ready
 
   useEffect(() => {
     void desk.read()
@@ -343,6 +365,7 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
     void desk.revoke(i).then(
       (end) => {
         if (end === 'gone') store.problem = t('Nada foi cancelado: este convite já não está aberto. Se alguém gerou outro link pra ele, cancele o novo na lista.')
+        if (end === 'closed') store.problem = t('Este convite já não está aberto. Se alguém gerou outro link pra ele, o novo está na lista.')
       },
       (e) => {
         store.problem = words(e, t('Não deu pra carregar agora.'))
@@ -403,7 +426,7 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
           onConfirm={() => cancel(canceling)}
         />
       ) : null}
-      {ready !== undefined ? <InviteReady key={ready.id} ready={ready} onDismiss={() => desk.sent()} /> : null}
+      {link !== null ? <InviteReady key={link.id} ready={link} onDismiss={() => desk.sent(link.id)} /> : null}
     </>
   )
 }
