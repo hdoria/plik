@@ -13478,6 +13478,7 @@
         }
       }
     },
+    "Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Tap ignored: this card had just appeared or moved. Check it and tap again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo."}}}},
     "Toque pra conectar com ele": {
       "localizations": {
         "en": {

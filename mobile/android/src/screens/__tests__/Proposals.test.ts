@@ -18,7 +18,7 @@ vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await
 vi.mock('react-native', () => ({
   Platform: { OS: 'android' }, ScrollView: 'ScrollView', Text: 'Text', View: 'View', useWindowDimensions: () => ({ height: 800 }),
 }))
-vi.mock('../../app/Store', () => ({ Refusal, useStore: () => phone.store }))
+vi.mock('../../app/Store', () => ({ Refusal, useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../ui/Components', () => ({ AgentFace: 'AgentFace' }))
 vi.mock('../../ui/Design', () => ({ QuietButton: 'QuietButton', SoftButton: 'SoftButton' }))
 vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'en' }, t: (x: string) => x }))

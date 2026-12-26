@@ -280,7 +280,7 @@ struct ProposalView: View {
     }
 
     private func decide(_ approve: Bool, _ texts: [String: String]) {
-        guard standing.takes else { return }
+        guard standing.takes(store) else { return }
         refused = nil
         Task {
             do {

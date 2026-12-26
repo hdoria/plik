@@ -51,16 +51,20 @@ let now: number
 /** Every decision that left the phone, in order. */
 let sent: unknown[]
 let working: Promise<unknown>[]
+/** What the bar said of a tap that did nothing. */
+let told: unknown[]
 beforeEach(() => {
   clearScreen()
   waits = { asked: [], proposals: [], documents: [] }
   sent = []
   working = []
+  told = []
   now = 0
   vi.spyOn(performance, 'now').mockImplementation(() => now)
   phone.store = {
     agent: () => null, conversation: () => null, isDeciding: () => false, serverZone: 'UTC', wordsOver: () => null, wordsTyped: () => null,
     proposals: () => waits.proposals,
+    tell: (...said: unknown[]) => void told.push(said),
     get asked() { return waits.asked },
     get waitingDocuments() { return waits.documents },
     launch: (work: () => Promise<unknown>) => void working.push(work()),
@@ -91,6 +95,8 @@ const today = (): ReactElement => {
 }
 const inbox = (): ReactElement => h(InboxScreen)
 
+const IGNORED = ['Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.', false, true]
+
 /** The buttons with this title, in reading order: ours, or whatever is pressed with those words in it. */
 const taps = (all: Piece[], title: string): (() => void)[] =>
   all.flatMap((p) => {
@@ -115,12 +121,13 @@ describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, a secon
     now += 600
     await tap(place, 'Aprovar')
     expect(sent).toEqual(['first'])
+    expect(told).toEqual([])
     now += 100
     await tap(place, 'Aprovar')
-    expect(sent).toEqual(['first'])
+    expect([sent, told]).toEqual([['first'], [IGNORED]])
     now += 500
     await tap(place, 'Aprovar')
-    expect(sent).toEqual(['first', 'second'])
+    expect([sent, told]).toEqual([['first', 'second'], [IGNORED]])
   })
 
   test('decides nothing of the document after another', async () => {
@@ -150,9 +157,9 @@ describe('in Today, a question that took the place of a proposal', () => {
     await tap(today, 'Aprovar')
     now += 100
     await tap(today, title)
-    expect(sent).toEqual(['first'])
+    expect([sent, told]).toEqual([['first'], [IGNORED]])
     now += 500
     await tap(today, title)
-    expect(sent).toEqual(['first', ...answered])
+    expect([sent, told]).toEqual([['first', ...answered], [IGNORED]])
   })
 })

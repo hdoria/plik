@@ -280,7 +280,7 @@ struct TodayScreen: View {
     }
 
     private func answer(_ q: Question, _ text: String) {
-        guard standing.takes else { return }
+        guard standing.takes(store) else { return }
         busy = q.id
         Task {
             do { try await store.answer(q, text); UINotificationFeedbackGenerator().notificationOccurred(.success) } catch { store.problem = error.localizedDescription }
@@ -290,7 +290,7 @@ struct TodayScreen: View {
 
     /// The one decision's option, sent as the answer (the card's way: kept, then sent).
     private func choose(_ q: Question, _ option: Int) {
-        guard standing.takes else { return }
+        guard standing.takes(store) else { return }
         busy = q.id
         Task {
             do {
@@ -303,7 +303,7 @@ struct TodayScreen: View {
     }
 
     private func dismiss(_ q: Question) {
-        guard standing.takes else { return }
+        guard standing.takes(store) else { return }
         busy = q.id
         Task {
             do { try await store.dismiss(q) } catch { store.problem = error.localizedDescription }
