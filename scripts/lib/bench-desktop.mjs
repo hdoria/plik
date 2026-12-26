@@ -16,6 +16,8 @@ const load = async name => (await runnerImport(join(source, name + '.ts'))).modu
 const { postgresSnapshot } = await load('postgres-chat')
 const { appFile } = await load('app-files')
 const { openEventStream } = await load('event-stream')
+/** @type {{ module: typeof import('../../src/server/page-language.ts') }} */
+const { module: languages } = await runnerImport(join(source, 'page-language.ts'))
 
 // Use the same HTTP bridge as the server, without running its entry point or opening
 // a database. Build its template just as test/web-shim.test.ts does.
@@ -36,7 +38,10 @@ export async function desktop(cwd, { channels, messages = [], since = {}, calls,
   assert(existsSync(join(cwd, 'out/preload/connect.cjs')), 'Build a server-client desktop with npm run build in ' + cwd)
   const executablePath = createRequire(join(cwd, 'package.json'))('electron')
   const renderer = join(cwd, 'out/renderer')
-  const html = readFileSync(join(renderer, 'index.html'), 'utf8').replace('<title>', '<script src="./tucano-web.js"></script><title>')
+  const look = { language: 'en', theme: 'light', ...prefs }
+  // In the reader's language from the start, as the server sends it: changing it would be measured too.
+  const html = languages.pageIn(readFileSync(join(renderer, 'index.html'), 'utf8'), look.language)
+    .replace('<title>', '<script src="./tucano-web.js"></script><title>')
   const snapshot = postgresSnapshot({
     you: person.id,
     people: [{ id: person.id, name: 'Sam', role: 'owner', about: '' }],
@@ -44,7 +49,7 @@ export async function desktop(cwd, { channels, messages = [], since = {}, calls,
       instructions: '', limit: 0, grants: {}, memory: 'auto', archived: false, computer: false }],
     conversations: channels.map(id => ({ id, kind: 'channel', name: id, members: [agent.id], threads: !!calls.threadMessages })),
     messages, since, former: [], ...opening,
-  }, { name: 'Sam', installation: 'Benchmark', prefs: { language: 'en', theme: 'light', ...prefs }, methods: ['snapshot', 'markRead', ...Object.keys(calls)] })
+  }, { name: 'Sam', installation: 'Benchmark', prefs: look, methods: ['snapshot', 'markRead', ...Object.keys(calls)] })
   snapshot.settings.holidayDecor = false
   const methods = { snapshot: () => snapshot, markRead: () => {}, ...calls }
   const token = randomBytes(24).toString('base64url')

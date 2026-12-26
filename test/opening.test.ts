@@ -126,6 +126,19 @@ describe("the texts of the page", () => {
     expect(said).toContain("opens with the wrong languages");
   });
 
+  it.each(["open-pt-1.js", "index-AbC.js"])(
+    "fail when %s brings another language",
+    (file) => {
+      put(
+        `out/renderer/assets/${file}`,
+        'import"./pt-1.js";import"./en-1.js";import"./Leve-DeF.js";'
+      );
+      const { said, status } = check();
+      expect(status).toBe(1);
+      expect(said).toContain("opens with the wrong languages");
+    }
+  );
+
   it.each([
     ["has a text less", textsFile({ code: "en", texts: {} })],
     ["is another's", textsFile({ code: "pt", texts: { "ui.page.words": "" } })],

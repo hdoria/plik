@@ -87,7 +87,12 @@ for (const code of codes) {
   const isOpening = html
     .replace(block?.[0] ?? "", "")
     .includes(path.basename(address));
-  if (isOpening !== (code === BUILT_LANGUAGE)) {
+  // What opens in a language brings that one alone, and no other script any.
+  const isBrought = others.some(
+    ({ file: other, script }) =>
+      other !== path.normalize(open) && script.includes(path.basename(address))
+  );
+  if (isOpening !== (code === BUILT_LANGUAGE) || isBrought) {
     throw new Error(`The page opens with the wrong languages: see ${code}`);
   }
   const plain = [...catalogOf(code)]

@@ -698,8 +698,8 @@ function appPage(req: IncomingMessage, res: ServerResponse, url: URL, personId: 
   }
   if (isIndex(url.pathname)) {
     const show = async (): Promise<void> => {
-      const language = await languageFor(req, personId)
-      res.writeHead(200, { ...PAGE_HEADERS, 'content-type': TYPES['.html']!, 'cache-control': withKey ?? 'no-cache' }).end(inLang(language, index))
+      const html = inLang(await languageFor(req, personId), index)
+      res.writeHead(200, { ...PAGE_HEADERS, 'content-type': TYPES['.html']!, 'cache-control': withKey ?? 'no-cache' }).end(html)
     }
     show().catch(unavailable(req, res))
     return
