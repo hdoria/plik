@@ -52,6 +52,7 @@ export interface Props {
   label?: string
   text?: string
   message?: string
+  accessibilityLiveRegion?: string
   enabled?: boolean
   numberOfLines?: number
   maxLength?: number

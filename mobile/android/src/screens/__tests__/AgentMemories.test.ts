@@ -31,11 +31,13 @@ let working: Promise<void>[]
 let shelf: MemoryShelf
 /** What someone else made of m3 while this person had it open. */
 let theirs: string | null
+let by: string
 beforeEach(async () => {
   clearScreen()
   asked = []
   working = []
   theirs = null
+  by = 'bia'
   phone.store = {
     agent: () => null, conversation: () => null, name: (id: string) => (id === 'me' ? 'Me' : 'Bia'), phase: 'live', serves: () => true,
     launch: (work: () => Promise<void>) => void working.push(work()),
@@ -43,7 +45,7 @@ beforeEach(async () => {
   shelf = new MemoryShelf({
     you: 'me',
     request: async (method, params = {}) => {
-      const last = { ...memory('m3', theirs ?? 'Closed on Monday', true) as object, ...(theirs === null ? {} : { editedBy: 'bia', editedAt: 2 }) }
+      const last = { ...memory('m3', theirs ?? 'Closed on Monday', true) as object, ...(theirs === null ? {} : { editedBy: by, editedAt: 2 }) }
       if (method === 'agentMemories') return { memories: [memory('m1', 'We open\n at nine', true), memory('m2', 'Not mine', false), last], more: false }
       asked.push([method, params])
       if (theirs !== null && params.was !== theirs) throw new Refusal('changed', false, 'changed')
@@ -96,6 +98,9 @@ test('someone else first: the editor stays with what was typed, says who and wha
   await Promise.all(working)
   expect(words()).toContain('Bia mudou esta memória')
   expect(words()).toContain('Closed on Sunday')
+  // Heard too, all of it, by whoever doesn't see it come.
+  const heard = screen().filter((p) => p.within.some((w) => w.props.accessibilityLiveRegion === 'polite')).map((p) => p.props.text ?? p.props.children)
+  expect(heard).toEqual([expect.stringContaining('Bia mudou esta memória'), expect.anything(), 'Closed on Sunday'])
   expect(screen().find((p) => p.type === 'FormField')!.props.value).toBe('Closed on Friday')
   screen().find((p) => p.type === 'FormSheet')!.props.onConfirm!()
   await Promise.all(working)
@@ -119,4 +124,28 @@ test('someone else first: the question comes back with the new words before anyt
   question()!.props.onConfirm!()
   await Promise.all(working)
   expect(asked.map(([method, p]) => [method, (p as { was: string }).was])).toEqual([['removeAgentMemory', 'Closed on Monday'], ['removeAgentMemory', 'Closed on Sunday']])
+})
+
+test('a change of this same person’s, whose answer was lost, is not said as someone else’s', async () => {
+  vi.useFakeTimers()
+  by = 'me'
+  buttons('Editar')[1]!.props.onClick!()
+  screen().find((p) => p.type === 'FormField')!.props.onValueChange!('Closed on Friday')
+  theirs = 'Closed on Sunday'
+  screen().find((p) => p.type === 'FormSheet')!.props.onConfirm!()
+  await vi.advanceTimersByTimeAsync(MemoryShelf.BEAT)
+  await Promise.all(working)
+  expect(words()).toContain('Uma mudança que você fez antes nesta memória foi salva')
+  expect(words()).toContain('Closed on Sunday')
+  expect(words()).not.toContain('Me mudou')
+  screen().find((p) => p.type === 'FormSheet')!.props.onDismiss!()
+
+  buttons('Apagar')[1]!.props.onClick!()
+  const { onDismiss, onConfirm } = screen().find((p) => p.type === 'Confirm')!.props
+  theirs = 'Closed on Tuesday'
+  onDismiss!()
+  onConfirm!()
+  await vi.advanceTimersByTimeAsync(MemoryShelf.BEAT)
+  await Promise.all(working)
+  expect(screen().find((p) => p.type === 'Confirm')!.props.message).toMatch(/^Uma mudança que você fez antes.*Closed on Tuesday/)
 })

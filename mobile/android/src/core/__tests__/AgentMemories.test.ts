@@ -260,11 +260,39 @@ describe('one that someone else changed meanwhile', () => {
   test('takes no tap meant for the save before it: the form is held until its words had time to show', async () => {
     const { server, shelf, end } = await editing((c) => c.no('changed'), (read) => read.answer(list(theirs('m1'))))
     await settle()
-    expect([shelf.busy('m1'), shelf.changedSince]).toEqual([true, false])
+    const shown = () => [shelf.editing?.text, shelf.changedSince, shelf.busy('m1')]
+    expect(shown()).toEqual(['theirs', true, true])
+    await vi.advanceTimersByTimeAsync(MemoryShelf.BEAT - 1)
+    expect(shown()).toEqual(['theirs', true, true])
     expect(await shelf.edit(shelf.editing!, 'mine')).toBe(false)
-    await beat()
-    await end
     expect(server.names).toEqual(['editAgentMemory', 'agentMemories'])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await end).toBe(false)
+    expect(shown()).toEqual(['theirs', true, false])
+  })
+
+  test('any other no is said as it is, and never as a change of someone else, whatever the list says', async () => {
+    for (const code of ['not-yours', null]) {
+      const saving = await editing((c) => c.no(code), (read) => read.answer(list(theirs('m1'))))
+      const deleting = await removing((c) => c.no(code))
+      deleting.server.calls[1].answer(list(theirs('m1')))
+      await beat()
+      expect([await saving.end, await deleting.end]).toEqual([`no: ${code}`, `no: ${code}`])
+      expect([saving.shelf.changedSince, saving.shelf.editing?.text]).toEqual([false, 'words of m1'])
+      expect([deleting.shelf.changedSince, deleting.shelf.removing]).toEqual([false, null])
+    }
+  })
+
+  test('by this same person, whose answer was lost before, is told apart from someone else\'s', async () => {
+    const saving = await editing((c) => c.no('changed'), (read) => read.answer(list(memory('m1', { text: 'mine before', editedBy: 'me', editedAt: 9 }))))
+    const deleting = await removing((c) => c.no('changed'))
+    deleting.server.calls[1].answer(list(theirs('m1')))
+    await beat()
+    await Promise.all([saving.end, deleting.end])
+    expect([saving.shelf.changedSince, saving.shelf.changedByYou]).toEqual([true, true])
+    expect([deleting.shelf.changedSince, deleting.shelf.changedByYou]).toEqual([true, false])
+    saving.shelf.editing = null
+    expect(saving.shelf.changedByYou).toBe(false)
   })
 
   test('is not gone over when its new words could not be read', async () => {

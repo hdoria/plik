@@ -36,7 +36,9 @@ private struct MemoryDeskModifier: ViewModifier {
             .confirmationDialog("Apagar esta memória?", isPresented: Binding(get: { desk.shelf?.removing != nil }, set: { if !$0 { desk.shelf?.removing = nil } }), titleVisibility: .visible, presenting: desk.shelf?.removing) { m in
                 Button("Apagar de vez", role: .destructive) { Task { await remove(m) } }
             } message: { m in
-                if desk.shelf?.changedSince == true {
+                if desk.shelf?.changedByYou == true {
+                    Text("Uma mudança que você fez antes nesta memória foi salva, e ela não foi apagada. Agora ela diz: “\(m.text)”. Não dá pra desfazer.")
+                } else if desk.shelf?.changedSince == true {
                     Text("\(store.name(ofPerson: m.by)) mudou esta memória depois que você a abriu, e ela não foi apagada. Agora ela diz: “\(m.text)”. Não dá pra desfazer.")
                 } else {
                     Text("Não dá pra desfazer.")
@@ -140,9 +142,9 @@ private struct AgentMemoryEditor: View {
         let busy = shelf.busy(memory.id)
         NavigationStack {
             Form {
-                if shelf.changedSince, let now = shelf.editing {
+                if let changed, let now = shelf.editing {
                     Section {
-                        Text("\(store.name(ofPerson: now.by)) mudou esta memória depois que você a abriu. Nada foi salvo, e o seu texto continua aqui. Salvar de novo troca o texto de agora pelo seu:").foregroundStyle(Theme.danger)
+                        Text(changed).foregroundStyle(Theme.danger)
                         Text(now.text).foregroundStyle(Theme.text).textSelection(.enabled)
                     }
                 }
@@ -166,7 +168,17 @@ private struct AgentMemoryEditor: View {
         .tint(Theme.accent)
         .presentationDetents([.medium, .large])
         .onAppear { text = memory.text }
+        .onChange(of: heard) { if let heard { UIAccessibility.post(notification: .announcement, argument: heard) } }
     }
+
+    /// Nothing was saved: the memory was changed since it was opened.
+    private var changed: String? {
+        guard shelf.changedSince, let now = shelf.editing else { return nil }
+        if shelf.changedByYou { return String(localized: "Uma mudança que você fez antes nesta memória foi salva. A de agora não foi, e o seu texto continua aqui. Salvar de novo troca o texto de agora pelo seu:") }
+        return String(localized: "\(store.name(ofPerson: now.by)) mudou esta memória depois que você a abriu. Nada foi salvo, e o seu texto continua aqui. Salvar de novo troca o texto de agora pelo seu:")
+    }
+    /// …with the words it has now, for whoever hears the screen.
+    private var heard: String? { changed.flatMap { said in shelf.editing.map { "\(said) \($0.text)" } } }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 

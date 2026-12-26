@@ -91,7 +91,9 @@ export function AgentMemories({ shelf, named }: { shelf: MemoryShelf; named: boo
         <Confirm
           title={t('Apagar esta memória?')}
           message={shelf.changedSince
-            ? t('%@ mudou esta memória depois que você a abriu, e ela não foi apagada. Agora ela diz: “%@”. Não dá pra desfazer.', store.name(removing.by), removing.text)
+            ? shelf.changedByYou
+              ? t('Uma mudança que você fez antes nesta memória foi salva, e ela não foi apagada. Agora ela diz: “%@”. Não dá pra desfazer.', removing.text)
+              : t('%@ mudou esta memória depois que você a abriu, e ela não foi apagada. Agora ela diz: “%@”. Não dá pra desfazer.', store.name(removing.by), removing.text)
             : t('Não dá pra desfazer.')}
           action={t('Apagar de vez')}
           destructive
@@ -163,10 +165,14 @@ function AgentMemoryEditor({ shelf, memory, onDismiss }: { shelf: MemoryShelf; m
     >
       <FormColumn>
         {shelf.changedSince ? (
-          <>
-            <FormError text={t('%@ mudou esta memória depois que você a abriu. Nada foi salvo, e o seu texto continua aqui. Salvar de novo troca o texto de agora pelo seu:', store.name(memory.by))} />
+          <View accessibilityLiveRegion="polite" style={{ alignSelf: 'stretch', gap: 18 }}>
+            <FormError
+              text={shelf.changedByYou
+                ? t('Uma mudança que você fez antes nesta memória foi salva. A de agora não foi, e o seu texto continua aqui. Salvar de novo troca o texto de agora pelo seu:')
+                : t('%@ mudou esta memória depois que você a abriu. Nada foi salvo, e o seu texto continua aqui. Salvar de novo troca o texto de agora pelo seu:', store.name(memory.by))}
+            />
             <FormSection><Text selectable style={[body(15), { color: T.text, paddingVertical: 12 }]}>{memory.text}</Text></FormSection>
-          </>
+          </View>
         ) : null}
         <FormSection footer={memory.used ? null : t('Para usar de novo, edite e salve: quem lê a conversa agora poderá ler esta memória.')}>
           <FormField value={text} onValueChange={setText} placeholder={t('Texto da memória')} maxLength={AGENT_MEMORY_LIMIT} singleLine={false} minLines={3} maxLines={10} />

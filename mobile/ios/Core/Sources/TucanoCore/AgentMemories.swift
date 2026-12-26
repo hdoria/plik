@@ -83,9 +83,11 @@ public final class MemoryShelf {
     /// The one whose words are being changed, and the one asked about before it goes for good.
     public var editing: AgentMemory? { didSet { changedSince = false } }
     public var removing: AgentMemory? { didSet { changedSince = false } }
-    /// Someone else changed the one open since this person read it, and nothing was done: `editing`, or `removing`, is
+    /// The one open was changed since this person read it, and nothing was done: `editing`, or `removing`, is
     /// how it is now, and what is asked of it next goes over those words.
     public private(set) var changedSince = false
+    /// …by this same person: here, in a change whose answer was lost, or on another device.
+    public var changedByYou: Bool { changedSince && (editing ?? removing)?.by == server.you }
     @ObservationIgnored private var reads = Reread()
     @ObservationIgnored private var forgotten = 0
     @ObservationIgnored private var reading: Task<Void, Never>?
@@ -198,7 +200,8 @@ public final class MemoryShelf {
             throw why
         }
         guard refusedAs(why, "changed") else { throw why }
-        try? await Task.sleep(for: Self.beat)
+        // The question holds nothing back once it is on screen: it comes only after the rest, and the form's words before it.
+        if opened == .removing { try? await Task.sleep(for: Self.beat) }
         guard before == forgotten else { return false }
         // Read only now: this person may have lost the conversation, or opened something else.
         let mine = switch opened {
@@ -211,6 +214,7 @@ public final class MemoryShelf {
         case .removing: removing = theirs
         }
         changedSince = true
+        if opened == .editing { try? await Task.sleep(for: Self.beat) }
         return false
     }
 

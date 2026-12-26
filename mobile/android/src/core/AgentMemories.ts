@@ -132,10 +132,12 @@ export class MemoryShelf {
   }
 
   /**
-   * Someone else changed the one open since this person read it, and nothing was done: `editing`, or `removing`, is
+   * The one open was changed since this person read it, and nothing was done: `editing`, or `removing`, is
    * how it is now, and what is asked of it next goes over those words.
    */
   get changedSince(): boolean { return this.open.changed === true }
+  /** …by this same person: here, in a change whose answer was lost, or on another device. */
+  get changedByYou(): boolean { return this.changedSince && (this.editing ?? this.removing)?.by === this.server.you }
 
   /** This phone was signed out: nothing read stays, nor comes in with an answer still on its way. */
   forget(): void {
@@ -239,13 +241,17 @@ export class MemoryShelf {
       throw why
     }
     if (!refusedAs(why, 'changed')) throw why
-    await new Promise((rest) => setTimeout(rest, MemoryShelf.BEAT))
+    const rest = (): Promise<void> => new Promise((over) => { setTimeout(over, MemoryShelf.BEAT) })
+    // The question holds nothing back once it is on screen: it comes only after the rest, and the form's words before it.
+    if (open === 'removing') await rest()
     if (reads !== this.reads) return false
     // Read only now: this person may have lost the conversation, or opened something else.
     const now = this.now(memory)
     const mine = open === 'editing' ? this.open.editing?.id === memory.id : this.editing === null && this.removing === null
     if (now === undefined || !mine) throw why
     this.open = { [open]: now, changed: true }
+    this.changed()
+    if (open === 'editing') await rest()
     return false
   }
 

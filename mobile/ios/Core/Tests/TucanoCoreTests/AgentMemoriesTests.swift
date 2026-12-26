@@ -321,12 +321,46 @@ struct AgentMemoriesTests {
         let (server, shelf, saving) = try await saveMine()
         try await server.no(1, "changed")
         try await server.answer(2, list(theirs))
-        for _ in 0..<1000 where shelf.list?.memories.first?.text != "theirs" { await Task.yield() }
-        let m1 = try #require(shelf.editing)
-        #expect(shelf.busy("m1") && !shelf.changedSince)
-        #expect(try await !shelf.edit(m1, "mine"))
-        #expect(try await !saving.value)
+        for _ in 0..<1000 where !shelf.changedSince { await Task.yield() }
+        let shown = ContinuousClock.now
+        let now = try #require(shelf.editing)
+        #expect(now.text == "theirs" && shelf.changedSince && shelf.busy("m1"))
+        #expect(try await !shelf.edit(now, "mine"))
         #expect(server.names == ["agentMemories", "editAgentMemory", "agentMemories"])
+        #expect(try await !saving.value)
+        #expect(shown.duration(to: .now) > MemoryShelf.beat / 2)
+        #expect(shelf.changedSince && !shelf.busy("m1"))
+    }
+
+    @Test("any other no is said as it is, and never as a change of someone else, whatever the list says")
+    func otherRefusal() async throws {
+        let no = FakeServer.No(offline: false, code: "not-yours")
+        let (server, shelf, saving) = try await saveMine()
+        try await server.no(1, "not-yours")
+        try await server.answer(2, list(theirs))
+        await #expect(throws: no) { try await saving.value }
+        #expect(!shelf.changedSince && shelf.editing?.text == "words of m1")
+        let (other, asked, deleting) = try await deleteOne()
+        try await other.no(1, "not-yours")
+        try await other.answer(2, list(theirs))
+        await #expect(throws: no) { try await deleting.value }
+        #expect(!asked.changedSince && asked.removing == nil)
+    }
+
+    @Test("by this same person, whose answer was lost before, is told apart from someone else's")
+    func overtakenByOneself() async throws {
+        let (server, shelf, saving) = try await saveMine()
+        try await server.no(1, "changed")
+        try await server.answer(2, list(theirs.replacingOccurrences(of: "bia", with: "me")))
+        #expect(try await !saving.value)
+        #expect(shelf.changedSince && shelf.changedByYou)
+        shelf.editing = nil
+        #expect(!shelf.changedByYou)
+        let (other, asked, deleting) = try await deleteOne()
+        try await other.no(1, "changed")
+        try await other.answer(2, list(theirs))
+        #expect(try await !deleting.value)
+        #expect(asked.changedSince && !asked.changedByYou)
     }
 
     @Test("is not gone over when its new words could not be read")
