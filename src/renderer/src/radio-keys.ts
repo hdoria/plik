@@ -6,8 +6,8 @@ import type { HTMLAttributes, RefCallback } from "react";
 import { flushSync } from "react-dom";
 
 // `picks`: the arrow picks the option it gets to, as in any form. `moves`: it takes only the focus there, and Space
-// picks. That is for where a pick is saved at once or asks first: nobody changes what an agent may do, or whose an
-// account is, on the way to another option.
+// picks. That is for where a pick is saved at once, asks first or leaves something behind when undone, as who gets into a
+// folder does: nobody changes what an agent may do, or whose an account is, on the way to another option.
 type Arrows = "moves" | "picks";
 
 interface RadioKeys extends Pick<

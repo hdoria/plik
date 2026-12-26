@@ -263,6 +263,8 @@ describe("a group of options, from the keyboard", () => {
     // With another key held it is the page's, as going back is on Windows.
     await expect(press("ArrowLeft", { altKey: true })).resolves.toBeFalsy();
     await press("ArrowLeft", { metaKey: true });
+    await expect(press("ArrowLeft", { ctrlKey: true })).resolves.toBeFalsy();
+    await expect(press("ArrowLeft", { shiftKey: true })).resolves.toBeFalsy();
     await focus(document.querySelector("input")!);
     await expect(press("ArrowLeft")).resolves.toBeFalsy();
     await focus(button("After"));
@@ -270,6 +272,8 @@ describe("a group of options, from the keyboard", () => {
     expect(page.mock.calls.flat()).toStrictEqual([
       "n",
       "Escape",
+      "ArrowLeft",
+      "ArrowLeft",
       "ArrowLeft",
       "ArrowLeft",
       "ArrowLeft",

@@ -1,6 +1,7 @@
 // The groups where a pick is saved at once, or asks before it is: a permission, a role, whose an account is, a model,
 // the look of the app. On each of them, the arrows go through every option and nothing is saved or asked; Space picks.
-// In a form, which is saved by a button of its own, they pick, and what was filled in is there on the way back.
+// In a form, which is saved by a button of its own, they pick, and what was filled in is there on the way back; but who
+// gets into a folder is a permission, and there they only move.
 import { parseHTML } from "linkedom";
 import { act, useEffect, useState } from "react";
 import type { ReactNode } from "react";
@@ -9,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Answering } from "../src/renderer/src/components/ChannelAnswers";
 import type { State } from "../src/renderer/src/store";
+import { noAccess } from "../src/shared/docs";
+import type { DocFolder } from "../src/shared/docs";
 import { setLang } from "../src/shared/lang";
 import type {
   Agent,
@@ -140,6 +143,8 @@ const { Colleague } =
   await import("../src/renderer/src/components/leve/Colleague");
 const { LeveSettings } =
   await import("../src/renderer/src/components/leve/LeveSettings");
+const { FolderAccessSheet } =
+  await import("../src/renderer/src/components/leve/team/FolderAccess");
 const { PeoplePage } =
   await import("../src/renderer/src/components/leve/team/People");
 const { QuestionPage } =
@@ -552,6 +557,72 @@ describe("in a form", () => {
     expect(group.querySelector('[aria-checked="true"]')).toBe(active());
     expect(asked).not.toHaveBeenCalled();
   });
+
+  // What is picked for someone is a rule of the folder's own, even when the whole company already has as much. So in
+  // this form the arrows don't pick: whoever only went by would leave it open after the one above closes.
+  it("the arrows only move over who gets into a folder, and it still follows the one above", async () => {
+    const above: DocFolder = {
+      access: { ...noAccess(), everyone: "view" },
+      createdAt: 1,
+      createdBy: "ana",
+      id: "f1",
+      name: "Finance",
+      needsApproval: false,
+      parentId: null,
+      privateTo: null,
+      rule: "",
+    };
+    const inside = {
+      ...above,
+      access: null,
+      id: "f2",
+      name: "Invoices",
+      parentId: "f1",
+    };
+    const closed = vi.fn<() => void>();
+    await open({
+      group: "Bia",
+      show: () => (
+        <FolderAccessSheet
+          folder={inside}
+          folders={[above, inside]}
+          onClose={closed}
+        />
+      ),
+    });
+    const groups = [...document.querySelectorAll('[role="radiogroup"]')];
+    expect(groups.map(nameOf)).toStrictEqual(
+      expect.arrayContaining(["Bia", "The whole company"])
+    );
+    asked.mockClear();
+    for (const group of groups) {
+      // oxlint-disable-next-line no-await-in-loop -- one group after the other
+      await focus(group.querySelector('[tabindex="0"]')!);
+      // oxlint-disable-next-line no-await-in-loop -- one group after the other
+      await walk("ArrowRight", "ArrowLeft", "End", "Home");
+    }
+    await settled(() => {
+      button("Done")?.click();
+    });
+    expect(closed).toHaveBeenCalledOnce();
+    expect(asked).not.toHaveBeenCalled();
+
+    await focus(groupOf("Bia").querySelector('[tabindex="0"]')!);
+    await expect(walk("ArrowRight")).resolves.toStrictEqual(["Edits"]);
+    await press(" ");
+    await settled(() => {
+      button("Done")?.click();
+    });
+    expect(asked.mock.calls).toStrictEqual([
+      [
+        "docFolderSave",
+        expect.objectContaining({
+          access: { ...above.access, people: { bia: "edit" } },
+          id: "f2",
+        }),
+      ],
+    ]);
+  });
 });
 
 const button = (text: string): HTMLElement | undefined =>
@@ -589,6 +660,16 @@ const LeadField = (): ReactNode => {
 const written = (): string | undefined =>
   document.querySelector<HTMLInputElement>(".lvt-h-question__other input")
     ?.value;
+
+const type = async (into: Element, value: string): Promise<void> => {
+  await settled(() => {
+    Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value"
+    )?.set?.call(into, value);
+    into.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+};
 
 // What the form of a routine sends to be saved.
 const saved = async (): Promise<unknown> => {
@@ -708,6 +789,39 @@ describe("the way back in a form", () => {
       routine: {
         schedule: { days: [1, 2, 3, 4, 5], times: ["09:00", "14:00"] },
       },
+    });
+  });
+
+  it("keeps the time changed on the way, and not the list that began with another", async () => {
+    await edit(WEEKLY);
+    const group = groupOf("Repeat");
+    await focus(group.querySelector('[tabindex="0"]')!);
+    await expect(walk("ArrowRight", "ArrowRight")).resolves.toStrictEqual([
+      "Monthly",
+      "Once",
+    ]);
+    await type(document.querySelector('input[type="time"]')!, "11:00");
+    await focus(group.querySelector('[tabindex="0"]')!);
+    await expect(walk("Home")).resolves.toStrictEqual(["Every week"]);
+    await expect(saved()).resolves.toMatchObject({
+      routine: { schedule: { days: [1, 3], time: "11:00", times: ["11:00"] } },
+    });
+  });
+
+  it("doesn't keep the channel of an agent for another one", async () => {
+    await edit(WEEKLY);
+    state = {
+      ...state,
+      conversations: [
+        ...ROOMS,
+        { id: "dm-theo", kind: "dm", members: ["a2"], name: "a2" },
+      ],
+    };
+    await focus(groupOf("Who does it").querySelector('[tabindex="0"]')!);
+    // Theo is in the channel too, and nobody said he posts there.
+    await press("ArrowRight");
+    await expect(saved()).resolves.toMatchObject({
+      routine: { agentId: "a2", conversationId: "dm-theo" },
     });
   });
 

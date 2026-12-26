@@ -20,10 +20,12 @@ import { accessRows, areasOf, pickAccess, sameAccess, type AccessPick, type Step
 const PEOPLE = (): [string, string, string] => [L('ui.leve.team.folderAccess.cantSee'), L('ui.leve.team.folderAccess.sees'), L('ui.leve.team.folderAccess.edits')]
 const COLLEAGUES = (): [string, string, string] => [L('ui.leve.team.folderAccess.cantRead'), L('ui.leve.team.folderAccess.reads'), L('ui.leve.team.folderAccess.readsAndKeeps')]
 
-// One of three, picked with a click. What the row above already gives can't be taken away here.
+// One of three, picked with a click. What the row above already gives can't be taken away here. The arrows only move: a
+// pick for someone is a rule of the folder's own, even when the row above already gives as much, and with one the folder
+// no longer follows the one above it.
 function Steps({ labels, value, floor = 0, label, onChange }: { labels: [string, string, string]; value: Step; floor?: Step; label: string; onChange: (step: Step) => void }): ReactNode {
   return (
-    <span className="lvt-seg" role="radiogroup" {...radioKeys('picks')} aria-label={label}>
+    <span className="lvt-seg" role="radiogroup" {...radioKeys('moves')} aria-label={label}>
       {labels.map((text, i) => (
         <button key={i} type="button" role="radio" aria-checked={i === value} disabled={i < floor} className={i === value ? 'is-on' : ''} onClick={() => onChange(i as Step)}>
           {text}
