@@ -195,7 +195,8 @@ public final class MemoryShelf {
         // Signed out meanwhile: whoever comes after hears nothing of it.
         guard before == forgotten else { return false }
         guard !self.failed, let list else { throw why }
-        if !refused(why) {
+        // No answer, or a server that failed midway: it may have been done, and the list says so.
+        if !refused(why) || refusedAs(why, "failed") {
             if landed(now(memory), list) { return true }
             throw why
         }

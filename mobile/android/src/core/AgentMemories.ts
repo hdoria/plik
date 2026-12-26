@@ -236,7 +236,8 @@ export class MemoryShelf {
     // Signed out meanwhile: whoever comes after hears nothing of it.
     if (reads !== this.reads) return false
     if (this.failed || this.list === null) throw why
-    if (!refused(why)) {
+    // No answer, or a server that failed midway: it may have been done, and the list says so.
+    if (!refused(why) || refusedAs(why, 'failed')) {
       if (landed(this.now(memory), this.list)) return true
       throw why
     }

@@ -321,6 +321,16 @@ describe('one that someone else changed meanwhile', () => {
     expect(await end).toBe(true)
   })
 
+  test('a server that failed midway may have done it: the list says so, as with a lost answer', async () => {
+    const kept = await editing((c) => c.no('failed'), (read) => read.answer(list(memory('m1', { text: 'mine', editedBy: 'me', editedAt: 9 }))))
+    expect(await kept.end).toBe(true)
+    const gone = await removing((c) => c.no('failed'))
+    gone.server.calls[1].answer(list(memory('m2')))
+    expect(await gone.end).toBe(true)
+    const not = await editing((c) => c.no('failed'), (read) => read.answer(list(theirs('m1'))))
+    expect([await not.end, not.shelf.changedSince]).toEqual(['no: failed', false])
+  })
+
   test('a lost answer with the list lost too says nothing was heard', async () => {
     const { end } = await editing((c) => c.lose(), (read) => read.lose())
     expect(await end).toBe('no answer')

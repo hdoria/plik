@@ -407,6 +407,23 @@ struct AgentMemoriesTests {
         #expect(try await saving.value)
     }
 
+    @Test("a server that failed midway may have done it: the list says so, as with a lost answer")
+    func failedMidway() async throws {
+        let (server, _, saving) = try await saveMine()
+        try await server.no(1, "failed")
+        try await server.answer(2, list(theirs.replacingOccurrences(of: "theirs", with: "mine")))
+        #expect(try await saving.value)
+        let (other, _, deleting) = try await deleteOne()
+        try await other.no(1, "failed")
+        try await other.answer(2, list(memory("m2")))
+        #expect(try await deleting.value)
+        let (last, shelf, unsaved) = try await saveMine()
+        try await last.no(1, "failed")
+        try await last.answer(2, list(theirs))
+        await #expect(throws: FakeServer.No(offline: false, code: "failed")) { try await unsaved.value }
+        #expect(!shelf.changedSince)
+    }
+
     @Test("is asked about again before it is deleted, over the words there now")
     func askedAgain() async throws {
         let (server, shelf, deleting) = try await deleteOne()
