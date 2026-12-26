@@ -21008,9 +21008,6 @@
     "unicorn/catch-error-name": {
       "count": 4
     },
-    "unicorn/consistent-function-scoping": {
-      "count": 1
-    },
     "unicorn/prefer-spread": {
       "count": 1
     },
@@ -24222,9 +24219,6 @@
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 1
-    },
-    "no-sequences": {
       "count": 1
     },
     "no-use-before-define": {

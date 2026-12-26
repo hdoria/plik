@@ -7,6 +7,7 @@ import { L } from '../../../shared/lang'
 import { SPECIALTY_MAX_SOURCES, SPECIALTY_MAX_TOPICS, type Agent, type FileUpload, type Specialty } from '../../../shared/types'
 import { call } from '../rpc'
 import { amAdmin, openDm, openThread, toast, useStore } from '../store'
+import { useRowFocus } from '../use-row-focus'
 import { Modal } from './Modal'
 import { Toggle } from './Pages'
 import { AgentAvatar, Icon } from './ui'
@@ -88,13 +89,15 @@ export function StudyInput({ onText, onFiles, placeholder, action, busy, leve }:
 // one field to add any of them.
 export function SpecialtyTopics({ value, onChange, leve }: { value: SpecialtyChoice; onChange: (c: SpecialtyChoice) => void; leve?: boolean }): ReactNode {
   const set = (patch: Partial<SpecialtyChoice>): void => onChange({ ...value, ...patch })
+  // One taken out gives the focus to the next, or to the one before: their own case is always there.
+  const { row } = useRowFocus()
   const addText = (t: string): void => {
     if (isLink(t)) {
       if (!value.sources.includes(t) && value.sources.length < SPECIALTY_MAX_SOURCES) set({ sources: [...value.sources, t] })
     } else if (!value.topics.includes(t) && value.topics.length < SPECIALTY_MAX_TOPICS) set({ topics: [...value.topics, t] })
   }
   const tag = (key: string, label: string, icon: 'link' | 'doc' | undefined, remove: () => void): ReactNode => (
-    <span key={key} className="spec-tag">
+    <span key={key} ref={row} className="spec-tag" tabIndex={-1}>
       {icon && <Icon name={icon} size={12} />}
       <span>{label}</span>
       <button type="button" className="spec-tag__x" aria-label={L('ui.specialty.removeName', { name: label })} onClick={remove}>
@@ -106,9 +109,9 @@ export function SpecialtyTopics({ value, onChange, leve }: { value: SpecialtyCho
     <div className="spec-topics-pick">
       <div className="spec-tags">
         {value.topics.map((t) => tag(`t:${t}`, t, undefined, () => set({ topics: value.topics.filter((x) => x !== t) })))}
-        <span className="spec-tag spec-tag--own">{L('ui.specialty.yourCase')}</span>
+        <span className="spec-tag spec-tag--own" tabIndex={-1}>{L('ui.specialty.yourCase')}</span>
         {value.sources.map((s) => tag(`s:${s}`, s.replace(/^https?:\/\/(www\.)?/, '').slice(0, 44), 'link', () => set({ sources: value.sources.filter((x) => x !== s) })))}
-        {value.files.map((f, i) => tag(`f:${i}:${f.name}`, f.name, 'doc', () => set({ files: value.files.filter((_, j) => j !== i) })))}
+        {value.files.map((f, i) => tag(`f:${value.files.slice(0, i).filter((x) => x.name === f.name).length}:${f.name}`, f.name, 'doc', () => set({ files: value.files.filter((_, j) => j !== i) })))}
       </div>
       <StudyInput leve={leve} placeholder={L('ui.specialty.addTopicLinkOrFile')} onText={addText} onFiles={(fs) => set({ files: [...value.files, ...fs].slice(0, SPECIALTY_MAX_SOURCES) })} />
     </div>

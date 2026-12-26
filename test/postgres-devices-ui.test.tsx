@@ -5,6 +5,7 @@
 import { parseHTML } from 'linkedom'
 import { act, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { focusShows } from './helpers/focus-shows'
 const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
 Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -24,6 +25,7 @@ Object.assign(window.HTMLElement.prototype, {
 Object.defineProperty(document, 'activeElement', {
   get: () => (focused?.isConnected === true && !focused.hasAttribute('disabled') ? focused : document.body)
 })
+focusShows(window)
 
 const DEVICES = [
   { id: `d_${'a'.repeat(43)}`, label: 'Notebook', createdAt: 1_000, seenAt: 2_000, current: true },
