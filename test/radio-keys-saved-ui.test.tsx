@@ -558,8 +558,7 @@ describe("in a form", () => {
     expect(asked).not.toHaveBeenCalled();
   });
 
-  // What is picked for someone is a rule of the folder's own, even when the whole company already has as much. So in
-  // this form the arrows don't pick: whoever only went by would leave it open after the one above closes.
+  // Who gets in is a permission, and in this form the arrows don't pick.
   it("the arrows only move over who gets into a folder, and it still follows the one above", async () => {
     const above: DocFolder = {
       access: { ...noAccess(), everyone: "view" },
@@ -661,7 +660,13 @@ const written = (): string | undefined =>
   document.querySelector<HTMLInputElement>(".lvt-h-question__other input")
     ?.value;
 
+// The field to find one of a colleague's models.
+const find = (): HTMLInputElement =>
+  document.querySelector<HTMLInputElement>(".lv-brain__find")!;
+
 const type = async (into: Element, value: string): Promise<void> => {
+  // linkedom gives no type to an input that says none, and React then hears nothing of what is typed in it.
+  into.setAttribute("type", into.getAttribute("type") ?? "text");
   await settled(() => {
     Object.getOwnPropertyDescriptor(
       window.HTMLInputElement.prototype,
@@ -823,6 +828,42 @@ describe("the way back in a form", () => {
     await expect(saved()).resolves.toMatchObject({
       routine: { agentId: "a2", conversationId: "dm-theo" },
     });
+  });
+
+  it("keeps what was typed to find a model, for each of a colleague's programs", async () => {
+    const { engines } = getState().settings;
+    const ready = {
+      installed: true,
+      loggedIn: true,
+      route: "gateway",
+    } as const;
+    answers.engineModels = {
+      models: Array.from({ length: 9 }, (_, at) => `model-${at + 1}`),
+    };
+    await open({
+      group: "Program",
+      settings: {
+        engines: {
+          ...engines,
+          codex: { ...engines.codex, ...ready },
+          opencode: { ...engines.opencode, ...ready },
+        },
+      },
+      show: () => <Colleague id="a1" />,
+      under: () => document.querySelector(".lv-brain__now button"),
+    });
+    const listed = (): number =>
+      groupOf("Model").querySelectorAll('[role="radio"]').length;
+    await focus(groupOf("Program").querySelector('[tabindex="0"]')!);
+    const [first, second] = await walk("ArrowRight", "ArrowRight");
+    expect(new Set([first, second, "Claude Code"]).size).toBe(3);
+    await type(find(), "-3");
+    expect(listed()).toBe(1);
+    // Each program has its own models: what finds one says nothing of another's.
+    await expect(walk("ArrowLeft")).resolves.toStrictEqual([first]);
+    expect([find().value, listed()]).toStrictEqual(["", 9]);
+    await expect(walk("ArrowRight")).resolves.toStrictEqual([second]);
+    expect([find().value, listed()]).toStrictEqual(["-3", 1]);
   });
 
   it("takes a connector that got there after the option was left", async () => {

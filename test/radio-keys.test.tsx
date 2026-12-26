@@ -307,22 +307,75 @@ describe("a group of options, from the keyboard", () => {
   });
 });
 
+const inSource = path.join(import.meta.dirname, "../src/renderer/src");
+const GROUPS = readdirSync(inSource, { encoding: "utf-8", recursive: true })
+  .filter((file) => file.endsWith(".tsx"))
+  .toSorted()
+  .flatMap((file) =>
+    readFileSync(path.join(inSource, file), "utf-8")
+      .split("\n<")
+      .join("<")
+      .split(/<(?=[a-z])/u)
+      .filter((tag) => /role=(?:"|\{[^}]*')radiogroup/u.test(tag))
+      .map((tag) => ({
+        arrows: /radioKeys\((?<arrows>[^)]*)\)/u
+          .exec(tag)
+          ?.groups?.arrows?.replace(/^["'](?<one>\w+)["']$/u, "$<one>"),
+        file: path.basename(file),
+        name: /aria-label(?:ledby)?=\W*(?:L\(')?(?<name>[\w.-]*)/u.exec(tag)
+          ?.groups?.name,
+      }))
+  );
+
 test("every group of the app has it, but the one with keys of its own", () => {
-  const folder = path.join(import.meta.dirname, "../src/renderer/src");
-  const without = readdirSync(folder, { encoding: "utf-8", recursive: true })
-    .filter((file) => file.endsWith(".tsx"))
-    .flatMap((file) =>
-      readFileSync(path.join(folder, file), "utf-8")
-        .split("\n<")
-        .join("<")
-        .split(/<(?=[a-z])/u)
-        .filter(
-          (tag) =>
-            /role=(?:"|\{[^}]*')radiogroup/u.test(tag) &&
-            !tag.includes("radioKeys(")
-        )
-        .map(() => path.basename(file))
-    );
   // A decision's card has keys of its own, the numbers among them (decision-keys.ts), and an arrow answers nothing there.
-  expect(without).toStrictEqual(["Decisions.tsx"]);
+  expect(
+    GROUPS.filter(({ arrows }) => arrows === undefined).map(({ file }) => file)
+  ).toStrictEqual(["Decisions.tsx"]);
+});
+
+// In all the others the arrows only move. One goes in this list when what it picks fills a form with a button of its own,
+// or changes only what the page shows, and leaves nothing behind for whoever goes back. Who gets into a folder has such a
+// button and stays out on purpose: a mark there opens or closes to people what is already in it.
+test("the arrows pick in these groups, and in no other", () => {
+  expect(
+    GROUPS.filter(
+      ({ arrows }) => arrows !== undefined && arrows !== "moves"
+    ).map(({ arrows, file, name }) =>
+      [file, name, ...(arrows === "picks" ? [] : [arrows])].join(" ")
+    )
+  ).toStrictEqual([
+    "AgentFaces.tsx label",
+    "ChannelAnswers.tsx title",
+    "Dialogs.tsx answers-where",
+    "Executions.tsx label",
+    "Feedback.tsx ui.feedback.type",
+    "HarnessKeys.tsx ui.harnessKeys.whatItCanDo",
+    "Intro.tsx ui.intro.howItLooks",
+    "InviteFlow.tsx invite-role",
+    // An agent that isn't created yet has a form; the page of one that is saves each pick.
+    "Pages.tsx ui.pages.reasoningEffort isNew ? 'picks' : 'moves'",
+    "Pages.tsx ui.pages.show",
+    "Pages.tsx ui.pages.type",
+    "PeopleRoles.tsx people-roles-invite-role",
+    "PersonAccess.tsx ui.personAccess.whatTheySee",
+    "RoutineOutside.tsx ui.routineOutside.whereDoesTheCallComeFrom",
+    "Routines.tsx ui.routines.howToSeeThem",
+    "Routines.tsx ui.routines.whenItRuns",
+    "Routines.tsx ui.routines.repeat",
+    "Routines.tsx ui.routines.whoseItIs",
+    // As whoever shows the looks says: Settings saves one (they only move), the window that tries them on doesn't.
+    "SkinPicker.tsx ui.skins.title arrows",
+    "VoiceSetup.tsx ",
+    "WhatsAppAdd.tsx ui.whatsAppAdd.howToLinkIt",
+    "doc-ui.tsx title",
+    "Colleague.tsx ui.leve.colleague.program",
+    "Group.tsx lvt-where",
+    "Group.tsx lvt-next",
+    "InviteSheets.tsx ui.leve.team.inviteSheets.role",
+    "PeopleAccess.tsx label",
+    "PeopleYou.tsx ui.leve.team.peopleYou.whoAnswersForMe",
+    "Question.tsx lvt-h-q",
+    "Team.tsx ui.leve.team.team.whoLeads",
+  ]);
 });
