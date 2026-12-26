@@ -70,9 +70,10 @@ export function AnswerSheet({ question, openConversation, onDismiss }: { questio
     setBusy(true);
     store.launch(async () => {
       try {
-        await store.answer(question, text.trim());
-        haptic.performHapticFeedback('confirm');
-        onDismiss();
+        if (await store.answer(question, text.trim())) {
+          haptic.performHapticFeedback('confirm');
+          onDismiss();
+        }
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;
         setProblem(e.why);

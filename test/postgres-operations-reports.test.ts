@@ -51,6 +51,10 @@ describe('report rules', () => {
     expect(result.rows).toHaveLength(50)
     expect(result.rows[0]!.preview).toBe('Result')
     expect(executionPage({ page: [], count: 0, failed: 0, p50: null, p95: null })).toEqual({ count: 0, rows: [] })
+    // An emoji the cut of a preview falls in is left out whole.
+    const long = [118, 119, 120].map(n => ({ ...page[1]!, preview: `${'x'.repeat(n)}😀 and more` }))
+    const { rows } = executionPage({ page: long, count: 3, failed: 0, p50: null, p95: null })
+    expect(rows.map(r => r.preview)).toStrictEqual([`${'x'.repeat(118)}😀`, 'x'.repeat(119), 'x'.repeat(120)])
   })
 
   it('authorizes each call on a fresh read-only snapshot before reading history', async () => {

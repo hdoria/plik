@@ -17,10 +17,9 @@ extension Link {
 
 // messages
 extension ServerCall {
-    public static func sendMessage(_ text: String, to conversationId: String, thread: String?) -> Self {
-        var p: [String: JSON] = ["conversationId": .string(conversationId), "text": .string(text)]
-        if let thread { p["threadId"] = .string(thread) }
-        return ServerCall("sendMessage", p)
+    /// `id`: the message's own. Asked again with it, the server writes the message once.
+    public static func sendMessage(_ text: String, to conversationId: String, id: String) -> Self {
+        ServerCall("sendMessage", ["conversationId": .string(conversationId), "text": .string(text), "clientId": .string(id)])
     }
     /// One that was waiting, with its files.
     public static func sendMessage(_ waiting: PendingSend) -> Self { ServerCall("sendMessage", waiting.params) }

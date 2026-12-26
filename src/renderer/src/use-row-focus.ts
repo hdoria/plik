@@ -21,13 +21,18 @@ export function useRowFocus<Title extends HTMLElement>(): {
   title: RefObject<Title | null>;
 } {
   const title = useRef<Title>(null);
-  const near = useRef<HTMLElement[]>(undefined);
+  // Whether the focus that went showed: it does from the keyboard only.
+  const near = useRef<{ rows: HTMLElement[]; shown: boolean }>(undefined);
   // React calls what this returns just before it takes the row off the page, the
   // last moment the browser still says where the focus is.
   const row = useCallback(
     (el: HTMLElement) => () => {
-      if (el.contains(document.activeElement)) {
-        near.current = neighbors(el);
+      const here = document.activeElement;
+      if (el.contains(here)) {
+        near.current = {
+          rows: neighbors(el),
+          shown: here?.matches(":focus-visible") === true,
+        };
       }
     },
     []
@@ -36,9 +41,12 @@ export function useRowFocus<Title extends HTMLElement>(): {
     if (near.current === undefined) {
       return;
     }
-    const next = near.current.find((el) => el.isConnected) ?? title.current;
+    const { rows, shown } = near.current;
     near.current = undefined;
-    next?.focus();
+    // The page stays where it is for the mouse, which was on what went.
+    (rows.find((el) => el.isConnected) ?? title.current)?.focus({
+      preventScroll: !shown,
+    });
   });
   return { row, title };
 }

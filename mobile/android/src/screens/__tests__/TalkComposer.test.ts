@@ -1,15 +1,16 @@
 import { createElement as h } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { type AttachedFile, calledBy, fileOffer } from '../../core/AgentFiles'
+import type { PendingSend } from '../../app/Offline'
 import { Agent, Conversation } from '../../core/Models'
 import { Composer } from '../TalkComposer'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
 /** The field with a file attached: when the option to send it to the agents shows, and what its answer lasts for. */
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown> }))
+const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, asks: [] as unknown[][] }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({
-  Alert: { alert: () => {} },
+  Alert: { alert: (...asked: unknown[]) => phone.asks.push(asked) },
   Animated: { View: 'Animated.View', Value: class { setValue() {} }, loop: () => ({ start() {}, stop() {} }), sequence: () => null, timing: () => null },
   Easing: { bezier: () => null }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
 }))
@@ -73,6 +74,65 @@ const labelled = (label: string, all = draw()) => all.find((p) => (p.props as { 
 const ONE = 'Enviar imagens e PDFs para Lia'
 const CLEARED = 'Mudou quem receberia os arquivos ou o que pode ir, e a opção de enviar os arquivos foi desmarcada.'
 const HINT = 'Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.'
+
+describe('a message that didn’t go', () => {
+  let item: PendingSend
+  const removePending = vi.fn()
+  const field = (): string | undefined => draw().find((p) => p.type === 'Field')!.props.value
+  /** Taps the button with these words, beside the message. */
+  const tap = (words: string): void => {
+    const button = draw().filter((p) => p.props.onPress).find((p) => draw().some((x) => x.props.children === words && x.within.at(-1)?.props.onPress?.toString() === p.props.onPress!.toString()))
+    button!.props.onPress!()
+  }
+  const agree = (): void => (phone.asks[0]![2] as { text: string; onPress?: () => void }[]).find((b) => b.text === 'Editar')!.onPress!()
+  beforeEach(() => {
+    docs = []
+    phone.asks = []
+    item = { id: 'p', conversation: 'c', thread: null, text: 'read', images: [], docs: [PDF], created: 1, state: 'failed' }
+    phone.store.offline = { draft: () => ({ images: [], docs }), pending: [item] }
+    removePending.mockReset()
+    phone.store.removePending = removePending
+  })
+
+  test('goes back to the field at once when it certainly didn’t', () => {
+    expect(said()).toContain('Não enviado')
+    tap('Editar')
+    expect([phone.asks, field()]).toEqual([[], 'read'])
+    expect(removePending).toHaveBeenCalledWith(item)
+  })
+
+  test('in doubt says so, and warns that it may be in the conversation before it goes back to the field', () => {
+    item.doubt = true
+    expect(said()).toContain('Sem confirmação')
+    expect(said()).not.toContain('Não enviado')
+    tap('Editar')
+    expect(phone.asks.map(([title, text]) => [title, text])).toEqual([['Esta mensagem pode já estar na conversa', 'Confira a conversa antes. Editada, ela vai como outra mensagem.']])
+    expect([field(), removePending.mock.calls]).toEqual(['', []])
+    agree()
+    expect(field()).toBe('read')
+    expect(removePending).toHaveBeenCalledWith(item)
+  })
+
+  test('in doubt takes the place of nothing written while the person read the warning', () => {
+    item.doubt = true
+    tap('Editar')
+    type('something else')
+    draw()
+    agree()
+    expect([field(), removePending.mock.calls]).toEqual(['something else', []])
+  })
+
+  test.each([
+    ['is going again', () => { item.state = 'sending' }],
+    ['went', () => { (phone.store.offline as { pending: unknown[] }).pending = [] }],
+  ])('in doubt stays out of the field when it %s while the person read the warning', (_what, meanwhile) => {
+    item.doubt = true
+    tap('Editar')
+    meanwhile()
+    agree()
+    expect([field(), removePending.mock.calls]).toEqual(['', []])
+  })
+})
 
 describe('the option to send the files', () => {
   test('shows once an agent is called, off, and says who gets them', () => {

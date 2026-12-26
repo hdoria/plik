@@ -1,6 +1,7 @@
 // A device's key, kept only by its hash.
 import type { Pool, PoolClient } from "pg";
 
+import { cut } from "../clip";
 import { hashSecret } from "../people-rules";
 import { transaction } from "./transaction";
 
@@ -20,7 +21,7 @@ export async function keepKey(
 ): Promise<void> {
   const label =
     typeof p.label === "string" && p.label !== ""
-      ? p.label.slice(0, 120)
+      ? cut(p.label, 120).text
       : "aparelho";
   await c.query(
     "INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)",

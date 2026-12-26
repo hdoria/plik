@@ -9,6 +9,7 @@ import { stopReading } from '../app/ReadAloud';
 import { type FileLeave, type FilesChoice, follow } from '../core/AgentFiles';
 import { Attach } from '../core/Attach';
 import { useTabShown } from '../app/Nav';
+import type { PendingSend } from '../app/Offline';
 import { Refusal, useStore } from '../app/Store';
 import { AgentFace, PersonFace } from '../ui/Components';
 import { Field, Icon, Icons } from '../ui/Design';
@@ -190,6 +191,20 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
     store.keepDraft('',conversationId,thread);
   };
 
+  // Back to the field, to change it. One that may be in the conversation already would be there twice: the person hears it first.
+  const edit = (p: PendingSend) => {
+    const take = () => {
+      const { text: written, images: photos, docs: attachments } = latest.current;
+      if (written.trim().length > 0 || photos.length > 0 || attachments.length > 0) return;
+      // While the person read, it may have gone.
+      if (!store.offline.pending.includes(p) || p.state === 'sending') return;
+      setText(p.text); setImages([...p.images]); setDocs([...p.docs]);
+      store.removePending(p);
+    };
+    if (p.doubt !== true) { take(); return; }
+    Alert.alert(t('Esta mensagem pode já estar na conversa'), t('Confira a conversa antes. Editada, ela vai como outra mensagem.'), [{ text: t('Cancelar') }, { text: t('Editar'), onPress: take }]);
+  };
+
   // What's typed after the last @, while it's being typed.
   let mentionQuery: string | null = null;
   {
@@ -247,10 +262,10 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
           <View key={p.id} style={{paddingHorizontal:16,paddingVertical:8,gap:6,backgroundColor:T.panel}}>
             <Text style={[body(14),{color:T.text}]} numberOfLines={2}>{p.text || p.docs[0]?.name || p.images[0]?.name}</Text>
             <View style={{flexDirection:'row',flexWrap:'wrap',gap:14}}>
-              <Text style={[body(13),{color:T.text2}]}>{p.state==='sending'?t('Enviando…'):p.state==='queued'?t('Na fila'):t('Não enviado')}</Text>
+              <Text style={[body(13),{color:T.text2}]}>{p.state==='sending'?t('Enviando…'):p.state==='queued'?t('Na fila'):p.doubt===true?t('Sem confirmação'):t('Não enviado')}</Text>
               {p.state==='failed'&&<Pressable accessibilityRole="button" onPress={()=>store.retryPending(p)}><Text style={{color:T.accent}}>{t('Tentar novamente')}</Text></Pressable>}
               {p.state!=='sending'&&<Pressable accessibilityRole="button" onPress={()=>Alert.alert(t('Descartar mensagem?'),undefined,[{text:t('Cancelar')},{text:t('Descartar'),onPress:()=>store.removePending(p)}])}><Text style={{color:T.danger}}>{t('Descartar')}</Text></Pressable>}
-              {p.state!=='sending'&&!canSend&&!busy&&<Pressable accessibilityRole="button" onPress={()=>{setText(p.text);setImages([...p.images]);setDocs([...p.docs]);store.removePending(p)}}><Text style={{color:T.accent}}>{t('Editar')}</Text></Pressable>}
+              {p.state!=='sending'&&!canSend&&!busy&&<Pressable accessibilityRole="button" onPress={()=>edit(p)}><Text style={{color:T.accent}}>{t('Editar')}</Text></Pressable>}
             </View>
           </View>)}</ScrollView>}
       {suggestions}

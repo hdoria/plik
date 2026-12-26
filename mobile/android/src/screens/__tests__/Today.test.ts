@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { Question, WaitingDocument, type JSON as Json } from '../../core/Models'
 import { AgentReply } from '../../core/Replies'
 import { followsFinger } from '../../ui/Standing'
-import { InboxScreen, NeedsYou } from '../Today'
+import * as Haptics from 'expo-haptics'
+import { AskBar, InboxScreen, NeedsYou } from '../Today'
+import { SameSend } from '../../core/SameSend'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown> }))
@@ -11,7 +13,8 @@ const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({
   ...named('ActivityIndicator', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View', 'KeyboardAvoidingView', 'TextInput'),
-  Animated: {}, AppState: {}, Easing: {}, Keyboard: {}, Linking: {}, StyleSheet: { create: (x: unknown) => x }, Platform: { OS: 'android' },
+  Animated: { View: 'Animated.View', Value: class { setValue() {} interpolate() {} }, timing: () => ({ start() {} }) },
+  AppState: {}, Easing: { bezier: () => null }, Keyboard: { dismiss() {} }, Linking: {}, StyleSheet: { create: (x: unknown) => x }, Platform: { OS: 'android' },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
 }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: {} }))
@@ -78,13 +81,64 @@ beforeEach(() => {
       sent.push(d.id)
       waits.documents = waits.documents.filter((w) => w !== d)
     },
-    answer: async (q: Question, text: string) => void sent.push([q.id, text]),
-    answerDecision: async (id: string, _: number, answer: { chosen: number[] | null }) => void sent.push([id, answer.chosen]),
-    submitDecisions: async (id: string) => void sent.push([id, 'sent']),
+    answer: async (q: Question, text: string) => { sent.push([q.id, text]); return true },
+    answerDecision: async (id: string, _: number, answer: { chosen: number[] | null }) => { sent.push([id, answer.chosen]); return true },
+    submitDecisions: async (id: string) => { sent.push([id, 'sent']); return true },
     dismissQuestion: async (q: Question) => void sent.push([q.id, 'dismissed']),
   }
 })
 afterEach(() => vi.restoreAllMocks())
+
+/** What the field of Today asks goes with an id, which a doubt keeps: the Store has its tests (SendFiles.test.ts). */
+describe('the field of Today', () => {
+  const opened = vi.fn()
+  const field = () => {
+    const all = onScreen(h(AskBar, { dictation: {} as ComponentProps<typeof AskBar>['dictation'], openConversation: opened }))
+    return all.find((p) => p.type === 'Field')!.props as { value: string; onValueChange: (text: string) => void; onDone: () => void }
+  }
+  let sends: SameSend
+  let end: (went: boolean) => void
+  beforeEach(() => {
+    opened.mockReset()
+    sends = new SameSend()
+    Object.assign(phone.store, {
+      conversations: [], team: [{ id: 'lia', name: 'Lia', handle: 'lia' }], todaySends: sends, dm: async () => 'd',
+      send: (text: string, to: string, same: SameSend) => {
+        sent.push([text, to, same === sends])
+        return new Promise<boolean>((done) => { end = done })
+      },
+    })
+  })
+
+  test('sends one message for two quick taps, and another once the first ended', async () => {
+    field().onValueChange('Plan it')
+    const { onDone } = field()
+    onDone()
+    onDone()
+    await vi.waitFor(() => expect(sent).toEqual([['Plan it', 'd', true]]))
+    end(false)
+    await Promise.all(working)
+    expect(field().value).toBe('Plan it')
+    field().onDone()
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    end(true)
+    await Promise.all(working)
+    expect([field().value, opened.mock.calls]).toEqual(['', [['d']]])
+  })
+
+  test('keeps the id of what was written until the field is empty', () => {
+    field().onValueChange('Plan it')
+    field()
+    const id = sends.id('d', 'Plan it')
+    field().onValueChange('Plan it now')
+    field().onValueChange('Plan it')
+    field()
+    expect(sends.id('d', 'Plan it')).toBe(id)
+    field().onValueChange('')
+    field()
+    expect(sends.id('d', 'Plan it')).not.toBe(id)
+  })
+})
 
 const today = (): ReactElement => {
   const all: ComponentProps<typeof NeedsYou>['all'] = [
@@ -110,6 +164,53 @@ const tap = async (place: () => ReactElement, title: string): Promise<void> => {
   await Promise.all(working)
   onScreen(place())
 }
+
+describe('a question answered as this phone was signed out', () => {
+  let felt: unknown[]
+  beforeEach(() => {
+    felt = []
+    vi.spyOn(Haptics, 'performAndroidHapticsAsync').mockImplementation(async (kind) => void felt.push(kind))
+  })
+  const ready = (q: Question): void => {
+    waits.asked = [q]
+    onScreen(today())
+    now += 600
+  }
+
+  test('with an option: the request that sends it doesn’t go', async () => {
+    let end = (_: boolean): void => {}
+    phone.store.answerDecision = (id: string) => {
+      sent.push([id, 'kept'])
+      return new Promise<boolean>((done) => { end = done })
+    }
+    ready(question('q', CHOICE))
+    taps(onScreen(today()), 'Red')[0]!()
+    await vi.waitFor(() => expect(sent).toEqual([['q', 'kept']]))
+    end(false)
+    await Promise.all(working)
+    expect(sent).toEqual([['q', 'kept']])
+  })
+
+  test('that didn’t go goes again with another tap', async () => {
+    phone.store.submitDecisions = async (id: string) => {
+      sent.push([id, 'sent'])
+      throw new Error('failed')
+    }
+    ready(question('q', ANSWERED))
+    for (let i = 0; i < 2; i += 1) {
+      taps(onScreen(today()), 'Enviar')[0]!()
+      await Promise.allSettled(working)
+    }
+    expect(sent).toEqual([['q', 'sent'], ['q', 'sent']])
+  })
+
+  test.each([[true, 1], [false, 0]])('is felt as done only by who is still here: %s', async (here, times) => {
+    phone.store.answer = async () => here
+    ready(question('q'))
+    await tap(today, 'Red')
+    expect(felt).toHaveLength(times)
+  })
+})
 
 describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, a second quick tap', (_, place) => {
   test.each([

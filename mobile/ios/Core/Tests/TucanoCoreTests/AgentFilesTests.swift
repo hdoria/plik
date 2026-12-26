@@ -200,14 +200,47 @@ struct AgentFilesTests {
         #expect(sending(nil).reaches([bob]))
     }
 
-    @Test("one whose line went is checked again once, and nothing stays of a conversation the person lost")
+    /// How a message on its way is once it was sent: what becomes of it, its state, and whether it is in doubt.
+    @MainActor private func ended(_ end: SendEnd, lost: Bool = false, checked: Bool = false) -> (PendingSend.After, PendingSend.State, Bool) {
+        var item = sending(nil)
+        item.state = .sending
+        let after = item.ended(end, lost: lost, checked: checked)
+        return (after, item.state, item.doubt)
+    }
+
+    @MainActor @Test("one whose line went is checked again once, and nothing stays of a conversation the person lost")
     func after() {
-        #expect(PendingSend.after(true, lost: false, checked: false) == .over)
-        #expect(PendingSend.after(false, lost: false, checked: false) == .failed)
-        #expect(PendingSend.after(nil, lost: false, checked: false) == .again)
-        #expect(PendingSend.after(nil, lost: false, checked: true) == .failed)
-        for sent in [true, false, nil] {
-            for checked in [true, false] { #expect(PendingSend.after(sent, lost: true, checked: checked) == .over) }
+        #expect(ended(.sent).0 == .over)
+        #expect(ended(.unsent) == (.again, .queued, false))
+        #expect(ended(.unsent, checked: true) == (.failed, .failed, false))
+        for end in [SendEnd.sent, .refused, .unsure, .unsent] {
+            for checked in [true, false] { #expect(ended(end, lost: true, checked: checked).0 == .over) }
+        }
+    }
+
+    @MainActor @Test("one that may have arrived is in doubt until it goes, and a refused one isn't")
+    func doubt() throws {
+        for checked in [true, false] {
+            #expect(ended(.refused, checked: checked) == (.failed, .failed, false))
+            #expect(ended(.unsure, checked: checked) == (.failed, .failed, true))
+        }
+        var item = sending(nil)
+        let sent = item.params
+        _ = item.ended(.unsure, lost: false, checked: false)
+        var kept = try JSONDecoder().decode(PendingSend.self, from: JSONEncoder().encode(item))
+        #expect(kept.doubt && kept.params == sent)
+        // The server's no to the second try says nothing of the first.
+        _ = kept.ended(.refused, lost: false, checked: false)
+        #expect(kept.doubt && kept.state == .failed)
+    }
+
+    @MainActor @Test("on its way when the app closed, it is in doubt when it opens, and the others are as they were")
+    func reopened() {
+        for (state, now, doubt) in [(PendingSend.State.sending, PendingSend.State.failed, true), (.queued, .queued, false), (.failed, .failed, false)] {
+            var item = sending(nil)
+            item.state = state
+            item.reopened()
+            #expect(item.state == now && item.doubt == doubt)
         }
     }
 
@@ -241,7 +274,7 @@ struct AgentFilesTests {
     @Test("a message kept by the app of before has no leave")
     func before() {
         let old: PendingSend = Self.decoded(#"{"state":"queued","id":"8C0D7F1E-6A55-4E0B-9B8C-1D0C6B0F0A11","created":1,"conversation":"c","text":"hi","media":{"images":[],"docs":[]}}"#)
-        #expect(old.leave == nil && old.params["shareFiles"] == nil && old.text == "hi")
+        #expect(old.leave == nil && old.params["shareFiles"] == nil && old.text == "hi" && !old.doubt)
     }
 
     @MainActor @Test("brought back to the field, a message asks again about its files")

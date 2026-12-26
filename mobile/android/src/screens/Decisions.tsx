@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useReducer, useState, type ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useStoreRef, type Store } from '../app/Store';
+import { InOrder } from '../core/InSession';
 import { Answer, AnswerDraft, type Decision, Decisions } from '../core/Questions';
 import { MarkdownView } from '../ui/Components';
 import { Field, Icon, Icons, PillButton, type IconName } from '../ui/Design';
@@ -23,8 +24,7 @@ const WHITE: Color = '#ffffff';
  * are sent (two calls launched apart could reach the server the other way round).
  */
 class AskCalls {
-  /** The last call, done (whether it worked or not): what the next one waits for (Kotlin's `Job.join`). */
-  private last: Promise<void> | null = null;
+  private readonly calls = new InOrder();
   sending = false;
 
   constructor(
@@ -34,12 +34,7 @@ class AskCalls {
   ) {}
 
   answer = (index: number, answer: Answer | null): void => {
-    const before = this.last;
-    const call = (async () => {
-      await before;
-      await this.store.answerDecision(this.id, index, answer);
-    })();
-    this.last = call.then(() => {}, () => {});
+    const call = this.calls.run(() => this.store.answerDecision(this.id, index, answer));
     this.store.launch(() => call);
   };
 
@@ -47,18 +42,11 @@ class AskCalls {
     if (this.sending) return;
     this.sending = true;
     this.changed();
-    const before = this.last;
     // It failed if the card is still there (the banner says so): it can go again.
-    const call = (async () => {
-      try {
-        await before;
-        await this.store.submitDecisions(this.id);
-      } finally {
-        this.sending = false;
-        this.changed();
-      }
-    })();
-    this.last = call.then(() => {}, () => {});
+    const call = this.calls.run(() => this.store.submitDecisions(this.id)).finally(() => {
+      this.sending = false;
+      this.changed();
+    });
     this.store.launch(() => call);
   };
 }

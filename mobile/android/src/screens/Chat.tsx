@@ -624,7 +624,7 @@ export function Hello({ agent, conversationId }: { agent: Agent; conversationId:
                 sendingNow.current = e;
                 setSending(e);
                 store.launch(async () => {
-                  await store.send(e, conversationId);
+                  await store.send(e, conversationId, store.suggestedSends);
                   sendingNow.current = null;
                   setSending(null);
                 });

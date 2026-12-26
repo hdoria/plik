@@ -4,6 +4,7 @@ import { and, countDistinct, desc, eq, getTableColumns, gte, ilike, inArray, isN
 import { alias } from 'drizzle-orm/pg-core'
 import type { PoolClient } from 'pg'
 import { ACCESS_MAX, ALL_CHATS, CHAT_ID_MAX, clampSettings, type WhatsAppAccess, type WhatsAppChat, type WhatsAppMessage, type WhatsAppSendMode } from '../../shared/whatsapp'
+import { cut } from '../clip'
 import { REACTION_PREFIX, type ChatAnchor, type ChatPatch, type NumberRow, type StoredMessage } from '../whatsapp/store-types'
 import { keep } from '../whatsapp/wire'
 import { drizzleOn, type Tx } from './drizzle'
@@ -38,7 +39,7 @@ function messageOf(r: MessageRow): WhatsAppMessage {
     id: r.id, chat: r.chat, fromMe: r.fromMe, text: r.text, at: r.at,
     ...(r.agentId ? { agentId: r.agentId } : {}),
     ...(r.media ? { media: r.media } : {}),
-    ...(r.quotedId ? { quoted: { id: r.quotedId, text: (r.quotedText ?? '').replace(/\s+/g, ' ').trim().slice(0, 200) } } : {}),
+    ...(r.quotedId ? { quoted: { id: r.quotedId, text: cut((r.quotedText ?? '').replace(/\s+/g, ' ').trim(), 200).text } } : {}),
     ...(r.edited ? { edited: true } : {}),
     ...(r.deleted ? { deleted: true } : {})
   }

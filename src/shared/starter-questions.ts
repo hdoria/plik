@@ -2,7 +2,7 @@
 // made for (agent-templates.ts). Each works with no document and no connector.
 import type { AgentTemplateId } from "./agent-templates";
 import { AGENT_TEMPLATES } from "./agent-templates";
-import { inLang, L, LANGS } from "./lang";
+import { isSaidIn, L } from "./lang";
 
 const QUESTIONS: Record<AgentTemplateId, readonly string[]> = {
   blank: [],
@@ -38,9 +38,7 @@ const QUESTIONS: Record<AgentTemplateId, readonly string[]> = {
 export const questionsFor = (role: string | undefined): string[] => {
   const kept = role?.trim();
   const template = AGENT_TEMPLATES.find(
-    (t) =>
-      "role" in t &&
-      LANGS.some((code) => inLang(code, () => L(t.role)) === kept)
+    (t) => "role" in t && isSaidIn(t.role, kept)
   );
   return template === undefined
     ? []

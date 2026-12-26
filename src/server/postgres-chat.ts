@@ -63,7 +63,7 @@ import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
 import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { guestOf } from '../shared/arrival'
 import { AdministrationRefusal } from '../shared/administration'
-import { isLang, L, lang, type Lang } from '../shared/lang'
+import { L } from '../shared/lang'
 import { isPersonalFold } from '../shared/people-view'
 import { isPersonPictureContent } from '../shared/person-picture'
 import { isVersion } from '../shared/release-notes'
@@ -72,6 +72,7 @@ import { FAILED } from '../shared/rpc'
 import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
 import { isPage, openEventStream } from './event-stream'
+import { languageOf } from './page-language'
 import { serveAgentDrafts } from './postgres-agent-drafts'
 import { serveAgentTransfer } from './postgres-agent-transfer'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
@@ -799,10 +800,11 @@ export class PostgresChatPages {
               }
             )
           },
-          // It waited longer than a phone app waits for a call: not run behind its back.
+          // It waited longer than a phone app waits for a call: not run behind its back. Told as a failure: nobody said
+          // no to it, and a phone app takes what it shows away on a no.
           late: () => {
             if (!line.muted) {
-              line.send({ id, error: L('server.postgresChat.couldntAnswerTryAgain') })
+              line.send({ id, error: L('server.postgresChat.couldntAnswerTryAgain'), code: FAILED })
             }
           }
         })
@@ -1088,7 +1090,7 @@ export function postgresSettings(o: { name: string; installation: string; prefs:
   const { typingHidden, seenVersion, skin } = o.prefs
   const saved = o.prefs['folded']
   const folded = Array.isArray(saved) ? [...new Set(saved.filter((k): k is string => typeof k === 'string' && isPersonalFold(k)))] : []
-  const language: Lang = isLang(o.prefs['language']) ? o.prefs['language'] : lang()
+  const language = languageOf(o.prefs['language'])
   const theme = o.prefs['theme'] === 'light' || o.prefs['theme'] === 'dark' ? o.prefs['theme'] : 'system'
   return {
     workspaceName: o.name,

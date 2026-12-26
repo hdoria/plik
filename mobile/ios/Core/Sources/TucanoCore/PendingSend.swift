@@ -24,6 +24,10 @@ public struct LocalMedia: Codable, Sendable {
     public var name: String? { docs.first?.name ?? images.first?.name }
 }
 
+/// How a send ended. `unsure`: its answer was lost or the server failed, and it may be in the conversation. `unsent`: its
+/// line went before it did, and nothing was written.
+public enum SendEnd: Sendable { case sent, refused, unsure, unsent }
+
 /// A message waiting for the line, or that didn't go.
 public struct PendingSend: Identifiable, Codable, Sendable {
     public enum State: String, Codable, Sendable { case queued, sending, failed }
@@ -35,6 +39,9 @@ public struct PendingSend: Identifiable, Codable, Sendable {
     public let text: String
     public let media: LocalMedia
     public let leave: FileLeave? // for the agents it calls to have the files
+    private var inDoubt: Bool? // nil in one kept by the app of before
+    /// It may be in the conversation already. It stays so until it goes: a refusal is only about the last try.
+    public var doubt: Bool { inDoubt == true }
 
     /// What the person sends, with the leave they gave.
     @MainActor public init(_ draft: ChatDraft, to conversation: String, thread: String?) {
@@ -57,11 +64,21 @@ public struct PendingSend: Identifiable, Codable, Sendable {
     /// What becomes of it once it was sent.
     public enum After: Sendable { case over, again, failed }
 
-    /// `sent`: nil when its line went before it did. `lost`: the person lost the conversation meanwhile, and nothing for it
-    /// stays here. `checked`: it was already checked again.
-    public static func after(_ sent: Bool?, lost: Bool, checked: Bool) -> After {
-        if sent == true || lost { return .over }
-        return sent == nil && !checked ? .again : .failed
+    /// `lost`: the person lost the conversation meanwhile, and nothing for it stays here. `checked`: it was already checked
+    /// again. Its state is the one to keep.
+    public mutating func ended(_ end: SendEnd, lost: Bool, checked: Bool) -> After {
+        if end == .sent || lost { return .over }
+        if end == .unsure { inDoubt = true }
+        let again = end == .unsent && !checked
+        state = again ? .queued : .failed
+        return again ? .again : .failed
+    }
+
+    /// The app closed as it went: no one knows whether it arrived, and the person looks before it goes again.
+    public mutating func reopened() {
+        guard state == .sending else { return }
+        state = .failed
+        inDoubt = true
     }
 
     /// The server's code for a message that calls an agent the person didn't allow (src/shared/agent-files.ts).

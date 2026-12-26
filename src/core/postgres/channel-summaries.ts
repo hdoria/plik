@@ -8,6 +8,7 @@ import { seesChannel } from '../../shared/access'
 import { AGENT_LIMITS, missingFor } from '../../shared/agents'
 import { L } from '../../shared/lang'
 import type { ChannelSummaryView } from '../../shared/rpc'
+import { cut } from '../clip'
 import { mayEditChannel } from '../people-rules'
 import { permissionsIn, shareAdministration } from './administration'
 import { ownerIdIn, presentPerson } from './agents'
@@ -103,7 +104,7 @@ async function context(c: PoolClient, { id, members, join, floor }: Channel, thr
   const lines = []
   let room: number = AGENT_LIMITS.context
   for (const row of rows) {
-    const text = row.text.slice(0, AGENT_LIMITS.input)
+    const { text } = cut(row.text, AGENT_LIMITS.input)
     if (!text.trim()) continue
     if (text.length > room) break
     lines.unshift({ ...row, text })

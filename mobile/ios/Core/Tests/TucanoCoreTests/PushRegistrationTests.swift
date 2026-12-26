@@ -24,6 +24,21 @@ import Testing
         #expect(!registration.isCurrent("device"))
     }
 
+    @Test("a server that failed is asked again, as many times as a lost answer")
+    func failed() async {
+        for (failures, works) in [(1, true), (3, false)] {
+            let registration = PushRegistration()
+            var calls = 0
+            let ok = await registration.register("device", delays: [0, 0, 0], handle: { "sealed" }, give: { _ in
+                calls += 1
+                if calls <= failures { throw Link.Failure.refused("The server could not answer.", code: "failed") }
+                return true
+            })
+            #expect(ok == works && registration.isCurrent("device") == works)
+            #expect(calls == (works ? 2 : 3))
+        }
+    }
+
     @Test func disabledOrUnsupported() async {
         let registration = PushRegistration()
         var calls = 0

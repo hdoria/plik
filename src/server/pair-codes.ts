@@ -10,6 +10,7 @@
 // folder (only this user reads it), read again whenever it changed. Only each code's hash is kept.
 import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { cut } from '../shared/cut'
 
 export const CODE_MINUTES = 10
 export const MAX_CODE_MINUTES = 7 * 24 * 60
@@ -107,7 +108,7 @@ export class PairCodes {
 
 // What a device says it is, as the label its key keeps: never trusted, only shown.
 export function deviceLabel(name: unknown, platform: unknown): string {
-  const clean = (s: unknown, max: number): string => (typeof s === 'string' ? s.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '')
+  const clean = (s: unknown, max: number): string => (typeof s === 'string' ? cut(s.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim(), max).text : '')
   const n = clean(name, 80)
   const p = clean(platform, 20).toLowerCase()
   return [n || 'Aparelho', p].filter(Boolean).join(' · ')

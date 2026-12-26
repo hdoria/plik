@@ -28,6 +28,7 @@ import { activateOwner, claimRevocations, personHere, revocationsDir, serverData
 import { holdInstanceLock } from './instance-lock'
 import { reconcileRestored, type ReconcileInput } from './reconcile'
 import { PostgresChatPages } from './postgres-chat'
+import { languageOf, pageIn } from './page-language'
 import { PostgresWhatsApp } from './postgres-whatsapp'
 import { whatsappConfig } from './whatsapp-config'
 import { mailConfig } from './mail-config'
@@ -322,10 +323,10 @@ async function seePeople(): Promise<void> {
   if (owner) [ownerId, ownerName] = [owner.id, owner.name]
 }
 
-// The desktop page, told it's in a browser: the bridge script first.
+// The desktop page, told it's in a browser: the bridge script first. In the language it is made in (inLang).
 function index(): string {
   const { icon, ownIcon } = brand.public
-  return brandIndex(readFileSync(join(page, 'index.html'), 'utf8'), brand)
+  return brandIndex(pageIn(readFileSync(join(page, 'index.html'), 'utf8'), lang()), brand)
     .replace('frame-src tucano:', "frame-src 'self' tucano:")
     .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${BRIDGE.version}"></script>\n    <title>`)
     // What opens the page again when the network loses the rest of it, by its content, for the browser to keep: coming
@@ -357,6 +358,17 @@ const notOnPostgresYet = (_req: IncomingMessage, res: ServerResponse): void =>
 function reportFailure(req: IncomingMessage, error: unknown): void {
   const code = (error as { code?: unknown } | null)?.code
   console.error('[server]', req.method, 'request failed', typeof code === 'string' && /^[A-Z0-9_]{1,24}$/.test(code) ? code : '')
+}
+
+// The language of the page of whoever is signed in. Theirs not read, it opens in the installation's, and the app
+// changes to theirs once its first state says it.
+async function languageFor(req: IncomingMessage, personId: string): Promise<Lang> {
+  try {
+    return languageOf(await postgresPeople?.languageOf(personId))
+  } catch (error) {
+    reportFailure(req, error)
+    return lang()
+  }
 }
 
 // The database failed while answering: said, never taken for a wrong key or a dead invite.
@@ -662,7 +674,7 @@ function signedIn(req: IncomingMessage, res: ServerResponse, url: URL, person: P
   }
   if (url.pathname === '/session' && req.method === 'GET') return json(res, 200, { person: { id: person.id, name: person.name, role: person.role } })
   if (postgresChat?.handles(url.pathname)) return postgresChat.handle(req, res, url, person, deviceIdOf(cookieKey(req)))
-  if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/tucano-web.js' || appFileAt(url.pathname))) return appPage(req, res, url)
+  if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/tucano-web.js' || appFileAt(url.pathname))) return appPage(req, res, url, person.id)
   notOnPostgresYet(req, res)
 }
 function answerPerson(req: IncomingMessage, res: ServerResponse, url: URL, person: Person): void {
@@ -674,7 +686,7 @@ function answerPerson(req: IncomingMessage, res: ServerResponse, url: URL, perso
 }
 
 // The app's page, the bridge it runs on (WEB) and the app's own files.
-function appPage(req: IncomingMessage, res: ServerResponse, url: URL): void {
+function appPage(req: IncomingMessage, res: ServerResponse, url: URL, personId: string): void {
   // No copy of the page is kept. Its bridge has nothing of whoever asks and its address says what is in it, so the
   // browser keeps that one for good, and a new page never runs on an old bridge.
   // Nor may anything on the way keep one that carries a key (changeFolderKey).
@@ -684,7 +696,14 @@ function appPage(req: IncomingMessage, res: ServerResponse, url: URL): void {
     const out = BRIDGE.answer(asked)
     return void res.writeHead(out.status, { ...BASE_HEADERS, ...out.headers, ...(withKey ? { 'cache-control': withKey } : {}) }).end(req.method === 'HEAD' ? undefined : out.body)
   }
-  if (url.pathname === '/' || url.pathname === '/index.html') return void res.writeHead(200, { ...PAGE_HEADERS, 'content-type': TYPES['.html']!, 'cache-control': withKey ?? 'no-cache' }).end(index())
+  if (isIndex(url.pathname)) {
+    const show = async (): Promise<void> => {
+      const html = inLang(await languageFor(req, personId), index)
+      res.writeHead(200, { ...PAGE_HEADERS, 'content-type': TYPES['.html']!, 'cache-control': withKey ?? 'no-cache' }).end(html)
+    }
+    show().catch(unavailable(req, res))
+    return
+  }
   const name = decodedPath(url.pathname)
   const path = name === undefined ? '' : normalize(join(page, name))
   if (!path.startsWith(page + sep)) return void res.writeHead(404, BASE_HEADERS).end()
