@@ -1,6 +1,7 @@
+/// <reference types="node" />
 // The test copies this file next to a private "scan" marker and prepends Node's
 // absolute shebang. Only stdin/stdout speak the link protocol. No network or SQL.
-import { appendFileSync, existsSync, readFileSync, unlinkSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -35,13 +36,30 @@ setInterval(() => {
   send({ ...incoming, id: 'anchor', at, live: true, content: { type: 'text', text: 'Before permission' } })
 }, 25).unref()
 
-send({ event: 'ready', version: 'fixture', whatsmeow: 'none', linked: !!phone, phone })
+const ready = () => send({ event: 'ready', version: 'fixture', whatsmeow: 'none', linked: !!phone, phone })
+// While the test keeps a "hold" marker, the saved session is still opening, and "opening" says it got there.
+const hold = join(import.meta.dirname, 'hold')
+if (existsSync(hold)) {
+  writeFileSync(join(import.meta.dirname, 'opening'), '')
+  const opening = setInterval(() => {
+    if (existsSync(hold)) {
+      return
+    }
+    clearInterval(opening)
+    ready()
+  }, 25).unref()
+} else {
+  ready()
+}
+// A "refuse" marker names a command the device turns down.
+const refuse = join(import.meta.dirname, 'refuse')
+const refused = () => (existsSync(refuse) ? readFileSync(refuse, 'utf-8') : undefined)
 createInterface({ input: process.stdin }).on('line', line => {
   const { cmd, id, onlyLinked, chat, before } = JSON.parse(line)
   appendFileSync(join(import.meta.dirname, 'commands'), cmd + '\n')
   const ok = (result = {}) => send({ id, ok: true, result })
   const fail = () => send({ id, ok: false, error: { code: 'bad_request', message: 'Unexpected fixture command' } })
-  switch (cmd) {
+  switch (cmd === refused() ? 'refused' : cmd) {
     case 'connect':
       if (onlyLinked) return ok({ linked: false, started: false, state })
       ok({ linked: false, started: true, state: 'connecting' })
