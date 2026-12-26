@@ -116,7 +116,8 @@ const visit = async (
   if (!page) {
     throw new Error("There is no browser");
   }
-  page.setDefaultTimeout(120_000);
+  // Less than the test has: a page that doesn't get there says what it was waited for.
+  page.setDefaultTimeout(60_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
@@ -618,16 +619,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await open(page, "other");
           await page.evaluate(async (came) => {
             window.talk?.open("long");
-            await new Promise<void>((resolve) => {
-              const look = (): void => {
-                if (window.talk?.where().row === "long-200") {
-                  resolve();
-                } else {
-                  requestAnimationFrame(look);
-                }
-              };
-              look();
-            });
+            await window.talk?.reach("long-200");
             if (came === "a notice") {
               window.talk?.notice("long");
               return;
