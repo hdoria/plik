@@ -989,22 +989,15 @@ describe('what goes up', () => {
     ])
   })
 
-  test('an approval, with a reason or for always, and a document at the version that was seen', async () => {
+  test('a document, at the version that was seen', async () => {
     server.inbox = {
-      approvals: [{ id: 'ap', agentId: 'a', conversationId: 'c', messageId: 'm1', state: 'pending' }], questions: [],
+      questions: [],
       documents: [{ doc: { id: 'd1', name: 'Plan', kind: 'markdown', version: 4 }, folderPath: ['Team'] }],
     }
     await store.reload()
     server.calls = []
-    const approval = store.pendingApprovals[0]!
-    await store.decide(approval, true, null, true)
-    await store.decide(approval, false, 'Not today')
     await store.decideDocument(store.waitingDocuments[0]!, false, 'Shorter')
-    expect(sent()).toEqual([
-      ['decideApproval', { id: 'ap', decision: 'approved', always: true }],
-      ['decideApproval', { id: 'ap', decision: 'refused', reason: 'Not today' }],
-      ['docDecide', { id: 'd1', ok: false, version: 4, note: 'Shorter' }],
-    ])
+    expect(sent()).toEqual([['docDecide', { id: 'd1', ok: false, version: 4, note: 'Shorter' }]])
   })
 
   test("a page of the wiki goes with the hash it was read at, and a change is decided by its id", async () => {

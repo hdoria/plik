@@ -783,7 +783,7 @@ struct RoutinesScreen: View {
     }
 }
 
-/// What agents propose and waits for a yes, how the others ended, then every approval, decided or not.
+/// What agents propose and waits for a yes, then how the others this phone has seen ended, the newest first.
 struct ApprovalsScreen: View {
     @Environment(Store.self) private var store
     var body: some View {
@@ -793,24 +793,10 @@ struct ApprovalsScreen: View {
             ForEach(proposals) { r in
                 Section { ProposalView(reply: r, among: among).padding(.vertical, 6).listRowBackground(Theme.panel) }
             }
-            ForEach(store.approvals.sorted { $0.createdAt > $1.createdAt }) { a in
-                HStack(spacing: 12) {
-                    AgentFace(agent: store.agent(a.agentId), size: 30)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(a.toolWords) · \(a.connectorName)").font(.subheadline.weight(.medium)).lineLimit(1)
-                        Text(a.outcome ?? a.why).font(.caption).foregroundStyle(Theme.text3).lineLimit(2)
-                    }
-                    Spacer()
-                    Pill(text: label(a.state), color: a.state == "approved" ? Theme.good : a.state == "pending" ? Theme.accent : Theme.text2)
-                }
-                .listRowBackground(Theme.panel)
-            }
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
         .navigationTitle("Aprovações")
     }
-
-    private func label(_ s: String) -> String { ["approved": String(localized: "aprovada"), "refused": String(localized: "recusada"), "pending": String(localized: "esperando"), "expired": String(localized: "venceu")][s] ?? s }
 }
 
 /// Where a tap goes, inside a tab.

@@ -51,7 +51,6 @@ final class Store: PreferenceKeeper {
                 agentAccess = AgentAccess()
                 lostCreation = nil
                 agentReleases.forget()
-                approvals = []
                 memories = []
                 people = []
                 routines = []
@@ -89,7 +88,6 @@ final class Store: PreferenceKeeper {
     private(set) var arrival: Arrival? // what receives who an invite just brought
     var agents: [Agent] = []
     var conversations: [Conversation] = []
-    var approvals: [Approval] = []
     var routines: [Routine] = []
     var memories: [Memory] = []
     var connectors: [Connector] = []
@@ -335,7 +333,6 @@ final class Store: PreferenceKeeper {
             agentAccess = accessMeanwhile ?? snap.agentAccess
             agents = snap.agents
             conversations = snap.conversations.filter { !history.gone($0.id) }
-            approvals = snap.approvals
             memories = snap.memories
             connectors = snap.connectors
             skillBook.opened(snap.skills)
@@ -452,7 +449,6 @@ final class Store: PreferenceKeeper {
         case .messagesRemoved(let ids):
             history.removed(ids)
             bump()
-        case .approval(let a): upsert(&approvals, a)
         case .routine(let r): upsert(&routines, r)
         case .routineRemoved(let id): routines.removeAll { $0.id == id }
         case .routinesChanged:
@@ -693,16 +689,12 @@ final class Store: PreferenceKeeper {
         return conversations.sorted { index.lastAt($0.id) > index.lastAt($1.id) }
     }
 
-    /// The approvals this person can decide now: on a server with people, the ones in their inbox
-    /// (an agent's go to its person, whoever covers for them, and the admins).
-    var pendingApprovals: [Approval] { (inbox?.approvals ?? approvals).filter(\.isPending).sorted { $0.createdAt > $1.createdAt } }
-
     /// Questions agents asked this person.
     var asked: [Question] { (inbox?.questions ?? []).filter { $0.state == "open" }.sorted { $0.createdAt > $1.createdAt } }
 
     /// Everything that waits on this person.
     var waitingDocuments: [WaitingDocument] { (inbox?.documents ?? []).sorted { $0.updatedAt < $1.updatedAt } }
-    var waitingCount: Int { pendingApprovals.count + asked.count + waitingDocuments.count + proposals().count }
+    var waitingCount: Int { asked.count + waitingDocuments.count + proposals().count }
 
     /// Who is at work on what this person asked. Without the line, nobody knows.
     var working: [AtWork] {
@@ -1036,14 +1028,6 @@ final class Store: PreferenceKeeper {
             return .unconfirmed
         }
         return ended ?? nil
-    }
-
-    /// Throws the server's refusal (or no connection), for the sheet to show and keep what was typed.
-    func decide(_ a: Approval, approve: Bool, reason: String? = nil, always: Bool = false) async throws {
-        var p: [String: JSON] = ["id": .string(a.id), "decision": .string(approve ? "approved" : "refused")]
-        if always { p["always"] = .bool(true) }
-        if let reason, !reason.isEmpty { p["reason"] = .string(reason) }
-        try await request("decideApproval", p)
     }
 
     func setEnabled(_ r: Routine, _ on: Bool) async {

@@ -30,7 +30,6 @@ vi.mock('../../ui/Scaffolds', () => ({ ...named('Screen', 'Sheet'), useKeyboardH
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), softShadow: () => ({}), useTheme: () => ({}) }))
 vi.mock('../../ui/When', () => ({ When: {} }))
 vi.mock('../ActivityFeed', () => named('ActivityFeed', 'WorkSummary'))
-vi.mock('../Approvals', () => named('ApprovalCard', 'ApprovalSheet'))
 vi.mock('../Artifacts', () => ({ absolute: () => '', ArtifactKinds: { icon: () => '' } }))
 vi.mock('../Asked', () => named('AnswerSheet', 'AskedRow'))
 vi.mock('../Chat', () => ({ useHapticFeedback: () => ({ performHapticFeedback: () => {} }) }))
@@ -61,7 +60,7 @@ beforeEach(() => {
   vi.spyOn(performance, 'now').mockImplementation(() => now)
   phone.store = {
     agent: () => null, conversation: () => null, isDeciding: () => false, serverZone: 'UTC', wordsOver: () => null, wordsTyped: () => null,
-    pendingApprovals: [], proposals: () => waits.proposals,
+    proposals: () => waits.proposals,
     get asked() { return waits.asked },
     get waitingDocuments() { return waits.documents },
     launch: (work: () => Promise<unknown>) => void working.push(work()),
@@ -88,7 +87,7 @@ const today = (): ReactElement => {
     ...waits.proposals.map((r) => ({ kind: 'proposal', r }) as const),
     ...waits.documents.map((d) => ({ kind: 'document', d }) as const),
   ]
-  return h(NeedsYou, { all, openConversation: () => {}, decide: () => {}, answer: () => {} })
+  return h(NeedsYou, { all, openConversation: () => {}, answer: () => {} })
 }
 const inbox = (): ReactElement => h(InboxScreen)
 

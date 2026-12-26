@@ -622,117 +622,6 @@ export class Message {
   static list: Decodable<Message[]> = (json) => listOf(Message)(json)
 }
 
-export type ApprovalInit = Init<Approval, 'id', 'isPending' | 'toolWords' | 'decidable'>
-
-export class Approval {
-  readonly id: string
-  readonly agentId: string
-  readonly conversationId: string
-  readonly messageId: string
-  readonly connectorName: string
-  readonly tool: string
-  readonly args: Record<string, JSON>
-  readonly why: string
-  readonly highRisk: boolean
-  /** pending | approved | refused | expired … */
-  readonly state: string
-  readonly outcome: string | null
-  readonly createdAt: number
-  readonly expiresAt: number
-  /** The person whose request the agent was working on. */
-  readonly requestedBy: string | null
-  /** The person who decided it. */
-  readonly decidedBy: string | null
-  /** What it's for, when not a person's message: "rotina da Ana". */
-  readonly behalf: string | null
-  /** On a computer lent to the server: its person, the only one who decides (Tucano 0.2.37). */
-  readonly computerOwner: string | null
-  /** Whether "always allow" means anything for it; a Tucano that doesn't say (before 0.8.6): yes, as it was. */
-  readonly canAlways: boolean
-
-  constructor(f: ApprovalInit) {
-    this.id = f.id
-    this.agentId = f.agentId ?? ''
-    this.conversationId = f.conversationId ?? ''
-    this.messageId = f.messageId ?? ''
-    this.connectorName = f.connectorName ?? ''
-    this.tool = f.tool ?? ''
-    this.args = f.args ?? {}
-    this.why = f.why ?? ''
-    this.highRisk = f.highRisk ?? false
-    this.state = f.state ?? 'pending'
-    this.outcome = f.outcome ?? null
-    this.createdAt = f.createdAt ?? 0
-    this.expiresAt = f.expiresAt ?? 0
-    this.requestedBy = f.requestedBy ?? null
-    this.decidedBy = f.decidedBy ?? null
-    this.behalf = f.behalf ?? null
-    this.computerOwner = f.computerOwner ?? null
-    this.canAlways = f.canAlways ?? true
-  }
-
-  get isPending(): boolean {
-    return this.state === 'pending'
-  }
-
-  /**
-   * Whether `you` may decide it, as the server's core does. On a computer lent to the server only
-   * that computer's person decides (not the admins, the owner nor the agent's person). Elsewhere, on
-   * a server with people, it's the ones in this person's inbox, which the core fills with what they
-   * may decide. With no people (an older server, or one person's), whoever sees it decides, as before.
-   * A lent computer is checked first: with no `you` known, nobody here decides it.
-   */
-  decidable(you: string | null, inbox: Inbox | null): boolean {
-    if (this.computerOwner != null) return this.computerOwner === you
-    if (you == null) return true
-    if (inbox == null) return true
-    return inbox.approvals.some((a) => a.id === this.id)
-  }
-
-  /** The tool's name as words: create_issue → "create issue". */
-  get toolWords(): string {
-    return this.tool
-      .replace(/^mcp__[^_]+__/, '')
-      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-      .replace(/[_\-.]+/g, ' ')
-      .toLowerCase()
-  }
-
-  copy(p: Partial<ApprovalInit> = {}): Approval {
-    return new Approval({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): Approval {
-    const c = keyed(json)
-    return new Approval({
-      id: c.need('id', Decodable.string),
-      agentId: c.str('agentId', ''),
-      conversationId: c.str('conversationId', ''),
-      messageId: c.str('messageId', ''),
-      connectorName: c.str('connectorName', ''),
-      tool: c.str('tool', ''),
-      args: c.value('args', {}, dictOf(Decodable.json)),
-      why: c.str('why', ''),
-      highRisk: c.bool('highRisk', false),
-      state: c.str('state', 'pending'),
-      outcome: c.str('outcome'),
-      createdAt: c.dbl('createdAt', 0),
-      expiresAt: c.dbl('expiresAt', 0),
-      requestedBy: c.str('requestedBy'),
-      decidedBy: c.str('decidedBy'),
-      behalf: c.str('behalf'),
-      computerOwner: c.str('computerOwner'),
-      canAlways: c.bool('canAlways', true),
-    })
-  }
-
-  static list: Decodable<Approval[]> = (json) => listOf(Approval)(json)
-}
-
 export type RoutineInit = Init<Routine, 'id', 'isTeams'>
 
 export class Routine {
@@ -1223,7 +1112,6 @@ export class Snapshot {
   readonly agents: Agent[]
   readonly conversations: Conversation[]
   readonly messages: Message[]
-  readonly approvals: Approval[]
   readonly routines: Routine[]
   readonly memories: Memory[]
   readonly connectors: Connector[]
@@ -1262,7 +1150,6 @@ export class Snapshot {
     this.agents = f.agents ?? []
     this.conversations = f.conversations ?? []
     this.messages = f.messages ?? []
-    this.approvals = f.approvals ?? []
     this.routines = f.routines ?? []
     this.memories = f.memories ?? []
     this.connectors = f.connectors ?? []
@@ -1305,7 +1192,6 @@ export class Snapshot {
       agents: c.value('agents', [], Agent.list),
       conversations,
       messages: c.value('messages', [], Message.list),
-      approvals: c.value('approvals', [], Approval.list),
       routines: c.value('routines', [], Routine.list),
       memories: c.value('memories', [], Memory.list),
       connectors: c.value('connectors', [], Connector.list),
@@ -1496,11 +1382,10 @@ export class Question {
 export type InboxInit = Init<Inbox>
 
 /**
- * What waits on this person: approvals they can decide, questions to them, documents to approve, and
+ * What waits on this person: questions to them, documents to approve, and
  * (admins) what a member asked to apply.
  */
 export class Inbox {
-  readonly approvals: Approval[]
   readonly questions: Question[]
   /** In a folder that asks for approval, waiting for this person's yes (servers from 0.2.49). */
   readonly documents: WaitingDocument[]
@@ -1508,7 +1393,6 @@ export class Inbox {
   readonly proposals: number
 
   constructor(f: InboxInit = {}) {
-    this.approvals = f.approvals ?? []
     this.questions = f.questions ?? []
     this.documents = f.documents ?? []
     this.proposals = f.proposals ?? 0
@@ -1525,7 +1409,6 @@ export class Inbox {
   static decode(json: JSON): Inbox {
     const c = keyed(json)
     return new Inbox({
-      approvals: c.value('approvals', [], Approval.list),
       questions: c.value('questions', [], Question.list),
       documents: c.value('documents', [], WaitingDocument.lenientList),
       proposals: c.value('proposals', [], listOf(Decodable.json)).length,

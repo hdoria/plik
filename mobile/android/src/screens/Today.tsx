@@ -31,17 +31,16 @@ import { Route, useNav } from '../app/Nav'
 import { Notifications } from '../app/Notifications'
 import { Refusal, useStore, type Store } from '../app/Store'
 import { emphasized, markdownSafe } from '../app/TabBar'
-import { Agent, Approval, Question, Routine, WaitingDocument } from '../core/Models'
+import { Agent, Question, Routine, WaitingDocument } from '../core/Models'
 import type { AgentReply } from '../core/Replies'
 import { DocumentReview } from './Documents'
 import { AgentFace } from '../ui/Components'
-import { card, Field, Icon, IconTile, Icons, Pill } from '../ui/Design'
+import { card, Field, Icon, IconTile, Icons } from '../ui/Design'
 import { L10n, t } from '../ui/L10n'
 import { Screen } from '../ui/Scaffolds'
 import { useStanding } from '../ui/Standing'
 import { alpha, body, display, softShadow, useTheme, type Color } from '../ui/Theme'
 import { When } from '../ui/When'
-import { ApprovalCard, ApprovalSheet } from './Approvals'
 import { AnswerSheet, AskedRow } from './Asked'
 import { StoreAskCard } from './Decisions'
 import { AgentsPaused } from './Paused'
@@ -56,14 +55,11 @@ import { rememberDictation, type Dictation } from './TalkDictation'
 /** Something that waits on this person, as a card on Hoje. */
 type Need =
   | { readonly kind: 'ask'; readonly q: Question }
-  | { readonly kind: 'approve'; readonly a: Approval }
   | { readonly kind: 'document'; readonly d: WaitingDocument }
   | { readonly kind: 'proposal'; readonly r: AgentReply }
 
 function needId(n: Need): string {
   switch (n.kind) {
-    case 'approve':
-      return 'a' + n.a.id
     case 'ask':
       return 'k' + n.q.id
     case 'document':
@@ -80,8 +76,6 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
   const T = useTheme()
   const insets = useSafeAreaInsets()
   const keyboard = useKeyboardHeight() // the keyboard's room (Kotlin's WindowInsets.ime): edge to edge, the window doesn't shrink for it
-  const [deciding, setDeciding] = useState<Approval | null>(null)
-  const [refusingAtStart, setRefusingAtStart] = useState(false)
   const [answering, setAnswering] = useState<Question | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const dictation = rememberDictation()
@@ -98,7 +92,6 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
   // Questions first: an agent is paused until someone answers. Documents last: nothing waits on them to go on.
   const needs: Need[] = [
     ...store.asked.map((q): Need => ({ kind: 'ask', q })),
-    ...store.pendingApprovals.map((a): Need => ({ kind: 'approve', a })),
     ...store.proposals().map((r): Need => ({ kind: 'proposal', r })),
     ...store.waitingDocuments.map((d): Need => ({ kind: 'document', d })),
   ]
@@ -150,10 +143,6 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
             all={needs}
             style={{ marginTop: 8 }}
             openConversation={openConversation}
-            decide={(a, refusing) => {
-              setRefusingAtStart(refusing)
-              setDeciding(a)
-            }}
             answer={setAnswering}
           />
         ) : !anyoneWorking && store.phase === 'live' && store.inboxKnown ? (
@@ -164,9 +153,6 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
         {store.phase === 'live' && !store.isAdmin && store.serves('setPush') ? <AlertsCard style={{ marginHorizontal: 20 }} /> : null}
       </ScrollView>
       <AskBar dictation={dictation} openConversation={openConversation} />
-      {deciding != null ? (
-        <ApprovalSheet approval={deciding} refusingAtStart={refusingAtStart} openConversation={openConversation} onDismiss={() => setDeciding(null)} />
-      ) : null}
       {answering != null ? <AnswerSheet question={answering} openConversation={openConversation} onDismiss={() => setAnswering(null)} /> : null}
     </View>
   )
@@ -411,13 +397,11 @@ export function NeedsYou({
   all,
   style,
   openConversation,
-  decide,
   answer,
 }: {
   all: Need[]
   style?: StyleProp<ViewStyle>
   openConversation: (id: string) => void
-  decide: (a: Approval, refusing: boolean) => void
   answer: (q: Question) => void
 }) {
   const T = useTheme()
@@ -509,15 +493,13 @@ export function NeedsYou({
                 <QuestionCard q={n.q} among={idsKey} openConversation={openConversation} answer={answer} />
               ) : n.kind === 'document' ? (
                 <DocumentReview document={n.d} among={idsKey} big />
-              ) : n.kind === 'proposal' ? (
+              ) : (
                 <>
                   <Proposal reply={n.r} among={idsKey} />
                   <View style={{ paddingTop: 8 }}>
                     <SoftChoice title={t('Abrir a conversa')} onClick={() => openConversation(n.r.conversationId)} />
                   </View>
                 </>
-              ) : (
-                <ApprovalNeedCard a={n.a} decide={decide} />
               )}
             </View>
           </View>
@@ -669,31 +651,6 @@ function QuestionCard({ q, among, openConversation, answer }: { q: Question; amo
           </>
         )}
         <SoftChoice title={t('Dispensar')} disabled={busy} onClick={dismiss} />
-      </View>
-    </>
-  )
-}
-
-function ApprovalNeedCard({ a, decide }: { a: Approval; decide: (a: Approval, refusing: boolean) => void }) {
-  const store = useStore()
-  const T = useTheme()
-  const name = store.agent(a.agentId)?.name ?? t('Um agente')
-  return (
-    <>
-      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <Who agentId={a.agentId} sentence={t('**%@** pede sua aprovação', markdownSafe(name))} style={{ flex: 1 }} />
-        <View style={{ width: 4, height: 4 }} />
-        {a.highRisk ? <Pill text={t('alto risco')} color={T.danger} /> : null}
-      </View>
-      <Big text={t('%@ quer %@', name, a.toolWords)} />
-      {a.why.length > 0 ? (
-        <Text numberOfLines={3} ellipsizeMode="tail" style={[body(15), { color: T.text2, paddingTop: 6 }]}>
-          {a.why}
-        </Text>
-      ) : null}
-      <View style={{ paddingTop: 18, gap: 8 }}>
-        <InkButton title={t('Ver e aprovar')} onClick={() => decide(a, false)} />
-        <SoftChoice title={t('Recusar')} color={T.danger} onClick={() => decide(a, true)} />
       </View>
     </>
   )
@@ -923,13 +880,13 @@ function option(line: string): string | null {
   return o.length > 0 ? o : null
 }
 
-/** Everything that needs you, in full: each approval to decide here, each question to answer in its conversation. */
+/** Everything that needs you, in full: each proposal and document to decide here, each question to answer in its conversation. */
 export function InboxScreen() {
   const store = useStore()
   const nav = useNav()
   const T = useTheme()
   const [answering, setAnswering] = useState<Question | null>(null)
-  const among = [...store.asked, ...store.pendingApprovals, ...store.proposals(), ...store.waitingDocuments].map((x) => x.id).join()
+  const among = [...store.asked, ...store.proposals(), ...store.waitingDocuments].map((x) => x.id).join()
   return (
     <Screen title={t('Precisa de você')} onBack={() => nav.back()}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, gap: 14 }}>
@@ -937,9 +894,6 @@ export function InboxScreen() {
           <Pressable key={'k' + q.id} onPress={() => setAnswering(q)} accessibilityRole="button" style={[{ alignSelf: 'stretch', overflow: 'hidden' }, card(T)]}>
             <AskedRow question={q} />
           </Pressable>
-        ))}
-        {store.pendingApprovals.map((a) => (
-          <ApprovalCard key={'a' + a.id} approval={a} />
         ))}
         {store.proposals().map((r) => (
           <View key={'m' + r.id} style={[{ alignSelf: 'stretch' }, card(T)]}>
