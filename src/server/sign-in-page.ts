@@ -108,11 +108,13 @@ export const wrongNote = (page: Checked): string =>
     : `<p class="err" id="err" role="alert">${esc(page.error)}</p>`;
 
 // The way in with the company's account: a link, so it takes no script. Alone,
-// it is the page's one way in.
+// it is the page's one way in. The company's account takes one person's invite,
+// and not the link for several people (docs/adr/0020): with that one, whoever has
+// an invite of their own would be told that it stopped.
 function companyLink(page: SignInPage, alone: boolean): string {
   const text = esc(L("shared.signIn.company"));
   return page.company === true
-    ? `<a class="go${alone ? " alone" : ""}" href="./sign-in/company?${atLink(page)}lang=${esc(page.lang)}">${text}</a>`
+    ? `<a class="go${alone ? " alone" : ""}" href="./sign-in/company?${page.link?.own === true ? atLink(page) : ""}lang=${esc(page.lang)}">${text}</a>`
     : "";
 }
 
@@ -271,12 +273,12 @@ function said(page: SignInPage, step: SignInStep): Said {
   }
   if (step.step === "code") {
     const sent = L("shared.signIn.codeText", { email: step.email });
+    const own = page.link?.own === true;
+    const code = codeStep(page, step.resendIn);
     return {
-      inner: codeStep(page, step.resendIn),
-      text:
-        page.link?.own === true
-          ? `${sent} ${L("shared.invite.notYourEmail")}`
-          : sent,
+      // An invite's page has no step before this one to go back to.
+      inner: own ? code + companyLink(page, false) : code,
+      text: own ? `${sent} ${L("shared.invite.notYourEmail")}` : sent,
       title: L("shared.signIn.codeTitle"),
     };
   }
