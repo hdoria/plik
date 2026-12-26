@@ -314,7 +314,14 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     // What the one click will do is said before it.
     await dialog.locator('[data-service="sentry"]').getByRole("button").click();
     await dialog.getByText("Você entra na página do serviço").waitFor();
+    await dialog.getByText("Erros, logs, traces").waitFor();
+    await dialog.getByText("espera a aprovação").waitFor();
+    await expect(fits(owner)).resolves.toBeTruthy();
     await shot(owner, "sentry-1280");
+    await owner.setViewportSize({ height: 860, width: 390 });
+    await expect(fits(owner)).resolves.toBeTruthy();
+    await shot(owner, "sentry-390");
+    await owner.setViewportSize({ height: 860, width: 1280 });
     await dialog.getByRole("button", { name: "Voltar" }).click();
 
     // An address inside the network the operator did not name is refused.
