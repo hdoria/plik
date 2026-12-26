@@ -153,7 +153,7 @@ export function WikiHeritage({ held, notice }: { held: { title: string; at: numb
                 <button className="text-btn" onClick={() => navigate({ kind: 'wiki', title: h.title })}>
                   {h.title}
                 </button>
-                <button className="btn btn--ghost btn--sm" disabled={busy === h.title} onClick={() => release(h.title)}>
+                <button className="btn btn--ghost btn--sm" disabled={busy === h.title} onClick={ownClick(() => release(h.title))}>
                   {L('ui.wiki.releaseToTheTeam')}
                 </button>
               </li>
@@ -1738,7 +1738,7 @@ export function ChangeCard({ change, compact, bare }: { change: WikiChange; comp
               {onPostgres() ? (
                 change.source && <SuggestEdit redo request={() => call('wikiRedoChange', { id: change.id })} failed={setError} />
               ) : (
-                <button className="btn btn--primary btn--sm" onClick={() => act(call('wikiRedoChange', { id: change.id }))}>
+                <button className="btn btn--primary btn--sm" onClick={ownClick(() => act(call('wikiRedoChange', { id: change.id })))}>
                   {L('ui.wiki.regenerateChange')}
                 </button>
               )}

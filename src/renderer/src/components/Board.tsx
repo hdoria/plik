@@ -13,6 +13,7 @@ import { headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { canContinue } from '../../../shared/run-progress'
 import { boardCards, costOf, dayStart, liveStep, stepsOf, storyOf, tasksOf, type BoardCard, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
+import { isRepeat, ownClick } from '../repeat-click'
 import { answerDecision, cancelQuestion, continueRun, getState, isTeam, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation } from '../store'
 import { onPostgres, serves } from '../served'
 import { useAgentsOff } from '../agents-off'
@@ -545,7 +546,7 @@ export function BoardPage(): ReactNode {
         <div className="bd-c-top"><Face agent={a} /><span className="nm">{a?.name ?? L('ui.board.noAgent')}</span><span className="time">{ago(t.createdAt)}</span></div>
         <div className="bd-c-title">{t.title}</div>
         <div className="bd-c-foot">{t.dueAt ? <span>{L('ui.board.by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('ui.board.you')}</span>}{takesTask(conv, t.agentId) ? <Where conv={conv} /> : t.conversationId && <span className="where">{L('ui.board.channelUnavailable')}</span>}</div>
-        {canStart && <button className="bd-go" disabled={starting.has(t.id)} onClick={(e) => void start(t, e.currentTarget)}>{L('ui.board.start')} <kbd>S</kbd></button>}
+        {canStart && <button className="bd-go" disabled={starting.has(t.id)} onClick={(e) => (isRepeat(e) ? undefined : void start(t, e.currentTarget))}>{L('ui.board.start')} <kbd>S</kbd></button>}
       </div>
     )
   }
@@ -652,7 +653,7 @@ export function BoardPage(): ReactNode {
                   <span className="bd-stuck-msg"><b>{a?.name}</b> {paused ? L('ui.board.pausedOn') : L('ui.board.stoppedOn')} “{c.title}” {c.last?.run?.error && <em>· {firstLine(c.last.run.error)}</em>}</span>
                   <span className="bd-grow" />
                   <button className="bd-btn quiet sm" onClick={() => openCard(c.id)}>{L('ui.board.see')}</button>
-                  {c.last?.run && (paused || canContinue(c.last.run) ? can.continue && <button className="bd-btn ink sm" onClick={() => continueRun(c.last!.id)}>{L('ui.board.continue')}</button> : can.retry && RETRYABLE.has(c.last.run.status) && <button className="bd-btn ink sm" onClick={() => retryRun(c.last!.id)}>{L('ui.board.tryAgain')}</button>)}
+                  {c.last?.run && (paused || canContinue(c.last.run) ? can.continue && <button className="bd-btn ink sm" onClick={ownClick(() => continueRun(c.last!.id))}>{L('ui.board.continue')}</button> : can.retry && RETRYABLE.has(c.last.run.status) && <button className="bd-btn ink sm" onClick={ownClick(() => retryRun(c.last!.id))}>{L('ui.board.tryAgain')}</button>)}
                 </div>
               )
             })}
@@ -908,19 +909,19 @@ function CardView({ c, ctx, focus, fresh, onOpen, onDecide, onCancel }: { c: Boa
             // Asked to connect my own account: done in its card, which the task opens.
             <>
               <button className="bd-btn go sm" onClick={onOpen}>{L('ui.board.connectMyAccount')}</button>
-              {ctx.can.decide && <button className="bd-btn quiet sm" onClick={() => onDecide(approval.id, 'refused')}>{L('ui.board.notNow')}</button>}
+              {ctx.can.decide && <button className="bd-btn quiet sm" onClick={ownClick(() => onDecide(approval.id, 'refused'))}>{L('ui.board.notNow')}</button>}
             </>
           ) : approval ? (
             ctx.can.decide && (
               <>
-                <button className="bd-btn go sm" onClick={() => onDecide(approval.id, 'approved')}>{L('ui.board.approve')}</button>
-                <button className="bd-btn quiet sm" onClick={() => onDecide(approval.id, 'refused')}>{L('ui.board.refuse')}</button>
+                <button className="bd-btn go sm" onClick={ownClick(() => onDecide(approval.id, 'approved'))}>{L('ui.board.approve')}</button>
+                <button className="bd-btn quiet sm" onClick={ownClick(() => onDecide(approval.id, 'refused'))}>{L('ui.board.refuse')}</button>
               </>
             )
           ) : (
             <>
               <button className="bd-btn ink sm" onClick={onOpen}>{L('ui.board.answer2')}</button>
-              {question?.decisions?.length && ctx.can.cancelQuestion ? <button className="bd-btn quiet sm" onClick={() => onCancel(question.id)}>{L('ui.board.cancel')}</button> : null}
+              {question?.decisions?.length && ctx.can.cancelQuestion ? <button className="bd-btn quiet sm" onClick={ownClick(() => onCancel(question.id))}>{L('ui.board.cancel')}</button> : null}
             </>
           )}
           {parts > 0 && <span className="bd-of">{L('ui.board.askedOfNameReadyOfPartsDone', { name: a?.name ?? '', ready, parts })}</span>}

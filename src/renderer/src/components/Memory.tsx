@@ -189,7 +189,7 @@ export function MemoryPage(): ReactNode {
         <ReadGroup title={L('ui.memory.forgotten')} lead={L('ui.memory.excludedFromPromptsRecords')}>
           {forgotten.filter(hit).map((m) => (
             <Line key={m.id} memory={m}>
-              <button className="text-btn" onClick={() => purgeMemory(m.id)}>
+              <button className="text-btn" onClick={ownClick(() => purgeMemory(m.id))}>
                 {L('ui.memory.deletePermanently')}
               </button>
             </Line>
