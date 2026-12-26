@@ -176,8 +176,8 @@ describe('who is in a channel', () => {
       field(TOPIC).props.onValueChange!('')
       expect(await saves()).toEqual([['rename', 'c', 'deals'], ['topic', 'c', '']])
       expect(settings().some((p) => p.type === 'FormError' && p.props.text === 'No.')).toBe(true)
-      // Someone else renames it before the person tries again.
-      holds('sales', '')
+      // Someone else writes in both before the person tries again.
+      holds('sales', 'Prices')
       phone.store.changeAgents = changeAgents
       expect(await saves()).toEqual([agents()])
     })
