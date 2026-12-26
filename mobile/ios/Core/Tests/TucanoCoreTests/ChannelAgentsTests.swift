@@ -13,10 +13,13 @@ private struct ServerNo: WordedFailure, Equatable {
 private final class FakeServer: AgentServer {
     private let noes: [any Error]
     private(set) var asked: [ServerCall] = []
+    /// Who is in the channel, when someone else changes it while the first call is on its way.
+    var members = ["old", "stays"]
     init(_ noes: any Error...) { self.noes = noes }
 
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
         asked.append(ServerCall(method, params))
+        members = ["old", "stays", "later"]
         if asked.count <= noes.count { throw noes[asked.count - 1] }
         return nil
     }
@@ -67,6 +70,12 @@ struct ChannelAgentsTests {
         let server = FakeServer(ServerNo(why))
         try await server.changeAgents(of: "c", choice) { there }
         #expect(server.asked == [only, .setChannelMembers("c", ["stays", "later", "new"])])
+    }
+
+    @Test func whoIsThereIsReadAfterTheNoAndNotBefore() async throws {
+        let server = FakeServer(ServerNo("Pedido inválido (agentIds)."))
+        try await server.changeAgents(of: "c", choice) { server.members }
+        #expect(server.asked.last == .setChannelMembers("c", ["stays", "later", "new"]))
     }
 
     /// Not when this person may not change it, another field is wrong, or the network went, whatever it says.

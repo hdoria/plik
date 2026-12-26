@@ -436,6 +436,22 @@ describe('the form of an agent', () => {
     expect((sent[0]![3] as AgentFields).channels).toEqual({ add: [], remove: ['sales'] })
   })
 
+  test('one that a lost answer left made shows the channels it is already in', async () => {
+    const channel = (id: string, ...members: string[]): Conversation => new Conversation({ id, name: id, members })
+    Object.assign(phone.store, {
+      conversations: [channel('news'), channel('sales', 'novo')], editsChannel: () => true, serves: (method: string) => method === 'setChannelMembers',
+      testsAgents: () => false, madeBefore: (called: string) => (called === 'Ana' ? agent({ id: 'novo', name: 'Ana' }) : null),
+    })
+    const on = (): string[] => onScreen(making()).filter((p) => p.type === 'FormToggle' && (p.props as Shown).checked).map((p) => p.props.title!)
+    expect(on()).toEqual([])
+    name(making())
+    expect(on()).toEqual(['# sales'])
+    find(onScreen(making()), 'FormToggle', '# sales')!.onChange!(false)
+    find(onScreen(making()), 'FormSheet')!.onConfirm!()
+    await Promise.all(working)
+    expect((sent[0]![1] as AgentFields).channels).toEqual({ add: [], remove: ['sales'] })
+  })
+
   test('saving follows the rule of the form', () => {
     const saves = (): boolean => find(onScreen(making()), 'FormSheet')!.confirmEnabled!
     expect(saves()).toBe(false)

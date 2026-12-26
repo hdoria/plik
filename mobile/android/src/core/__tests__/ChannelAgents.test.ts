@@ -58,6 +58,20 @@ test.each(['Pedido inválido (agentIds).', 'Invalid request (agentIds).', 'Geçe
   expect(s.asked).toEqual([only, { setChannelMembers: { id: 'c', agentIds: ['stays', 'later', 'new'] } }])
 })
 
+test('who is there is read after the no, and not before', async () => {
+  let members = ['old', 'stays']
+  const asked: JSON[] = []
+  const request = async (_: string, params: Record<string, JSON>): Promise<null> => {
+    asked.push(params)
+    if (asked.length > 1) return null
+    // Someone else puts `later` in while this one is on its way.
+    members = ['old', 'stays', 'later']
+    throw new No('Pedido inválido (agentIds).')
+  }
+  await changeAgents({ request }, 'c', choice, () => members)
+  expect(asked[1]).toEqual({ id: 'c', agentIds: ['stays', 'later', 'new'] })
+})
+
 test.each([
   ['it may not be changed by this person', new No('Só quem criou o canal ou um administrador pode mudar isso.')],
   ['another field is wrong', new No('Pedido inválido (add).')],

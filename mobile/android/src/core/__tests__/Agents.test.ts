@@ -4,7 +4,7 @@ import { NameTaken, Refusal, Store } from '../../app/Store'
 import { AgentAccess } from '../AgentAccess'
 import { type AgentFields, agentFields, firstAsked, newAgent } from '../AgentForm'
 import { Link } from '../Link'
-import { Agent, type JSON, Person, Snapshot } from '../Models'
+import { Agent, Conversation, type JSON, Person, Snapshot } from '../Models'
 import { Event } from '../Wire'
 
 const { call } = vi.hoisted(() => ({ call: vi.fn() }))
@@ -167,6 +167,22 @@ test('asked again after an answer that never came, the agent already made is the
     ['setChannelMembers', { id: 'c2', add: ['novo'] }],
   ])
   expect(store.madeBefore('Ana')).toBeNull()
+})
+
+test('one already made that stays where the person took it out of is said in the words of the server, not as left out', async () => {
+  const ana = { id: 'novo', name: 'Ana', handle: 'ana', color: 'teal', instructions: 'Escreva.' }
+  // Someone else puts it in #vendas before this person tries again, who may not take it out.
+  const now = joined(ana)
+  const there = { ...now, conversations: now.conversations.map((c) => (c.id === 'c2' ? new Conversation({ ...c, members: ['a2', 'novo'] }) : c)) } as Snapshot
+  const { store, sent } = await open(team(manager), {
+    createAgent: () => { throw new Error('offline') },
+    setChannelMembers: () => { throw new Link.Failure.Refused('You may not do that.') },
+  }, there)
+  const f: AgentFields = { ...newAgent, name: 'Ana', handle: 'ana', instructions: 'Escreva.' }
+  await expect(store.createAgent(f, false)).rejects.toMatchObject({ offline: true })
+  expect(await store.createAgent({ ...f, channels: { add: [], remove: ['c2'] } }, false)).toBe('novo')
+  expect(sent.at(-1)).toEqual(['setChannelMembers', { id: 'c2', remove: ['novo'] }])
+  expect(store.problem).toBe('You may not do that.')
 })
 
 test('asked again when it was not made, or with another name, it is made then', async () => {

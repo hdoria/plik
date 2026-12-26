@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
-import type { Agent, Person } from "../src/shared/types";
+import type { Agent, Conversation, Person } from "../src/shared/types";
 import { phoneApp } from "./helpers/phone-app";
 import type { PhoneAgent, PhoneApp, PhoneStore } from "./helpers/phone-app";
 import { openPage, waitFor } from "./helpers/postgres-page";
@@ -197,7 +197,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       if (agent === null) {
         throw new Error("The phone doesn't have the agent");
       }
-      const was = app.agentFields(agent, []);
+      const was = app.agentFields(agent);
       await expect(
         store.updateAgent(agent, was, { ...was, name: "Rui" })
       ).rejects.toMatchObject({ code: "name-taken", name: "NameTaken" });
@@ -221,7 +221,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const { agents } = await boss.call<{ agents: Agent[] }>("snapshot");
         return agents.find((a) => a.id === id)?.role;
       };
-      const was = app.agentFields(live(), []);
+      const was = app.agentFields(live());
       const now = { ...was, role: "Redação" };
       expect(app.overwritten(was, now, live())).toStrictEqual([]);
 
@@ -230,15 +230,83 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(app.overwritten(was, now, live())).toStrictEqual(["role"]);
       await expect(roleOf()).resolves.toBe("Vendas");
 
-      const chosen = app.agentFields(live(), []);
+      const chosen = app.agentFields(live());
       expect(app.overwritten(was, now, live(), chosen)).toStrictEqual([]);
       await store.updateAgent(live(), was, now);
       await expect(roleOf()).resolves.toBe("Redação");
       // What only the other person changed stays theirs.
       await waitFor("the phone hears of its own", () => {
-        const { name, role } = app.agentFields(live(), []);
+        const { name, role } = app.agentFields(live());
         return name === "Lia Nova" && role === "Redação";
       });
+    }, 90_000);
+
+    it("keeps who someone else put in a channel and took out of it while a form was open", async () => {
+      const make = async (name: string): Promise<string> => {
+        const { id } = await boss.call<Agent>("createAgent", { name });
+        return id;
+      };
+      const taken = await make("Bento");
+      const left = await make("Caio");
+      const theirs = await make("Davi");
+      const mine = await make("Elis");
+      const id = await boss.call<string>("createChannel", {
+        agentIds: [taken, left],
+        name: "colheita",
+      });
+      const store = await phoneOf(owner);
+      const onPhone = (): string[] =>
+        store.conversations.find((c) => c.id === id)?.members ?? [];
+      const inChannel = async (): Promise<string[]> => {
+        const { conversations } = await boss.call<{
+          conversations: Conversation[];
+        }>("snapshot");
+        const now = conversations.find((c) => c.id === id);
+        return (now?.members ?? []).toSorted();
+      };
+      await waitFor("the phone hears of the agent", () => {
+        const agent = store.agent(mine);
+        return agent !== null && onPhone().includes(left);
+      });
+      const agent = store.agent(mine);
+      if (agent === null) {
+        throw new Error("The phone doesn't have the agent");
+      }
+      // The page of an agent opens, and someone else changes the channel.
+      const was = app.agentFields(agent);
+      await boss.call("setChannelMembers", {
+        add: [theirs],
+        id,
+        remove: [taken],
+      });
+      await waitFor("the phone hears of it", () => onPhone().includes(theirs));
+      await store.updateAgent(agent, was, {
+        ...was,
+        channels: { add: [id], remove: [] },
+      });
+      await expect(inChannel()).resolves.toStrictEqual(
+        [left, theirs, mine].toSorted()
+      );
+
+      // And the channel's own settings: what the other person puts back stays.
+      await boss.call("setChannelMembers", { add: [taken], id });
+      await store.changeAgents(id, { add: [], remove: [left] });
+      await expect(inChannel()).resolves.toStrictEqual(
+        [taken, theirs, mine].toSorted()
+      );
+    }, 90_000);
+
+    it("tells by its no a server that takes only the whole list", async () => {
+      const id = await boss.call<string>("createChannel", { name: "poda" });
+      const store = await phoneOf(owner);
+      // To one from before the changes, a change is a request without its list.
+      await expect(store.request("setChannelMembers", { id })).rejects.toThrow(
+        "(agentIds)"
+      );
+      const gone = store.changeAgents("gone", { add: ["x"], remove: [] });
+      await expect(gone).rejects.toSatisfy(
+        (e) => e instanceof Error && !e.message.includes("(agentIds)")
+      );
     }, 90_000);
   }
 );

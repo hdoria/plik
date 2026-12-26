@@ -1681,11 +1681,17 @@ export class Store {
     if (inTest(this.agent(id)!)) return id
     if (f.testing) this.problem = t('%@ já está disponível para a equipe.', f.name.trim())
     const left: string[] = []
+    let kept: string | null = null
     for (const c of channelChanges(id, f, this.conversations)) {
-      try { await this.changeAgents(c.id, c.choice) } catch { left.push(`#${this.conversation(c.id)?.name ?? ''}`) }
+      try { await this.changeAgents(c.id, c.choice) } catch (e) {
+        if (c.choice.add.length > 0) left.push(`#${this.conversation(c.id)?.name ?? ''}`)
+        // Made by a call whose answer never came, someone may have put it there since: it stays, and the server says why.
+        else if (e instanceof Refusal) kept = e.why
+      }
       if (visit !== this.visit) return null
     }
-    if (left.length > 0) this.problem = t('%@ foi criado, mas não entrou em %@.', f.name.trim(), left.join(', '))
+    const said = [left.length > 0 ? t('%@ foi criado, mas não entrou em %@.', f.name.trim(), left.join(', ')) : null, kept].filter((x) => x !== null)
+    if (said.length > 0) this.problem = said.join(' ')
     return id
   }
   private lostCreation: LostCreation | null = null

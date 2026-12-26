@@ -1281,11 +1281,16 @@ final class Store: PreferenceKeeper {
         if made.inTest { return id }
         if f.testing { problem = String(localized: "\(name) já está disponível para a equipe.") }
         var left: [String] = []
+        var said: [String] = []
         for c in f.channelChanges(id, in: conversations) {
-            do { try await changeAgents(c.id, c.choice) } catch { left.append("#\(conversation(c.id)?.name ?? "")") }
+            do { try await changeAgents(c.id, c.choice) } catch {
+                // Made by a call whose answer never came, someone may have put it there since: it stays, and the server says why.
+                if !c.choice.add.isEmpty { left.append("#\(conversation(c.id)?.name ?? "")") } else if let no = error as? Refusal { said = [no.why] }
+            }
             guard visit == self.visit else { return nil }
         }
-        if !left.isEmpty { problem = String(localized: "\(name) foi criado, mas não entrou em \(left.joined(separator: ", ")).") }
+        if !left.isEmpty { said.insert(String(localized: "\(name) foi criado, mas não entrou em \(left.joined(separator: ", "))."), at: 0) }
+        if !said.isEmpty { problem = said.joined(separator: " ") }
         return id
     }
     /// The agent with this name that a creation made though its answer never came.
