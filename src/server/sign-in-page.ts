@@ -11,10 +11,13 @@ import type { PageBrand } from "./brand";
 import { esc, roleLine } from "./people";
 
 export type SignInStep =
-  // The link for several people they opened lets nobody in any more.
+  // The link they opened lets nobody in any more.
   | { step: "dead" }
   // `info`: who made that link, and what they join as.
   | { email?: string; info?: InviteInfo | undefined; step: "email" }
+  // One person's invite, whose code goes to the address it was made for.
+  // `sentTo`: that address, in part.
+  | { info: InviteInfo; sentTo: string; step: "invite" }
   // `shown`: which invite this is, for the form to bring back. `changed`: it
   // isn't the one they were reading before.
   | {
@@ -34,9 +37,10 @@ export interface SignInPage {
   company?: boolean | undefined;
   error?: string | undefined;
   lang: Lang;
-  // The link for several people this page is at (docs/adr/0020). Its forms and
-  // its languages carry the code, so every answer comes back to it.
-  link?: { app?: string | undefined; code: string } | undefined;
+  // The link this page is at: one person's invite (`own`), or the one for several
+  // people (docs/adr/0020). Its forms and its languages carry the code, so every
+  // answer comes back to it.
+  link?: { app?: string | undefined; code: string; own: boolean } | undefined;
   // This device's key was taken away.
   removed?: boolean | undefined;
 }
@@ -89,6 +93,10 @@ const form = (
 const go = (text: string): string =>
   `<button class="go" type="submit">${esc(text)}</button>`;
 
+// The link this page is at, in the address of another one.
+const atLink = ({ link }: SignInPage): string =>
+  link ? `invite=${esc(encodeURIComponent(link.code))}&amp;` : "";
+
 type Checked = Pick<SignInPage, "error">;
 
 const wrong = (page: Checked): string =>
@@ -104,16 +112,20 @@ export const wrongNote = (page: Checked): string =>
 function companyLink(page: SignInPage, alone: boolean): string {
   const text = esc(L("shared.signIn.company"));
   return page.company === true
-    ? `<a class="go${alone ? " alone" : ""}" href="./sign-in/company?lang=${esc(page.lang)}">${text}</a>`
+    ? `<a class="go${alone ? " alone" : ""}" href="./sign-in/company?${atLink(page)}lang=${esc(page.lang)}">${text}</a>`
     : "";
 }
 
-const change = (page: SignInPage, text: string): string =>
-  form(
-    "change",
-    page,
-    `<button class="link" type="submit">${esc(text)}</button>`
-  );
+// Another address, for whoever may give one: an invite's code goes only to the
+// one it was made for.
+const change = (page: SignInPage): string =>
+  page.link?.own === true
+    ? ""
+    : form(
+        "change",
+        page,
+        `<button class="link" type="submit">${esc(L("shared.signIn.changeEmail"))}</button>`
+      );
 
 function emailStep(page: SignInPage, email: string): string {
   const field = `<div class="field"><label for="email">${esc(L("shared.signIn.email"))}</label><input id="email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254" required autofocus value="${esc(email)}"${wrong(page)}></div>`;
@@ -128,7 +140,7 @@ function codeStep(page: SignInPage, resendIn: number): string {
     `<button class="link" type="submit">${esc(L("shared.signIn.resend"))}</button>`
   );
   const wait = `<span>${esc(L("shared.signIn.resendSoon"))}</span>`;
-  return `${form("code", page, field + go(L("shared.signIn.enter")), "main")}<div class="more"><div class="again" style="--wait:${Math.max(0, Math.ceil(resendIn))}s">${wait}${resend}</div>${change(page, L("shared.signIn.changeEmail"))}</div>`;
+  return `${form("code", page, field + go(L("shared.signIn.enter")), "main")}<div class="more"><div class="again" style="--wait:${Math.max(0, Math.ceil(resendIn))}s">${wait}${resend}</div>${change(page)}</div>`;
 }
 
 // What someone new says of themselves, filled in with what they typed or what the
@@ -164,7 +176,7 @@ function joinStep(
     newcomerFields(page, step),
     go(L("shared.invite.joinTheTeam")),
   ].join("");
-  return `${form("join", page, answer, "main")}<div class="more">${change(page, L("shared.signIn.changeEmail"))}</div>`;
+  return `${form("join", page, answer, "main")}<div class="more">${change(page)}</div>`;
 }
 
 interface Said {
@@ -173,16 +185,20 @@ interface Said {
   title: string;
 }
 
+// What a link that stopped says: which of them it was tells why it may have.
+const deadText = ({ link }: SignInPage): string =>
+  link?.own === false
+    ? L("shared.invite.sharedDeadText")
+    : L("shared.invite.deadText");
+
 function joinSaid(
   page: SignInPage,
   step: Extract<SignInStep, { step: "join" }>
 ): Said {
   if (step.info.role === undefined) {
     return {
-      inner: `<div class="more">${change(page, L("shared.signIn.changeEmail"))}</div>`,
-      text: page.link
-        ? L("shared.invite.sharedDeadText")
-        : L("shared.invite.deadText"),
+      inner: `<div class="more">${change(page)}</div>`,
+      text: deadText(page),
       title: L("shared.invite.deadTitle"),
     };
   }
@@ -193,24 +209,45 @@ function joinSaid(
   };
 }
 
+const invitedTitle = ({ by = "" }: InviteInfo, product: string): string =>
+  by === ""
+    ? L("shared.invite.youWereInvited", { product })
+    : L("shared.invite.byInvitedYou", { by });
+
+// Someone on a computer may have the app, as on the page of any invite.
+const appNote = ({ brand, link }: SignInPage): string =>
+  link?.app === undefined
+    ? ""
+    : `<p>${esc(L("server.people.haveApp", { product: brand.name }))} <a class="link" href="${esc(link.app)}">${esc(L("server.people.openInApp"))}</a></p>`;
+
 // The first step of whoever opened the link for several people: who made it and
 // what they join as come before their address.
 function linkSaid(page: SignInPage, email: string, info: InviteInfo): Said {
-  const { link } = page;
   const product = page.brand.name;
-  const { by = "" } = info;
-  // Someone on a computer may have the app, as on the page of any invite.
-  const app =
-    link?.app === undefined
-      ? ""
-      : `<p>${esc(L("server.people.haveApp", { product }))} <a class="link" href="${esc(link.app)}">${esc(L("server.people.openInApp"))}</a></p>`;
   return {
-    inner: emailStep(page, email) + app,
+    inner: emailStep(page, email) + appNote(page),
     text: `${roleLine(info, product)} ${L("shared.invite.sharedEmail")}`,
-    title:
-      by === ""
-        ? L("shared.invite.youWereInvited", { product })
-        : L("shared.invite.byInvitedYou", { by }),
+    title: invitedTitle(info, product),
+  };
+}
+
+// The same of one person's invite. There is no address to type: whoever it isn't
+// for needs an invite of their own.
+function inviteSaid(
+  page: SignInPage,
+  { info, sentTo }: Extract<SignInStep, { step: "invite" }>
+): Said {
+  const product = page.brand.name;
+  const send = form("email", page, go(L("shared.signIn.sendCode")), "main");
+  return {
+    inner: [
+      `<p>${esc(L("shared.invite.codeTo", { email: sentTo }))} ${esc(L("shared.invite.notYourEmail"))}</p>`,
+      send,
+      companyLink(page, false),
+      appNote(page),
+    ].join(""),
+    text: roleLine(info, product),
+    title: invitedTitle(info, product),
   };
 }
 
@@ -219,9 +256,12 @@ function said(page: SignInPage, step: SignInStep): Said {
   if (step.step === "dead") {
     return {
       inner: `<div class="more"><a class="link" href="./?lang=${esc(page.lang)}">${esc(L("server.people.deadOpen", { product }))}</a></div>`,
-      text: L("shared.invite.sharedDeadText"),
+      text: deadText(page),
       title: L("shared.invite.deadTitle"),
     };
+  }
+  if (step.step === "invite") {
+    return inviteSaid(page, step);
   }
   if (step.step === "email" && step.info !== undefined) {
     return linkSaid(page, step.email ?? "", step.info);
@@ -230,9 +270,13 @@ function said(page: SignInPage, step: SignInStep): Said {
     return joinSaid(page, step);
   }
   if (step.step === "code") {
+    const sent = L("shared.signIn.codeText", { email: step.email });
     return {
       inner: codeStep(page, step.resendIn),
-      text: L("shared.signIn.codeText", { email: step.email }),
+      text:
+        page.link?.own === true
+          ? `${sent} ${L("shared.invite.notYourEmail")}`
+          : sent,
       title: L("shared.signIn.codeTitle"),
     };
   }
@@ -254,11 +298,11 @@ const changedNote = (step: SignInStep): string =>
     ? `<p class="note" role="alert">${esc(L("shared.invite.changed"))}</p>`
     : "";
 
-const languages = ({ lang, link }: SignInPage): string =>
+const languages = (page: SignInPage): string =>
   LANGS.map((l) =>
-    l === lang
+    l === page.lang
       ? `<strong aria-current="true">${esc(langName(l))}</strong>`
-      : `<a href="./?${link ? `invite=${esc(encodeURIComponent(link.code))}&amp;` : ""}lang=${esc(l)}" hreflang="${esc(tagOf(l))}" lang="${esc(tagOf(l))}">${esc(langName(l))}</a>`
+      : `<a href="./?${atLink(page)}lang=${esc(l)}" hreflang="${esc(tagOf(l))}" lang="${esc(tagOf(l))}">${esc(langName(l))}</a>`
   ).join("");
 
 // The card every page of signing in is, the company account's too

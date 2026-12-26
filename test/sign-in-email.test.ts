@@ -18,7 +18,11 @@ import { signInPage } from "../src/server/sign-in-page";
 import type { SignInStep } from "../src/server/sign-in-page";
 import { inLang, LANGS } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
-import { signInEmail, typedCode } from "../src/shared/sign-in-email";
+import {
+  maskedEmail,
+  signInEmail,
+  typedCode,
+} from "../src/shared/sign-in-email";
 
 describe("an address", () => {
   it("is compared in one form, and one that could read as another's is refused", () => {
@@ -43,6 +47,15 @@ describe("an address", () => {
     ]) {
       expect(signInEmail(wrong)).toBeUndefined();
     }
+  });
+
+  it.each([
+    ["duda@example.com", "d•••@example.com"],
+    ["ana.prado+x@example.com", "a•••@example.com"],
+    ["du@example.com", "•••@example.com"],
+    ["d@example.com", "•••@example.com"],
+  ])("%s is told in part as %s", (email, told) => {
+    expect(maskedEmail(email)).toBe(told);
   });
 
   it("takes a code as people paste it", () => {

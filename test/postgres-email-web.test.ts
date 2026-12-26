@@ -539,7 +539,10 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       expect(link.searchParams.get("url")).toBe(server.url);
       expect(invite).toContain(link.searchParams.get("invite"));
       await shoot(guest, "invite-page");
-      // The browser still works, and the link asks nobody to prove an address.
+      // The browser still works, and asks for the code sent to their address.
+      await guest.getByRole("button", { name: "Receber código" }).click();
+      await guest.locator("#code").fill(await codeTo(CAIO_INVITED, 0));
+      await guest.keyboard.press("Enter");
       await guest.locator("#name").fill("Caio Reis");
       await guest.keyboard.press("Enter");
       await guest.locator(APP).waitFor();
@@ -933,7 +936,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await waitFor("the invite's message", () => mailsTo(DUDA).length > 0);
       const [told] = mailsTo(DUDA);
       expect(told?.text.split("\n")).toContain(SITE);
-      // Whoever has the link comes in, so it is not in there.
+      // The link is only for whoever the inviter gives it to, so it is not in there.
       const secret = new URL(invite).searchParams.get("invite") ?? "";
       expect(secret).not.toBe("");
       expect(told?.text).not.toContain(secret);
