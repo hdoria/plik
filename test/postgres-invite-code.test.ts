@@ -16,6 +16,7 @@ import { EmailOutbox } from "../src/core/postgres/email-outbox";
 import { emailSecrets } from "../src/core/postgres/email-secrets";
 import type { EmailSecrets } from "../src/core/postgres/email-secrets";
 import { EmailSignIn } from "../src/core/postgres/email-sign-in";
+import { openInviteById } from "../src/core/postgres/invite-rows";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { answerServer } from "../src/core/postgres/server-messages";
 import { emailText } from "../src/server/sign-in-email";
@@ -287,6 +288,93 @@ describe.skipIf(!PROOF)("one person's invite, where email is sent", () => {
       ).resolves.toStrictEqual([{ email }]);
       await expect(isOpen(id)).resolves.toBeFalsy();
       await expect(isOpen(newer.id)).resolves.toBeFalsy();
+    },
+    LATE
+  );
+
+  it(
+    "takes only its own address, whatever other was proved",
+    async () => {
+      const { code, id } = await invited(address());
+      const before = await written();
+      const joined = await people.accept(
+        async (c) => {
+          const invite = await openInviteById(c, id, Date.now(), true);
+          return invite ? { email: address(), invite } : null;
+        },
+        someName(),
+        Date.now(),
+        { label: "x", lang: "en" }
+      );
+      expect(joined).toStrictEqual({ error: OPEN_ELSEWHERE });
+      await expect(written()).resolves.toStrictEqual(before);
+      await expect(isOpen(id)).resolves.toBeTruthy();
+      await expect(people.inviteInfo(code)).resolves.toHaveProperty("codeTo");
+    },
+    LATE
+  );
+
+  it(
+    "gives each network so many codes by one invite, apart from the address",
+    async () => {
+      const email = address();
+      const { code } = await invited(email);
+      const ip = network();
+      const byInvite = async (from = ip) => {
+        const asked = await signIn.ask(
+          { device: "x", email: undefined, ip: from, lang: "en", link: code },
+          undefined
+        );
+        return asked.status;
+      };
+      const typed = async (to: string) => {
+        const asked = await signIn.ask(
+          { device: "x", email: to, ip, lang: "en" },
+          undefined
+        );
+        return asked.status;
+      };
+      for (let n = 0; n < 5; n += 1) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after another
+        await expect(byInvite()).resolves.toBe("sent");
+      }
+      await expect(byInvite()).resolves.toBe("limited");
+      await expect(byInvite(network())).resolves.toBe("sent");
+      // What the invite spent says nothing of whom it is for.
+      const [theirs, nobodys] = [email, address()];
+      for (let n = 0; n < 5; n += 1) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after another
+        await expect(typed(theirs)).resolves.toBe("sent");
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after another
+        await expect(typed(nobodys)).resolves.toBe("sent");
+      }
+      await expect(typed(theirs)).resolves.toBe("limited");
+      await expect(typed(nobodys)).resolves.toBe("limited");
+    },
+    LATE
+  );
+
+  it(
+    "gives an address no more codes in an hour by its invite and without it",
+    async () => {
+      const email = address();
+      const { code } = await invited(email);
+      const answers: string[] = [];
+      for (let n = 0; n < 31; n += 1) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after another
+        const asked = await signIn.ask(
+          {
+            device: "x",
+            email,
+            ip: network(),
+            lang: "en",
+            link: n % 2 === 0 ? code : undefined,
+          },
+          undefined
+        );
+        answers.push(asked.status);
+      }
+      expect(answers.indexOf("limited")).toBe(30);
     },
     LATE
   );

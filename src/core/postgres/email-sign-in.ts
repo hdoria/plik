@@ -265,7 +265,7 @@ export class EmailSignIn {
         c,
         this.secrets,
         {
-          asker: { browser, ip: p.ip, link: shared ?? undefined },
+          asker: { browser, invite, ip: p.ip, link: shared ?? undefined },
           email,
         },
         now

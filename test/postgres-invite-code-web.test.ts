@@ -8,9 +8,11 @@ import path from "node:path";
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import { Door } from "../src/main/door";
 import { ServerDoor } from "../src/main/server-door";
+import { MAX_FAILS } from "../src/server/guard";
 import { langOf, setLang } from "../src/shared/lang";
 import { parsePairing } from "../src/shared/servers";
 import { builtServer, builtServerReady } from "./helpers/built-server";
@@ -28,7 +30,7 @@ const STOPPED = "Este convite não vale mais";
 const NOT_YOURS =
   "Se esse endereço não for o seu, peça outro convite a quem te chamou.";
 const OLDER_APP =
-  "Este link confirma seu e-mail antes de você entrar. Abra-o no navegador ou no computador.";
+  "Este link confirma seu e-mail antes de você entrar. Abra-o no navegador.";
 
 let server: BuiltServer;
 let smtp: FakeSmtp;
@@ -335,12 +337,38 @@ describe.skipIf(!builtServerReady)("one person's invite", () => {
   );
 
   it(
+    "says when to ask again once an invite asked for too many codes",
+    async () => {
+      const made = await invited();
+      const ask = async () =>
+        await post("sign-in", { do: "email", invite: made.code, lang: "pt" });
+      for (let n = 0; n < 5; n += 1) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after another
+        await expect(ask()).resolves.toMatchObject({ status: 200 });
+      }
+      const refused = await ask();
+      expect(refused.status).toBe(429);
+      expect(refused.said).toMatchObject({ error: "limited" });
+      const { retryIn } = z.object({ retryIn: z.number() }).parse(refused.said);
+      expect(Math.ceil(retryIn / 60)).toBe(60);
+      const page = await newPage();
+      await page.goto(at(made.code));
+      await page.getByRole("button", { name: "Receber código" }).click();
+      await page.getByRole("alert").waitFor();
+      await expect(page.locator("#code").count()).resolves.toBe(0);
+      await expect(page.content()).resolves.not.toContain(made.email);
+      await shoot(page, "invite-limited");
+    },
+    LATE
+  );
+
+  it(
     "tells an app from before the code where to open it, and counts nothing",
     async () => {
       const made = await invited();
       const before = await written();
-      // More than the wrong tries an address has.
-      for (let n = 0; n < 15; n += 1) {
+      // More than the wrong tries a network has (MAX_FAILS in guard.ts).
+      for (let n = 0; n <= MAX_FAILS + 1; n += 1) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- one after another
         const said = await post("join", {
           code: made.code,
