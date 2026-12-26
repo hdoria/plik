@@ -1,10 +1,12 @@
 // The history of versions, for the news after an update (components/Update.tsx).
-// Only its address comes with the page: it is more text than a whole screen of
-// the app, and most openings have no news to show (scripts/standard/opening.ts).
+// Only its address comes with the page: the file is a tenth of all that an
+// opening downloads, and few of them have news to show
+// (scripts/standard/opening.ts).
 import address from "../../../CHANGELOG.md?url";
 import { NoAnswer } from "./rpc-errors";
 
-const LIMIT_MS = 15_000;
+// A slow phone network takes this long, with the rest of the page coming too.
+const LIMIT_MS = 30_000;
 
 // Asked for as a file, not imported: a browser may keep that a module didn't
 // come, and asking again would only fail again. What comes in its place (a file
