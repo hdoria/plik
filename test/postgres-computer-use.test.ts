@@ -42,6 +42,7 @@ import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { Runners } from "../src/core/runners/runners.ts";
 import { RUN_SPEC } from "../src/shared/agent-computer-tools";
+import { FILES_OTHER_AGENTS } from "../src/shared/agent-files";
 import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
 import { FILE_SPEC } from "../src/shared/agent-made-files";
 import { SERVICE_TOOLS } from "../src/shared/agent-service-tools";
@@ -415,9 +416,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const [box] = await connected();
       const s = await server();
       const d = await desk(s);
+      // Any file goes there too only for an agent the person allowed.
+      await expect(
+        d.send({ ...withSheet, shareFilesWith: ["another"] })
+      ).rejects.toMatchObject({ code: FILES_OTHER_AGENTS });
       await d.ask([runs("cat /work/plan.png")], {
         ...withSheet,
         images: [plan],
+        shareFilesWith: [d.agent.id],
       });
       expect(s.sent[0]).toContain(b64(PNG));
       expect(s.sent[0]).toContain("/work/sales.csv");

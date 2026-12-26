@@ -93,7 +93,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { and, eq, isNull, not, notInArray, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
-import { AGENT_FILES, agentFiles, type AgentFilesRefusal, isAgentFileKind } from '../../shared/agent-files'
+import { AGENT_FILES, agentFiles, type AgentFilesRefusal, FILES_OTHER_AGENTS, isAgentFileKind } from '../../shared/agent-files'
 import {
   AGENT_LIMITS,
   type AgentLimits,
@@ -413,6 +413,7 @@ const askedElsewhere = (tool: 'run_code' | 'web_read' | 'web_search'): string =>
 
 const AGENT_FILES_REFUSALS: Record<AgentFilesRefusal, string> = {
   'not-called': 'core.postgresAgentFiles.notCalled',
+  [FILES_OTHER_AGENTS]: 'core.postgresAgentFiles.otherAgents',
   'needs-text': 'core.postgresAgentFiles.needsText',
   nothing: 'core.postgresAgentFiles.nothing',
   'too-many': 'core.postgresAgentFiles.tooMany',
@@ -422,7 +423,7 @@ const AGENT_FILES_REFUSALS: Record<AgentFilesRefusal, string> = {
 
 // Refuses a message that asked to send its files to the agent and may not, with words the page shows.
 export const refuseAgentFiles = (reason: AgentFilesRefusal): never => {
-  throw new Refusal(L(AGENT_FILES_REFUSALS[reason], { max: AGENT_FILES.count, mb: AGENT_FILES.bytes / 1024 / 1024, total: AGENT_FILES.total / 1024 / 1024 }))
+  throw new Refusal(L(AGENT_FILES_REFUSALS[reason], { max: AGENT_FILES.count, mb: AGENT_FILES.bytes / 1024 / 1024, total: AGENT_FILES.total / 1024 / 1024 }), reason === FILES_OTHER_AGENTS ? reason : undefined)
 }
 
 // Refuses a message whose files the agent's model doesn't take, before anything leaves. Only the kinds agentFiles lets
@@ -597,6 +598,10 @@ export class AgentReplies implements ChatAgents {
     // Asked to send its files: only with words for the agent, and only what agent-files.ts lets go.
     let anyFile = false
     if (s.shareFiles) {
+      // The person chose for the agents they saw. No name goes with the refusal: they may not know that agent.
+      if (s.shareFilesWith !== undefined && agents.some(({ id }) => s.shareFilesWith?.includes(id) === false)) {
+        refuseAgentFiles(FILES_OTHER_AGENTS)
+      }
       if (!s.message.text) refuseAgentFiles('needs-text')
       const attached = s.message.attachments ?? []
       const files = agentFiles(attached)
