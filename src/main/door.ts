@@ -8,7 +8,7 @@ import { typedServer } from "../shared/server-address";
 import { serverName } from "../shared/servers";
 import { signInEmail } from "../shared/sign-in-email";
 import { stepView } from "./door-view";
-import type { DoorView, JoinProof, SharedLink, Step } from "./door-view";
+import type { DoorView, JoinProof, OpenedLink, Step } from "./door-view";
 import type { InviteWords, ServerDoor } from "./server-door";
 
 export interface DoorDeps {
@@ -33,13 +33,20 @@ const deadInvite = (): string =>
   `${L("shared.invite.deadTitle")}. ${L("shared.invite.deadText")}`;
 const deadLink = (): string =>
   `${L("shared.invite.deadTitle")}. ${L("shared.invite.sharedDeadText")}`;
+// Where the code goes: to the address one person's invite was made for, which here
+// is only read, or to the one they typed.
+const sentTo = (
+  link: OpenedLink | undefined,
+  typed: string
+): string | undefined => link?.codeTo ?? signInEmail(typed);
 const minutes = (seconds: number): number => Math.ceil(seconds / 60);
 
 export class Door {
   readonly #deps: DoorDeps;
   #error: string | undefined;
-  // The link for several people they came by, while they are at its server.
-  #link: SharedLink | undefined;
+  // The link they came by that asks for a code first, while they are at its
+  // server.
+  #link: OpenedLink | undefined;
   #server: { door: ServerDoor; name?: string } | undefined;
   #step: Step;
   // Counts what the person set out to do: an answer to something they left
@@ -101,8 +108,8 @@ export class Door {
   }
 
   // An invite's link, after the person agreed to its server: their name is all
-  // that's missing, or their email first when it is for several people. Reading
-  // the invite spends nothing.
+  // that's missing, unless the server asks for a code by email first. Reading the
+  // invite spends nothing.
   async openInvite(origin: string, code: string): Promise<void> {
     const door = this.#deps.door(origin);
     this.#turn += 1;
@@ -112,12 +119,16 @@ export class Door {
       return;
     }
     this.#link = undefined;
-    if (typeof invite === "object" && invite.shared) {
-      const { by, joinsAs } = invite;
+    if (
+      typeof invite === "object" &&
+      (invite.shared || invite.codeTo !== undefined)
+    ) {
+      const { by, codeTo, joinsAs } = invite;
       this.#server = { door };
       this.#link = {
         code,
         ...(by === undefined ? {} : { by }),
+        ...(codeTo === undefined ? {} : { codeTo }),
         ...(joinsAs === undefined ? {} : { joinsAs }),
       };
       this.#go({ at: "email", email: "" });
@@ -175,7 +186,7 @@ export class Door {
   }
 
   async #ask(typed: string, from?: Extract<Step, { at: "code" }>) {
-    const email = signInEmail(typed);
+    const email = sentTo(this.#link, typed);
     if (email === undefined) {
       this.#go({ at: "email", email: typed }, L("shared.signIn.badEmail"));
       return;
@@ -197,10 +208,11 @@ export class Door {
       return;
     }
     const turn = this.#turn;
-    const asked = await server.door.ask(email, this.#deps.lang(), {
-      flow: from?.flow,
-      link: this.#link?.code,
-    });
+    const asked = await server.door.ask(
+      this.#link?.codeTo === undefined ? email : undefined,
+      this.#deps.lang(),
+      { flow: from?.flow, link: this.#link?.code }
+    );
     if (turn !== this.#turn) {
       return;
     }
@@ -229,8 +241,12 @@ export class Door {
   // The link they came by lets nobody in anymore. Someone who has an account
   // still signs in from here.
   #stopped(email: string): void {
+    const own = this.#link?.codeTo !== undefined;
     this.#link = undefined;
-    this.#go({ at: "email", email }, deadLink());
+    this.#go(
+      { at: "email", email: own ? "" : email },
+      own ? deadInvite() : deadLink()
+    );
   }
 
   async #code(step: Extract<Step, { at: "code" }>, code: string) {

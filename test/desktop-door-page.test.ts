@@ -1,6 +1,8 @@
 // The app's page while someone signs in (src/main/connect-page.ts), run with
 // its own script against a stand-in for its bridge: what it draws of the step
 // main says, and what it sends back.
+import { once } from "node:events";
+
 import { parseHTML } from "linkedom";
 import { expect, test } from "vitest";
 
@@ -30,7 +32,9 @@ async function settled(): Promise<void> {
   });
 }
 
-function open(answer: (action: { do?: string }) => DoorView) {
+function open(
+  answer: (action: { do?: string }) => DoorView | Promise<DoorView>
+) {
   const page = connectPage({ lang: "en", localKept: false, mac: false });
   const { document, window } = parseHTML(page);
   const sent: unknown[] = [];
@@ -38,11 +42,11 @@ function open(answer: (action: { do?: string }) => DoorView) {
   let changed = unheard;
   Object.assign(window, {
     tucanoConnect: {
-      door: (action: { do?: string }) => {
+      door: async (action: { do?: string }) => {
         if (action.do !== undefined) {
           sent.push(action);
         }
-        return answer(action);
+        return await answer(action);
       },
       list: () => servers,
       onChanged: (heard: () => void) => {
@@ -116,4 +120,32 @@ test("leaves what is being typed alone when only the servers changed", async () 
   ]);
   await settled();
   expect(page.at("email").value).toBe("ana@exa");
+});
+
+test("asks once for the code of an invite, which has nothing to type", async () => {
+  const server = new EventTarget();
+  const invite: DoorView = { ...EMAIL, fields: [], title: "Bia invited you" };
+  const page = open(async (action) => {
+    if (action.do === undefined) {
+      return invite;
+    }
+    await once(server, "answer");
+    return { ...invite, error: "The server didn't answer" };
+  });
+  await settled();
+  const focused: string[] = [];
+  Object.assign(Object.getPrototypeOf(page.at("go")), {
+    focus(this: HTMLElement) {
+      focused.push(this.id);
+    },
+  });
+  const first = page.submit();
+  const second = page.submit();
+  await settled();
+  expect(page.sent).toStrictEqual([{ do: "email" }]);
+  server.dispatchEvent(new Event("answer"));
+  await Promise.all([first, second]);
+  expect(page.at("err").textContent).toBe("The server didn't answer");
+  // The keyboard is back on the button, which was drawn again.
+  expect(focused).toStrictEqual(["go"]);
 });

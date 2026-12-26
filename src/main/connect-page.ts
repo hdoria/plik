@@ -165,7 +165,8 @@ function draw(view, asked) {
     return act({ do: view.go.do, ...typed })
   }
   $('more').replaceChildren(...(view.host ? [make('span', { id: 'host', textContent: view.host })] : []), ...view.links.map(link))
-  const first = view.fields[0] && $(view.fields[0].name)
+  // With nothing to type, the button: it was drawn again, and the keyboard was on it.
+  const first = view.fields[0] ? $(view.fields[0].name) : $('go')
   if (first && (moved || view.error || view.note) && !document.body.classList.contains('on-server')) first.focus()
 }
 async function render() {

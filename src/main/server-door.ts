@@ -19,6 +19,9 @@ export interface InviteWords {
   // What they come in as, in the words of the server.
   joinsAs?: string;
   name?: string;
+  // It is one person's, and the code sent to them comes first: the address it
+  // goes to, in part. The invite's own code goes with the request.
+  codeTo?: string;
   // The link is for several people: their email and a code come first, and its
   // own code goes with the email.
   shared?: true;
@@ -61,16 +64,18 @@ function inviteOf(sent: unknown): InviteWords | undefined {
   if (typeof sent !== "object" || sent === null || !("role" in sent)) {
     return undefined;
   }
-  const { about, by, joinsAs, name, shared }: Answer = { ...sent };
+  const { about, by, codeTo, joinsAs, name, shared }: Answer = { ...sent };
   const words = {
     about: textOf(about, 200),
     by: textOf(by, 60),
+    codeTo: textOf(codeTo, 300),
     joinsAs: textOf(joinsAs, 300),
     name: textOf(name, 60),
   };
   return {
     ...(words.about === undefined ? {} : { about: words.about }),
     ...(words.by === undefined ? {} : { by: words.by }),
+    ...(words.codeTo === undefined ? {} : { codeTo: words.codeTo }),
     ...(words.joinsAs === undefined ? {} : { joinsAs: words.joinsAs }),
     ...(words.name === undefined ? {} : { name: words.name }),
     ...(shared === true ? { shared: true } : {}),
@@ -138,9 +143,10 @@ export class ServerDoor {
   }
 
   // `by.flow`: the request another code is asked for. `by.link`: the code of the
-  // link for several people that they came by.
+  // link they came by. `email`: unset when that is one person's invite, whose
+  // address the server has.
   async ask(
-    email: string,
+    email: string | undefined,
     lang: string,
     by: { flow?: string | undefined; link?: string | undefined } = {}
   ): Promise<Asked> {
