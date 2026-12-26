@@ -55,6 +55,8 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await act(async () => root.unmount())
+  Object.assign(window, { tucano: {} })
+  vi.unstubAllGlobals()
   vi.useRealTimers()
   vi.clearAllMocks()
 })
@@ -77,8 +79,18 @@ describe('who sees it', () => {
     other.remove()
     await wait(3_000)
     expect(card()).not.toBeNull()
+    Object.assign(window, { tucano: { serverVersion: '0.9.0' } })
+    vi.stubGlobal('fetch', async () => await Promise.resolve(new Response('')))
     await act(async () => root.render(<WhatsNew />))
+    await wait(LOOKS_AFTER_MS * 3)
     expect(document.querySelector('.whats-new')).toBeNull()
+    fake = state({ looksSeen: true })
+    await act(async () => {
+      root.render(<WhatsNew />)
+      await Promise.resolve()
+    })
+    await wait(LOOKS_AFTER_MS)
+    expect(document.querySelector('.whats-new')).not.toBeNull()
   })
 })
 

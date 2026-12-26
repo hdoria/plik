@@ -4,11 +4,14 @@ import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } fr
 import Markdown from 'react-markdown'
 import { L, lang, locale } from '../../../shared/lang'
 import { PRODUCT } from '../../../shared/product'
-import { newsPages, newsSince, shouldMarkSeen, type NewsPage } from '../../../shared/release-notes'
+import { calledBy, hasPage, newsPages, newsSince, shouldMarkSeen, type NewsPage } from '../../../shared/release-notes'
 import type { UpdateState } from '../../../shared/types'
+import { brand, productName } from '../brand'
 import { readChangelog } from '../changelog'
-import { updateSettings, useStore, workingAgents } from '../store'
+import { onPostgres, serves } from '../served'
+import { setMySeenVersion, updateSettings, useStore, workingAgents } from '../store'
 import { useReadAgain } from '../use-read-again'
+import { useTurn } from '../use-turn'
 import { LoadFailed } from './agent-answer'
 import { useLooksDue } from './Looks'
 import { Modal } from './Modal'
@@ -135,14 +138,15 @@ const KINDS = (): Record<string, string> => ({ Added: L('ui.update.new'), Change
 
 const day = (date?: string): string => (date ? new Date(`${date}T12:00:00`).toLocaleDateString(locale(), { day: 'numeric', month: 'long' }) : '')
 
+// The history was written as Tucano's: a server's people know the product by its name there.
 const inline = (md: string): ReactNode => (
   <Markdown allowedElements={['strong', 'em', 'code', 'p']} unwrapDisallowed>
-    {md}
+    {onPostgres() || brand().custom ? calledBy(productName(), md) : md}
   </Markdown>
 )
 
 // One page of the news: a few topics of one version (its summary in Portuguese, the first sentence
-// of each item otherwise). The full notes are on GitHub.
+// of each item otherwise). The full notes are on GitHub, once the version has its page there.
 function NewsPageView({ p, titled }: { p: NewsPage; titled: boolean }): ReactNode {
   return (
     <section className="whats-new__release">
@@ -167,22 +171,36 @@ function NewsPageView({ p, titled }: { p: NewsPage; titled: boolean }): ReactNod
   )
 }
 
+const markSeen = (version: string): void => {
+  if (onPostgres()) {
+    setMySeenVersion(version)
+  } else {
+    updateSettings({ seenVersion: version })
+  }
+}
+
 // The history is asked for as this opens (changelog.ts). Closed before it comes, it's still news the next time.
+// On PostgreSQL a version may have nothing that is there, so it only opens once the history says that it has, and
+// waits for its turn again: something else may have begun meanwhile. Lost, it's news the next time too.
 function News({ version, seen, onClose }: { version: string; seen: string | undefined; onClose: () => void }): ReactNode {
+  const postgres = onPostgres()
+  const pt = lang() === 'pt'
   const { found, retry, said, times } = useReadAgain(readChangelog, version)
-  const news = useMemo(() => (found === undefined ? undefined : newsSince(found, version, seen)), [found, version, seen])
-  const pages = useMemo(() => newsPages(news ?? [], lang() === 'pt'), [news])
+  const news = useMemo(() => (found === undefined ? undefined : newsSince(found, version, seen, { postgres, pt })), [found, version, seen, postgres, pt])
+  const pages = useMemo(() => newsPages(news ?? [], pt), [news, pt])
+  const turn = useTurn(postgres && pages.length > 0, 0)
+  const open = turn || !postgres
   const [page, setPage] = useState(0)
-  // A newer version with nothing written: seen, quietly.
+  // A newer version with nothing to show here: seen, quietly.
   const nothing = news?.length === 0
   useEffect(() => {
     if (nothing) {
-      updateSettings({ seenVersion: version })
+      markSeen(version)
     }
   }, [nothing, version])
   // ← and → turn the pages (before the page's own keys: the routines' calendar turns weeks with them).
   useEffect(() => {
-    if (pages.length < 2) return
+    if (!open || pages.length < 2) return
     const keys = (e: KeyboardEvent): void => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
       e.stopImmediatePropagation()
@@ -191,18 +209,18 @@ function News({ version, seen, onClose }: { version: string; seen: string | unde
     }
     window.addEventListener('keydown', keys, true)
     return () => window.removeEventListener('keydown', keys, true)
-  }, [pages.length])
-  if (nothing) return null
+  }, [open, pages.length])
+  if (nothing || !open) return null
   const close = (): void => {
     onClose()
     if (news) {
-      updateSettings({ seenVersion: version })
+      markSeen(version)
     }
   }
   const at = Math.min(page, pages.length - 1)
   const shown = pages[at]
   const last = at === pages.length - 1
-  const title = L('ui.update.whatsNewInTucanoVersion', { app: PRODUCT.displayName, version })
+  const title = L('ui.update.whatsNewInTucanoVersion', { app: productName(), version })
   const waits = !shown && !said
   return (
     <Modal usage="news" title={title} onClose={close} className="whats-new">
@@ -212,9 +230,11 @@ function News({ version, seen, onClose }: { version: string; seen: string | unde
         {shown && <NewsPageView p={shown} titled={(news?.length ?? 0) > 1} />}
       </div>
       <footer className="modal__foot">
-        <a className="link" href={notes(version)} target="_blank" rel="noreferrer">
-          {L('ui.update.seeTheFullNotes')}
-        </a>
+        {found !== undefined && hasPage(found, version, notes(version)) && (
+          <a className="link" href={notes(version)} target="_blank" rel="noreferrer">
+            {L('ui.update.seeTheFullNotes')}
+          </a>
+        )}
         <span className="grow" />
         {pages.length > 1 && (
           <div className="whats-new__pager">
@@ -241,10 +261,11 @@ function News({ version, seen, onClose }: { version: string; seen: string | unde
 // Never for an older one: another app of the workspace on a newer version would write its own back,
 // and the two would trade it forever.
 export function WhatsNew(): ReactNode {
-  const looks = useLooksDue() // the looks are shown first, and then what else came
-  const version = useUpdate()?.version
+  const looks = useLooksDue() && serves('updateSettings') // the looks are shown first, where there are any, and then what else came
+  const app = useUpdate()?.version
+  const version = window.tucano?.serverVersion ?? app
   const seen = useStore((s) => s.settings.seenVersion)
   const [closed, setClosed] = useState(false)
   const due = !!version && !closed && !looks && shouldMarkSeen(version, seen)
-  return due ? <News version={version} seen={seen} onClose={() => { setClosed(true) }} /> : null
+  return useTurn(due) && version !== undefined ? <News version={version} seen={seen} onClose={() => { setClosed(true) }} /> : null
 }

@@ -529,6 +529,8 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
 
   it('keeps theme, language and sidebar folds on the same person’s pages across a restart', async () => {
     const julia = await enroll('Julia Ficticia', 'member', 'en')
+    // As someone from an earlier version of the server: whoever comes in starts with this one's.
+    await admin.query(`UPDATE people SET prefs = prefs || '{"seenVersion":"0.0.1"}' WHERE id = $1`, [julia.id])
     const one = await open(julia.key)
     const two = await open(julia.key)
     const owner = await open(ownerKey)
@@ -568,6 +570,9 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
       expect(current.folded?.slice().sort()).toEqual([...keys].sort())
       expect(latest(page)).toEqual(current)
     }
+    // The version whose news one device closed is known to the other, and asks nothing of the general settings.
+    await one.call('setMySeenVersion', { version: '0.1.0' })
+    await waitFor('the other page to hear the version', () => latest(two)?.seenVersion === '0.1.0')
     expect(await settings(owner)).toEqual(ownerSettings)
     expect(latest(owner)).toBeUndefined()
     const prefs = (await admin.query<{ prefs: Record<string, unknown> }>('SELECT prefs FROM people WHERE id = $1', [julia.id])).rows[0]!.prefs
@@ -582,6 +587,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     const snap = await back.call<Snapshot>('snapshot', {})
     expect(snap.settings.theme).toBe('dark')
     expect(snap.settings.skin).toBe('praia')
+    expect(snap.settings.seenVersion).toBe('0.1.0')
     expect(snap.settings.language).toBe('pt')
     expect(snap.settings.folded?.slice().sort()).toEqual([...keys].sort())
     expect(await settings(await open(ownerKey))).toEqual(ownerSettings)
