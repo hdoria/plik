@@ -45,16 +45,22 @@ export function networkOf(ip: string): string {
 // reaches what an email gets in an hour or a day. Nothing here is counted for
 // everyone together: made-up addresses would spend it (see `sendLane`).
 //
-// By a link for several people the network gives way to the link: a whole team
-// may open it from one office, and it is the link that lets codes go to
-// addresses nobody here wrote. Its count is little of what this server may send,
-// so whoever spreads one can't keep the others from signing in.
+// By a link for several people each network counts within that link, with room
+// for a whole team in one office. The link counts too, since it is what lets
+// codes go to addresses nobody here wrote: little of what this server may send,
+// and more than one network can spend.
 function strangerLanes(email: string, { ip, link }: Asker): Lane[] {
   const network = networkOf(ip);
   const wide: Lane[] =
     link === undefined
       ? [{ most: 40, of: ["network", network], window: 15 * MINUTE }]
       : [
+          { most: 110, of: ["link and network", link, network], window: HOUR },
+          {
+            most: 150,
+            of: ["link and network today", link, network],
+            window: LONGEST_WINDOW,
+          },
           { most: 150, of: ["link", link], window: HOUR },
           { most: 400, of: ["link today", link], window: LONGEST_WINDOW },
         ];

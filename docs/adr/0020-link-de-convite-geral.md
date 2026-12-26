@@ -51,16 +51,16 @@ Antes do link, só recebia código um endereço que alguém daqui tinha escrito.
 | --- | --- |
 | Por e-mail e rede | 5 por hora, 10 por dia, como antes |
 | Por e-mail | 30 por hora, 60 por dia, como antes |
+| Por link e rede | 110 por hora, 150 por dia. Novo, no lugar dos 40 por 15 minutos de cada rede |
 | Por link | 150 por hora, 400 por dia. Novo |
-| Por rede | Não se aplica: uma equipe inteira pode abrir o link do mesmo escritório |
 | Tentativas de cada código | 5, como antes |
 | Tudo o que sai pelo servidor de e-mail | 3000 por hora, como antes |
 
-Os 150 por hora deixam 100 pessoas entrarem no mesmo dia, com sobra para quem pede outro código. Um link que se espalhou gasta só o limite dele: quem entra sem ele não é afetado. Para acabar com o abuso, desligue o link. O link novo começa com a contagem zerada.
+Os 110 por hora de cada rede deixam 100 pessoas entrarem do mesmo escritório, com sobra para quem pede outro código. Como uma rede não gasta sozinha os 150 da hora, quem está em outra ainda recebe o código. Um link que se espalhou gasta só o limite dele: quem entra sem ele não é afetado. Para acabar com o abuso, desligue o link. O link novo começa com a contagem zerada.
 
 ## Aplicativos
 
-O app de computador desta versão abre o link, mostra quem convidou e pede o e-mail e o código. Um app mais antigo, de computador ou de celular, pede o nome e manda o código do convite. O servidor responde com uma frase que manda abrir no navegador ou atualizar o app. Nada é gasto.
+O app de computador desta versão abre o link, mostra quem convidou e pede o e-mail e o código. Nenhum app de celular aceita este link ainda. Um deles, ou um app de computador mais antigo, pede o nome e manda o código do convite. O servidor responde com uma frase que manda abrir o link no navegador ou no computador. Nada é gasto.
 
 ## O que ficou de fora
 
@@ -71,4 +71,4 @@ O app de computador desta versão abre o link, mostra quem convidou e pede o e-m
 ## Limites conhecidos
 
 - Quem tem o link e vários e-mails pode entrar várias vezes, até o limite de 100. A lista de pessoas mostra todas.
-- Depois de removida, uma pessoa pode voltar se alguém lhe der um link criado depois. O endereço dela fica livre na remoção, como já ficava para o convite de uma pessoa. Para impedir a volta, suspenda em vez de remover.
+- Depois de removida, uma pessoa pode voltar se alguém lhe der um link criado depois. O endereço dela fica livre na remoção, como já ficava para o convite de uma pessoa. Suspender em vez de remover impede a volta com aquele endereço. Não impede que a mesma pessoa entre com outro e-mail, por um link que alguém lhe dê.

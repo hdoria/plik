@@ -24,6 +24,7 @@ import { reconcile } from "../src/core/postgres/restore";
 import { PostgresSharedInvites } from "../src/core/postgres/shared-invites";
 import { PostgresTeams } from "../src/core/postgres/teams";
 import { emailText } from "../src/server/sign-in-email";
+import { MEMBER_DEFAULTS } from "../src/shared/administration";
 import type { NewSharedInvite } from "../src/shared/shared-invite";
 import { waitFor } from "./helpers/postgres-page";
 import {
@@ -582,12 +583,7 @@ describe.skipIf(!PROOF)("the link for several people on PostgreSQL", () => {
       const own = await asking(address(), undefined, { now });
       expect(own.status).toBe("sent");
       await pool.query("DELETE FROM email_codes");
-
-      // A whole team in one office is not held as one asker.
       await pool.query("DELETE FROM email_limits");
-      const office = await askedBy(60, code, { ip: "203.0.113.8", now });
-      expect(office.every((status) => status === "sent")).toBeTruthy();
-      await pool.query("DELETE FROM email_codes");
 
       const flow = await asked(email, code);
       const wrong = wrongFor(codeOf(email));
@@ -598,6 +594,114 @@ describe.skipIf(!PROOF)("the link for several people on PostgreSQL", () => {
         left.push(used.status === "wrong" ? used.left : used.status);
       }
       expect(left).toStrictEqual([4, 3, 2, 1, 0, "gone"]);
+    },
+    LATE
+  );
+
+  it(
+    "limits each network within a link, with room for a whole team in one office",
+    async () => {
+      const { code } = await link();
+      const now = Date.now();
+      const sent = async (
+        most: number,
+        o: { ip?: string; now: number }
+      ): Promise<number> => {
+        const said = await askedBy(most, code, o);
+        return said.filter((status) => status === "sent").length;
+      };
+      const office = "203.0.113.8";
+      await expect(sent(100, { ip: office, now })).resolves.toBe(100);
+      await expect(sent(15, { ip: office, now })).resolves.toBe(10);
+      // Whoever is elsewhere still gets theirs, in the same hour.
+      await expect(sent(5, { now })).resolves.toBe(5);
+      // The rest of that network's day.
+      const later = now + HOUR;
+      await expect(sent(45, { ip: office, now: later })).resolves.toBe(40);
+      await expect(sent(5, { now: later })).resolves.toBe(5);
+    },
+    2 * LATE
+  );
+
+  it(
+    "limits what a link asks for in a day, from however many networks",
+    async () => {
+      const { code } = await link();
+      const now = Date.now();
+      const said: string[] = [];
+      for (const [hours, most] of [
+        [0, 150],
+        [1, 150],
+        [2, 105],
+      ] as const) {
+        said.push(
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one hour after the other
+          ...(await askedBy(most, code, { now: now + hours * HOUR }))
+        );
+      }
+      expect(said.filter((status) => status === "sent")).toHaveLength(400);
+      expect(said.slice(400)).toStrictEqual(
+        Array.from({ length: 5 }, () => "limited")
+      );
+    },
+    2 * LATE
+  );
+
+  // Each written straight to the database, so it is the link itself that is
+  // looked at again, and not whatever closes it with the change.
+  it.each([
+    ["its maker is a member, even one who may invite", "role"],
+    ["a channel it gives was closed", "channel"],
+  ] as const)(
+    "lets nobody in once %s",
+    async (_what, change) => {
+      await admin.setMemberPermissions(FIXTURE.owner, [
+        ...MEMBER_DEFAULTS,
+        "invite_members",
+      ]);
+      const maker = await colleague("admin");
+      const channel = randomUUID();
+      await pool.query(
+        "INSERT INTO conversations (id, kind, name, closed, pair, created_by, created_at) VALUES ($1, 'channel', $1, false, false, $2, 1)",
+        [channel, FIXTURE.owner]
+      );
+      const { link: before } = await stateNow();
+      const access = {
+        agents: [],
+        channels: [channel],
+        mode: "picked" as const,
+        sectors: [],
+      };
+      const { code, id } = await shared.create(maker, {
+        ...(change === "channel" ? { access } : {}),
+        ...(before ? { replaces: before.id } : {}),
+      });
+      const email = address();
+      const waiting = await asked(email, code);
+      const named = await proved(address(), code);
+      const { info, shown } = await signIn.invite(named);
+      expect(info).toMatchObject({ role: "member" });
+      await (change === "role"
+        ? pool.query("UPDATE people SET role = 'member' WHERE id = $1", [maker])
+        : pool.query("UPDATE conversations SET closed = true WHERE id = $1", [
+            channel,
+          ]));
+
+      await expect(asking(address(), code)).resolves.toStrictEqual({
+        status: "closed",
+      });
+      await expect(
+        signIn.use(waiting, codeOf(email), "x")
+      ).resolves.toMatchObject({ status: "closed" });
+      await expect(signIn.invite(named)).resolves.toStrictEqual({ info: {} });
+      await expect(say(named, personName(), shown)).resolves.toHaveProperty(
+        "error"
+      );
+      await expect(countOf(id)).resolves.toBe(0);
+      await expect(stateNow()).resolves.toMatchObject({
+        link: { id, status: "stale" },
+      });
+      await admin.setMemberPermissions(FIXTURE.owner, [...MEMBER_DEFAULTS]);
     },
     LATE
   );
