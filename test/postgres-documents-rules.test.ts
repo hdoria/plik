@@ -8,12 +8,19 @@ import { describe, expect, it } from 'vitest'
 import { bodyOf, cleanFileName, cleanName, decodeUpload, DOC_LIMITS, fileKind, htmlText, searchWords, servedDoc, summaryOf, uniqueName } from '../src/core/postgres/documents-rules'
 import type { DocFile } from '../src/core/postgres/documents'
 import { Refusal } from '../src/core/postgres/refusal'
+import { extractFile, MAX_TEXT } from '../src/core/wiki-extract'
 import { DOCUMENT_METHODS, isDocumentPath, serveDocument, serveDocuments } from '../src/server/postgres-documents'
 import type { PostgresMethod } from '../src/server/postgres-chat'
+import type { DocKind } from '../src/shared/docs'
 import { L, setLang } from '../src/shared/lang'
 import type { Method } from '../src/shared/rpc'
+import { wordFile } from './helpers/word-file'
 
 setLang('en')
+// What a cut text ends with.
+const REST = `\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`
+const plain = async (kind: DocKind, name: string, text: string) => await bodyOf(kind, name, Buffer.from(text), async () => await Promise.resolve(''))
+const word = async (text: string) => await bodyOf('docx', 'f.docx', await wordFile([text]), extractFile)
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])
 const refusal = (f: () => unknown): string => {
   try {
@@ -85,6 +92,38 @@ describe('what a file is', () => {
     expect(await bodyOf('pdf', 'f.pdf', Buffer.from('%PDF-'), async () => Promise.reject(new Error('unreadable')))).toBeNull()
     expect((await bodyOf('text', 'f.txt', Buffer.from('z'.repeat(DOC_LIMITS.text + 10)), async () => ''))!.length).toBe(DOC_LIMITS.text)
     expect(summaryOf('# Título\n\n| a | b |\n**forte**')).toBe('Título a b forte')
+  })
+
+  it.each([
+    ['plain letters', 0],
+    ['emojis before the cut', 50]
+  ])('says once, and whole, that the rest of a long file was cut: %s', async (_what, emojis) => {
+    const words = (length: number, each = 1) => `${'😀'.repeat(emojis)}${'z'.repeat(length - emojis * each)}`
+    const long = words(DOC_LIMITS.text + 1)
+    const kept = `${words(DOC_LIMITS.text - REST.length)}${REST}`
+    const whole = words(DOC_LIMITS.text)
+    // Compared before they are shown: a difference this long takes long to print.
+    expect([
+      await plain('text', 'f.txt', long) === kept,
+      await plain('markdown', 'f.md', long) === kept,
+      await plain('csv', 'f.csv', long) === kept,
+      await plain('html', 'f.html', `<p>${long}</p>`) === kept,
+      // One more than fits, whoever read it.
+      await bodyOf('pdf', 'f.pdf', Buffer.from('%PDF-'), async () => await Promise.resolve(long)) === kept
+    ]).toStrictEqual([true, true, true, true, true])
+    // At the limit, a file is kept as it came, and past it nothing is missed of what is only blank.
+    expect([
+      await plain('text', 'f.txt', whole) === whole,
+      await plain('html', 'f.html', `<p>${whole}</p>`) === whole,
+      await plain('text', 'f.txt', `${whole}${'\n'.repeat(DOC_LIMITS.text * 2)}`) === whole,
+      await plain('text', 'f.txt', `${whole}${'\n'.repeat(DOC_LIMITS.text * 2)}z`) === kept
+    ]).toStrictEqual([true, true, true, true])
+
+    // What reads Word counts an emoji as two.
+    expect([
+      await word(words(MAX_TEXT + 1, 2)) === `${words(MAX_TEXT - REST.length, 2)}${REST}`,
+      await word(words(MAX_TEXT, 2)) === words(MAX_TEXT, 2)
+    ]).toStrictEqual([true, true])
   })
 
   it('keeps nothing of a file the server stopped before reading, and all of one it had read', async () => {
