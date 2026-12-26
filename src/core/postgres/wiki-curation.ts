@@ -69,16 +69,17 @@ export class PostgresWikiCuration extends PostgresWiki {
     this.services = aiServices(service)
   }
 
-  generate(actorId: string, sourceId: string): Promise<void> {
-    return this.suggest(actorId, { sourceId })
+  // `stopped`, here and below: aborted when the server stops, which lets go of the question.
+  generate(actorId: string, sourceId: string, stopped?: AbortSignal): Promise<void> {
+    return this.suggest(actorId, { sourceId }, stopped)
   }
 
-  async redo(actorId: string, changeId: string): Promise<number> {
-    await this.suggest(actorId, { changeId })
+  async redo(actorId: string, changeId: string, stopped?: AbortSignal): Promise<number> {
+    await this.suggest(actorId, { changeId }, stopped)
     return 1
   }
 
-  private async suggest(actorId: string, target: Target): Promise<void> {
+  private async suggest(actorId: string, target: Target, stopped: AbortSignal | undefined): Promise<void> {
     const askedAt = Date.now()
     if (this.services.state() === 'unavailable') return refuse(L('core.postgresTasks.offline'))
     if (this.actors.has(actorId) || this.actors.size >= AGENT_LIMITS.aside) return busy()
@@ -100,10 +101,10 @@ export class PostgresWikiCuration extends PostgresWiki {
         reading = initial.source.id
         sent = initial
         this.reading.add(reading)
-        return { initial, response: askOnce(service, { ...request(initial), still }) }
+        return { initial, response: askOnce(service, { ...request(initial), still }, stopped) }
       })
       const result = await response
-      refuseUnanswered(result)
+      refuseUnanswered(result, stopped)
       if (!result.ok || result.cut || result.calls?.length || !result.text.trim() || /^---\r?\n/.test(result.text.trimStart()) || result.text.length > AGENT_LIMITS.answer)
         return refuse(L('core.postgresWiki.failed'))
       await this.write(actorId, async (db, person) => {
