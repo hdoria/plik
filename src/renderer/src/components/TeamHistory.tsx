@@ -164,6 +164,12 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return L('ui.people.revokedAnInvite')
     case 'invite.renewed':
       return L('ui.teamHistory.renewed')
+    case 'shared_invite.created': {
+      return L('ui.teamHistory.sharedInviteCreated')
+    }
+    case 'shared_invite.closed': {
+      return L('ui.teamHistory.sharedInviteClosed')
+    }
     case 'agent.created':
       return `${L('ui.people.created')} ${L('ui.people.agent')}`
     case 'agent.updated':

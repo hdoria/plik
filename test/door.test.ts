@@ -342,3 +342,71 @@ describe("an invite's link", () => {
     expect(door.view().error).toMatch(/no longer works/u);
   });
 });
+
+const asks = (): Sent[] => sent.filter(({ body }) => body.do === "email");
+
+describe("the link for several people", () => {
+  const CODE = "convite-de-varias-pessoas-0123456789";
+  const joinsAs = "You join as a Member.";
+  const shared = {
+    by: "Bia",
+    joinsAs,
+    role: "member",
+    shared: true,
+  };
+  const opened = async (
+    more: Parameters<typeof server>[0] = {}
+  ): Promise<Door> => {
+    reply = server({ invite: [200, shared], ...more });
+    const door = doorTo();
+    await door.openInvite(ORIGIN, CODE);
+    return door;
+  };
+
+  it("asks for the email first, then the code and the name", async () => {
+    const door = await opened({
+      code: [200, { flow: PROVEN, join: { by: "Bia", role: "member" } }],
+    });
+    expect(door.view()).toMatchObject({
+      go: { do: "email" },
+      host: "popos.example.com",
+      text: `${joinsAs} Type your email to get a code and confirm that it’s you.`,
+      title: "Bia invited you",
+    });
+    await door.act({ do: "email", email: "ana@example.com" });
+    expect(asks().at(-1)?.body.invite).toBe(CODE);
+    // Another code, and another address, are still by the same link.
+    await door.act({ do: "resend" });
+    expect(asks().at(-1)?.body).toMatchObject({ flow: FLOW, invite: CODE });
+    await door.act({ do: "change" });
+    expect(door.view().title).toBe("Bia invited you");
+    await door.act({ do: "email", email: "ana.prado@example.com" });
+    expect(asks().at(-1)?.body.invite).toBe(CODE);
+    await door.act({ code: "123456", do: "code" });
+    expect(door.view()).toMatchObject({ go: { do: "join" } });
+    await door.act({ do: "join", person: "Ana Prado" });
+    expect(kept).toStrictEqual([[ORIGIN, KEY]]);
+    // The next one to sign in here isn't taken for someone with the link.
+    await door.act({ address: "popos.example.com", do: "address" });
+    await door.act({ do: "email", email: "ana@example.com" });
+    expect(asks().at(-1)?.body.invite).toBeUndefined();
+  });
+
+  it.each(["email", "code"])(
+    "turned off by the time of the %s says so, and still takes who has an account",
+    async (what) => {
+      const door = await opened({ [what]: [410, { error: "invite" }] });
+      await door.act({ do: "email", email: "ana@example.com" });
+      if (what === "code") {
+        await door.act({ code: "123456", do: "code" });
+      }
+      expect(door.view()).toMatchObject({ go: { do: "email" } });
+      expect(door.view().error).toMatch(/turned off/u);
+      expect(JSON.stringify(door.view())).not.toContain(CODE);
+      reply = server();
+      await door.act({ do: "email", email: "ana@example.com" });
+      expect(asks().at(-1)?.body.invite).toBeUndefined();
+      expect(door.view()).toMatchObject({ go: { do: "code" } });
+    }
+  );
+});

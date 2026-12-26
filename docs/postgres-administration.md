@@ -78,6 +78,24 @@ The test does not compare primary key or foreign key names: Drizzle creates noth
 
 The administration test compares the result with the previous SQL on the same installation, including two invites with the same creation time.
 
+## A link for several people
+
+The owner and admins can make one link that lets several people in, for 7 days and up to 100 people. The decision, the limits and what was left out are in [ADR 0020](adr/0020-link-de-convite-geral.md). It needs an installation that sends email (`TUCANO_SMTP_HOST`). Without one, **People and roles** tells the owner and admins so and offers no link.
+
+To make a link:
+
+1. In **People and roles**, select **Invite**, then **Link for several people**.
+2. Pick what the people who join may see, and their teams.
+3. Select **Create link** and copy it. The link is shown once.
+
+Whoever opens it confirms their email with a code, says their name and joins as a member. An address that already belongs to someone signs in to that account and is not counted. An open invite for that address wins over the link.
+
+**People and roles** shows who made the link, until when it works and how many people joined. **Turn off link** stops it at once, also for someone who has its page open and has not confirmed. **Make another link** turns off the current one. The link also stops when its maker may no longer invite, when anyone is suspended, removed or leaves, and after a restore. The page says which of these happened. People who already joined stay.
+
+`PostgresSharedInvites` in `src/core/postgres/shared-invites.ts` reads, makes and closes the link. Only the owner and admins may call it, whatever custom roles someone holds. `create` takes the id of the link on the caller's screen in `replaces` and refuses with `changed` when another one is open. Joining goes through `PostgresPeople.accept`, as with any invite. `shared_invites` keeps the hash of the code, never the code, and a unique index allows one open row.
+
+`test/postgres-shared-invites.test.ts` covers the rules on a disposable PostgreSQL, `test/postgres-shared-invites-web.test.ts` the built server in a browser, and `test/postgres-shared-invites-ui.test.tsx` the page.
+
 ## When someone joins
 
 The person who issued the invitation sees the new arrival at the bottom of the page. They can open a conversation, review a member's access if they administer the team, or close the notice. Opening a conversation clears the notice only after the conversation opens. The page asks for the next notice when the oldest one expires.
@@ -97,7 +115,7 @@ Every method takes the id of the person acting, as the server's sign-in found it
 - **Giving.** Only the owner gives or takes a sensitive permission, by role or by base role. Anyone else gives or takes only permissions they hold themselves. Nobody raises their own permissions.
 - **People.** No one acts on the owner or on themselves through these methods. Only the owner acts on an admin or on a member who holds a sensitive permission. A removed person can't be changed and can't act.
 - **Base role.** Only the owner promotes a member to admin or makes an admin a member. Either change drops custom roles. A member's selection is suspended during their time as an admin and applies again on demotion.
-- **Invites.** Holders of `invite_members` can list and revoke member invites. Restricted members cannot create or renew them. Only the owner and admins can configure or renew a selection. Only the owner can invite an admin. An invite can carry [teams](postgres-teams.md#equipes-no-convite), only those its maker may add people to.
+- **Invites.** Holders of `invite_members` can list and revoke member invites. Restricted members cannot create or renew them. Only the owner and admins can configure or renew a selection. Only the owner can invite an admin. An invite can carry [teams](postgres-teams.md#equipes-no-convite), only those its maker may add people to. Only the owner and admins can make, see or turn off the [link for several people](#a-link-for-several-people).
 
 ## What a change leaves behind
 
