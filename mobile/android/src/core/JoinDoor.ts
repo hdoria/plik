@@ -35,12 +35,7 @@ export type Used =
     }
   | { readonly left: number; readonly status: "wrong" }
   | {
-      readonly status:
-        | "closed"
-        | "gone"
-        | "moved"
-        | "too-many"
-        | "unreachable";
+      readonly status: "closed" | "gone" | "moved" | "too-many" | "unreachable";
     };
 
 export type Joined =
@@ -131,8 +126,8 @@ export function serverJoinDoor(
   ): Promise<Asked> => {
     const known: Record<string, string> = flow === null ? {} : { flow };
     const answer = await say({ ...known, ...by, do: "email" });
-    if (answer?.status === 200) {
-      const resendIn = numberOf(answer, "resendIn") ?? 0;
+    const resendIn = numberOf(answer, "resendIn");
+    if (answer?.status === 200 && resendIn !== null) {
       return { flow: flowOf(answer), resendIn, status: "sent" };
     }
     if (answer?.status === 429) {

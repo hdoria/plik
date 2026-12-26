@@ -84,8 +84,6 @@ export class JoinDesk {
   #link: Pairing.Invited | null = null;
   /** The secret of this request. It goes back as it came, and nowhere else. */
   #flow: string | null = null;
-  /** The server said which kind of link it is. */
-  #read = false;
   /** The address a yes went for, whose answer never came: it may have an account here by now. */
   #unsure: string | null = null;
   /** The invite is spent, maybe by them: a code goes to the email they type, without it. */
@@ -102,14 +100,18 @@ export class JoinDesk {
     this.#now = now;
   }
 
-  /** Reads the invite, which spends nothing. */
+  /** Reads the invite, which spends nothing. Until the server says what it is, nothing is asked, and it may be read again. */
   async open(): Promise<void> {
     if (this.step !== "reading" || this.busy) {
       return;
     }
     await this.#ask(async () => {
       const info = await this.#door.read();
-      this.#told(typeof info === "string" ? null : info);
+      if (info === null || typeof info === "string") {
+        this.#lost(info ?? "unreachable");
+      } else {
+        this.#told(info);
+      }
     });
   }
 
@@ -119,18 +121,6 @@ export class JoinDesk {
       return null;
     }
     return await this.#ask(async () => {
-      if (!this.#read) {
-        // A link for several people takes no name yet: which one is it?
-        const info = await this.#door.read();
-        if (info === null || typeof info === "string") {
-          this.#lost(info ?? "unreachable");
-          return null;
-        }
-        this.#told(info);
-        if (this.step !== "one") {
-          return null;
-        }
-      }
       try {
         return { joined: true, key: await this.#door.joinOne(name.trim()) };
       } catch (error) {
@@ -272,12 +262,9 @@ export class JoinDesk {
   }
 
   /** What the server said of the invite. Only here is it decided whether it asks for a code: the rest goes by `step`. */
-  #told(info: Pairing.InviteInfo | null): void {
-    this.#read = info !== null;
-    this.owner = info?.owner ?? "";
-    this.suggested = info?.name ?? null;
-    const shared = info?.shared ?? null;
-    const own = info?.own ?? null;
+  #told({ name, own, owner, shared }: Pairing.InviteInfo): void {
+    this.owner = owner;
+    this.suggested = name;
     if (shared === "stopped") {
       this.#stop();
       return;

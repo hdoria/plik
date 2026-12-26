@@ -347,6 +347,43 @@ describe("coming in by a link for several people", () => {
     });
   });
 
+  it("asks for no name when it couldn't read the invite, and tries again", async () => {
+    answers = [
+      [200, {}],
+      [200, null],
+      [200, link],
+    ];
+    const failed = async () => {
+      const now = await texts();
+      expect(now).toContain("Não deu pra conectar");
+      expect(now).not.toContain("Carregando…");
+      await expect(piece("BigField")).resolves.toBeUndefined();
+      await expect(piece("BigButton", "Tentar de novo")).resolves.toMatchObject(
+        { busy: false, enabled: true }
+      );
+      const problem = (await shown()).find(
+        ({ props }) => props.accessibilityLiveRegion === "assertive"
+      )?.props.children;
+      expect(problem).toMatchObject({
+        props: {
+          text: "Não consegui falar com o seu Tucano. Confira a internet e tente de novo.",
+        },
+      });
+    };
+    await failed();
+    await go();
+    await failed();
+    // Two quick taps are one.
+    const again = await piece("BigButton");
+    again?.onClick?.();
+    again?.onClick?.();
+    expect(await texts()).toContain("Tucano de %@|Bia");
+    await expect(piece("BigField")).resolves.toMatchObject({
+      placeholder: "E-mail",
+    });
+    expect(asked).toHaveLength(3);
+  });
+
   it("asks for another code, or for another email", async () => {
     answers.push(
       [200, { flow: FLOW, resendIn: 0 }],
@@ -420,6 +457,7 @@ describe("coming in by a link for several people", () => {
     ["several people", [200, link]],
     ["one person", [200, { owner: "Bia", role: "member" }]],
     ["someone the server didn't tell of", [200, null]],
+    ["someone a page that isn't its own answers for", [200, {}]],
     ["no one anymore", [200, { owner: "Bia", shared: true }]],
   ])("shows the server's address over an invite for %s", async (_, answer) => {
     // Before the server said anything, and so before any field.

@@ -170,7 +170,8 @@ public struct Pairing: Equatable, Sendable {
     }
 
     /// What reading an invite came to. `tooMany`: the server stopped answering this phone for a while.
-    /// `moved`: the address leads to another one. `unreachable`: no one knows, it didn't say.
+    /// `moved`: the address leads to another one. `unreachable`: no one knows, it didn't say. A page of anything
+    /// else in its place (a hotel's Wi-Fi) says nothing either.
     public enum InviteRead: Equatable, Sendable { case told(InviteInfo), moved, tooMany, unreachable }
 
     /// A status, and the body as a JSON object (nil when it isn't one).
@@ -199,15 +200,16 @@ public struct Pairing: Equatable, Sendable {
         var req = URLRequest(url: c.url!)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.timeoutInterval = 15
-        guard let answer = await send(req, session), answer.status < 500 else { return .unreachable }
+        guard let answer = await send(req, session) else { return .unreachable }
         if moved(answer) { return .moved }
         if answer.status == 429 { return .tooMany }
-        guard answer.status == 200, let o = answer.body else { return .told(InviteInfo(owner: "")) } // it answered, and says nothing of invites
+        // A Tucano always says whose it is.
+        guard answer.status == 200, let o = answer.body, let owner = o["owner"] as? String else { return .unreachable }
         let invited = Invited(o)
         let shared: InviteInfo.Shared? = o["shared"] as? Bool != true ? nil : o["role"] is String ? .open(invited) : .stopped
         let codeTo = o["codeTo"] as? String ?? ""
         let own = shared != nil || codeTo.isEmpty ? nil : InviteInfo.Own(codeTo: codeTo, invited: invited)
-        return .told(InviteInfo(owner: (o["owner"] as? String) ?? "", name: invited.name, shared: shared, own: own))
+        return .told(InviteInfo(owner: owner, name: invited.name, shared: shared, own: own))
     }
 
     /// One step of coming in by email (POST /sign-in, as JSON): what the server answered, or nil when nothing came.
@@ -235,7 +237,8 @@ public struct Pairing: Equatable, Sendable {
         if status == 200, let key = o?["key"] as? String, isKey(key) { return key }
         if let why = o?["error"] as? String, !why.isEmpty { throw RedeemError.said(why) }
         if status == 429 { throw RedeemError.said(String(localized: "Tentativas demais. Espere uns minutos e tente de novo.", bundle: Words.bundle)) }
-        throw status == 400 || status == 410 ? RedeemError.refused : RedeemError.unreachable
+        // A page isn't the server's no.
+        throw o != nil && (status == 400 || status == 410) ? RedeemError.refused : RedeemError.unreachable
     }
 
     /// The one-time code, traded at the server for this phone's own key (POST /pair).

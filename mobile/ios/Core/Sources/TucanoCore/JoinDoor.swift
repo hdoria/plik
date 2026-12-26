@@ -68,7 +68,7 @@ enum Joined: Equatable, Sendable {
         step["invite"] = invite
         step["flow"] = flow
         guard let answer = await say(step) else { return .unreachable }
-        if answer.status == 200 { return .sent(flow: Self.flow(in: answer), resendIn: Self.number("resendIn", in: answer) ?? 0) }
+        if answer.status == 200, let resendIn = Self.number("resendIn", in: answer) { return .sent(flow: Self.flow(in: answer), resendIn: resendIn) }
         if answer.status == 429 { return Self.number("retryIn", in: answer).map(Asked.limited(retryIn:)) ?? .tooMany }
         switch Self.text("error", in: answer) {
         case "email": return .badEmail

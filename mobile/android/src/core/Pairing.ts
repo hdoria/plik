@@ -131,7 +131,7 @@ export class Pairing {
   /**
    * Whose Tucano an invite is for, and what it says before anyone joins. `lang`: the language of the server's words.
    * "too-many": the server stopped answering this phone for a while. "moved": the address leads to another one.
-   * Null: no one knows, it didn't say.
+   * Null: no one knows, it didn't say. A page of anything else in its place (a hotel's Wi-Fi) says nothing either.
    */
   static async inviteInfo(origin: string, invite: string, options: { lang?: string; http?: Http } = {}): Promise<Pairing.InviteInfo | 'moved' | 'too-many' | null> {
     const url = `${root(origin)}?invite=${queryComponent(invite)}${options.lang === undefined ? '' : `&lang=${options.lang}`}`
@@ -143,14 +143,14 @@ export class Pairing {
     }
     if (Pairing.moved(answer)) return 'moved'
     if (answer.status === 429) return 'too-many'
-    if (answer.status >= 500) return null
     const o = answer.status === 200 ? answer.body : null
-    if (o === null) return new Pairing.InviteInfo('', null) // it answered, and says nothing of invites
+    const owner = o === null ? null : string(o, 'owner') // a Tucano always says whose it is
+    if (o === null || owner === null) return null
     const invited = Pairing.Invited.of(o)
     const shared = at(o, 'shared') !== true ? null : string(o, 'role') === null ? 'stopped' : invited
     const codeTo = string(o, 'codeTo') ?? ''
     const own = shared !== null || codeTo === '' ? null : { codeTo, invited }
-    return new Pairing.InviteInfo(string(o, 'owner') ?? '', invited.name, shared, own)
+    return new Pairing.InviteInfo(owner, invited.name, shared, own)
   }
 
   /** The address leads to another one, where the app doesn't go: what is said here lets someone in. */
@@ -194,7 +194,8 @@ export class Pairing {
     const why = answer.body === null ? null : string(answer.body, 'error')
     if (why !== null && why.length > 0) throw new Pairing.RedeemError.Said(why)
     if (answer.status === 429) throw new Pairing.RedeemError.Said(L.t('Tentativas demais. Espere uns minutos e tente de novo.'))
-    throw answer.status === 400 || answer.status === 410 ? new Pairing.RedeemError.Refused() : new Pairing.RedeemError.Unreachable()
+    const no = answer.body !== null && (answer.status === 400 || answer.status === 410) // a page isn't the server's no
+    throw no ? new Pairing.RedeemError.Refused() : new Pairing.RedeemError.Unreachable()
   }
 
   /** The one-time code, traded at the server for this phone's own key (POST /pair). */

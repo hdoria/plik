@@ -56,8 +56,6 @@ public final class JoinDesk: CustomReflectable {
     @ObservationIgnored private var link: Pairing.Invited?
     /// The secret of this request. It goes back as it came, and nowhere else.
     @ObservationIgnored private var flow: String?
-    /// The server said which kind of link it is.
-    @ObservationIgnored private var known = false
     /// The address a yes went for, whose answer never came: it may have an account here by now.
     @ObservationIgnored private var unsure: String?
     /// The invite is spent, maybe by them: a code goes to the email they type, without it.
@@ -79,11 +77,16 @@ public final class JoinDesk: CustomReflectable {
     // The request's secret is in it: never in a log.
     public nonisolated var customMirror: Mirror { Mirror(self, children: [:]) }
 
-    /// Reads the invite, which spends nothing.
+    /// Reads the invite, which spends nothing. Until the server says what it is, nothing is asked, and it may be read again.
     public func open() async {
         guard step == .reading else { return }
         _ = await asking {
-            if case .told(let info) = await door.read() { told(info) } else { told(nil) }
+            switch await door.read() {
+            case .told(let info): told(info)
+            case .moved: problem = .moved
+            case .tooMany: problem = .tooMany
+            case .unreachable: problem = .noAnswer
+            }
             return nil
         }
     }
@@ -93,17 +96,6 @@ public final class JoinDesk: CustomReflectable {
         let name = name.trimmed
         guard step == .one, !name.isEmpty else { return nil }
         return await asking {
-            if !known {
-                // A link for several people takes no name yet: which one is it?
-                switch await door.read() {
-                case .told(let info): told(info)
-                case .moved: problem = .moved
-                case .tooMany: problem = .tooMany
-                case .unreachable: problem = .noAnswer
-                }
-                guard known else { return nil }
-                guard step == .one else { return nil }
-            }
             do {
                 return CameIn(key: try await door.joinOne(name), joined: true)
             } catch {
@@ -216,17 +208,16 @@ public final class JoinDesk: CustomReflectable {
     }
 
     /// What the server said of the invite. Only here is it decided whether it asks for a code: the rest goes by `step`.
-    private func told(_ info: Pairing.InviteInfo?) {
-        known = info != nil
-        owner = info?.owner ?? ""
-        suggested = info?.name
-        codeTo = info?.own?.codeTo
-        switch info?.shared {
+    private func told(_ info: Pairing.InviteInfo) {
+        owner = info.owner
+        suggested = info.name
+        codeTo = info.own?.codeTo
+        switch info.shared {
         case .stopped:
             stop()
             return
         case .open(let said): invited = said
-        case nil: invited = info?.own?.invited
+        case nil: invited = info.own?.invited
         }
         link = invited
         step = invited == nil ? .one : start

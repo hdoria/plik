@@ -106,7 +106,7 @@ struct InviteSheet: View {
 
     private var heading: String {
         switch desk.step {
-        case .reading: String(localized: "Carregando…")
+        case .reading: desk.problem == nil ? String(localized: "Carregando…") : String(localized: "Não deu pra conectar")
         case .one, .name: String(localized: "Como te chamam?")
         case .confirm: String(localized: "Confirme seu e-mail")
         case .email: String(localized: "E-mail")
@@ -134,6 +134,7 @@ struct InviteSheet: View {
 
     private var button: String {
         switch desk.step {
+        case .reading where desk.problem != nil: String(localized: "Tentar de novo")
         case .reading, .one, .name: String(localized: "Entrar no time")
         case .confirm, .email: String(localized: "Receber código")
         case .code: String(localized: "Entrar")
@@ -143,7 +144,7 @@ struct InviteSheet: View {
 
     private var ready: Bool {
         switch desk.step {
-        case .reading: false
+        case .reading: desk.problem != nil
         case .one, .name: !filled(name).isEmpty
         case .email: !filled(email).isEmpty
         case .code: code.count == JoinDesk.codeLength
@@ -157,7 +158,7 @@ struct InviteSheet: View {
         guard ready else { return }
         focus = nil
         switch desk.step {
-        case .reading: break
+        case .reading: Task { await desk.open() }
         case .one: enter { await desk.joinOne(name) }
         case .confirm: Task { await desk.confirm() }
         case .email: Task { await desk.sendCode(email) }
@@ -260,7 +261,7 @@ struct InviteSheet: View {
                     Image("Toucan").resizable().scaledToFill().frame(width: 34, height: 34).clipShape(Circle()).accessibilityHidden(true)
                     Text(by == nil ? String(localized: "Convite pro time") : String(localized: "Você foi convidado pro time"))
                         .font(.system(size: 15)).foregroundStyle(Theme.onInk.opacity(0.78))
-                        .redacted(reason: owner == nil ? .placeholder : [])
+                        .redacted(reason: owner == nil && desk.problem == nil ? .placeholder : [])
                 }
             }
             // The invite tells only who owns it: "Tucano de Eduardo", and where it runs, smaller.

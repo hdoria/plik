@@ -79,7 +79,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
     }
   }
   const go: Record<JoinStep, { title: string; ready: boolean; act: () => void }> = {
-    reading: { title: t('Entrar no time'), ready: false, act: () => {} },
+    reading: { title: desk.problem === null ? t('Entrar no time') : t('Tentar de novo'), ready: desk.problem !== null, act: () => void desk.open() },
     one: { title: t('Entrar no time'), ready: name.trim().length > 0, act: () => void enter(desk.joinOne(name)) },
     confirm: { title: t('Receber código'), ready: true, act: () => void desk.confirm() },
     email: { title: t('Receber código'), ready: email.trim().length > 0, act: () => void desk.sendCode(email) },
@@ -89,7 +89,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
   }
   const { title, ready, act } = go[step]
   const heading: Record<JoinStep, string> = {
-    reading: t('Carregando…'),
+    reading: desk.problem === null ? t('Carregando…') : t('Não deu pra conectar'),
     one: t('Como te chamam?'),
     confirm: t('Confirme seu e-mail'),
     email: t('E-mail'),
@@ -277,7 +277,7 @@ function problemWords(p: JoinProblem): string {
 /** Who invited, to where, and what they come in as when the link says it: the dark card. */
 function Invitation({ pairing, desk, top }: { pairing: Pairing; desk: JoinDesk; top: number }) {
   const T = useTheme()
-  const { owner, invited, step } = desk
+  const { owner, invited, step, problem } = desk
   const by = step === 'stopped' ? null : invited !== null ? invited.by : owner
   const joinsAs = invited?.joinsAs ?? null
   const line = by != null && by.length > 0 ? t('%@ te chamou pro time', by) : owner == null || step === 'stopped' ? t('Convite pro time') : t('Você foi convidado pro time')
@@ -293,7 +293,7 @@ function Invitation({ pairing, desk, top }: { pairing: Pairing; desk: JoinDesk; 
           <Image source={toucan} contentFit="cover" style={{ width: 34, height: 34, borderRadius: 17 }} />
         )}
         {/* Still asking the server: a placeholder's look. */}
-        <Text style={[body(15), { color: alpha(T.onInk, owner == null ? 0.35 : 0.78), flexShrink: 1 }]}>{line}</Text>
+        <Text style={[body(15), { color: alpha(T.onInk, owner == null && problem === null ? 0.35 : 0.78), flexShrink: 1 }]}>{line}</Text>
       </View>
       <View style={{ gap: 4 }}>
         <Text numberOfLines={2} ellipsizeMode="tail" style={[display(30, 'black'), { color: T.onInk }]}>
