@@ -447,11 +447,16 @@ const served = async (
 
 // Code that does this with its way out, on as many calls as it can, and what
 // another environment and the containers say of it meanwhile. took: megabytes
-// each had at most, the link first.
+// each had at most, the link first. files: what the link has open at the end.
 const outlived = async (
   line: RunnerLine,
   does: string
-): Promise<{ asked: number; slowest: number; took: number[] }> => {
+): Promise<{
+  asked: number;
+  files: number;
+  slowest: number;
+  took: number[];
+}> => {
   let asked = 0;
   const reach: Reach = async ({ hostname }) => {
     asked += 1;
@@ -491,9 +496,12 @@ const outlived = async (
     expect(docker(["logs", name]).stderr).toBe("");
     return Math.round(Number(must(docker(peak))) / 1024 / 1024);
   });
+  const link = ["exec", `${PROJECT}-link-1`, "sh", "-c"];
+  const count = "ls /proc/[0-9]*/fd | wc -l";
+  const files = Number(must(docker([...link, count])));
   line.close("net");
   line.close("other");
-  return { asked, slowest, took };
+  return { asked, files, slowest, took };
 };
 
 // Takes the place of a way out's own program, and answers each call in another
@@ -527,7 +535,18 @@ require("node:net").createServer({ allowHalfOpen: true }, (link) => {
       () => link.end('{"ok":true,"host":'),
     ][calls % 7]();
   });
-}).listen("/link/out.sock", () => require("node:fs").chmodSync("/link/out.sock", 0o660));`;
+}).listen("/link/out.sock", () => require("node:fs").chmodSync("/link/out.sock", 0o666));`;
+
+// The same, and hangs up on each call, but never when it is told to let go of one.
+const MUTE = `require("node:fs").rmSync("/link/out.sock", { force: true });
+require("node:net").createServer({ allowHalfOpen: true }, (link) => {
+  link.on("error", () => {}).once("data", (said) => {
+    const { op } = JSON.parse(String(said).split("\\n", 1)[0]);
+    link.resume();
+    if (op === "read") link.destroy();
+    if (op === "look" || op === "open") link.write(op === "look" ? '{"ok":true,"liar":true}\\n' : '{"ok":true}\\n');
+  });
+}).listen("/link/out.sock", () => require("node:fs").chmodSync("/link/out.sock", 0o666));`;
 
 describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
   beforeAll(async () => {
@@ -614,7 +633,8 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
 
   afterAll(() => {
     docker(["rm", "--force", LINK, NEIGHBOUR, SITE]);
-    compose([...MORE, "down", "--volumes", "--timeout", "2"]);
+    const all = ["--profile", "network", "down", "--volumes"];
+    compose([...MORE, ...all, "--timeout", "2"]);
     docker(["network", "rm", "--force", INTERNET]);
     docker(["rmi", ...Object.values(images)]);
   }, 120_000);
@@ -1466,29 +1486,73 @@ GET ${SITE_NAME}/node 0
     180_000
   );
 
-  it("take nothing from the others with a way out that keeps to no rule", async () => {
+  it.each([
+    // Asked by the link, for the few that said where.
+    [
+      "keeps to no rule",
+      LIAR,
+      [1, 600],
+      "while time.time() < until and call.recv(1000000): pass",
+    ],
+    ["lets go of nothing", MUTE, [0, 0], "call.recv(1000)"],
+  ] as const)(
+    "take nothing from the others with a way out that %s",
+    async (_what, taken, [least, most], then) => {
+      await served(async (line) => {
+        for (const box of ["1", "2"]) {
+          const lies = ["exec", "--detach", outOf(box), "node", "-e", taken];
+          must(docker(lies));
+          const who = `require("node:net").connect("/link/out.sock").on("data", (d) => { console.log(String(d)); process.exit(); }).write('{"op":"look"}\\n')`;
+          // oxlint-disable-next-line no-await-in-loop -- one after the other
+          await vi.waitFor(() => {
+            const said = docker(["exec", outOf(box), "node", "-e", who]);
+            expect(said.stdout).toContain("liar");
+          }, 10_000);
+        }
+        const { asked, files, slowest, took } = await outlived(
+          line,
+          `
+call.sendall(b"CONNECT ${SITE_NAME}:80 HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n")
+${then}`
+        );
+        expect(slowest).toBeLessThan(2000);
+        expect(asked).toBeGreaterThanOrEqual(least);
+        expect(asked).toBeLessThanOrEqual(most);
+        expect(files).toBeLessThan(1000);
+        expect(took[0]).toBeLessThan(FAST);
+      }, true);
+    },
+    180_000
+  );
+
+  it("get their way out back as it was made, whatever was left in its folder", async () => {
     await served(async (line) => {
       for (const box of ["1", "2"]) {
-        const lies = ["exec", "--detach", outOf(box), "node", "-e", LIAR];
-        must(docker(lies));
-        const who = `require("node:net").connect("/link/out.sock").on("data", (d) => { console.log(String(d)); process.exit(); }).write('{"op":"look"}\\n')`;
-        // oxlint-disable-next-line no-await-in-loop -- one after the other
-        await vi.waitFor(() => {
-          const said = docker(["exec", outOf(box), "node", "-e", who]);
-          expect(said.stdout).toContain("liar");
-        }, 10_000);
+        const does = (command: string) =>
+          docker(["exec", outOf(box), "sh", "-c", command]);
+        expect(does("chmod 700 /link || chgrp 10003 /link").code).not.toBe(0);
+        must(
+          does(
+            "mkdir -p /link/a/b/c && touch /link/a/b/file && ln -s / /link/a/root && chmod 0 /link/a/b/c /link/a/b /link/a"
+          )
+        );
+        must(docker(["restart", "--time", "1", outOf(box)]));
       }
-      const { asked, slowest, took } = await outlived(
-        line,
-        `
-call.sendall(b"CONNECT ${SITE_NAME}:80 HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n")
-while time.time() < until and call.recv(1000000): pass`
+      await vi.waitFor(() => {
+        const left = docker(["exec", outOf("2"), "ls", "/link"]);
+        expect(left.stdout).toBe("out.sock\n");
+      }, 20_000);
+      const o = { ms: 60_000 };
+      const net = { env: "net", lifeMs: 60_000, network: true } as const;
+      await line.ask({ ...net, op: "open" }, "code", { ...o, reach: anywhere });
+      const command = `curl -sS http://${SITE_NAME}/plain`;
+      const { ran } = await line.ask(
+        { command, env: "net", op: "run", output: 100, timeoutMs: 10_000 },
+        "code",
+        o
       );
-      expect(slowest).toBeLessThan(2000);
-      // Asked by the link, for the few that said where.
-      expect(asked).toBeGreaterThan(0);
-      expect(asked).toBeLessThan(600);
-      expect(took[0]).toBeLessThan(FAST);
+      expect(ran?.stdout).toBe(`GET ${SITE_NAME}/plain 0`);
+      line.close("net");
     }, true);
   }, 180_000);
 

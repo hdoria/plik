@@ -6,7 +6,13 @@
 // It serves one environment and then exits, and Docker starts it again. Unlike a
 // box, nothing else in the container ends it: see "What this doesn't stop" in
 // docs/agent-computers.md.
-import { chmodSync, readdirSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  readdirSync,
+  rmdirSync,
+  unlinkSync,
+} from "node:fs";
 import { createServer } from "node:net";
 
 import { Leading } from "./leading.ts";
@@ -30,12 +36,23 @@ const leading = new Leading({ leave });
 server.on("connection", (link) => {
   void leading.serve(link);
 });
-// The folder outlives this program while the link holds it.
-for (const name of readdirSync(DOOR)) {
-  rmSync(`${DOOR}/${name}`, { force: true, recursive: true });
-}
+// The folder outlives this program while the link holds it, and so does what
+// was left there, under any name and with any mode.
+const clear = (folder: Buffer): void => {
+  for (const name of readdirSync(folder, { encoding: "buffer" })) {
+    const at = Buffer.concat([folder, Buffer.from("/"), name]);
+    if (lstatSync(at).isDirectory()) {
+      chmodSync(at, 0o700);
+      clear(at);
+      rmdirSync(at);
+    } else {
+      unlinkSync(at);
+    }
+  }
+};
+clear(Buffer.from(DOOR));
 server.listen(SOCKET, () => {
-  // Its folder gives it the link's group.
-  chmodSync(SOCKET, 0o660);
+  // For the link, which only passes through the folder. Nobody else has it.
+  chmodSync(SOCKET, 0o666);
 });
 process.once("SIGTERM", () => process.exit(0));

@@ -75,6 +75,9 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     cpus: 0.5
+    # Many times what it uses with every box and way out as busy as may be.
+    ulimits:
+      nofile: 4096
     # Two copies of the largest file for each box, and the garbage of those before.
     mem_limit: 512m
     pids_limit: 64
@@ -119,12 +122,12 @@ x-door: &door
     device: tmpfs
     o: size=64k,nr_inodes=16,uid=0,gid=10001,mode=2750
 
-# The same, where only a way out can write.
+# The same for a way out, which can write in it and not change the folder itself. The link only passes through.
 x-out-door: &out-door
   driver_opts:
     type: tmpfs
     device: tmpfs
-    o: size=64k,nr_inodes=16,uid=10003,gid=10001,mode=2750
+    o: size=64k,nr_inodes=16,uid=0,gid=10003,mode=0771
 
 volumes:
   code-1: *door

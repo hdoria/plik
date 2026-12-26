@@ -15,6 +15,8 @@ import type { BoxKind } from "./protocol.ts";
 const SHORT_MS = 10_000;
 // To look a name up and to connect to the place, which has ten of them.
 const GO_MS = 25_000;
+// Calls it may be told to let go of at once, while it says nothing back.
+const MOST_DROPS = 8;
 
 // A call of the code's that was read, and where it wants to go.
 export interface Read {
@@ -29,6 +31,7 @@ export class Out {
   private readonly door: Door;
   // The connection it serves an environment as long as.
   private lease: { env: string; link: Socket } | undefined;
+  private dropping = 0;
 
   constructor(kind: BoxKind, name: string, door: Door) {
     this.kind = kind;
@@ -77,14 +80,21 @@ export class Out {
   }
 
   // Hands over what the call says, from its first byte. invalid: it isn't a
-  // request. timeout: it didn't say it all in time.
-  async read(env: string, id: string, call: Socket, ms: number): Promise<Read> {
+  // request. timeout: it didn't say it all in time. signal: nobody waits for it.
+  async read(
+    env: string,
+    id: string,
+    call: Socket,
+    ms: number,
+    signal?: AbortSignal
+  ): Promise<Read> {
     let line: Socket | undefined;
     const { host, port } = await this.tell({ env, id, op: "read" }, ms, {
       data: call,
       hand: (link) => {
         line = link;
       },
+      signal,
     });
     if (
       line === undefined ||
@@ -97,8 +107,14 @@ export class Out {
     return { host, line, port };
   }
 
-  async go(env: string, id: string, kept: Range[]): Promise<Went> {
-    const said = await this.tell({ env, id, kept, op: "go" }, GO_MS);
+  async go(
+    env: string,
+    id: string,
+    kept: Range[],
+    signal?: AbortSignal
+  ): Promise<Went> {
+    const request = { env, id, kept, op: "go" } as const;
+    const said = await this.tell(request, GO_MS, { signal });
     const went = WENT.find((one) => one === said.went);
     if (went === undefined) {
       throw new BoxError("broken");
@@ -106,9 +122,24 @@ export class Out {
     return went;
   }
 
-  // Never waited for: it ends with the environment at the latest.
+  // Never waited for: it ends with the environment at the latest. One that
+  // doesn't listen isn't told of more. It finds out by itself, a bit later,
+  // since the call's own line is gone too.
   drop(env: string, id: string): void {
-    this.tell({ env, id, op: "drop" }, SHORT_MS).catch(() => null);
+    if (this.dropping < MOST_DROPS) {
+      this.dropping += 1;
+      void this.dropped(env, id);
+    }
+  }
+
+  private async dropped(env: string, id: string): Promise<void> {
+    try {
+      await this.tell({ env, id, op: "drop" }, SHORT_MS);
+    } catch {
+      // It may have ended.
+    } finally {
+      this.dropping -= 1;
+    }
   }
 }
 

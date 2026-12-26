@@ -30,7 +30,8 @@ export interface WayOutOptions {
   kept: () => Promise<KeptFrom>;
   out: Pick<AnyOut, "drop" | "go" | "kind" | "read">;
   // For tests: how long the head of a request may take, how long a call may say
-  // nothing, and the most bytes.
+  // nothing, before and after the site has said it all, and the most bytes.
+  halfMs?: number;
   headMs?: number;
   idleMs?: number;
   most?: number;
@@ -206,21 +207,24 @@ export class WayOut {
     call.setTimeout(this.o.idleMs ?? IDLE_MS, () => {
       call.destroy();
     });
+    const gone = new AbortController();
     call.once("close", () => {
+      gone.abort();
       // The line doesn't end by itself, and the way out may be at the site
       // still, with nothing to tell it.
       line?.destroy();
       out.drop(env, id);
     });
     try {
-      const read = await out.read(env, id, call, this.o.headMs ?? HEAD_MS);
+      const head = this.o.headMs ?? HEAD_MS;
+      const read = await out.read(env, id, call, head, gone.signal);
       ({ line } = read);
-      const way = await this.way(id, read, call);
+      const way = await this.way(id, read, call, gone.signal);
       if (way === "open") {
         // What the code says goes there since it was read, and goes on for as
         // long as it does once the site has said it all.
         await pipeline(line, call);
-        call.setTimeout(HALF_MS);
+        call.setTimeout(this.o.halfMs ?? HALF_MS);
         await finished(line);
       } else {
         say(call, way);
@@ -295,7 +299,8 @@ export class WayOut {
   private async way(
     id: string,
     { host, port }: Read,
-    call: Socket
+    call: Socket,
+    signal: AbortSignal
   ): Promise<Way> {
     const url = placeUrl(host, port);
     if (url === undefined) {
@@ -313,7 +318,7 @@ export class WayOut {
       if (names.has(plainName(bareName(url)))) {
         return this.keptFrom(url, "inside");
       }
-      const went = await this.o.out.go(this.o.env, id, ranges);
+      const went = await this.o.out.go(this.o.env, id, ranges, signal);
       return went === "inside" ? this.keptFrom(url, went) : went;
     } catch {
       return "failed";

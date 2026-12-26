@@ -175,6 +175,119 @@ describe("a way out that was taken over", () => {
     await expect(hears()).resolves.toContain("502");
   });
 
+  it("waits only so long for one that never says how it went", async () => {
+    does.read = (link) => {
+      link.write(lineOf(PLACE));
+    };
+    const asked = vi.fn<(link: Socket) => void>();
+    does.go = asked;
+    vi.useFakeTimers({ toFake: ["clearTimeout", "setTimeout"] });
+    try {
+      open();
+      const heard = hears();
+      await vi.waitUntil(() => asked.mock.calls.length > 0);
+      vi.advanceTimersByTime(25_000);
+      vi.useRealTimers();
+      await expect(heard).resolves.toContain("502");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["read", "go"])(
+    "holds nothing of the calls that are gone, silent at each %s",
+    async (silent) => {
+      const links = new Set<Socket>();
+      const came = vi.fn<(link: Socket) => void>();
+      const mute = (link: Socket): void => {
+        came(link);
+        links.add(link.resume());
+        link.once("end", () => {
+          links.delete(link);
+        });
+      };
+      does.read = (link) => {
+        link.write(lineOf(PLACE));
+      };
+      Object.assign(does, { drop: () => {}, [silent]: mute });
+      open();
+      for (let n = 1; n <= 60; n += 1) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        const one = await code();
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await vi.waitFor(() => {
+          expect(came).toHaveBeenCalledTimes(n);
+        }, 5000);
+        one.resetAndDestroy();
+      }
+      await vi.waitFor(() => {
+        expect(links.size).toBe(0);
+      });
+    },
+    20_000
+  );
+
+  it("is told of few calls to let go of, while it says nothing back", async () => {
+    const told: Socket[] = [];
+    does.drop = (link) => {
+      told.push(link);
+    };
+    const out = new Out("code", "1", behind.door);
+    for (let n = 0; n < 60; n += 1) {
+      out.drop("env", `${n}`);
+    }
+    await pause(200);
+    expect(told).toHaveLength(8);
+    for (const link of told) {
+      link.end(lineOf({ ok: true }));
+    }
+    await vi.waitFor(() => {
+      out.drop("env", "again");
+      expect(told.length).toBeGreaterThan(8);
+    });
+  });
+
+  it("is hung up on when it says no place", async () => {
+    let link: Socket | undefined;
+    does.read = (one) => {
+      link = one.resume();
+      one.write(lineOf({ ...PLACE, port: "443" }));
+    };
+    open();
+    // Whoever called keeps its side open.
+    await once(await code(), "data");
+    await vi.waitFor(() => {
+      expect(link?.readableEnded).toBeTruthy();
+    });
+  });
+
+  it("is hung up on once it ends an environment first", async () => {
+    let link: Socket | undefined;
+    does.open = (one) => {
+      link = one.resume();
+      one.end(lineOf({ ok: true }));
+    };
+    await new Out("code", "1", behind.door).open("env");
+    await vi.waitFor(() => {
+      expect(link?.readableEnded).toBeTruthy();
+    });
+  });
+
+  it("ends a call the code says nothing more in, soon after the site did", async () => {
+    let link: Socket | undefined;
+    does.read = (one) => {
+      link = one.resume();
+      one.write(lineOf(PLACE));
+      one.end("all of it");
+    };
+    open({ halfMs: 100 });
+    const call = await code();
+    await once(call.resume(), "end");
+    await vi.waitFor(() => {
+      expect(link?.readableEnded).toBeTruthy();
+    });
+  });
+
   it("passes on nothing it says before the server said yes", async () => {
     does.read = (link) => {
       link.write(lineOf(PLACE));

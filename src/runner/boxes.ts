@@ -40,12 +40,13 @@ export class Box {
       SHORT_MS,
       {
         hand: (link) => {
-          this.lease = { env, link: link.resume() };
-          // The box ended first. Its half of the connection is not enough to
-          // close this one.
-          link.once("end", () => {
+          this.lease = { env, link };
+          const stop = (): void => {
             link.destroy();
-          });
+          };
+          // The box ended first, and its half of the connection is not enough
+          // to close this one. Or it says what nobody asked for.
+          link.once("end", stop).on("data", stop);
         },
       }
     );
