@@ -4,7 +4,6 @@ import {
   type DecodableLike,
   type JSON,
   Agent as AgentModel,
-  Approval as ApprovalModel,
   Artifact as ArtifactModel,
   at,
   Connector as ConnectorModel,
@@ -144,7 +143,6 @@ export type Event =
   | { readonly kind: 'conversation'; readonly conversation: ConversationModel }
   | { readonly kind: 'conversationRemoved'; readonly id: string }
   | { readonly kind: 'messagesRemoved'; readonly ids: readonly string[] }
-  | { readonly kind: 'approval'; readonly approval: ApprovalModel }
   | { readonly kind: 'routine'; readonly routine: RoutineModel }
   | { readonly kind: 'routineRemoved'; readonly id: string }
   /** They changed, and the list has to be read again. */
@@ -231,10 +229,6 @@ export const Event = {
         return { kind: 'conversationRemoved', id: id() }
       case 'messages_removed':
         return { kind: 'messagesRemoved', ids: ((v): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []))(at(o, 'ids')) }
-      case 'approval': {
-        const approval = field('approval', ApprovalModel)
-        return approval === null ? null : { kind: 'approval', approval }
-      }
       case 'routine': {
         const routine = field('routine', RoutineModel)
         return routine === null ? null : { kind: 'routine', routine }

@@ -46,6 +46,8 @@ public struct InviteRights: Decodable, Equatable, Sendable {
     public var issues: Bool { reads && !limited }
     /// Says what a member's invite lets them see.
     public var scopes: Bool { role == "owner" || role == "admin" }
+    /// Knows of the link that lets several people in, and turns it off (the server's `sharedInvite`): the owner and administrators.
+    public var shares: Bool { reads && scopes }
     /// The roles they may invite to: an administrator's is the owner's alone.
     public var roles: [InviteRole] { role == "owner" ? [.member, .admin] : [.member] }
     /// Could still make this one: when they can't, the server takes it back (inviteRefusal, src/core/postgres/administration.ts).
@@ -173,6 +175,13 @@ public struct InviteDraft: Equatable, Sendable {
     public var teams: [String] = []
 
     public init() {}
+
+    /// The same choices for a link that lets several people in: members, and nothing of who they are.
+    public var forSeveral: InviteDraft {
+        var d = self
+        (d.role, d.name, d.about, d.email) = (.member, "", "", "")
+        return d
+    }
 
     public mutating func flip(_ kind: WritableKeyPath<InviteDraft, [String]>, _ id: String) {
         if let i = self[keyPath: kind].firstIndex(of: id) { self[keyPath: kind].remove(at: i) } else { self[keyPath: kind].append(id) }

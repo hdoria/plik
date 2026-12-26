@@ -1,4 +1,5 @@
 import { type AiChoice, decodeChoice, sameChoice } from './AiOptions'
+import { type Choice, isOn, noChoice } from './ChannelAgents'
 import { type Agent, type Conversation, type JSON, type Person, arr, at, bool, deepEqual, obj, str } from './Models'
 import { asServerKeeps } from './Names'
 
@@ -32,21 +33,19 @@ export type AgentFields = {
   readonly testing: boolean
   /** Null: the installation's default. */
   readonly ai: AiChoice | null
-  readonly channels: ReadonlySet<string>
+  /** The channels the person put it in, and took it out of, in this form: the others are as they are. */
+  readonly channels: Choice
 }
 
 /** A new agent, before anything is typed: what the server gives one that says nothing. */
 export const newAgent: AgentFields = {
-  name: '', handle: '', role: '', instructions: '', look: { color: 'teal' }, effort: 'low', web: false, wiki: 'none', testing: false, ai: null, channels: new Set(),
+  name: '', handle: '', role: '', instructions: '', look: { color: 'teal' }, effort: 'low', web: false, wiki: 'none', testing: false, ai: null, channels: noChoice,
 }
 
 /** What the form of a new agent opens with: in test first, as on the page. */
 export const firstAsked: AgentFields = { ...newAgent, testing: true }
 
-const channelsOf = (agentId: string, conversations: readonly Conversation[]): string[] =>
-  conversations.filter((c) => c.isChannel && c.members.includes(agentId)).map((c) => c.id)
-
-export function agentFields(a: Agent, conversations: readonly Conversation[]): AgentFields {
+export function agentFields(a: Agent): AgentFields {
   const finish = str(at(a.raw, 'avatarFinish'))
   return {
     name: a.name,
@@ -64,7 +63,7 @@ export function agentFields(a: Agent, conversations: readonly Conversation[]): A
     wiki: str(at(a.raw, 'wiki')) ?? newAgent.wiki,
     testing: inTest(a),
     ai: decodeChoice(at(a.raw, 'ai')),
-    channels: new Set(channelsOf(a.id, conversations)),
+    channels: noChoice,
   }
 }
 
@@ -137,15 +136,15 @@ export function changes(id: string, was: AgentFields, now: AgentFields): Params 
 }
 
 /**
- * The channels the person turned on or off for this agent, each with its whole list of agents:
- * `setChannelMembers` replaces it. The others come from the channel as it is now, not as it was when
- * the form opened, so saving takes no one else out; and a channel that already is as asked is left out.
+ * The channels the person put this agent in or took it out of, each with only that: its other agents are not said, so
+ * saving changes none of them. A channel that already is as asked is left out.
  */
-export function channelChanges(agentId: string, was: AgentFields, now: AgentFields, conversations: readonly Conversation[]): { id: string; agentIds: string[] }[] {
+export function channelChanges(agentId: string, f: AgentFields, conversations: readonly Conversation[]): { id: string; choice: Choice }[] {
   return conversations.flatMap((c) => {
-    const on = now.channels.has(c.id)
-    if (!c.isChannel || on === was.channels.has(c.id) || on === c.members.includes(agentId)) return []
-    return [{ id: c.id, agentIds: on ? [...c.members, agentId] : c.members.filter((id) => id !== agentId) }]
+    const now = c.members.includes(agentId)
+    const on = isOn(f.channels, c.id, now)
+    if (!c.isChannel || on === now) return []
+    return [{ id: c.id, choice: on ? { add: [agentId], remove: [] } : { add: [], remove: [agentId] } }]
   })
 }
 
@@ -173,7 +172,7 @@ export const agreed = (theirs: AgentFields, named: readonly SentField[]): Partia
  */
 export function overwritten(was: AgentFields, now: AgentFields, current: Agent, ...known: readonly Partial<AgentFields>[]): SentField[] {
   const sent = changes(current.id, was, now) ?? {}
-  const theirs = agentFields(current, [])
+  const theirs = agentFields(current)
   return (Object.keys(sameField) as SentField[]).filter((field) => field in sent && ![was, now, ...known].some((mine) => sameField[field]({ ...was, ...mine }, theirs)))
 }
 
@@ -248,7 +247,7 @@ export const mayBeMade = (lost: LostCreation | null, name: string, me: Person | 
 
 /** Why an agent just made isn't shown: this person has no access to it, or the agents couldn't be read after it (`read`). */
 export const unseen = (f: AgentFields, read: boolean): 'no-access' | 'not-read' | 'not-read-nor-placed' =>
-  read ? 'no-access' : f.testing || f.channels.size === 0 ? 'not-read' : 'not-read-nor-placed'
+  read ? 'no-access' : f.testing || f.channels.add.length === 0 ? 'not-read' : 'not-read-nor-placed'
 
 /** What an AI service made of a job described in the person's words (`draftAgent`). It saves nothing. */
 export class JobDraft {

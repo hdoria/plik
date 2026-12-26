@@ -273,6 +273,7 @@ struct PeopleContent: View {
             .card()
 
             if let rights = access.rights(store.me), rights.reads, store.serves("openInvites") { InvitesCard(store: store, rights: rights) }
+            if let rights = access.rights(store.me), rights.shares, store.serves("sharedInvite") { SharedInviteCard(store: store, rights: rights) }
 
             VStack(alignment: .leading, spacing: 8) {
                 if store.isOwner {

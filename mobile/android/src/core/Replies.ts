@@ -331,16 +331,26 @@ export class ReplyBook {
       .sort((a, b) => (b.proposal?.createdAt ?? 0) - (a.proposal?.createdAt ?? 0))
   }
 
-  /** The server took a decision, on this reply's proposal when it is given: a read already on its way is from before it. */
+  /**
+   * The server took a decision, on this reply's proposal when it is given: a read already on its way is from before it.
+   * One that waits no more stays: the news of how it ended came first.
+   */
   decided(conversationId: string, replyId: string | null = null): void {
     this.told.set(conversationId, ++this.clock)
     const list = this.lists.get(conversationId)
-    if (list !== undefined) this.lists.set(conversationId, list.map((r) => (r.id === replyId ? r.with({ proposal: null }) : r)))
+    if (list !== undefined) this.lists.set(conversationId, list.map((r) => (r.id === replyId && r.proposal?.waits === true ? r.with({ proposal: null }) : r)))
   }
 
   /** A decision went up and how it ended couldn't be read: `cleared` says it once it is here. */
   doubt(conversationId: string, proposalId: string): void {
     this.doubts.set(proposalId, conversationId)
+  }
+
+  /** What to say of one that was decided: how it is by now. One a service still runs is told again once it ends (`cleared`). */
+  saying(conversationId: string, decided: ToolProposal): ToolProposal {
+    const p = this.proposal(conversationId, decided.id) ?? decided
+    if (p.status === 'running') this.doubt(conversationId, p.id)
+    return p
   }
 
   /** Nobody has to be told how that one ended any more. False when it wasn't in doubt. */

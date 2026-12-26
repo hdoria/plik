@@ -15,7 +15,7 @@ struct LiveTests {
         guard case .hello = first else { Issue.record("no hello: \(String(describing: first))"); return }
         let started = Date()
         let snap = try await link.call("snapshot", as: Snapshot.self)
-        print("snapshot in \(Int(Date().timeIntervalSince(started) * 1000)) ms: \(snap.agents.count) agents, \(snap.conversations.count) conversations, \(snap.messages.count) messages, \(snap.approvals.count) approvals, \(snap.routines.count) routines, \(snap.memories.count) memories")
+        print("snapshot in \(Int(Date().timeIntervalSince(started) * 1000)) ms: \(snap.agents.count) agents, \(snap.conversations.count) conversations, \(snap.messages.count) messages, \(snap.routines.count) routines, \(snap.memories.count) memories")
         #expect(!snap.agents.isEmpty && !snap.messages.isEmpty)
         #expect(snap.messages.allSatisfy { !$0.id.isEmpty })
         let wiki = try await link.call("wiki", as: WikiIndex.self)

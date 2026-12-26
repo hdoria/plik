@@ -27,6 +27,7 @@ import { L } from '../../shared/lang'
 import type { Params } from '../../shared/rpc'
 import type { Person, WikiSource } from '../../shared/types'
 import { effectiveAccess, seenByAll } from '../../shared/doc-access'
+import { cut } from '../clip'
 import { addWikiFile, lockWiki, publishedSource } from './wiki-sources'
 import { NAME_LOCK } from './person-names'
 import { invites, sharedInvites } from './schema'
@@ -651,7 +652,7 @@ export class PostgresDocuments {
         .where(and(eq(documents.id, d.id), eq(documents.version, d.version), eq(documents.status, 'review')))
         .returning(META)
       if (!row) return refuse(L('core.docsStatus.newVersionOfThisFileArrived'))
-      await db.insert(documentEvents).values({ documentId: d.id, at: now, byPerson: me, action: input.ok ? 'approved' : 'changes-asked', detail: input.ok ? String(d.version) : note.slice(0, EVENT_NOTE_MAX) })
+      await db.insert(documentEvents).values({ documentId: d.id, at: now, byPerson: me, action: input.ok ? 'approved' : 'changes-asked', detail: input.ok ? String(d.version) : cut(note, EVENT_NOTE_MAX).text })
       return { value: docFromRow(row), touched: [d.folderId] }
     })).value
   }

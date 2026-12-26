@@ -15,7 +15,6 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { MaterialIconsRound } from './IconFont';
-import * as Haptics from 'expo-haptics';
 import Svg, { Defs, G, Mask, Path, Rect } from 'react-native-svg';
 import { alpha, body, display, sp, useTheme, type Color, type Palette } from './Theme';
 import { t } from './L10n';
@@ -455,7 +454,8 @@ export function BigField({
   onDone = () => {},
   testID,
   autoFocus,
-}: {
+  ...rest
+}: Pick<TextInputProps, 'autoComplete' | 'autoCorrect' | 'editable' | 'keyboardType' | 'accessibilityLabel'> & {
   placeholder: string;
   value: string;
   onValueChange: (v: string) => void;
@@ -487,6 +487,7 @@ export function BigField({
         onFocusChange={setFocused}
         testID={testID}
         autoFocus={autoFocus}
+        {...rest}
       />
     </View>
   );
@@ -625,61 +626,6 @@ export function WorkingRing({ color, corner = 14, width = 2.5, size, style }: { 
         </G>
       </Svg>
     </Animated.View>
-  );
-}
-
-/**
- * Approve by holding, for what can't be undone (an e-mail sent, a payment): a slip of the thumb
- * doesn't count. The fill takes 1.2 s; letting go before resets it.
- */
-export function HoldToApprove({ onApprove }: { onApprove: () => void }) {
-  const T = useTheme();
-  const [holding, setHolding] = useState(false);
-  const [past, setPast] = useState(false); // progress > 0.5: the words turn white
-  const progress = useRef(new Animated.Value(0)).current;
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const label = t('Segure pra aprovar');
-  const approve = useRef(onApprove);
-  approve.current = onApprove;
-
-  useEffect(() => {
-    const sub = progress.addListener(({ value }) => setPast(value > 0.5));
-    return () => progress.removeListener(sub);
-  }, [progress]);
-
-  useEffect(() => {
-    Animated.timing(progress, holding ? { toValue: 1, duration: 1200, easing: Easing.linear, useNativeDriver: false } : { toValue: 0, duration: 300, easing: standard, useNativeDriver: false }).start();
-    if (!holding) return;
-    if (Platform.OS === 'android') void Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Long_Press).catch(() => {});
-    else void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      setHolding(false);
-      if (Platform.OS === 'android') void Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Confirm).catch(() => {});
-      else void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      approve.current();
-    }, 1200);
-    return () => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } };
-  }, [holding, progress]);
-
-  const fg = past ? '#ffffff' : T.danger;
-  return (
-    <Pressable
-      onPressIn={() => setHolding(true)}
-      onPressOut={() => setHolding(false)}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityActions={[{ name: 'activate' }]}
-      onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'activate') onApprove(); }}
-      style={{ alignSelf: 'stretch', height: 58, borderRadius: PILL, overflow: 'hidden', backgroundColor: alpha(T.danger, 0.15), justifyContent: 'center' }}
-    >
-      <Animated.View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: T.danger, width: progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }} />
-      <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center' }}>
-        <Icon name={Icons.TouchApp} size={20} color={fg} />
-        <View style={{ width: 8 }} />
-        <Text style={[body(18, 'bold'), { color: fg }]}>{holding ? t('Segure…') : label}</Text>
-      </View>
-    </Pressable>
   );
 }
 

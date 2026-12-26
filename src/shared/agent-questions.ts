@@ -8,6 +8,7 @@
 // questionClientId gives, so sending it again writes it once, and a second, different answer to the same question is
 // refused. Any other message of theirs in that DM while the question waits answers it too, since the agent reads it
 // next. Each answer starts the agent's next reply, which reads the question and the answer from the conversation.
+import { cut } from './cut'
 import { MAX_OPTIONS, MAX_QUESTIONS, MAX_QUESTION_LENGTH, parseQuestions, questionsAsText, type Answer, type Decision } from './questions'
 import type { FunctionTool, ToolCall } from './tool-approvals'
 
@@ -116,9 +117,9 @@ export function questionOf(calls: readonly ToolCall[], limits: QuestionLimits = 
 // conversation keeps it, so the question reads the same after the card is gone, and the agent reads it next time.
 export function questionMessage(q: Question, said: string, max: number): string {
   const asked = q.decisions ? questionsAsText(q.decisions) : [q.question, ...q.choices.map((c) => `- ${c}`)].join('\n')
-  const before = q.decisions ? said.trim().slice(0, Math.max(0, max - asked.length - 2)) : said.trim()
+  const before = q.decisions ? cut(said.trim(), Math.max(0, max - asked.length - 2)).text : said.trim()
   const text = before && !before.includes(q.question) ? `${before}\n\n${asked}` : asked
-  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text
+  return text.length > max ? `${cut(text, max - 1).text.trimEnd()}…` : text
 }
 
 // open: waiting. answered: a message of whoever asked came after it. declined: they declined it from the card.

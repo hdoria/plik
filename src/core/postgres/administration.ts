@@ -46,6 +46,7 @@ import { isPersonPictureContent } from '../../shared/person-picture'
 import { type PeopleAndRoles, readableBy } from '../../shared/people-view'
 import { signInEmail } from '../../shared/sign-in-email'
 import type { PersonAccess, Role } from '../../shared/types'
+import { cut } from '../clip'
 import { cleanName, hashSecret, INVITE_DAYS, MAX_NAME, nameLongError, nameTakenError, newInviteCode } from '../people-rules'
 import { isAdmin, ownerError } from '../policy-people'
 import type { PlanAccount } from '../engines/plan-accounts'
@@ -723,7 +724,7 @@ export class PostgresAdministration {
       const clean = typeof p.name === 'string' ? cleanName(p.name) : ''
       if (!clean) refuse('invalid', L('core.people.tellUsYourName'))
       if (clean.length > MAX_NAME) refuse('name-long')
-      const about = typeof p.about === 'string' ? p.about.trim().slice(0, 500) : null
+      const about = typeof p.about === 'string' ? cut(p.about.trim(), 500).text : null
       await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
       if (clean !== actor.name && (await nameTaken(c, clean, actor.id))) refuse('name-taken')
       const { rows } = await c.query<{ name: string; prefs: Record<string, unknown> }>(
@@ -917,7 +918,7 @@ export class PostgresAdministration {
       const invite = await c.query<{ first: boolean }>(
         `INSERT INTO invites (hash, role, name, about, created_by, created_at, expires_at, access, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING NOT EXISTS (SELECT 1 FROM invites WHERE hash <> $1) AND NOT EXISTS (SELECT 1 FROM shared_invites) AS first`,
-        [id, p.role, name || null, (typeof p.about === 'string' ? p.about : '').trim().slice(0, 500), actor.id, now, expiresAt, access, email]
+        [id, p.role, name || null, cut((typeof p.about === 'string' ? p.about : '').trim(), 500).text, actor.id, now, expiresAt, access, email]
       )
       await keepTeams(c, id, teams)
       await audit(c, { actor: actor.id, kind: 'invite.created', target: id, detail: { role: p.role, ...(teams.length > 0 ? { teams } : {}) }, at: now })

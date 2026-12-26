@@ -432,6 +432,7 @@ The client gives each send a `clientId`. The server records a receipt for that p
 | `TUCANO_OPENAI_API_KEY` | none | Server-only OpenAI key for agent replies. Keep it out of the browser and the brand directory. Not needed when providers are [connected in the app](postgres-agents.md#ai-providers) |
 | `TUCANO_OPENAI_MODEL` | `gpt-5.4-mini` | Model for these replies, until an administrator picks another default |
 | `TUCANO_CONNECTOR_INTERNAL_ORIGINS` | none | Servers inside the company's network that [connectors](postgres-connectors.md#the-servers-network) may reach: origins separated by commas |
+| `TUCANO_AGENT_NETWORK` | off | `1` lets a person approve the internet for one answer of an agent with [a computer](agent-computers.md#ask-for-the-internet). Read there why to leave it off for now |
 | `TUCANO_SMTP_*` | none | The SMTP server that sends the codes: see [signing in by email](#signing-in-by-email) |
 | `TUCANO_AI_PROCESSES` | `2` | How many calls to [subscriptions](#subscriptions) run at once, from 1 to 32. The others wait their turn |
 | `TUCANO_AI_PROCESS_MEMORY` | `384` | The memory one of those calls may use, in MB, up to 8192. A call that goes over is ended |

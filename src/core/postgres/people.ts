@@ -17,6 +17,7 @@ import { inLang, isLang, L, type Lang } from '../../shared/lang'
 import { isPersonPictureContent } from '../../shared/person-picture'
 import { maskedEmail } from '../../shared/sign-in-email'
 import type { Invite, InviteInfo, Person, PersonAccess, Role, Settings } from '../../shared/types'
+import { cut } from '../clip'
 import { cleanName, hashSecret, MAX_NAME, nameLongError, nameTakenError, newKey } from '../people-rules'
 import { setEmail } from './person-emails'
 import { openInviteById, openSharedInvite } from './invite-rows'
@@ -297,7 +298,7 @@ export class PostgresPeople {
       if (clean.length > MAX_NAME) return 'nameLong'
       await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
       if (await nameTaken(c, clean)) return 'nameTaken'
-      const about = typeof more.about === 'string' ? more.about.trim().slice(0, 500) : invite.about
+      const about = typeof more.about === 'string' ? cut(more.about.trim(), 500).text : invite.about
       const by = (await c.query<{ name: string }>('SELECT name FROM people WHERE id = $1 AND active', [invite.created_by])).rows[0]
       const view = await this.viewModeOf(c, invite.created_by)
       // They start on the welcome, once, see the chat as whoever invited them does (Leve or Completo), in the

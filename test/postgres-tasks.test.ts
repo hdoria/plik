@@ -180,6 +180,10 @@ describe.skipIf(!PROOF)('the board to-dos on PostgreSQL', () => {
       notes: 'y'.repeat(9000)
     })
     expect([long.title.length, long.notes?.length]).toEqual([300, 8000])
+    // An emoji the cut falls in goes whole.
+    const emoji = await s.tasks.save(ana, { title: `${'x'.repeat(299)}😀`, notes: `${'y'.repeat(7999)}😀` })
+    expect(emoji).toMatchObject({ title: 'x'.repeat(299), notes: 'y'.repeat(7999) })
+    await expect(s.tasks.remove(ana, emoji.id)).resolves.toBeTruthy()
 
     expect(await s.tasks.remove(ana, long.id)).toBe(true)
     expect(await s.tasks.remove(ana, long.id)).toBe(false)

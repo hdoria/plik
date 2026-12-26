@@ -29,9 +29,9 @@ enum Activity {
 }
 
 extension Store {
-    /// Something of this agent's waits on this person: an approval, a question.
+    /// Something of this agent's waits on this person: a question.
     func waitsOnMe(_ agentId: String) -> Bool {
-        pendingApprovals.contains { $0.agentId == agentId } || asked.contains { $0.agentId == agentId }
+        asked.contains { $0.agentId == agentId }
     }
 
     func presence(of agentId: String) -> Presence {

@@ -1,17 +1,26 @@
 // The opening screen under a company's brand (src/shared/boot-screen.ts), from the folder the company fills to what
 // the app draws: its icon where the toucan is, only when it set one. The server's page is built with the same
 // function; the built server is checked in test/postgres-brand-server.test.ts. Every name here is made up.
+// Past eight seconds it says it's slower than usual, with what is on the screen going on as it was.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { parseHTML } from "linkedom";
 import { act } from "react";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { brandAt, brandIndex, loadServerBrand } from "../src/server/brand";
 import type { ServerBrand } from "../src/server/brand";
-import { bootScreen } from "../src/shared/boot-screen";
+import { BOOT_SLOW_MS, bootScreen } from "../src/shared/boot-screen";
 import { L } from "../src/shared/lang";
 
 const HTML =
@@ -76,20 +85,30 @@ const company = (folder: string, brand: object): ServerBrand => {
 const acme = company("acme", { icon: "art/icon.png", name: "Acme Works" });
 const globex = company("globex", { name: "Globex Lab" });
 
-// What the app shows on a page this server sends, until the workspace arrives.
-const opening = async (served: ServerBrand): Promise<string> => {
+const brandOn = (served: ServerBrand): void => {
   const page = parseHTML(brandIndex(HTML, served));
   applyBrand(brandFromPage(page.document), document);
+};
+// The app on a page this server sends, before the workspace arrives. Gives back what closes it.
+const open = async (served: ServerBrand): Promise<() => Promise<void>> => {
+  brandOn(served);
   const app = createRoot(document.querySelector("#root")!);
   await act(async () => {
     app.render(<App />);
     await Promise.resolve();
   });
+  return async () => {
+    await act(async () => {
+      app.unmount();
+      await Promise.resolve();
+    });
+  };
+};
+// What it shows meanwhile.
+const opening = async (served: ServerBrand): Promise<string> => {
+  const close = await open(served);
   const shown = document.querySelector(".boot-wait")?.innerHTML ?? "";
-  await act(async () => {
-    app.unmount();
-    await Promise.resolve();
-  });
+  await close();
   return shown;
 };
 // What is inside it: the mark that it's slow depends on how long the test took.
@@ -125,5 +144,93 @@ describe("the app's opening screen", () => {
     expect(shown).toBe(screen("Globex Lab", null));
     expect(shown).toContain("avatar--tuca is-busy");
     expect(shown).not.toContain("brand/icon.png");
+  });
+});
+
+// The desktop app waits this long before it shows the screen.
+const DESKTOP_WAIT_MS = 600;
+const pass = async (ms: number): Promise<void> => {
+  await act(async () => {
+    vi.advanceTimersByTime(ms);
+    await Promise.resolve();
+  });
+};
+const rebrand = async (served: ServerBrand): Promise<void> => {
+  await act(async () => {
+    brandOn(served);
+    await Promise.resolve();
+  });
+};
+const classes = (): string =>
+  document.querySelector(".boot-wait")?.className ?? "nothing";
+const title = (): string =>
+  document.querySelector(".boot-wait__title")?.textContent ?? "nothing";
+
+describe("the app's opening screen past eight seconds", () => {
+  let close: (() => Promise<void>) | undefined;
+
+  // The page's own clock too, which starts here at zero: the eight seconds count from the page's start.
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "performance"],
+    });
+  });
+  afterEach(async () => {
+    await close?.();
+    close = undefined;
+    vi.useRealTimers();
+    Object.assign(window, { __TUCANO_WEB__: true });
+  });
+
+  it.each([
+    { brand: globex, mark: ".boot-wait__bird", web: true },
+    { brand: acme, mark: ".boot-wait__icon", web: true },
+    { brand: globex, mark: ".boot-wait__bird", web: false },
+  ])(
+    "says so on the same screen, with $mark going on (in a browser: $web)",
+    async ({ brand, mark, web }) => {
+      Object.assign(window, { __TUCANO_WEB__: web });
+      close = await open(brandAt(brand, "/"));
+      await pass(DESKTOP_WAIT_MS);
+      const parts = [
+        ".boot-wait",
+        mark,
+        ".boot-wait__title",
+        ".boot-wait__bar i",
+        ".boot-wait__slow",
+      ];
+      const before = parts.map((part) => document.querySelector(part));
+      expect(before.filter(Boolean)).toHaveLength(parts.length);
+
+      await pass(BOOT_SLOW_MS - DESKTOP_WAIT_MS - 1);
+      expect(classes()).not.toContain("is-slow");
+      await pass(1);
+      expect(classes()).toContain("is-slow");
+      // The very same elements: another in the place of one would start its movement over.
+      expect(
+        parts.filter((part, i) => document.querySelector(part) !== before[i])
+      ).toStrictEqual([]);
+    }
+  );
+
+  it("says so from the start to whoever opens the app after that", async () => {
+    vi.advanceTimersByTime(BOOT_SLOW_MS);
+    close = await open(brandAt(globex, "/"));
+    expect(classes()).toContain("is-slow");
+  });
+
+  it("takes a new brand while it waits, and goes on saying it's slow", async () => {
+    close = await open(brandAt(globex, "/"));
+    await rebrand(brandAt(acme, "/"));
+    expect(title()).toContain("Acme Works");
+    expect(document.querySelector(".boot-wait__icon")).not.toBeNull();
+    expect(classes()).not.toContain("is-slow");
+
+    await pass(BOOT_SLOW_MS);
+    expect(classes()).toContain("is-slow");
+    await rebrand(brandAt(globex, "/"));
+    expect(title()).toContain("Globex Lab");
+    expect(document.querySelector(".boot-wait__bird")).not.toBeNull();
+    expect(classes()).toContain("is-slow");
   });
 });

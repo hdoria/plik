@@ -9415,9 +9415,6 @@
     "no-shadow": {
       "count": 1
     },
-    "no-unused-vars": {
-      "count": 1
-    },
     "prefer-destructuring": {
       "count": 8
     },
@@ -29148,9 +29145,6 @@
     },
     "require-unicode-regexp": {
       "count": 4
-    },
-    "typescript/strict-boolean-expressions": {
-      "count": 1
     },
     "unicorn/prefer-string-replace-all": {
       "count": 4

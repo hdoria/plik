@@ -76,10 +76,10 @@ public struct AgentLook: Equatable, Sendable {
     }
 }
 
-/// A channel's whole list of agents, as `setChannelMembers` takes it.
+/// A channel, and who comes in or goes out of it.
 public struct ChannelChange: Equatable, Sendable {
     public let id: String
-    public let agentIds: [String]
+    public let choice: Choice
 }
 
 public struct AgentFields: Equatable, Sendable {
@@ -95,7 +95,8 @@ public struct AgentFields: Equatable, Sendable {
     /// Seen only by who manages agents. Said when it is made; from then on only `releaseAgent` changes it.
     public var testing = false
     public var ai: AiChoice? // nil: the installation's default
-    public var channels = Set<String>()
+    /// The channels the person put it in, and took it out of, in this form: the others are as they are.
+    public var channels = Choice()
 
     /// A new agent, before anything is typed: what the server gives one that says nothing.
     public init() {}
@@ -103,7 +104,7 @@ public struct AgentFields: Equatable, Sendable {
     /// What the form of a new agent opens with: in test first, as on the page.
     public static var firstAsked: AgentFields { var f = AgentFields(); f.testing = true; return f }
 
-    public init(_ a: Agent, in conversations: [Conversation]) {
+    public init(_ a: Agent) {
         name = a.name; handle = a.handle; role = a.role
         instructions = a.raw["instructions"]?.text ?? ""
         look = AgentLook(color: a.color, customColor: a.customColor, avatar: a.avatar, avatarFinish: a.raw["avatarFinish"]?.text)
@@ -112,7 +113,6 @@ public struct AgentFields: Equatable, Sendable {
         wiki = a.raw["wiki"]?.text ?? wiki
         testing = a.inTest
         ai = AiChoice(a.raw["ai"])
-        channels = Set(conversations.filter { $0.isChannel && $0.members.contains(a.id) }.map(\.id))
     }
 
     public var readsWiki: Bool { wiki == "read" }
@@ -154,14 +154,13 @@ public struct AgentFields: Equatable, Sendable {
         return p
     }
 
-    /// The channels the person turned on or off for this agent, each with its whole list of agents:
-    /// `setChannelMembers` replaces it. The others come from the channel as it is now, not as it was
-    /// when the form opened, so saving takes no one else out; and a channel that already is as asked is left out.
-    public func channelChanges(_ agentId: String, since was: AgentFields, in conversations: [Conversation]) -> [ChannelChange] {
+    /// The channels the person put this agent in or took it out of, each with only that: its other agents are not said,
+    /// so saving changes none of them. A channel that already is as asked is left out.
+    public func channelChanges(_ agentId: String, in conversations: [Conversation]) -> [ChannelChange] {
         conversations.compactMap { c in
-            let on = channels.contains(c.id)
-            guard c.isChannel, on != was.channels.contains(c.id), on != c.members.contains(agentId) else { return nil }
-            return ChannelChange(id: c.id, agentIds: on ? c.members + [agentId] : c.members.filter { $0 != agentId })
+            let now = c.members.contains(agentId), on = channels.isOn(c.id, now: now)
+            guard c.isChannel, on != now else { return nil }
+            return ChannelChange(id: c.id, choice: on ? Choice(add: [agentId]) : Choice(remove: [agentId]))
         }
     }
 
@@ -194,7 +193,7 @@ public struct AgentFields: Equatable, Sendable {
     /// What saving would replace that someone else changed since the form opened. `known`: what the person already chose
     /// to replace, and what this form saved itself. The server keeps the last it gets.
     public func overwritten(_ current: Agent, since was: AgentFields, known: [Known] = []) -> [Sent] {
-        let sent = changes(current.id, since: was) ?? [:], theirs = AgentFields(current, in: [])
+        let sent = changes(current.id, since: was) ?? [:], theirs = AgentFields(current)
         return Sent.allCases.filter { field in
             sent[field.rawValue] != nil && !([Known(was), Known(self)] + known).contains { $0.named.contains(field) && $0.fields.same(field, as: theirs) }
         }
@@ -202,7 +201,7 @@ public struct AgentFields: Equatable, Sendable {
 
     /// Why an agent just made isn't shown: this person has no access to it, or the agents couldn't be read after it.
     public enum Unseen: Equatable, Sendable { case noAccess, notRead, notReadNorPlaced }
-    public func unseen(read: Bool) -> Unseen { read ? .noAccess : testing || channels.isEmpty ? .notRead : .notReadNorPlaced }
+    public func unseen(read: Bool) -> Unseen { read ? .noAccess : testing || channels.add.isEmpty ? .notRead : .notReadNorPlaced }
 
     public enum Problem: Equatable, Sendable { case nameTaken, handle(AgentHandle.Problem) }
 
