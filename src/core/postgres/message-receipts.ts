@@ -2,7 +2,9 @@
 // (clientId) and, having lost the answer, asks again with the same id. The second ask finds the receipt the first one
 // left in its transaction (message-store.ts) and writes nothing. What the page sent is compared as a digest of its
 // normalized content: text, thread, mode, validated attachments and whether they go to the agent. The same id with other content is a mistake of
-// the page, refused rather than taken for the first message or written as a new one. A send without an id is written
+// the page, refused rather than taken for the first message or written as a new one. The agents a person allowed to have
+// the files (`shareFilesWith`) aren't part of it: they only say whether the message may be written, and once it is, an app
+// or a server from before that list, asking or answering the same send again, finds the same message. A send without an id is written
 // each time, as before.
 import { createHash } from 'node:crypto'
 import type { NewAttachment } from './attachments'

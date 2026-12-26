@@ -260,6 +260,59 @@ describe.skipIf(!PROOF)("a file for the agent, from a phone", () => {
     expect(asked.at(-1)).not.toContain(media.docs[0]?.data);
   }, 60_000);
 
+  it("goes to nobody when another agent answers by that name by the time it arrives, until the person chooses again", async () => {
+    const media = pdf("for the first one only");
+    const text = "@clerk what does it say?";
+    const [first, second] = await Promise.all(
+      ["clerk", "notary"].map(async (handle) => {
+        const made = await store.request("createAgent", {
+          handle,
+          name: handle,
+        });
+        return textOf(
+          typeof made === "object" && made !== null
+            ? Reflect.get(made, "id")
+            : made
+        );
+      })
+    );
+    const leave = await ticked(text, FIXTURE.general, media);
+    expect(leave).toStrictEqual({ any: false, to: [first] });
+    // The phone hears nothing of it: to the app, the message still calls the first one.
+    await sql.query("UPDATE agents SET handle = 'clerk-old' WHERE id = $1", [
+      first,
+    ]);
+    await sql.query("UPDATE agents SET handle = 'clerk' WHERE id = $1", [
+      second,
+    ]);
+    const before = asked.length;
+    store.enqueue(FIXTURE.general, null, text, media, leave);
+    await vi.waitFor(() => {
+      expect(store.offline.pending).toMatchObject([
+        { docs: media.docs, state: "failed", text },
+      ]);
+    }, SOON);
+    await pages.replies.idle();
+    expect(store.problem).toBe(
+      "A mensagem agora chama outros agentes e não foi enviada. Edite-a para escolher de novo se eles recebem os arquivos."
+    );
+    await expect(written(text)).resolves.toBe(0);
+    expect(asked).toHaveLength(before);
+
+    // Refused, the phone read who answers again: back in the field, the option names who would get it now.
+    const again = await vi.waitFor(async () => {
+      const now = await ticked(text, FIXTURE.general, media);
+      expect(now).toStrictEqual({ any: false, to: [second] });
+      return now;
+    }, SOON);
+    store.offline.pending.splice(0);
+    store.enqueue(FIXTURE.general, null, text, media, again);
+    await settled();
+    await expect(written(text)).resolves.toBe(1);
+    expect(asked).toHaveLength(before + 1);
+    expect(asked.at(-1)).toContain(media.docs[0]?.data);
+  }, 60_000);
+
   it("is kept on the phone, with the reason, when the server refuses it", async () => {
     const images = [1, 2, 3, 4].map(picture);
     const text = "Compare the four";

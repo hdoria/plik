@@ -746,8 +746,9 @@ final class Store: PreferenceKeeper {
         do {
             try await link.call(message)
             return true
-        } catch Link.Failure.refused(let why, _) {
-            problem = String(localized: "Não consegui enviar a mensagem.") + " " + why
+        } catch Link.Failure.refused(let why, let code) {
+            problem = PendingSend.notSent(why, code: code)
+            if PendingSend.behind(code) { Task { await reload() } }
             return false
         } catch Link.Failure.gone {
             return nil

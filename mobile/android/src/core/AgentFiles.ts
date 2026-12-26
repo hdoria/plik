@@ -1,3 +1,4 @@
+import { L } from './L'
 import type { Agent, Conversation, JSON } from './Models'
 
 // A message's files sent to the agents it calls, only when the person says so on that message, as on the web page
@@ -107,6 +108,18 @@ const same = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length
 export const sameAgents = (leave: FileLeave, called: readonly Agent[]): boolean =>
   same([...leave.to].sort(), called.map((a) => a.id).sort())
 
-/** What sendMessage takes: nothing at all without a leave. */
+/** What sendMessage takes: nothing at all without a leave. The server writes no message that calls anyone else. */
 export const leaveParams = (leave: FileLeave | null): Record<string, JSON> =>
-  leave === null ? {} : { shareFiles: true, ...(leave.any && { shareAnyFile: true }) }
+  leave === null ? {} : { shareFiles: true, shareFilesWith: [...leave.to], ...(leave.any && { shareAnyFile: true }) }
+
+/** The server's code for a message that calls an agent the person didn't allow (src/shared/agent-files.ts). */
+export const FILES_OTHER_AGENTS = 'files-other-agents'
+
+/** That refusal says that this phone is behind on who answers: it reads the state again. */
+export const behind = (code: string | null): boolean => code === FILES_OTHER_AGENTS
+
+/** What the person hears when the server refuses a message. Back in the field, one with files asks again who gets them. */
+export const notSent = (why: string, code: string | null): string =>
+  behind(code)
+    ? L.t('A mensagem agora chama outros agentes e não foi enviada. Edite-a para escolher de novo se eles recebem os arquivos.')
+    : L.t('Não consegui enviar a mensagem.') + ' ' + why
