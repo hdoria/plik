@@ -25,6 +25,12 @@ The owner’s page sends `includeUnpurged: true` to include older departures unt
 
 The 30 days apply only to the default list. Older administrative activity can still appear with a generic label when a name is unavailable. This view offers no account recovery or data retention guarantee.
 
+## When a request fails
+
+Without an answer, the page asks for a list again by itself, three times. After that the card says so and offers **Try again**. It keeps the filters and what it had, except the entries of another filter, and the other card is left alone. A deletion without an answer may have been made. The page never repeats it, and only offers it again for that person once the list says that it was not.
+
+A refusal, or any other error the server answers with, can mean that the reader lost access. Both cards then leave the page, with everything in them.
+
 ## Verification
 
-Run `npm test -- test/postgres-team-history.test.ts test/postgres-team-history-ui.test.tsx` for the RPC and screen checks. With Docker available, run `POSTGRES_PROOF=1 npm test -- test/postgres-team-history.test.ts` for the [PostgreSQL proof](postgres-proof.md), including tied timestamps, permission changes, the 30-day cutoff and isolation between installations.
+Run `npm test -- test/postgres-team-history.test.ts test/postgres-team-history-ui.test.tsx test/team-history-keeps-its-place-ui.test.tsx` for the RPC and screen checks. With Docker available, run `POSTGRES_PROOF=1 npm test -- test/postgres-team-history.test.ts` for the [PostgreSQL proof](postgres-proof.md), including tied timestamps, permission changes, the 30-day cutoff and isolation between installations.

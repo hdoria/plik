@@ -433,16 +433,16 @@ describe('a read the network lost', () => {
     expect(removedPeople).toHaveBeenCalledTimes(2)
   })
 
-  it('takes both cards away after the last one, and leaves it to the person', async () => {
+  it('is left to the person after the last one, in its own card', async () => {
     activity.mockRejectedValue(new NoAnswer('no answer'))
     await open()
     await seconds(12)
-    expect(departures()!.textContent).toContain(departed.name)
+    expect(log()!.textContent).not.toContain(L('ui.peopleRoles.tryAgain'))
     await seconds(1)
     expect(activity).toHaveBeenCalledTimes(4)
-    expect(log()).toBeNull()
-    expect(departures()).toBeNull()
-    expect(document.body.textContent).toContain(L('ui.peopleRoles.tryAgain'))
+    expect(log()!.textContent).toContain(L('ui.peopleRoles.tryAgain'))
+    expect(departures()!.textContent).toContain(departed.name)
+    expect(departures()!.textContent).not.toContain(L('ui.peopleRoles.tryAgain'))
   })
 
   it('takes both cards away at once when the server refused', async () => {

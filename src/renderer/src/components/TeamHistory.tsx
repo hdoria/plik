@@ -1,7 +1,7 @@
 // Team history in People and roles. Names come only from the people this reader sees now, the
 // suspended accounts and the last 30 days of departures. No old id stands in for a missing name.
 // The server sends only the details an entry may show.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import { ACTIVITY_PAGE_SIZE } from '../../../shared/administration'
 import { AI_CATALOG, isAiProvider } from '../../../shared/ai-providers'
 import { L, locale } from '../../../shared/lang'
@@ -11,9 +11,10 @@ import type { ActivityEntry } from '../../../shared/types'
 import { productName } from '../brand'
 import { readAgain } from '../read-again'
 import { call } from '../rpc'
+import { NoAnswer } from '../rpc-errors'
 import { serves } from '../served'
 import { roleLabel, useStore } from '../store'
-import { LoadFailed } from './agent-answer'
+import { NoAnswerCame, useLeaving, WhatCame } from './agent-answer'
 import { Modal } from './Modal'
 import { Card } from './Pages'
 import { tokens } from './ui'
@@ -325,11 +326,14 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
   }
 }
 
-type ExitAction = { kind: 'leave' } | { kind: 'purge'; person: PersonView; onPurged: () => void; onFailure: () => void }
+type ExitAction = { kind: 'leave' } | { kind: 'purge'; person: PersonView; onPurged: () => void; onFailure: (reason: unknown) => void }
 
 // Keep this confirmation inside the access check. Losing access also closes the dialog and hides the name.
 export function ExitButton(action: ExitAction): ReactNode {
   const [phase, setPhase] = useState<'idle' | 'confirm' | 'pending' | 'failed'>('idle')
+  const leaving = useLeaving()
+  // It keeps the focus while the deletion is under way, which a disabled one would drop.
+  const purging = action.kind === 'purge' && phase === 'pending'
   const close = (): void => setPhase('idle')
   const confirm = (): void => {
     setPhase('pending')
@@ -342,7 +346,7 @@ export function ExitButton(action: ExitAction): ReactNode {
   }
   return (
     <>
-      <button className="btn btn--ghost btn--sm" disabled={phase === 'pending'} onClick={() => setPhase('confirm')}>
+      <button ref={leaving} className="btn btn--ghost btn--sm" disabled={phase === 'pending' && !purging} aria-disabled={purging} onClick={() => setPhase((now) => (now === 'pending' ? now : 'confirm'))}>
         {action.kind === 'leave' ? L('ui.personExit.leave') : L('ui.personExit.purge')}
       </button>
       {(phase === 'confirm' || phase === 'failed') && (
@@ -364,100 +368,203 @@ export function ExitButton(action: ExitAction): ReactNode {
   )
 }
 
-export function TeamHistory({ people, suspended, owner }: { people: PersonView[]; suspended: PersonView[]; owner: boolean }): ReactNode {
-  const departures = serves('removedPeople')
-  const canPurge = owner && serves('purgePerson')
-  const [removed, setRemoved] = useState<Result<'removedPeople'> | null>(null)
-  const [activityCame, setActivityCame] = useState(false)
-  const [failed, setFailed] = useState<'read' | 'purge' | null>(null)
-  const [revision, setRevision] = useState(0)
-  const refresh = (): void => {
-    setRemoved(null)
-    setRevision((n) => n + 1)
-  }
-  useEffect(() => {
-    if (!departures || failed) return
-    return readAgain(async () => await call('removedPeople', canPurge ? { includeUnpurged: true } : undefined), setRemoved, (again) => {
-      if (!again) {
-        setFailed('read')
-      }
-    })
-  }, [departures, failed, revision, canPurge])
+type Departed = Result<'removedPeople'>[number]
+const unpurged = (p: Departed): boolean => p.purgedAt === undefined
 
-  const retry = (): void => {
-    setRemoved(null)
-    setActivityCame(false)
-    setFailed(null)
-  }
-  const names = new Map([...people, ...suspended].map((p) => [p.id, p.name]))
-  if (departures) for (const p of removed ?? []) names.set(p.id, p.name)
+// Around both cards, which leave the page together with whatever has the focus in them.
+function Cards({ children }: { children: ReactNode }): ReactNode {
+  const leaving = useLeaving()
+  return <div ref={leaving} style={{ display: 'contents' }}>{children}</div>
+}
+
+type Lost = 'read' | 'purge' | null
+
+// `children`: what the reader may do about each person. `doubts`: how many deletions got no answer. `waits`: the list is
+// being read.
+function WhoLeft({ children, doubts, lead, list, lost, retry, waits }: { children: (p: Departed) => ReactNode; doubts: number; lead: string; list: Departed[] | null; lost: Lost; retry: () => void; waits: boolean }): ReactNode {
   const title = L('ui.leve.team.people.whoLeft')
-  const activity = serves('activity')
-  const cards = new Intl.ListFormat(locale(), { type: 'conjunction' }).format([...(departures ? [title] : []), ...(activity ? [L('ui.people.activity')] : [])])
-  // A refusal can mean the reader lost access. Clear both cards, including already loaded pages.
+  const place = useRef<HTMLParagraphElement>(null)
+  // It is said above the list: whoever asked from the end of a long one is taken there, and nobody with the focus
+  // elsewhere. A click leaves it nowhere in Safari. What scrolls is the notice: `place` is out of the page's flow.
+  useEffect(() => {
+    if (lost === 'purge' && (document.activeElement ?? document.body).contains(place.current)) {
+      place.current?.nextElementSibling?.scrollIntoView({ block: 'nearest' })
+    }
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each doubt is said anew
+  }, [lost, doubts])
   return (
-    <>
-      <LoadFailed
-        lost={failed ? 1 : 0}
-        name={cards}
-        retry={retry}
-        text={failed === 'purge' ? L('ui.personExit.purgeFailed') : L('ui.peopleRoles.couldntLoad')}
-        waits={(departures && !removed) || (activity && !activityCame)}
-      />
-      {!failed && departures && (
-        <Card title={title} lead={canPurge ? L('ui.teamHistory.includingPending') : L('ui.teamHistory.recent')}>
-          {!removed?.length ? (
-            <Status busy={!removed} />
-          ) : (
-            <div role="list" aria-label={title} className="table">
-              {removed.map((p) => (
-                <div role="listitem" key={p.id} className="table__row people-roles__person" style={{ overflowWrap: 'anywhere' }}>
-                  <div className="grow person-row__who" style={{ flexBasis: '10rem' }}>
-                    <strong>{p.name}</strong>
-                    <When at={p.removedAt} />
-                    {p.purgedAt != null && <span className="muted small">{L('ui.personExit.erased')}</span>}
-                  </div>
-                  <span className="tag">{roleLabel(p.role)}</span>
-                  {canPurge && p.purgedAt == null && (
-                    <ExitButton kind="purge" person={p} onPurged={refresh} onFailure={() => setFailed('purge')} />
-                  )}
+    <Card title={title} lead={lead}>
+      <WhatCame lost={lost ? 1 : 0} name={title} place={place} waits={waits}>
+        {lost === 'read' && <NoAnswerCame lost={1} onRetry={retry} text={L('ui.peopleRoles.couldntLoad')} />}
+        {lost === 'purge' && <NoAnswerCame key={doubts} lost={1} onRetry={retry} text={L('ui.personExit.purgeFailed')} tryAgain={L('ui.panel.reload')} />}
+        {(waits || (!lost && list?.length === 0)) && <Status busy={waits} />}
+        {list !== null && list.length > 0 && (
+          <div role="list" aria-label={title} aria-busy={waits} className="table">
+            {list.map((p) => (
+              <div role="listitem" key={p.id} className="table__row people-roles__person" style={{ overflowWrap: 'anywhere' }}>
+                <div className="grow person-row__who" style={{ flexBasis: '10rem' }}>
+                  <strong>{p.name}</strong>
+                  <When at={p.removedAt} />
+                  {!unpurged(p) && <span className="muted small">{L('ui.personExit.erased')}</span>}
                 </div>
-              ))}
-            </div>
-          )}
-        </Card>
-      )}
-      {!failed && activity && <Activity names={names} revision={revision} onCame={() => { setActivityCame(true) }} onFailure={() => setFailed('read')} />}
-    </>
+                <span className="tag">{roleLabel(p.role)}</span>
+                {children(p)}
+              </div>
+            ))}
+          </div>
+        )}
+      </WhatCame>
+    </Card>
   )
 }
 
-function Activity({ names, revision, onCame, onFailure }: { names: Map<string, string>; revision: number; onCame: () => void; onFailure: () => void }): ReactNode {
+// How each card's first read ended since the page opened, or since a refusal took both away: true when it came.
+interface Opened { activity?: boolean; departures?: boolean }
+
+export function TeamHistory({ people, suspended, owner }: { people: PersonView[]; suspended: PersonView[]; owner: boolean }): ReactNode {
+  const departures = serves('removedPeople')
+  const activity = serves('activity')
+  const canPurge = owner && serves('purgePerson')
+  const [refused, setRefused] = useState<Lost>(null)
+  const [opened, setOpened] = useState<Opened>({})
+  // The last list that came stays while it is read again, and when no answer comes.
+  const [removed, setRemoved] = useState<Departed[] | null>(null)
+  const [fresh, setFresh] = useState(false)
+  const [lost, setLost] = useState<Lost>(null)
+  // Whose deletion got no answer: it may have been made, so it is only offered again once the list says it wasn't.
+  const [doubts, setDoubts] = useState<string[]>([])
+  const [revision, setRevision] = useState(0)
+  const [deletions, setDeletions] = useState(0)
+
+  const opens = (card: keyof Opened, came: boolean): void => {
+    setOpened((now) => (now[card] === undefined ? { ...now, [card]: came } : now))
+  }
+  // It can mean the reader lost access. Clear both cards, including already loaded pages.
+  const refuse = (what: NonNullable<Lost>): void => {
+    setRefused(what)
+    setRemoved(null)
+    setFresh(false)
+    setDoubts([])
+  }
+  const came = useEffectEvent((list: Departed[]): void => {
+    // One of those was made after all: the activity has it too.
+    if (doubts.some((id) => !list.some((p) => p.id === id && unpurged(p)))) {
+      setDeletions((n) => n + 1)
+    }
+    setDoubts((ids) => ids.filter((id) => !doubts.includes(id)))
+    setRemoved(list)
+    setFresh(true)
+    opens('departures', true)
+  })
+  useEffect(() => {
+    if (!departures || refused || lost) return
+    return readAgain(async () => await call('removedPeople', canPurge ? { includeUnpurged: true } : undefined), (list) => { came(list) }, (again, _before, reason) => {
+      if (again) {
+        return
+      }
+      if (reason instanceof NoAnswer) {
+        setLost('read')
+        opens('departures', false)
+      } else {
+        refuse('read')
+      }
+    })
+  }, [departures, refused, lost, revision, canPurge])
+
+  const reread = (): void => {
+    setFresh(false)
+    setLost(null)
+  }
+  const purged = (id: string): void => {
+    setRemoved((list) => list?.map((p) => (p.id === id ? { ...p, purgedAt: Date.now() } : p)) ?? null)
+    reread()
+    setRevision((n) => n + 1)
+    setDeletions((n) => n + 1)
+  }
+  const purgeFailed = (id: string, reason: unknown): void => {
+    if (reason instanceof NoAnswer) {
+      setDoubts((ids) => [...ids, id])
+      setFresh(false)
+      setLost('purge')
+    } else {
+      refuse('purge')
+    }
+  }
+  const retry = (): void => {
+    setOpened({})
+    setLost(null)
+    setRefused(null)
+  }
+
+  const names = new Map([...people, ...suspended].map((p) => [p.id, p.name]))
+  if (departures) for (const p of removed ?? []) names.set(p.id, p.name)
+  // A card that got no answer says by itself what comes of it.
+  const loaded = [...(opened.departures === true ? [L('ui.leve.team.people.whoLeft')] : []), ...(opened.activity === true ? [L('ui.people.activity')] : [])]
+  const opening = (departures && opened.departures === undefined) || (activity && opened.activity === undefined)
+  return (
+    <WhatCame lost={refused ? 1 : 0} name={new Intl.ListFormat(locale(), { type: 'conjunction' }).format(loaded)} waits={opening || loaded.length === 0}>
+      {refused && <NoAnswerCame lost={1} onRetry={retry} text={refused === 'purge' ? L('ui.personExit.purgeFailed') : L('ui.peopleRoles.couldntLoad')} />}
+      {!refused && (
+        <Cards>
+          {departures && (
+            <WhoLeft lead={canPurge ? L('ui.teamHistory.includingPending') : L('ui.teamHistory.recent')} doubts={doubts.length} list={removed} lost={lost} retry={reread} waits={!fresh && !lost}>
+              {(p) => canPurge && unpurged(p) && !doubts.includes(p.id) && (
+                <ExitButton kind="purge" person={p} onPurged={() => { purged(p.id) }} onFailure={(reason) => { purgeFailed(p.id, reason) }} />
+              )}
+            </WhoLeft>
+          )}
+          {activity && <Activity names={names} revision={deletions} onOpened={(it) => { opens('activity', it) }} onRefused={() => { refuse('read') }} />}
+        </Cards>
+      )}
+    </WhatCame>
+  )
+}
+
+function OlderButton({ busy, onClick }: { busy: boolean; onClick: () => void }): ReactNode {
+  const leaving = useLeaving()
+  // It keeps the focus while they come, which a disabled one would drop.
+  return (
+    <button ref={leaving} type="button" className="btn btn--ghost btn--sm" aria-disabled={busy} onClick={() => { if (!busy) { onClick() } }}>
+      {busy ? L('ui.account.loading') : L('ui.people.older')}
+    </button>
+  )
+}
+
+function Activity({ names, revision, onOpened, onRefused }: { names: Map<string, string>; revision: number; onOpened: (came: boolean) => void; onRefused: () => void }): ReactNode {
   const invites = useStore((s) => s.invitesRev)
   const agents = useStore((s) => s.agents)
   const [personId, setPersonId] = useState('')
   const [kind, setKind] = useState('')
-  const [entries, setEntries] = useState<ActivityEntry[]>([])
-  const [more, setMore] = useState(false)
+  // What came, with the choice it answers: under another one it isn't shown. It stays while the same is read again.
+  const choice = JSON.stringify([personId, kind])
+  const [found, setFound] = useState<{ choice: string; entries: ActivityEntry[]; more: boolean } | null>(null)
+  const { entries, more } = found?.choice === choice ? found : { entries: [], more: false }
   const [busy, setBusy] = useState(true)
+  const [lost, setLost] = useState<'first' | 'older' | null>(null)
   const stop = useRef<(() => void) | null>(null)
 
   const load = (last?: ActivityEntry): void => {
     stop.current?.()
     setBusy(true)
-    if (!last) setEntries([])
+    setLost(null)
     stop.current = readAgain(async () => await call('activity', {
       ...(personId ? { personId } : {}),
       ...(kind ? { kind } : {}),
       ...(last ? { before: last.at, beforeId: last.id } : {})
     }), (page) => {
-      setEntries((items) => (last ? [...items, ...page] : page))
-      setMore(page.length === ACTIVITY_PAGE_SIZE)
+      setFound((before) => ({ choice, entries: last && before ? [...before.entries, ...page] : page, more: page.length === ACTIVITY_PAGE_SIZE }))
       setBusy(false)
-      onCame()
-    }, (again) => {
-      if (!again) {
-        onFailure()
+      onOpened(true)
+    }, (again, _before, reason) => {
+      if (again) {
+        return
+      }
+      if (reason instanceof NoAnswer) {
+        setBusy(false)
+        setLost(last ? 'older' : 'first')
+        onOpened(false)
+      } else {
+        onRefused()
       }
     })
   }
@@ -493,9 +600,7 @@ function Activity({ names, revision, onCame, onFailure }: { names: Map<string, s
           <option value="routine">{L('ui.people.routines')}</option>
         </select>
       </div>
-      {entries.length === 0 ? (
-        <Status busy={busy} />
-      ) : (
+      {entries.length > 0 && (
         <div className="table activity-list" role="list" aria-label={title} aria-busy={busy} aria-live="polite">
           {entries.map((e) => (
             <div key={e.id} className="table__row" role="listitem">
@@ -507,11 +612,12 @@ function Activity({ names, revision, onCame, onFailure }: { names: Map<string, s
           ))}
         </div>
       )}
-      {more && entries.length > 0 && (
-        <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => load(entries.at(-1))}>
-          {busy ? L('ui.account.loading') : L('ui.people.older')}
-        </button>
-      )}
+      {/* After the rows, where the older ones are asked for: whoever asked goes on from there. */}
+      <WhatCame lost={lost ? 1 : 0} name={title} waits={busy}>
+        {lost && <NoAnswerCame lost={1} onRetry={() => { load(lost === 'older' ? entries.at(-1) : undefined) }} text={L('ui.peopleRoles.couldntLoad')} />}
+        {!lost && more && <OlderButton busy={busy} onClick={() => { load(entries.at(-1)) }} />}
+        {!lost && !more && (busy || entries.length === 0) && <Status busy={busy} />}
+      </WhatCame>
     </Card>
   )
 }
