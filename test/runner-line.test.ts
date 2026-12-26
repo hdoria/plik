@@ -15,7 +15,7 @@ import { RunnerLine } from "../src/core/runners/line.ts";
 import type { Reach } from "../src/core/runners/line.ts";
 import { Runners } from "../src/core/runners/runners.ts";
 import type { Out } from "../src/runner/outs.ts";
-import { serve } from "../src/runner/serve.ts";
+import { serve, UNNAMED } from "../src/runner/serve.ts";
 import type { ServeOptions } from "../src/runner/serve.ts";
 import type { Got, JobRequest, Question } from "../src/runner/wire.ts";
 import {
@@ -131,6 +131,7 @@ describe("a runner connected to a server", () => {
     const done = serve({
       boxes: own,
       key,
+      refused: [],
       say: (line) => {
         said.push(line);
       },
@@ -897,6 +898,28 @@ describe("a runner connected to a server", () => {
       expect(openIn(boxes)).toStrictEqual([]);
       await expect(problem(ask(line, open("two")))).resolves.toBe("none");
       expect(said).not.toContain("code 1: has a way out");
+    });
+
+    it("is refused while nobody said which addresses to keep it from", async () => {
+      start(boxes, KEY, {
+        outs: await ways(),
+        refused: undefined,
+        times: { lookMs: 20 },
+      });
+      const line = await connected();
+      await soon(() => {
+        expect(said).toContain(UNNAMED);
+      });
+      // Looked at again, and said once.
+      await pause(100);
+      expect(said.filter((one) => one === UNNAMED)).toHaveLength(1);
+      expect(line.boxes.map(({ network }) => network)).toStrictEqual([
+        undefined,
+        undefined,
+      ]);
+      const request = { ...open("one"), network: true } as const;
+      await expect(problem(ask(line, request))).resolves.toBe("away");
+      await expect(problem(ask(line, open("two")))).resolves.toBe("none");
     });
 
     it("takes the box that has a way out, and leaves it free otherwise", async () => {
