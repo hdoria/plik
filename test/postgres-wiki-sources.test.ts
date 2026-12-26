@@ -185,11 +185,13 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
   })
 
   it.each([
-    { before: MAX_TEXT - 2, end: '😀', where: 'right before' },
-    { before: MAX_TEXT - 1, end: '', where: 'on' },
-    { before: MAX_TEXT, end: '', where: 'right after' }
-  ])('saves a long file and a long link with an emoji $where the cut', async ({ before, end }) => {
-    const long = `${'a'.repeat(before)}😀${'b'.repeat(50)}`
+    { end: '😀', room: 2, where: 'right before' },
+    { end: '', room: 1, where: 'on' },
+    { end: '', room: 0, where: 'right after' }
+  ])('saves a long file and a long link, and that they were cut, with an emoji $where the cut', async ({ end, room }) => {
+    const rest = `\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`
+    const before = 'a'.repeat(MAX_TEXT - rest.length - room)
+    const long = `${before}😀${'b'.repeat(50)}`
     const data = await wordFile([long])
     const store = new PostgresWikiSources(pool, {
       extract: extractFile,
@@ -200,9 +202,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
     const link = await store.addLink(member, { url: 'https://example.com/longo' })
     const { rows } = await sql.query<{ body: string; id: string }>('SELECT id, body FROM wiki_sources WHERE id = ANY($1)', [[added.id, link.id]])
     const bodies = new Map(rows.map((row) => [row.id, row.body]))
-    const kept = `${'a'.repeat(before)}${end}`
+    const kept = `${before}${end}${rest}`
     // Compared before they are shown: a difference this long takes long to print.
-    expect([bodies.get(added.id) === kept, bodies.get(link.id) === `${kept}\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`]).toStrictEqual([true, true])
+    expect([bodies.get(added.id) === kept, bodies.get(link.id) === kept]).toStrictEqual([true, true])
     await wiki.removeSource(owner, added.id)
     await wiki.removeSource(owner, link.id)
   })
