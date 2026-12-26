@@ -467,7 +467,7 @@ export interface Api {
   setDelegation(p: { to: string | null; until?: number }): void // someone answers and approves for me until then; null ends it
   createInvite(p: { role: Exclude<Role, 'owner'>; about?: string; name?: string; email?: string; restore?: string; access?: PersonAccess }): { code: string; expiresAt: number } // name: whom it is for (the page fills it in)
   revokeInvite(p: { id: string }): void
-  renewInvite(p: { id: string }): { id: string; code: string; expiresAt: number; mail?: InviteMail } // a new link for an invite not used yet: the old one stops, the new one says the same
+  renewInvite(p: { id: string; email?: string }): { id: string; code: string; expiresAt: number; mail?: InviteMail } // a new link for an invite not used yet: the old one stops, the new one says the same. `email`: for one made without an address
   listInvites(): Invite[]
   removedPeople(p?: { includeUnpurged?: boolean }): (Person & { removedAt: number; purgedAt?: number })[] // admins see recent departures. The PostgreSQL owner can include older accounts awaiting erasure.
   myDevices(): Device[] // my own keys: the browsers and phones signed in as me

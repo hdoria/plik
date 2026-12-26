@@ -1067,7 +1067,7 @@ try {
     })
     serveMyEmail(postgresChat, emails.mine, product)
   }
-  servePeople(postgresChat, pool, pairing, service.accounts, emails?.invites)
+  servePeople(postgresChat, pool, pairing, service.accounts, emails)
   company = new PostgresCompanySignIn(pool, {
     callback: `${publicUrl}${COMPANY_CALLBACK}`,
     people: postgresPeople,

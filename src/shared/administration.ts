@@ -55,6 +55,8 @@ export type RefusalCode =
   | 'invalid' // what was asked makes no sense (an unknown permission, roles for an admin…)
   | 'name-taken'
   | 'name-long'
+  // An invite for one person says whom it is for by their address, where the server sends email.
+  | 'email-required'
   // Not an address people can sign in with.
   | 'email-invalid'
   // Someone here signs in with it already.
