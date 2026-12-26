@@ -45,6 +45,7 @@ import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { Runners } from "../src/core/runners/runners.ts";
 import { RUN_ONLINE_SPEC, RUN_SPEC } from "../src/shared/agent-computer-tools";
+import { FILES_OTHER_AGENTS } from "../src/shared/agent-files";
 import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
 import { FILE_SPEC } from "../src/shared/agent-made-files";
 import { SERVICE_TOOLS } from "../src/shared/agent-service-tools";
@@ -441,9 +442,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const [box] = await connected();
       const s = await server();
       const d = await desk(s);
+      // Any file goes there too only for an agent the person allowed.
+      await expect(
+        d.send({ ...withSheet, shareFilesWith: ["another"] })
+      ).rejects.toMatchObject({ code: FILES_OTHER_AGENTS });
       await d.ask([runs("cat /work/plan.png")], {
         ...withSheet,
         images: [plan],
+        shareFilesWith: [d.agent.id],
       });
       expect(s.sent[0]).toContain(b64(PNG));
       expect(s.sent[0]).toContain("/work/sales.csv");
@@ -1582,6 +1588,62 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         undefined,
       ]);
     }, 90_000);
+
+    it("gives the files again only to the agent the person allowed, though another took its name before the approval", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const s = await server();
+      const [d, other] = [await desk(s), await agent(s)];
+      const conversationId = await new PostgresChannels(
+        pool,
+        s.chat
+      ).createChannel(
+        { id: owner },
+        { name: `named-${(serial += 1)}`, people: [d.person.id] }
+      );
+      const sheet = {
+        ...withSheet,
+        conversationId,
+        images: [plan],
+        text: `@${d.agent.handle} add them up`,
+      };
+      const attempts = async () => {
+        const { rows } = await sql.query<{ agent: string }>(
+          `SELECT agent_id AS agent, shares_files AS files, shares_any_file AS any, uses_network AS online
+             FROM agent_replies WHERE requested_by = $1 ORDER BY uses_network`,
+          [d.person.id]
+        );
+        return rows;
+      };
+      // Refused whole: no answer that could ask for the internet with them.
+      await expect(
+        d.send({ ...sheet, shareFilesWith: [other.id] })
+      ).rejects.toMatchObject({ code: FILES_OTHER_AGENTS });
+      await expect(attempts()).resolves.toStrictEqual([]);
+
+      s.steps.push(asksNetwork);
+      await d.send({ ...sheet, shareFilesWith: [d.agent.id] });
+      await s.settle();
+      const [asked] = await s.replies.replies(d.person.id, conversationId);
+      await s.agents.update(owner, d.agent.id, {
+        handle: `${d.agent.handle}was`,
+      });
+      await s.agents.update(owner, other.id, { handle: d.agent.handle });
+
+      s.sent.length = 0;
+      s.steps.push(runs("cat /work/sales.csv"), say("Added up"));
+      await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+      await s.settle();
+      const allowed = { agent: d.agent.id, any: true, files: true };
+      await expect(attempts()).resolves.toStrictEqual([
+        { ...allowed, online: false },
+        { ...allowed, online: true },
+      ]);
+      expect(box?.network).toBeTruthy();
+      expect(s.sent).toHaveLength(2);
+      expect(s.sent[0]).toContain(b64(PNG));
+      expect(s.sent[1]).toContain("Fictional;1234");
+    }, 60_000);
 
     it("gives the answer with the internet nothing to use but the computer, whatever the agent may", async () => {
       await withNetwork();

@@ -11,7 +11,7 @@ import pg from 'pg'
 import type { Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
-import { PostgresAdministration } from '../src/core/postgres/administration'
+import { ADMINISTRATION_LOCK, PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import type { AiServices } from '../src/core/postgres/ai-services'
 import { FILES_RULE } from '../src/core/postgres/files-note'
@@ -20,6 +20,7 @@ import { type HttpAnswer, openAiService, type Transport } from '../src/core/post
 import { PostgresPeople } from '../src/core/postgres/people'
 import { answerRpc } from '../src/core/postgres/server-messages'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
+import { FILES_OTHER_AGENTS } from '../src/shared/agent-files'
 import { L } from '../src/shared/lang'
 import type { AgentLimits } from '../src/shared/agents'
 import { waitFor } from './helpers/postgres-page'
@@ -61,6 +62,8 @@ async function refusal(p: Promise<unknown>): Promise<string> {
   }
   return 'ok'
 }
+
+const otherAgents = (): { code: string; message: string } => ({ code: FILES_OTHER_AGENTS, message: L('core.postgresAgentFiles.otherAgents') })
 
 describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () => {
   let root = ''
@@ -291,6 +294,151 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
     }
     expect(fake.raw.slice(2).filter((raw) => raw.includes("can't open: 1 picture, 1 PDF]"))).toHaveLength(1)
   }, 60_000)
+
+  // Everything a send writes.
+  const totals = async (): Promise<string[]> => {
+    const { rows } = await sql.query<{ n: string }>(
+      `SELECT count(*) AS n FROM messages UNION ALL SELECT count(*) FROM message_attachments
+       UNION ALL SELECT count(*) FROM message_receipts UNION ALL SELECT count(*) FROM agent_replies`
+    )
+    return rows.map((r) => r.n)
+  }
+
+  // Two agents of its own, a channel and what the next sends carry.
+  const place = async (name: string) => {
+    const fake = fakeService()
+    const s = await server(alpha, { service: fake.service })
+    const ana = await newcomer(s)
+    const one = await s.agents.create(FIXTURE.owner, { name: `${name} One`, handle: `${name}-one` })
+    const two = await s.agents.create(FIXTURE.owner, { name: `${name} Two`, handle: `${name}-two` })
+    const conversationId = await s.channels.createChannel({ id: FIXTURE.owner }, { name: `allowed-${name}`, people: [ana] })
+    const share = async (text: string, more: Record<string, unknown>): Promise<void> => {
+      await send(s, ana, { conversationId, files: [file('invoice.pdf', PDF)], images: [image('photo.png')], shareFiles: true, text, ...more })
+    }
+    return { ana, conversationId, fake, one, s, share, two }
+  }
+
+  describe('to the agents the person allowed', () => {
+    it('writes nothing, not even the files, when the message calls any other', async () => {
+      const { ana, fake, one, s, share, two } = await place('other')
+      const dm = await s.agents.openDm(ana, two.id)
+      const before = await totals()
+      await expect(share('@other-one @other-two look', { clientId: 'o-1', shareFilesWith: [one.id] })).rejects.toMatchObject(otherAgents())
+      await expect(share('@other-two look', { clientId: 'o-2', shareFilesWith: [one.id] })).rejects.toMatchObject(otherAgents())
+      await expect(share('look', { clientId: 'o-3', conversationId: dm.id, shareFilesWith: [one.id] })).rejects.toMatchObject(otherAgents())
+      // Nobody allowed isn't a client that says nothing.
+      await expect(share('@other-one look', { clientId: 'o-4', shareFilesWith: [] })).rejects.toMatchObject(otherAgents())
+      // Any file, for a computer, goes to no one else either.
+      await expect(share('@other-two look', { clientId: 'o-5', shareAnyFile: true, shareFilesWith: [one.id] })).rejects.toMatchObject(otherAgents())
+      await s.settle()
+      await expect(totals()).resolves.toStrictEqual(before)
+      expect(fake.bodies).toHaveLength(0)
+
+      // The person chooses again: the same send, refused before, is written now.
+      await share('@other-one @other-two look', { clientId: 'o-1', shareFilesWith: [one.id, two.id] })
+      await s.settle()
+      expect(fake.raw.filter((raw) => raw.includes(b64(PDF)))).toHaveLength(2)
+    }, 60_000)
+
+    it('goes when they are all there, in any order, and one it does not call changes nothing', async () => {
+      const { conversationId, fake, one, s, share, two } = await place('right')
+      await share('@right-one @right-two look', { shareFilesWith: [two.id, one.id] })
+      await share('@right-one look', { shareFilesWith: ['gone', two.id, one.id] })
+      await s.settle()
+      const answered = { status: 'done', reason: null, shares_files: true }
+      await expect(repliesIn(conversationId)).resolves.toStrictEqual([answered, answered, answered])
+      expect(fake.raw.every((raw) => raw.includes(b64(PDF)))).toBeTruthy()
+      // The list lets no file go by itself.
+      await share('@right-one again', { shareFiles: false, shareFilesWith: [one.id] })
+      await share('@right-two again', { shareFiles: false, shareFilesWith: [one.id] })
+      await s.settle()
+      expect(fake.raw).toHaveLength(5)
+      expect(fake.raw.slice(3).some((raw) => raw.includes(b64(PDF)))).toBeFalsy()
+    }, 60_000)
+
+    it('refuses when another agent answers by that name by the time it arrives, and says no name', async () => {
+      const { conversationId, fake, one, s, share, two } = await place('swap')
+      await sql.query("UPDATE agents SET handle = 'swap-old' WHERE id = $1", [one.id])
+      await sql.query("UPDATE agents SET handle = 'swap-one' WHERE id = $1", [two.id])
+      const sent = refusal(share('@swap-one look', { shareFilesWith: [one.id] }))
+      await expect(sent).resolves.toBe(L('core.postgresAgentFiles.otherAgents'))
+      await expect(sent).resolves.not.toContain('swap')
+      await s.settle()
+      await expect(count(conversationId)).resolves.toBe(0)
+      expect(fake.bodies).toHaveLength(0)
+    }, 60_000)
+
+    it('refuses when the name passes to another agent while the send waits for that change', async () => {
+      const { conversationId, fake, one, s, share, two } = await place('wait')
+      const change = await sql.connect()
+      try {
+        await change.query('BEGIN')
+        await change.query('SELECT pg_advisory_xact_lock($1)', [ADMINISTRATION_LOCK])
+        const sent = refusal(share('@wait-one look', { shareFilesWith: [one.id] }))
+        await waitFor('the send waiting', async () => {
+          const { rowCount } = await sql.query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+          return rowCount === 1
+        })
+        await change.query("UPDATE agents SET handle = 'wait-old' WHERE id = $1", [one.id])
+        await change.query("UPDATE agents SET handle = 'wait-one' WHERE id = $1", [two.id])
+        await change.query('COMMIT')
+        await expect(sent).resolves.toBe(L('core.postgresAgentFiles.otherAgents'))
+      } finally {
+        await change.query('ROLLBACK')
+        change.release()
+      }
+      await s.settle()
+      await expect(count(conversationId)).resolves.toBe(0)
+      expect(fake.bodies).toHaveLength(0)
+    }, 60_000)
+
+    // The name passes on inside the send itself, so only its own transaction can tell.
+    it('checks the agents as the transaction that writes the message sees them', async () => {
+      const { conversationId, fake, one, s, share, two } = await place('inside')
+      await sql.query(`CREATE FUNCTION proof_swap() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+        UPDATE public.agents SET handle = 'inside-old' WHERE id = '${one.id}';
+        UPDATE public.agents SET handle = 'inside-one' WHERE id = '${two.id}';
+        RETURN NEW; END $$`)
+      await sql.query(`CREATE TRIGGER proof_swap AFTER INSERT ON messages FOR EACH ROW WHEN (NEW.text = '@inside-one look') EXECUTE FUNCTION proof_swap()`)
+      try {
+        await expect(refusal(share('@inside-one look', { shareFilesWith: [one.id] }))).resolves.toBe(L('core.postgresAgentFiles.otherAgents'))
+      } finally {
+        await sql.query('DROP TRIGGER proof_swap ON messages')
+        await sql.query('DROP FUNCTION proof_swap()')
+      }
+      await s.settle()
+      await expect(count(conversationId)).resolves.toBe(0)
+      expect(fake.bodies).toHaveLength(0)
+    }, 60_000)
+
+    it('writes a send asked again once, whatever its list says by then', async () => {
+      const { conversationId, fake, one, s, share, two } = await place('again')
+      const text = '@again-one look'
+      await share(text, { clientId: 'again', shareFilesWith: [one.id] })
+      await s.settle()
+      // The answer was lost, and meanwhile the name went to another agent.
+      await sql.query("UPDATE agents SET handle = 'again-old' WHERE id = $1", [one.id])
+      await sql.query("UPDATE agents SET handle = 'again-one' WHERE id = $1", [two.id])
+      for (const more of [{ shareFilesWith: [one.id] }, { shareFilesWith: [two.id] }, {}]) {
+        // oxlint-disable-next-line no-await-in-loop -- one try after the other
+        await share(text, { clientId: 'again', ...more })
+      }
+      await s.settle()
+      await expect(count(conversationId)).resolves.toBe(2)
+      await expect(repliesIn(conversationId)).resolves.toHaveLength(1)
+      expect(fake.bodies).toHaveLength(1)
+      // The choice itself is still part of the send.
+      await expect(refusal(share(text, { clientId: 'again', shareFiles: false }))).resolves.toBe(L('core.postgresChat.sendConflict'))
+    }, 60_000)
+
+    it('still takes the choice of a client that does not say whom it was for', async () => {
+      const { fake, s, share } = await place('older')
+      await share('@older-one @older-two look', {})
+      await share('@older-one look', { shareFilesWith: null })
+      await s.settle()
+      expect(fake.raw.filter((raw) => raw.includes(b64(PDF)))).toHaveLength(3)
+    }, 60_000)
+  })
 
   it('refuses the message for all when one of the agents it calls does not take its files', async () => {
     const fake = fakeService()

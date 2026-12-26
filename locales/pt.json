@@ -1522,6 +1522,7 @@
   "core.postgresAttachments.tooMuch": "As imagens e os arquivos de uma mensagem somam no máximo {mb} MB.",
   "core.postgresAttachments.unreadable": "Não consegui ler {name}. Tente anexar de novo.",
   "core.postgresAgentFiles.notCalled": "Imagens e PDFs só vão para um agente que esta mensagem chama.",
+  "core.postgresAgentFiles.otherAgents": "Esta mensagem agora chama agentes que você não escolheu e não foi enviada. Escolha de novo se eles recebem os arquivos.",
   "core.postgresAgentFiles.needsText": "Escreva o que o agente deve fazer com os arquivos.",
   "core.postgresAgentFiles.nothing": "Só imagens e PDFs podem ir para o agente. Anexe um ou envie sem essa opção.",
   "core.postgresAgentFiles.tooMany": "Até {max} imagens e PDFs por mensagem vão para o agente.",
