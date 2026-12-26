@@ -833,10 +833,17 @@ final class Store: PreferenceKeeper {
         let ended = replyBook.cleared()
         guard !ended.isEmpty else { return }
         for p in ended { ownWords[p.id] = nil }
-        var endings: [Ending] = []
-        for p in ended { let e = p.ending ?? .unseen; if !endings.contains(e) { endings.append(e) } }
-        let well = endings.filter(\.well).map(\.words).joined(separator: " ")
-        let badly = endings.filter { !$0.well }.map(\.words).joined(separator: " ")
+        func said(well: Bool) -> String {
+            var all: [String] = []
+            for p in ended {
+                let ending = p.ending ?? .unseen
+                let words = p.saidAway(ending.words)
+                if ending.well == well, !all.contains(words) { all.append(words) }
+            }
+            return all.joined(separator: " ")
+        }
+        let well = said(well: true)
+        let badly = said(well: false)
         if !well.isEmpty { tell(well, well: true, lost: true) }
         if !badly.isEmpty { tell(badly, well: false, lost: true) }
     }

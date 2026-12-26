@@ -38,7 +38,7 @@ import {
   str,
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
-import type { OwnTexts, ToolProposal } from '../core/Proposals'
+import { saidAway, type OwnTexts, type ToolProposal } from '../core/Proposals'
 import { type Reading, Told, readBack } from '../core/Decision'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, lacksFirstAgent, lookOf, openingLeaves, partsOf, profileHas } from '../core/Preferences'
@@ -1118,8 +1118,10 @@ export class Store {
   private tellCleared(): void {
     const ended = this.replyBook.cleared()
     for (const p of ended) this.ownWords.delete(p.id)
-    const endings = [...new Set(ended.map((p) => p.ending ?? 'unseen'))]
-    const [well, badly] = [true, false].map((asAsked) => endings.filter((e) => endsWell(e) === asAsked).map(endingWords).join(' '))
+    const [well, badly] = [true, false].map((asAsked) => {
+      const these = ended.filter((p) => endsWell(p.ending ?? 'unseen') === asAsked)
+      return [...new Set(these.map((p) => saidAway(p, endingWords(p.ending ?? 'unseen'))))].join(' ')
+    })
     if (well) this.tell(well, true, true)
     if (badly) this.tell(badly, false, true)
   }

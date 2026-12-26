@@ -1809,7 +1809,7 @@ describe('what an agent proposes', () => {
     test('and failed later is told then, wherever this person is, and only once', async () => {
       expect([store.notice, store.problem]).toEqual([null, null])
       await news({ type: 'agent_replies', conversationId: 'c', replies: nowIs('failed') })
-      expect(store.problem).toBe(endingWords('serviceFailed'))
+      expect(store.problem).toBe(`Mail, send_message: ${endingWords('serviceFailed')}`)
       store.problem = null
       await news({ type: 'agent_replies', conversationId: 'c', replies: nowIs('failed') })
       expect(store.problem).toBeNull()
@@ -1820,7 +1820,20 @@ describe('what an agent proposes', () => {
       await line.hear({ kind: 'down' })
       await line.hear({ kind: 'hello', client: 'y' })
       await settled()
-      expect(store.problem).toBe(endingWords('serviceUnknown'))
+      expect(store.problem).toBe(`Mail, send_message: ${endingWords('serviceUnknown')}`)
+    })
+
+    test('and ended as another did tells both, each by its service', async () => {
+      const both = (status: string): Json[] => ['p1', 'p2'].map((id, i) =>
+        reply(`r${id}`, 'done', { proposal: { id, tool: 'service_propose', status, service: ['Mail', 'Agenda'][i]!, call: 'send', arguments: '{}', createdAt: 1, expiresAt: 9 } }))
+      await news({ type: 'agent_replies', conversationId: 'c', replies: [nowIs('running')[1]!, both('pending')[1]!] })
+      decide = () => {
+        server.replies = both('running')
+        return null
+      }
+      await store.decideProposal(store.proposals().find((r) => r.proposal?.id === 'p2')!, true)
+      await news({ type: 'agent_replies', conversationId: 'c', replies: both('done') })
+      expect(store.notice).toBe(`Mail, send: ${endingWords('serviceDone')} Agenda, send: ${endingWords('serviceDone')}`)
     })
 
     test('is told to nobody else', async () => {
