@@ -36,7 +36,7 @@ extension AgentServer {
     /// has it now, for a server that takes only the whole list, or nil when it is no longer here to say.
     public func changeAgents(of id: String, _ choice: Choice, members: () -> [String]?) async throws {
         guard choice != Choice() else { return }
-        func send(_ call: ServerCall) async throws { try await request(call.method, call.params) }
+        func send(_ call: ServerCall) async throws { try await request("setChannelMembers", call.params) }
         do { try await send(.changeChannelMembers(id, choice)) } catch where takesOnlyTheList(error) {
             guard let now = members() else { throw error }
             try await send(.setChannelMembers(id, choice.whole(over: now)))
