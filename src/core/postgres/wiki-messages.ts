@@ -13,7 +13,7 @@ import { accessNow } from './member-access'
 import { storedMessage } from './message-store'
 import { historyLimit } from './opening'
 import { NAME_LOCK } from './person-names'
-import { agentReplies, conversations, invites, messages, people } from './schema'
+import { agentReplies, conversations, invites, messages, people, sharedInvites } from './schema'
 import { transaction } from './transaction'
 import { textOf } from './wiki-changes-rules'
 import { notAllowed, refuse } from './wiki-rules'
@@ -55,7 +55,10 @@ export class PostgresWikiMessages {
       const readers = await db.select({ role: people.role, access: accessNow }).from(people).where(isNull(people.removedAt))
       const invited = await db.select({ role: invites.role, access: sql<PersonAccess | null>`${invites.access}` }).from(invites)
         .where(and(isNull(invites.usedAt), isNull(invites.revokedAt), gt(invites.expiresAt, now)))
-      if (!sharedMessage(channel, ref.at, await historyLimit(c), readers, invited)) return notAllowed()
+      const linked = await db.select({ access: sql<PersonAccess | null>`${sharedInvites.access}` }).from(sharedInvites)
+        .where(and(isNull(sharedInvites.closedAt), gt(sharedInvites.expiresAt, now)))
+      const coming = [...invited, ...linked.map(({ access }) => ({ access, role: 'member' as const }))]
+      if (!sharedMessage(channel, ref.at, await historyLimit(c), readers, coming)) return notAllowed()
 
       // A failed run also writes a message under the agent's name. Only an answer recorded as
       // completed for this agent and channel may be published.

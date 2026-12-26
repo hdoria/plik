@@ -65,6 +65,8 @@ export interface Props {
   title?: string
   label?: string
   text?: string
+  placeholder?: string
+  confirmEnabled?: boolean
   message?: string
   accessibilityLiveRegion?: string
   enabled?: boolean

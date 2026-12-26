@@ -11,7 +11,10 @@ import type { PageBrand } from "./brand";
 import { esc, roleLine } from "./people";
 
 export type SignInStep =
-  | { email?: string; step: "email" }
+  // The link for several people they opened lets nobody in any more.
+  | { step: "dead" }
+  // `info`: who made that link, and what they join as.
+  | { email?: string; info?: InviteInfo | undefined; step: "email" }
   // `shown`: which invite this is, for the form to bring back. `changed`: it
   // isn't the one they were reading before.
   | {
@@ -31,6 +34,9 @@ export interface SignInPage {
   company?: boolean | undefined;
   error?: string | undefined;
   lang: Lang;
+  // The link for several people this page is at (docs/adr/0020). Its forms and
+  // its languages carry the code, so every answer comes back to it.
+  link?: { app?: string | undefined; code: string } | undefined;
   // This device's key was taken away.
   removed?: boolean | undefined;
 }
@@ -72,8 +78,13 @@ const hidden = (name: string, value: string): string =>
   `<input type="hidden" name="${name}" value="${esc(value)}">`;
 
 // One of the page's forms: what it asks for, and in which language to answer.
-const form = (what: string, lang: Lang, inner: string, cls = ""): string =>
-  `<form method="post" action="./sign-in"${cls ? ` class="${cls}"` : ""}>${hidden("do", what)}${hidden("lang", lang)}${inner}</form>`;
+const form = (
+  what: string,
+  { lang, link }: SignInPage,
+  inner: string,
+  cls = ""
+): string =>
+  `<form method="post" action="./sign-in"${cls ? ` class="${cls}"` : ""}>${hidden("do", what)}${hidden("lang", lang)}${link ? hidden("invite", link.code) : ""}${inner}</form>`;
 
 const go = (text: string): string =>
   `<button class="go" type="submit">${esc(text)}</button>`;
@@ -100,29 +111,24 @@ function companyLink(page: SignInPage, alone: boolean): string {
 const change = (page: SignInPage, text: string): string =>
   form(
     "change",
-    page.lang,
+    page,
     `<button class="link" type="submit">${esc(text)}</button>`
   );
 
 function emailStep(page: SignInPage, email: string): string {
   const field = `<div class="field"><label for="email">${esc(L("shared.signIn.email"))}</label><input id="email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254" required autofocus value="${esc(email)}"${wrong(page)}></div>`;
-  return form(
-    "email",
-    page.lang,
-    field + go(L("shared.signIn.sendCode")),
-    "main"
-  );
+  return form("email", page, field + go(L("shared.signIn.sendCode")), "main");
 }
 
 function codeStep(page: SignInPage, resendIn: number): string {
   const field = `<div class="field"><label for="code">${esc(L("shared.signIn.code"))}</label><input id="code" class="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="\\s*(?:[0-9][\\s\\-]*){6}" title="${esc(L("shared.signIn.codeShape"))}" maxlength="20" required autofocus${wrong(page)}></div>`;
   const resend = form(
     "resend",
-    page.lang,
+    page,
     `<button class="link" type="submit">${esc(L("shared.signIn.resend"))}</button>`
   );
   const wait = `<span>${esc(L("shared.signIn.resendSoon"))}</span>`;
-  return `${form("code", page.lang, field + go(L("shared.signIn.enter")), "main")}<div class="more"><div class="again" style="--wait:${Math.max(0, Math.ceil(resendIn))}s">${wait}${resend}</div>${change(page, L("shared.signIn.changeEmail"))}</div>`;
+  return `${form("code", page, field + go(L("shared.signIn.enter")), "main")}<div class="more"><div class="again" style="--wait:${Math.max(0, Math.ceil(resendIn))}s">${wait}${resend}</div>${change(page, L("shared.signIn.changeEmail"))}</div>`;
 }
 
 // What someone new says of themselves, filled in with what they typed or what the
@@ -158,7 +164,7 @@ function joinStep(
     newcomerFields(page, step),
     go(L("shared.invite.joinTheTeam")),
   ].join("");
-  return `${form("join", page.lang, answer, "main")}<div class="more">${change(page, L("shared.signIn.changeEmail"))}</div>`;
+  return `${form("join", page, answer, "main")}<div class="more">${change(page, L("shared.signIn.changeEmail"))}</div>`;
 }
 
 interface Said {
@@ -174,7 +180,9 @@ function joinSaid(
   if (step.info.role === undefined) {
     return {
       inner: `<div class="more">${change(page, L("shared.signIn.changeEmail"))}</div>`,
-      text: L("shared.invite.deadText"),
+      text: page.link
+        ? L("shared.invite.sharedDeadText")
+        : L("shared.invite.deadText"),
       title: L("shared.invite.deadTitle"),
     };
   }
@@ -185,8 +193,39 @@ function joinSaid(
   };
 }
 
+// The first step of whoever opened the link for several people: who made it and
+// what they join as come before their address.
+function linkSaid(page: SignInPage, email: string, info: InviteInfo): Said {
+  const { link } = page;
+  const product = page.brand.name;
+  const { by = "" } = info;
+  // Someone on a computer may have the app, as on the page of any invite.
+  const app =
+    link?.app === undefined
+      ? ""
+      : `<p>${esc(L("server.people.haveApp", { product }))} <a class="link" href="${esc(link.app)}">${esc(L("server.people.openInApp"))}</a></p>`;
+  return {
+    inner: emailStep(page, email) + app,
+    text: `${roleLine(info, product)} ${L("shared.invite.sharedEmail")}`,
+    title:
+      by === ""
+        ? L("shared.invite.youWereInvited", { product })
+        : L("shared.invite.byInvitedYou", { by }),
+  };
+}
+
 function said(page: SignInPage, step: SignInStep): Said {
   const product = page.brand.name;
+  if (step.step === "dead") {
+    return {
+      inner: `<div class="more"><a class="link" href="./?lang=${esc(page.lang)}">${esc(L("server.people.deadOpen", { product }))}</a></div>`,
+      text: L("shared.invite.sharedDeadText"),
+      title: L("shared.invite.deadTitle"),
+    };
+  }
+  if (step.step === "email" && step.info !== undefined) {
+    return linkSaid(page, step.email ?? "", step.info);
+  }
   if (step.step === "join") {
     return joinSaid(page, step);
   }
@@ -215,11 +254,11 @@ const changedNote = (step: SignInStep): string =>
     ? `<p class="note" role="alert">${esc(L("shared.invite.changed"))}</p>`
     : "";
 
-const languages = (picked: Lang): string =>
+const languages = ({ lang, link }: SignInPage): string =>
   LANGS.map((l) =>
-    l === picked
+    l === lang
       ? `<strong aria-current="true">${esc(langName(l))}</strong>`
-      : `<a href="./?lang=${esc(l)}" hreflang="${esc(tagOf(l))}" lang="${esc(tagOf(l))}">${esc(langName(l))}</a>`
+      : `<a href="./?${link ? `invite=${esc(encodeURIComponent(link.code))}&amp;` : ""}lang=${esc(l)}" hreflang="${esc(tagOf(l))}" lang="${esc(tagOf(l))}">${esc(langName(l))}</a>`
   ).join("");
 
 // The card every page of signing in is, the company account's too
@@ -251,7 +290,7 @@ export function signInPage(page: SignInPage, step: SignInStep): string {
   const { brand, lang } = page;
   return signInCard({
     brand,
-    foot: `<nav class="langs" aria-label="${esc(L("server.people.language"))}">${languages(lang)}</nav>`,
+    foot: `<nav class="langs" aria-label="${esc(L("server.people.language"))}">${languages(page)}</nav>`,
     inner: removed + changedNote(step) + wrongNote(page) + inner,
     lang,
     tab:

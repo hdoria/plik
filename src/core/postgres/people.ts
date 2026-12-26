@@ -17,11 +17,11 @@ import { inLang, isLang, L, type Lang } from '../../shared/lang'
 import { isPersonPictureContent } from '../../shared/person-picture'
 import type { Invite, InviteInfo, Person, PersonAccess, Role, Settings } from '../../shared/types'
 import { cleanName, hashSecret, MAX_NAME, nameLongError, nameTakenError, newKey } from '../people-rules'
-import { dropInviteEmails } from './invite-email'
 import { setEmail } from './person-emails'
-import { openInviteById } from './invite-rows'
+import { openInviteById, openSharedInvite } from './invite-rows'
 import type { InviteRow } from './invite-rows'
-import { joinTeams, teamsOfInvite } from './invite-teams'
+import { addressSpent, joinedBy, spendInvite, teamsGiven } from './invite-spend'
+import { joinTeams } from './invite-teams'
 import { keepKey } from './device-keys'
 import { holder, linkStands, lockAdministration, PostgresAdministration, revokeInvitesFor, shareAdministration } from './administration'
 import { historyLimit, openingFor, type Opening } from './opening'
@@ -202,6 +202,16 @@ export class PostgresPeople {
     return await transaction(this.pool, async (c) => await this.infoOf(c, await openInvite(c, code, now)), READ)
   }
 
+  // The same of the link for several people. Unset: this code was never one. Empty: it lets nobody in any more.
+  async sharedInviteInfo(code: unknown, now = Date.now()): Promise<InviteInfo | undefined> {
+    if (typeof code !== 'string' || !code) return undefined
+    const hash = hashSecret(code)
+    return await transaction(this.pool, async (c) => {
+      const { rowCount } = await c.query('SELECT 1 FROM shared_invites WHERE hash = $1', [hash])
+      return rowCount === 1 ? await this.infoOf(c, await openSharedInvite(c, hash, now)) : undefined
+    }, READ)
+  }
+
   // What the page of this invite shows, in the caller's transaction.
   async infoOf(c: PoolClient, invite: InviteRow | undefined): Promise<InviteInfo> {
     if (!invite) {
@@ -221,7 +231,8 @@ export class PostgresPeople {
       ...(invite.about ? { about: invite.about } : {}),
       role: invite.role,
       access: invite.access?.mode ?? 'all',
-      people: rows.slice(0, INVITE_PAGE_LIST).map((r) => ({ name: r.name, role: r.role })),
+      // Anyone may hold the link for several people: it names whoever made it, and nobody else.
+      people: invite.shared ? [] : rows.slice(0, INVITE_PAGE_LIST).map((r) => ({ name: r.name, role: r.role })),
       agents: [],
       ...(leve ? { leve: true } : {})
     }
@@ -272,7 +283,7 @@ export class PostgresPeople {
       }
       const id = randomUUID()
       await c.query('INSERT INTO people (id, name, role, about, prefs, access, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)', [id, clean, invite.role, about, prefs, invite.access, now])
-      const teams = await teamsOfInvite(c, invite.hash)
+      const teams = await teamsGiven(c, invite)
       if (teams.length > 0) {
         const [maker, joined] = [await holder(c, invite.created_by), await holder(c, id)]
         if (maker && joined) {
@@ -280,20 +291,19 @@ export class PostgresPeople {
         }
       }
       const person = (await c.query<PersonRow>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1', [id])).rows[0]!
-      const spent = await c.query('UPDATE invites SET used_at = $2, used_by = $3, email = NULL WHERE hash = $1 AND used_at IS NULL', [invite.hash, now, id])
-      if (spent.rowCount !== 1) return 'invalid'
-      await dropInviteEmails(c, [invite.hash])
+      await spendInvite(c, invite, { now, personId: id })
       // By its link too, where nobody proves the address: there, only what whoever made it could take back, or a
       // member could undo the owner's invite by opening one of their own.
-      if (invite.email !== null) {
-        await revokeInvitesFor(c, invite.email, { actor: id, now, reason: 'address-in-use', ...(email === undefined ? { within: invite.created_by } : {}) })
+      const address = addressSpent(invite, email)
+      if (address !== null) {
+        await revokeInvitesFor(c, address, { actor: id, now, reason: 'address-in-use', ...(email === undefined ? { within: invite.created_by } : {}) })
       }
       if (email !== undefined) {
         await setEmail(c, id, email, now)
       }
       await came?.(id)
       await keepKey(c, key, { label: more.label, now, personId: id })
-      await addActivity(c, { personId: id, kind: 'person.joined', target: id, detail: { role: invite.role, invitedBy: invite.created_by }, at: now })
+      await addActivity(c, { personId: id, kind: 'person.joined', target: id, detail: joinedBy(invite), at: now })
       return {
         person: toPerson(person),
         invite: {

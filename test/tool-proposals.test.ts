@@ -394,6 +394,43 @@ describe("the routine an agent proposes", () => {
     );
   });
 
+  it("says what a run starts without and what it still looks up", () => {
+    const { description } = TOOL_SPECS.create_routine;
+    expect(description).not.toContain("lookups");
+    expect(description).toContain("starts from the request alone");
+    for (const source of [
+      "wiki",
+      "documents",
+      "skills",
+      "earlier threads",
+      "one connected service",
+    ]) {
+      expect(description).toContain(source);
+    }
+    expect(description).toMatch(
+      /no earlier messages .+ nothing another run read or answered/u
+    );
+    // Which agents have the web is only known where the call is made (web-use.ts).
+    expect(description).not.toMatch(/\bweb\b/u);
+  });
+
+  it("fits what every AI service takes as a description, with the clock of any zone", () => {
+    // Azure turns the whole request away past this many.
+    const LONGEST = 1024;
+    const zones = [
+      "UTC",
+      "Etc/UTC",
+      ...Intl.supportedValuesOf("timeZone"),
+      "America/Argentina/ComodRivadavia",
+    ];
+    const sizes = zones.map(
+      (zone) =>
+        toolSpecs(["create_routine"], NOW, zone)[0]?.description.length ?? 0
+    );
+    expect(Math.min(...sizes)).toBeGreaterThan(0);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(LONGEST);
+  });
+
   it("asks whoever may live by another clock which one they mean, more so where nobody chose the server's", () => {
     // Ten at night in São Paulo is already Friday by the server's clock.
     const late = Date.parse("2026-12-25T01:05:00Z");

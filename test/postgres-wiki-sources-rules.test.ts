@@ -22,15 +22,29 @@ describe('explicit wiki sources', () => {
     }
   })
 
-  it('reads text locally, keeps the original, and limits the extracted text without splitting a character', async () => {
+  it('reads text locally, keeps the original, and says where it cut the text without splitting a character', async () => {
     const extract = vi.fn(async () => '')
-    const before = 'a'.repeat(DOC_LIMITS.text - 1)
-    const bytes = Buffer.from(before + '𐐀fim')
+    const rest = `\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`
+    const before = 'a'.repeat(DOC_LIMITS.text - rest.length - 1)
+    const bytes = Buffer.from(`${before}𐐀${'b'.repeat(rest.length + 1)}`)
     const file = await wikiFile(upload('../pasta/ata.txt', bytes), extract)
     expect(file.title).not.toMatch(/[\\/\0]/)
-    expect(file.body).toBe(before + '𐐀')
+    // Compared before they are shown: a difference this long takes long to print.
+    expect([file.body === `${before}𐐀${rest}`]).toStrictEqual([true])
     expect(file.data?.equals(bytes)).toBe(true)
     expect(extract).not.toHaveBeenCalled()
+  })
+
+  // Of one, two, three and four bytes in UTF-8.
+  it.each(['a', 'é', '한', '𐐀'])('says a text was cut when it is one character over the limit, and nothing of one at it: %s', async (letter) => {
+    const rest = `\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`
+    const whole = letter.repeat(DOC_LIMITS.text)
+    const read = async (text: string) => await wikiFile(upload('ata.txt', text), async () => await Promise.resolve(whole))
+    const at = await read(whole)
+    const over = await read(`${whole}${letter}`)
+    const blank = await read(`${whole}\n\n`)
+    // Compared before they are shown: a difference this long takes long to print.
+    expect([at.body === whole, over.body === `${letter.repeat(DOC_LIMITS.text - rest.length)}${rest}`, blank.body === whole]).toStrictEqual([true, true, true])
   })
 
   it('checks the extension, bytes and decoded size before extraction, including a one-byte overflow', async () => {
@@ -61,6 +75,7 @@ describe('explicit wiki sources', () => {
   it('declines unreadable files without exposing parser errors, and preserves the reader capacity refusal', async () => {
     const file = upload('ata.docx', 'PK\x03\x04')
     await expect(wikiFile(file, async () => '  ')).rejects.toThrow(L('core.postgresDocuments.noText'))
+    await expect(wikiFile(upload('ata.txt', ' '.repeat(DOC_LIMITS.text + 1)), async () => await Promise.resolve(''))).rejects.toThrow(L('core.postgresDocuments.noText'))
     await expect(wikiFile(file, async () => { throw new Error('private parser error') })).rejects.toThrow(L('core.postgresDocuments.noText'))
     const busy = new Refusal(L('core.postgresDocuments.readersBusy'))
     await expect(wikiFile(file, async () => { throw busy })).rejects.toBe(busy)

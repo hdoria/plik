@@ -6,6 +6,9 @@ import { L } from '../src/shared/lang'
 import { extractAttachment, extractFile, extractLink, extractPublicPage, MAX_FILE, MAX_PAGE, MAX_TEXT, MAX_ZIP_READ, parseCsv } from '../src/core/wiki-extract'
 import { wordFile } from './helpers/word-file'
 
+// What a cut text ends with.
+const REST = `\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`
+
 // The pages of a PDF that were opened, by number.
 const opened = vi.hoisted((): number[] => [])
 vi.mock(import('unpdf'), async (original) => {
@@ -108,17 +111,19 @@ describe('reading files and links', () => {
     const half = Array.from({ length: MAX_TEXT / 100 }, () => 'word '.repeat(10))
     const long = await extractFile('longo.pdf', pdfOf(Array.from({ length: 9 }, () => half)))
     expect(long).toContain(`${page} 2`)
-    expect(long.slice(MAX_TEXT)).toBe(`\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`)
+    expect(long).toHaveLength(MAX_TEXT)
+    expect(long.slice(-REST.length)).toBe(REST)
     expect(opened.splice(0)).toStrictEqual([1, 2, 3])
   })
 
   it.each([
-    ['ends where the text is cut', MAX_TEXT - 2, true],
-    ['would be cut in two', MAX_TEXT - 1, false],
-    ['begins where the text is cut', MAX_TEXT, false]
-  ])('cuts a long file and a long link with no half of an emoji that %s', async (_where, before, stays) => {
-    const long = `${'a'.repeat(before)}😀${'b'.repeat(50)}`
-    const kept = `${'a'.repeat(before)}${stays ? '😀' : ''}\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`
+    ['ends where the text is cut', 2, true],
+    ['would be cut in two', 1, false],
+    ['begins where the text is cut', 0, false]
+  ])('cuts a long file and a long link with no half of an emoji that %s', async (_where, room, stays) => {
+    const before = 'a'.repeat(MAX_TEXT - REST.length - room)
+    const long = `${before}😀${'b'.repeat(50)}`
+    const kept = `${before}${stays ? '😀' : ''}${REST}`
     const link = await extractLink('https://example.com/notes', async () =>
       await Promise.resolve(new Response(long, { headers: { 'content-type': 'text/plain' } })))
     // Compared before they are shown: a difference this long takes long to print.
@@ -314,6 +319,15 @@ describe('a .zip attached to a message', () => {
     expect(count).toContain(`f${MAX_ZIP_READ}.txt (`)
     expect(count).toContain(L('core.wikiExtract.zipSkipCount', { max: MAX_ZIP_READ }))
     expect(count).not.toContain(`arquivo ${MAX_ZIP_READ}\n`)
+  })
+
+  it('says why a file is left out after a long one, also when that one was cut before an emoji', async () => {
+    const long = `${'a'.repeat(MAX_TEXT - REST.length - 1)}😀${'b'.repeat(50)}`
+    const text = await extractAttachment('a.zip', await zipOf({ 'dois.txt': 'depois', 'um.txt': long }))
+    expect(text).not.toContain(L('core.wikiExtract.zipSkipTotal'))
+    const after = await extractAttachment('a.zip', await zipOf({ 'a.txt': long, 'b.txt': 'depois' }))
+    expect(after.split('\n').find((line) => line.startsWith('- b.txt'))).toContain(L('core.wikiExtract.zipSkipTotal'))
+    expect(after.split(REST)).toHaveLength(2)
   })
 
   it('says a broken zip is broken, and an empty one is empty', async () => {

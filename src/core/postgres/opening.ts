@@ -443,7 +443,7 @@ export function forReader(c: Conversation, viewer: Person, names: Map<string, st
 // The history limit: when the installation's first invite was made (0 before any). Invites are never deleted
 // on PostgreSQL (taking one back marks it), so the first one stays the first.
 export async function historyLimit(db: Pool | PoolClient): Promise<number> {
-  const { rows } = await db.query<{ at: string | null }>('SELECT min(created_at) AS at FROM invites')
+  const { rows } = await db.query<{ at: string | null }>('SELECT least((SELECT min(created_at) FROM invites), (SELECT min(created_at) FROM shared_invites)) AS at')
   return Number(rows[0]?.at ?? 0)
 }
 

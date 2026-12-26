@@ -51,6 +51,13 @@ describe("the app's page", () => {
     }
   });
 
+  it("takes a style written in the page, where the opening screen names a company's icon", () => {
+    expect(policy.get("style-src")).toStrictEqual([
+      "'self'",
+      "'unsafe-inline'",
+    ]);
+  });
+
   it("says it before anything that could load", () => {
     const [first] = document.querySelectorAll("link, script, style, img");
     const at = html.indexOf("Content-Security-Policy");
