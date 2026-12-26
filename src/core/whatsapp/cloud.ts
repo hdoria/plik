@@ -5,6 +5,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { rm } from 'node:fs/promises'
+import { cut } from '../../shared/cut'
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { MEDIA_IN_MAX, MEDIA_OUT_MAX, type WhatsAppMediaKind, type WhatsAppTemplate } from '../../shared/whatsapp'
@@ -440,7 +441,7 @@ interface WebhookMessage {
   contacts?: { name?: { formatted_name?: string }; phones?: { phone?: string }[] }[]
 }
 
-const oneLine = (s: string | undefined, max = 300): string => (s ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
+const oneLine = (s: string | undefined, max = 300): string => cut((s ?? '').replace(/\s+/g, ' ').trim(), max).text
 
 function textOf(m: WebhookMessage): string | undefined {
   const caption = (label: string, c: string | undefined): string => (c?.trim() ? `${label} ${c.trim()}` : label)

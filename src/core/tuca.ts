@@ -5,6 +5,7 @@
 // says why something isn't working. What no one on the team does he does himself, with the web, a computer of
 // his own and reading the services; writing to one he asks leave for (src/core/tuca-leave.ts).
 import { createHash, randomUUID } from 'node:crypto'
+import { cut } from '../shared/cut'
 import { L, locale } from '../shared/lang'
 import { freeHandle } from '../shared/free-names'
 import { channelName, codexValue, ENGINES, MAX_AGENT_ROUTINES, MODELS, routineCap, modelInfo, UNDO_HOURS, type Proposal, type Agent, type AgentColor, type AgentDraft, type Connector, type Effort, type GrantLevel, type Settings } from '../shared/types'
@@ -157,10 +158,10 @@ export function teamFrom(args: Record<string, unknown>, ctx: Parameters<typeof d
     const name = channelName(String(raw['name'] ?? ''))
     if (!name) return { error: L('core.tuca.channelNeedsAName') }
     if (ctx.channels.includes(name)) return { error: L('core.tuca.theresAlreadyANameChannel', { name }) }
-    const topic = typeof raw['topic'] === 'string' ? raw['topic'].trim().slice(0, 200) : ''
+    const topic = typeof raw['topic'] === 'string' ? cut(raw['topic'].trim(), 200).text : ''
     channel = { name, ...(topic ? { topic } : {}), ...(raw['threads'] === true ? { threads: true } : {}) }
   }
-  const reason = typeof args['reason'] === 'string' ? args['reason'].trim().slice(0, 300) : ''
+  const reason = typeof args['reason'] === 'string' ? cut(args['reason'].trim(), 300).text : ''
   return { proposal: { kind: 'team', agents, ...(channel ? { channel } : {}), ...(reason ? { reason } : {}) } }
 }
 
@@ -212,7 +213,7 @@ export function builderSection(s: Pick<Settings, 'engines'>, ctx: { models: { id
 
 // A propose_agent call as a draft, or what to fix.
 export function draftFrom(args: Record<string, unknown>, ctx: { usable: (modelId: string) => boolean; fallbackModel: string; connectors: Connector[] }): { draft?: AgentDraft; error?: string } {
-  const text = (k: string, max: number): string => (typeof args[k] === 'string' ? (args[k] as string).trim().slice(0, max) : '')
+  const text = (k: string, max: number): string => (typeof args[k] === 'string' ? cut((args[k] as string).trim(), max).text : '')
   const name = text('name', 40)
   const instructions = typeof args['instructions'] === 'string' ? (args['instructions'] as string) : ''
   if (!name || !instructions.trim()) return { error: L('core.tuca.missingNomeOrInstrucoes') }

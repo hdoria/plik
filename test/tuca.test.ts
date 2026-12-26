@@ -8,8 +8,9 @@ import { fakeEngine } from '../src/core/engines/fake'
 import type { Engine } from '../src/core/engines/types'
 import { Gateway } from '../src/core/gateway'
 import { Runner } from '../src/core/runs'
-import { agentFromDraft, draftFrom, freeHandle, tucaAgent, tucaWelcome } from '../src/core/tuca'
+import { agentFromDraft, draftFrom, freeHandle, teamFrom, tucaAgent, tucaWelcome } from '../src/core/tuca'
 import { inLang } from '../src/shared/lang'
+import { keptAt, longAt } from './helpers/cuts'
 
 const linear: Connector = { id: 'c-lin', name: 'Linear', kind: 'remote', url: 'https://mcp.linear.app/mcp', auth: 'oauth', status: 'connected', tools: [] }
 const ctx = { usable: (id: string) => id === 'sonnet', fallbackModel: 'sonnet', connectors: [linear] }
@@ -32,6 +33,14 @@ describe('the Tuca proposals', () => {
     const { draft } = draftFrom({ name: 'Nina', instructions: 'Você lembra dos remédios.', rehearsal: ' Bom dia! Hoje a Losartana às 8h. ' }, ctx)
     expect(draft?.rehearsal).toBe('Bom dia! Hoje a Losartana às 8h.')
     expect(draftFrom({ name: 'Nina', instructions: 'x', rehearsal: '  ' }, ctx).draft?.rehearsal).toBeUndefined()
+  })
+
+  it('keeps a long name, topic and reason with no half of an emoji where they are cut', () => {
+    const names = longAt(40).map((name) => draftFrom({ name, instructions: 'x' }, ctx).draft?.name)
+    expect(names).toStrictEqual(keptAt(40))
+    const teams = longAt(200).map((topic, i) => teamFrom({ agents: [{ name: 'Rafa', instructions: 'x' }, { name: 'Nina', instructions: 'x' }], channel: { name: 'vendas', topic }, reason: longAt(300)[i] }, { ...ctx, channels: [] }).proposal)
+    expect(teams.map((t) => t?.kind === 'team' && t.channel?.topic)).toStrictEqual(keptAt(200))
+    expect(teams.map((t) => t?.kind === 'team' && t.reason)).toStrictEqual(keptAt(300))
   })
 
   it('says what to fix', () => {

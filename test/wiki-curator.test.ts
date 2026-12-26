@@ -9,6 +9,7 @@ import type { Engine, EngineEvent, Turn } from '../src/core/engines/types'
 import { Runner } from '../src/core/runs'
 import { applyOp, Wiki } from '../src/core/wiki'
 import { ASKED_QUIET_MS, curatorSystem, FULL, parseCuration, QUIET_MS, WikiCurator } from '../src/core/wiki-curator'
+import { keptAt, longAt } from './helpers/cuts'
 
 const fresh = (): Wiki => {
   const root = mkdtempSync(join(tmpdir(), 'tucano-wiki-'))
@@ -111,6 +112,18 @@ describe('the curator', () => {
     expect(pending!.ops[0]!.text).toMatch(/aceitou o orçamento\. \(\[\[fontes\/.+\|fonte\]\]\)$/)
     expect(emitted.at(-1)!.run!.wikiChanges).toHaveLength(2)
     expect(w.mark('c')).toBe(2)
+  })
+
+  it('shows the model a long page with no half of an emoji where it is cut', async () => {
+    const { w, curator, say, calls } = setup(() => JSON.stringify({ guardar: false, mudancas: [] }))
+    // Of the 3000 it shows, the line break before a page's text is one.
+    for (const [n, body] of longAt(2999).entries()) {
+      w.save({ title: `Longa ${n}`, body, ...by })
+    }
+    say('m1', 'me', `Guarda isso: as páginas [[Longa 0]], [[Longa 1]] e [[Longa 2]] são da reforma do Marcos, que começa em janeiro. ${'Vale para as três. '.repeat(5)}`, 1)
+    await curator.read('c')
+    const shown = [0, 1, 2].map((n) => calls[0]!.split(`### [[Longa ${n}]]`)[1]!.split('\n')[2])
+    expect(shown).toStrictEqual(keptAt(2999))
   })
 
   it('with edits on auto, the edit goes in too', async () => {

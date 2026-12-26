@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import { cut as cutAt } from '../shared/cut'
 import { L, locale } from '../shared/lang'
 import { monthlyCeiling, replyBudget } from '../shared/limits'
 import { friendly, toolLabel } from '../shared/errors'
@@ -2663,7 +2664,7 @@ ${note}`,
         if (name === POST_IN_CHANNEL.name && postTargets.length) {
           const where = channelNamed(postTargets, args['channel'])
           if (!where) return textResult(L('core.runs.youArentInChannelYouCanPostIn', { channel: String(args['channel'] ?? ''), channels: postTargets.map((c) => `#${c.name}`).join(', ') }), true)
-          const said = typeof args['text'] === 'string' ? args['text'].trim().slice(0, POST_MAX) : ''
+          const said = typeof args['text'] === 'string' ? cutAt(args['text'].trim(), POST_MAX).text : ''
           if (!said) return textResult(L('core.runs.sayWhatToPost'), true)
           const at = Date.now()
           const posted: Message = { id: randomUUID(), conversationId: where.id, author: { kind: 'agent', id: agent.id }, text: said, at, run: { status: 'done', steps: [], endedAt: at, postedFrom: { conversationId: conv.id, messageId: msg.id } } }
