@@ -4,10 +4,13 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { build } from "vite";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { desktopApp } from "../config/desktop-app";
+import { checkBundles, desktopApp } from "../config/desktop-app";
+import electronVite from "../electron.vite.config";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const ACME = {
@@ -35,6 +38,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   rmSync(folder, { force: true, recursive: true });
 });
 
@@ -114,18 +118,18 @@ test.each([
 });
 
 test("refuses a folder without app.json, and an icon that is missing, small or not a PNG", () => {
-  const build = () => desktopApp({ POPOS_APP: folder });
+  const make = () => desktopApp({ POPOS_APP: folder });
   copyFileSync(
     path.join(ROOT, "build/tray.png"),
     path.join(folder, "icon.png")
   );
-  expect(build).toThrow(/icon\.png must be square, 512 px or more/u);
+  expect(make).toThrow(/icon\.png must be square, 512 px or more/u);
   writeFileSync(path.join(folder, "icon.png"), "<svg/>");
-  expect(build).toThrow(/icon\.png is not a PNG/u);
+  expect(make).toThrow(/icon\.png is not a PNG/u);
   rmSync(path.join(folder, "icon.png"));
-  expect(build).toThrow(/icon\.png is missing/u);
+  expect(make).toThrow(/icon\.png is missing/u);
   rmSync(path.join(folder, "app.json"));
-  expect(build).toThrow(/app\.json is missing or is not JSON/u);
+  expect(make).toThrow(/app\.json is missing or is not JSON/u);
 });
 
 // electron-builder keeps the configuration it loaded, so each reading takes a process of its own.
@@ -168,4 +172,58 @@ test("never publishes a company's app with PopOS's releases", () => {
       timeout: 30_000,
     })
   ).toThrow(/add --no-publish/u);
+});
+
+// The main process's names, bundled the way npm run build does it, into `outDir`.
+async function bundle(outDir: string): Promise<string> {
+  const entry = path.join(folder, "entry.ts");
+  writeFileSync(
+    entry,
+    `export { IDENTITY } from ${JSON.stringify(path.join(ROOT, "src/shared/identity.ts"))};
+     export { PRODUCT } from ${JSON.stringify(path.join(ROOT, "src/shared/product.ts"))};`
+  );
+  await build({
+    build: {
+      lib: { entry, fileName: () => "index.js", formats: ["es"] },
+      minify: false,
+      outDir,
+    },
+    configFile: false,
+    logLevel: "silent",
+    plugins: [electronVite.main?.plugins],
+    root: folder,
+  });
+  return pathToFileURL(path.join(outDir, "index.js")).href;
+}
+
+test("bundles the company's identity and server, and PopOS's without a folder", async () => {
+  const read = async (outDir: string): Promise<unknown> => {
+    const bundled: unknown = await import(
+      await bundle(path.join(folder, outDir))
+    );
+    return bundled;
+  };
+  vi.stubEnv("POPOS_SERVER", "");
+  vi.stubEnv("POPOS_APP", folder);
+  await expect(read("company")).resolves.toMatchObject({
+    IDENTITY: { appId: "com.acme.works.desktop", name: "Acme Works" },
+    PRODUCT: { displayName: "Acme Works!", server: ACME.server },
+  });
+  vi.stubEnv("POPOS_APP", "");
+  await expect(read("popos")).resolves.toMatchObject({
+    IDENTITY: { appId: "br.com.popcode.popos.desktop", name: "PopOS" },
+    PRODUCT: { displayName: "PopOS", server: "" },
+  });
+});
+
+test("doesn't package one app's bundles as another", async () => {
+  vi.stubEnv("POPOS_APP", folder);
+  const outDir = path.join(folder, "out");
+  await bundle(outDir);
+  expect(() => {
+    checkBundles(outDir, "com.acme.works.desktop");
+  }).not.toThrow();
+  expect(() => {
+    checkBundles(outDir, "br.com.popcode.popos.desktop");
+  }).toThrow(/holds another app/u);
 });

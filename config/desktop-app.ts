@@ -1,8 +1,7 @@
 // Which desktop app a build makes: PopOS, or a company's own when POPOS_APP names a folder with its app.json and
 // icon.png (docs/desktop-client.md). The folder stays out of this repository, which is public. Both halves of a
-// build read it from here, the bundles (electron.vite.config.ts) and the packages (electron-builder.product.ts), so
-// they never disagree on whose app it is.
-import { existsSync, readFileSync } from "node:fs";
+// build read it from here, the bundles (electron.vite.config.ts) and the packages (electron-builder.product.ts).
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { parseProduct, ProductManifestError } from "../src/shared/product";
@@ -44,22 +43,25 @@ const FIELDS = new Set([
 
 const PNG_SIGNATURE = "89504e470d0a1a0a";
 const SMALLEST_ICON = 512;
+// What a Mac's menu bar draws (src/main/index.ts, trayIcon).
+const SMALLEST_TRAY = 36;
 
-function iconProblem(file: string): string | undefined {
+function pictureProblem(file: string, smallest: number): string | undefined {
+  const name = path.basename(file);
   if (!existsSync(file)) {
-    return "icon.png is missing";
+    return `${name} is missing`;
   }
   const head = readFileSync(file).subarray(0, 24);
   if (
     head.length < 24 ||
     head.subarray(0, 8).toString("hex") !== PNG_SIGNATURE
   ) {
-    return "icon.png is not a PNG";
+    return `${name} is not a PNG`;
   }
   const width = head.readUInt32BE(16);
-  return width === head.readUInt32BE(20) && width >= SMALLEST_ICON
+  return width === head.readUInt32BE(20) && width >= smallest
     ? undefined
-    : `icon.png must be square, ${SMALLEST_ICON} px or more`;
+    : `${name} must be square, ${smallest} px or more`;
 }
 
 function readFields(file: string): Map<string, unknown> {
@@ -120,10 +122,16 @@ function companyApp(folder: string): DesktopApp {
   };
 
   const icon = path.join(folder, "icon.png");
-  const tray = path.join(folder, "tray.png");
-  const unusable = iconProblem(icon);
-  if (unusable !== undefined) {
-    problems.push(unusable);
+  const ownTray = path.join(folder, "tray.png");
+  const tray = existsSync(ownTray) ? ownTray : icon;
+  const sizes = path.join(folder, "icons");
+  for (const unusable of [
+    pictureProblem(icon, SMALLEST_ICON),
+    pictureProblem(tray, SMALLEST_TRAY),
+  ]) {
+    if (unusable !== undefined && !problems.includes(unusable)) {
+      problems.push(unusable);
+    }
   }
   if ((fields.get("server") ?? "") === "") {
     problems.push("server is missing");
@@ -135,9 +143,9 @@ function companyApp(folder: string): DesktopApp {
   return {
     icons: {
       app: icon,
-      linux: icon,
+      linux: existsSync(sizes) ? sizes : icon,
       mac: icon,
-      tray: existsSync(tray) ? tray : icon,
+      tray,
     },
     identity,
     product: shown,
@@ -163,4 +171,19 @@ export function desktopApp(env: NodeJS.ProcessEnv = process.env): DesktopApp {
   return server === ""
     ? app
     : { ...app, product: parseProduct({ ...app.product, server }) };
+}
+
+// The bundles and the packages are made by two commands. With POPOS_APP on one of them, or an out/ left from another
+// build, a company's package would open on PopOS's servers and keys, or the reverse.
+export function checkBundles(outDir: string, appId: string): void {
+  const isBuiltAs = readdirSync(outDir, { recursive: true, encoding: "utf-8" })
+    .filter((file) => file.endsWith(".js"))
+    .some((file) =>
+      readFileSync(path.join(outDir, file), "utf-8").includes(appId)
+    );
+  if (!isBuiltAs) {
+    throw new Error(
+      `${outDir} holds another app, not ${appId}: run npm run build with the same POPOS_APP as the package`
+    );
+  }
 }

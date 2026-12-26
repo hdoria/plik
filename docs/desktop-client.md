@@ -45,7 +45,8 @@ From the code (`npm run dev`), the data folder is `PopOS Dev`, and the app doesn
 POPOS_APP/
   app.json
   icon.png    square PNG, 512 px or more (1024 is best), drawn with the margins the system expects
-  tray.png    optional, the picture in the menu bar or tray; without it, icon.png
+  tray.png    optional, the picture in the menu bar or tray, 36 px or more; without it, icon.png
+  icons/      optional, for Linux: the icon in each size, named like build/icons; without it, icon.png alone
 ```
 
 ```json
@@ -71,9 +72,14 @@ The files go to `~/Library/Caches/popos/release-<executable>`. The script never 
 the certificate of whoever builds it, and macOS shows that name. The server keeps its own brand
 ([branding.md](branding.md#a-companys-brand)): this one is only what the computer shows.
 
+The bundles and the package come from two commands (`npm run build`, then `electron-builder`), and `POPOS_APP` must be
+set for both. The scripts do that. By hand, `export` it first: packaging stops when the bundles are another app's.
+
 The app installs and opens beside PopOS, with servers and keys of its own. The links stay `popos://`, because the server
 writes them and doesn't know which app a person has. On a computer with both, the system gives a link to one of them,
-usually the last one opened. If the wrong app comes up, paste the link in the right one.
+usually the last one opened. If the wrong app comes up with a connection link, paste the link in the right one. A
+[service's sign-in](#connecting-a-service) can't be pasted: quit the other app, open the right one again and start the
+sign-in over.
 
 ## Packages
 

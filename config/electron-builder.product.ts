@@ -5,9 +5,11 @@
 // executable, the packages' names and the link scheme. So a renamed build installs over the same app and keeps its
 // servers, and no build ever lands on an installed Tucano (docs/branding.md). With POPOS_APP, both and the icons are
 // one company's own (desktop-app.ts).
+import path from "node:path";
+
 import type { Configuration } from "electron-builder";
 
-import { desktopApp } from "./desktop-app";
+import { checkBundles, desktopApp } from "./desktop-app";
 
 const { icons, identity, product } = desktopApp();
 
@@ -16,6 +18,9 @@ const summary = `${name}: your team of AI agents, on your company's server`;
 const homepage = "https://github.com/hdoria/popos";
 
 const config: Configuration = {
+  beforePack: ({ packager }) => {
+    checkBundles(path.join(packager.projectDir, "out", "main"), identity.appId);
+  },
   appId: identity.appId,
   productName: identity.name,
   // package.json's own name stays Tucano's, for the merges from it. Without this the Linux package, the Windows
