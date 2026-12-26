@@ -111,7 +111,7 @@ export function SpecialtyTopics({ value, onChange, leve }: { value: SpecialtyCho
         {value.topics.map((t) => tag(`t:${t}`, t, undefined, () => set({ topics: value.topics.filter((x) => x !== t) })))}
         <span className="spec-tag spec-tag--own" tabIndex={-1}>{L('ui.specialty.yourCase')}</span>
         {value.sources.map((s) => tag(`s:${s}`, s.replace(/^https?:\/\/(www\.)?/, '').slice(0, 44), 'link', () => set({ sources: value.sources.filter((x) => x !== s) })))}
-        {value.files.map((f, i) => tag(`f:${i}:${f.name}`, f.name, 'doc', () => set({ files: value.files.filter((_, j) => j !== i) })))}
+        {value.files.map((f, i) => tag(`f:${value.files.slice(0, i).filter((x) => x.name === f.name).length}:${f.name}`, f.name, 'doc', () => set({ files: value.files.filter((_, j) => j !== i) })))}
       </div>
       <StudyInput leve={leve} placeholder={L('ui.specialty.addTopicLinkOrFile')} onText={addText} onFiles={(fs) => set({ files: [...value.files, ...fs].slice(0, SPECIALTY_MAX_SOURCES) })} />
     </div>

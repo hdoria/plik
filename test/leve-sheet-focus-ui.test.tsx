@@ -12,6 +12,7 @@ import type { State } from "../src/renderer/src/store";
 import { L, setLang } from "../src/shared/lang";
 import type { Method, Params, Result } from "../src/shared/rpc";
 import type { Connector, Device, Person } from "../src/shared/types";
+import { focusShows } from "./helpers/focus-shows";
 
 const { document, window } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
@@ -44,18 +45,13 @@ Object.assign(window.HTMLElement.prototype, {
   focus(this: HTMLElement) {
     focusOn(this);
   },
-  // Nor does it know whether the focus shows. From the keyboard, it does.
-  matches(this: Element, selector: string) {
-    return selector === ":focus-visible"
-      ? this === active()
-      : window.Element.prototype.matches.call(this, selector);
-  },
 });
 const active = (): Element =>
   focused?.isConnected === true && !focused.hasAttribute("disabled")
     ? focused
     : document.body;
 Object.defineProperty(document, "activeElement", { get: active });
+focusShows(window);
 
 const PEOPLE: Person[] = [
   { about: "", id: "ana", name: "Ana", role: "owner" },

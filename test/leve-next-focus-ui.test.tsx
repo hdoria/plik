@@ -2,7 +2,7 @@
 // what comes in its place has the focus, so Tab goes on from there instead of
 // starting again from the top, and an Enter still held down presses nothing.
 import { parseHTML } from "linkedom";
-import { act } from "react";
+import { act, useState } from "react";
 import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,7 @@ import { L, setLang } from "../src/shared/lang";
 import type { Method, Params, Result } from "../src/shared/rpc";
 import type { Agent, Person } from "../src/shared/types";
 import type { VaultLogin } from "../src/shared/vault";
+import { focusShows } from "./helpers/focus-shows";
 import { keyboardOf } from "./helpers/keyboard";
 
 const { document, window } = parseHTML(
@@ -35,15 +36,8 @@ Object.assign(globalThis, {
 Object.assign(document, { oninput: null });
 
 const { active, focus, press } = keyboardOf({ document, window });
-// A browser shows the focus to who uses the keyboard, not the mouse.
 let byMouse = false;
-Object.assign(window.HTMLElement.prototype, {
-  matches(this: Element, selector: string) {
-    return selector === ":focus-visible"
-      ? !byMouse && this === active()
-      : window.Element.prototype.matches.call(this, selector);
-  },
-});
+focusShows(window, () => byMouse);
 const given = vi.spyOn(window.HTMLElement.prototype, "focus");
 
 const PEOPLE: Person[] = [
@@ -107,6 +101,8 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
 }));
 
 const { createRoot } = await import("react-dom/client");
+const { SpecialtyTopics } =
+  await import("../src/renderer/src/components/SpecialtyParts");
 const { LeveLogins } =
   await import("../src/renderer/src/components/leve/Logins");
 const { SpecializeSheet } =
@@ -293,6 +289,16 @@ describe("a login being deleted", () => {
     expect(sheet()!.textContent).toContain("dois.example");
   });
 
+  it("leaves the page where it is for the mouse", async () => {
+    await show(<LeveLogins />);
+    await click(row("um"));
+    await click(del());
+    given.mockClear();
+    await click(sure());
+    expect(active()).toBe(row("dois"));
+    expect(given).toHaveBeenLastCalledWith({ preventScroll: true });
+  });
+
   it("says there is none left once the only one is gone", async () => {
     logins = [login("um")];
     await open("um");
@@ -415,7 +421,26 @@ const AGENT: Agent = {
 const x = (name: string): Element =>
   button(L("ui.specialty.removeName", { name }));
 
+// Two files may have the same name.
+function Files(): ReactNode {
+  const [choice, setChoice] = useState({
+    area: "",
+    files: ["a", "b", "b", "c"].map((name) => ({ data: "", name })),
+    sources: [],
+    topics: [],
+  });
+  return <SpecialtyTopics value={choice} onChange={setChoice} />;
+}
+
 describe("a topic taken out of what a colleague will study", () => {
+  it("gives the focus to the file after it", async () => {
+    await show(<Files />);
+    await enter(x("a"));
+    expect(active()).toBe(x("b").parentElement);
+    await enter(x("c"));
+    expect(active().textContent).toContain("b");
+  });
+
   it("gives the focus to the one after it", async () => {
     await show(<SpecializeSheet agent={AGENT} onClose={stay} />);
     // Leaving the subject asks for its topics.
