@@ -297,7 +297,7 @@ struct RepliesTests {
             #expect(inbox == nil)
         } else { Issue.record("inbox") }
         if case .event(.agentAccess(let access))? = Incoming.parse(event: "message", data: #"{"event":{"type":"agent_access","access":{"service":"unavailable","manage":false}}}"#) {
-            #expect(!access.answers)
+            #expect(access.answers == false)
         } else { Issue.record("agent_access") }
         if case .event(.agentsPaused(let paused))? = Incoming.parse(event: "message", data: #"{"event":{"type":"agents_paused","paused":true}}"#) {
             #expect(paused)

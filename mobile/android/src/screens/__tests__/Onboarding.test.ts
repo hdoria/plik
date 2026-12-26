@@ -1,6 +1,7 @@
 import { type ReactNode, createElement } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+import { Agent } from "../../core/Models";
 import type { OpeningStep } from "../../core/Preferences";
 import { OnboardingFlow } from "../Onboarding";
 import { type Piece, clearScreen, onScreen } from "./onScreen";
@@ -266,5 +267,64 @@ describe("the first opening", () => {
       "Mia Prado",
     ]);
     expect(left.map(([step]) => step)).toStrictEqual(["found", "deal", "you"]);
+  });
+});
+
+describe("the team a person meets when they arrive", () => {
+  const MEET =
+    "Cada agente faz uma coisa bem. Fale com eles como falaria com um colega.";
+  const NONE = "Ainda não há agente que responda a você.";
+  const PAUSED = "Os agentes estão pausados agora.";
+  const lead = async (): Promise<unknown[]> =>
+    (await shown())
+      .filter(
+        ({ props }) =>
+          (props as { accessibilityLiveRegion?: string })
+            .accessibilityLiveRegion === "polite"
+      )
+      .map(({ props }) => [props.children].flat().at(-1));
+
+  beforeEach(() => {
+    phone.store.firstSetup = null;
+    phone.store.lacksFirstAgent = false;
+    phone.store.arrival = { agentIds: ["a"], byId: null };
+    phone.store.agents = [
+      Agent.decode({ handle: "lia", id: "a", name: "Lia" }),
+    ];
+    phone.store.agentsOff = null;
+  });
+
+  test("is paused while the pause lasts, and the step stays open", async () => {
+    await tap(FOUND);
+    await tap(DEAL);
+    await expect(lead()).resolves.toStrictEqual([MEET]);
+    phone.store.agentsOff = "paused";
+    await expect(lead()).resolves.toStrictEqual([PAUSED]);
+    phone.store.agentsOff = null;
+    await expect(lead()).resolves.toStrictEqual([MEET]);
+  });
+
+  test("is no one while there is no AI service, and comes back with it", async () => {
+    const met = async (): Promise<unknown[]> =>
+      (await shown())
+        .filter(({ type }) => type === "AgentFace")
+        .map(({ props }) => (props as { agent?: Agent }).agent?.id);
+    await tap(FOUND);
+    await tap(DEAL);
+    await expect(met()).resolves.toStrictEqual(["a"]);
+    phone.store.agentsOff = "service";
+    await expect(lead()).resolves.toStrictEqual([NONE]);
+    await expect(met()).resolves.toStrictEqual([]);
+    phone.store.agentsOff = null;
+    await expect(lead()).resolves.toStrictEqual([MEET]);
+    await expect(met()).resolves.toStrictEqual(["a"]);
+  });
+
+  test("has no one to pause when no agent answers them", async () => {
+    phone.store.agentsOff = "paused";
+    phone.store.arrival = { agentIds: [], byId: null };
+    await tap(FOUND);
+    await tap(DEAL);
+    await expect(lead()).resolves.toStrictEqual([NONE]);
   });
 });

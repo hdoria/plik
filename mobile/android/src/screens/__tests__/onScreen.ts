@@ -9,6 +9,8 @@ let own: unknown[] = []
 let next = 0
 let changed = false
 let effects: (() => void)[] = []
+/** What each context holds where the drawing is. */
+const given = new Map<unknown, unknown>()
 
 const slot = (first: () => unknown): [unknown[], number] => {
   const i = next++
@@ -33,18 +35,30 @@ export const hooks = {
     const [mine, i] = slot(make)
     return mine[i]
   },
+  useCallback: (call: unknown, on: unknown[]) => {
+    const [mine, i] = slot(() => ({ call, on }))
+    const was = mine[i] as { call: unknown; on: unknown[] }
+    if (!on.every((x, n) => Object.is(x, was.on[n]))) mine[i] = { call, on }
+    return (mine[i] as { call: unknown }).call
+  },
+  useContext: (context: { _currentValue: unknown }) => (given.has(context) ? given.get(context) : context._currentValue),
   /** What it follows is read at each drawing. */
   useSyncExternalStore: (_: unknown, now: () => unknown) => now(),
   useReducer: (_: unknown, first: unknown) => [first, (): void => { changed = true }],
-  /** Runs after the drawing, when what it depends on changed. Nothing is cleaned up. */
-  useEffect: (run: () => void, on?: unknown[]) => {
-    const [mine, i] = slot(() => null)
-    const was = mine[i] as unknown[] | null
-    if (was !== null && on?.every((x, n) => Object.is(x, was[n]))) return
-    mine[i] = on ?? []
-    effects.push(run)
+  /** Runs after the drawing, when what it depends on changed, and what the last one left is cleaned up first, as when it leaves the screen. */
+  useEffect: (run: () => unknown, on?: unknown[]) => {
+    const [mine, i] = slot(() => ({ on: null, clean: null }))
+    const last = mine[i] as { on: unknown[] | null; clean: unknown }
+    if (last.on !== null && on?.every((x, n) => Object.is(x, last.on?.[n]))) return
+    last.on = on ?? []
+    effects.push(() => {
+      if (typeof last.clean === 'function') last.clean()
+      last.clean = run()
+    })
   },
 }
+
+const cleans = (slot: unknown): slot is { clean: () => void } => typeof slot === 'object' && slot !== null && typeof (slot as { clean?: unknown }).clean === 'function'
 
 export interface Props {
   children?: ReactNode
@@ -53,6 +67,8 @@ export interface Props {
   text?: string
   placeholder?: string
   confirmEnabled?: boolean
+  message?: string
+  accessibilityLiveRegion?: string
   enabled?: boolean
   numberOfLines?: number
   maxLength?: number
@@ -89,6 +105,15 @@ function draw(node: ReactNode, path: string, within: readonly Piece[], seen: Set
     next = 0
     return draw((type as (p: Props) => ReactNode)(props), here, within, seen)
   }
+  // A context: what is inside of it reads what it was given.
+  if (typeof type === 'object') {
+    const [had, was] = [given.has(type), given.get(type)]
+    given.set(type, (props as { value?: unknown }).value)
+    const pieces = draw(props.children, `${path}<:${key ?? ''}>`, within, seen)
+    if (had) given.set(type, was)
+    else given.delete(type)
+    return pieces
+  }
   const piece: Piece = { type: typeof type === 'string' ? type : '', props, within }
   return [piece, ...draw(props.children, `${path}<${piece.type}:${key ?? ''}>`, [...within, piece], seen)]
 }
@@ -100,7 +125,11 @@ export function onScreen(node: ReactNode): Piece[] {
     effects = []
     const seen = new Set<string>()
     const pieces = draw(node, '', [], seen)
-    for (const path of kept.keys()) if (!seen.has(path)) kept.delete(path)
+    for (const [path, slots] of kept) {
+      if (seen.has(path)) continue
+      kept.delete(path)
+      for (const slot of slots) if (cleans(slot)) slot.clean()
+    }
     for (const run of effects) run()
     if (!changed) return pieces
   }

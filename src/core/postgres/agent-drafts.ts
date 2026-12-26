@@ -112,10 +112,12 @@ export class AgentDrafts {
   }
 
   // `ai`: the provider the agent is to answer through, which then writes its
-  // draft too. Unset or null, the installation's default.
+  // draft too. Unset or null, the installation's default. `stopped`: aborted
+  // when the server stops, which lets go of the question.
   async draft(
     personId: string,
-    p: { ai?: unknown; job: string }
+    p: { ai?: unknown; job: string },
+    stopped?: AbortSignal
   ): Promise<AgentDraft> {
     const job = p.job.replaceAll("\0", "").trim();
     if (job.length < DRAFT_JOB.min) {
@@ -143,16 +145,20 @@ export class AgentDrafts {
           ai
         );
       });
-      const reply = await askOnce(service, {
-        input: [{ role: "user", text: job }],
-        instructions: INSTRUCTIONS,
-        maxOutputTokens: AGENT_LIMITS.outputTokens,
-        still: still(this.pool, async (c) => {
-          await authorize(c, personId, askedAt);
-          return true;
-        }),
-      });
-      refuseUnanswered(reply);
+      const reply = await askOnce(
+        service,
+        {
+          input: [{ role: "user", text: job }],
+          instructions: INSTRUCTIONS,
+          maxOutputTokens: AGENT_LIMITS.outputTokens,
+          still: still(this.pool, async (c) => {
+            await authorize(c, personId, askedAt);
+            return true;
+          }),
+        },
+        stopped
+      );
+      refuseUnanswered(reply, stopped);
       return draftFrom(reply);
     } finally {
       this.busy.delete(personId);

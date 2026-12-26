@@ -380,11 +380,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const memories = new AgentMemories(pool);
       // One that didn't go with it: its words go on.
       await keep("note-late", "Kept in the meantime");
-      await memories.remove(member, "note-late");
+      await memories.remove(member, { id: "note-late" });
       asked.request.wrote?.("On the");
       await shows(member, dm.id, "On the");
 
-      await memories.remove(member, "note-used");
+      await memories.remove(member, { id: "note-used" });
       // A page that reads it before anything else is written gets no words either.
       const reading = await view(member, dm.id);
       expect(reading).toMatchObject({ status: "running" });

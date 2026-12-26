@@ -12,6 +12,7 @@ import { PostgresPeople } from '../src/core/postgres/people'
 import { Refusal } from '../src/core/postgres/refusal'
 import { transaction } from '../src/core/postgres/transaction'
 import { addWikiFile, addWikiNote, PostgresWikiSources } from '../src/core/postgres/wiki-sources'
+import { extractFile, extractPublicPage, MAX_TEXT } from '../src/core/wiki-extract'
 import type { PostgresMethod } from '../src/server/postgres-chat'
 import { serveWikiSources } from '../src/server/postgres-wiki-sources'
 import type { DestinationRules } from '../src/shared/destinations'
@@ -20,6 +21,7 @@ import { L, setLang } from '../src/shared/lang'
 import type { Method } from '../src/shared/rpc'
 import type { WikiSource } from '../src/shared/types'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, startInstallation } from './helpers/postgres-proof'
+import { wordFile } from './helpers/word-file'
 
 const { owner, member } = FIXTURE
 const file = { name: 'Ata.txt', data: Buffer.from('Reunião fictícia.\n').toString('base64') }
@@ -180,6 +182,40 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
     const store = new PostgresWikiSources(pool, { readLink: async () => { throw busy } })
     await expect(store.addLink(member, link)).rejects.toBe(busy)
     expect(await wiki.list(owner)).toEqual(before)
+  })
+
+  it.each([
+    { before: MAX_TEXT - 2, end: '😀', where: 'right before' },
+    { before: MAX_TEXT - 1, end: '', where: 'on' },
+    { before: MAX_TEXT, end: '', where: 'right after' }
+  ])('saves a long file and a long link with an emoji $where the cut', async ({ before, end }) => {
+    const long = `${'a'.repeat(before)}😀${'b'.repeat(50)}`
+    const data = await wordFile([long])
+    const store = new PostgresWikiSources(pool, {
+      extract: extractFile,
+      readLink: async (url) => await extractPublicPage(url, async () =>
+        await Promise.resolve(new Response(long, { headers: { 'content-type': 'text/plain' } })))
+    })
+    const added = await store.addFile(member, { name: 'Longo.docx', data: data.toString('base64') })
+    const link = await store.addLink(member, { url: 'https://example.com/longo' })
+    const { rows } = await sql.query<{ body: string; id: string }>('SELECT id, body FROM wiki_sources WHERE id = ANY($1)', [[added.id, link.id]])
+    const bodies = new Map(rows.map((row) => [row.id, row.body]))
+    const kept = `${'a'.repeat(before)}${end}`
+    // Compared before they are shown: a difference this long takes long to print.
+    expect([bodies.get(added.id) === kept, bodies.get(link.id) === `${kept}\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`]).toStrictEqual([true, true])
+    await wiki.removeSource(owner, added.id)
+    await wiki.removeSource(owner, link.id)
+  })
+
+  it('refuses half of an emoji that came in the text and not from the cut', async () => {
+    const text = 'Texto \uD83D'
+    const store = new PostgresWikiSources(pool, {
+      extract: async () => await Promise.resolve(text),
+      readLink: async () => await Promise.resolve({ title: 'Texto', text })
+    })
+    const data = await wordFile()
+    await expect(store.addFile(member, { name: 'Meio.docx', data: data.toString('base64') })).rejects.toThrow(L('core.postgresTasks.invalid'))
+    await expect(store.addLink(member, { url: 'https://example.com/meio' })).rejects.toThrow(L('core.postgresTasks.invalid'))
   })
 
   it('reads a page only from where the team allows, and keeps where it was stopped', async () => {

@@ -30,7 +30,7 @@ The server asks for consent before catalogue suggestions and before answering a 
 
 ## Private arrivals and reminders
 
-Chegada stores each upload in the sender’s personal folder (`docInboxAdd`). The default choice sends nothing to AI. Opting in for that file lets the configured service receive its name, up to 12,000 characters and up to 40 visible paths of editable team folders. The service can suggest a name, folder, summary and up to six future dates. If the sender has a review in progress or the installation has two, the server refuses the request for analysis before saving. The sender can save without analysis or try later. Once accepted, the upload commits before the service call. The page waits for the suggestion before offering the next file. After a lost response, check the personal folder before retrying.
+Chegada stores each upload in the sender’s personal folder (`docInboxAdd`). The default choice sends nothing to AI. Opting in for that file lets the configured service receive its name, up to 12,000 characters and up to 40 visible paths of editable team folders. The service can suggest a name, folder, summary and up to six future dates. If the sender has a review in progress or the installation has two, the server refuses the request for analysis before saving. The sender can save without analysis or try later. Once accepted, the upload commits before the service call. The page waits for the suggestion before offering the next file. If [the server stops](server.md) meanwhile, the file stays without the suggestion. After a lost response, check the personal folder before retrying.
 
 Only the uploader sees suggestions. A move requires the reviewed version and, for a team destination, its current audience. `docUnfile` can return a filed document to the uploader’s personal folder only if nobody else can see it. New versions discard the earlier suggestions and dates.
 
@@ -52,7 +52,7 @@ Each question requires confirmation, including a retry. Choose a file, a folder 
 
 The service receives the question, file names and up to six excerpts of 1,500 characters each. A question about one file with no match in its text can send the first 6,000 characters of that file. The server skips the trash, drafts and files awaiting approval, even when they have an earlier approved version. It sends no file bytes or conversation history. The answer cites numbered excerpts. The server supplies the links and preview text.
 
-The server allows one question per person at a time. It checks every file it sent again before returning an answer. Losing access, replacing, moving or renaming a file invalidates the result. The page clears displayed answers when its documents change and warns if this interrupts an outstanding question. The service can still charge for a request it received.
+The server allows one question per person at a time. It checks every file it sent again before returning an answer. Losing access, replacing, moving or renaming a file invalidates the result. The page clears displayed answers when its documents change and warns if this interrupts an outstanding question. If the server stops first, the person is told to ask again. The service can still charge for a request it received.
 
 ## Who sees what
 
@@ -94,7 +94,7 @@ The server allows one question per person at a time. It checks every file it sen
 - **Text**: kept in `body` when the file is saved, for the viewer and the search. Text, Markdown and CSV are kept as written, a web page as its words (scripts and styles left out), and PDF, Word and Excel as `extractFile` (`src/core/wiki-extract.ts`) reads them, before the transaction opens. A file whose text can't be read is kept without it. Pictures have none. At most 400,000 characters. A file returned without text carries `textless: true`; the reading pane keys on it, so the text an identical re-upload fills in opens without a new version.
 - **Summary**: the one sent (up to 2,000 characters), or the first words of the text.
 
-The browser checks the 10 MiB limit before reading the file. For PDF, Word and Excel, the server starts a separate worker before opening the write transaction. At most two workers run at once. A third upload that needs a reader asks the person to retry. A worker gets 20 seconds and a 192 MiB limit on the old generation of its JavaScript heap. If extraction fails, the original file is still available and search can use the file name.
+The browser checks the 10 MiB limit before reading the file. For PDF, Word and Excel, the server starts a separate worker before opening the write transaction. At most two workers run at once. A third upload that needs a reader asks the person to retry. A worker gets 20 seconds and a 192 MiB limit on the old generation of its JavaScript heap. If extraction fails, the original file is still available and search can use the file name. If [the server stops](server.md) first, the file is not kept: its reader ends at once, or it leaves the line, and the person is told to try again. A file already read is saved before the server ends.
 
 Removing a person blocks access to their personal files. Their rows remain in the database and count towards the size of a backup. The server has no automatic retention schedule.
 
@@ -191,7 +191,7 @@ The document version tests cover stale edits, restoration, quota accounting and 
 `test/postgres-documents.test.ts` (personal folders) and `test/postgres-documents-team.test.ts` (team folders: who sees what, granting and revoking access, refusals for agent writes and sectors, files changing hands, histories, events after the commit, and writes in turns) run against real PostgreSQL servers in Docker, so they run only with `POSTGRES_PROOF=1`:
 
 ```sh
-POSTGRES_PROOF=1 npx vitest run test/postgres-documents.test.ts test/postgres-documents-team.test.ts test/postgres-document-versions.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-documents.test.ts test/postgres-documents-team.test.ts test/postgres-document-versions.test.ts test/postgres-stop-ai.test.ts
 ```
 
 `test/postgres-document-audit.test.ts` covers the team's log: each entry, a refusal and a rollback leaving none, who reads them, and the limit on reminders when two are asked at once. Run it with `POSTGRES_PROOF=1`.

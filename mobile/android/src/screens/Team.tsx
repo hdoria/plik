@@ -33,7 +33,7 @@ import { AgentInTest, TestBadge } from './AgentTest';
 import { AgentExport, AgentImport } from './AgentTransfer';
 import { computerWord } from './Computers';
 import { startsInvites } from './Invites';
-import { AgentsPaused } from './Paused';
+import { AgentsPaused, PausedNow } from './Paused';
 import { PeopleContent } from './People';
 import { OpenRoutine, opens } from './OpenRoutine';
 import { RoutineEditor } from './RoutineEditor';
@@ -620,6 +620,7 @@ export function RoutinesScreen() {
         }
       >
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32, gap: 10 }}>
+          <PausedNow />
           {sorted.map((r) => (
             <RoutineCard key={r.id} store={store} r={r} tap={() => { if (opens(store, r)) setEditing(r); }} />
           ))}
@@ -685,7 +686,7 @@ function RoutineCard({ store, r, tap }: { store: Store; r: Routine; tap: () => v
             );
           })()
         ) : null}
-        {store.canEdit(r) ? <SmallButton title={t('Rodar agora')} icon={Icons.PlayArrow} onClick={() => store.launch(() => store.run(r))} /> : null}
+        {store.runs(r) ? <SmallButton title={t('Rodar agora')} icon={Icons.PlayArrow} onClick={() => store.launch(() => store.run(r))} /> : null}
       </View>
     </Pressable>
   );

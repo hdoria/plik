@@ -26,6 +26,17 @@ In the browser, the new-channel dialog on PostgreSQL asks who reads the channel:
 - Migration `0048_channel_labels.sql` starts existing channels without a display label. During edits an omitted label leaves the current one in place. Empty text clears it. Different channels can use the same label. A label cannot change who has access.
 - `setTopic({ id, topic })` uses the same access rules. Topics accept up to 500 characters. Whitespace around the text is trimmed. Empty text clears the topic. Open the settings from the channel name or the sidebar.
 
+## Who reads a channel
+
+`setChannelPeople({ id, add, remove })` lets people into a closed channel and takes others out. `setChannelPeople({ id, people })` closes a channel to exactly those people, or opens it to everyone with `null`. `PostgresChat` in `src/core/postgres/chat.ts` holds the rules, and [Taking someone out of a closed channel](postgres-channel-revocation.md) says what the person taken out gets.
+
+- **Whoever leaves while the window is open stays out.** The server applies `add` and `remove` to the people in the channel once its row is locked, and reads again who may change it and who is still here. Over the same person, the last one stands.
+- **Opening and closing are asked by themselves.** `add` and `remove` never close an open channel. If the channel was opened meanwhile, the call is refused with "This channel is open to everyone now. To choose who reads it, close it first." A call that brings `people`, even `null`, together with `add` or `remove` is refused, and so is one that brings none of them.
+- **Both ways allow the same.** Only whoever looks after a closed channel changes it, and only while in it. They always stay. Someone suspended keeps their place, and someone removed, suspended or unknown isn't let in.
+- A closed channel opens only while no one else is in it and no one else wrote there.
+- Letting in someone who is there, or taking out someone who isn't, sends no event and records no revocation.
+- The channel's window and Leve's sheet of a group (`usePeopleChoice` in `src/renderer/src/channel-choice.ts`) send only what the person turned: `null` when they open it, the whole list when they close it, and otherwise `add` and `remove`. Turning nothing sends nothing. A page opened before this still sends the whole list, which puts back whoever left meanwhile.
+
 ## A conversation between two people
 
 `openPair({ personId })` returns the conversation of the caller and that person, and makes it the first time.
@@ -49,6 +60,7 @@ In the browser, the new-channel dialog on PostgreSQL asks who reads the channel:
 - Leaving is a revocation, as when the keeper takes someone out with `setChannelPeople`. It goes through `PostgresChat.changeMembership`: it takes the conversation's turn, writes the revocation to `channel_revocations` and the registry before the commit, and drops the channel from the person's open pages at the commit (`onLeave`). A registry that refuses the revocation rolls everything back: the person stays, the keeper stays, no line is written and nobody hears anything.
 - The person who left gets the line naming the next keeper (when there is one), then one `conversation_removed`. From the commit on, they read nothing there: the opening leaves the channel out, sends, pages back, threads and search are refused, and nothing written afterwards is counted unread for them. The others get the channel with its people now. The owner and the admins outside the channel hear nothing.
 - Leaving removes only the membership row. A person let back in later gets a new join boundary, as anyone added does.
+- Whom the window and Leve's sheets name (`useNextKeeper` in `src/renderer/src/channel-choice.ts`) is always someone in the channel by then: whoever the keeper picked, while they are in it, or else whoever has been there the longest. It is the same when the keeper hands the channel on and stays.
 
 ### Setting a channel aside
 

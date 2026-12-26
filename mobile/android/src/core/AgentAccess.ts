@@ -1,6 +1,9 @@
 import { inTest } from './AgentForm'
 import { type Agent, type JSON, type Person, obj } from './Models'
 
+/** Why no agent answers now: there is no AI service, or someone paused them all. */
+export type AgentsOff = 'service' | 'paused'
+
 /**
  * What this person may do with agents, as the server says it (`postgres.agents`, and the
  * `agent_access` event when it changes). It isn't their role: a member may be let manage agents,
@@ -10,8 +13,8 @@ export class AgentAccess {
   constructor(
     /** May create agents and change them. */
     readonly manage: boolean = false,
-    /** An AI service answers here: a draft can be asked for. */
-    readonly answers: boolean = false,
+    /** An AI service answers here: a draft can be asked for. Null: the server didn't say. */
+    readonly answers: boolean | null = null,
   ) {}
 
   /**
@@ -37,8 +40,28 @@ export class AgentAccess {
     return this.manage && inTest(a) && !a.archived && !a.deleted
   }
 
+  /**
+   * Why no agent answers now, by the page's rule (agents-off.ts). Without an AI service none would answer after the pause
+   * either. Null while they answer, and where the server doesn't say: not knowing isn't that there is none.
+   */
+  off(paused: boolean): AgentsOff | null {
+    if (this.answers === null) return null
+    if (!this.answers) return 'service'
+    return paused ? 'paused' : null
+  }
+
+  /**
+   * The one to say over the field (PostgresAgents.tsx ReplyLines). `alone`: with an agent, which is where the missing
+   * service is said. `paused`: the pause is said there (ReplyBook.pausedOver).
+   */
+  offOver({ alone, paused }: { alone: boolean; paused: boolean }): AgentsOff | null {
+    if (this.answers === false) return alone ? 'service' : null
+    return paused ? 'paused' : null
+  }
+
   static decode(json: JSON): AgentAccess {
     const o = obj(json)
-    return new AgentAccess(o?.manage === true, o?.service === 'available')
+    const answers = o?.service === 'available' ? true : o?.service === 'unavailable' ? false : null
+    return new AgentAccess(o?.manage === true, answers)
   }
 }

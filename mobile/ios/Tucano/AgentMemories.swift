@@ -35,7 +35,15 @@ private struct MemoryDeskModifier: ViewModifier {
             .sheet(item: Binding(get: { desk.shelf?.editing }, set: { desk.shelf?.editing = $0 })) { m in if let shelf = desk.shelf { AgentMemoryEditor(memory: m, shelf: shelf) } }
             .confirmationDialog("Apagar esta memória?", isPresented: Binding(get: { desk.shelf?.removing != nil }, set: { if !$0 { desk.shelf?.removing = nil } }), titleVisibility: .visible, presenting: desk.shelf?.removing) { m in
                 Button("Apagar de vez", role: .destructive) { Task { await remove(m) } }
-            } message: { _ in Text("Não dá pra desfazer.") }
+            } message: { m in
+                if desk.shelf?.changedByYou == true {
+                    Text("Uma mudança que você fez antes nesta memória foi salva, e ela não foi apagada. Agora ela diz: “\(m.text)”. Não dá pra desfazer.")
+                } else if desk.shelf?.changedSince == true {
+                    Text("\(store.name(ofPerson: m.by)) mudou esta memória depois que você a abriu, e ela não foi apagada. Agora ela diz: “\(m.text)”. Não dá pra desfazer.")
+                } else {
+                    Text("Não dá pra desfazer.")
+                }
+            }
     }
 
     private func remove(_ m: AgentMemory) async {
@@ -125,6 +133,7 @@ struct AgentMemoryRows: View {
 private struct AgentMemoryEditor: View {
     let memory: AgentMemory
     let shelf: MemoryShelf
+    @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var error: String?
@@ -133,6 +142,12 @@ private struct AgentMemoryEditor: View {
         let busy = shelf.busy(memory.id)
         NavigationStack {
             Form {
+                if let changed, let now = shelf.editing {
+                    Section {
+                        Text(changed).foregroundStyle(Theme.danger)
+                        Text(now.text).foregroundStyle(Theme.text).textSelection(.enabled)
+                    }
+                }
                 Section {
                     TextField("Texto da memória", text: $text, axis: .vertical).lineLimit(3...10).disabled(busy)
                         .onChange(of: text) { while text.utf16.count > AgentMemory.limit { text.removeLast() } }
@@ -153,15 +168,25 @@ private struct AgentMemoryEditor: View {
         .tint(Theme.accent)
         .presentationDetents([.medium, .large])
         .onAppear { text = memory.text }
+        .onChange(of: heard) { if let heard { UIAccessibility.post(notification: .announcement, argument: heard) } }
     }
+
+    /// Nothing was saved: the memory was changed since it was opened.
+    private var changed: String? {
+        guard shelf.changedSince, let now = shelf.editing else { return nil }
+        if shelf.changedByYou { return String(localized: "Uma mudança que você fez antes nesta memória foi salva. A de agora não foi, e o seu texto continua aqui. Salvar de novo troca o texto de agora pelo seu:") }
+        return String(localized: "\(store.name(ofPerson: now.by)) mudou esta memória depois que você a abriu. Nada foi salvo, e o seu texto continua aqui. Salvar de novo troca o texto de agora pelo seu:")
+    }
+    /// …with the words it has now, for whoever hears the screen.
+    private var heard: String? { changed.flatMap { said in shelf.editing.map { "\(said) \($0.text)" } } }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// Closes once the server kept it; a refusal or no connection shows here, with the text still typed.
+    /// Closes once the server kept it; a refusal, someone else's change or no connection shows here, with the text still typed.
     private func save() async {
         error = nil
         do {
-            guard try await shelf.edit(memory, trimmed) else { return }
+            guard try await shelf.edit(shelf.editing ?? memory, trimmed) else { return }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
         } catch { self.error = error.localizedDescription }
