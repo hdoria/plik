@@ -191,6 +191,19 @@ describe('a question answered as this phone was signed out', () => {
     expect(sent).toEqual([['q', 'kept']])
   })
 
+  test('that didn’t go goes again with another tap', async () => {
+    phone.store.submitDecisions = async (id: string) => {
+      sent.push([id, 'sent'])
+      throw new Error('failed')
+    }
+    ready(question('q', ANSWERED))
+    for (let i = 0; i < 2; i += 1) {
+      taps(onScreen(today()), 'Enviar')[0]!()
+      await Promise.allSettled(working)
+    }
+    expect(sent).toEqual([['q', 'sent'], ['q', 'sent']])
+  })
+
   test.each([[true, 1], [false, 0]])('is felt as done only by who is still here: %s', async (here, times) => {
     phone.store.answer = async () => here
     ready(question('q'))

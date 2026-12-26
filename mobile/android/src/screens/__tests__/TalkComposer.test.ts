@@ -113,6 +113,15 @@ describe('a message that didn’t go', () => {
     expect(removePending).toHaveBeenCalledWith(item)
   })
 
+  test('in doubt takes the place of nothing written while the person read the warning', () => {
+    item.doubt = true
+    tap('Editar')
+    type('something else')
+    draw()
+    agree()
+    expect([field(), removePending.mock.calls]).toEqual(['something else', []])
+  })
+
   test.each([
     ['is going again', () => { item.state = 'sending' }],
     ['went', () => { (phone.store.offline as { pending: unknown[] }).pending = [] }],
