@@ -129,18 +129,18 @@ const submit = async (from: Element): Promise<void> => {
 };
 // Enter, and what a browser does with it when the page doesn't refuse it. The
 // window hears it first and may keep it from the page. What has the focus hears
-// it next, then is pressed, a button, or sends the form it is in, a field.
-// Whether the page let it act.
+// it next, also when it is refused, then is pressed, a button, or sends the form
+// it is in, a field. Whether the page let it act.
 const enter = async (held: Held = {}): Promise<boolean> => {
   const event = keyEvent("keydown", "Enter", held);
   const kept = vi.spyOn(event, "stopPropagation");
   await hear(event);
-  if (event.defaultPrevented || kept.mock.calls.length > 0) {
+  if (kept.mock.calls.length > 0) {
     return false;
   }
   const heard = keyEvent("keydown", "Enter", held);
   await hear(heard, active());
-  if (heard.defaultPrevented) {
+  if (event.defaultPrevented || heard.defaultPrevented) {
     return false;
   }
   const here = active();
