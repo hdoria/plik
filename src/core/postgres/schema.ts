@@ -364,6 +364,22 @@ export const routineWatchers = pgTable(
   (t) => [primaryKey({ columns: [t.routineId, t.personId] })]
 )
 
+// 0102: which sources its runs looked something up in, never what they read there (routine-used-sources.ts). The id of
+// a folder or of a connector, and '' for the wiki.
+export const routineUsedSources = pgTable(
+  'routine_used_sources',
+  {
+    routineId: text('routine_id').notNull().references(() => routines.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['folder', 'service', 'wiki'] }).notNull(),
+    sourceId: text('source_id').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.routineId, t.kind, t.sourceId] }),
+    check('routine_used_sources_kind_check', sql.raw(`(kind = ANY (ARRAY['folder'::text, 'service'::text, 'wiki'::text]))`)),
+    check('routine_used_sources_id_check', sql.raw(`((kind = 'wiki'::text) = (source_id = ''::text))`))
+  ]
+)
+
 // 0004: each change that took people out of a channel. No foreign key: a revocation of a conversation that is
 // gone still counts.
 export const channelRevocations = pgTable('channel_revocations', {
@@ -502,7 +518,7 @@ export const agentReplies = pgTable(
     // 0100: whether the person asked for a search with it, and what went out (src/core/postgres/web-search.ts).
     searchesWeb: boolean('searches_web').notNull().default(false),
     webSearches: text('web_searches').array(),
-    // 0101: the attempt whose computer has a way out, once whoever asked approved it (docs/agent-computers.md).
+    // 0104: the attempt whose computer has a way out, once whoever asked approved it (docs/agent-computers.md).
     usesNetwork: boolean('uses_network').notNull().default(false),
     parentReplyId: text('parent_reply_id'),
     truncated: boolean('truncated').notNull().default(false),
@@ -577,6 +593,25 @@ export const replyReceipts = pgTable(
   ]
 )
 
+// 0101: what a person asked to have made with an id of the page's own, by the ids of what was made (made-once.ts).
+export const madeReceipts = pgTable(
+  'made_receipts',
+  {
+    personId: text('person_id').notNull().references(() => people.id, { onDelete: 'cascade' }),
+    method: text('method').notNull(),
+    clientId: text('client_id').notNull(),
+    contentHash: text('content_hash').notNull(),
+    made: text('made').array().notNull().default(sql.raw("'{}'::text[]")),
+    at: int8('at').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.personId, t.method, t.clientId] }),
+    check('made_receipts_method_check', sql.raw('((length(method) >= 1) AND (length(method) <= 100))')),
+    check('made_receipts_client_id_check', sql.raw('((length(client_id) >= 1) AND (length(client_id) <= 100))')),
+    check('made_receipts_content_hash_check', sql.raw('(length(content_hash) = 64)'))
+  ]
+)
+
 // 0007: a person's message sent with an id of the page's own, by person, conversation and that id: which message it
 // wrote and a digest of what was sent (message-receipts.ts), never the text or the bytes.
 export const messageReceipts = pgTable(
@@ -645,7 +680,7 @@ export const messageReactions = pgTable(
 
 const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'use_network', 'service_propose'] as const
 
-// 0009, 0057, 0077, 0080, 0086, 0093, 0097, 0101: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057, 0077, 0080, 0086, 0093, 0097, 0104: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {

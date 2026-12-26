@@ -4,7 +4,7 @@
 // 0080), remember, a note the agent keeps of that conversation (agent-memories.ts, migration 0086), create_wiki_page and
 // edit_wiki_page, a page of the team's wiki (wiki-proposals.ts, migration 0093), create_document, a text file in a folder
 // of Documentos (document-proposals.ts, migration 0097), use_network, the same answer again on a computer that reaches
-// the internet (AgentReplies.online, migration 0101), and service_propose, one call that changes something in a
+// the internet (AgentReplies.online, migration 0104), and service_propose, one call that changes something in a
 // connected service (connector-use.ts, migration 0057).
 //
 // - Offered: a call to the AI service carries a tool only for whoever holds what running it takes now

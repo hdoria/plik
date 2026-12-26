@@ -34,10 +34,12 @@ export interface WayOutOptions {
   // What the code is kept from besides what isn't of the internet: the server's
   // names and addresses, and those that whoever runs the link named.
   kept: () => Promise<KeptFrom>;
-  // For tests: who connects and for how long it tries, the lookup, which
-  // addresses count as public, and the most bytes.
+  // For tests: who connects and for how long it tries, how long the head of a
+  // request may take, the lookup, which addresses count as public, and the most
+  // bytes.
   connectMs?: number;
   dial?: (o: TcpNetConnectOpts) => Socket;
+  headMs?: number;
   isPublic?: (ip: string) => boolean;
   lookup?: (host: string) => Promise<Address[]>;
   most?: number;
@@ -55,6 +57,8 @@ const MOST_ASKED = 2;
 const PACE_MS = 100;
 const AGAIN_MS = 500;
 const CONNECT_MS = 10_000;
+// For the whole head of a request, from when its call came.
+const HEAD_MS = 10_000;
 // Both ways together, for as long as the environment lasts.
 const MOST_BYTES = 1024 * 1024 * 1024;
 const COUNT_MS = 100;
@@ -243,8 +247,14 @@ export class WayOut {
   // One request, and then the call is over. Nothing may be thrown from here: it
   // would end the link, and with it the environments of everyone else.
   private async serve(call: Socket): Promise<void> {
+    const slow = setTimeout(() => {
+      call.destroy();
+    }, this.o.headMs ?? HEAD_MS);
     try {
-      const asked = requestOf(await headOf(call));
+      const head = await headOf(call).finally(() => {
+        clearTimeout(slow);
+      });
+      const asked = requestOf(head);
       if (asked === undefined) {
         say(call, "unread");
       } else {

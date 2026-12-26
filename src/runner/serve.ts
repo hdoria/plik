@@ -64,6 +64,8 @@ const problemOf = (error: unknown): JobProblem =>
 class Link {
   private readonly envs = new Map<string, AnyBox>();
   private readonly found = new Map<AnyBox, string>();
+  // The jobs of the last answer it heard, by id.
+  private got: string[] = [];
   // Between two tries, at first.
   private readonly firstMs: number;
   private hold = new Set<string>();
@@ -71,6 +73,8 @@ class Link {
   private readonly kept: Kept;
   private lastSaid = "";
   private lost: NodeJS.Timeout | undefined;
+  // How many questions it asked.
+  private nth = 0;
   private readonly o: ServeOptions;
   // What people call the server, once it said.
   private server: string | undefined;
@@ -147,9 +151,11 @@ class Link {
       name: box.name,
       standing: this.standings.get(box) ?? "silent",
     }));
+    this.nth += 1;
+    const got = { jobs: this.got, nth: this.nth };
     const res = await this.call(
       "runner/next",
-      JSON.stringify({ boxes, hold: [...this.hold] }),
+      JSON.stringify({ boxes, got, hold: [...this.hold] }),
       WIRE.waitMs + 10_000
     );
     const next = res.ok ? nextOf(await res.json()) : undefined;
@@ -182,6 +188,7 @@ class Link {
   // ---------- the jobs ----------
 
   private obey({ hold, jobs }: Next): void {
+    this.got = jobs.map(({ id }) => id);
     this.hold = new Set(hold);
     for (const env of this.envs.keys()) {
       if (!this.hold.has(env)) {

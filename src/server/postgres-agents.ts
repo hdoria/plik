@@ -92,11 +92,12 @@ export class PostgresAgentPages {
       ['agentMemories', async ({ person, params }) => await memories.list(person.id, checked('agentMemories', params).agentId)],
       ['editAgentMemory', async ({ person, params, now }) => {
         const p = checked('editAgentMemory', params)
-        const { conversationId, keptBy } = await memories.edit(person.id, p.id, p.text, now)
+        const { conversationId, keptBy } = await memories.edit(person.id, { id: p.id, text: p.text, was: p.was ?? undefined }, now)
         this.changed(keptBy, conversationId)
       }],
       ['removeAgentMemory', async ({ person, params, now }) => {
-        const { conversationId, keptBy } = await memories.remove(person.id, checked('removeAgentMemory', params).id, now)
+        const p = checked('removeAgentMemory', params)
+        const { conversationId, keptBy } = await memories.remove(person.id, { id: p.id, was: p.was ?? undefined }, now)
         this.changed(keptBy, conversationId)
       }],
       ['openDm', async ({ person, params, now }) => (await agents.openDm(person.id, checked('openDm', params).agentId, now)).id],

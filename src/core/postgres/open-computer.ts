@@ -29,10 +29,12 @@ const WATCH_MS = 5000;
 // May this go on? Asked in the transaction of each step.
 export type Permit = (c: PoolClient) => Promise<boolean>;
 // Why what runs there may not go to a place. Asked in the transaction that
-// answers, after whether it may go on.
+// answers, after whether it may go on. kept: once that one ends, whether what it
+// wrote stayed.
 export type Network = (
   c: PoolClient,
-  url: URL
+  url: URL,
+  kept: () => Promise<boolean>
 ) => Promise<RefusedFor | undefined>;
 
 export class Computer {
@@ -153,13 +155,21 @@ export class Computer {
   ): Promise<RefusedFor | "yes"> {
     // In an object: transaction undoes what answers with words, and a refusal
     // may be in the history by then.
-    const { said } = await transaction<{
-      said: RefusedFor | "yes" | undefined;
-    }>(this.pool, async (c) => ({
-      said: (await this.allowed(c))
-        ? ((await network(c, url)) ?? "yes")
-        : undefined,
-    }));
+    const answer: Promise<{ said: RefusedFor | "yes" | undefined }> =
+      transaction(this.pool, async (c) => ({
+        said: (await this.allowed(c))
+          ? ((await network(c, url, kept)) ?? "yes")
+          : undefined,
+      }));
+    const kept = async (): Promise<boolean> => {
+      try {
+        await answer;
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const { said } = await answer;
     if (said === undefined) {
       this.refused = true;
       this.close();

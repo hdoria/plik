@@ -13,7 +13,7 @@ export const read = (file: string): string =>
 const TYPES = /^(?:import|export) type [^"']+["'][^"']+["']/gmu;
 
 // What a file loads of this repository. A package is in package-lock.json.
-const loads = (file: string): string[] =>
+const loadsOf = (file: string): readonly string[] =>
   [
     ...read(file)
       .replaceAll(TYPES, "")
@@ -29,6 +29,14 @@ const loads = (file: string): string[] =>
             path.extname(name) !== "" && existsSync(path.join(REPO, name))
         ) ?? to
     );
+
+// Each file is read once: many tests reach the same ones.
+const known = new Map<string, readonly string[]>();
+const loads = (file: string): readonly string[] => {
+  const files = known.get(file) ?? loadsOf(file);
+  known.set(file, files);
+  return files;
+};
 
 /** These files and all they load of this repository. */
 export const reached = (from: readonly string[]): string[] => {

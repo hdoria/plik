@@ -51,6 +51,8 @@ const { closed, owner } = FIXTURE;
 const PLANS = "https://example.com/plans?for=teams";
 const PRICES = "https://example.org/prices";
 const SECRET = "The safe opens with 4417";
+const NO_WEB =
+  "can't open a web page or search the web by yourself in a routine";
 
 let asked = 0;
 const calls =
@@ -255,6 +257,25 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         turn,
         write,
       };
+    };
+
+    // A routine of theirs with the agent, run now, and what came of it.
+    const runOf = async (
+      d: Awaited<ReturnType<typeof setup>>,
+      prompt: string
+    ) => {
+      const routine = await new PostgresRoutines(pool).save(d.actor, {
+        agentId: d.agent.id,
+        conversationId: d.dm.id,
+        enabled: true,
+        name: "Plans",
+        prompt,
+        schedule: { days: [1], time: "09:00" },
+        scope: "me",
+      });
+      await d.chat.runRoutine({ id: d.actor }, routine.id);
+      await d.settle();
+      return await d.last();
     };
 
     const webOf = async (agentId: string): Promise<unknown> => {
@@ -531,6 +552,72 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(tools(d.sent[count])).not.toContain("web_read");
       expect(d.opened).toStrictEqual([]);
     }, 60_000);
+
+    describe("in a routine", () => {
+      const NOTHING = "Nothing new.";
+      // What a model does that goes by what it is told: a request about a page it can't open isn't nothing new.
+      const honest: Step = ({ input, instructions }) => {
+        const wantsPage = input.some((t) => t.text.includes(PLANS));
+        return {
+          cut: false,
+          ok: true,
+          text:
+            wantsPage && instructions.includes(NO_WEB)
+              ? "Routines don't open web pages, so I didn't see the plans."
+              : NOTHING,
+          tokens: 1,
+        };
+      };
+
+      it("says that it didn't look when the request needs the web, and is quiet when it doesn't", async () => {
+        const d = await setup([honest, honest]);
+        const blind = await runOf(d, `Tell me if ${PLANS} changed`);
+        expect(blind.reply?.status).toBe("done");
+        expect(blind.said?.text).toContain("I didn't see the plans");
+        const quiet = await runOf(d, "Tell me if a to-do is late");
+        expect(quiet.reply?.status).toBe("done");
+        expect(quiet.said?.id).toBe(blind.said?.id);
+        // Both heard it: the server doesn't guess which request is about a page.
+        expect(d.sent).toHaveLength(2);
+        for (const { instructions } of d.sent) {
+          expect(instructions.split(NO_WEB)).toHaveLength(2);
+        }
+        expect(d.sent.flatMap((r) => tools(r))).not.toContain("web_read");
+        expect(d.opened).toStrictEqual([]);
+      }, 60_000);
+
+      it("tells only an agent with the web on, and only there", async () => {
+        const d = await setup([says("It's ten.")]);
+        await d.ask(`Read ${PLANS}`);
+        await d.turn(false);
+        d.next([says(NOTHING)]);
+        const { reply } = await runOf(d, `Tell me if ${PLANS} changed`);
+        expect(reply?.status).toBe("done");
+        expect(d.sent).toHaveLength(2);
+        for (const { instructions } of d.sent) {
+          expect(instructions).not.toContain(NO_WEB);
+        }
+      }, 60_000);
+
+      it("hears it in every round, and in another attempt, as the web is by then", async () => {
+        const d = await setup([]);
+        const look = calls(["wiki_read", { page: "Safe" }]);
+        const off = async (): Promise<void> => {
+          await d.turn(false);
+        };
+        d.next([look, during(off, look), failing]);
+        const { reply } = await runOf(d, `Tell me if ${PLANS} changed`);
+        const told = d.sent.map((r) => r.instructions.includes(NO_WEB));
+        expect(told).toStrictEqual([true, true, false]);
+        expect(reply).toMatchObject({ reason: "unavailable" });
+        await d.turn(true);
+        d.next([says("I didn't see the plans.")]);
+        await d.replies.retry(d.actor, reply?.id ?? "");
+        await d.settle();
+        expect(d.sent.at(-1)?.instructions).toContain(NO_WEB);
+        expect(tools(d.sent.at(-1))).not.toContain("web_read");
+      }, 60_000);
+    });
 
     it("shows no address of a page that didn't open", async () => {
       const d = await setup([open(PLANS), quote], {

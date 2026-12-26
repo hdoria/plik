@@ -190,6 +190,11 @@ async function reach(
     return;
   }
   const verdict = await may(url);
+  // It ended while that was looked at.
+  if (line.reachOf(link, env) !== may) {
+    end(res, 404);
+    return;
+  }
   res.writeHead(200, { ...HEADERS, "content-type": "application/json" });
   const own = server === undefined ? {} : { server: bareName(server) };
   res.end(JSON.stringify({ may: verdict, ...own }));

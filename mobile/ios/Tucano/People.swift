@@ -159,7 +159,7 @@ struct AnswerSheet: View {
     private func dismissQuestion() {
         busy = true
         Task {
-            do { try await store.dismiss(question); dismiss() } catch { problem = error.localizedDescription }
+            do { if try await store.dismiss(question) { dismiss() } } catch { problem = error.localizedDescription }
             busy = false
         }
     }
@@ -306,7 +306,7 @@ struct PeopleContent: View {
             Button("Remover", role: .destructive) {
                 guard let p = removing else { return }
                 Task {
-                    do { _ = try await store.request("removePerson", ["id": .string(p.id)]) } catch { problem = error.localizedDescription }
+                    do { try await store.request(.removePerson(p.id)) } catch { problem = error.localizedDescription }
                 }
             }
         } message: {

@@ -120,16 +120,17 @@ export interface Asked {
   port: number;
 }
 
-// Undefined: more than one length, or something else.
-const bodyOf = (lines: Line[]): number | undefined => {
-  if (lines.some(({ name }) => name === "transfer-encoding")) {
-    return Infinity;
-  }
+// Undefined: it could end in more than one place, for whoever reads it. More
+// than one length, one next to pieces, or pieces from before there were any.
+const bodyOf = (lines: Line[], minor: string): number | undefined => {
   const said = new Set(
     lines
       .filter(({ name }) => name === "content-length")
       .map(({ value }) => value)
   );
+  if (lines.some(({ name }) => name === "transfer-encoding")) {
+    return said.size === 0 && minor === "1" ? Infinity : undefined;
+  }
   const [length = "0"] = said;
   return said.size > 1 || !/^\d{1,15}$/u.test(length)
     ? undefined
@@ -140,9 +141,12 @@ const bodyOf = (lines: Line[]): number | undefined => {
 // about, from the address, and not the one the code wrote.
 export function requestOf(text: string): Asked | undefined {
   const { first = "", lines = [] } = linesOf(text) ?? {};
-  const { method, minor, target } =
-    /^(?<method>\S+) (?<target>\S+) HTTP\/1\.(?<minor>[01])$/u.exec(first)
-      ?.groups ?? {};
+  const {
+    method,
+    minor = "",
+    target,
+  } = /^(?<method>\S+) (?<target>\S+) HTTP\/1\.(?<minor>[01])$/u.exec(first)
+    ?.groups ?? {};
   if (method === undefined || target === undefined) {
     return undefined;
   }
@@ -152,7 +156,7 @@ export function requestOf(text: string): Asked | undefined {
     return { host, port: Number(port) };
   }
   const url = URL.canParse(target) ? new URL(target) : undefined;
-  const body = bodyOf(lines);
+  const body = bodyOf(lines, minor);
   if (url?.protocol !== "http:" || body === undefined) {
     return undefined;
   }

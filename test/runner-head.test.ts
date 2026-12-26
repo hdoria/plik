@@ -31,6 +31,9 @@ const arriving = async (
 const post = (...lines: string[]): string =>
   ["POST http://site.test/a HTTP/1.1", ...lines].join("\r\n");
 
+const old = (line: string): string =>
+  post(line).replace("HTTP/1.1", "HTTP/1.0");
+
 describe("a request's body", () => {
   it.each([
     ["is as long as it says", ["Content-Length: 5"], 5],
@@ -40,13 +43,21 @@ describe("a request's body", () => {
       ["Transfer-Encoding: chunked"],
       Infinity,
     ],
-    [
-      "goes on when it comes in pieces, whatever length it says",
-      ["Content-Length: 5", "Transfer-Encoding: chunked"],
-      Infinity,
-    ],
   ])("%s", (_what, lines, body) => {
     expect(requestOf(post(...lines))?.plain?.body).toBe(body);
+  });
+
+  it.each([
+    [["Content-Length: 5", "Transfer-Encoding: chunked"]],
+    [["transfer-encoding: chunked", "content-length: 5"]],
+    [["Transfer-Encoding: identity", "Content-Length: 0"]],
+  ])("ends in one place, and not as in %j", (lines) => {
+    expect(requestOf(post(...lines))).toBeUndefined();
+  });
+
+  it("comes in no pieces in a version that had none", () => {
+    expect(requestOf(old("Transfer-Encoding: chunked"))).toBeUndefined();
+    expect(requestOf(old("Content-Length: 5"))?.plain?.body).toBe(5);
   });
 });
 
@@ -54,6 +65,15 @@ const eachOf = (words: string): string[] => words.match(/./gsu) ?? [];
 
 describe("a head", () => {
   const head = "GET / HTTP/1.1\r\nX: \u00E9\r\nHost: x";
+
+  it("has so many lines, and not one more", () => {
+    const lines = Array.from({ length: 200 }, (_, n) => `X-${n}: y`);
+    const { plain } = requestOf(post(...lines)) ?? {};
+    expect(plain?.head.split("\r\n")).toStrictEqual(
+      expect.arrayContaining(lines)
+    );
+    expect(requestOf(post(...lines, "X: y"))).toBeUndefined();
+  });
 
   it("is read when it comes a byte at a time", async () => {
     const { from, head: read } = await arriving(...eachOf(`${head}${END}rest`));
