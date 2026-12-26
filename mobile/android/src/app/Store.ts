@@ -1064,26 +1064,22 @@ export class Store {
         return 'refused'
       }
       if (more.shareFiles === true && e instanceof Link.Failure.Gone) return 'unsent'
-      void this.readLatest(conversationId, thread)
-      for (let i = 0; i < 20; i++) {
-        for (const m of this.stored.values()) if (outgoing.matches(m) && this.isMine(m.author)) return 'sent'
-        await delay(500)
-        if (visit !== this.visit) return 'unsure'
-      }
-      this.problem = t('Envio sem confirmação. Confira a conversa antes de repetir.')
-      return 'unsure'
+      const end = await outgoing.lookedFor({
+        isMine: (a) => this.isMine(a),
+        here: () => this.stored.values(),
+        read: () => this.readLast(conversationId, thread),
+        reload: () => this.reload(),
+        left: () => visit !== this.visit,
+      })
+      if (end === 'unsure' && visit === this.visit) this.problem = t('Envio sem confirmação. Confira a conversa antes de repetir.')
+      return end
     }
   }
 
-  /** The end of a conversation, back to `thread`: a server that failed after it wrote a message told no one of it. Says nothing when it fails. */
-  private async readLatest(conversationId: string, thread: string | null): Promise<void> {
-    const asked = this.history.latest(conversationId)
-    try {
-      const o = obj(await this.link.call('olderMessages', { conversationId, before: asked.before, ...(thread !== null && { through: thread }) }))
-      if (!this.history.counts(asked) || !Array.isArray(o?.messages)) return
-      this.history.found(asked, Message.list(o.messages))
-      this.bumpRevision()
-    } catch { /* The message stays in doubt. */ }
+  /** The last messages the server has of a conversation, back to `thread`. Only to look at: what comes in goes through loadOlder or a snapshot. */
+  private async readLast(conversationId: string, thread: string | null): Promise<Message[]> {
+    const o = obj(await this.link.call('olderMessages', { conversationId, before: Number.MAX_SAFE_INTEGER, ...(thread !== null && { through: thread }) }))
+    return Array.isArray(o?.messages) ? Message.list(o.messages) : []
   }
 
   private calledBy(text: string, conversationId: string): Agent[] {

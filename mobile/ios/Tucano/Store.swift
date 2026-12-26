@@ -764,25 +764,19 @@ final class Store: PreferenceKeeper {
                 return .refused
             }
             if case Link.Failure.gone = error { return .unsent }
-            Task { await readLatest(conversationId, thread: thread) }
-            for _ in 0..<20 {
-                if stored.values.contains(where: { outgoing.matches($0) && isMine($0.author) }) { return .sent }
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                guard visit == self.visit else { return .unsure }
-            }
-            problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.")
-            return .unsure
+            let end = await outgoing.lookedFor(
+                isMine: { self.isMine($0) }, here: { Array(self.stored.values) }, read: { await self.readLast(conversationId, thread: thread) },
+                reload: { await self.reload() }, left: { visit != self.visit })
+            if end == .unsure, visit == self.visit { problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.") }
+            return end
         }
     }
 
-    /// The end of a conversation, back to `thread`: a server that failed after it wrote a message told no one of it. Says
-    /// nothing when it fails: the message stays in doubt.
-    private func readLatest(_ conversationId: String, thread: String?) async {
-        let asked = history.latest(conversationId)
-        guard case .object(let o)? = try? await link.call(.olderMessages(conversationId, before: asked.before, through: thread)),
-              history.counts(asked), let page = try? o["messages"]?.decode([Message].self) else { return }
-        history.found(asked, page)
-        revision += 1
+    /// The last messages the server has of a conversation, back to `thread`, none when they can't be read. Only to look at:
+    /// what comes in goes through loadOlder or a snapshot.
+    private func readLast(_ conversationId: String, thread: String?) async -> [Message] {
+        guard case .object(let o)? = try? await link.call(.olderMessages(conversationId, before: 9_007_199_254_740_991, through: thread)) else { return [] }
+        return (try? o["messages"]?.decode([Message].self)) ?? []
     }
 
     func called(by text: String, in conversationId: String) -> [Agent] {

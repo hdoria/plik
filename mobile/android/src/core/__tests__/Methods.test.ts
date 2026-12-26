@@ -516,9 +516,10 @@ const KEPT: Record<string, [string, RegExp][]> = {
   ],
   // What becomes of a send is the Core's to say (AgentFilesTests.swift, OutgoingTests.swift); the Store of Android has these in SendFiles.test.ts.
   'a message whose answer says nothing sure is looked for, and stays in doubt with its own id': [
-    ['Store.swift', /return \.refused\n {12}\}\n[^\n]*\n {12}Task \{ await readLatest\(conversationId, thread: thread\) \}\n {12}for _ in 0\.\.<20 \{\n[^\n]*outgoing\.matches\(\$0\) && isMine\(\$0\.author\)[^\n]*return \.sent \}\n/],
-    ['Store.swift', /\n {12}problem = String\(localized: "Envio sem confirmação\. Confira a conversa antes de repetir\."\)\n {12}return \.unsure\n/],
-    ['Store.swift', /let asked = history\.latest\(conversationId\)\n[^\n]*\.olderMessages\(conversationId, before: asked\.before, through: thread\)\),\n\s+history\.counts\(asked\), [^\n]*\n {8}history\.found\(asked, page\)\n {8}revision \+= 1/],
+    ['Store.swift', /return \.refused\n {12}\}\n[^\n]*\n {12}let end = await outgoing\.lookedFor\(\n\s+isMine: \{ self\.isMine\(\$0\) \}, here: \{ Array\(self\.stored\.values\) \}, read: \{ await self\.readLast\(conversationId, thread: thread\) \},\n\s+reload: \{ await self\.reload\(\) \}, left: \{ visit != self\.visit \}\)\n/],
+    ['Store.swift', /\n {12}if end == \.unsure, visit == self\.visit \{ problem = String\(localized: "Envio sem confirmação\. Confira a conversa antes de repetir\."\) \}\n {12}return end\n/],
+    // What it reads is only looked at: put in the conversation, it would leave a hole (OutgoingTests.swift).
+    ['Store.swift', /func readLast\([^\n]*-> \[Message\] \{\n[^\n]*\.olderMessages\(conversationId, before: 9_007_199_254_740_991, through: thread\)\) else \{ return \[\] \}\n {8}return \(try\? o\["messages"\]\?\.decode\(\[Message\]\.self\)\) \?\? \[\]\n {4}\}\n/],
     ['Store.swift', /same: SameSend\) async -> Bool \{\n[^\n]*\n[^\n]*id: same\.id\(conversationId, text\)\)[^\n]*\n {8}guard visit == self\.visit, end == \.sent else \{ return false \}\n {8}same\.went\(conversationId, text\)/],
     ['Today.swift', /store\.send\(text, to: id, same: store\.todaySends\)/],
     ['Today.swift', /\.onChange\(of: empty\) \{ if \$1 \{ store\.todaySends\.clear\(\) \} \}/],
@@ -526,7 +527,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Offline.swift', /item\.reopened\(\)\n\s+pending\.append\(item\)/],
   ],
   'signed out, a send says nothing to the next session': [
-    ['Store.swift', /private func deliver\([^\n]*\n {8}let visit = visit\n[\s\S]*?\} catch \{\n {12}guard visit == self\.visit else \{ return \.unsure \}[^\n]*\n[\s\S]*?Task\.sleep[^\n]*\n {16}guard visit == self\.visit else \{ return \.unsure \}\n/],
+    ['Store.swift', /private func deliver\([^\n]*\n {8}let visit = visit\n[\s\S]*?\} catch \{\n {12}guard visit == self\.visit else \{ return \.unsure \}[^\n]*\n/],
     ['Store.swift', /todaySends\.clear\(\)\n\s+suggestedSends\.clear\(\)\n\s+visit \+= 1/],
     ['Offline.swift', /guard !stopped, offline\.pending\.contains\(where: \{ \$0\.id == item\.id \}\) else \{ return \}/],
   ],

@@ -1,8 +1,9 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { History } from "../History";
+import { delay } from "../L";
 import { Message, Snapshot } from "../Models";
-import { afterSend, reopened } from "../Outgoing";
+import { Outgoing, afterSend, reopened } from "../Outgoing";
 import { SameSend } from "../SameSend";
 
 /** A message that may have arrived without this phone hearing of it. The iPhone's core has the same cases. */
@@ -62,53 +63,135 @@ describe("the id of a message that isn't in the queue", () => {
   });
 });
 
-describe("the end of a conversation, read again", () => {
-  const message = (id: string, at: number): Message =>
-    Message.decode({ at, conversationId: "c", id, text: id });
-  const opened = (): History => {
-    const history = new History();
+describe("a message looked for, once its answer said nothing sure", () => {
+  const now = Date.now();
+  const message = (id: string, at: number, text = id): Message =>
+    Message.decode({ at, conversationId: "c", id, text });
+  const mine = message("mine", now, "Hi");
+  const opened = (
+    history: History,
+    messages: { at: number; conversationId: string; id: string; text: string }[],
+    since: number,
+    asked = history.asking()
+  ): void => {
     history.open(
       Snapshot.decode({
         conversations: [{ id: "c", kind: "channel" }],
-        messages: [{ at: 11, conversationId: "c", id: "m1", text: "m1" }],
-        since: { c: 10 },
+        messages,
+        since: { c: since },
       }),
-      history.asking(),
-      false
+      asked,
+      true
     );
-    return history;
   };
-
-  test("is asked for whatever is here, and brings what no one told this phone", () => {
-    const history = opened();
-    const page = history.latest("c");
-    expect(page).toMatchObject({
-      before: Number.MAX_SAFE_INTEGER,
-      conversationId: "c",
+  let history: History;
+  let shown: string[][];
+  let left: boolean;
+  /** The message was here as the send was told to be over. */
+  let inPlace: boolean;
+  let isMine: boolean;
+  /** `reload` says what was here as it was asked for. */
+  const looked = async (
+    read: () => Promise<Message[]>,
+    reload = (): void => {}
+  ): Promise<string> => {
+    const outgoing = new Outgoing("c", null, "Hi", history.messages.values());
+    const end = outgoing.lookedFor({
+      here: () => history.messages.values(),
+      isMine: () => isMine,
+      left: () => left,
+      read,
+      reload: async () => {
+        shown.push([...history.messages.keys()]);
+        await delay(700);
+        reload();
+      },
     });
-    expect(history.counts(page)).toBeTruthy();
-    history.found(page, [message("m1", 11), message("m2", 12)]);
-    expect([...history.messages.keys()]).toStrictEqual(["m1", "m2"]);
+    void end.then(() => {
+      inPlace = history.messages.has("mine");
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    return await end;
+  };
+  beforeEach(() => {
+    vi.useFakeTimers({ now });
+    history = new History();
+    opened(history, [{ at: 11, conversationId: "c", id: "m1", text: "m1" }], 10);
+    shown = [];
+    left = false;
+    isMine = true;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
-  test("leaves how far back the conversation goes as it was", () => {
-    const history = opened();
-    history.found(history.latest("c"), [message("m0", 3)]);
-    expect(history.older("c")?.before).toBe(10);
-    expect(history.whole.has("c")).toBeFalsy();
-    history.join({ asked: 99, before: 10, conversationId: "c" }, [], 0);
-    history.found(history.latest("c"), []);
-    expect(history.older("c")).toBeNull();
-    expect(history.latest("c").before).toBe(Number.MAX_SAFE_INTEGER);
+  test("and found before the whole state came leaves no hole: what is missing between is still asked for", async () => {
+    // The line came back after more than a page of news, and its snapshot is on its way.
+    const asked = history.asking();
+    const last = [
+      { at: now - 5, conversationId: "c", id: "tip", text: "tip" },
+      { at: now, conversationId: "c", id: "mine", text: "Hi" },
+    ];
+    const end = await looked(
+      async () => await Promise.resolve([message("tip", now - 5), mine]),
+      () => {
+        opened(history, last, now - 5, asked);
+      }
+    );
+    expect(end).toBe("sent");
+    expect(inPlace).toBeTruthy();
+    expect(shown).toStrictEqual([["m1"]]);
+    expect([...history.messages.keys()].toSorted()).toStrictEqual(["m1", "mine", "tip"]);
+    expect(history.older("c")?.before).toBe(now - 5);
   });
 
-  test("brings back nothing deleted since it was asked for, and doesn't count once the conversation went", () => {
-    const history = opened();
-    const page = history.latest("c");
-    history.removed(["m2"]);
-    history.found(page, [message("m2", 12)]);
-    expect([...history.messages.keys()]).toStrictEqual(["m1"]);
-    history.leave("c");
-    expect(history.counts(page)).toBeFalsy();
+  test("is on this phone already: nothing is asked for again", async () => {
+    const end = await looked(async () => {
+      history.heard(mine);
+      return await Promise.resolve([]);
+    });
+    expect([end, shown]).toStrictEqual(["sent", []]);
+  });
+
+  test("isn't there, or can't be read: it stays in doubt", async () => {
+    await expect(looked(async () => await Promise.resolve([message("m2", now)]))).resolves.toBe("unsure");
+    await expect(looked(async () => await Promise.reject(new Error("offline")))).resolves.toBe("unsure");
+    expect(shown).toStrictEqual([]);
+  });
+
+  test("and found late still shows, for the person who checks the conversation", async () => {
+    const end = await looked(
+      async () =>
+        await new Promise((resolve) => {
+          setTimeout(resolve, 15_000, [mine]);
+        })
+    );
+    expect([end, shown]).toStrictEqual(["unsure", []]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(shown).toHaveLength(1);
+  });
+
+  test("isn't the same words of someone else", async () => {
+    isMine = false;
+    history.heard(message("theirs", now, "Hi"));
+    const end = await looked(async () => await Promise.resolve([mine]));
+    expect([end, shown]).toStrictEqual(["unsure", []]);
+  });
+
+  test("isn't looked for in the next session", async () => {
+    setTimeout(() => {
+      left = true;
+      history.heard(mine);
+    }, 1200);
+    const end = await looked(async () => await Promise.resolve([]));
+    expect(end).toBe("unsure");
+  });
+
+  test("asks nothing for the next session", async () => {
+    const end = await looked(async () => {
+      left = true;
+      return await Promise.resolve([mine]);
+    });
+    expect([end, shown]).toStrictEqual(["unsure", []]);
   });
 });

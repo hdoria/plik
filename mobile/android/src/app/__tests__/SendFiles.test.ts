@@ -318,12 +318,18 @@ describe.each([
   ['answered by a server that failed', () => new Refused('The server could not answer.', 'failed')],
 ])('a message %s', (_what, doubt) => {
   let pages: () => Json
+  let whole: () => object
   const reads = (): Json[] => vi.mocked(line.call).mock.calls.filter(([method]) => method === 'olderMessages').map(([, params]) => params as Json)
   const written = (text: string, more: Record<string, Json> = {}): Json => ({ id: 'm9', conversationId: 'd', author: { kind: 'person', id: 'me' }, text, at: Date.now(), ...more })
   beforeEach(() => {
     const others = line.call
     pages = () => ({ messages: [], since: 0 })
-    line.call = vi.fn((method: string, params: unknown) => method === 'olderMessages' ? pages() : others(method, params))
+    whole = () => ({})
+    line.call = vi.fn(async (method: string, params: unknown) => {
+      if (method === 'olderMessages') return pages()
+      const said = others(method, params)
+      return method === 'snapshot' ? { ...(said as object), ...(await whole()) } : said
+    })
     answer = () => { throw doubt() }
   })
 
@@ -336,15 +342,44 @@ describe.each([
   })
 
   test('is found where the server wrote it without telling anyone, in a thread too', async () => {
+    whole = () => ({ messages: [written('read')] })
     pages = () => ({ messages: [written('read')], since: 0 })
     store.enqueue('d', null, 'read', media)
     await settled()
+    whole = () => ({ messages: [written('read'), written('again', { id: 'm10', threadId: 'root' })] })
     pages = () => ({ messages: [written('again', { id: 'm10', threadId: 'root' })], since: 0 })
     store.enqueue('d', 'root', 'again', media)
     await settled()
     expect(reads()[1]).toEqual({ conversationId: 'd', before: Number.MAX_SAFE_INTEGER, through: 'root' })
     expect([store.offline.pending, store.problem]).toEqual([[], null])
-    expect(store.messages.has('m9')).toBe(true)
+    expect([...store.messages.keys()]).toEqual(['m9', 'm10'])
+  })
+
+  test('is found on a line that came back, and the messages missing before it are still asked for', async () => {
+    const said = (id: string, at: number): Json => ({ id, conversationId: 'd', text: id, at })
+    whole = () => ({ messages: [said('old', 11)], since: { d: 10 } })
+    await store.reload()
+    // While the phone slept, more than a page came. The line comes back as the message goes, and its snapshot takes a while.
+    const from = Date.now() - 100
+    let come = (): void => {}
+    const late = new Promise<void>((done) => { come = done })
+    whole = () => late.then(() => ({ messages: [said('tip', from), written('Hi')], since: { d: from } }))
+    pages = () => ({ messages: [said('tip', from), written('Hi')], since: from })
+    answer = () => {
+      void line.hear({ kind: 'hello', client: 'y' })
+      throw doubt()
+    }
+    store.enqueue('d', null, 'Hi', { images: [], docs: [] })
+    await settled()
+    expect([...store.messages.keys()]).toEqual(['old'])
+    come()
+    await settled()
+    expect([store.offline.pending, store.problem]).toEqual([[], null])
+    expect([...store.messages.keys()].sort()).toEqual(['m9', 'old', 'tip'])
+    pages = () => ({ messages: [said('between', 500)], since: 400 })
+    await store.loadOlder('d')
+    expect(reads().at(-1)).toEqual({ conversationId: 'd', before: from })
+    expect(store.messages.has('between')).toBe(true)
   })
 
   test('stays in doubt when the conversation can’t be read, and says only that', async () => {

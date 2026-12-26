@@ -41,23 +41,6 @@ struct HistoryTests {
         #expect(ids(h) == ["c4", "d1"] && !h.gone("c"))
     }
 
-    @Test("its end, read again, brings what no one told this phone, and leaves how far back it goes as it was")
-    func latest() throws {
-        var h = try opened()
-        let page = h.latest("c")
-        #expect(page.before == 9_007_199_254_740_991 && h.counts(page))
-        h.removed(["c4"]) // deleted since it was asked for
-        h.found(page, [try message("c0", at: 3), try message("c1", at: 11), try message("c3", at: 14), try message("c4", at: 15)])
-        #expect(ids(h) == ["c0", "c1", "c2", "c3", "d1"] && !h.whole.contains("c"))
-        let next = try older(&h, "c")
-        #expect(next.before == 10)
-        try h.join(next, [], since: 0)
-        let again = h.latest("c") // also with the whole of it here
-        #expect(again.before == 9_007_199_254_740_991 && h.counts(again))
-        h.leave("c")
-        #expect(!h.counts(again))
-    }
-
     @Test("a conversation that comes back is read from its end, not from where it was before it went")
     func backFromTheEnd() throws {
         var h = try opened()

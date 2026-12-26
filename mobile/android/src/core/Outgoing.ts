@@ -1,4 +1,5 @@
-import type { Message } from './Models'
+import { delay } from './L'
+import type { Author, Message } from './Models'
 
 /**
  * How a send ended. 'unsure': its answer was lost or the server failed, and it may be in the conversation. 'unsent': its
@@ -24,6 +25,15 @@ export function reopened(state: QueueState['state']): QueueState {
   return state === 'sending' ? { state: 'failed', doubt: true } : { state }
 }
 
+/** The app, for a send that is looked for. `here`: the messages on this phone. `read`: the last ones the server has. `left`: this phone was signed out. */
+export interface Looking {
+  readonly isMine: (author: Author) => boolean
+  readonly here: () => Iterable<Message>
+  readonly read: () => Promise<readonly Message[]>
+  readonly reload: () => Promise<unknown>
+  readonly left: () => boolean
+}
+
 /** A recent message already on screen cannot confirm a new send after a lost RPC answer. */
 export class Outgoing {
   private readonly since = Date.now() - 60_000
@@ -43,5 +53,31 @@ export class Outgoing {
   matches(message: Message): boolean {
     return message.conversationId === this.conversation && message.threadId === this.thread &&
       message.text === this.text && message.at >= this.since && !this.previous.has(message.id)
+  }
+
+  /**
+   * Looks for it for ten seconds: on this phone, and once in what the server has, which may have told no one of it. What
+   * is read is never put in the conversation: the messages between it and what is here would be missing, and nothing
+   * would ask for them. The whole state shows it, also when it is found late.
+   */
+  async lookedFor(phone: Looking): Promise<'sent' | 'unsure'> {
+    const has = (messages: Iterable<Message>): boolean => {
+      for (const m of messages) if (this.matches(m) && phone.isMine(m.author)) return true
+      return false
+    }
+    const found: { shown?: Promise<unknown> } = {}
+    void phone.read().then((last) => {
+      if (!phone.left() && has(last)) found.shown = phone.reload()
+    }, () => {})
+    for (let i = 0; i < 20; i++) {
+      if (found.shown !== undefined) {
+        await found.shown
+        return 'sent'
+      }
+      if (has(phone.here())) return 'sent'
+      await delay(500)
+      if (phone.left()) return 'unsure'
+    }
+    return 'unsure'
   }
 }
