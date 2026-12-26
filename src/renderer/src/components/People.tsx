@@ -42,7 +42,7 @@ import {
   type Person,
   type State
 } from '../store'
-import { accessSummary, covers, restricted, withTeams } from '../../../shared/access'
+import { accessSummary, covers, mayCover, restricted, withTeams } from '../../../shared/access'
 import { LoadFailed } from './AccessOrigins'
 import { toolWords } from './Conversation'
 import { confirmDialog } from './Dialogs'
@@ -539,8 +539,8 @@ export function MyDevices({ count, lead, refresh }: { count: number; lead?: stri
 function MeCard(): ReactNode {
   const me = useStore(youPerson)
   const people = useStore((s) => s.people)
-  const others = people.filter((p) => p.id !== me?.id && !restricted(p)) // someone restricted covers for no one (see covers)
-  const left = people.some((p) => p.id !== me?.id && restricted(p))
+  const others = people.filter((p) => p.id !== me?.id && mayCover(p))
+  const left = people.some((p) => p.id !== me?.id && !mayCover(p))
   const covering = me?.delegateTo && covers(me, personById({ people }, me.delegateTo)) ? personById({ people }, me.delegateTo) : undefined
   // Only a pick made by hand is kept, while they are on the list: what shows there is what is sent.
   const [picked, setPicked] = useState<string>()

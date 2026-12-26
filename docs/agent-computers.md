@@ -10,8 +10,9 @@ The runner gives agents an isolated place to run code, convert files and work on
 | --- | --- | --- |
 | `link` | Checks the boxes, and asks the server what to do | The Compose project's own |
 | `code-1`, `code-2` | Run code, one environment each | None |
+| `out-1`, `out-2` | Take what the code of one box sends to the internet, only with [the profile `network`](#start-the-ways-out) | One of its own each |
 
-Nothing in it holds the Docker socket. A box has Python with pandas, openpyxl, python-docx, pypdf, matplotlib and requests, Node, curl, LibreOffice, Poppler and SQLite. It can't install anything else while it has no network.
+Nothing in it holds the Docker socket, and only the link has the runner's key. A box has Python with pandas, openpyxl, python-docx, pypdf, matplotlib and requests, Node, curl, LibreOffice, Poppler and SQLite. It can't install anything else while it has no network.
 
 A box shares the kernel with the machine, so keep the machine's kernel up to date. If that is not enough for you, run the runner on a machine of its own.
 
@@ -85,7 +86,7 @@ To see what the link says, run `docker compose --file deploy/runner.yaml logs li
 | Not isolated | Run the check above on that machine. It says what each box reaches |
 | An environment didn't answer the check | Wait a minute, since the link checks it again. If it stays so, see whether the box is running with `docker compose --file deploy/runner.yaml ps` |
 
-When you update the server, build the images again from the same version and start the runner again. A server refuses a link whose question it can't read, and that link's log says `The server doesn't answer. Trying again`.
+When you update the server, build the images again from the same version and start the runner again. A runner from before the ways out were apart doesn't say it has one, so no agent asks for the internet, and the rest works as before. A server refuses a link whose question it can't read, and that link's log says `The server doesn't answer. Trying again`.
 
 ## Who may use it
 
@@ -95,15 +96,57 @@ The [history](postgres-administration.md) records who connected and removed a ru
 
 ## The network
 
-A box never has a network of its own. An environment can be opened with a way out: an address inside the box (`127.0.0.1:3128`) whose bytes go to the link, over the folder the two share. The link decides, one connection at a time, whether it leads anywhere. The check of the boxes finds such a box as closed as any other.
+A box never has a network of its own. An environment can be opened with a way out: an address inside the box (`127.0.0.1:3128`) whose bytes go to the link, over the folder the two share, and from there to the box's own `out` container. The check of the boxes finds such a box as closed as any other.
 
-> It is off. The operator turns it on for the installation, and then a person still approves it [for each answer](#ask-for-the-internet).
+> It is off. The operator [starts the ways out](#start-the-ways-out) and turns it on for the installation, and then a person still approves it [for each answer](#ask-for-the-internet).
 
 For each connection:
 
-1. The link asks the server. The server checks again [who may use the computer](#who-may-use-it), then the installation's [allowed destinations](postgres-destinations.md). If the person or the agent may no longer use it, the environment ends.
-2. The link looks the name up once. When any address it gives is inside, the connection is refused. While the link can't find out where the server's own names lead, [nothing goes out](#when-nothing-goes-out).
-3. The link connects to the address it checked, and never looks the name up again.
+1. The way out reads where the code wants to go, and nothing more happens until the link says so. The link asks the server. The server checks again [who may use the computer](#who-may-use-it), then the installation's [allowed destinations](postgres-destinations.md). If the person or the agent may no longer use it, the environment ends.
+2. The link finds out where the server's own names lead. While it can't, [nothing goes out](#when-nothing-goes-out). With its yes, it tells the way out which addresses to refuse besides the private ones.
+3. The way out looks the name up once. When any address it gives is inside, the connection is refused. It connects to the address it checked, and never looks the name up again.
+
+### Why it is apart
+
+The way out reads what anyone on the internet wrote, so it has neither the runner's key nor a box's folder. It runs as a user of its own, with its own limits, on a Docker network with no other container on it: not the other way out, the link, the server or the database.
+
+- **The link believes nothing it says.** It calls and the way out answers, in short messages with a deadline each. The link counts the bytes, sets the pace and asks the server by itself. A way out that lies, stops or never ends what it says loses that connection, and the rest goes on.
+- **It serves one environment,** and ends with it. Docker starts it again. When it dies in the middle, that environment has no network until it ends, and the others don't notice.
+- **What this doesn't stop.** The way out says where a connection goes, checks the address, connects and ends itself with the environment. If someone took that program over, none of this could be trusted, but it would still have no key and nothing of the other box. [What that means](#if-a-way-out-is-taken-over) is below.
+
+### Start the ways out
+
+They are in the Compose profile `network`, which is off. Without it, the runner works as it always did and no agent can ask for the internet. To turn it on, add this line to `runner.env` and start the runner again:
+
+```sh
+COMPOSE_PROFILES=network
+```
+
+The link's log says `code 1: has a way out` within a minute or two, and `lost its way out` when one stops answering. This only makes it possible: the server has [a setting of its own](#ask-for-the-internet).
+
+To turn it off, take the line out, remove the ways out, since Docker Compose leaves running what a profile started, and start the runner again:
+
+```sh
+docker compose --env-file runner.env --profile network --file deploy/runner.yaml rm --stop --force out-1 out-2
+```
+
+### If a way out is taken over
+
+Nobody but the way out itself ends it or checks what it does with its connection. So, until its container is started again:
+
+- **It has the internet,** also with no environment open that a person approved, and with the setting off on the server. The limits of bytes and pace, and what the server takes back, hold only for what goes through the link.
+- **It stays for the next environments of the same box,** which may be of another person. It sees where their code goes, and reads and changes what goes over plain `http`. What goes over `https` it can't read.
+- **The place is the one it says.** So the allowed destinations don't hold, and the team history and what the agent hears of a refusal may be wrong.
+- **It is told the addresses to refuse,** with each connection.
+- **It reaches what the machine publishes,** as any container does: the ports of the machine and of other containers that are open to it. Only a firewall, or a machine of its own for the runner, keeps it from those.
+
+To be sure that a way out is as it was made, make it again. Do it whenever you doubt one. It ends the network of the environments that are open:
+
+```sh
+docker compose --env-file runner.env --profile network --file deploy/runner.yaml up --detach --force-recreate out-1 out-2
+```
+
+### Where it may go
 
 | Where the code wants to go | What happens |
 | --- | --- |
@@ -122,16 +165,18 @@ The programs in the box find the way out in their usual variables (`HTTPS_PROXY`
 | Connections at once | 32, with the ones that wait. Each carries one request of plain `http`, with up to 200 headers, and then it is closed |
 | New connections | About 20 a second, 2 questions to the server at once. One that is over sooner holds its place for a tenth of a second |
 | Time to connect | 10 seconds |
-| Time to send the head of a request | 10 seconds. The answer has no limit of its own |
+| Time with nothing said, by the code or the site | 5 minutes. Then the connection is closed. The program sees it close, and neither the agent nor the log is told why |
+| Time after the site has said it all | With `https`, 10 seconds with nothing said by the code. With plain `http`, half a second, since the one request has its answer. Then the connection is closed in the same way |
+| Time to send the head of a request | 10 seconds. The answer has no other limit of its own |
 
-- **What isn't checked.** The link knows the site's name and nothing of what goes over `https`. A site that serves others from the same address can take the code to one of those. Over port 443 any protocol passes, not only the web's, so someone outside can keep a live terminal in the box while a script runs.
+- **What isn't checked.** The way out knows the site's name and nothing of what goes over `https`. A site that serves others from the same address can take the code to one of those. Over port 443 any protocol passes, not only the web's, so someone outside can keep a live terminal in the box while a script runs.
 - **Whoever stops talking early.** A program that closes its side of the connection right after it asks, as `nc -N` does, may get a 502: the link takes it for one that left.
 - **When the list changes.** A connection already open goes on until the script ends or the environment does. The next one follows the new list.
-- **What stays.** Neither the link nor the server writes where the code went. The [team history](postgres-destinations.md#when-something-is-refused) has only what the installation's list refused: the site and never the path, each place once, and up to 10 for each environment.
+- **What stays.** Neither the link, the way out nor the server writes where the code went. The [team history](postgres-destinations.md#when-something-is-refused) has only what the installation's list refused: the site and never the path, each place once, and up to 10 for each environment.
 
 ### The machine's own public addresses
 
-The link can't see which public addresses are the machine's. A connection to one of them comes from Docker's private network, so it may get past a firewall, or a rule of a service that trusts the local network, that would stop someone on the internet. Name those addresses, and any other public one of yours that trusts this machine, in the environment of `docker compose`:
+The runner can't see which public addresses are the machine's. A connection to one of them comes from Docker's private network, so it may get past a firewall, or a rule of a service that trusts the local network, that would stop someone on the internet. Name those addresses, and any other public one of yours that trusts this machine, in the environment of `docker compose`:
 
 ```sh
 POPOS_REFUSED_ADDRESSES=203.0.113.7, 2001:db8::/32
@@ -156,7 +201,9 @@ TUCANO_AGENT_NETWORK=1
 
 Only `1` turns it on. Both Compose files pass it to the server: from `.env` beside `docker-compose.yml`, and from the installation's `server.env` with `deploy/compose.yaml`. In the Helm chart it is `config.TUCANO_AGENT_NETWORK`.
 
-> Don't turn it on yet. The way out has to run apart from the runner's key first ([#529](https://github.com/hdoria/popos/issues/529)).
+It also takes a runner with [its ways out started](#start-the-ways-out). With none, no agent asks.
+
+> Don't turn it on yet. It still has to be measured on a machine like yours and reviewed by someone else ([#529](https://github.com/hdoria/popos/issues/529)).
 
 1. The agent calls `use_network` with its reason, up to 300 characters. Its answer ends there, with a fixed sentence and the card, and without the files a script made. In a channel, only the person who asked sees the reason.
 2. The person approves. The answer starts again from the beginning, on an empty computer with the internet and the files of that message. The card goes with it.
@@ -166,7 +213,7 @@ Only `1` turns it on. Both Compose files pass it to the server: from `.env` besi
 - **What can go out.** The files of the message, what was said in the conversation that the agent reads, in a channel by other people too, and the agent's own instructions. The answer with the internet doesn't get the person's notes, what the agent remembers there, or what became of what it proposed. It reads no wiki, document, recipe, earlier thread, connected service or web page, and it proposes nothing.
 - **When it may ask.** While it may run code, before it reads anything else. After a script it may ask too. After the wiki, a document or a service it can't, so what is written there doesn't choose to open the internet.
 - **What the card says came before.** That code may have run in the conversation, or that an agent may have read a file, a document, the wiki, a web page or a service there, for this answer or an earlier one. What was written there can shape the request, and what an answer quoted from it is in the conversation, so it can be sent out. The wiki counts here and [not on the card of a service](postgres-connectors.md#approve-a-change). The notice doesn't tell of what an earlier answer took from the person's notes or from another thread.
-- **Who decides.** Only the person who asked, within 24 hours. Someone who may no longer use a computer, or an agent that may not, ends the request as `revoked`. So does turning the setting off. With no computer connected, none free, or no room for one more answer, the approval is refused and the card waits. So it is while the person has another computer open, or another answer with the internet.
+- **Who decides.** Only the person who asked, within 24 hours. Someone who may no longer use a computer, or an agent that may not, ends the request as `revoked`. So does turning the setting off. With no computer connected that has a way out, none free, or no room for one more answer, the approval is refused and the card waits. So it is while the person has another computer open, or another answer with the internet.
 - **How long the approval lasts.** 24 hours. An answer that only comes to start after that, because the server was stopped for instance, opens nothing. It ends as `approval-late`, and the agent says to send the message again.
 - **During the answer** the server checks the person, the agent and the setting again before each round, and on each connection.
 - **Another attempt** at that answer has no internet and runs nothing. To try again, send the message again.
@@ -219,7 +266,7 @@ A [restored copy](postgres-restore.md#connecting-the-agents-computer-again) has 
 **Remove** on the page ends the key and what is running there. Then stop the program on its machine:
 
 ```sh
-docker compose --file deploy/runner.yaml down --volumes
+docker compose --profile network --file deploy/runner.yaml down --volumes
 ```
 
 ### Going back to a version without it
@@ -238,7 +285,9 @@ Set these in the environment of `docker compose`:
 
 A box also has at most 256 processes. A command runs for at most 10 minutes and an environment lasts at most 30. A file going in or out has at most 32 MB. When the machine is busy, the boxes get the processor last.
 
-After an environment ends, its box comes back empty in about 10 seconds.
+A way out has half a processor, 384 MB and at most 64 processes, and comes after the chat and the database too.
+
+After an environment ends, its box comes back empty in about 10 seconds, and so does its way out.
 
 Compose also reads `POPOS_RUNNER`, the project's name (`popos-runner`), and `POPOS_RUNNER_LINK_IMAGE` and `POPOS_RUNNER_CODE_IMAGE`, the two images (`popos-runner-link` and `popos-runner-code`).
 
@@ -246,7 +295,7 @@ Don't change `security_opt` to a seccomp profile that allows more than Docker's 
 
 ## The proof
 
-`test/runner-docker.test.ts` builds the images, starts the published Compose file and tries, from inside a box, to reach another container, the internet and the metadata address, with and without a way out, to become another user, to stop the box, and to use up its memory, processes and disk. It runs in CI on two kernels. To run it here:
+`test/runner-docker.test.ts` builds the images, starts the published Compose file and tries, from inside a box, to reach another container, the internet and the metadata address, with and without a way out, to become another user, to stop the box, and to use up its memory, processes and disk. It does the same from inside a way out, ends one in the middle of a download and swaps what is in its folder. It runs in CI on two kernels. To run it here:
 
 ```sh
 RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
@@ -259,8 +308,12 @@ RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 | `src/runner/box.ts` | Holds a box and runs what the link asks, as another user |
 | `src/runner/boxes.ts` | The link's side: `open`, `run`, `put`, `get`, `out`, `close` |
 | `src/runner/serve.ts` | The link's side with the server |
-| `src/runner/way-out.ts` | Where the code of an environment with a network may go, and the line to it |
-| `src/runner/names.ts`, `kept.ts` | The names it looks up for that, and the addresses it refuses besides the private ones |
+| `src/runner/way-out.ts` | The link's side of the network: asks the server, counts and sets the pace |
+| `src/runner/kept.ts` | The addresses refused besides the private ones |
+| `src/runner/outs.ts`, `out-protocol.ts` | How the link calls a way out, and what the two may say |
+| `src/runner/out.ts`, `leading.ts` | The way out: reads the request, checks the address and connects |
+| `src/runner/names.ts`, `head.ts` | The lookup of names, and the heads of plain `http` |
+| `src/runner/door.ts` | How the link calls a box or a way out without being led to another place |
 | `src/runner/protocol.ts`, `wire.ts` | What the link says to a box and to the server, and the limits |
 | `src/runner/probe.ts`, `closed.ts` | What a box reaches, and whether that is acceptable |
 
@@ -277,4 +330,4 @@ On the server:
 | `src/shared/tool-approvals.ts`, `src/core/postgres/tool-approvals.ts` | The request for the internet, and what the person decides |
 | `src/core/postgres/computer-use.ts` | The computer of one answer: when it opens, what the model is told, when it closes |
 
-`test/runner-line.test.ts` has the real link and the server's door talk to each other. `test/postgres-computers.test.ts` adds the database, and `test/postgres-computer-use.test.ts` an agent that answers.
+`test/runner-way-out.test.ts` has the two sides of the network with sites of the machine itself, and `test/runner-outs.test.ts` a way out that keeps to no rule. `test/runner-line.test.ts` has the real link and the server's door talk to each other. `test/postgres-computers.test.ts` adds the database, and `test/postgres-computer-use.test.ts` an agent that answers.

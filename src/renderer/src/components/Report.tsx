@@ -4,6 +4,7 @@ import { L, locale } from '../../../shared/lang'
 import { useEffect, useState, type ReactNode } from 'react'
 import { agentById, amAdmin, loadReport, navigate, reportAccess, useStore, type AgentReport, type Problem, type Rate, type Report, type ToolStat } from '../store'
 import { onPostgres, serves, serverTimeZone } from '../served'
+import { LoadFailed } from './agent-answer'
 import { Sheet } from './Pages'
 import { AdminOnly } from './People'
 import { when } from './Routines'
@@ -34,7 +35,7 @@ export function ReportPage(): ReactNode {
 function WeeklyReport(): ReactNode {
   const pg = onPostgres()
   const [week, setWeek] = useState(() => pg ? undefined : startOfWeek(Date.now()))
-  const [failed, setFailed] = useState(false)
+  const [reading, setReading] = useState<'asked' | 'came' | 'failed'>('asked')
   const [retry, setRetry] = useState(0)
   const [report, setReport] = useState<Report | null>(null)
   // The server chooses the current week and returns exact calendar boundaries, including DST changes.
@@ -51,11 +52,21 @@ function WeeklyReport(): ReactNode {
     if (!admin) return
     let on = true
     if (pg) setReport(null)
-    setFailed(false)
-    void loadReport(week).then(
-      (r) => on && setReport(r),
-      () => on && setFailed(true)
-    )
+    setReading('asked')
+    const read = async (): Promise<void> => {
+      try {
+        const found = await loadReport(week)
+        if (on) {
+          setReport(found)
+          setReading('came')
+        }
+      } catch {
+        if (on) {
+          setReading('failed')
+        }
+      }
+    }
+    void read()
     return () => {
       on = false
     }
@@ -74,6 +85,12 @@ function WeeklyReport(): ReactNode {
     return () => window.removeEventListener('keydown', onKey)
   }, [pg, report, thisWeek])
 
+  const failed = reading === 'failed'
+  // It waits from the press on: an answer that fails at once would otherwise find the same failure still there, and not be said.
+  const askAgain = (): void => {
+    setReading('asked')
+    setRetry((n) => n + 1)
+  }
   const active = report?.agents.filter((a) => a.total.replies > 0).sort((a, b) => b.total.replies - a.total.replies) ?? []
   const quiet = report?.agents.filter((a) => a.total.replies === 0) ?? []
 
@@ -113,12 +130,8 @@ function WeeklyReport(): ReactNode {
         </div>
       }
     >
-      {failed ? (
-        <p role="alert" className="read-empty">
-          {L('ui.report.loadFailed')}{' '}
-          <button className="text-btn" onClick={() => setRetry((n) => n + 1)}>{L('ui.peopleRoles.tryAgain')}</button>
-        </p>
-      ) : !report ? (
+      <LoadFailed className="read-empty" lost={failed ? 1 : 0} name={L('ui.report.report')} retry={askAgain} text={L('ui.report.loadFailed')} waits={reading === 'asked'} />
+      {failed ? null : !report ? (
         <p className="read-empty">{L('ui.report.doingTheMath')}</p>
       ) : (
         <>

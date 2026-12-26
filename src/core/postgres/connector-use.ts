@@ -273,7 +273,11 @@ const missing = (
 // A routine only reads, whatever the agent may do for a person: nobody is
 // there to approve a change. And it reads only while whoever wrote it could
 // still run it, whoever it runs for.
-async function granted(c: PoolClient, a: Asked): Promise<Service[]> {
+async function granted(
+  c: PoolClient,
+  a: Asked,
+  locks = true
+): Promise<Service[]> {
   const rows = await drizzleOn(c)
     .select({ access: connectorAccess, row: connectors })
     .from(connectorAccess)
@@ -284,7 +288,7 @@ async function granted(c: PoolClient, a: Asked): Promise<Service[]> {
     return [];
   }
   if (a.conversation.kind === "channel") {
-    if (a.conversation.people === undefined) {
+    if (locks && a.conversation.people === undefined) {
       // Joining changes who reads an open channel.
       await c.query("SELECT pg_advisory_xact_lock_shared($1)", [NAME_LOCK]);
     }
@@ -369,12 +373,13 @@ function propose(
   };
 }
 
-// The services this answer may use now.
+// The services this answer may use now. `locks`: they are for it until the commit. A read-only snapshot takes none.
 export async function availableServices(
   c: PoolClient,
-  a: Asked
+  a: Asked,
+  locks = true
 ): Promise<Service[]> {
-  const given = await granted(c, a);
+  const given = await granted(c, a, locks);
   return given.filter((s) => s.row.status === "ready");
 }
 
@@ -390,13 +395,58 @@ export async function stillGranted(
   );
 }
 
+// What mayAct looks at. The rule is one, wherever it reads: in the database, one after the other, or in what a snapshot
+// keeps for many requests (proposal-approval.ts).
+export interface ActReads {
+  blocked: (origin: string) => Promise<boolean>;
+  services: (a: Asked) => Promise<Service[]>;
+  tools: (connectorId: string, name: string) => Promise<ToolRow[]>;
+}
+
+const actReads = (c: PoolClient): ActReads => ({
+  blocked: async (origin) => (await blockedPlace(c, origin)) !== undefined,
+  services: async (a) => await availableServices(c, a),
+  tools: async (connectorId, name) => await offers(c, connectorId, name),
+});
+
+// The same, once for each agent and conversation, and once for each service, however many ask.
+export function keptActReads(c: PoolClient): ActReads {
+  const kept = {
+    blocked: new Map<string, boolean>(),
+    services: new Map<string, Service[]>(),
+    tools: new Map<string, ToolRow[]>(),
+  };
+  return {
+    blocked: async (origin) => {
+      const is =
+        kept.blocked.get(origin) ??
+        (await blockedPlace(c, origin)) !== undefined;
+      kept.blocked.set(origin, is);
+      return is;
+    },
+    services: async (a) => {
+      const key = [a.conversation.id, a.agent.id, a.routine?.id].join(" ");
+      const given =
+        kept.services.get(key) ?? (await availableServices(c, a, false));
+      kept.services.set(key, given);
+      return given;
+    },
+    tools: async (connectorId, name) => {
+      const all = kept.tools.get(connectorId) ?? (await offers(c, connectorId));
+      kept.tools.set(connectorId, all);
+      return all.filter((tool) => tool.name === name);
+    },
+  };
+}
+
 // Whether a request may be left, or run, as it is.
 export async function mayAct(
   c: PoolClient,
   a: Asked,
-  action: ServiceAction
+  action: ServiceAction,
+  at: ActReads = actReads(c)
 ): Promise<"blocked" | "changed" | "reconnected" | "revoked" | "yes"> {
-  const services = await availableServices(c, a);
+  const services = await at.services(a);
   const service = services.find(
     (s) =>
       s.row.id === action.connectorId &&
@@ -406,13 +456,13 @@ export async function mayAct(
   if (service === undefined) {
     return "revoked";
   }
-  if ((await blockedPlace(c, service.row.origin)) !== undefined) {
+  if (await at.blocked(service.row.origin)) {
     return "blocked";
   }
   if (service.row.signedInAt !== action.signedInAt) {
     return "reconnected";
   }
-  const [tool] = await offers(c, action.connectorId, action.tool);
+  const [tool] = await at.tools(action.connectorId, action.tool);
   return tool !== undefined && fingerprintOf(tool) === action.fingerprint
     ? "yes"
     : "changed";

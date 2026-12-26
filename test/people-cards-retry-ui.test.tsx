@@ -146,6 +146,10 @@ const open = async (card: ReactNode): Promise<void> => {
 };
 const page = (): string => document.querySelector("#root")?.textContent ?? "";
 const says = (key: Parameters<typeof L>[0]): boolean => page().includes(L(key));
+// All that is left of a card that goes once it is known that there is nothing for
+// it: what only a screen reader is told.
+const noneIn = (title: Parameters<typeof L>[0]): string =>
+  `${L(title)}. ${L("ui.people.nothingHereYet")}`;
 const click = async (label: string, nth = 0): Promise<void> => {
   const button = [...document.querySelectorAll("button")].filter(
     (b) => b.textContent === label
@@ -348,7 +352,7 @@ describe("my subscriptions", () => {
     expect(says("ui.peopleRoles.couldntLoad")).toBeTruthy();
     answer = () => ({ result: [] });
     await seconds(1);
-    expect(page()).toBe("");
+    expect(page()).toBe(noneIn("ui.aiAccounts.mineTitle"));
   });
 });
 
@@ -398,7 +402,7 @@ describe("the company's account", () => {
     expect(says("ui.peopleRoles.couldntLoad")).toBeTruthy();
     answer = () => ({ result: { offered: false } });
     await click(L("ui.peopleRoles.tryAgain"));
-    expect(page()).toBe("");
+    expect(page()).toBe(noneIn("ui.companySignIn.mineTitle"));
   });
 
   it("stays on the page when a later read is lost", async () => {

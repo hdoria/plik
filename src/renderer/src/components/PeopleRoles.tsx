@@ -80,16 +80,16 @@ export function PeopleRolesPage(): ReactNode {
   const access = view?.access
   const [invites, setInvites] = useState(NO_INVITES_YET)
   const [invitesTries, setInvitesTries] = useState(0)
-  const [error, setError] = useState(false)
+  const [lost, setLost] = useState(0)
   const [tries, setTries] = useState(0)
 
   useEffect(() => readAgain(async () => await call('peopleAndRoles'), (view) => {
     setLoaded({ view, people })
-    setError(false)
+    setLost(0)
   }, () => {
     // Without an answer the last list stays, and any window open over it, unless the reader's role changed.
     setLoaded((last) => (last && people.some((p) => p.id === last.view.access.id && p.role === last.view.access.role) ? last : null))
-    setError(true)
+    setLost((n) => n + 1)
   }), [people, tries])
 
   // Suspending or reactivating moves a row to the other list, so the focus follows it there.
@@ -143,14 +143,7 @@ export function PeopleRolesPage(): ReactNode {
         {connects && !down && onPostgres() && serves('agentComputers') && <AgentComputersCard key={`computers-${me?.id}`} />}
         {connects && me?.role === 'owner' && !down && onPostgres() && serves('companySignIn') && <CompanySignInCard key={`company-${me.id}`} />}
         {admin && !down && onPostgres() && serves('whatsappState') && <TeamWhatsApp key={me.id} />}
-        {error && (
-          <p className="note note--error">
-            {L('ui.peopleRoles.couldntLoad')}{' '}
-            <button className="text-btn" onClick={() => setTries((n) => n + 1)}>
-              {L('ui.peopleRoles.tryAgain')}
-            </button>
-          </p>
-        )}
+        <LoadFailed lost={lost} name={L('ui.peopleRoles.title')} retry={() => { setTries((n) => n + 1) }} />
         {access && (
           <>
             <YouCard access={access} canLeave={loaded?.people === people && access.role !== 'owner' && serves('leave')} />

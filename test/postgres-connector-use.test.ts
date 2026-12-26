@@ -51,7 +51,7 @@ import {
 } from "../src/shared/agent-service-tools";
 import { WEB_SPEC } from "../src/shared/agent-web-tools";
 import { AGENT_LIMITS } from "../src/shared/agents";
-import type { AgentLimits } from "../src/shared/agents";
+import type { AgentLimits, AgentReplyView } from "../src/shared/agents";
 import { AI_CATALOG, KEY_PROVIDERS } from "../src/shared/ai-providers";
 import type { AiProvider } from "../src/shared/ai-providers";
 import type { AgentEffort } from "../src/shared/effort";
@@ -164,6 +164,9 @@ const written = (args: string): Step =>
 // So many readings, each of something else.
 const readings = (length: number): Step[] =>
   Array.from({ length }, (_, i) => read({ q: `${i}` }));
+// Whether its card offers the approval.
+const approvable = (reply?: AgentReplyView): boolean =>
+  reply?.proposal?.status === "pending" && reply.approvalUnavailable !== true;
 // The tools a call to the provider carried, by what each says of itself.
 const offered = (sent = ""): string[] =>
   Object.values(SERVICE_TOOLS)
@@ -1091,10 +1094,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     // What ends a request already left, or an answer already reading.
     type Desk = Awaited<ReturnType<typeof desk>>;
-    const losses: [string, (s: Server, d: Desk) => Promise<unknown>][] = [
+    const losses: [
+      loss: string,
+      lose: (s: Server, d: Desk) => Promise<unknown>,
+      // Whoever lost the agent, or their place here, reads nothing of it any more.
+      card?: "gone",
+    ][] = [
       [
         "the person is suspended",
         async (s, d) => await s.admin.suspendPerson(owner, d.actor),
+        "gone",
       ],
       [
         "the person may no longer talk to agents",
@@ -1109,6 +1118,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             mode: "picked",
             sectors: [],
           }),
+        "gone",
       ],
       [
         "the agent is archived",
@@ -1138,12 +1148,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it.each(losses)(
       "runs no request and publishes no answer once %s",
-      async (_name, lose) => {
+      async (loss, lose, card) => {
         const fake = await service();
         const s = await server();
         const waiting = await desk(s, { fake });
         const p = await waiting.proposal();
+        expect(approvable(await waiting.reply())).toBeTruthy();
         await lose(s, waiting);
+        const shown =
+          card === "gone"
+            ? await waiting.reply().catch(() => {})
+            : await waiting.reply();
         const decided = await refusal(waiting.approve(p.id));
         const { rows } = await sql.query<{ status: string }>(
           "SELECT status FROM tool_approvals WHERE id = $1",
@@ -1155,6 +1170,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(fake.calls).toStrictEqual([]);
         await s.admin.setMemberPermissions(owner, [...MEMBER_DEFAULTS]);
         await sql.query("DELETE FROM connectors");
+        // Nobody was offered what the approval turned down.
+        expect([loss, shown?.proposal === undefined]).toStrictEqual([
+          loss,
+          card === "gone",
+        ]);
+        expect(approvable(shown ?? undefined)).toBeFalsy();
 
         // The same loss while the service is being read.
         const d = await desk(s, { fake });
@@ -1308,6 +1329,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const d = await desk(s, { fake });
       const place = new URL(fake.origin).host;
       const p = await d.proposal();
+      await allow(s, []);
+      expect(approvable(await d.reply())).toBeFalsy();
+      await allow(s, [place]);
+      expect(approvable(await d.reply())).toBeTruthy();
       await allow(s, []);
       const before = fake.asked.length;
       await expect(d.approve(p.id)).resolves.toBe("blocked");

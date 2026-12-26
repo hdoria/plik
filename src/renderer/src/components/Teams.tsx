@@ -17,7 +17,8 @@ import { NoAnswer, Refused } from '../rpc-errors'
 import { call } from '../rpc'
 import { serves } from '../served'
 import { initials, roleLabel, toast, useStore } from '../store'
-import { AccessOriginsButton, agentNames, channelNames, LoadFailed, LONG_LIST, SearchField } from './AccessOrigins'
+import { AccessOriginsButton, agentNames, channelNames, LONG_LIST, SearchField } from './AccessOrigins'
+import { LoadFailed, NoAnswerCame, WhatCame } from './agent-answer'
 import { confirmDialog } from './Dialogs'
 import { message } from './Invite'
 import { openGroups } from './leve/team/people-data'
@@ -60,6 +61,7 @@ export function TeamsCard({ access, people }: { access: AccessView; people: Pers
   const latest = useRef(0)
   const newTeam = useRef<HTMLButtonElement>(null)
   const rows = useRef<HTMLDivElement>(null)
+  const sentence = useRef<HTMLParagraphElement>(null)
   const reread = (): void => {
     latest.current++
     setTries((n) => n + 1)
@@ -90,16 +92,16 @@ export function TeamsCard({ access, people }: { access: AccessView; people: Pers
     expected.current = open
     setOpen(null)
   }, [gone])
-  // The button that opened a team goes with it: the focus stays in this card.
+  // The button that opened a team goes with it: the focus stays in this card, or where it says that none is left.
   useEffect(() => {
     if (open || !teams || !expected.current || teams.some((t) => t.id === expected.current)) return
     expected.current = null
-    if (focusLost()) (newTeam.current ?? rows.current?.querySelector('button'))?.focus()
+    if (focusLost()) (newTeam.current ?? rows.current?.querySelector('button') ?? sentence.current)?.focus()
   }, [open, teams])
 
   const admin = access.role !== 'member'
   const reads = admin || access.permissions.includes('manage_members')
-  if (teams ? !teams.length && !admin : !lost && !reads) return null
+  const noCard = teams ? !teams.length && !admin : !lost && !reads
   const full = !!teams && teams.length >= MAX_TEAMS
   const shown = (teams ?? []).filter((t) => found(t.name, q))
   const names = new Map(people.map((p) => [p.id, p.name]))
@@ -107,7 +109,7 @@ export function TeamsCard({ access, people }: { access: AccessView; people: Pers
     const managers = t.people.filter((p) => p.manager).map((p) => names.get(p.id)).filter((n): n is string => !!n)
     return managers.length ? L('ui.teams.managedBy', { names: managers.slice(0, 3).join(', '), more: Math.max(0, managers.length - 3) }) : L('ui.teams.noManager')
   }
-  return (
+  const card = (
     <Card
       title={L('ui.teams.title')}
       lead={L('ui.teams.lead')}
@@ -119,7 +121,7 @@ export function TeamsCard({ access, people }: { access: AccessView; people: Pers
         ) : undefined
       }
     >
-      <LoadFailed lost={lost} name={L('ui.teams.title')} retry={reread} />
+      {lost > 0 && <NoAnswerCame lost={lost} onRetry={reread} text={L('ui.peopleRoles.couldntLoad')} />}
       {!teams ? (
         !lost && <p role="status" className="muted small">{L('ui.account.loading')}</p>
       ) : !teams.length ? (
@@ -169,7 +171,7 @@ export function TeamsCard({ access, people }: { access: AccessView; people: Pers
           team={team}
           access={access}
           people={people}
-          stale={lost > 0}
+          missed={lost}
           reread={reread}
           onLeaving={(id) => (expected.current = id)}
           onClose={() => setOpen(null)}
@@ -177,6 +179,7 @@ export function TeamsCard({ access, people }: { access: AccessView; people: Pers
       )}
     </Card>
   )
+  return <WhatCame gone={noCard} lost={lost} name={L('ui.teams.title')} place={sentence}>{!noCard && card}</WhatCame>
 }
 
 // A new team, or another name for one. The name goes with the one this window opened on: renamed elsewhere meanwhile,
@@ -230,11 +233,11 @@ const act = (name: string, personId?: string): string => `${personId ? `[data-te
 type Tab = 'people' | 'grants'
 const TABS: readonly Tab[] = ['people', 'grants']
 
-function TeamDialog({ team, access, people, stale, reread, onLeaving, onClose }: {
+function TeamDialog({ team, access, people, missed, reread, onLeaving, onClose }: {
   team: TeamView
   access: AccessView
   people: PersonView[]
-  stale: boolean // the last read failed: this team is as it was before
+  missed: number // how many reads failed since one came: this team is as it was before them
   reread: () => void
   onLeaving: (id: string | null) => void
   onClose: () => void
@@ -243,6 +246,10 @@ function TeamDialog({ team, access, people, stale, reread, onLeaving, onClose }:
   const allAgents = useStore((s) => s.agents)
   const conversations = useStore((s) => s.conversations)
   const down = useStore((s) => s.coreDown)
+  const stale = missed > 0
+  // What came is said once: another name for the team is not news of it.
+  // oxlint-disable-next-line react/hook-use-state -- the name it opened with
+  const [called] = useState(team.name)
   const [tab, setTab] = useState<Tab>('people')
   const [adding, setAdding] = useState<string[] | null>(null)
   const [agentDraft, setAgentDraft] = useState<Delta>(NO_CHANGE)
@@ -270,7 +277,7 @@ function TeamDialog({ team, access, people, stale, reread, onLeaving, onClose }:
     ;(target && !target.disabled ? target : panel.current)?.focus()
   })
   useEffect(() => {
-    if (focusLost()) focusOn(act('retry'))
+    if (focusLost()) focusOn('.note--error button')
   }, [stale])
 
   const edits = team.right === 'edit'
@@ -486,16 +493,8 @@ function TeamDialog({ team, access, people, stale, reread, onLeaving, onClose }:
         )}
       </div>
       {error && <p role="alert" className="note note--error">{error}</p>}
-      {down ? (
-        <p role="status" className="note note--error">{L('ui.teams.offline')}</p>
-      ) : (
-        stale && (
-          <p role="status" className="note note--error">
-            {L('ui.teams.stale')}{' '}
-            <button data-act="retry" className="text-btn" onClick={reread}>{L('ui.peopleRoles.tryAgain')}</button>
-          </p>
-        )
-      )}
+      {down && <p role="status" className="note note--error">{L('ui.teams.offline')}</p>}
+      <LoadFailed lost={down ? 0 : missed} name={called} retry={reread} text={L('ui.teams.stale')} waits={down} />
       <footer className="modal__foot teams__foot">
         {tab === 'people' && adding ? (
           <>
@@ -688,6 +687,11 @@ function DeleteTeamDialog({ team, onDelete, onClose }: { team: TeamView; onDelet
     ...known.channels.map((x) => ({ ...x, name: channelNames(conversations).get(x.id) })),
     ...known.agents.map((x) => ({ ...x, name: agentNames(agents).get(x.id) }))
   ].filter((r) => r.name)
+  // It waits from the press on: an answer that fails at once would otherwise find the same failure still there, and not be said.
+  const askAgain = (): void => {
+    setLost(null)
+    setTries((n) => n + 1)
+  }
   const go = (): void => {
     setBusy(true)
     setError('')
@@ -696,12 +700,8 @@ function DeleteTeamDialog({ team, onDelete, onClose }: { team: TeamView; onDelet
   }
   return (
     <Modal title={L('ui.teams.deleteNamed', { team: team.name })} className="team-delete" onClose={onClose}>
-      {lost === 'failed' ? (
-        <p role="alert" className="note note--error">
-          {L('ui.teams.lossUnknown')}{' '}
-          <button className="text-btn" onClick={() => setTries((n) => n + 1)}>{L('ui.peopleRoles.tryAgain')}</button>
-        </p>
-      ) : (
+      <LoadFailed lost={lost === 'failed' ? 1 : 0} name={L('ui.teams.whatIsLost')} retry={askAgain} text={L('ui.teams.lossUnknown')} waits={!known} />
+      {lost !== 'failed' && (
         <p role="status" className="small modal__lead">{known ? L('ui.teams.deleteImpact', { n: known.people.length }) : L('ui.teams.readingLosses')}</p>
       )}
       {!!rows?.length && (

@@ -20,7 +20,7 @@ import { FeedbackDialog } from './Feedback'
 import { STORE } from '../../../shared/store'
 import { useDesktopLayout } from './DesktopBar'
 import { onPostgres, serves } from '../served'
-import { useChoice, useNextKeeper, usePeopleChoice } from '../channel-choice'
+import { useChoice, useNextKeeper, usePeopleChoice, useSwitch, useText } from '../channel-choice'
 import { call } from '../rpc'
 import { radioKeys } from '../radio-keys'
 import type { MessageHit, Person } from '../../../shared/types'
@@ -155,11 +155,11 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
   // Where a DM's agent answers is up to whoever is in it.
   const editable = useStore((s) => !conv || conv.kind === 'dm' || canEditChannel(s, conv))
   const where = useStore((s) => threadsChoice(s, conv))
-  const [name, setName] = useState(conv?.name ?? '')
+  const name = useText(conv?.name ?? '')
   const keepsLabel = channel && onPostgres() && (!conv || serves('renameChannel'))
-  const [label, setLabel] = useState<string>()
-  const [topic, setTopicText] = useState(conv?.topic ?? '')
-  const [threads, setThreadsOn] = useState(!!conv?.threads)
+  const label = useText(conv?.label ?? '')
+  const topic = useText(conv?.topic ?? '')
+  const threads = useSwitch(!!conv?.threads)
   const answersNow = useStore((s) => (conv?.kind === 'channel' && editable && serves('setChannelAnswers') ? answeringIn(s, conv) : undefined))
   const [answering, setAnswering] = useState<Answering>()
   const [error, setError] = useState<string | null>(null)
@@ -177,22 +177,28 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
   // Saving with no name: the field shakes and goes red, instead of nothing happening.
   const [invalid, setInvalid] = useState(false)
   const [shaking, setShaking] = useState(false)
+  // Who answers goes after these, and may be refused alone: saving again then sends none of them once more.
+  const taken = (): void => {
+    for (const field of [name, label, topic, threads]) {
+      field.taken()
+    }
+  }
   const save = (): void => {
-    if (channel && !name.trim()) return void (setInvalid(true), setShaking(true))
+    if (channel && !name.value.trim()) return void (setInvalid(true), setShaking(true))
     const picksThreads = keepsThreads && where === 'pick'
-    const changedLabel = keepsLabel && editable && label !== undefined && label.trim() !== (conv?.label ?? '') ? { label: label.trim() } : {}
+    const changedLabel = keepsLabel && editable && label.next !== (conv?.label ?? '') ? { label: label.next } : {}
     const done = !conv
-      ? createChannel(name, {
+      ? createChannel(name.value, {
           ...changedLabel,
-          ...(whoReads ? { ...(everyone ? {} : { people: picked }), ...(keepsTopic ? { topic } : {}) } : {}),
-          ...(picksThreads && threads ? { threads } : {})
+          ...(whoReads ? { ...(everyone ? {} : { people: picked }), ...(keepsTopic ? { topic: topic.value } : {}) } : {}),
+          ...(picksThreads && threads.on ? { threads: true } : {})
         })
       : saveAnswering(conv, answering, saveChannel(conv, {
-          ...(channel && editable ? { name: name.trim() } : {}),
+          ...(channel && editable ? { name: name.next } : {}),
           ...changedLabel,
-          ...(channel && editable && keepsTopic ? { topic: topic.trim() } : {}),
-          ...(picksThreads ? { threads } : {})
-        }))
+          ...(channel && editable && keepsTopic ? { topic: topic.next } : {}),
+          ...(picksThreads ? { threads: threads.on } : {})
+        }).then(taken))
     done.then(onClose, (e: unknown) => setError(message(e)))
   }
   const enter = (e: KeyEvent): void => void (e.key === 'Enter' && save())
@@ -208,7 +214,7 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
           <span className="field__label">{L('ui.dialogs.name')}</span>
           <span className={`row row--center modal__input ${invalid ? 'is-invalid' : ''} ${shaking ? 'is-shaking' : ''}`} onAnimationEnd={() => setShaking(false)}>
             <span className="muted">#</span>
-            <input autoFocus className="grow" value={name} readOnly={!editable} onChange={(e) => (setName(e.target.value), setInvalid(false))} onKeyDown={enter} />
+            <input autoFocus className="grow" value={name.value} readOnly={!editable} onChange={(e) => (name.type(e.target.value), setInvalid(false))} onKeyDown={enter} />
           </span>
           <span className="hint">
             {conv
@@ -225,7 +231,7 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
         <label className="field">
           <span className="field__label">{L('ui.dialogs.channelLabel')}</span>
           <span className="row row--center modal__input">
-            <input className="grow" type="text" aria-label={L('ui.dialogs.channelLabel')} maxLength={200} value={label ?? conv?.label ?? ''} readOnly={!editable} onChange={(e) => setLabel(e.target.value)} onKeyDown={enter} />
+            <input className="grow" type="text" aria-label={L('ui.dialogs.channelLabel')} maxLength={200} value={label.value} readOnly={!editable} onChange={(e) => label.type(e.target.value)} onKeyDown={enter} />
           </span>
         </label>
       )}
@@ -233,7 +239,7 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
         <label className="field">
           <span className="field__label">{L('ui.dialogs.topic')}</span>
           <span className="row row--center modal__input">
-            <input className="grow" maxLength={500} value={topic} readOnly={!editable} onChange={(e) => setTopicText(e.target.value)} onKeyDown={enter} />
+            <input className="grow" maxLength={500} value={topic.value} readOnly={!editable} onChange={(e) => topic.type(e.target.value)} onKeyDown={enter} />
           </span>
           <span className="hint">
             {editable
@@ -284,7 +290,7 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
         </span>
         <div className="choices" role="radiogroup" {...radioKeys('picks')} aria-labelledby="answers-where">
           {choices.map((c) => (
-            <button key={String(c.on)} type="button" role="radio" aria-checked={threads === c.on} className={`choice ${threads === c.on ? 'is-on' : ''}`} onClick={() => setThreadsOn(c.on)}>
+            <button key={String(c.on)} type="button" role="radio" aria-checked={threads.on === c.on} className={`choice ${threads.on === c.on ? 'is-on' : ''}`} onClick={() => threads.turn(c.on)}>
               <b>{c.label}</b>
               <small>{c.about}</small>
             </button>
@@ -299,7 +305,7 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
         <button className="btn btn--ghost btn--sm" onClick={onClose}>
           {L('ui.dialogs.cancel')}
         </button>
-        <button className="btn btn--primary btn--sm" disabled={channel && !name.trim()} onClick={save}>
+        <button className="btn btn--primary btn--sm" disabled={channel && !name.value.trim()} onClick={save}>
           {conv ? L('ui.dialogs.save') : L('ui.dialogs.createChannel')}
         </button>
       </footer>

@@ -5,8 +5,16 @@ import { L } from '../shared/lang'
 import { restricted, seesAgent, seesChannel, visibleAgentIds } from '../shared/access'
 import type { Agent, Conversation, Person, Routine } from '../shared/types'
 import type { Db } from './db'
+import { accessVisibleTo, peopleFor } from './people-rules'
 
 export { accessVisibleTo, peopleFor } from './people-rules'
+
+// The people as this viewer's page gets them. Of someone whose access they aren't told, only whether that
+// person can cover for no one: what the refusal to pick them says anyway (People.setDelegation).
+export const rosterFor = (viewer: Pick<Person, 'id' | 'role'>, people: Person[]): Person[] => {
+  const cut = new Set(people.filter((p) => !accessVisibleTo(viewer, p) && restricted(p)).map((p) => p.id))
+  return peopleFor(viewer, people).map((p) => (cut.has(p.id) ? { ...p, coversNoOne: true } : p))
+}
 
 type Who = Pick<Person, 'role' | 'access'>
 

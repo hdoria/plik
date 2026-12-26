@@ -2,7 +2,7 @@
 // who may change what, and what removing someone hands over. Worked out from what the store already holds.
 // Pure, no React.
 import { L } from '../../../../../shared/lang'
-import { cleanAccess, covers, EVERYTHING, restricted } from '../../../../../shared/access'
+import { cleanAccess, covers, EVERYTHING, mayCover, restricted } from '../../../../../shared/access'
 import { headsOf, reportsOf, sectorName } from '../../../../../shared/org'
 import { isTeam, type Agent, type Conversation, type Invite, type Person, type PersonAccess, type Routine } from '../../../../../shared/types'
 
@@ -148,7 +148,7 @@ export const endOfDay = (date: string): number => (/^\d{4}-\d{2}-\d{2}$/.test(da
 
 type Covered = Pick<Person, 'delegateTo' | 'delegateUntil'>
 // Who answers and approves for this person right now, and until when.
-export function coverOf<P extends Pick<Person, 'id' | 'role' | 'access'>>(p: Covered | undefined, people: P[], now: number): { by: P; until: number } | undefined {
+export function coverOf<P extends Pick<Person, 'id' | 'role' | 'access' | 'coversNoOne'>>(p: Covered | undefined, people: P[], now: number): { by: P; until: number } | undefined {
   const by = p?.delegateTo ? people.find((x) => x.id === p.delegateTo) : undefined
   return by && covers(p, by, now) ? { by, until: p!.delegateUntil! } : undefined
 }
@@ -156,10 +156,10 @@ export function coverOf<P extends Pick<Person, 'id' | 'role' | 'access'>>(p: Cov
 export const coveredBy = <P extends Person>(id: string, people: P[], now: number): P[] => people.filter((p) => p.id !== id && coverOf(p, people, now)?.by.id === id)
 // Who may answer for me: anyone else who sees the whole team (answering for someone is deciding the oks
 // of any colleague). The ones who do what I do come first.
-export function coverChoices<P extends Pick<Person, 'id' | 'role' | 'access' | 'about' | 'name'>>(me: Pick<Person, 'id' | 'about'>, people: P[]): P[] {
+export function coverChoices<P extends Pick<Person, 'id' | 'role' | 'access' | 'coversNoOne' | 'about' | 'name'>>(me: Pick<Person, 'id' | 'about'>, people: P[]): P[] {
   const mine = fold(areaOf(me))
   const near = (p: P): number => (mine && fold(areaOf(p)) === mine ? 0 : 1)
-  return people.filter((p) => p.id !== me.id && !restricted(p)).sort((a, b) => near(a) - near(b) || a.name.localeCompare(b.name))
+  return people.filter((p) => p.id !== me.id && mayCover(p)).sort((a, b) => near(a) - near(b) || a.name.localeCompare(b.name))
 }
 // Under a name in the list: "Carla responde até 4/12", or nothing.
 export function coverLine(p: Covered, people: Person[], now: number): string {

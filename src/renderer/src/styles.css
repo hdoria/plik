@@ -18255,7 +18255,7 @@ button.agent-card__now:hover {
 .rt-bar .grow {
   flex: 1;
 }
-.rt-bar + .rt-older {
+.rt-bar ~ .rt-older {
   margin: 0 32px 12px;
 }
 .rt-bar__range {

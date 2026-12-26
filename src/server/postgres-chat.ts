@@ -358,7 +358,7 @@ export class PostgresChatPages {
     this.methods.set('inbox', async ({ person, params, now }) => {
       const wrong = paramsError('inbox', params)
       if (wrong) throw new Refusal(wrong)
-      return inboxFor(pool, this.documents, person.id, now)
+      return inboxFor(pool, this.documents, person.id, now, this.tools.carriers)
     })
     this.methods.set('joinedNoticeSeen', async ({ person, params, now }) => {
       const wrong = paramsError('joinedNoticeSeen', params)
@@ -1026,7 +1026,7 @@ export class PostgresChatPages {
     }
     snap.skills = await this.skills.list(person.id)
     snap.routines = await this.routines.list(person.id)
-    snap.inbox = await inboxFor(this.pool, this.documents, person.id)
+    snap.inbox = await inboxFor(this.pool, this.documents, person.id, Date.now(), this.tools.carriers)
     return snap
   }
 }

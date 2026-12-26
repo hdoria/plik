@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Kept, rangesOf } from "../src/runner/kept.ts";
 import { Names } from "../src/runner/names.ts";
 import type { Address } from "../src/runner/names.ts";
+import { blocks } from "../src/shared/public-address.ts";
 
 const failure = (code: string): Error =>
   Object.assign(new Error(code), { code });
@@ -164,10 +165,10 @@ describe("the addresses a box is kept from", () => {
 
   it("are the server's, by both its names, and the ones that were named", async () => {
     const list = await kept().list("popos.example");
-    expect(list.addresses.check("93.184.216.34")).toBeTruthy();
-    expect(list.addresses.check("2606:4700::1111", "ipv6")).toBeTruthy();
-    expect(list.addresses.check("203.0.114.9")).toBeTruthy();
-    expect(list.addresses.check("93.184.216.35")).toBeFalsy();
+    expect(blocks(list.ranges).check("93.184.216.34")).toBeTruthy();
+    expect(blocks(list.ranges).check("2606:4700::1111", "ipv6")).toBeTruthy();
+    expect(blocks(list.ranges).check("203.0.114.9")).toBeTruthy();
+    expect(blocks(list.ranges).check("93.184.216.35")).toBeFalsy();
   });
 
   it("are the server's as a site's name leads there too, and the names themselves", async () => {
@@ -177,13 +178,13 @@ describe("the addresses a box is kept from", () => {
     });
     const list = await kept().list("popos.example");
     for (const one of ["93.184.216.34", "8.8.4.4", "93.184.216.40"]) {
-      expect(list.addresses.check(one)).toBeTruthy();
+      expect(blocks(list.ranges).check(one)).toBeTruthy();
     }
     expect([...list.names]).toStrictEqual(["link.example", "popos.example"]);
     // Also when only the name servers know it.
     asSite.mockResolvedValue([{ address: "93.184.216.41", family: 4 }]);
     const other = await kept().list("nobody.example");
-    expect(other.addresses.check("93.184.216.41")).toBeTruthy();
+    expect(blocks(other.ranges).check("93.184.216.41")).toBeTruthy();
     asSite.mockRejectedValue(new Error("Nobody said"));
     await expect(kept().list()).rejects.toThrow("Nobody said");
   });
@@ -200,10 +201,10 @@ describe("the addresses a box is kept from", () => {
       expect(asSite).toHaveBeenCalledOnce();
       // Half a minute is as long as an answer is believed.
       vi.advanceTimersByTime(2000);
-      const { addresses } = await one.list();
+      const { ranges } = await one.list();
       expect(asSite).toHaveBeenCalledTimes(2);
-      expect(addresses.check("8.8.4.4")).toBeTruthy();
-      expect(addresses.check("93.184.216.34")).toBeTruthy();
+      expect(blocks(ranges).check("8.8.4.4")).toBeTruthy();
+      expect(blocks(ranges).check("93.184.216.34")).toBeTruthy();
       // Nobody can say anything of this one.
       await expect(one.list("nobody.example")).rejects.toThrow(
         "Nobody can tell"
@@ -216,7 +217,7 @@ describe("the addresses a box is kept from", () => {
   it("are asked of no name server when the server goes by its address", async () => {
     lookup.mockResolvedValueOnce([{ address: "93.184.216.34", family: 4 }]);
     const list = await kept("93.184.216.34").list();
-    expect(list.addresses.check("93.184.216.34")).toBeTruthy();
+    expect(blocks(list.ranges).check("93.184.216.34")).toBeTruthy();
     expect(asSite).not.toHaveBeenCalled();
   });
 
@@ -224,7 +225,7 @@ describe("the addresses a box is kept from", () => {
     await expect(kept("nobody.example").list()).rejects.toThrow("Nobody knows");
     await expect(kept().list("later.example")).rejects.toThrow("EAI_AGAIN");
     const list = await kept().list("nobody.example");
-    expect(list.addresses.check("93.184.216.34")).toBeTruthy();
+    expect(blocks(list.ranges).check("93.184.216.34")).toBeTruthy();
   });
 
   it("are looked up once for many, and again after a failure", async () => {
