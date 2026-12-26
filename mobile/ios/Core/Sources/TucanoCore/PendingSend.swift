@@ -67,9 +67,12 @@ public struct PendingSend: Identifiable, Codable, Sendable {
     /// The server's code for a message that calls an agent the person didn't allow (src/shared/agent-files.ts).
     static let otherAgents = "files-other-agents"
 
+    /// That refusal says that this phone is behind on who answers: it reads the state again.
+    public static func behind(_ code: String?) -> Bool { code == otherAgents }
+
     /// What the person hears when the server refuses a message. Back in the field, one with files asks again who gets them.
     public static func notSent(_ why: String, code: String?) -> String {
-        code == otherAgents
+        behind(code)
             ? String(localized: "A mensagem agora chama outros agentes e não foi enviada. Edite-a para escolher de novo se eles recebem os arquivos.", bundle: Words.bundle)
             : String(localized: "Não consegui enviar a mensagem.", bundle: Words.bundle) + " " + why
     }

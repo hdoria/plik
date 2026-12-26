@@ -282,6 +282,26 @@ describe('a message with files', () => {
     expect(store.offline.pending).toMatchObject([{ text: 'read', docs: [PDF], state: 'failed' }])
   })
 
+  test('that would reach another agent has the phone read who answers again, once, and the option names them', async () => {
+    const asks = vi.spyOn(line, 'call')
+    const snapshots = (): number => asks.mock.calls.filter(([method]) => method === 'snapshot').length
+    expect(store.fileOffer('@lia read', 'c', [PDF])?.leave?.to).toEqual(['lia'])
+    agents = [{ id: 'lia', name: 'Lia', handle: 'old' }, { id: 'bob', name: 'Bob', handle: 'lia' }]
+    answer = () => { throw new Refused('It calls others.', 'files-other-agents') }
+    store.enqueue('c', null, '@lia read', media, leave)
+    await settled()
+    expect(snapshots()).toBe(1)
+    expect(store.fileOffer('@lia read', 'c', [PDF])?.leave?.to).toEqual(['bob'])
+    expect(store.offline.pending).toMatchObject([{ text: '@lia read', state: 'failed' }])
+    expect(store.problem).toContain('A mensagem agora chama outros agentes e não foi enviada.')
+    expect(sent).toHaveLength(1)
+    answer = () => { throw new Refused('No PDFs.') }
+    store.enqueue('d', null, 'read', media, leave)
+    await settled()
+    expect(snapshots()).toBe(1)
+    asks.mockRestore()
+  })
+
   test('whose answer was lost isn’t told as refused', async () => {
     answer = () => { throw new Offline() }
     store.enqueue('d', null, 'read', media, leave)

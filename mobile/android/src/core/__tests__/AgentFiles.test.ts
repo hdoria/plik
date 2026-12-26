@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
-import { type FileLeave, calledBy, FILES_OTHER_AGENTS, fileOffer, leaveParams, mentionedHandles, notSent, sameAgents, stands } from '../AgentFiles'
+import { type FileLeave, behind, calledBy, FILES_OTHER_AGENTS, fileOffer, leaveParams, mentionedHandles, notSent, sameAgents, stands } from '../AgentFiles'
 import { Agent, Conversation, type JSON } from '../Models'
 
 const agent = (id: string, more: Record<string, JSON> = {}): Agent => Agent.decode({ id, name: id.toUpperCase(), handle: id, ...more })
@@ -139,6 +139,11 @@ describe('the leave the person gave', () => {
     for (const code of ['conflict', null]) expect(notSent('Too many.', code)).toBe('Não consegui enviar a mensagem. Too many.')
   })
 
+  test('has the phone read who answers again after that refusal, and after no other', () => {
+    expect(behind(FILES_OTHER_AGENTS)).toBe(true)
+    for (const code of ['conflict', null]) expect(behind(code)).toBe(false)
+  })
+
   test('has the server’s own name for that refusal', () => {
     expect(readFileSync(new URL('../../../../../src/shared/agent-files.ts', import.meta.url), 'utf8')).toContain(`FILES_OTHER_AGENTS = '${FILES_OTHER_AGENTS}'`)
     expect(readFileSync(new URL('../../../../ios/Core/Sources/TucanoCore/PendingSend.swift', import.meta.url), 'utf8')).toContain(`otherAgents = "${FILES_OTHER_AGENTS}"`)
@@ -155,7 +160,7 @@ test.each([
   ['Offline.swift', 'a message that waited goes to no one else', /guard item\.reaches\(called\(by: item\.text, in: item\.conversation\)\) else \{\s+item\.state = \.failed[\s\S]*?continue\s+\}\s+item\.state = \.sending/],
   ['Offline.swift', 'and are checked again when that line went', /let ok = await send\(item\)[\s\S]*switch PendingSend\.after\(ok, lost: lost\(item\.conversation\), checked: checked == item\.id\) \{\s+case \.over: try offline\.discard\(item\)\s+case \.again:\s+checked = item\.id\s+item\.state = \.queued\s+try offline\.put\(item\)\s+await reload\(\)\s+case \.failed:/],
   ['Store.swift', 'it goes up as the core writes it', /func send\(_ item: PendingSend\) async -> Bool\? \{\s+await send\(\.sendMessage\(item\), /],
-  ['Store.swift', 'a refusal says what the core says of it, and the message stays', /catch Link\.Failure\.refused\(let why, let code\) \{\s+problem = PendingSend\.notSent\(why, code: code\)\s+return false/],
+  ['Store.swift', 'a refusal says what the core says of it, reads the state again when the core says so, and the message stays', /catch Link\.Failure\.refused\(let why, let code\) \{\s+problem = PendingSend\.notSent\(why, code: code\)\s+if PendingSend\.behind\(code\) \{ Task \{ await reload\(\) \} \}\s+return false/],
   ['Store.swift', 'a line that went isn’t a message that may have arrived', /catch Link\.Failure\.gone \{\s+return nil/],
   ['Store.swift', 'back in the app, a new line waits for its state', /func resume\(\) \{(?:(?!link\.reconnect)[\s\S])*private func startOver\(\) \{\s+if phase == \.live \{ phase = \.connecting \}\s+Task \{ await link\.reconnect\(\) \}/],
   ['Store.swift', 'the option goes by what the server said', /return FileOffer\(draft, in: conversation\(conversationId\), agents: agents, people: people,\s+replies: loaded \? replyBook\.access : nil, computers: computers\)/],

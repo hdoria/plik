@@ -99,8 +99,11 @@ export const leaveParams = (leave: FileLeave | null): Record<string, JSON> =>
 /** The server's code for a message that calls an agent the person didn't allow (src/shared/agent-files.ts). */
 export const FILES_OTHER_AGENTS = 'files-other-agents'
 
+/** That refusal says that this phone is behind on who answers: it reads the state again. */
+export const behind = (code: string | null): boolean => code === FILES_OTHER_AGENTS
+
 /** What the person hears when the server refuses a message. Back in the field, one with files asks again who gets them. */
 export const notSent = (why: string, code: string | null): string =>
-  code === FILES_OTHER_AGENTS
+  behind(code)
     ? L.t('A mensagem agora chama outros agentes e não foi enviada. Edite-a para escolher de novo se eles recebem os arquivos.')
     : L.t('Não consegui enviar a mensagem.') + ' ' + why

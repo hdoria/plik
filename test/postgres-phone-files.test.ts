@@ -299,10 +299,12 @@ describe.skipIf(!PROOF)("a file for the agent, from a phone", () => {
     await expect(written(text)).resolves.toBe(0);
     expect(asked).toHaveLength(before);
 
-    // Back in the field, the option names who would get it now.
-    await store.reload();
-    const again = await ticked(text, FIXTURE.general, media);
-    expect(again).toStrictEqual({ any: false, to: [second] });
+    // Refused, the phone read who answers again: back in the field, the option names who would get it now.
+    const again = await vi.waitFor(async () => {
+      const now = await ticked(text, FIXTURE.general, media);
+      expect(now).toStrictEqual({ any: false, to: [second] });
+      return now;
+    }, SOON);
     store.offline.pending.splice(0);
     store.enqueue(FIXTURE.general, null, text, media, again);
     await settled();

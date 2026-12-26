@@ -229,6 +229,8 @@ struct AgentFilesTests {
     func refused() {
         #expect(PendingSend.notSent("It calls others.", code: PendingSend.otherAgents)
             == "A mensagem agora chama outros agentes e não foi enviada. Edite-a para escolher de novo se eles recebem os arquivos.")
+        // And the phone, behind on who answers, reads it again.
+        #expect(PendingSend.behind(PendingSend.otherAgents) && !PendingSend.behind("conflict") && !PendingSend.behind(nil))
         for code in ["conflict", nil] { #expect(PendingSend.notSent("Too many.", code: code) == "Não consegui enviar a mensagem. Too many.") }
     }
 
