@@ -731,7 +731,7 @@ describe('the store', () => {
     ;(await next(1)).fail(lost())
     ;(await next(2)).bring(two.map(raw))
     expect(await not).toBe(false)
-    expect(store.problem).toMatch(/^Não consegui/)
+    expect(store.problem).toBe('Não deu para saber se deu certo. Confira antes de tentar de novo.')
 }))
 
   it('a list that did not come is not an empty one, until it comes', async () => {

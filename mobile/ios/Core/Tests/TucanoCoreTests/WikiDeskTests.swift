@@ -5,7 +5,11 @@ import Testing
 /// A wiki of one page, as the server keeps it: a change on another copy than the one it has is refused.
 @MainActor
 private final class Wiki: WikiServer {
-    struct Failure: Error, Equatable { let why: String }
+    struct Failure: CodedFailure, Equatable {
+        let why: String
+        var code: String?
+        var offline: Bool { why == "offline" }
+    }
     enum Next { case lostBefore, lostAfter, refused }
     var page: (body: String, hash: String)? = ("Open at 9", "h1")
     private(set) var calls: [ServerCall] = []
@@ -79,7 +83,7 @@ struct WikiDeskTests {
 
     @Test func aDeleteWhoseAnswerWasLostIsDoneOnceThePageIsGone() async throws {
         wiki.next = .lostBefore
-        await #expect(throws: Wiki.Failure(why: "offline")) { try await desk.remove(seen) }
+        #expect(try await desk.remove(seen) == .unsure)
         wiki.next = .lostAfter
         #expect(try await desk.remove(seen) == .done)
     }
@@ -89,9 +93,9 @@ struct WikiDeskTests {
         await #expect(throws: Wiki.Failure(why: "not yours")) { try await desk.remove(seen) }
     }
 
-    @Test func withNoLineToFindOutThereWasNoAnswerAndAnotherTryGoes() async throws {
+    @Test func withNoLineToFindOutNobodyCanTellAndAnotherTryGoes() async throws {
         wiki.down = true
-        await #expect(throws: Wiki.Failure(why: "offline")) { try await desk.remove(seen) }
+        #expect(try await desk.remove(seen) == .unsure)
         wiki.down = false
         #expect(try await desk.remove(seen) == .done)
     }
@@ -134,7 +138,7 @@ struct WikiDeskTests {
     @Test func aVersionWhoseAnswerWasLostAndIsAskedAgainIsNotTakenForSomeoneElsesChange() async throws {
         // It landed, and the line went with its answer.
         wiki.cut = true
-        await #expect(throws: Wiki.Failure(why: "offline")) { try await desk.restore("Hours", version, over: seen) }
+        #expect(try await desk.restore("Hours", version, over: seen) == .unsure)
         #expect(wiki.page?.body == "Open at 8")
         wiki.cut = false
         wiki.down = false

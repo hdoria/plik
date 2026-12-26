@@ -49,6 +49,7 @@ import { InboxBook } from '../core/InboxBook'
 import { inSession } from '../core/InSession'
 import { refused } from '../core/InviteDesk'
 import { Reread } from '../core/Reread'
+import { type AskedOfState, stateShows } from '../core/StateDoubt'
 import { turned } from '../core/RoutineForm'
 import type { SourcesShelf } from '../core/RoutineSources'
 import { type Area, Served } from '../core/Served'
@@ -1314,7 +1315,8 @@ export class Store {
   }
 
   async stopReply(reply: AgentReply): Promise<void> {
-    await this.act('cancelAgentReply', { id: reply.id }, t('Não consegui parar.'))
+    await this.act('cancelAgentReply', { id: reply.id }, t('Não consegui parar.'), async () =>
+      (await this.loadReplies(reply.conversationId)) !== 'failed' && !this.replyBook.going(reply.conversationId, null).some((r) => r.id === reply.id))
     await this.loadReplies(reply.conversationId)
   }
 
@@ -1454,7 +1456,7 @@ export class Store {
   }
 
   setEnabled(r: Routine, on: boolean): Promise<void> {
-    return this.act('saveRoutine', turned(r, on), on ? t('Não consegui ligar a rotina.') : t('Não consegui desligar a rotina.'))
+    return this.act('saveRoutine', turned(r, on), on ? t('Não consegui ligar a rotina.') : t('Não consegui desligar a rotina.'), this.showing({ kind: 'routine', id: r.id, on }))
   }
 
   /** One request at a time for each routine: a second tap while the first is on its way asks nothing. */
@@ -1542,12 +1544,12 @@ export class Store {
   /** Leaving this Tucano for good. */
   async leave(): Promise<void> { await this.request('leave') }
   async removePerson(id: string): Promise<void> { await this.request('removePerson', { id }) }
-  watch(r: Routine, on: boolean): Promise<void> { return this.act('watchRoutine', { id: r.id, on }, t('Não consegui mudar o aviso.')) }
+  watch(r: Routine, on: boolean): Promise<void> { return this.act('watchRoutine', { id: r.id, on }, t('Não consegui mudar o aviso.'), this.showing({ kind: 'watch', id: r.id, by: this.you, on })) }
   /** May change this routine: admins any; a member their own. */
   canEdit(r: Routine): boolean { return this.isAdmin || (!r.isTeams && (r.owner === null || r.owner === this.you)) }
   /** "Rodar agora" is there: not while no agent would do it. A tap that comes too late still goes up, and the server says why not. */
   runs(r: Routine): boolean { return this.canEdit(r) && this.agentsOff === null }
-  forget(m: Memory): Promise<void> { return this.act('forgetMemory', { id: m.id }, t('Não consegui esquecer.')) }
+  forget(m: Memory): Promise<void> { return this.act('forgetMemory', { id: m.id }, t('Não consegui esquecer.'), this.showing({ kind: 'forget', id: m.id })) }
 
   async dm(agent: Agent): Promise<string | null> {
     const known = this.conversations.find((c) => !c.isChannel && c.name === agent.id)
@@ -1639,8 +1641,10 @@ export class Store {
     }
   }
 
-  /** Fire and forget, with a banner when it fails. */
-  perform(method: string, params: Record<string, JSON> = {}, failed: string): Promise<void> { return this.act(method, params, failed) }
+  /** Fire and forget, with a banner when it fails. `asked`: what the state shows once it is done, for when no answer comes. */
+  perform(method: string, params: Record<string, JSON> = {}, failed: string, asked?: AskedOfState): Promise<void> {
+    return this.act(method, params, failed, asked && this.showing(asked))
+  }
 
   // the wiki's pending changes
   wikiChanges(state = 'pending'): Promise<WikiChange[]> { return this.request('wikiChanges', { state }, WikiChange.list) }
@@ -2100,10 +2104,10 @@ export class Store {
   archiveSkill(s: Skill, archived: boolean): Promise<boolean> { return this.said(this.skillBook.archive(s, archived), t('Não consegui arquivar.')) }
   removeSkill(s: Skill): Promise<boolean> { return this.said(this.skillBook.remove(s), t('Não consegui apagar.')) }
   restoreSkill(s: Skill, v: SkillVersion): Promise<boolean> { return this.said(this.skillBook.restore(s, v), t('Não consegui voltar.')) }
-  /** Whether it went through; what the server refused goes to the banner. */
+  /** Whether it went through; what the server refused, or nobody can tell, goes to the banner. */
   private async said(change: Promise<SkillChange | ComputerChange>, failed: string): Promise<boolean> {
     const end = await change
-    if (end.kind === 'failed') this.problem = end.error instanceof Refusal && !end.error.offline ? `${failed} ${end.error.why}` : failed
+    if (end.kind === 'failed') this.problem = refused(end.error) && end.error instanceof Refusal ? `${failed} ${end.error.why}` : t('Não deu para saber se deu certo. Confira antes de tentar de novo.')
     return end.kind === 'done'
   }
 
@@ -2189,14 +2193,20 @@ export class Store {
     if (tells !== null) await this[tells]()
   }
 
-  private async act(method: string, params: Record<string, JSON>, failed: string): Promise<void> {
+  /** With no answer, `went` finds out whether it was done; when that can't be told, it says so, and nothing goes up again. */
+  private async act(method: string, params: Record<string, JSON>, failed: string, went?: () => Promise<boolean>): Promise<void> {
+    const { visit } = this
     try {
       await this.link.call(method, params)
     } catch (e) {
-      if (e instanceof Link.Failure.Refused) this.problem = `${failed} ${e.why}`
-      else this.problem = failed
+      const no = e instanceof Link.Failure.Refused && refused(e)
+      if (!no && visit === this.visit && (await went?.()) === true) return
+      // Whoever signs in next asked for nothing.
+      if (visit !== this.visit) return
+      this.problem = no ? `${failed} ${e.why}` : t('Não deu para saber se deu certo. Confira antes de tentar de novo.')
     }
   }
+  private showing(asked: AskedOfState): () => Promise<boolean> { return async () => (await this.reload()) && stateShows(asked, this) }
 
   /** Launch from a click: the screens' Task { … }. Errors that escape end up in the problem banner's silence (logged). */
   launch(block: () => Promise<unknown>): void {

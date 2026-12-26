@@ -1003,7 +1003,10 @@ final class Store: PreferenceKeeper {
     }
 
     func stop(_ reply: AgentReply) async {
-        await act("cancelAgentReply", reply.named, failed: String(localized: "Não consegui parar."))
+        await act("cancelAgentReply", reply.named, failed: String(localized: "Não consegui parar.")) {
+            guard await self.loadReplies(reply.conversationId) != .failed else { return false }
+            return !self.replyBook.going(reply.conversationId, thread: nil).contains { $0.id == reply.id }
+        }
         await loadReplies(reply.conversationId)
     }
 
@@ -1114,7 +1117,7 @@ final class Store: PreferenceKeeper {
     }
 
     func setEnabled(_ r: Routine, _ on: Bool) async {
-        await perform(.saveRoutine(r.turned(on)), failed: on ? String(localized: "Não consegui ligar a rotina.") : String(localized: "Não consegui desligar a rotina."))
+        await perform(.saveRoutine(r.turned(on)), failed: on ? String(localized: "Não consegui ligar a rotina.") : String(localized: "Não consegui desligar a rotina."), asked: .routine(r.id, on: on))
     }
 
     /// One request at a time for each routine: a second tap while the first is on its way asks nothing.
@@ -1175,12 +1178,12 @@ final class Store: PreferenceKeeper {
     }
     /// Leaving this Tucano for good: access ends, and what was mine alone (DMs, memories, my routines) goes now.
     func leave() async throws { try await request(.leave) }
-    func watch(_ r: Routine, _ on: Bool) async { await perform(.watchRoutine(r.id, on), failed: String(localized: "Não consegui mudar o aviso.")) }
+    func watch(_ r: Routine, _ on: Bool) async { await perform(.watchRoutine(r.id, on), failed: String(localized: "Não consegui mudar o aviso."), asked: .watch(r.id, by: you, on: on)) }
     /// May change this routine: admins any; a member their own.
     func canEdit(_ r: Routine) -> Bool { isAdmin || (!r.isTeams && (r.owner == nil || r.owner == you)) }
     /// "Rodar agora" is there: not while no agent would do it. A tap that comes too late still goes up, and the server says why not.
     func runs(_ r: Routine) -> Bool { canEdit(r) && agentsOff == nil }
-    func forget(_ m: Memory) async { await act("forgetMemory", ["id": .string(m.id)], failed: String(localized: "Não consegui esquecer.")) }
+    func forget(_ m: Memory) async { await perform("forgetMemory", ["id": .string(m.id)], failed: String(localized: "Não consegui esquecer."), asked: .forget(m.id)) }
 
     func dm(with agent: Agent) async -> String? {
         if let c = conversations.first(where: { !$0.isChannel && $0.name == agent.id }) { return c.id }
@@ -1261,13 +1264,18 @@ final class Store: PreferenceKeeper {
     }
 
     /// Fire and forget, with a banner when it fails.
-    func perform(_ method: String, _ params: [String: JSON] = [:], failed: String) async { await act(method, params, failed: failed) }
+    func perform(_ method: String, _ params: [String: JSON] = [:], failed: String, asked: AskedOfState? = nil) async {
+        await act(method, params, failed: failed) {
+            guard let asked, await self.reload() else { return false }
+            return asked.shown(routines: self.routines, memories: self.memories)
+        }
+    }
 
     // The same for the calls the core writes.
     @discardableResult
     func request(_ call: ServerCall) async throws -> JSON? { try await request(call.method, call.params) }
     func request<T: Decodable>(_ call: ServerCall, as type: T.Type) async throws -> T { try await request(call.method, call.params, as: type) }
-    func perform(_ call: ServerCall, failed: String) async { await act(call.method, call.params, failed: failed) }
+    func perform(_ call: ServerCall, failed: String, asked: AskedOfState? = nil) async { await perform(call.method, call.params, failed: failed, asked: asked) }
 
     /// Deletes pages and brings versions back, over what the person saw.
     @ObservationIgnored private(set) lazy var wikiDesk = WikiDesk(self)
@@ -1691,13 +1699,13 @@ final class Store: PreferenceKeeper {
         }
     }
 
-    /// Whether it went through; what the server refused goes to the banner.
+    /// Whether it went through; what the server refused, or nobody can tell, goes to the banner.
     private func said(_ end: SkillChange, failed: String) -> Bool {
         switch end {
         case .done: return true
         case .busy: return false
         case .failed(let error):
-            if let no = error as? Refusal, !no.offline { problem = "\(failed) \(no.why)" } else { problem = failed }
+            problem = if refused(error), let no = error as? Refusal { "\(failed) \(no.why)" } else { String(localized: "Não deu para saber se deu certo. Confira antes de tentar de novo.") }
             return false
         }
     }
@@ -1760,9 +1768,16 @@ final class Store: PreferenceKeeper {
         }
     }
 
-    private func act(_ method: String, _ params: [String: JSON], failed: String) async {
+    /// With no answer, `went` finds out whether it was done; when that can't be told, it says so, and nothing goes up again.
+    private func act(_ method: String, _ params: [String: JSON], failed: String, went: () async -> Bool) async {
+        let visit = visit
         do { try await link.call(method, params) } catch {
-            if case Link.Failure.refused(let why, _) = error { problem = "\(failed) \(why)" } else { problem = failed }
+            // Whoever signs in next asked for nothing.
+            guard visit == self.visit else { return }
+            if refused(error), case Link.Failure.refused(let why, _) = error { return problem = "\(failed) \(why)" }
+            let done = await went()
+            guard visit == self.visit, !done else { return }
+            problem = String(localized: "Não deu para saber se deu certo. Confira antes de tentar de novo.")
         }
     }
 

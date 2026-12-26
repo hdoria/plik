@@ -8,6 +8,7 @@ import { Conversation, type DecodableLike, type JSON as Json, Routine, WikiPage,
 import { Incoming } from '../../core/Wire'
 import { MemoryShelf } from '../../core/AgentMemories'
 import { SourcesShelf } from '../../core/RoutineSources'
+import { AgentReply } from '../../core/Replies'
 import { SignInDesk } from '../../core/SignInDesk'
 import { askedState } from '../../core/Questions'
 import type { Look } from '../../core/Preferences'
@@ -1178,6 +1179,57 @@ describe('what goes up', () => {
       ['watchRoutine', { id: 'r1', on: true }],
       ['removeRoutine', { id: 'r1' }],
     ])
+  })
+
+  const kept = { id: 'k1', text: 'x', confirmedAt: 5 }
+  const mine = { id: 'r1', agentId: 'a', conversationId: 'c', requestId: 'm1', status: 'running', createdAt: 1 }
+  const buttons: { method: string; act: () => Promise<void>; done: () => void; failed: string }[] = [
+    { method: 'saveRoutine', act: () => store.setEnabled(store.routines[0]!, false), done: () => { server.snapshot = { ...server.snapshot, routines: [routine('r1', { enabled: false })] } }, failed: 'Não consegui desligar a rotina.' },
+    { method: 'watchRoutine', act: () => store.watch(store.routines[0]!, true), done: () => { server.snapshot = { ...server.snapshot, routines: [routine('r1', { watchers: ['me'] })] } }, failed: 'Não consegui mudar o aviso.' },
+    { method: 'forgetMemory', act: () => store.forget(store.memories[0]!), done: () => { server.snapshot = { ...server.snapshot, memories: [{ ...kept, state: 'forgotten' }] } }, failed: 'Não consegui esquecer.' },
+    { method: 'purgeMemory', act: () => store.perform('purgeMemory', { id: 'k1' }, 'Não.', { kind: 'purge', id: 'k1' }), done: () => { server.snapshot = { ...server.snapshot, memories: [] } }, failed: 'Não.' },
+    { method: 'cancelAgentReply', act: () => store.stopReply(AgentReply.decode(mine)), done: () => { server.replies = [{ ...mine, status: 'cancelled' }] }, failed: 'Não consegui parar.' },
+    { method: 'wikiRunReview', act: () => store.runWikiReview(), done: () => {}, failed: 'Não consegui começar a revisão.' },
+  ]
+  describe.each(DOUBTS)('a button with %s', (_, failure) => {
+    test.each(buttons)('$method says nothing once what it asked for is there, and else that nobody can tell', async ({ method, act, done, failed }) => {
+      server.snapshot = { routines: [routine('r1', { enabled: true })], memories: [kept] }
+      server.replies = [mine]
+      await store.reload()
+      store.you = 'me'
+      const others = line.call
+      let answer: () => Json = () => { throw failure() }
+      line.call = (name, params) => { const said = others(name, params); return name === method ? answer() : said }
+      const told = 'Não deu para saber se deu certo. Confira antes de tentar de novo.'
+      await act()
+      expect(store.problem).toBe(told)
+      // Nothing goes up again by itself.
+      expect(asked(method)).toHaveLength(1)
+      store.problem = null
+      answer = () => { done(); throw failure() }
+      await act()
+      expect(store.problem).toBe(method === 'wikiRunReview' ? told : null)
+      store.problem = null
+      answer = () => { throw new Refused('Not now.') }
+      await act()
+      expect(store.problem).toBe(`${failed} Not now.`)
+      expect(asked(method)).toHaveLength(3)
+    })
+  })
+
+  test('a button whose answer comes after signing out says nothing to whoever is next', async () => {
+    const others = line.call
+    for (const failure of [new Error('the line fell'), new Refused('Not now.')]) {
+      let fail = (_: unknown): void => {}
+      line.call = (name, params) => { const said = others(name, params); return name === 'wikiRunReview' ? new Promise((_, no) => { fail = no }) : said }
+      const going = store.runWikiReview()
+      await settled()
+      store.phase = 'signedOut'
+      store.phase = 'live'
+      fail(failure)
+      await going
+      expect(store.problem).toBeNull()
+    }
   })
 
   test('a channel is made, renamed, given a topic and agents, and deleted', async () => {
@@ -3085,7 +3137,7 @@ describe('the pause, for who is not an administrator', () => {
   test.each([
     ['done', (a: { bring: (body: Json) => void }) => a.bring(null), null],
     ['refused', (a: { fail: (e: Error) => void }) => a.fail(new Refused('Not now.')), 'Não consegui rodar a rotina. Not now.'],
-    ['without an answer', (a: { fail: (e: Error) => void }) => a.fail(new Error('the line fell')), 'Não consegui rodar a rotina.'],
+    ['without an answer', (a: { fail: (e: Error) => void }) => a.fail(new Error('the line fell')), 'Não deu para saber se deu certo. Confira antes de tentar de novo.'],
   ])('two quick taps on "Rodar agora" ask once, and the button comes back when it ends %s', async (_what, end, problem) => {
     const answers: { bring: (body: Json) => void; fail: (e: Error) => void }[] = []
     const others = line.call

@@ -39,8 +39,8 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
  */
 const PASSED_ON: Record<string, string[]> = {
   iPhone: [
-    'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)', 'Store.swift: act(call.method)',
-    'Store.swift: act(method)', 'Store.swift: call(message)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)',
+    'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)', 'Store.swift: act(method)',
+    'Store.swift: call(message)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: perform(call.method)',
     'Store.swift: request(call.method)', 'Store.swift: request(call.method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
     'Store.swift: request(method)', 'WikiDesk.swift: request(call)',
   ],
@@ -553,6 +553,13 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == connectionWork\.session \{\n {12}let has = await askConnections\(\)\n/],
     ['Store.swift', /link\.call\("myAiAccounts"\)[^\n]*\n {8}\} catch \{ no = refused\(error\) \}\n(?:[^\n]*\n){2} {8}aiUnread = read == nil\n {8}if read != nil \|\| no \{ ai = read \}\n/],
     ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == aiWork\.session \{\n {12}let has = await askAi\(\)\n {12}guard aiWork\.changed\(id, in: session\), !has\.refused else \{ return false \}\n {12}if has\.here\?\.shows\(what\) == true \{ return true \}\n {12}throw Refusal\(lost\.why == late \?/],
+    // A button with no answer looks at the state, and never sends again.
+    ['Store.swift', /do \{ try await link\.call\(method, params\) \} catch \{\n[^\n]*\n {12}guard visit == self\.visit else \{ return \}\n {12}if refused\(error\), case Link\.Failure\.refused\(let why, _\) = error \{ return problem = [^\n]*\n {12}let done = await went\(\)\n {12}guard visit == self\.visit, !done else \{ return \}\n {12}problem = String\(localized: "Não deu para saber/],
+    ['Store.swift', /guard let asked, await self\.reload\(\) else \{ return false \}\n {12}return asked\.shown\(routines: self\.routines, memories: self\.memories\)\n/],
+    ['Store.swift', /asked: \.routine\(r\.id, on: on\)\)\n[\s\S]*asked: \.watch\(r\.id, by: you, on: on\)\) \}\n[\s\S]*asked: \.forget\(m\.id\)\) \}\n/],
+    ['MemoryUsage.swift', /asked: \.confirm\(m\.id, since: m\.confirmedAt\)\)[\s\S]*asked: \.purge\(m\.id\)\)/],
+    ['WikiScreens.swift', /if end == \.unsure \{\n[^\n]*se a página foi apagada[^\n]*\n {16}return\n/],
+    ['WikiMore.swift', /if end == \.unsure \{\n[^\n]*se a versão voltou[^\n]*\n {16}return changed\(\)\n/],
     // What the server says goes on whole to the Core, with its code.
     ['Store.swift', /catch Link\.Failure\.refused\(let why, let code\) \{ throw Refusal\(why, code: code\) \}/],
   ],
