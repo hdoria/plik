@@ -1,15 +1,18 @@
 // The names the link looks up, and the addresses that what runs in a box is kept
 // from (src/runner/names.ts, src/runner/kept.ts).
+import { spawnSync } from "node:child_process";
 import { createSocket } from "node:dgram";
 import type { Socket } from "node:dgram";
 import { lookup as lookUp } from "node:dns/promises";
 import { once } from "node:events";
+import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Kept, rangesOf } from "../src/runner/kept.ts";
 import { Names } from "../src/runner/names.ts";
 import type { Address } from "../src/runner/names.ts";
+import type { Range } from "../src/runner/out-protocol.ts";
 import { blocks } from "../src/shared/public-address.ts";
 
 const failure = (code: string): Error =>
@@ -155,12 +158,18 @@ describe("the addresses a box is kept from", () => {
   });
   // What the name servers say, which may be something else.
   const asSite = vi.fn<(host: string) => Promise<Address[] | "unable">>();
-  const kept = (own = "link.example"): Kept =>
-    new Kept({ asSite, lookup, own, ranges: [["203.0.114.0", 24]] });
+  const named: Range[] = [["203.0.114.0", 24]];
+  const kept = (own = "link.example", ranges = named): Kept =>
+    new Kept({ asSite, lookup, own, ranges });
 
   beforeEach(() => {
     lookup.mockClear();
     asSite.mockReset().mockResolvedValue([]);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("are the server's, by both its names, and the ones that were named", async () => {
@@ -189,29 +198,40 @@ describe("the addresses a box is kept from", () => {
     await expect(kept().list()).rejects.toThrow("Nobody said");
   });
 
+  it("follow the server a second after it moves", async () => {
+    const one = kept();
+    asSite.mockResolvedValueOnce([{ address: "8.8.4.4", family: 4 }]);
+    await one.list();
+    asSite.mockResolvedValueOnce([{ address: "8.8.8.8", family: 4 }]);
+    vi.advanceTimersByTime(1000);
+    const { ranges } = await one.list();
+    expect(blocks(ranges).check("8.8.8.8")).toBeTruthy();
+  });
+
   it("are the ones that were told before, while the name servers can't tell", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      const one = kept();
-      asSite.mockResolvedValueOnce([{ address: "8.8.4.4", family: 4 }]);
-      await one.list();
-      asSite.mockResolvedValue("unable");
-      vi.advanceTimersByTime(29_000);
-      await one.list();
-      expect(asSite).toHaveBeenCalledOnce();
-      // Half a minute is as long as an answer is believed.
-      vi.advanceTimersByTime(2000);
-      const { ranges } = await one.list();
-      expect(asSite).toHaveBeenCalledTimes(2);
-      expect(blocks(ranges).check("8.8.4.4")).toBeTruthy();
-      expect(blocks(ranges).check("93.184.216.34")).toBeTruthy();
-      // Nobody can say anything of this one.
-      await expect(one.list("nobody.example")).rejects.toThrow(
-        "Nobody can tell"
-      );
-    } finally {
-      vi.useRealTimers();
-    }
+    const one = kept("link.example", []);
+    asSite.mockResolvedValueOnce([{ address: "8.8.4.4", family: 4 }]);
+    await one.list();
+    asSite.mockResolvedValue("unable");
+    vi.advanceTimersByTime(1000);
+    const { ranges } = await one.list();
+    expect(asSite).toHaveBeenCalledTimes(2);
+    expect(blocks(ranges).check("8.8.4.4")).toBeTruthy();
+    expect(blocks(ranges).check("93.184.216.34")).toBeTruthy();
+  });
+
+  // The machine's own list may say something else than the internet does.
+  it("are not told when the name servers never could, unless some were named", async () => {
+    asSite.mockResolvedValue("unable");
+    await expect(kept("link.example", []).list()).rejects.toThrow(
+      "Nobody can tell"
+    );
+    const { ranges } = await kept().list();
+    expect(blocks(ranges).check("93.184.216.34")).toBeTruthy();
+    // Nobody can say anything of this one.
+    await expect(kept().list("nobody.example")).rejects.toThrow(
+      "Nobody can tell"
+    );
   });
 
   it("are asked of no name server when the server goes by its address", async () => {
@@ -228,23 +248,57 @@ describe("the addresses a box is kept from", () => {
     expect(blocks(list.ranges).check("93.184.216.34")).toBeTruthy();
   });
 
-  it("are looked up once for many, and again after a failure", async () => {
+  it("are looked up once a second, however many ask, failed or not", async () => {
     const one = kept();
-    await Promise.all(Array.from({ length: 9 }, async () => await one.list()));
-    expect(lookup).toHaveBeenCalledOnce();
-    await expect(one.list("later.example")).rejects.toThrow("EAI_AGAIN");
-    await expect(one.list("later.example")).rejects.toThrow("EAI_AGAIN");
-    expect(lookup).toHaveBeenCalledTimes(3);
+    const many = async (): Promise<void> => {
+      await Promise.all(
+        Array.from({ length: 9 }, async () => await one.list())
+      );
+      await expect(one.list("later.example")).rejects.toThrow("EAI_AGAIN");
+    };
+    await many();
+    vi.advanceTimersByTime(999);
+    await many();
+    expect(lookup.mock.calls.flat().toSorted()).toStrictEqual([
+      "later.example",
+      "link.example",
+    ]);
+    vi.advanceTimersByTime(1);
+    await many();
+    expect(lookup).toHaveBeenCalledTimes(4);
+  });
+
+  it("have to be written so that the link can read them", () => {
+    const link = path.join(import.meta.dirname, "../src/runner/link.ts");
+    const { status, stdout } = spawnSync(
+      process.execPath,
+      ["--disable-warning=ExperimentalWarning", link, "serve"],
+      {
+        encoding: "utf-8",
+        env: {
+          POPOS_REFUSED_ADDRESSES: "none, 203.0.113.7",
+          POPOS_RUNNER_KEY: "key",
+          POPOS_SERVER_URL: "https://popos.example",
+        },
+        timeout: 20_000,
+      }
+    );
+    expect(stdout).toContain("POPOS_REFUSED_ADDRESSES takes addresses");
+    expect(status).toBe(1);
   });
 
   it("are read as whoever runs it writes them", () => {
-    expect(rangesOf("")).toStrictEqual([]);
+    expect(rangesOf(" none\n")).toStrictEqual([]);
     expect(rangesOf(" 203.0.113.7, 2001:db8::/32\n10.0.0.0/8 ")).toStrictEqual([
       ["203.0.113.7", 32],
       ["2001:db8::", 32],
       ["10.0.0.0", 8],
     ]);
     for (const wrong of [
+      "",
+      " , ",
+      "none, 1.2.3.4",
+      "None of them",
       "example.com",
       "1.2.3.4/33",
       "1.2.3.4/",

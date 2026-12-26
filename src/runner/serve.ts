@@ -32,8 +32,10 @@ export interface ServeOptions {
   // The ways out there may be, each of the box with its kind and name. One that
   // doesn't answer leaves its box without a network, and nothing else.
   outs?: readonly AnyOut[];
-  // More addresses the code is kept from, such as this machine's own.
-  refused?: Range[];
+  // More addresses the code is kept from: the public ones of the server and of
+  // this machine, which the link can't find by itself. Undefined: nobody said
+  // whether there are any, so nothing runs with a network.
+  refused?: Range[] | undefined;
   // One line for whoever runs it: never a key, a command or what one said.
   say: (line: string) => void;
   signal: AbortSignal;
@@ -60,6 +62,10 @@ const LAST_WAIT_MS = 10_000;
 const REFUSED_MS = 60_000;
 // How often a box that isn't closed is checked again.
 const LOOK_MS = 60_000;
+
+// Of a runner with a way out.
+export const UNNAMED =
+  "Nothing runs with a network until POPOS_REFUSED_ADDRESSES has the public addresses of the server and of this machine, or none";
 
 const problemOf = (error: unknown): JobProblem =>
   error instanceof BoxError || error instanceof JobError
@@ -96,6 +102,8 @@ class Link {
   private server: string | undefined;
   private readonly standings = new Map<AnyBox, BoxStanding>();
   private readonly using = new Set<AnyBox>();
+  // Whoever runs it was told what is missing for a network.
+  private warned = false;
   // Of the environments that were given a network.
   private readonly ways = new Map<string, WayOut>();
 
@@ -497,6 +505,13 @@ class Link {
 
   // Each one, in use or not. One that was there may only be coming back.
   private async lookOut(out: AnyOut): Promise<void> {
+    if (this.o.refused === undefined) {
+      if ((await out.isThere()) && !this.warned) {
+        this.warned = true;
+        this.o.say(UNNAMED);
+      }
+      return;
+    }
     const was = this.leading.has(out);
     const until = was
       ? Date.now() + (this.o.times?.openMs ?? OPEN_MS)

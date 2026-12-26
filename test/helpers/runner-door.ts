@@ -53,7 +53,7 @@ export async function runnerDoor(
       boxes.map(async ({ name }) => await wayOutFor(name))
     );
     const outs = network ? ways.map(({ out }) => out) : [];
-    await serve({ boxes, key, outs, say: quiet, signal, url });
+    await serve({ boxes, key, outs, refused: [], say: quiet, signal, url });
     for (const { close } of ways) {
       close();
     }
