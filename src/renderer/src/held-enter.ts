@@ -1,0 +1,64 @@
+// Whether an Enter held down since `pressed` had the focus may still act. Never
+// on a button: it would press the one that has the focus by now, which may be the
+// answer to a question. Nor on what got the focus since: a field would send its
+// form. In a longer text it only writes lines.
+const goesOn = (pressed: Element | null): boolean => {
+  const here = document.activeElement;
+  return (
+    here?.matches("button") !== true &&
+    (here === pressed || here?.matches("textarea") === true)
+  );
+};
+
+// Follows Enter from when a window (Modal) or a sheet (useSheetFocus) opens, and
+// returns what to call as it closes. One still held down at either moment would
+// act on what has the focus by now: as it opens, a field, which would send it
+// before anything is typed, or a button, which may answer for the person; as it
+// closes, as a rule what opened it, which would open it again. Until it is let
+// go, it does nothing. Nor does it go from one step of a window to the next.
+// Space needs none of this: it presses a button only as it is let go.
+export const followEnter = (): (() => void) => {
+  // Until Enter is pressed or let go with it open: a repeat before that is of a
+  // press older than the window.
+  let isOlder = true;
+  let isDown = false;
+  let isClosed = false;
+  // What had the focus at the last press.
+  let pressed: Element | null = null;
+  const stop = (): void => {
+    window.removeEventListener("keydown", onEnter, true);
+    window.removeEventListener("keyup", onEnter, true);
+  };
+  const onEnter = (event: KeyboardEvent): void => {
+    if (event.isComposing) {
+      // Someone is typing by now. The Enter that ends a character may come
+      // without its name, and then repeat with it.
+      isOlder = false;
+      pressed = document.activeElement;
+    }
+    if (event.key !== "Enter") {
+      return;
+    }
+    isDown = event.type === "keydown";
+    if (event.repeat && (isOlder || isClosed || !goesOn(pressed))) {
+      event.preventDefault();
+      // Nor does it get to the page: a message field sends its draft with Enter.
+      event.stopPropagation();
+      return;
+    }
+    isOlder = false;
+    pressed = document.activeElement;
+    if (isClosed) {
+      // Let go, or pressed again after it was let go in another program.
+      stop();
+    }
+  };
+  window.addEventListener("keydown", onEnter, true);
+  window.addEventListener("keyup", onEnter, true);
+  return () => {
+    isClosed = true;
+    if (!isDown) {
+      stop();
+    }
+  };
+};
