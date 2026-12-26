@@ -39,7 +39,7 @@ A shared routine has two people: whoever saved it last wrote the request, and Ru
 
 The server checks all of this at every run, before each call to the provider and before posting. If a source or someone's access goes meanwhile, the answer isn't posted. Nothing a run read is kept for the next one. Its answer goes in a thread under its own request, and a run in a channel takes only the recent messages outside threads, so the next one doesn't get that answer. Nor can it look that thread up: a [search](postgres-agents.md#looking-up-an-earlier-thread) finds only threads that a person opened.
 
-A run offers nothing else: no proposal, question, file, [script](agent-computers.md) or [web page](adr/0018-paginas-da-web.md), since nobody is there to approve or to answer. A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
+A run offers nothing else: no proposal, question, file, [script](agent-computers.md) or [web page](adr/0018-paginas-da-web.md), and no web search, since nobody is there to approve or to answer. An agent that has [the web on](postgres-agents.md#reading-a-web-page) is [told so](#a-request-that-needs-the-web). A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
 
 ### What its page says
 
@@ -85,9 +85,17 @@ Anything more than the phrase is an answer and is posted as any other. These nev
 
 A quiet run passes the same checks as an answer about to be posted. If someone lost access, a source went or the agent left the channel meanwhile, the run ends without the mark. If a wiki page it read was edited meanwhile, it [reads the page again](postgres-agents.md#a-page-edited-meanwhile) first. It counts in the agent's usage, and Usage and limits lists it as any other run, for whoever reads the request there, and opens that request.
 
-What the server doesn't tell apart from nothing new: a skill or an earlier thread that the agent can't open any more, a document in a folder that no run got anything from, a service that is ready and has no tool that only reads, and one that the run was offered and never asked for. [The routine's page](#what-its-page-says) says what it can look up by itself now.
+What the server doesn't tell apart from nothing new: a skill or an earlier thread that the agent can't open any more, a document in a folder that no run got anything from, a service that is ready and has no tool that only reads, one that the run was offered and never asked for, and the web, for a request that needs it. [The routine's page](#what-its-page-says) says what it can look up by itself now.
 
 The phrase is recognized in Portuguese, English and Turkish, whatever the case, accents or punctuation (`isNoNews` in `src/shared/routine-news.ts`). An agent whose instructions ask it to always report something still does.
+
+### A request that needs the web
+
+"Read https://example.com/prices and tell me what changed" gets an answer from an agent that opens web pages when a person writes it, and never in a routine. So each run of an agent with its web on is told that it can't open a page or search there by itself, and to say so if the request needs that and no [connected service](#connected-services) of the run gets it (`ROUTINE_WEB_RULE` in `src/core/postgres/web-use.ts`). An agent without the web isn't told: it can't open pages in a conversation either.
+
+- **The run may still end quietly.** Most requests need nothing of the web, and the server doesn't guess from the words which ones do. If it posted every run of an agent with the web on, those routines would never be quiet.
+- **It is the agent's word.** An agent that answers only the phrase all the same ends the run quietly, and the server can't tell. One that asks for a page or a search anyway gets `not_available`, which counts as a lookup it didn't get: that run is posted.
+- **The routine's page doesn't mention it.** The page lists only what a run can look up, and the web is never there, for any routine. A line about it would be on every routine of an agent with the web on, and most don't need it. The run says it where it matters.
 
 ### A source that went
 

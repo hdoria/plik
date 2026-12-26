@@ -231,6 +231,13 @@ const NO_SEARCH: Record<NoSearch, string> = {
     "\nThe person asked for a web search, and you can't make one now: this installation has no search key that works. Say so, and that whoever manages connections can see to it. Don't guess what a search would have found.",
 };
 
+// What an agent with the web on is told as it answers a routine, which never has the web. Untold, it would take a page
+// it never opened for one with nothing new (docs/postgres-routines.md, "A request that needs the web"). Which requests
+// need it is for the agent to see: the server doesn't guess. A connected service may get the page some other way, and an
+// address in the instructions is only for whoever manages the agent.
+export const ROUTINE_WEB_RULE =
+  "\nYou can't open a web page or search the web by yourself in a routine, not even at an address in the request. A connected service offered here still reads and searches as always: use it when it can get what the request needs. If the request needs a page or a search that nothing offered here gets, say that routines don't use the web and what you could not check, whatever else you found: a page you did not open is not nothing new. Don't guess what it says, and don't write an address that only your instructions have. If the request needs none, answer as if you had not been told this, and don't mention it.";
+
 // What the agent is told of the web, for a round that may use it or comes after one that did.
 export function webRule(o: {
   offered: readonly WebTool[];
