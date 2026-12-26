@@ -83,10 +83,11 @@ Object.assign(window, { tucano: { connect: arrive } });
 
 vi.mock(import("../src/renderer/src/store"), async (original) => {
   const real = await original();
-  return {
-    ...real,
-    useStore: (select) => select({ ...real.getState(), agents: [desk] }),
-  };
+  const getState: typeof real.getState = () => ({
+    ...real.getState(),
+    agents: [desk],
+  });
+  return { ...real, getState, useStore: (select) => select(getState()) };
 });
 
 const { createRoot } = await import("react-dom/client");
