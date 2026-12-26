@@ -48,6 +48,11 @@ export class InviteRights {
     return this.role === 'owner' || this.role === 'admin'
   }
 
+  /** Knows of the link that lets several people in, and turns it off (the server's `sharedInvite`): the owner and administrators. */
+  get shares(): boolean {
+    return this.reads && this.scopes
+  }
+
   /** The roles they may invite to: an administrator's is the owner's alone. */
   get roles(): readonly InviteRole[] {
     return this.role === 'owner' ? ['member', 'admin'] : ['member']
@@ -232,6 +237,11 @@ export class InviteDraft implements DraftFields {
 
   copy(p: Partial<DraftFields>): InviteDraft {
     return new InviteDraft({ ...this, ...p })
+  }
+
+  /** The same choices for a link that lets several people in: members, and nothing of who they are. */
+  get forSeveral(): InviteDraft {
+    return this.copy({ role: 'member', name: '', about: '', email: '' })
   }
 
   flip(kind: 'agents' | 'channels' | 'teams', id: string): InviteDraft {

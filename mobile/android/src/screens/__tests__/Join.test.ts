@@ -1,11 +1,18 @@
 import { createElement } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { NameSheet } from "../Join";
-import { clearScreen, onScreen } from "./onScreen";
+import { Http } from "../../core/Http";
+import type { HttpRequest } from "../../core/Http";
+import { Pairing } from "../../core/Pairing";
+import { InviteSheet, NameSheet } from "../Join";
+import { clearScreen, drawsAgain, onScreen } from "./onScreen";
 import type { Piece, Props } from "./onScreen";
 
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown> }));
+const phone = vi.hoisted(() => ({
+  back: () => {},
+  onboarding: [] as unknown[][],
+  store: {} as Record<string, unknown>,
+}));
 const named = vi.hoisted(
   () =>
     (...names: string[]): Record<string, string> =>
@@ -22,16 +29,24 @@ vi.mock("react", async (original) => ({
 }));
 vi.mock("react-native", () => ({
   ...named("KeyboardAvoidingView", "Pressable", "ScrollView", "Text", "View"),
-  Animated: {},
-  BackHandler: {},
-  Keyboard: {},
+  Animated: {
+    Value: class {},
+    View: "Animated.View",
+    spring: () => ({ start: () => {} }),
+  },
+  BackHandler: {
+    addEventListener: (_: string, back: () => void) => {
+      phone.back = back;
+      return { remove: () => {} };
+    },
+  },
+  Keyboard: { dismiss: () => {} },
   Platform: { OS: "android" },
 }));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({}),
 }));
 vi.mock("expo-image", () => named("Image"));
-vi.mock("../../app/Servers", () => ({ redeemErrorWords: () => "" }));
 vi.mock("../../app/Store", () => ({ useStore: () => phone.store }));
 vi.mock("../../ui/Components", () => named("PersonFace"));
 vi.mock("../../ui/Design", () => ({
@@ -39,7 +54,10 @@ vi.mock("../../ui/Design", () => ({
   ...named("QuietButton"),
   Icons: {},
 }));
-vi.mock("../../ui/L10n", () => ({ t: (text: string) => text }));
+vi.mock("../../ui/L10n", () => {
+  const t = (text: string, ...said: unknown[]) => [text, ...said].join("|");
+  return { L10n: { isEnglish: true }, t, tp: t };
+});
 vi.mock("../../ui/ProfilePicture", () => ({ choosePicture: () => null }));
 vi.mock("../../ui/Scaffolds", () => ({
   ...named("Sheet"),
@@ -53,7 +71,12 @@ vi.mock("../../ui/Theme", () => ({
 }));
 vi.mock("../StartPieces", () => ({
   ...named("OnboardingBar"),
-  OnboardingMemo: {},
+  OnboardingMemo: {
+    joined: (...said: unknown[]) => {
+      phone.onboarding.push(said);
+      return Promise.resolve();
+    },
+  },
 }));
 
 const UNSURE = "Nobody knows if it was saved";
@@ -138,5 +161,332 @@ describe("the profile, while it is saved", () => {
     expect([closed, open?.dismissable]).toStrictEqual([0, true]);
     open?.onCancel?.();
     expect(closed).toBe(1);
+  });
+});
+
+describe("coming in by a link for several people", () => {
+  const FLOW = "s".repeat(43);
+  const KEY = "p_abcdefghijklmnopqrstuvwxyz";
+  const by = { by: "Ana", joinsAs: "You join as a Member.", role: "member" };
+  const link = { ...by, owner: "Bia", shared: true };
+  const proved = { flow: `${FLOW}mark`, join: by };
+  let answers: [status: number, body: object | null][];
+  let asked: HttpRequest[];
+  let kept: unknown[][];
+  let opened: unknown[];
+  let left: number;
+  let keeping: () => void;
+
+  const pairing = new Pairing({
+    invite: "AbCdEfGhIjKlMnOpQrStUv",
+    origin: "https://ana.example.com",
+  });
+  const servers = {
+    deviceName: "Pixel 8",
+    keep: (...said: unknown[]) => {
+      keeping();
+      kept.push(said);
+      return { id: "s1" };
+    },
+  } as unknown as Parameters<typeof InviteSheet>[0]["servers"];
+  const sheet = () =>
+    createElement(InviteSheet, {
+      joined: (server) => opened.push(server),
+      onDismiss: () => {
+        left += 1;
+      },
+      pairing,
+      servers,
+    });
+  const shown = async (): Promise<Piece[]> => {
+    const node = sheet();
+    onScreen(node);
+    await new Promise((resolve) => {
+      setTimeout(resolve);
+    });
+    return onScreen(node);
+  };
+  const texts = async (): Promise<string[]> =>
+    (await shown())
+      .flatMap(({ props }) => [props.children, props.title])
+      .filter((text): text is string => typeof text === "string");
+  const piece = async (type: string, title?: string) => {
+    const found = (await shown()).find(
+      ({ props, type: is }) =>
+        is === type && (title === undefined || props.title === title)
+    );
+    return found?.props;
+  };
+  const go = async (typed?: string) => {
+    if (typed !== undefined) {
+      (await piece("BigField"))?.onValueChange?.(typed);
+    }
+    (await piece("BigButton"))?.onClick?.();
+    await shown();
+  };
+  const said = () =>
+    asked.slice(1).map(({ body }) => JSON.parse(String(body)) as object);
+
+  beforeEach(() => {
+    clearScreen();
+    [answers, asked, kept, opened, left] = [[[200, link]], [], [], [], 0];
+    phone.onboarding = [];
+    keeping = () => {};
+    Http.setDefault({
+      request: (request) => {
+        asked.push(request);
+        const [status, body] = answers.shift() ?? [500, {}];
+        return body === null
+          ? Promise.reject(new Error("no answer"))
+          : Promise.resolve({
+              bytes: new Uint8Array(),
+              status,
+              text: JSON.stringify(body),
+            });
+      },
+      stream: () => Promise.reject(new Error("no stream")),
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("goes from who invited to the email, the code, the name, and in", async () => {
+    const card = await texts();
+    expect(card).toContain("%@ te chamou pro time|Ana");
+    expect(card).toContain("Tucano de %@|Bia");
+    expect(card).toContain("You join as a Member.");
+    expect(await piece("BigButton", "Receber código")).toMatchObject({
+      enabled: false,
+    });
+    answers = [
+      [200, { flow: FLOW, resendIn: 30 }],
+      [200, proved],
+      [200, { key: KEY }],
+    ];
+    await go("rui@example.com");
+    expect(await texts()).toContain("Confira seu e-mail");
+    await go("123 456");
+    await expect(piece("BigButton")).resolves.toMatchObject({
+      title: "Entrar no time",
+    });
+    (await piece("Chip", "Vendas"))?.onClick?.();
+    await go("Rui");
+    expect(said()).toMatchObject([
+      { do: "email", email: "rui@example.com" },
+      { code: "123456", do: "code", flow: FLOW },
+      { do: "join", flow: `${FLOW}mark`, person: "Rui" },
+    ]);
+    expect(kept).toStrictEqual([["https://ana.example.com", KEY]]);
+    expect(phone.onboarding).toStrictEqual([[{ id: "s1" }, "Vendas"]]);
+    expect([opened, left]).toStrictEqual([[{ id: "s1" }], 1]);
+  });
+
+  it("opens an account there was, without the steps of someone new", async () => {
+    answers.push([200, { flow: FLOW, resendIn: 0 }], [200, { key: KEY }]);
+    await shown();
+    await go("rui@example.com");
+    await go("123456");
+    expect([kept.length, opened.length, phone.onboarding]).toStrictEqual([
+      1,
+      1,
+      [],
+    ]);
+  });
+
+  it("says each problem aloud, and keeps the code nowhere once it is over", async () => {
+    answers.push(
+      [429, { error: "limited", retryIn: 90 }],
+      [200, { flow: FLOW, resendIn: 30 }],
+      [400, { error: "code", left: 2 }],
+      [410, { error: "gone" }],
+      [200, { flow: FLOW, resendIn: 30 }]
+    );
+    await shown();
+    const problem = async () =>
+      (await shown()).find(
+        ({ props }) => props.accessibilityLiveRegion === "assertive"
+      )?.props.children;
+    const words = async () =>
+      ((await problem()) as { props: { text: string } } | null)?.props.text;
+    expect(await problem()).toBeNull();
+    await go("rui@example.com");
+    expect(await words()).toBe(
+      "Muitos pedidos por agora. Tente de novo em %lld minutos.|2"
+    );
+    await go();
+    expect(await problem()).toBeNull();
+    await expect(
+      piece("QuietButton", "Daqui a pouco dá para pedir outro")
+    ).resolves.toMatchObject({ enabled: false });
+    await go("111111");
+    expect(await words()).toBe(
+      "Esse código não confere. Restam %lld tentativas.|2"
+    );
+    await go();
+    expect(await words()).toBe("Esse código não vale mais. Peça outro.");
+    await expect(piece("BigField")).resolves.toMatchObject({
+      value: "rui@example.com",
+    });
+    await go();
+    await expect(piece("BigField")).resolves.toMatchObject({ value: "" });
+  });
+
+  it("asks for another code, or for another email", async () => {
+    answers.push(
+      [200, { flow: FLOW, resendIn: 0 }],
+      [200, { flow: `${FLOW}2`, resendIn: 0 }]
+    );
+    await shown();
+    await go("rui@example.com");
+    (await piece("QuietButton", "Enviar outro código"))?.onClick?.();
+    await shown();
+    expect(said().at(-1)).toMatchObject({ do: "email", flow: FLOW });
+    (await piece("QuietButton", "Usar outro e-mail"))?.onClick?.();
+    await expect(piece("BigField")).resolves.toMatchObject({
+      value: "rui@example.com",
+    });
+  });
+
+  it("goes back to the email from the name, and never from an invite for one", async () => {
+    answers.push([200, { flow: FLOW, resendIn: 0 }], [200, proved]);
+    await shown();
+    await go("rui@example.com");
+    await go("123456");
+    (await piece("QuietButton", "Usar outro e-mail"))?.onClick?.();
+    expect(await texts()).toContain("E-mail");
+    await expect(piece("BigField")).resolves.toMatchObject({
+      value: "rui@example.com",
+    });
+    clearScreen();
+    answers = [[200, { owner: "Bia", role: "member" }]];
+    expect(await texts()).toContain("Como te chamam?");
+    await expect(
+      piece("QuietButton", "Usar outro e-mail")
+    ).resolves.toBeUndefined();
+  });
+
+  it("shows an invite that changed before another yes, with the name still there", async () => {
+    const other = {
+      by: "Caio",
+      joinsAs: "You join as an Admin.",
+      role: "admin",
+    };
+    answers.push(
+      [200, { flow: FLOW, resendIn: 0 }],
+      [200, proved],
+      [400, { error: "changed", flow: `${FLOW}new`, join: other, message: "" }]
+    );
+    await shown();
+    await go("rui@example.com");
+    await go("123456");
+    await go("Rui");
+    const now = await texts();
+    expect(now).toContain(
+      "O convite mudou enquanto esta página estava aberta. Confira e confirme de novo."
+    );
+    expect(now).toContain("%@ te chamou pro time|Caio");
+    expect(now).toContain("You join as an Admin.");
+    await expect(piece("BigField")).resolves.toMatchObject({ value: "Rui" });
+    expect(kept).toStrictEqual([]);
+  });
+
+  it("says that a link stopped, with only a way out", async () => {
+    answers = [[200, { owner: "Bia", shared: true }]];
+    expect(await texts()).toContain("Este convite não vale mais");
+    await expect(piece("BigField")).resolves.toBeUndefined();
+    await go();
+    expect(left).toBe(1);
+    phone.back();
+    expect(left).toBe(2);
+  });
+
+  it.each<[string, [number, object | null]]>([
+    ["several people", [200, link]],
+    ["one person", [200, { owner: "Bia", role: "member" }]],
+    ["someone the server didn't tell of", [200, null]],
+    ["no one anymore", [200, { owner: "Bia", shared: true }]],
+  ])("shows the server's address over an invite for %s", async (_, answer) => {
+    // Before the server said anything, and so before any field.
+    const first = onScreen(sheet());
+    expect(first.map(({ type }) => type)).not.toContain("BigField");
+    expect(first.map(({ props }) => props.children)).toContain(
+      "ana.example.com"
+    );
+    clearScreen();
+    answers = [answer];
+    expect(await texts()).toContain("ana.example.com");
+  });
+
+  it("asks nothing more of the server once it left the screen", async () => {
+    await shown();
+    (await piece("BigField"))?.onValueChange?.("rui@example.com");
+    const send = await piece("BigButton");
+    onScreen(null);
+    send?.onClick?.();
+    expect(said()).toStrictEqual([]);
+  });
+
+  it("holds what was typed while it is on its way", async () => {
+    const editable = () =>
+      onScreen(sheet()).find(({ type }) => type === "BigField")?.props.editable;
+    answers.push([200, { flow: FLOW, resendIn: 0 }], [200, proved]);
+    const goes = async (typed: string) => {
+      (await piece("BigField"))?.onValueChange?.(typed);
+      const button = await piece("BigButton");
+      const before = editable();
+      button?.onClick?.();
+      return [before, editable()];
+    };
+    await expect(goes("rui@example.com")).resolves.toStrictEqual([true, false]);
+    await expect(goes("123456")).resolves.toStrictEqual([true, false]);
+  });
+
+  it("lets another code go when its time comes, by itself", async () => {
+    answers.push([200, { flow: FLOW, resendIn: 30 }]);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await shown();
+    await go("rui@example.com");
+    const soon = "Daqui a pouco dá para pedir outro";
+    await expect(piece("QuietButton", soon)).resolves.toBeDefined();
+    vi.advanceTimersByTime(25_000);
+    expect(drawsAgain()).toBe(false);
+    vi.advanceTimersByTime(6000);
+    expect(drawsAgain()).toBe(true);
+    await expect(
+      piece("QuietButton", "Enviar outro código")
+    ).resolves.toMatchObject({ enabled: true });
+  });
+
+  it("says when this phone couldn't keep the key, and stays open", async () => {
+    keeping = () => {
+      throw new Error("This phone can't keep it.");
+    };
+    answers.push([200, { flow: FLOW, resendIn: 0 }], [200, { key: KEY }]);
+    await shown();
+    await go("rui@example.com");
+    await go("123456");
+    const problem = (await shown()).find(
+      ({ props }) => props.accessibilityLiveRegion === "assertive"
+    )?.props.children;
+    expect(problem).toMatchObject({
+      props: { text: "This phone can't keep it." },
+    });
+    expect([opened, left, phone.onboarding]).toStrictEqual([[], 0, []]);
+  });
+
+  it("asks only for a name by an invite for one person", async () => {
+    answers = [
+      [200, { name: "Rui", owner: "Bia", role: "member" }],
+      [200, { key: KEY }],
+    ];
+    expect(await texts()).toContain("%@ te chamou pro time|Bia");
+    await expect(piece("BigField")).resolves.toMatchObject({ value: "Rui" });
+    await go();
+    expect(said()).toStrictEqual([
+      { code: "AbCdEfGhIjKlMnOpQrStUv", name: "Rui" },
+    ]);
+    expect([kept.length, phone.onboarding.length]).toStrictEqual([1, 1]);
   });
 });
