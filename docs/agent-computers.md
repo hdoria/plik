@@ -11,7 +11,7 @@ The runner gives agents an isolated place to run code, convert files and work on
 | `link` | Checks the boxes, and asks the server what to do | The Compose project's own |
 | `code-1`, `code-2` | Run code, one environment each | None |
 
-Nothing in it holds the Docker socket. A box has Python with pandas, openpyxl, python-docx, pypdf, matplotlib and requests, Node, curl, LibreOffice, Poppler and SQLite. It can't install anything else, because it has no network.
+Nothing in it holds the Docker socket. A box has Python with pandas, openpyxl, python-docx, pypdf, matplotlib and requests, Node, curl, LibreOffice, Poppler and SQLite. It can't install anything else while it has no network.
 
 A box shares the kernel with the machine, so keep the machine's kernel up to date. If that is not enough for you, run the runner on a machine of its own.
 
@@ -97,7 +97,7 @@ The [history](postgres-administration.md) records who connected and removed a ru
 
 A box never has a network of its own. An environment can be opened with a way out: an address inside the box (`127.0.0.1:3128`) whose bytes go to the link, over the folder the two share. The link decides, one connection at a time, whether it leads anywhere. The check of the boxes finds such a box as closed as any other.
 
-> Nothing asks for it yet. An answer's computer opens without a way out, and no setting changes that.
+> It is off. The operator turns it on for the installation, and then a person still approves it [for each answer](#ask-for-the-internet).
 
 For each connection:
 
@@ -145,9 +145,35 @@ The link keeps the code from every address of the server, so it has to know them
 - **One of the two questions fails** (SERVFAIL, REFUSED or no answer in time). Every connection gets a 502, and the next one asks again. A domain whose name servers always fail for IPv6 has no network in its computers until that is fixed. Saying that there is no IPv6 address isn't a failure.
 - **The name servers can tell nothing of a name, and the link's machine knows it,** as with a name written only in its `/etc/hosts`. The network works. What the name servers said before, if anything, is still refused.
 
+## Ask for the internet
+
+With this on, an agent that can't do what was asked without the internet may ask for it. The person who asked reads why on a card and approves or refuses. It is off until the operator sets this in the server's environment and starts it again:
+
+```sh
+TUCANO_AGENT_NETWORK=1
+```
+
+> Don't turn it on yet. The way out has to run apart from the runner's key first ([#529](https://github.com/hdoria/popos/issues/529)).
+
+1. The agent calls `use_network` with its reason, up to 300 characters. Its answer ends there, with a fixed sentence and the card, and without the files a script made. In a channel, only the person who asked sees the reason.
+2. The person approves. The answer starts again from the beginning, on an empty computer with the internet and the files of that message. The card goes with it.
+3. The answer ends, and the internet with it. The next message has none.
+
+- **One yes for the whole answer.** It opens any public site, within [the rules above](#the-network), and not one site at a time. The card says so, and that what is on the computer and in the conversation can be sent out.
+- **What can go out.** The files of the message, what was said in the conversation that the agent reads, and the agent's own instructions. The answer with the internet doesn't get the person's notes, what the agent remembers there, or what became of what it proposed. It reads no wiki, document, recipe, earlier thread, connected service or web page, and it proposes nothing.
+- **When it may ask.** While it may run code, before it reads anything else. After a script it may ask too, and the card then says that code ran before. After the wiki or a document it can't, so what is written there doesn't choose to open the internet.
+- **Who decides.** Only the person who asked, within 24 hours. Someone who may no longer use a computer, or an agent that may not, ends the request as `revoked`. So does turning the setting off. With no computer connected, none free, or no room for one more answer, the approval is refused and the card waits. So it is while the person has another computer open, or another answer with the internet.
+- **During the answer** the server checks the person, the agent and the setting again before each round, and on each connection.
+- **Another attempt** at that answer has no internet and runs nothing. To try again, send the message again.
+- **What the agent hears.** When a script couldn't reach a place, the agent gets the place and why, and can say it.
+- **Afterwards.** The [team's history](postgres-team-history.md) says who approved the internet for an answer of which agent, never why. The reason stays with the request (`tool_approvals.args`) and goes when the conversation does. A later request to a connected service in that conversation says that something from outside may have been read before.
+- **On a phone** the card doesn't show yet. It waits, and is decided on the computer.
+
+Migration `0101_agent_asks_network.sql` keeps on the reply that it had the internet, and only an attempt that answers an approval can have it.
+
 ## In an answer
 
-While it answers, the agent may write a bash script and get back what it printed. It uses this to add up a spreadsheet, read a document or check something by running it. No one approves a script: it runs in a place with no network, and nothing leaves it but what the agent reads and the files it attaches to its answer.
+While it answers, the agent may write a bash script and get back what it printed. It uses this to add up a spreadsheet, read a document or check something by running it. No one approves a script: unless the person [approved the internet](#ask-for-the-internet), it runs in a place with no network, and nothing leaves it but what the agent reads and the files it attaches to its answer.
 
 - **The files it gets.** Whoever writes the message ticks **Send the files to {name}**, for that message only. The option says what it covers. When every agent the message calls has a computer, that is any kind of file, up to what a message carries: 6 files, 5 MB each, 10 MB in all. They go to `/work`, under their own names. Pictures and PDFs also go to the AI provider itself, under [the rules they already had](postgres-agents.md#files-sent-to-an-agent). Of the others, the provider gets the names and what the script prints. With more than one such agent called, the option also says that only one at a time runs code, and that another answers without it meanwhile. When what they can open changes before the message goes, one of them is archived or taken out of the channel, or another that the message names is restored, the tick goes with it, on the screen and at the moment of sending, and a screen reader says why.
 - **Ticked for pictures and PDFs only,** where the option says so because one of those agents has no computer, nothing goes to a computer, and the agents are told what they can't open.
@@ -157,8 +183,8 @@ While it answers, the agent may write a bash script and get back what it printed
 - **What isn't checked.** The server reads those lists, not what is inside. An Office file is an archive too: a part it doesn't list goes with it, and only comes out if someone unpacks it. A spreadsheet made there keeps its formulas and its links to other files and addresses, unlike one the agent writes without a computer. Open it with the care you would give a file from someone else.
 - **What ends it before.** The person stops the answer, the answer runs out of time, the server stops, or [someone may no longer use it](#who-may-use-it).
 - **One source.** An answer that ran a script reads no [connected service](postgres-connectors.md#in-an-answer) and no [web page](postgres-agents.md#reading-a-web-page), and one that read either runs nothing. A script goes with the wiki, documents and skills, never with a search of the person's notes or of earlier threads. An answer that starts over, because a page it had read was edited, forgets what it ran and counts as new. This keeps text from outside from choosing what runs, and what is in a file from going to a service.
-- **No action by itself.** After a script, the agent can't propose a channel, a to-do, a routine, a page of the wiki or a document in that answer. It can still ask to change something in a connected service, which a person reads and approves. The card then says that code may have run before, since what is written in a file can shape what the agent asks for. Once decided it still says so, as what happened, and [so does the history](postgres-connectors.md#what-is-stored). It says so when this answer ran a script, and when another of the same conversation asked to run one, however long ago. A picture, a PDF or a web page the model read has [its own notice](postgres-connectors.md#approve-a-change). The card says nothing of what came from another conversation, through the person's notes, the wiki or a document.
-- **Where it never runs.** Routines, new attempts at an answer, and answers to messages that called no one.
+- **No action by itself.** After a script, the agent can't propose a channel, a to-do, a routine, a page of the wiki or a document in that answer. It can still ask for the internet, and to change something in a connected service, which a person reads and approves. The card then says that code may have run before, since what is written in a file can shape what the agent asks for. Once decided it still says so, as what happened, and [so does the history](postgres-connectors.md#what-is-stored). It says so when this answer ran a script, and when another of the same conversation asked to run one, however long ago. A picture, a PDF or a web page the model read has [its own notice](postgres-connectors.md#approve-a-change). The card says nothing of what came from another conversation, through the person's notes, the wiki or a document.
+- **Where it never runs.** Routines, answers to messages that called no one, and new attempts at an answer, except the one that starts when the person [approves the internet](#ask-for-the-internet).
 - **One for each person.** While an answer to someone has a computer open, their other answers don't get one, so nobody takes every box. This includes two agents called in the same message: the second is told that the computer is in use. Neither is told that it is this person's, since in a channel others would read that they have another conversation going.
 - **When there is none.** With every box in use, or with the computer gone, the agent is told so and says it in the answer. The server never repeats a script.
 - **What stays afterwards.** The box forgets everything. The server saves neither the script nor what it printed: both are in its memory while the answer is written, a few seconds more at most, and go to the AI provider as part of it. What the agent attaches or copies from there does stay, in its answer or in the arguments of what it asks of a connected service (`tool_approvals.args`).
@@ -239,6 +265,7 @@ On the server:
 | `src/core/runners/` | What each runner is doing, in memory |
 | `src/core/postgres/computers.ts`, `open-computer.ts` | Who may do what, and a computer open for an agent |
 | `src/shared/agent-computer-tools.ts` | The tool the model calls, and where the files go |
+| `src/shared/tool-approvals.ts`, `src/core/postgres/tool-approvals.ts` | The request for the internet, and what the person decides |
 | `src/core/postgres/computer-use.ts` | The computer of one answer: when it opens, what the model is told, when it closes |
 
 `test/runner-line.test.ts` has the real link and the server's door talk to each other. `test/postgres-computers.test.ts` adds the database, and `test/postgres-computer-use.test.ts` an agent that answers.

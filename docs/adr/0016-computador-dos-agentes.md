@@ -49,7 +49,7 @@ O agente escreve um script, que roda sem ninguém aprovar. Pedir aprovação par
 
 **Os arquivos só vão se quem escreveu marcar a opção naquela mensagem.** Com computador, ela vale para qualquer tipo de arquivo. O servidor os lê de novo do banco quando o computador abre, com as mesmas conferências.
 
-O computador abre no primeiro script e termina com a resposta. Rotina, nova tentativa e resposta que ninguém pediu não rodam código.
+O computador abre no primeiro script e termina com a resposta. Rotina, nova tentativa e resposta que ninguém pediu não rodam código. A exceção é a tentativa que a aprovação da rede cria.
 
 **Cada pessoa tem um computador aberto por vez.** Sem isso, duas respostas da mesma pessoa ocupariam as duas caixas da instalação padrão. Deixar sempre uma caixa livre para os outros daria no mesmo com duas caixas e, com mais, ainda deixaria uma pessoa ficar com quase todas. O agente que fica sem computador ouve só que ele está em uso, não que é o da mesma pessoa: num canal, a resposta contaria aos outros que ela tem outra conversa em andamento.
 
@@ -73,7 +73,7 @@ O servidor não grava o script nem o que ele imprimiu. O que o agente copiar dal
 
 **A saída vai para um processo à parte, sem a chave, antes de a rede ser ligada.** Os limites acima cobrem o que foi previsto. Uma falha nova ainda derrubaria os ambientes de todos, ou ficaria ao lado da chave ([#529](https://github.com/hdoria/popos/issues/529)).
 
-**Uma pessoa aprova uma vez por resposta**, e a aprovação abre a internet toda até a resposta terminar. Aprovar site a site faria a pessoa aprovar sem ler, porque instalar um pacote passa por vários. Ligar por agente, sem perguntar, deixaria um arquivo mal-intencionado mandar para fora o que veio na mensagem sem ninguém ver. O pedido do agente e o cartão ainda não existem, e até lá nenhum ambiente recebe a saída.
+**Uma pessoa aprova uma vez por resposta**, e a aprovação abre a internet toda até a resposta terminar. Aprovar site a site faria a pessoa aprovar sem ler, porque instalar um pacote passa por vários. Ligar por agente, sem perguntar, deixaria um arquivo mal-intencionado mandar para fora o que veio na mensagem sem ninguém ver. O pedido encerra a resposta. Aprovado, ela recomeça do zero num computador vazio, com os arquivos daquela mensagem. Recomeçar evita que um script que rodou sem rede deixe algo pronto para sair quando ela abre. Essa resposta não recebe as notas da pessoa nem lê wiki, documentos ou serviços, porque o que ela lê pode sair. O pedido só existe se quem opera o servidor o ligar (`TUCANO_AGENT_NETWORK`), e vem desligado.
 
 **O que a aprovação não cobre.** Com rede, o script pode mandar para qualquer site o que está na caixa, e o elo não lê o que vai por HTTPS. Pela porta 443 passa qualquer protocolo, então alguém de fora pode manter um terminal aberto na caixa enquanto o script roda. A lista diminui isso, mas um site da lista pode hospedar coisas de outros.
 
@@ -113,4 +113,5 @@ A caixa também vê o que o kernel mostra a qualquer contêiner, como o modelo d
 ## O que ainda falta
 
 - Guardar a pasta de trabalho entre uma conversa e outra.
-- O pedido de rede do agente e o cartão que o aprova. Até lá nenhum ambiente recebe a saída.
+- Tirar a saída do processo que tem a chave ([#529](https://github.com/hdoria/popos/issues/529)). Até lá a rede continua desligada.
+- O cartão do pedido de rede nos aplicativos de celular. Hoje ele espera e é decidido no computador.
