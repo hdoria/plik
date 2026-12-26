@@ -6,7 +6,8 @@ import { Link } from '../core/Link'
 import { comesBack, contentOf, conversationOf, filesWithout, revives, withoutManaging } from '../core/Access'
 import { History } from '../core/History'
 import { pushHandle } from '../core/Push'
-import { Outgoing } from '../core/Outgoing'
+import { Outgoing, type SendEnd, afterSend } from '../core/Outgoing'
+import { SameSend } from '../core/SameSend'
 import {
   Agent,
   WaitingDocument,
@@ -45,6 +46,7 @@ import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
+import { inSession } from '../core/InSession'
 import { refused } from '../core/InviteDesk'
 import { Reread } from '../core/Reread'
 import { turned } from '../core/RoutineForm'
@@ -233,6 +235,7 @@ export class Store {
       this.s.former = []
       this.inboxBook.left()
       this.dismissing = new Map()
+      this.asking = new Turns()
       this.s.inbox = null
       this.timeInbox()
       this.s.agentAccess = new AgentAccess()
@@ -255,6 +258,8 @@ export class Store {
       this.toldBadly = new Told()
       this.ownWords.clear()
       this.typedWords.clear()
+      this.todaySends.clear()
+      this.suggestedSends.clear()
       this.visit++
       for (const shelf of this.shelves) shelf.forget()
       for (const shelf of this.sources) shelf.forget()
@@ -376,7 +381,7 @@ export class Store {
   }
   retryPending(item:PendingSend) {
     if(item.state!=='failed') return
-    try {this.offline.setState(item,'queued')} catch {this.problem=t('Não consegui guardar o envio neste aparelho.');return}
+    try {this.offline.setState(item,{state:'queued'})} catch {this.problem=t('Não consegui guardar o envio neste aparelho.');return}
     this.changed()
     void this.flushQueue()
   }
@@ -394,31 +399,32 @@ export class Store {
         const item=this.offline.pending.find(p=>p.state==='queued')
         if(!item) break
         if(!this.conversation(item.conversation)){
-          this.offline.setState(item,'failed')
+          this.offline.setState(item,{state:'failed'})
           this.changed()
           continue
         }
         // While it waited, a channel's agents or its people may have changed: its files go to no one else.
         if(item.leave && !sameAgents(item.leave, this.calledBy(item.text,item.conversation))){
-          this.offline.setState(item,'failed')
+          this.offline.setState(item,{state:'failed'})
           this.problem=t('A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos.')
           this.changed()
           continue
         }
-        this.offline.setState(item,'sending')
+        this.offline.setState(item,{state:'sending'})
         this.changed()
-        const ok=await this.send(item.text,item.conversation,item.thread,
+        const end=await this.deliver(item.text,item.conversation,item.thread,
           item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})),{clientId:item.id,...leaveParams(item.leave??null)})
         if(this.closed || !this.offline.pending.includes(item)) return
-        if(ok || this.history.gone(item.conversation)) this.offline.discard(item)
-        else if(ok===null && checked!==item.id){
-          checked=item.id
-          this.offline.setState(item,'queued')
-          await this.reload()
-          continue
-        } else {
-          if(ok===null) this.problem=t('Não consegui enviar a mensagem.')
-          this.offline.setState(item,'failed')
+        const after=afterSend(end,this.history.gone(item.conversation),checked===item.id)
+        if(after==='over') this.offline.discard(item)
+        else {
+          this.offline.setState(item,after)
+          if(after.state==='queued'){
+            checked=item.id
+            await this.reload()
+            continue
+          }
+          if(end==='unsent') this.problem=t('Não consegui enviar a mensagem.')
         }
         this.changed()
       }
@@ -1020,13 +1026,27 @@ export class Store {
 
   // MARK: actions
 
+  /** The ids of what Today asks and of what a new conversation suggests: after a doubt, each goes again as the same message. */
+  readonly todaySends = new SameSend()
+  readonly suggestedSends = new SameSend()
+
+  /** Sends one that isn't in the queue. True once the server has it, and false when this phone was signed out meanwhile. */
+  async send(text: string, conversationId: string, same: SameSend): Promise<boolean> {
+    const { visit } = this
+    const end = await this.deliver(text, conversationId, null, [], [], { clientId: same.id(conversationId, text) })
+    if (visit !== this.visit || end !== 'sent') return false
+    same.went(conversationId, text)
+    return true
+  }
+
   /**
-   * True once the server has it. A line that broke mid-way may have delivered it anyway: then it
-   * shows up in the conversation in a few seconds, and that counts as sent (no double).
-   * `more`: the send's own id, and the leave for the agents to have the files (leaveParams). With a leave, null when the
+   * A line that broke mid-way, or a server that failed, may have delivered it anyway: then it is in the
+   * conversation in a few seconds, and that counts as sent (no double).
+   * `more`: the send's own id, and the leave for the agents to have the files (leaveParams). With a leave, 'unsent' when the
    * line went before the message did: nothing was written, and who it calls has to be checked again.
    */
-  async send(text: string, conversationId: string, thread: string | null = null, images: Record<string, JSON>[] = [], files: Record<string, JSON>[] = [], more: Record<string, JSON> = {}): Promise<boolean | null> {
+  private async deliver(text: string, conversationId: string, thread: string | null, images: Record<string, JSON>[], files: Record<string, JSON>[], more: Record<string, JSON>): Promise<SendEnd> {
+    const { visit } = this
     const p: Record<string, JSON> = { conversationId, text, ...more }
     if (thread !== null) p.threadId = thread
     if (images.length > 0) p.images = images
@@ -1035,21 +1055,31 @@ export class Store {
     const outgoing = new Outgoing(conversationId, thread, text, this.stored.values())
     try {
       await this.link.call('sendMessage', p)
-      return true
+      return 'sent'
     } catch (e) {
-      if (e instanceof Link.Failure.Refused) {
+      if (visit !== this.visit) return 'unsure' // another session: it hears nothing of this one
+      if (e instanceof Link.Failure.Refused && refused(e)) {
         this.problem = notSent(e.why, e.code)
         if (behind(e.code)) void this.reload()
-        return false
+        return 'refused'
       }
-      if (more.shareFiles === true && e instanceof Link.Failure.Gone) return null
-      for (let i = 0; i < 20; i++) {
-        for (const m of this.stored.values()) if (outgoing.matches(m) && this.isMine(m.author)) return true
-        await delay(500)
-      }
-      this.problem = t('Envio sem confirmação. Confira a conversa antes de repetir.')
-      return false
+      if (more.shareFiles === true && e instanceof Link.Failure.Gone) return 'unsent'
+      const end = await outgoing.lookedFor({
+        isMine: (a) => this.isMine(a),
+        here: () => this.stored.values(),
+        read: () => this.readLast(conversationId, thread),
+        reload: () => this.reload(),
+        left: () => visit !== this.visit,
+      })
+      if (end === 'unsure' && visit === this.visit) this.problem = t('Envio sem confirmação. Confira a conversa antes de repetir.')
+      return end
     }
+  }
+
+  /** The last messages the server has of a conversation, back to `thread`. Only to look at: what comes in goes through loadOlder or a snapshot. */
+  private async readLast(conversationId: string, thread: string | null): Promise<Message[]> {
+    const o = obj(await this.link.call('olderMessages', { conversationId, before: Number.MAX_SAFE_INTEGER, ...(thread !== null && { through: thread }) }))
+    return Array.isArray(o?.messages) ? Message.list(o.messages) : []
   }
 
   private calledBy(text: string, conversationId: string): Agent[] {
@@ -1419,10 +1449,22 @@ export class Store {
     return this.act('saveRoutine', turned(r, on), on ? t('Não consegui ligar a rotina.') : t('Não consegui desligar a rotina.'))
   }
 
-  run(r: Routine): Promise<void> { return this.act('runRoutine', { id: r.id }, t('Não consegui rodar a rotina.')) }
+  /** One request at a time for each routine: a second tap while the first is on its way asks nothing. */
+  async run(r: Routine): Promise<void> {
+    await this.asking.run(r.id, () => {
+      this.changed()
+      return this.act('runRoutine', { id: r.id }, t('Não consegui rodar a rotina.'))
+    })
+    this.changed()
+  }
+  private asking = new Turns() // the routines with a request to run on its way, in this session
+  isAsking(r: Routine): boolean { return this.asking.has(r.id) }
 
   // people
-  async answer(q: Question, text: string): Promise<void> { await this.request('answerQuestion', { id: q.id, text }) }
+  // What is asked about a question says false when this phone was signed out meanwhile (inSession).
+  answer(q: Question, text: string): Promise<boolean> {
+    return inSession(() => this.visit, () => this.request('answerQuestion', { id: q.id, text }))
+  }
   /**
    * Closes the question without an answer: the agent isn't woken. False when this phone was signed out meanwhile: there
    * is nothing to say, not even what the server refused.
@@ -1436,24 +1478,26 @@ export class Store {
   /** On their way: a second tap waits for the first, and hears how it ended. */
   private dismissing = new Map<string, Promise<boolean>>()
   private async closeQuestion(id: string): Promise<boolean> {
-    const { visit } = this
-    try {
-      await this.request('cancelQuestion', { messageId: id })
-    } catch (e) {
-      if (visit !== this.visit) return false
-      throw e
-    }
-    if (visit !== this.visit) return false
+    if (!await inSession(() => this.visit, () => this.request('cancelQuestion', { messageId: id }))) return false
     this.inboxBook.dismissed(id)
     this.showInbox()
     return true
   }
   // A question with decisions (ask_user's options), answered on its card: each answer is kept on
   // the asking message as it's given (null clears it), and sending turns them into my message.
-  answerDecision(messageId: string, index: number, answer: Answer | null): Promise<void> {
-    return this.act('answerDecision', { messageId, index, answer: answer?.json ?? null }, t('Não consegui guardar a resposta.'))
+  answerDecision(messageId: string, index: number, answer: Answer | null): Promise<boolean> {
+    return this.decide(() => this.link.call('answerDecision', { messageId, index, answer: answer?.json ?? null }), t('Não consegui guardar a resposta.'))
   }
-  submitDecisions(messageId: string): Promise<void> { return this.act('submitDecisions', { messageId }, t('Não consegui enviar as respostas.')) }
+  submitDecisions(messageId: string): Promise<boolean> { return this.decide(() => this.link.call('submitDecisions', { messageId }), t('Não consegui enviar as respostas.')) }
+  /** A failure is said as `act` says it, to who is still here. */
+  private async decide(ask: () => Promise<unknown>, failed: string): Promise<boolean> {
+    try {
+      return await inSession(() => this.visit, ask)
+    } catch (e) {
+      this.problem = e instanceof Link.Failure.Refused ? `${failed} ${e.why}` : failed
+      return true
+    }
+  }
   /** Without `about`, what they said they do stays as it is. */
   async setMyName(name: string, about?: string): Promise<void> {
     await this.saveProfile('setMyName', { name, ...(about !== undefined && { about }) })
@@ -2204,7 +2248,7 @@ export class Store {
         }
         return
       } catch (e) {
-        if (signal.aborted || e instanceof Link.Failure.Refused || e instanceof Link.Failure.SignedOut) return
+        if (signal.aborted || refused(e) || e instanceof Link.Failure.SignedOut) return
       }
     }
   }

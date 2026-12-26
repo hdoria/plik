@@ -3,7 +3,7 @@ import Observation
 
 /// A lost RPC answer can be confirmed by a new message in the same thread.
 /// A recent "ok" already on screen must never stand in for the one just sent.
-public struct Outgoing {
+public struct Outgoing: Sendable {
     private let conversation: String
     private let thread: String?
     private let text: String
@@ -21,6 +21,41 @@ public struct Outgoing {
     public func matches(_ message: Message) -> Bool {
         message.conversationId == conversation && message.threadId == thread && message.text == text
             && message.at >= since && !previous.contains(message.id)
+    }
+
+    @MainActor private func isAmong(_ messages: [Message], _ isMine: @MainActor (Author) -> Bool) -> Bool {
+        for m in messages where matches(m) && isMine(m.author) { return true }
+        return false
+    }
+
+    @MainActor private final class Found { var shown: Task<Bool, Never>? }
+
+    /// Looks for it for ten seconds: on this phone (`here`), and once in the last messages the server has (`read`), which
+    /// may have told no one of it. What is read is never put in the conversation: the messages between it and what is here
+    /// would be missing, and nothing would ask for them. The whole state (`reload`, which says whether it came) shows it,
+    /// also when it is found late. Sent only once it can be seen here: gone from the queue and nowhere else, it would be
+    /// written again. `left`: this phone was signed out.
+    @MainActor public func lookedFor(
+        isMine: @escaping @MainActor (Author) -> Bool, here: @MainActor () -> [Message], read: @escaping @MainActor () async -> [Message],
+        reload: @escaping @MainActor () async -> Bool, left: @escaping @MainActor () -> Bool,
+        pause: @MainActor () async -> Void = { try? await Task.sleep(nanoseconds: 500_000_000) }
+    ) async -> SendEnd {
+        let found = Found()
+        Task { @MainActor in
+            let last = await read()
+            if !left(), isAmong(last, isMine) { found.shown = Task { await reload() } }
+        }
+        for _ in 0..<20 {
+            if let shown = found.shown {
+                let came = await shown.value
+                if left() { return .unsure }
+                if came { return .sent }
+            }
+            if isAmong(here(), isMine) { return .sent }
+            await pause()
+            if left() { return .unsure }
+        }
+        return .unsure
     }
 }
 

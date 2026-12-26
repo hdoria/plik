@@ -2,6 +2,7 @@ import { Directory, File, Paths } from 'expo-file-system'
 import { randomUUID } from 'expo-crypto'
 import type { FileLeave } from '../core/AgentFiles'
 import { Snapshot, type JSON, type Message } from '../core/Models'
+import { type QueueState, reopened } from '../core/Outgoing'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { eraseExports } from './ExportFile'
 import { Links } from './Links'
@@ -17,7 +18,9 @@ export type PendingSend = MediaDraft & {
   /** The person let the agents it calls have its files. */
   leave?: FileLeave
   created: number
-  state: 'queued' | 'sending' | 'failed'
+  state: QueueState['state']
+  /** It may be in the conversation already (QueueState). */
+  doubt?: boolean
 }
 /** What is here now, for the next time the app opens without a line. */
 export type Kept = Pick<Snapshot, 'you' | 'people' | 'agents' | 'conversations' | 'served'> & { readonly messages: Iterable<Message> }
@@ -50,8 +53,7 @@ export class Offline {
       if (!file.name.startsWith('send-')) continue
       try {
         const item: PendingSend = JSON.parse(file.textSync())
-        if (item.state === 'sending') item.state = 'failed'
-        this.pending.push(item)
+        this.pending.push(Object.assign(item, reopened(item.state)))
       } catch {
         /* An interrupted file cannot be sent. */
       }
@@ -119,9 +121,9 @@ export class Offline {
     this.write('send-' + item.id, item)
     this.pending.push(item)
   }
-  setState(item: PendingSend, state: PendingSend['state']) {
-    this.write('send-' + item.id, { ...item, state })
-    item.state = state
+  setState(item: PendingSend, now: QueueState) {
+    this.write('send-' + item.id, { ...item, ...now })
+    Object.assign(item, now)
   }
   discard(item: PendingSend) {
     this.remove('send-' + item.id)

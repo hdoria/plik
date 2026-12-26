@@ -193,6 +193,35 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('trying another agent rep
     expect(said.at(-1)).toStrictEqual({ author_kind: 'agent', text: 'Ten words…' })
   }, 60_000)
 
+  it('sends the messages before with no half of an emoji where one is cut', async () => {
+    const said = [10, 11, 12].map(n => answer(`${'x'.repeat(n)}😀 and more`))
+    const s = await server([...said, answer('Done')], { input: 12 })
+    const conversationId = await s.dm('long-writer')
+    const ask = async (text: string) => {
+      await s.chat.sendMessage(member, { conversationId, text })
+      await s.settle()
+    }
+    await ask('One')
+    await ask('Two')
+    await ask('Three')
+    await ask('Read them')
+    const before = s.calls[3]!.input.filter(m => m.role === 'assistant').map(m => m.content)
+    expect(before).toStrictEqual([`${'x'.repeat(10)}😀`, 'x'.repeat(11), 'x'.repeat(12)])
+  }, 60_000)
+
+  it.each([[8, '😀 of it'], [7, ' of it'], [6, ' of it']])('continues a long answer from its last %i with no half of an emoji where they begin', async (room, end) => {
+    const text = 'Tell a story'
+    const words = 'Continue the answer from where it stopped, in the same language, without repeating the earlier text.'
+    const s = await server([answer('The start 😀 of it', 'incomplete'), answer('The end')], { context: text.length + words.length + room })
+    const conversationId = await s.dm(`teller-${room}`)
+    await s.chat.sendMessage(member, { conversationId, text })
+    await s.settle()
+    const [start] = await s.replies.replies(member.id, conversationId)
+    await s.rpc('continueAgentReply', { id: start!.id })
+    await s.settle()
+    expect(s.calls[1]!.input.slice(-2)).toStrictEqual([{ role: 'assistant', content: end }, { role: 'user', content: words }])
+  }, 60_000)
+
   it('retries a failed continuation from its last published fragment, without any fresh tools', async () => {
     const s = await server([answer('Start of the story', 'incomplete'), failed, answer('The end')])
     const conversationId = await s.dm('storyteller')

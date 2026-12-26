@@ -110,7 +110,7 @@ import {
 import { EFFORT_NEEDS, effortWith } from '../../shared/effort'
 import type { AgentEffort } from '../../shared/effort'
 import { askOnce, callLimit, CallTime, waitLimit } from '../ai/call-time'
-import { cut } from '../clip'
+import { cut, lastOf } from '../clip'
 import { READ_TOOLS, readCall } from '../../shared/agent-knowledge-tools'
 import { ASK_NETWORK_RULE, onComputer, pathsFor, RUN_LIMITS, RUN_ONLINE_SPEC, RUN_OVER, RUN_RULE, RUN_SPEC, runCall, runOnlineRule } from '../../shared/agent-computer-tools'
 import type { ServiceAction, ServiceCall } from '../../shared/agent-service-tools'
@@ -2176,7 +2176,7 @@ export class AgentReplies implements ChatAgents {
     const text = row.retry_note ? instruction + '\n' + row.retry_note : instruction
     const budget = room - text.length
     if (budget < 1) return undefined
-    return { id: previous.id, turns: [{ role: 'assistant', text: previous.text.slice(-budget) }, { role: 'user', text }] }
+    return { id: previous.id, turns: [{ role: 'assistant', text: lastOf(previous.text, budget) }, { role: 'user', text }] }
   }
 
   // What goes to the service: the agent's instructions, and the calling message with the few before it in its
@@ -2259,7 +2259,7 @@ export class AgentReplies implements ChatAgents {
       const left = own ? '' : filesNote(m.got ? m.files.filter((kind) => !isAgentFileKind(kind)) : m.files)
       const there = files && row.shares_any_file && state.computer && m.id === row.request_id ? onComputer(pathsFor(files.names)) : ''
       const note = there || left
-      const body = [agentInput(words.get(m.id) ?? m.text, channel && m.task).slice(0, this.limits.input), note].filter(Boolean).join('\n')
+      const body = [cut(agentInput(words.get(m.id) ?? m.text, channel && m.task), this.limits.input).text, note].filter(Boolean).join('\n')
       const who = names.get(m.author_id ?? '') ?? 'Someone'
       const text = own || !channel || m.author_kind === 'routine' ? body : `${m.author_kind === 'agent' ? `${who} (agent)` : who}: ${body}`
       // The calling message always goes; the ones before it while they fit.

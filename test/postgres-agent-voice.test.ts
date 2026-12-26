@@ -1095,6 +1095,23 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(answer.json()).resolves.toMatchObject({ recentChat: [] });
     });
 
+    it("tells no half of an emoji where a long message is cut", async () => {
+      const call = await start();
+      await sql.query(
+        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
+         SELECT 'emoji-' || $1 || '-' || n, $2, 'person', $3, repeat('x', n) || '😀 and more', n FROM generate_series(3998, 4000) n`,
+        [serial, dm, owner.id]
+      );
+      const answer = await ask(`/calls/${call.id}/context?agentId=${agent.id}`);
+      await expect(answer.json()).resolves.toMatchObject({
+        recentChat: [
+          { text: `${"x".repeat(3998)}😀` },
+          { text: "x".repeat(3999) },
+          { text: "x".repeat(4000) },
+        ],
+      });
+    });
+
     it("gives nothing about an agent that isn't in the call", async () => {
       const call = await start();
       const another = await page.call<Agent>("createAgent", {

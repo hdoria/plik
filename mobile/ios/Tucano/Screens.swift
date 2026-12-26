@@ -763,13 +763,16 @@ struct RoutinesScreen: View {
                             Button(on ? "Avisando você" : "Me avise", systemImage: on ? "bell.fill" : "bell") { Task { await store.watch(r, !on) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(on ? Theme.accent : Theme.text2)
                         }
                         if store.runs(r) {
-                            Button("Rodar agora", systemImage: "play.fill") { Task { await store.run(r) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(Theme.accent)
+                            Button("Rodar agora", systemImage: "play.fill") { Task { await store.run(r) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(Theme.accent).disabled(store.isAsking(r))
                         }
                     }
                 }
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
-                .onTapGesture { if store.opens(r) { editing = r } }
+                .onTapGesture {
+                    guard !store.isAsking(r) else { return } // a tap on a button that is off lands here
+                    if store.opens(r) { editing = r }
+                }
                 .listRowBackground(Theme.panel)
             }
             if store.routines.isEmpty {

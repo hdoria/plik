@@ -30,7 +30,10 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("react-native-safe-area-context", () => ({}));
 vi.mock("expo-clipboard", () => ({}));
-vi.mock("expo-haptics", () => ({}));
+vi.mock("expo-haptics", () => ({
+  AndroidHaptics: {},
+  performAndroidHapticsAsync: async () => await Promise.resolve(),
+}));
 vi.mock("../../app/Help", () => ({ Help: {} }));
 vi.mock("../../app/Nav", () => ({ Route: {} }));
 vi.mock("../../app/ReadAloud", () => ({}));
@@ -63,6 +66,31 @@ vi.mock("../TalkComposer", () => named("Composer"));
 vi.mock("../TalkText", () => named("TalkText"));
 
 beforeEach(clearScreen);
+
+test("a suggestion goes with the ids that a doubt keeps, once for two quick taps", () => {
+  const send = vi.fn<(...sent: unknown[]) => Promise<boolean>>(
+    async () => await Promise.resolve(false)
+  );
+  const suggestedSends = {};
+  phone.store = {
+    launch: (work: () => Promise<unknown>) => void work(),
+    me: null,
+    offOver: () => null,
+    send,
+    suggestedSends,
+  };
+  const tap = onScreen(
+    createElement(Hello, {
+      agent: Agent.decode({ handle: "lia", id: "a", name: "Lia" }),
+      conversationId: "d",
+    })
+  ).find(({ type }) => type === "Pressable")?.props.onPress;
+  tap?.();
+  tap?.();
+  expect(send.mock.calls).toStrictEqual([
+    ["Resuma a semana", "d", suggestedSends],
+  ]);
+});
 
 test("what to ask first waits for the pause to end, and for an AI service", () => {
   let off: string | null = null;

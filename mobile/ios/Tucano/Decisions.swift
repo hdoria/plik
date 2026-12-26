@@ -77,7 +77,7 @@ private struct AskAnswering: View {
     @State private var answers: [Answer?]
     @State private var step: Int // questions.count: the check before sending
     @State private var sending = false
-    @State private var saving: Task<Void, Never>? // the answers on their way, in order
+    @State private var calls = InOrder() // the answers on their way
 
     init(messageId: String, questions: [Decision], saved: [Answer?], badge: String, onSent: @escaping () -> Void) {
         self.messageId = messageId
@@ -190,21 +190,17 @@ private struct AskAnswering: View {
 
     // One after the other, so the server keeps them in the order they were given, and Send waits for them.
     private func save(_ index: Int, _ answer: Answer?) {
-        let before = saving
-        saving = Task {
-            await before?.value
-            do { try await store.answerDecision(messageId, index, answer) } catch { store.problem = error.localizedDescription }
-        }
+        let call = calls.run { try await store.answerDecision(messageId, index, answer) }
+        Task { do { _ = try await call.value } catch { store.problem = error.localizedDescription } }
     }
 
     private func send() {
         guard !sending else { return }
         sending = true
-        let before = saving
+        let call = calls.run { try await store.submitDecisions(messageId) }
         Task {
-            await before?.value
             do {
-                try await store.submitDecisions(messageId)
+                guard try await call.value else { return }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 onSent()
             } catch { store.problem = String(localized: "Não consegui enviar as respostas. \(error.localizedDescription)") }

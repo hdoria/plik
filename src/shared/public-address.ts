@@ -1,6 +1,6 @@
 // Which addresses are of the internet, for whatever goes out on an agent's
 // behalf: a connector (src/core/remote-mcp/reach.ts) and the runner's way out
-// (src/runner/way-out.ts), whose image takes this file and net.ts as they are.
+// (src/runner/leading.ts), whose image takes this file and net.ts as they are.
 import { BlockList, isIP } from "node:net";
 
 import { blockedAddress } from "./net.ts";

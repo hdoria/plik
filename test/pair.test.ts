@@ -68,6 +68,8 @@ describe('one-time pairing codes', () => {
     expect(deviceLabel('a\u0000b‮c', undefined)).toBe('a b c')
     expect(deviceLabel(undefined, undefined)).toBe('Aparelho')
     expect(deviceLabel('x'.repeat(500), 'p'.repeat(50)).length).toBeLessThanOrEqual(80 + 3 + 20)
+    // An emoji the cut falls in is left out whole.
+    expect([78, 79, 80].map((n) => deviceLabel(`${'x'.repeat(n)}😀 and more`, ''))).toStrictEqual([`${'x'.repeat(78)}😀`, 'x'.repeat(79), 'x'.repeat(80)])
     expect(browserName('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1')).toBe('Safari · iPhone')
   })
 })

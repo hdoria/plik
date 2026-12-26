@@ -17,6 +17,7 @@ import { radioKeys } from '../../../radio-keys'
 import { message as errorText } from '../../Invite'
 import { Toggle } from '../../Pages'
 import { Icon } from '../../ui'
+import { useNextFocus } from '../use-next-focus'
 import { PersonFace, Sheet, firstName, personLine } from './bits'
 import { accessRows, accessToSave, areasOf, type AccessPick, type Step } from './shared-data'
 
@@ -65,6 +66,7 @@ export function FolderAccessSheet({ folder: opened, folders, onClose }: { folder
   const approval = asks ?? folder.needsApproval
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const next = useNextFocus()
 
   const rows = accessRows(draft, people, areas)
   const pick = (p: AccessPick): void => {
@@ -106,11 +108,14 @@ export function FolderAccessSheet({ folder: opened, folders, onClose }: { folder
       {parent && (
         <p className="lvt-acc__follow">
           {follow ? (
-            L('ui.leve.team.folderAccess.todayItFollowsTheFolderAbove', { name: parent.name })
+            <span ref={next} tabIndex={-1}>
+              {L('ui.leve.team.folderAccess.todayItFollowsTheFolderAbove', { name: parent.name })}
+            </span>
           ) : (
             <>
               {L('ui.leve.team.folderAccess.thisFolderHasItsOwnRule')}{' '}
               <button
+                ref={next}
                 type="button"
                 className="lv-link"
                 onClick={() => {

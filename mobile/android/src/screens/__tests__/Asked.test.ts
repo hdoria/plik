@@ -23,19 +23,19 @@ beforeEach(() => {
   working = []
 })
 
-describe('a question dismissed on its sheet', () => {
+describe.each(['Dispensar', 'Responder'])('a question ended on its sheet with "%s"', (button) => {
   test.each([
     ['closes it', true, 1],
     ['closes nothing when this phone was signed out meanwhile: the sheet open now is of another session', false, 0],
-  ])('%s', async (_what, dismissed, closed) => {
+  ])('%s', async (_what, here, closed) => {
     const close = vi.fn()
     phone.store = {
       agent: () => null, conversation: () => null, asked: [question], inboxKnown: true,
       launch: (work: () => Promise<unknown>) => void working.push(work()),
-      dismissQuestion: async () => dismissed,
+      dismissQuestion: async () => here, answer: async () => here,
     }
     const pieces = onScreen(h(AnswerSheet, { question, openConversation: () => {}, onDismiss: close }))
-    pieces.find((p) => p.props.title === 'Dispensar')!.props.onClick!()
+    pieces.find((p) => p.props.title === button)!.props.onClick!()
     await Promise.all(working)
     expect(close).toHaveBeenCalledTimes(closed)
   })

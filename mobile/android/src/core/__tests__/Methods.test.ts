@@ -426,11 +426,19 @@ it('the iPhone hears that the invites or the people changed', () => {
 // Android's are run (Store.test.ts and Asked.test.ts).
 it.each([
   ['Store.swift', 'neither how it ended nor its refusal reaches the next session',
-    /func dismiss\(_ q: Question\) async throws -> Bool \{\s+let visit = visit\s+do \{ try await request\(\.cancelQuestion\(q\)\) \} catch \{\s+guard visit == self\.visit else \{ return false \}\s+throw error\s+\}\s+guard visit == self\.visit else \{ return false \}\s+inboxBook\.dismissed\(q\.id\)/],
+    /func dismiss\(_ q: Question\) async throws -> Bool \{\s+guard try await inSession\(\{ visit \}, \{ try await request\(\.cancelQuestion\(q\)\) \}\) else \{ return false \}\s+inboxBook\.dismissed\(q\.id\)/],
   ['Today.swift', 'signed out, no card waits for it', /\.onChange\(of: store\.phase\) \{ if \$1 == \.signedOut \{ busy = nil \} \}/],
   ['Today.swift', 'and its end lets go of no card of the next session', /guard try await store\.dismiss\(q\) else \{ return \} \} catch \{ store\.problem = error\.localizedDescription \}\s+busy = nil/],
   ['People.swift', 'nor closes its sheet', /if try await store\.dismiss\(question\) \{ dismiss\(\) \}/],
-])('a question dismissed before signing out, on the iPhone (%s): %s', (file, _what, code) => {
+  // The rule itself is the Core's (InSessionTests.swift).
+  ['Store.swift', 'an answer the same', /func answer\([^\n]*-> Bool \{\s+try await inSession\(\{ visit \}\) \{ try await request\(\.answerQuestion\(q, text\)\) \}/],
+  ['Store.swift', 'an option the same', /func answerDecision\([^\n]*-> Bool \{\s+try await inSession\(\{ visit \}\) \{ try await request\(\.answerDecision\(messageId, index, answer\)\) \}/],
+  ['Store.swift', 'and the options sent', /func submitDecisions\([^\n]*-> Bool \{\s+try await inSession\(\{ visit \}\) \{ try await request\(\.submitDecisions\(messageId\)\) \}/],
+  ['Today.swift', 'an answer lets go of no card, and is felt by no one', /guard try await store\.answer\(q, text\) else \{ return \}\s+UINotificationFeedbackGenerator\(\)[^\n]*\n\s+\} catch \{ store\.problem = error\.localizedDescription \}\s+busy = nil/],
+  ['Today.swift', 'an option that was kept isn’t sent', /guard try await store\.answerDecision\(q\.id, 0, Answer\(chosen: \[option\]\)\) else \{ return \}\s+guard try await store\.submitDecisions\(q\.id\) else \{ return \}\s+UINotificationFeedbackGenerator/],
+  ['People.swift', 'an answer closes no sheet', /if try await store\.answer\(question, [^\n]*\) \{\s+UINotificationFeedbackGenerator[^\n]*\n\s+dismiss\(\)\s+\}/],
+  ['Decisions.swift', 'the options go in order, and the ones behind stay', /let call = calls\.run \{ try await store\.answerDecision\(messageId, index, answer\) \}\n[\s\S]*let call = calls\.run \{ try await store\.submitDecisions\(messageId\) \}\s+Task \{\s+do \{\s+guard try await call\.value else \{ return \}\s+UINotificationFeedbackGenerator[^\n]*\n\s+onSent\(\)/],
+])('a question dismissed or answered before signing out, on the iPhone (%s): %s', (file, _what, code) => {
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })
 
@@ -506,6 +514,28 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Root.swift', /onChange\(of: store\.loaded \? store\.look\(black: black\) : nil, initial: true\)/],
     ['Root.swift', /store\.setLook\(look\) \{ black = \$0 \}/],
   ],
+  // What becomes of a send is the Core's to say (AgentFilesTests.swift, OutgoingTests.swift); the Store of Android has these in SendFiles.test.ts.
+  'a message whose answer says nothing sure is looked for, and stays in doubt with its own id': [
+    ['Store.swift', /return \.refused\n {12}\}\n[^\n]*\n {12}let end = await outgoing\.lookedFor\(\n\s+isMine: \{ self\.isMine\(\$0\) \}, here: \{ Array\(self\.stored\.values\) \}, read: \{ await self\.readLast\(conversationId, thread: thread\) \},\n\s+reload: \{ await self\.reload\(\) \}, left: \{ visit != self\.visit \}\)\n/],
+    ['Store.swift', /\n {12}if end == \.unsure, visit == self\.visit \{ problem = String\(localized: "Envio sem confirmação\. Confira a conversa antes de repetir\."\) \}\n {12}return end\n/],
+    // What it reads is only looked at: put in the conversation, it would leave a hole (OutgoingTests.swift).
+    ['Store.swift', /func readLast\([^\n]*-> \[Message\] \{\n[^\n]*\.olderMessages\(conversationId, before: 9_007_199_254_740_991, through: thread\)\) else \{ return \[\] \}\n {8}return \(try\? o\["messages"\]\?\.decode\(\[Message\]\.self\)\) \?\? \[\]\n {4}\}\n/],
+    ['Store.swift', /same: SameSend\) async -> Bool \{\n[^\n]*\n[^\n]*id: same\.id\(conversationId, text\)\)[^\n]*\n {8}guard visit == self\.visit, end == \.sent else \{ return false \}\n {8}same\.went\(conversationId, text\)/],
+    ['Today.swift', /store\.send\(text, to: id, same: store\.todaySends\)/],
+    ['Today.swift', /\.onChange\(of: empty\) \{ if \$1 \{ store\.todaySends\.clear\(\) \} \}/],
+    ['Chat.swift', /guard sending == nil else \{ return \}[^}]*store\.send\(e, to: conversationId, same: store\.suggestedSends\)/],
+    ['Offline.swift', /item\.reopened\(\)\n\s+pending\.append\(item\)/],
+  ],
+  'signed out, a send says nothing to the next session': [
+    ['Store.swift', /private func deliver\([^\n]*\n {8}let visit = visit\n[\s\S]*?\} catch \{\n {12}guard visit == self\.visit else \{ return \.unsure \}[^\n]*\n/],
+    ['Store.swift', /todaySends\.clear\(\)\n\s+suggestedSends\.clear\(\)\n\s+visit \+= 1/],
+    ['Offline.swift', /guard !stopped, offline\.pending\.contains\(where: \{ \$0\.id == item\.id \}\) else \{ return \}/],
+  ],
+  'a message in doubt says so, and warns before it goes back to the field': [
+    ['Offline.swift', /Text\(item\.doubt \? "Sem confirmação" : "Não enviado"\)/],
+    ['Offline.swift', /Button\("Editar"\) \{ if item\.doubt \{ editing = item \} else \{ edit\(item\) \} \}/],
+    ['Offline.swift', /confirmationDialog\("Esta mensagem pode já estar na conversa"[^\n]*presenting: editing\) \{ item in\s+Button\("Editar"\) \{ edit\(item\) \}\s+\} message: \{ _ in Text\("Confira a conversa antes\. Editada, ela vai como outra mensagem\."\) \}/],
+  ],
   // Which failure is a no is the Core's to say (InviteDeskTests.swift); the Store of Android has these in Store.test.ts.
   'a server that failed is a doubt, as an answer that never came, and only its no takes away what was here': [
     ['Store.swift', /do \{ try await request\("decideApproval", decision\) \} catch \{ failed = error \}(?:(?!\n {4}\}\n)[\s\S])*\n {12}let lost = \(failed as\? Refusal\)\.map \{ !refused\(\$0\) \} \?\? false\n/],
@@ -546,8 +576,15 @@ const KEPT: Record<string, [string, RegExp][]> = {
   ],
   'a routine runs now only while an agent would do it, and a tap that comes too late says why it did not': [
     ['Store.swift', /func runs\(_ r: Routine\) -> Bool \{ canEdit\(r\) && agentsOff == nil \}/],
-    ['Store.swift', /func run\(_ r: Routine\) async \{ await perform\(\.runRoutine\(r\.id\), failed: String\(localized: "Não consegui rodar a rotina\."\)\) \}/],
+    ['Store.swift', /func run\(_ r: Routine\) async \{\s+await asking\.run\(r\.id\) \{ await perform\(\.runRoutine\(r\.id\), failed: String\(localized: "Não consegui rodar a rotina\."\)\) \}\s+\}/],
     ['Screens.swift', /\n( *)if store\.runs\(r\) \{\n\s+Button\("Rodar agora"[^\n]*store\.run\(r\)[^\n]*\n\1\}/],
+  ],
+  // One at a time for each is the Core's to say (Turns, ProposalsTests.swift).
+  'a routine asked to run is off until the answer comes, and only that one': [
+    ['Store.swift', /func isAsking\(_ r: Routine\) -> Bool \{ asking\.has\(r\.id\) \}/],
+    ['Store.swift', /\n {16}asking = Turns\(\)\n {16}todaySends\.clear\(\)\n/],
+    ['Screens.swift', /Button\("Rodar agora"[^\n]*\.disabled\(store\.isAsking\(r\)\)\n/],
+    ['Screens.swift', /\.onTapGesture \{\s+guard !store\.isAsking\(r\) else \{ return \}[^\n]*\n\s+if store\.opens\(r\) \{ editing = r \}/],
   ],
   'who answers whom an invite brought is read again when that changes, and an older read is left': [
     ['Store.swift', /case \.agent\(let a\):(?:(?!\n {8}case )[\s\S])*readArrival\(\)/],

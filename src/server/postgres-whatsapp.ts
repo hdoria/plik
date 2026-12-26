@@ -23,7 +23,7 @@ function checked<M extends Method>(method: M, params: unknown): Params<M> {
   const error = paramsError(method, params) ?? limitError(method, params)
   if (error) throw new Refusal(error)
   if (method !== 'whatsappState' && method !== 'whatsappAdd' && !(params as { revision?: string }).revision) {
-    throw new Refusal(L('shared.whatsapp.changed'))
+    throw new Refusal(L('shared.whatsapp.changed'), 'changed')
   }
   return params as Params<M>
 }

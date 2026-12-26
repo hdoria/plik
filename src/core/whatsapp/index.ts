@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { cut } from '../../shared/cut'
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import {
@@ -747,7 +748,7 @@ export class WhatsApp {
           live: true,
           stamped: true, // Meta's own time: an echo that waited pauses only what is left of its time, and wakes go by it too
           ...(media ? { media: { kind: media.kind, mime: media.mime, ...(media.fileName ? { fileName: media.fileName } : {}) }, download: (path: string, maxBytes: number) => s.cn.download(media.id, path, maxBytes) } : {}),
-          ...(m.quotedId ? { quoted: { id: m.quotedId, text: quoted && !quoted.deleted ? quoted.text.replace(/\s+/g, ' ').slice(0, 200) : '' } } : {})
+          ...(m.quotedId ? { quoted: { id: m.quotedId, text: quoted && !quoted.deleted ? cut(quoted.text.replace(/\s+/g, ' '), 200).text : '' } } : {})
         })
       }
       // A message fixed or taken back changes what is stored; done by the owner from the phone, it is answering too.

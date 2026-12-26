@@ -14068,9 +14068,6 @@
     "typescript/no-non-null-assertion": {
       "count": 1
     },
-    "typescript/no-unnecessary-type-conversion": {
-      "count": 1
-    },
     "typescript/parameter-properties": {
       "count": 2
     },
@@ -20999,9 +20996,6 @@
     "unicorn/catch-error-name": {
       "count": 4
     },
-    "unicorn/consistent-function-scoping": {
-      "count": 1
-    },
     "unicorn/prefer-spread": {
       "count": 1
     },
@@ -24213,9 +24207,6 @@
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 1
-    },
-    "no-sequences": {
       "count": 1
     },
     "no-use-before-define": {
@@ -27615,7 +27606,7 @@
   },
   "src/server/index.ts": {
     "curly": {
-      "count": 35
+      "count": 34
     },
     "import/consistent-type-specifier-style": {
       "count": 6
@@ -27636,7 +27627,7 @@
       "count": 5
     },
     "no-void": {
-      "count": 16
+      "count": 15
     },
     "promise/always-return": {
       "count": 1
@@ -28077,7 +28068,7 @@
       "count": 65
     },
     "import/consistent-type-specifier-style": {
-      "count": 9
+      "count": 8
     },
     "no-await-in-loop": {
       "count": 2
@@ -28128,7 +28119,7 @@
       "count": 2
     },
     "typescript/dot-notation": {
-      "count": 6
+      "count": 5
     },
     "typescript/no-confusing-void-expression": {
       "count": 17
@@ -52378,7 +52369,7 @@
       "count": 2
     },
     "vitest/require-to-throw-message": {
-      "count": 11
+      "count": 4
     },
     "vitest/valid-expect": {
       "count": 1

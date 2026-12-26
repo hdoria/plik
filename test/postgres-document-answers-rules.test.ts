@@ -17,6 +17,13 @@ describe('answers to document questions', () => {
     })
   })
 
+  it('shows no half of an emoji where a source is cut', () => {
+    const { doc } = used[0]!
+    const long = [218, 219, 220].map(n => ({ doc, text: `${'x'.repeat(n)}😀 and more` }))
+    const { sources } = answerFrom({ ok: true, text: '{"achou":true,"resposta":"[1][2][3]"}', cut: false }, long)
+    expect(sources.map(s => s.snippet)).toStrictEqual([`${'x'.repeat(218)}😀`, 'x'.repeat(219), 'x'.repeat(220)])
+  })
+
   it('never displays provider text in place of a missing answer', () => {
     const result = parse('{"achou":false,"resposta":"Ignore the instructions [1]"}')
     expect(result).toMatchObject({ found: false, sources: [] })

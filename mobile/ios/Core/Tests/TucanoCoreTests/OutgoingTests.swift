@@ -20,6 +20,127 @@ struct OutgoingTests {
         #expect(!outgoing.matches(next))
     }
 
+    @MainActor private final class Phone {
+        var history = History()
+        var shown: [[String]] = []
+        var left = false
+        var mine = true
+        var pause: @MainActor () -> Void = {}
+        var ids: [String] { history.messages.keys.sorted() }
+        init() throws { try open(#"{"id":"m1","conversationId":"c","text":"m1","at":11}"#, since: 10, asked: history.asking()) }
+        func open(_ messages: String, since: Double, asked: Int) throws {
+            let json = #"{"conversations":[{"id":"c","kind":"channel"}],"since":{"c":\#(since)},"messages":[\#(messages)]}"#
+            history.open(try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8)), asked: asked, keep: true)
+        }
+        /// `reload`: whether the whole state came. `shown` has what was here as it was asked for.
+        func look(_ read: @escaping @MainActor () async -> [Message], reload: @escaping @MainActor () -> Bool = { true }) async -> SendEnd {
+            await Outgoing(conversation: "c", thread: nil, text: "Hi", existing: history.messages.values).lookedFor(
+                isMine: { _ in self.mine }, here: { Array(self.history.messages.values) }, read: read,
+                reload: {
+                    self.shown.append(self.ids)
+                    try? await Task.sleep(nanoseconds: 5_000_000) // it takes a while: the search waits for it
+                    return reload()
+                },
+                left: { self.left }, pause: { self.pause(); await Task.yield() })
+        }
+    }
+    private func said(_ id: String, _ text: String, at: Double) -> String { #"{"id":"\#(id)","conversationId":"c","text":"\#(text)","at":\#(at)}"# }
+    private func message(_ json: String) throws -> Message { try JSONDecoder().decode(Message.self, from: Data(json.utf8)) }
+
+    @MainActor @Test("one found before the whole state came leaves no hole: what is missing between is still asked for")
+    func noHole() async throws {
+        let phone = try Phone()
+        let now = (Date().timeIntervalSince1970 * 1000).rounded()
+        let last = [said("tip", "tip", at: now - 5), said("mine", "Hi", at: now)]
+        let page = try last.map(message)
+        // The line came back after more than a page of news, and its snapshot is on its way.
+        let asked = phone.history.asking()
+        let end = await phone.look({ page }, reload: { (try? phone.open(last.joined(separator: ","), since: now - 5, asked: asked)) != nil })
+        #expect(end == .sent)
+        #expect(phone.shown == [["m1"]])
+        #expect(phone.ids == ["m1", "mine", "tip"])
+        let older = phone.history.older("c")
+        #expect(older?.before == now - 5)
+    }
+
+    @MainActor @Test("one found with no whole state to show it stays in doubt, and is still waited for: another may bring it")
+    func notShown() async throws {
+        let mine = try message(said("mine", "Hi", at: Date().timeIntervalSince1970 * 1000))
+        let phone = try Phone()
+        var end = await phone.look { [mine] } // too far back to be in the state that came
+        #expect(end == .sent && phone.shown == [["m1"]])
+        phone.shown = []
+        end = await phone.look({ [mine] }, reload: { false })
+        #expect(end == .unsure && phone.shown == [["m1"]])
+        let later = try Phone()
+        var pauses = 0
+        later.pause = { pauses += 1; if pauses == 10 { later.history.heard(mine) } }
+        end = await later.look({ [mine] }, reload: { false })
+        #expect(end == .sent && pauses == 10 && later.shown == [["m1"]])
+    }
+
+    @MainActor @Test("one found says nothing sure to who signed out as the whole state came")
+    func leftMeanwhile() async throws {
+        let mine = try message(said("mine", "Hi", at: Date().timeIntervalSince1970 * 1000))
+        let phone = try Phone()
+        let end = await phone.look({ [mine] }, reload: { phone.left = true; return true })
+        #expect(end == .unsure && phone.shown.count == 1)
+    }
+
+    @MainActor @Test("one looked for is found on this phone, stays in doubt when it isn't there, and asks nothing for the next session")
+    func looked() async throws {
+        let mine = try message(said("mine", "Hi", at: Date().timeIntervalSince1970 * 1000))
+        let phone = try Phone()
+        var end = await phone.look { [] }
+        #expect(end == .unsure && phone.shown.isEmpty)
+        end = await phone.look { phone.left = true; return [mine] }
+        #expect(end == .unsure && phone.shown.isEmpty)
+        phone.left = false
+        end = await phone.look { phone.history.heard(mine); return [] }
+        #expect(end == .sent && phone.shown.isEmpty)
+    }
+
+    @MainActor @Test("the same words of someone else aren't it, nor what comes in the next session")
+    func notIt() async throws {
+        let mine = try message(said("mine", "Hi", at: Date().timeIntervalSince1970 * 1000))
+        let theirs = try Phone()
+        theirs.mine = false
+        var end = await theirs.look { theirs.history.heard(mine); return [mine] }
+        #expect(end == .unsure && theirs.shown.isEmpty)
+        let phone = try Phone()
+        phone.pause = { phone.left = true; phone.history.heard(mine) }
+        end = await phone.look { [] }
+        #expect(end == .unsure)
+    }
+
+    @MainActor @Test("one found late still shows, for the person who checks the conversation")
+    func late() async throws {
+        let mine = try message(said("mine", "Hi", at: Date().timeIntervalSince1970 * 1000))
+        let phone = try Phone()
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        let end = await phone.look { for await _ in gate { break }; return [mine] }
+        #expect(end == .unsure && phone.shown.isEmpty)
+        open.yield()
+        for _ in 0..<100 where phone.shown.isEmpty { await Task.yield(); try await Task.sleep(nanoseconds: 1_000_000) }
+        #expect(phone.shown.count == 1)
+    }
+
+    @MainActor @Test("outside the queue, the same words to the same conversation keep their id until the server has them")
+    func same() {
+        let sends = SameSend()
+        let first = sends.id("c", "Hi")
+        #expect(sends.id("c", "Hi") == first)
+        #expect(Set([first, sends.id("d", "Hi"), sends.id("c", "Hi!")]).count == 3)
+        sends.went("d", "Hi")
+        #expect(sends.id("c", "Hi") == first)
+        sends.went("c", "Hi")
+        let second = sends.id("c", "Hi")
+        #expect(second != first)
+        // And what was written is gone.
+        sends.clear()
+        #expect(sends.id("c", "Hi") != second)
+    }
+
     @MainActor @Test("a draft waits for attachments, survives failure and clears once accepted")
     func draft() {
         var saved = "olá"

@@ -230,15 +230,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     type Server = Awaited<ReturnType<typeof server>>;
 
     // A computer whose link came in, with so many boxes.
-    const connected = async (many = 1): Promise<FakeBox[]> => {
+    const connected = async (many = 1, network = true): Promise<FakeBox[]> => {
       const boxes = Array.from(
         { length: many },
         (_, i) => new FakeBox(`${i + 1}`)
       );
       const { id, key } = await computers.add(owner, `Main ${(serial += 1)}`);
-      door.link(key, boxes);
+      door.link(key, boxes, network);
       await vi.waitFor(() => {
         expect(runners.line(id).free("code")).toBe(many);
+        expect(runners.line(id).free("code", true)).toBe(network ? many : 0);
       }, SOON);
       return boxes;
     };
@@ -1648,6 +1649,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[1]).toContain("Fictional;1234");
     }, 60_000);
 
+    it("offers no internet while no computer has a way out, and still runs code", async () => {
+      await withNetwork();
+      const [box] = await connected(1, false);
+      const s = await server();
+      const d = await desk(s);
+      await d.ask([runs("cat /work/sales.csv"), say("Added up")], withSheet);
+      expect(offers(s.sent[0], RUN_SPEC)).toBeTruthy();
+      expect(
+        s.sent.filter((one) => offers(one, network) === true)
+      ).toHaveLength(0);
+      expect(box?.ran).toHaveLength(1);
+      await ended(box);
+      // The model that asks all the same gets no card.
+      const asked = await d.ask([asksNetwork, say("I can't")]);
+      expect(asked?.proposal ?? null).toBeNull();
+      expect(box?.network).toBeFalsy();
+    }, 60_000);
+
     it("gives the answer with the internet nothing to use but the computer, whatever the agent may", async () => {
       await withNetwork();
       await connected();
@@ -2037,32 +2056,40 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(boxes.every((b) => b.env === undefined)).toBeTruthy();
     }, 60_000);
 
-    it("goes on waiting while no computer is connected", async () => {
-      await withNetwork();
-      await connected();
-      const s = await server();
-      const d = await desk(s);
-      const { id } = cardOf(await d.ask([asksNetwork]));
-      await door.close();
-      runners = new Runners();
-      const away = new PostgresComputers(pool, {
-        network: true,
-        runners,
-        server: "https://popos.example",
-      });
-      door = await runnerDoor(away, runners);
-      const t = await server({ with: away });
-      await expect(
-        refusal(t.tools.decide(d.person.id, id, "approved"))
-      ).resolves.toBe(L("core.computers.away"));
-      expect(cardOf(await d.reply())).toMatchObject({ status: "pending" });
-      // No page hears when one comes back, nor when agents work again: trying says what it waits for.
-      const [shown] = await t.replies.replies(d.person.id, d.dm.id);
-      expect(approvable(shown)).toBeTruthy();
-      await s.replies.pause(owner, true);
-      expect(approvable(await d.reply())).toBeTruthy();
-      await s.replies.pause(owner, false);
-    }, 60_000);
+    it.each([
+      ["no computer is connected", 0],
+      ["the one connected has no way out", 1],
+    ])(
+      "goes on waiting while %s",
+      async (_what, many) => {
+        await withNetwork();
+        await connected();
+        const s = await server();
+        const d = await desk(s);
+        const { id } = cardOf(await d.ask([asksNetwork]));
+        await door.close();
+        runners = new Runners();
+        const away = new PostgresComputers(pool, {
+          network: true,
+          runners,
+          server: "https://popos.example",
+        });
+        door = await runnerDoor(away, runners);
+        await (many === 0 ? null : connected(many, false));
+        const t = await server({ with: away });
+        await expect(
+          refusal(t.tools.decide(d.person.id, id, "approved"))
+        ).resolves.toBe(L("core.computers.away"));
+        expect(cardOf(await d.reply())).toMatchObject({ status: "pending" });
+        // No page hears when one comes back, nor when agents work again: trying says what it waits for.
+        const [shown] = await t.replies.replies(d.person.id, d.dm.id);
+        expect(approvable(shown)).toBeTruthy();
+        await s.replies.pause(owner, true);
+        expect(approvable(await d.reply())).toBeTruthy();
+        await s.replies.pause(owner, false);
+      },
+      60_000
+    );
 
     it("ends what runs with the internet once they may no longer", async () => {
       await withNetwork();

@@ -4,7 +4,7 @@ import type { RefCallback } from "react";
 import { getState, useStore } from "../../store";
 
 // What Tab stops at. A title or a row takes the focus only from code.
-const STOP =
+export const STOP =
   ':is(a[href], button, input, select, textarea, [tabindex]):not(:disabled, [tabindex="-1"])';
 
 interface OpenSheet {
@@ -20,7 +20,7 @@ const openSheets: OpenSheet[] = [];
 const isInModal = (el: Element | null): boolean =>
   el?.closest('[aria-modal="true"]:not(.lv-sheet__box)') instanceof HTMLElement;
 
-const isLost = (): boolean => document.activeElement === document.body;
+export const isLost = (): boolean => document.activeElement === document.body;
 
 const keepTab = (box: HTMLElement, event: KeyboardEvent): void => {
   const here = document.activeElement;

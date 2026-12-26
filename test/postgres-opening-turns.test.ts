@@ -24,6 +24,7 @@ import {
   vi,
 } from "vitest";
 
+import { Refusal } from "../src/core/postgres/refusal";
 import { linkReader } from "../src/server/document-reader";
 import type { Room } from "../src/server/opening-room";
 import { serveChannels } from "../src/server/postgres-channels";
@@ -31,6 +32,7 @@ import { PostgresChatPages } from "../src/server/postgres-chat";
 import type { PostgresMethod } from "../src/server/postgres-chat";
 import { ANY_DESTINATION } from "../src/shared/destinations";
 import { L } from "../src/shared/lang";
+import { FAILED } from "../src/shared/rpc";
 import type { Method, Snapshot } from "../src/shared/rpc";
 import type { Person } from "../src/shared/types";
 import { openPage, waitFor } from "./helpers/postgres-page";
@@ -101,6 +103,14 @@ const said = async (call: Promise<unknown>): Promise<string> => {
     return "answered";
   } catch (error) {
     return error instanceof Error ? error.message : "";
+  }
+};
+
+const failureOf = async (call: Promise<unknown>): Promise<unknown> => {
+  try {
+    return await call;
+  } catch (error) {
+    return error;
   }
 };
 
@@ -700,6 +710,58 @@ process.once("disconnect", () => process.exit());`
         await expect(
           Promise.all([second, third, elsewhere])
         ).resolves.toStrictEqual(["second", "third", "elsewhere"]);
+      } finally {
+        answered.mockRestore();
+      }
+    }, 60_000);
+
+    it("tells a call that waited too long that it failed, in the same words, and a refusal that it isn't one", async () => {
+      const over: (() => void)[] = [];
+      const asked: string[] = [];
+      const answered = vi
+        .spyOn(
+          // oxlint-disable-next-line no-unsafe-type-assertion -- as above
+          PostgresChatPages.prototype as unknown as {
+            answer: (who: Person, method: string) => Promise<unknown>;
+          },
+          "answer"
+        )
+        .mockImplementation(async (_who, method) => {
+          asked.push(method);
+          if (method === "refused") {
+            throw new Refusal("Not yours to see.");
+          }
+          // oxlint-disable-next-line promise/avoid-new -- the test says when each call is answered
+          await new Promise<void>((resolve) => {
+            over.push(resolve);
+          });
+          return method;
+        });
+      try {
+        const s = await server({
+          room: { callBytes: MB, lineBytes: 2 * MB, lineWaitMs: 300 },
+        });
+        const page = await s.page(dora, true);
+        const held = [page.call("first"), page.call("second")];
+        await waitFor("two calls to run", () => asked.length === 2);
+        const late = await failureOf(page.call("late"));
+        expect(late).toMatchObject({ code: FAILED });
+        expect(late).toHaveProperty(
+          "message",
+          L("server.postgresChat.couldntAnswerTryAgain")
+        );
+        expect(asked).not.toContain("late");
+        for (const end of over) {
+          end();
+        }
+        await expect(Promise.all(held)).resolves.toStrictEqual([
+          "first",
+          "second",
+        ]);
+
+        const refused = await failureOf(page.call("refused"));
+        expect(refused).toHaveProperty("message", "Not yours to see.");
+        expect(refused).not.toHaveProperty("code");
       } finally {
         answered.mockRestore();
       }

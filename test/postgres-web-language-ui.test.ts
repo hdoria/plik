@@ -1,0 +1,309 @@
+// The page in the language of whoever opens it, on the built server in
+// Chromium: which files of texts it downloads, what it shows from the first
+// moment, and changing language with a network that loses them. Needs
+// `npm run build`, Chromium (Playwright) and Docker: runs only with
+// POSTGRES_PROOF=1. LANGUAGE_SHOTS=<folder> keeps pictures of the screens.
+import { randomBytes } from "node:crypto";
+import path from "node:path";
+
+import { chromium } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { hashSecret } from "../src/core/people-rules";
+import { catalogs } from "../src/shared/lang";
+import { PRODUCT } from "../src/shared/product";
+import { builtServer, builtServerReady } from "./helpers/built-server";
+import type { BuiltServer } from "./helpers/built-server";
+import { withoutFirstSetup } from "./helpers/first-setup";
+
+const LATE = 60_000;
+const SHOTS = process.env.LANGUAGE_SHOTS ?? "";
+const NAME = PRODUCT.displayName;
+const LOADING = {
+  en: `Loading ${NAME}`,
+  pt: `Carregando ${NAME}`,
+  tr: `${NAME}'n yükleniyor`,
+};
+type Code = keyof typeof LOADING;
+const TAGS = { en: "en-US", pt: "pt-BR", tr: "tr-TR" };
+const TEXTS = /\/assets\/(?<code>en|pt|tr)-[\w-]+\.js$/u;
+const all = catalogs();
+const words = (code: Code, id: string): string =>
+  all[code]?.[id] ?? all.en?.[id] ?? id;
+
+declare global {
+  interface Window {
+    // All the words the page had on it, from its first moment.
+    shown: string[];
+    // Gone once the page loads again.
+    sameLoad: boolean;
+  }
+}
+
+let server: BuiltServer;
+let browser: Browser;
+let key = "";
+
+const save = async (language: Code | undefined): Promise<void> => {
+  await server.admin.query(
+    language === undefined
+      ? "UPDATE people SET prefs = prefs - 'language'"
+      : `UPDATE people SET prefs = prefs || '{"language":"${language}"}'`
+  );
+};
+const saved = async (): Promise<unknown> => {
+  const { rows } = await server.admin.query<{ language: unknown }>(
+    "SELECT prefs->'language' AS language FROM people WHERE role = 'owner'"
+  );
+  return rows[0]?.language;
+};
+
+// A new device of the owner's, with nothing kept, and the languages it asks for.
+async function device(
+  width = 1280
+): Promise<{ asked: string[]; errors: string[]; page: Page }> {
+  const context = await browser.newContext({
+    locale: "pt-BR",
+    serviceWorkers: "block",
+    viewport: { height: 844, width },
+  });
+  await context.addCookies([
+    { httpOnly: true, name: "tucano", url: server.url, value: key },
+  ]);
+  await context.addInitScript(() => {
+    window.shown = [];
+    new MutationObserver(() => {
+      const text = document.querySelector("#root")?.textContent ?? "";
+      if (text !== "" && text !== window.shown.at(-1)) {
+        window.shown.push(text);
+      }
+    }).observe(document, {
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(20_000);
+  const asked: string[] = [];
+  const errors: string[] = [];
+  page.on("request", (request) => {
+    const code = TEXTS.exec(new URL(request.url()).pathname)?.groups?.code;
+    if (code !== undefined) {
+      asked.push(code);
+    }
+  });
+  page.on("pageerror", ({ message }) => errors.push(message));
+  return { asked, errors, page };
+}
+
+const shot = async (page: Page, name: string): Promise<void> => {
+  await expect(
+    page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth + 1
+    )
+  ).resolves.toBeTruthy();
+  if (SHOTS !== "") {
+    await page.screenshot({
+      animations: "disabled",
+      path: path.join(SHOTS, `${name}.png`),
+    });
+  }
+};
+
+const composer = (page: Page): Locator =>
+  page.locator(".composer__field textarea");
+const picker = (page: Page, name: string): Locator =>
+  page
+    .getByRole("radiogroup", { name: "Idioma · Language" })
+    .getByRole("radio", { exact: true, name });
+const opened = async (page: Page, code: Code): Promise<void> => {
+  await page
+    .getByRole("heading", { name: words(code, "ui.peopleRoles.yourAccess") })
+    .first()
+    .waitFor();
+};
+const lose = async (
+  page: Page,
+  file: RegExp
+): Promise<{ stop: () => void }> => {
+  let isLost = true;
+  await page.route(file, async (route) => {
+    await (isLost ? route.abort("internetdisconnected") : route.fallback());
+  });
+  return {
+    stop: () => {
+      isLost = false;
+    },
+  };
+};
+
+describe.skipIf(!builtServerReady)("the page in each one's language", () => {
+  beforeAll(async () => {
+    server = await builtServer("Pomar");
+    server.command("owner", "Ana Prado");
+    await server.start({});
+    await withoutFirstSetup(server.admin);
+    key = `p_${randomBytes(32).toString("base64url")}`;
+    await server.admin.query(
+      "INSERT INTO person_keys (hash, person_id, created_at) SELECT $1, id, $2 FROM people WHERE role = 'owner'",
+      [hashSecret(key), Date.now()]
+    );
+    browser = await chromium.launch();
+  }, 120_000);
+
+  beforeEach(async () => {
+    await save("pt");
+  });
+
+  afterAll(async () => {
+    await browser.close();
+    await server.clean();
+  });
+
+  it.each([
+    ["en", 1280],
+    ["en", 390],
+    ["tr", 1280],
+    ["tr", 390],
+  ] as const)(
+    "opens in %s at %i, with its texts alone and no other word on the way",
+    async (code, width) => {
+      await save(code);
+      const { asked, errors, page } = await device(width);
+      // The app is held, for the server's own screen to be seen.
+      const held: (() => void)[] = [];
+      await page.route(TEXTS, async (route) => {
+        await new Promise<void>((resolve) => {
+          held.push(resolve);
+        });
+        await route.fallback();
+      });
+      await page.goto(server.url, { waitUntil: "commit" });
+      const title = page.locator(".boot-wait__title");
+      await title.waitFor();
+      await expect(title.textContent()).resolves.toBe(LOADING[code]);
+      await expect(page.locator("html").getAttribute("lang")).resolves.toBe(
+        TAGS[code]
+      );
+      await shot(page, `opening-${code}-${width}`);
+      for (const letGo of held) {
+        letGo();
+      }
+      await composer(page).waitFor();
+      await shot(page, `chat-${code}-${width}`);
+      expect(new Set(asked)).toStrictEqual(new Set([code]));
+      const shown = await page.evaluate(() => window.shown);
+      const others = Object.entries(LOADING)
+        .filter(([other]) => other !== code)
+        .map(([, loading]) => loading);
+      expect(
+        shown.filter(
+          (text) =>
+            others.some((other) => text.includes(other)) ||
+            /\b(?:ui|shared)\.[a-z]\w*\./iu.test(text)
+        )
+      ).toStrictEqual([]);
+      expect(errors).toStrictEqual([]);
+      await page.context().close();
+    },
+    LATE
+  );
+
+  it(
+    "opens in the installation's language for whoever chose none",
+    async () => {
+      await save(undefined);
+      const { asked, page } = await device();
+      await page.goto(server.url);
+      await composer(page).waitFor();
+      expect(new Set(asked)).toStrictEqual(new Set(["pt"]));
+      await page.context().close();
+    },
+    LATE
+  );
+
+  it(
+    "loads the page again when the network loses the texts, and never leaves it blank",
+    async () => {
+      await save("en");
+      const { page } = await device();
+      const network = await lose(page, /\/assets\/en-[\w-]+\.js$/u);
+      await page.goto(server.url, { waitUntil: "commit" });
+      const again = page.waitForEvent("request", {
+        predicate: (request) =>
+          request.isNavigationRequest() && request.method() === "GET",
+      });
+      await expect(
+        page.locator(".boot-wait__title").textContent()
+      ).resolves.toBe(LOADING.en);
+      await again;
+      network.stop();
+      await composer(page).waitFor();
+      await expect(page.locator("html").getAttribute("lang")).resolves.toBe(
+        "en-US"
+      );
+      await page.context().close();
+    },
+    LATE
+  );
+
+  it(
+    "brings a language when it is picked, without loading the page again, here and on another device",
+    async () => {
+      const [one, two] = [await device(), await device()];
+      await one.page.goto(`${server.url}/#/people`);
+      await two.page.goto(`${server.url}/#/people`);
+      await opened(one.page, "pt");
+      await opened(two.page, "pt");
+      expect([...one.asked, ...two.asked]).toStrictEqual(["pt", "pt"]);
+      await one.page.evaluate(() => {
+        window.sameLoad = true;
+      });
+      await picker(one.page, "Türkçe").click();
+      await opened(one.page, "tr");
+      await opened(two.page, "tr");
+      expect(one.asked).toStrictEqual(["pt", "tr"]);
+      expect(two.asked).toStrictEqual(["pt", "tr"]);
+      await expect(
+        one.page.evaluate(() => window.sameLoad)
+      ).resolves.toBeTruthy();
+      await expect(saved()).resolves.toBe("tr");
+      expect([...one.errors, ...two.errors]).toStrictEqual([]);
+      await one.page.context().close();
+      await two.page.context().close();
+    },
+    LATE
+  );
+
+  it.each([1280, 390])(
+    "stays in the language it has when the other doesn't come, at %i",
+    async (width) => {
+      const { page } = await device(width);
+      await page.goto(`${server.url}/#/people`);
+      await opened(page, "pt");
+      const network = await lose(page, /\/assets\/en-[\w-]+\.js$/u);
+      await picker(page, "English").click();
+      await page
+        .getByText(
+          words("pt", "ui.store.iCouldntBringTheLanguage").replace(
+            "{language}",
+            "English"
+          )
+        )
+        .waitFor();
+      await expect(
+        picker(page, "Português").getAttribute("aria-checked")
+      ).resolves.toBe("true");
+      await expect(saved()).resolves.toBe("pt");
+      await shot(page, `lost-${width}`);
+      network.stop();
+      await picker(page, "English").click();
+      await opened(page, "en");
+      await expect(saved()).resolves.toBe("en");
+      await page.context().close();
+    },
+    LATE
+  );
+});

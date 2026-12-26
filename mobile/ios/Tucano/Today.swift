@@ -285,7 +285,10 @@ struct TodayScreen: View {
         guard standing.takes(store) else { return }
         busy = q.id
         Task {
-            do { try await store.answer(q, text); UINotificationFeedbackGenerator().notificationOccurred(.success) } catch { store.problem = error.localizedDescription }
+            do {
+                guard try await store.answer(q, text) else { return }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch { store.problem = error.localizedDescription }
             busy = nil
         }
     }
@@ -296,8 +299,8 @@ struct TodayScreen: View {
         busy = q.id
         Task {
             do {
-                try await store.answerDecision(q.id, 0, Answer(chosen: [option]))
-                try await store.submitDecisions(q.id)
+                guard try await store.answerDecision(q.id, 0, Answer(chosen: [option])) else { return }
+                guard try await store.submitDecisions(q.id) else { return }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch { store.problem = error.localizedDescription }
             busy = nil
@@ -376,6 +379,7 @@ struct TodayScreen: View {
             LinearGradient(colors: [Theme.bg.opacity(0), Theme.bg], startPoint: .top, endPoint: .center).padding(.top, -24).ignoresSafeArea(edges: .bottom)
         }
         .animation(.spring(duration: 0.25), value: empty)
+        .onChange(of: empty) { if $1 { store.todaySends.clear() } } // written from the start, the same words are another message
     }
 
     private var askPlaceholder: String {
@@ -391,7 +395,7 @@ struct TodayScreen: View {
         sending = true
         Task {
             if let id = await destination(target) {
-                if await store.send(text, to: id) {
+                if await store.send(text, to: id, same: store.todaySends) {
                     ask = ""
                     askFocused = false
                     openConversation = id

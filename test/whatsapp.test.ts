@@ -462,6 +462,19 @@ describe('arrivals: the answering agent wakes, and a person on the phone quiets 
     ])
   })
 
+  it('keeps a long message with no half of an emoji where it is cut, on arrival and in an edit', () => {
+    const long = [7998, 7999, 8000].map((n) => ({ id: `long-${n}`, text: `${'x'.repeat(n)}😀 and more` }))
+    const kept = [`${'x'.repeat(7998)}😀`, 'x'.repeat(7999), 'x'.repeat(8000)]
+    for (const m of long) {
+      arrivals.message('n1', { ...m, chat: ANA, fromMe: false, ours: false, at: Date.now(), live: true })
+    }
+    expect(long.map((m) => store.message('n1', ANA, m.id)?.text)).toStrictEqual(kept)
+    for (const m of long) {
+      arrivals.change('n1', { chat: ANA, target: m.id, kind: 'edit', text: `y${m.text.slice(1)}`, fromMe: false, at: Date.now() })
+    }
+    expect(long.map((m) => store.message('n1', ANA, m.id)?.text)).toStrictEqual(kept.map((text) => `y${text.slice(1)}`))
+  })
+
   it('stays quiet in a conversation the owner answered from the phone, and comes back on its own', () => {
     say(ANA, { fromMe: true }) // typed on the phone: not one of the agents' sends
     say(ANA)
