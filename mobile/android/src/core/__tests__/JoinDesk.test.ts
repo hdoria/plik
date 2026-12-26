@@ -475,6 +475,64 @@ describe("an answer that never came", () => {
   });
 });
 
+describe("the field to go to", () => {
+  it("is the one of the step they were led to, by what they did", async () => {
+    const { after, desk } = await atEmail();
+    // The invite is read first: nobody did anything yet.
+    expect(desk.next).toBeNull();
+    const sending = desk.sendCode("rui@example.com");
+    expect(desk.next).toBeNull();
+    await after(sending, sent());
+    expect(desk.next).toBe("code");
+    await after(desk.enter("123456"), proved);
+    expect(desk.next).toBe("name");
+    desk.change();
+    expect([desk.step, desk.next]).toStrictEqual(["email", "email"]);
+  });
+
+  it("is the code after the yes to an address, which has no field to go back to", async () => {
+    const { after, desk } = start();
+    await after(desk.open(), toAddress);
+    expect(desk.next).toBeNull();
+    await after(desk.confirm(), sent());
+    expect(desk.next).toBe("code");
+    desk.change();
+    expect([desk.step, desk.next]).toStrictEqual(["confirm", null]);
+  });
+
+  it("is none where they already are, even the second time it fails", async () => {
+    const { after, clock, desk } = await atCode();
+    clock.now += 30_000;
+    await after(desk.resend(), sent(null));
+    expect([desk.step, desk.next]).toStrictEqual(["code", null]);
+    for (const left of [2, 1]) {
+      await after(desk.enter("111111"), { left, status: "wrong" });
+      expect([desk.step, desk.next]).toStrictEqual(["code", null]);
+    }
+    await after(desk.enter("123456"), proved);
+    await after(desk.join("Rui"), {
+      flow: OTHER,
+      invited: rui,
+      status: "changed",
+    });
+    expect([desk.step, desk.changed, desk.next]).toStrictEqual([
+      "name",
+      true,
+      null,
+    ]);
+  });
+
+  it("is none when it starts again: why is heard first", async () => {
+    const { after, desk } = await atCode();
+    await after(desk.enter("111111"), { left: 0, status: "wrong" });
+    expect([desk.step, desk.problem, desk.next]).toStrictEqual([
+      "email",
+      { kind: "no-tries" },
+      null,
+    ]);
+  });
+});
+
 describe("an invite for one person", () => {
   const join = (desk: JoinDesk, name = "Júlia"): Promise<CameIn | null> =>
     desk.joinOne(name);

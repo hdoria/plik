@@ -92,8 +92,17 @@ struct InviteSheet: View {
         .task { await desk.open() }
         .onDisappear { desk.close() }
         .onChange(of: desk.suggested) { if name.isEmpty, let suggested = desk.suggested { name = suggested } }
-        .onChange(of: desk.step) { if desk.step != .code { code = "" } } // only while it is asked for
-        .announces(said)
+        .onChange(of: desk.step) {
+            if desk.step != .code { code = "" } // only while it is asked for
+            // The field of the step before is gone: nobody is typing.
+            switch desk.next {
+            case .email: focus = .email
+            case .code: focus = .code
+            case .name: focus = .name
+            case nil: break
+            }
+        }
+        .announces(said, first: true)
     }
 
     /// What a screen reader hears when it changes: what went wrong, an invite that changed, or the next step.

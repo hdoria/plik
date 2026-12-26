@@ -150,12 +150,14 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
             <Text accessibilityRole="header" style={[display(30, 'black'), { color: T.text }]}>{heading[step]}</Text>
             {text[step] !== null ? <Text style={[body(15), { color: T.text2, paddingTop: 8 }]}>{text[step]}</Text> : null}
           </View>
+          {/* A field is gone to only as it comes, so nobody who is typing is taken from theirs. */}
           {step === 'email' ? (
-            <BigField placeholder={t('E-mail')} value={email} onValueChange={setEmail} style={{ marginTop: 18 }} capitalization="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" editable={!busy} imeAction="go" onDone={act} />
+            <BigField autoFocus={desk.next === 'email'} placeholder={t('E-mail')} value={email} onValueChange={setEmail} style={{ marginTop: 18 }} capitalization="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" editable={!busy} imeAction="go" onDone={act} />
           ) : null}
           {step === 'code' ? (
             <>
               <BigField
+                autoFocus={desk.next === 'code'}
                 placeholder={t('Os 6 dígitos do e-mail')}
                 accessibilityLabel={t('Código')}
                 value={code}
@@ -173,7 +175,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
               {codeTo === null ? startAgain : null}
             </>
           ) : null}
-          {naming ? <BigField placeholder={t('Seu nome')} value={name} onValueChange={setName} style={{ marginTop: 18 }} imeAction="go" onDone={act} /> : null}
+          {naming ? <BigField autoFocus={desk.next === 'name'} placeholder={t('Seu nome')} value={name} onValueChange={setName} style={{ marginTop: 18 }} imeAction="go" onDone={act} /> : null}
 
           {naming ? (
             <>

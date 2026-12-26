@@ -62,6 +62,11 @@ export class JoinDesk {
   /** Something is on its way: nothing else goes. */
   busy = false;
   problem: JoinProblem | null = null;
+  /**
+   * The field to go to: what the person did led to its step. Null when they are
+   * already there, or when there is something to read first.
+   */
+  next: "code" | "email" | "name" | null = null;
   /** The invite is another one by now, and waits for another yes. */
   changed = false;
   /** Whose Tucano it is; null until the server says. */
@@ -162,6 +167,7 @@ export class JoinDesk {
     if (asked && !this.busy) {
       this.changed = false;
       this.#restart(null);
+      this.next = this.step === "email" ? "email" : null;
       this.#redraw();
     }
   }
@@ -188,6 +194,7 @@ export class JoinDesk {
         this.suggested = used.invited.name;
         this.#unsure = null;
         this.step = "name";
+        this.next = "name";
       } else if (used.status === "wrong" && used.left > 0) {
         this.problem = { kind: "wrong", left: used.left };
       } else if (used.status === "wrong") {
@@ -250,6 +257,7 @@ export class JoinDesk {
     this.busy = true;
     this.problem = null;
     this.changed = false;
+    this.next = null;
     this.#redraw();
     try {
       return await what();
@@ -301,6 +309,7 @@ export class JoinDesk {
       this.#flow = asked.flow ?? this.#flow;
       this.email = email;
       this.resendAt = this.#now() + asked.resendIn * 1000;
+      this.next = this.step === "code" ? null : "code";
       this.step = "code";
     } else if (asked.status === "limited") {
       const minutes = Math.max(1, Math.ceil(asked.retryIn / 60));

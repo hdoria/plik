@@ -316,6 +316,51 @@ struct JoinDeskTests {
         #expect(desk.step == .name)
     }
 
+    @Test("the field to go to is the one of the step they were led to, by what they did") func next() async throws {
+        try await atEmail()
+        // The invite is read first: nobody did anything yet.
+        #expect(desk.next == nil)
+        try await after(.asked(.sent(flow: "first", resendIn: 30))) { await desk.sendCode("rui@example.com") }
+        #expect(desk.next == .code)
+        let entering = Task { await desk.enter("123456") }
+        await Task.yield()
+        #expect(desk.busy && desk.next == nil)
+        try await door.answer(2, .used(.join(flow: "proved", ana)))
+        _ = await entering.value
+        #expect(desk.next == .name)
+        desk.change()
+        #expect(desk.step == .email && desk.next == .email)
+    }
+
+    @Test("it is the code after the yes to an address, which has no field to go back to") func ownNext() async throws {
+        try await atConfirm()
+        #expect(desk.next == nil)
+        try await after(.asked(.sent(flow: "first", resendIn: 30))) { await desk.confirm() }
+        #expect(desk.next == .code)
+        desk.change()
+        #expect(desk.step == .confirm && desk.next == nil)
+    }
+
+    @Test("it is none where they already are, even the second time it fails") func nextStays() async throws {
+        try await atCode()
+        clock.now += 30
+        try await after(.asked(.sent(flow: nil, resendIn: 30))) { await desk.resend() }
+        #expect(desk.step == .code && desk.next == nil)
+        for left in [2, 1] {
+            _ = try await after(.used(.wrong(left: left))) { await desk.enter("111111") }
+            #expect(desk.step == .code && desk.next == nil)
+        }
+        _ = try await after(.used(.join(flow: "proved", ana))) { await desk.enter("123456") }
+        _ = try await after(.joined(.changed(flow: "other", rui))) { await desk.join("Rui") }
+        #expect(desk.step == .name && desk.changed && desk.next == nil)
+    }
+
+    @Test("it is none when it starts again: why is heard first") func nextAgain() async throws {
+        try await atCode()
+        _ = try await after(.used(.wrong(left: 0))) { await desk.enter("111111") }
+        #expect(desk.step == .email && desk.problem == .noTries && desk.next == nil)
+    }
+
     @Test("an invite for one takes a name, and nothing else") func one() async throws {
         try await after(.read(.told(Pairing.InviteInfo(owner: "Ana", name: "Júlia")))) { await desk.open() }
         #expect(desk.step == .one && desk.owner == "Ana" && desk.suggested == "Júlia")

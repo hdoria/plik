@@ -471,6 +471,28 @@ describe("coming in by a link for several people", () => {
     expect(await texts()).toContain("ana.example.com");
   });
 
+  it("goes to the field of each step they are led to, and to none by itself", async () => {
+    answers.push(
+      [200, { flow: FLOW, resendIn: 0 }],
+      [400, { error: "code", left: 2 }],
+      [200, proved]
+    );
+    const focus = async () => {
+      const field = await piece("BigField");
+      return [field?.placeholder, field?.autoFocus];
+    };
+    await expect(focus()).resolves.toStrictEqual(["E-mail", false]);
+    await go("rui@example.com");
+    const digits = "Os 6 dígitos do e-mail";
+    await expect(focus()).resolves.toStrictEqual([digits, true]);
+    await go("111111");
+    await expect(focus()).resolves.toStrictEqual([digits, false]);
+    await go("123456");
+    await expect(focus()).resolves.toStrictEqual(["Seu nome", true]);
+    (await piece("QuietButton", "Usar outro e-mail"))?.onClick?.();
+    await expect(focus()).resolves.toStrictEqual(["E-mail", true]);
+  });
+
   // Its end says whose server it is.
   it("never cuts the server's address, however long", async () => {
     const address = () =>

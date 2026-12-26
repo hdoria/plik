@@ -286,13 +286,21 @@ const COMING_IN: Record<string, RegExp> = {
     /TimelineView\(\.explicit\(\[desk\.resendAt\]\)\)[\s\S]*let may = desk\.mayResend\(\.now\)[\s\S]*await desk\.resend\(\)[^\n]*\n[^\n]*\n\s+\.disabled\(!may \|\| desk\.busy\)\s+\}\s+if desk\.codeTo == nil \{ startAgain \}\s[\s\S]*Button\(desk\.codeTo == nil \? String\(localized: "Usar outro e-mail"\) : String\(localized: "Pedir outro código"\)\) \{ desk\.change\(\) \}\n[^\n]*\n\s+\.disabled\(desk\.busy\)[\s\S]*if desk\.step == \.name \{ startAgain\./,
   'an invite made for an address says where the code goes, and what to do if it is not theirs':
     /case \.confirm: "\\\(String\(localized: "Vamos enviar um código para \\\(desk\.codeTo \?\? ""\) e confirmar que é você\."\)\) \\\(Self\.notYours\)"[\s\S]*case \.code: desk\.codeTo == nil \? sent : "\\\(sent\) \\\(Self\.notYours\)"\s+case \.stopped:\s+desk\.codeTo == nil \? /,
-  'the code goes from the screen once its step is over': /\.onChange\(of: desk\.step\) \{ if desk\.step != \.code \{ code = "" \} \}/,
-  'what went wrong and what changed show, and are said': /if desk\.changed \{\s+Text\(Self\.changed\)[\s\S]*if let words = desk\.problem\?\.words \{\s+Label\(words[\s\S]*\n {8}\.announces\(said\)\n[\s\S]*return desk\.problem\?\.words \?\? \(desk\.changed \? Self\.changed : /,
+  'the code goes from the screen once its step is over': /\n {8}\.onChange\(of: desk\.step\) \{\s+if desk\.step != \.code \{ code = "" \}/,
+  'the field of the next step is gone to when that step comes, and at no other time':
+    /\n {8}\.onChange\(of: desk\.step\) \{(?:(?!\n {8}\}\n)[\s\S])*switch desk\.next \{\s+case \.email: focus = \.email\s+case \.code: focus = \.code\s+case \.name: focus = \.name\s+case nil: break\s+\}\n {8}\}\n(?![\s\S]*focus = \.)/,
+  'what went wrong and what changed show, and are said': /if desk\.changed \{\s+Text\(Self\.changed\)[\s\S]*if let words = desk\.problem\?\.words \{\s+Label\(words[\s\S]*\n {8}\.announces\(said, first: true\)\n[\s\S]*return desk\.problem\?\.words \?\? \(desk\.changed \? Self\.changed : /,
   "the server's address always shows, whole: its end says whose it is":
     /\?\? pairing\.name\)\n[^\n]*\n\s+\.lineLimit\(owner == nil \? nil : 2\)[^\n]*\n\s+if owner != nil \{ Text\(pairing\.name\)(?:(?!lineLimit|truncationMode)[^\n])*\.fixedSize\(horizontal: false, vertical: true\) \}\n/,
   'what was typed holds while it is on its way': /var emailField: (?:(?!\n {4}\}\n)[\s\S])*\.disabled\(desk\.busy\)[\s\S]*var codeField: (?:(?!VStack)[\s\S])*\.disabled\(desk\.busy\)/,
   'who invited and what one comes in as show': /desk\.invited\.map \{ \$0\.by \?\? "" \} \?\? owner[\s\S]*if let joinsAs = desk\.invited\?\.joinsAs \{\s+Text\(verbatim: joinsAs\)/,
 }
+
+// Going to a field speaks too, and would cut the new step short.
+it('on the iPhone, what is said first is not cut short by what has the focus', () => {
+  const said = readFileSync(join(mobile, 'ios/Tucano/Paused.swift'), 'utf8')
+  expect(said).toMatch(/func uncut\([^\n]*\n[^\n]*\[\.accessibilitySpeechAnnouncementPriority: UIAccessibilityPriority\.high\.rawValue\]/)
+})
 
 it.each(Object.entries(COMING_IN))('coming in by an invite, on the iPhone: %s', (_, how) => {
   expect(readFileSync(join(mobile, 'ios/Tucano/Join.swift'), 'utf8')).toMatch(how)
@@ -606,7 +614,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
   // The iPhone keeps every tab it opened on screen, seen or not. What changed under another tab is read in its place later.
   'what changes on screen is heard only in the tab that is shown, and changing tabs says nothing old': [
     ['Paused.swift', /struct Announces: ViewModifier \{\n    let words: String\?\n    @Environment\(\\\.tabShown\) private var tabShown\b/],
-    ['Paused.swift', /func body\(content: Content\) -> some View \{\n\s+content\n\s+\.onAppear \{ shown = true \}\n\s+\.onDisappear \{ shown = false \}\n\s+\.onChange\(of: words\) \{ if shown, tabShown, let words \{ UIAccessibility\.post\(notification: \.announcement, argument: words\) \} \}\n {4}\}/],
+    ['Paused.swift', /func body\(content: Content\) -> some View \{\n\s+content\n\s+\.onAppear \{ shown = true \}\n\s+\.onDisappear \{ shown = false \}\n\s+\.onChange\(of: words\) \{ if shown, tabShown, let words \{ UIAccessibility\.post\(notification: \.announcement, argument: first \? Self\.uncut\(words\) : words\) \} \}\n {4}\}/],
     ['Root.swift', /\.environment\(\\\.tabShown, tab == i\)/],
     ['Chat.swift', /@Entry var tabShown = true/],
     ['Chat.swift', /^(?![\s\S]*(?:UIAccessibility\.post|AccessibilityNotification))[\s\S]*\.announces\(draft\.leaveCleared \? Self\.leaveCleared : nil\)/],

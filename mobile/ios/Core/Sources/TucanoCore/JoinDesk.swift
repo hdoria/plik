@@ -23,6 +23,9 @@ public final class JoinDesk: CustomReflectable {
         case said(String)
     }
 
+    /// A field of the screen.
+    public enum Field: Sendable { case email, code, name }
+
     /// They are in: the key of this phone's own. `joined`: they came in now, and not to an account they had.
     public struct CameIn: Equatable, Sendable {
         public let key: String
@@ -37,6 +40,9 @@ public final class JoinDesk: CustomReflectable {
     /// Something is on its way: nothing else goes.
     public private(set) var busy = false
     public private(set) var problem: Problem?
+    /// The field to go to: what the person did led to its step. nil when they are already there, or when there is
+    /// something to read first.
+    public private(set) var next: Field?
     /// The invite is another one by now, and waits for another yes.
     public private(set) var changed = false
     /// Whose Tucano it is; nil until the server says.
@@ -135,6 +141,7 @@ public final class JoinDesk: CustomReflectable {
         guard step == .code || step == .name, !busy else { return }
         changed = false
         restart(nil)
+        next = step == .email ? .email : nil
     }
 
     /// The code. Someone who has an account here is in with it.
@@ -152,6 +159,7 @@ public final class JoinDesk: CustomReflectable {
                 suggested = said.name
                 unsure = nil
                 step = .name
+                self.next = .name
             case .wrong(let left) where left > 0: problem = .wrong(left: left)
             case .wrong: restart(.noTries)
             case .gone: restart(.late)
@@ -203,6 +211,7 @@ public final class JoinDesk: CustomReflectable {
         busy = true
         problem = nil
         changed = false
+        next = nil
         defer { busy = false }
         return await what()
     }
@@ -245,6 +254,7 @@ public final class JoinDesk: CustomReflectable {
             flow = next ?? flow
             email = to
             resendAt = now().addingTimeInterval(resendIn)
+            self.next = step == .code ? nil : .code
             step = .code
         case .limited(let retryIn): problem = .limited(minutes: max(1, Int((retryIn / 60).rounded(.up))))
         case .closed: stop()
