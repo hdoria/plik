@@ -5,7 +5,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { L, tagOf } from '../../../../../shared/lang'
 import { onPostgres, serves } from '../../../served'
-import { useChoice, useNextKeeper, usePeopleChoice } from '../../../channel-choice'
+import { useChoice, useNextKeeper, usePeopleChoice, useSwitch, useText } from '../../../channel-choice'
 import { isTeam, type Agent, type Conversation } from '../../../../../shared/types'
 import {
   canEditChannel,
@@ -399,17 +399,17 @@ function Replies({ conv, rootId, members }: { conv: Conversation; rootId: string
 // ---------- the sheets ----------
 
 function GroupSettings({ conv, onClose, onLeave }: { conv: Conversation; onClose: () => void; onLeave: () => void }): ReactNode {
-  const [name, setName] = useState(channelTitle(conv))
-  const [topic, setTopicText] = useState(conv.topic ?? '')
-  const [way, setWay] = useState<'chat' | 'each'>(conv.threads ? 'each' : 'chat')
+  const name = useText(channelTitle(conv))
+  const topic = useText(conv.topic ?? '')
+  const threads = useSwitch(!!conv.threads)
   // Where the replies show: threadsChoice (src/renderer/src/store.ts), as in the Tucano's channel settings.
   const where = useStore((s) => serves('setThreads') ? threadsChoice(s, conv) : 'none')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const save = (): void => {
-    if (!name.trim() || busy) return
+    if (!name.value.trim() || busy) return
     setBusy(true)
-    saveChannel(conv, { label: name.trim(), topic: topic.trim(), ...(where === 'pick' ? { threads: way === 'each' } : {}) })
+    saveChannel(conv, { label: name.next, topic: topic.next, ...(where === 'pick' ? { threads: threads.on } : {}) })
       .then(onClose)
       .catch((e: unknown) => {
         setError(errorText(e))
@@ -420,11 +420,11 @@ function GroupSettings({ conv, onClose, onLeave }: { conv: Conversation; onClose
     <Sheet title={L('ui.leve.team.group.groupSettings')} onClose={onClose} wide form={save}>
       <label className="lv-field">
         <span>{L('ui.leve.team.group.name')}</span>
-        <input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+        <input value={name.value} maxLength={80} onChange={(e) => name.type(e.target.value)} />
       </label>
       <label className="lv-field">
         <span>{L('ui.leve.team.group.whatTheGroupIsAbout')}</span>
-        <input value={topic} maxLength={200} onChange={(e) => setTopicText(e.target.value)} />
+        <input value={topic.value} maxLength={200} onChange={(e) => topic.type(e.target.value)} />
       </label>
       {where === 'hint' && (
         <div className="lvt-group">
@@ -437,8 +437,8 @@ function GroupSettings({ conv, onClose, onLeave }: { conv: Conversation; onClose
           <span id="lvt-where" className="lvt-group__label">
             {L('ui.leve.team.group.whereTheRepliesShow')}
           </span>
-          <Choice on={way === 'chat'} pick={() => setWay('chat')} title={L('ui.leve.team.group.inTheConversationOneUnder')} text={L('ui.leve.team.group.likeAChatGoodForASmallGroup')} />
-          <Choice on={way === 'each'} pick={() => setWay('each')} title={L('ui.leve.team.group.eachMessageKeepsItsOwnReplies')} text={L('ui.leve.team.group.listShowsOnlyWhatWasAsked')} />
+          <Choice on={!threads.on} pick={() => threads.turn(false)} title={L('ui.leve.team.group.inTheConversationOneUnder')} text={L('ui.leve.team.group.likeAChatGoodForASmallGroup')} />
+          <Choice on={threads.on} pick={() => threads.turn(true)} title={L('ui.leve.team.group.eachMessageKeepsItsOwnReplies')} text={L('ui.leve.team.group.listShowsOnlyWhatWasAsked')} />
           <span className="lvt-sheet__hint">{L('ui.leve.team.group.eitherWayAnyoneCanReplyTo')}</span>
         </div>
       )}
@@ -457,7 +457,7 @@ function GroupSettings({ conv, onClose, onLeave }: { conv: Conversation; onClose
           <button type="button" className="lv-btn lv-btn--tall" onClick={onClose}>
             {L('ui.leve.team.group.notNow')}
           </button>
-          <button type="submit" className="lv-btn lv-btn--go lv-btn--tall" disabled={!name.trim() || busy}>
+          <button type="submit" className="lv-btn lv-btn--go lv-btn--tall" disabled={!name.value.trim() || busy}>
             {L('ui.leve.team.group.save')}
           </button>
         </div>

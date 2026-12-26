@@ -17503,9 +17503,6 @@
     "react/exhaustive-effect-dependencies": {
       "count": 1
     },
-    "react/hook-use-state": {
-      "count": 2
-    },
     "react/refs": {
       "count": 2
     },
@@ -24942,9 +24939,6 @@
     },
     "react/exhaustive-effect-dependencies": {
       "count": 4
-    },
-    "react/hook-use-state": {
-      "count": 1
     },
     "typescript/no-confusing-void-expression": {
       "count": 32
