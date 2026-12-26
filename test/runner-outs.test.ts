@@ -506,24 +506,14 @@ describe("a way out", () => {
 // Whoever is on the other side of a door writes in its folder.
 describe("the folder a door is in", () => {
   let root: string;
-  let other: Server;
-  let reached: number;
 
-  beforeEach(async () => {
+  beforeEach(() => {
     root = mkdtempSync(path.join(tmpdir(), "outs-"));
     mkdirSync(path.join(root, "code", "1"), { recursive: true });
     mkdirSync(path.join(root, "code", "2"));
-    reached = 0;
-    other = createServer((link) => {
-      reached += 1;
-      link.end(lineOf({ ok: true }));
-    });
-    other.listen(path.join(root, "code", "2", "out.sock"));
-    await once(other, "listening");
   });
 
   afterEach(() => {
-    other.close();
     rmSync(root, { recursive: true });
   });
 
@@ -537,6 +527,23 @@ describe("the folder a door is in", () => {
 
   // Only Linux opens a file without opening what is behind it.
   describe.runIf(process.platform === "linux")("on Linux", () => {
+    let other: Server;
+    let reached: number;
+
+    beforeEach(async () => {
+      reached = 0;
+      other = createServer((link) => {
+        reached += 1;
+        link.end(lineOf({ ok: true }));
+      });
+      other.listen(path.join(root, "code", "2", "out.sock"));
+      await once(other, "listening");
+    });
+
+    afterEach(() => {
+      other.close();
+    });
+
     it("leads to the socket that is there", async () => {
       const own = doorAt(path.join(root, "code", "2", "out.sock"));
       await expect(tell(own, { op: "look" }, 500)).resolves.toStrictEqual({
