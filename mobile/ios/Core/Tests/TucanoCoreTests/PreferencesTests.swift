@@ -456,3 +456,27 @@ struct TeamSaysTests {
         #expect(Arrival.Team(agents: 0, paused: false) == .nobody)
     }
 }
+
+@Suite("Whom the arrival introduces")
+struct ArrivalTeamTests {
+    private func agents(_ json: String) throws -> [Agent] { try JSONDecoder().decode([Agent].self, from: Data(json.utf8)) }
+    private func read(_ json: String) throws -> JSON { try JSONDecoder().decode(JSON.self, from: Data(json.utf8)) }
+
+    @Test("the agents that answer this person and are still here, and no one without an AI service")
+    func team() throws {
+        let arrival = try #require(Arrival(try read(#"{"arrival":{"agentIds":["b","gone","old","a"]}}"#)))
+        let here = try agents(#"[{"id":"a"},{"id":"b"},{"id":"old","archived":true},{"id":"other"}]"#)
+        #expect(arrival.team(among: here, off: nil).map(\.id) == ["b", "a"])
+        #expect(arrival.team(among: here, off: .paused).map(\.id) == ["b", "a"])
+        #expect(arrival.team(among: here, off: .service).isEmpty)
+    }
+
+    @Test("read again, it is what the server says now, and an answer that can't be read changes nothing")
+    func again() throws {
+        let was = try #require(Arrival(try read(#"{"arrival":{"agentIds":[],"byId":"p"}}"#)))
+        #expect(Arrival.after(try read(#"{"agentIds":["a"],"byId":"p"}"#), was: was)?.agentIds == ["a"])
+        // They wrote something, or closed it on another device.
+        #expect(Arrival.after(.null, was: was) == nil && Arrival.after(nil, was: was) == nil)
+        for odd in ["{}", "3", "[]", #"{"agentIds":"a"}"#] { #expect(Arrival.after(try read(odd), was: was) == was) }
+    }
+}

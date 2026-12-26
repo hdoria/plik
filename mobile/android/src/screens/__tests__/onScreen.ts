@@ -64,6 +64,9 @@ export interface Props {
   children?: ReactNode
   title?: string
   label?: string
+  text?: string
+  message?: string
+  accessibilityLiveRegion?: string
   enabled?: boolean
   numberOfLines?: number
   maxLength?: number

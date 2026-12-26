@@ -49,12 +49,12 @@ export function serveWikiSources(pages: Pick<PostgresChatPages, 'onAccess' | 're
     if (await store.saveSchema(person.id, checked('wikiSaveSchema', params).text, now)) changed()
   })
   const curator = new PostgresWikiCuration(pool, options.service)
-  pages.register('wikiIngestAgain', async ({ person, params }) => {
-    await curator.generate(person.id, checked('wikiIngestAgain', params).id)
+  pages.register('wikiIngestAgain', async ({ person, params, stopped }) => {
+    await curator.generate(person.id, checked('wikiIngestAgain', params).id, stopped)
     changed()
   })
-  pages.register('wikiRedoChange', async ({ person, params }) => {
-    const count = await curator.redo(person.id, checked('wikiRedoChange', params).id)
+  pages.register('wikiRedoChange', async ({ person, params, stopped }) => {
+    const count = await curator.redo(person.id, checked('wikiRedoChange', params).id, stopped)
     changed()
     return count
   })

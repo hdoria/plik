@@ -448,21 +448,48 @@ const KEPT: Record<string, [string, RegExp][]> = {
   'an agent made with the Tuca is sent once, and one refused lets everything move again': [
     ['FirstAgent.swift', /guard !busy else \{ return \}\s+busy = true\s+defer \{ busy = false \}\s+do \{\s+_ = try await store\.createAgent\(/],
   ],
-  'the pause is said over the routines, and by VoiceOver as it begins': [
-    ['Store.swift', /var saysPaused: Bool \{ agentAccess\.saysPaused\(paused\) \}/],
-    ['Screens.swift', /struct RoutinesScreen: View \{(?:(?!\n\}\n)[\s\S])*\n {8}List \{\n\s+if store\.saysPaused \{ PausedNow\(\)/],
-    ['Screens.swift', /struct RoutinesScreen: View \{(?:(?!\n\}\n)[\s\S])*\n {8}\.announces\(store\.saysPaused \? PausedNow\.words : nil\)/],
-    ['Paused.swift', /static var words: String \{ String\(localized: "Os agentes estão pausados agora\."\) \}/],
-    ['Paused.swift', /\.onChange\(of: words\) \{ if shown, let words \{ UIAccessibility\.post\(notification: \.announcement, argument: words\) \} \}/],
+  'why no agent answers is said over the routines, and by VoiceOver as it begins': [
+    ['Store.swift', /var agentsOff: AgentAccess\.Off\? \{ agentAccess\.off\(paused: paused\) \}/],
+    ['Screens.swift', /struct RoutinesScreen: View \{(?:(?!\n\}\n)[\s\S])*\n {8}List \{\n\s+if let off = store\.agentsOff \{ PausedNow\(off: off\)/],
+    ['Screens.swift', /struct RoutinesScreen: View \{(?:(?!\n\}\n)[\s\S])*\n {8}\.announces\(store\.agentsOff\?\.words\)/],
+    ['Paused.swift', /case \.paused: String\(localized: "Os agentes estão pausados agora\."\)\s+case \.service: String\(localized: "Agentes não respondem neste servidor agora\."\)/],
+    ['Paused.swift', /struct PausedNow: View \{(?:(?!\n\}\n)[\s\S])*Text\(off\.words\)/],
   ],
-  'the arrival follows the pause': [
-    ['Onboarding.swift', /switch Arrival\.Team\(agents: team\.count, paused: store\.saysPaused\) \{/],
-    ['Onboarding.swift', /case \.paused: said\.append\(PausedNow\.words\)\n/],
+  // The iPhone keeps every tab it opened on screen, seen or not. What changed under another tab is read in its place later.
+  'what changes on screen is heard only in the tab that is shown, and changing tabs says nothing old': [
+    ['Paused.swift', /struct Announces: ViewModifier \{\n    let words: String\?\n    @Environment\(\\\.tabShown\) private var tabShown\b/],
+    ['Paused.swift', /func body\(content: Content\) -> some View \{\n\s+content\n\s+\.onAppear \{ shown = true \}\n\s+\.onDisappear \{ shown = false \}\n\s+\.onChange\(of: words\) \{ if shown, tabShown, let words \{ UIAccessibility\.post\(notification: \.announcement, argument: words\) \} \}\n {4}\}/],
+    ['Root.swift', /\.environment\(\\\.tabShown, tab == i\)/],
+    ['Chat.swift', /@Entry var tabShown = true/],
+    ['Chat.swift', /^(?![\s\S]*(?:UIAccessibility\.post|AccessibilityNotification))[\s\S]*\.announces\(draft\.leaveCleared \? Self\.leaveCleared : nil\)/],
+  ],
+  'a routine runs now only while an agent would do it, and a tap that comes too late says why it did not': [
+    ['Store.swift', /func runs\(_ r: Routine\) -> Bool \{ canEdit\(r\) && agentsOff == nil \}/],
+    ['Store.swift', /func run\(_ r: Routine\) async \{ await perform\(\.runRoutine\(r\.id\), failed: String\(localized: "Não consegui rodar a rotina\."\)\) \}/],
+    ['Screens.swift', /\n( *)if store\.runs\(r\) \{\n\s+Button\("Rodar agora"[^\n]*store\.run\(r\)[^\n]*\n\1\}/],
+  ],
+  'who answers whom an invite brought is read again when that changes, and an older read is left': [
+    ['Store.swift', /case \.agent\(let a\):(?:(?!\n {8}case )[\s\S])*readArrival\(\)/],
+    ['Store.swift', /case \.people\(let list, let gone\):(?:(?!\n {8}case )[\s\S])*readArrival\(\)/],
+    ['Store.swift', /case \.ai:(?:(?!\n {8}case )[\s\S])*readArrival\(\)/],
+    ['Store.swift', /arrival = snap\.arrival\s+arrivalReads\.told\(\)/],
+    ['Store.swift', /if newsMeanwhile \{(?:(?!\n {12}\}\n)[\s\S])*readArrival\(\)/],
+    ['Store.swift', /newsMeanwhile = true\n\s+guard arrival != nil, phase == \.live, serves\("arrival"\), arrivalReads\.ask\(\) else \{ return \}/],
+    ['Store.swift', /guard !stopped, phase == \.live, let was = arrival else \{ return \}\s+if keep, case \.success\(let answer\) = came \{ arrival = Arrival\.after\(answer, was: was\) \}\s+if again \{ await readArrival\(\) \}/],
+  ],
+  'the arrival follows the pause and the AI service': [
+    ['Onboarding.swift', /var team: \[Agent\] \{ arrival\?\.team\(among: store\.agents, off: store\.agentsOff\) \?\? \[\] \}/],
+    ['Onboarding.swift', /switch Arrival\.Team\(agents: team\.count, paused: store\.agentsOff == \.paused\) \{/],
+    ['Onboarding.swift', /case \.paused: said\.append\(AgentAccess\.Off\.paused\.words\)\n/],
+    ['Onboarding.swift', /case \.nobody:\s+said\.append\(String\(localized: "Ainda não há agente que responda a você\."\)\)/],
     ['Onboarding.swift', /struct TeamStep: View \{(?:(?!\n\}\n)[\s\S])*\n\s+Text\(words\)\n(?:(?!\n\}\n)[\s\S])*\n {8}\.announces\(words\)/],
   ],
-  'what to ask an agent first waits for the pause to end, and the notice over the field is said': [
-    ['Chat.swift', /struct Hello: View \{(?:(?!\n\}\n)[\s\S])*let examples = [^\n]*\|\| store\.pausedOver\(conversationId, thread: nil\) \? \[\] : /],
-    ['Paused.swift', /struct PausedOver: View \{(?:(?!\n\}\n)[\s\S])*\n {8}\.announces\(paused \? words : nil\)/],
+  'what to ask an agent first waits for one to answer, and the notice over the field is said': [
+    ['Store.swift', /return agentAccess\.offOver\(alone: alone, paused: replyBook\.pausedOver\(conversationId, thread: thread, alone: alone\)\)/],
+    ['Paused.swift', /case \.paused: String\(localized: "Os agentes estão pausados\. Suas mensagens para [^\n]*\n\s+case \.service: String\(localized: "Agentes não respondem neste servidor agora\. Suas mensagens para /],
+    ['Paused.swift', /struct PausedMention: View \{(?:(?!\n\}\n)[\s\S])*if let off = store\.agentsOff, store\.offOver\(conversationId, thread: thread\) == nil \{\s+Text\(off\.words\)/],
+    ['Chat.swift', /struct Hello: View \{(?:(?!\n\}\n)[\s\S])*let examples = [^\n]*\|\| store\.offOver\(conversationId, thread: nil\) != nil \? \[\] : /],
+    ['Paused.swift', /struct PausedOver: View \{(?:(?!\n\}\n)[\s\S])*\n {8}\.announces\(said\)/],
   ],
   'a text saved longer than its field stays whole': [
     ['Join.swift', /onChange\(of: name\) \{ before, now in name = limited\(before, now, max: 60, saved: store\.me\?\.name \?\? ""\) \}/],

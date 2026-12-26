@@ -402,25 +402,25 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
       store.conversations.find((c) => !c.isChannel && c.name === agent.id)
         ?.id ?? "";
     await waitFor("the conversation", () => direct(member) !== "");
-    const said = (store: PhoneStore): boolean[] => [
+    const said = (store: PhoneStore): unknown[] => [
       store.isAdmin,
       store.paused,
-      store.pausedOver(direct(store), null),
-      store.saysPaused,
+      store.offOver(direct(store), null),
+      store.agentsOff,
     ];
-    expect(said(member)).toStrictEqual([false, false, false, false]);
+    expect(said(member)).toStrictEqual([false, false, null, null]);
 
     await owner.setPaused(true);
     await waitFor("the pause to arrive", () => member.paused);
-    expect(said(member)).toStrictEqual([false, true, true, true]);
+    expect(said(member)).toStrictEqual([false, true, "paused", "paused"]);
     const opened = await phone(key);
-    expect(said(opened)).toStrictEqual([false, true, true, true]);
+    expect(said(opened)).toStrictEqual([false, true, "paused", "paused"]);
 
     await owner.setPaused(false);
     await waitFor("the pause to end", () => !member.paused && !opened.paused);
-    expect(said(member)).toStrictEqual([false, false, false, false]);
+    expect(said(member)).toStrictEqual([false, false, null, null]);
     const again = await phone(key);
-    expect(said(again)).toStrictEqual([false, false, false, false]);
+    expect(said(again)).toStrictEqual([false, false, null, null]);
   }, 60_000);
 
   it("ends on what the server has when an answer is lost, and says no refusal", async () => {

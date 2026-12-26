@@ -363,14 +363,17 @@ describe("the readings of a server", () => {
           waitMs: 1200,
         })
       );
-      // The first reads for a second and a half. The second waits for its
-      // turn. The third waits for a reader to be free, and gets one when the
-      // second gives up: by then its own wait is over too.
+      // The first reads for a second and a half. The second and the third
+      // wait in line behind it, each by its own clock.
       const first = documentReader(slower)("a.txt", file);
       const second = documentReader(slower)("b.txt", file);
       const third = documentReader(slower)("c.txt", file);
-      await expect(second).rejects.toThrow(BUSY);
-      await expect(third).rejects.toThrow(BUSY);
+      // Both waited for from the start: either may give up first, and one that
+      // nobody waits for yet fails the whole run.
+      await Promise.all([
+        expect(second).rejects.toThrow(BUSY),
+        expect(third).rejects.toThrow(BUSY),
+      ]);
       await expect(first).resolves.toBe("read a.txt");
     },
     LONG

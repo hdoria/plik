@@ -10,6 +10,7 @@ import type {
   Conversation,
   Message,
 } from "../../../shared/types";
+import { radioKeys } from "../radio-keys";
 import { call } from "../rpc";
 import { serves } from "../served";
 import {
@@ -21,6 +22,7 @@ import {
   useStore,
 } from "../store";
 import type { State } from "../store";
+import { useWayBack } from "../way-back";
 
 import "../channel-answers.css";
 
@@ -109,6 +111,7 @@ export const ChannelAnswersField = ({
       label: L("ui.channelAnswers.auto"),
     },
   ] as const;
+  const wayBack = useWayBack<Answering>();
   const pick = (answers: ChannelAnswers): void => {
     if (answers === value.answers) {
       onChange(value);
@@ -116,7 +119,8 @@ export const ChannelAnswersField = ({
     }
     const [first] = options;
     onChange(
-      answers === "lead" ? { agentId: first?.id, answers } : { answers }
+      wayBack(value.answers, value, answers) ??
+        (answers === "lead" ? { agentId: first?.id, answers } : { answers })
     );
   };
   return (
@@ -124,7 +128,12 @@ export const ChannelAnswersField = ({
       <span className="field__label" id={title}>
         {L("ui.channelAnswers.title")}
       </span>
-      <div aria-labelledby={title} className="choices" role="radiogroup">
+      <div
+        aria-labelledby={title}
+        className="choices"
+        role="radiogroup"
+        {...radioKeys("picks")}
+      >
         {choices.map((c) => (
           <button
             aria-checked={value.answers === c.answers}

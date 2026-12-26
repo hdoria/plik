@@ -200,7 +200,8 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
       return page
     }
 
-    // The owner pairs a browser, opens the page from the sidebar and picks the dark theme.
+    // The owner pairs a browser, opens the page from the sidebar and picks the dark theme, from the keyboard: the arrows
+    // go over the other one and save nothing, and Space saves.
     const owner = await context()
     const ownerWatch = watch(owner)
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
@@ -210,7 +211,14 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await owner.locator(FIELD).waitFor()
     await openPeople(owner)
     expect(await card(owner, 'Seu acesso').innerText()).toContain('Dono')
-    await card(owner, 'Aparência').getByRole('radio', { name: 'Escuro' }).click()
+    const themes = card(owner, 'Aparência').getByRole('radiogroup', { name: 'Tema' })
+    await themes.getByRole('radio', { checked: true }).focus()
+    await owner.keyboard.press('ArrowRight')
+    await owner.keyboard.press('ArrowRight')
+    await expect(themes.locator(':focus').textContent()).resolves.toBe('Escuro')
+    await expect(themes.getByRole('radio', { checked: true }).textContent()).resolves.toBe('Do sistema')
+    expect(ownerWatch.methods).not.toContain('setMyTheme')
+    await owner.keyboard.press('Space')
     await expect.poll(() => theme(owner)).toBe('dark')
 
     // A member and an admin come in with the links the owner copied.
@@ -338,7 +346,9 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await inTeam.getByRole('tab', { name: /O que a equipe dá/ }).click()
     await inTeam.getByRole('checkbox', { name: '#geral' }).check()
     // The server away, as a browser meets it: the window stays, with what was ticked, and says so.
-    await owner.route('**/rpc?*', (route) => (['setTeamGrants', 'teams'].includes(route.request().postDataJSON()?.method) ? route.abort() : route.fallback()))
+    // The route stays on: taking it off makes Playwright let go of a request on its way, which then fails in the context's route with "Route is already handled!".
+    let away = true
+    await owner.route('**/rpc?*', (route) => (away && ['setTeamGrants', 'teams'].includes(route.request().postDataJSON()?.method) ? route.abort() : route.fallback()))
     await inTeam.getByRole('button', { name: 'Salvar' }).click()
     await inTeam.getByText('O servidor não confirmou a mudança.').waitFor()
     await inTeam.getByText('O servidor não está respondendo.').waitFor()
@@ -347,7 +357,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     // Asked while the server is still away: once it is back, the page may read the list by itself before the click.
     await inTeam.getByRole('button', { name: 'Tentar de novo' }).click()
     await expect(inTeam.getByText('O servidor não está respondendo.').isVisible()).resolves.toBeTruthy()
-    await owner.unroute('**/rpc?*')
+    away = false
     await inTeam.getByText('O servidor não está respondendo.').waitFor({ state: 'detached' })
     await inTeam.getByRole('button', { name: 'Salvar' }).click()
     await inTeam.getByRole('tab', { name: 'O que a equipe dá (1)' }).waitFor()

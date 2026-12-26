@@ -20498,7 +20498,7 @@
       "count": 3
     },
     "no-nested-ternary": {
-      "count": 37
+      "count": 36
     },
     "no-plusplus": {
       "count": 3
@@ -43841,16 +43841,7 @@
   },
   "test/platform.test.ts": {
     "curly": {
-      "count": 3
-    },
-    "no-await-in-loop": {
-      "count": 1
-    },
-    "no-plusplus": {
-      "count": 1
-    },
-    "no-promise-executor-return": {
-      "count": 1
+      "count": 2
     },
     "no-template-curly-in-string": {
       "count": 1
@@ -43861,9 +43852,6 @@
     "prefer-template": {
       "count": 2
     },
-    "promise/param-names": {
-      "count": 1
-    },
     "require-unicode-regexp": {
       "count": 6
     },
@@ -43871,9 +43859,6 @@
       "count": 9
     },
     "typescript/strict-boolean-expressions": {
-      "count": 1
-    },
-    "typescript/strict-void-return": {
       "count": 1
     },
     "unicorn/consistent-function-scoping": {
@@ -43901,7 +43886,7 @@
       "count": 4
     },
     "vitest/prefer-to-be-truthy": {
-      "count": 3
+      "count": 2
     }
   },
   "test/policy.test.ts": {

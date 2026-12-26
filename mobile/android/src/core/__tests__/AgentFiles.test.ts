@@ -157,7 +157,7 @@ describe('the leave the person gave', () => {
 test.each([
   ['Chat.swift', 'other agents, or another computer, take the leave back', /let offer = store\.fileOffer\(draft, in: conversationId\)[\s\S]*\.onChange\(of: offer\?\.leave\) \{ draft\.offered\(offer\?\.leave\) \}/],
   ['Chat.swift', 'whose words changed them is told from what is written', /\.onChange\(of: draft\.text\) \{ draft\.offered\(offer\?\.leave\) \}/],
-  ['Chat.swift', 'a screen reader hears that it went', /\.onChange\(of: draft\.leaveCleared\) \{ if draft\.leaveCleared \{ UIAccessibility\.post\(notification: \.announcement, argument: Self\.leaveCleared\)/],
+  ['Chat.swift', 'a screen reader hears that it went', /\.announces\(draft\.leaveCleared \? Self\.leaveCleared : nil\)/],
   ['Chat.swift', 'leaving the conversation takes it back', /\.onDisappear \{ dictation\.stop\(\); draft\.leave = nil \}/],
   ['Chat.swift', 'it is checked again as the message goes', /guard draft\.beginSend\(\)[^}]*\}[^}]*draft\.offered\(store\.fileOffer\(draft, in: conversationId\)\?\.leave\)[^}]*store\.queue\(draft/],
   ['Offline.swift', 'it is kept with the message', /offline\.put\(PendingSend\(draft, to: conversation, thread: thread\)\)/],

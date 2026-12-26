@@ -109,7 +109,7 @@ beforeEach(async () => {
         conversations: [{ id: 'c', kind: 'channel', name: 'team', members: ['a'] }],
         inbox: server.inbox,
         settings: { ...server.settings },
-        postgres: { ...server.postgres, ...(server.methods && { methods: server.methods }), agents: { service: 'available', manage: false } },
+        postgres: { agents: { service: 'available', manage: false }, ...server.postgres, ...(server.methods && { methods: server.methods }) },
         ...server.snapshot,
       }
     }
@@ -2714,7 +2714,7 @@ describe('the pause, for who is not an administrator', () => {
     }
     await store.reload()
   })
-  const said = (): boolean[] => [store.paused, ...['d', 'c', 'p'].map((id) => store.pausedOver(id, null))]
+  const said = (): boolean[] => [store.paused, ...['d', 'c', 'p'].map((id) => store.offOver(id, null) === 'paused')]
 
   test('shows as it opens and as it changes, and goes with it', async () => {
     expect([store.isAdmin, ...said()]).toEqual([false, false, false, false, false])
@@ -2732,17 +2732,52 @@ describe('the pause, for who is not an administrator', () => {
     expect(said()).toEqual([false, false, false, false])
   })
 
-  test('is why no agent answers only while an AI service is here', async () => {
-    await news({ type: 'agent_access', access: { service: 'available', manage: false } })
-    expect(store.saysPaused).toBe(false)
+  /** Why no agent answers: everywhere, with an agent alone, in a channel, and with a person. */
+  const why = (): unknown[] => [store.agentsOff, ...['d', 'c', 'p'].map((id) => store.offOver(id, null))]
+
+  test('is why no agent answers only while an AI service is here, and each changes with the app open', async () => {
+    const mine = Routine.decode({ id: 'r1', name: 'r1', agentId: 'a', owner: 'me' })
+    const theirs = Routine.decode({ id: 'r2', name: 'r2', agentId: 'a', scope: 'channel' })
+    const runs = (): boolean[] => [store.runs(mine), store.runs(theirs)]
+    const access = (service: string) => news({ type: 'agent_access', access: { service, manage: false } })
+    await access('available')
+    expect([why(), runs()]).toEqual([[null, null, null, null], [true, false]])
     await news({ type: 'agents_paused', paused: true })
-    expect(store.saysPaused).toBe(true)
-    await news({ type: 'agent_access', access: { service: 'unavailable', manage: false } })
-    expect(store.saysPaused).toBe(false)
-    await news({ type: 'agent_access', access: { service: 'available', manage: false } })
-    expect(store.saysPaused).toBe(true)
+    expect([why(), runs()]).toEqual([['paused', 'paused', null, null], [false, false]])
+    await access('unavailable')
+    expect([why(), runs()]).toEqual([['service', 'service', null, null], [false, false]])
     await news({ type: 'agents_paused', paused: false })
-    expect(store.saysPaused).toBe(false)
+    expect([why(), runs()]).toEqual([['service', 'service', null, null], [false, false]])
+    await access('available')
+    expect([why(), runs()]).toEqual([[null, null, null, null], [true, false]])
+  })
+
+  test('leaves the screens as they were where the server does not say whether an AI service is here', async () => {
+    const mine = Routine.decode({ id: 'r1', name: 'r1', agentId: 'a', owner: 'me' })
+    const unsaid: Record<string, Json>[] = [{ type: 'agent_access', access: { manage: false } }, { type: 'agent_access' }]
+    for (const event of unsaid) {
+      await news(event)
+      expect([why(), store.runs(mine)]).toEqual([[null, null, null, null], true])
+    }
+    server.postgres = { agents: { service: 'unavailable', manage: false } }
+    await store.reload()
+    expect(why()).toEqual(['service', 'service', null, null])
+    // One that can't be read says nothing new, and one that comes without it takes it back.
+    const others = line.call
+    line.call = (name, params) => { if (name === 'snapshot') throw new Error('no line'); return others(name, params) }
+    await store.reload()
+    expect(why()).toEqual(['service', 'service', null, null])
+    line.call = others
+    server.postgres = {}
+    await store.reload()
+    expect(why()).toEqual([null, null, null, null])
+  })
+
+  test('that comes as "Rodar agora" is tapped is what the app says, and not that it ran', async () => {
+    const others = line.call
+    line.call = (name, params) => { if (name === 'runRoutine') throw new Refused('Os agentes estão pausados.'); return others(name, params) }
+    await store.run(Routine.decode({ id: 'r1', name: 'r1', agentId: 'a', owner: 'me' }))
+    expect([store.problem, store.notice]).toEqual(['Não consegui rodar a rotina. Os agentes estão pausados.', null])
   })
 })
 
@@ -2810,6 +2845,101 @@ describe('the first opening', () => {
     await store.reload()
     expect(store.firstSetup).toEqual({ agentId: null, later: false })
     expect(store.arrival).toEqual({ agentIds: ['a'], byId: 'p' })
+  })
+
+  describe('who answers whom an invite brought', () => {
+    let answers: { bring: (body: Json) => Promise<void>; lose: () => Promise<void> }[]
+    beforeEach(async () => {
+      server.methods?.push('arrival')
+      server.postgres = { agents: { service: 'unavailable', manage: false }, arrival: { agentIds: [], byId: 'p' } }
+      answers = []
+      const others = line.call
+      line.call = (name, params) => {
+        const known = others(name, params)
+        if (name !== 'arrival') return known
+        return new Promise((done, fail) => answers.push({ bring: (body) => { done(body); return settled() }, lose: () => { fail(new Error('the line went')); return settled() } }))
+      }
+      await store.reload()
+      server.calls = []
+    })
+    const connected = async (): Promise<void> => {
+      await news({ type: 'ai' })
+      await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
+      await news({ type: 'agent_access', access: { service: 'available', manage: false } })
+      await news({ type: 'agent', agent: { id: 'a', name: 'Ana' } })
+    }
+
+    test('is read again when an AI service is connected, once at a time, and the last read stays', async () => {
+      expect([store.agentsOff, store.arrival?.agentIds]).toEqual(['service', []])
+      await connected()
+      expect(asked('arrival')).toHaveLength(1)
+      await answers[0]!.bring({ agentIds: [], byId: 'p' })
+      expect(asked('arrival')).toHaveLength(2)
+      await answers[1]!.bring({ agentIds: ['a'], byId: 'p' })
+      expect([asked('arrival').length, store.agentsOff, store.arrival]).toEqual([2, null, { agentIds: ['a'], byId: 'p' }])
+    })
+
+    test.each<[string, Record<string, Json>]>([
+      ['an AI service', { type: 'ai' }],
+      ['the people', { type: 'people', people: [{ id: 'me', name: 'Me' }] }],
+      ['an agent', { type: 'agent', agent: { id: 'a', name: 'Ana' } }],
+    ])('is read again with news of %s, and after the whole state that was on its way when it came', async (_, event) => {
+      await news(event)
+      await answers[0]!.bring({ agentIds: ['a'], byId: 'p' })
+      expect([asked('arrival').length, store.arrival?.agentIds]).toEqual([1, ['a']])
+      let state = (): void => {}
+      const others = line.call
+      line.call = (name, params) => {
+        const known = others(name, params)
+        return name === 'snapshot' ? new Promise((done) => { state = () => done(known) }) : known
+      }
+      await line.hear({ kind: 'down' })
+      void line.hear({ kind: 'hello', client: 'y' })
+      await settled()
+      await news(event)
+      expect(asked('arrival')).toHaveLength(1)
+      state()
+      await settled()
+      expect([store.phase, asked('arrival').length, store.arrival?.agentIds]).toEqual(['live', 2, []])
+    })
+
+    test('stays as it was without an answer that can be read, and nothing is said', async () => {
+      const was = store.arrival
+      await news({ type: 'ai' })
+      await answers[0]!.lose()
+      await news({ type: 'ai' })
+      await answers[1]!.bring({})
+      expect([store.arrival, store.problem]).toEqual([was, null])
+    })
+
+    test('is over when the server says so, and is asked for no more', async () => {
+      await news({ type: 'ai' })
+      await answers[0]!.bring(null)
+      await news({ type: 'ai' })
+      expect([store.arrival, asked('arrival').length]).toEqual([null, 1])
+    })
+
+    test('gives way to a whole state that came meanwhile, and to a sign out', async () => {
+      await news({ type: 'ai' })
+      server.postgres.arrival = { agentIds: ['a'], byId: 'p' }
+      await store.reload()
+      await answers[0]!.bring({ agentIds: [], byId: 'p' })
+      expect(store.arrival?.agentIds).toEqual(['a'])
+      await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+      await answers[1]!.bring({ agentIds: ['b'], byId: 'p' })
+      expect(store.arrival).toBeNull()
+    })
+
+    test('is not asked for where the server has no such method, nor for who no invite brought', async () => {
+      server.methods = server.methods?.filter((name) => name !== 'arrival')
+      await store.reload()
+      await connected()
+      server.methods?.push('arrival')
+      server.postgres = {}
+      await store.reload()
+      await connected()
+      expect(asked('arrival')).toEqual([])
+    })
   })
 
   test('is put off, and closed, by its own methods', async () => {

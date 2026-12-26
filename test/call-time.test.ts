@@ -1,11 +1,15 @@
 // How long whoever asked a model waits for it (src/core/ai/call-time.ts): its
 // own time, and apart from it what it waits for its turn in a subscription.
-import { once } from "node:events";
+import { getEventListeners, once } from "node:events";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { askAloud, askOnce, CallTime } from "../src/core/ai/call-time";
-import type { ReplyOutcome, ReplyRequest } from "../src/core/ai/service";
+import type {
+  AgentService,
+  ReplyOutcome,
+  ReplyRequest,
+} from "../src/core/ai/service";
 
 const SECOND = 1000;
 const half = (): number => 50;
@@ -109,6 +113,29 @@ describe("the time a call to a model has", () => {
     expect(signal().aborted).toBeTruthy();
     await expect(answer).resolves.toMatchObject({ ok: false });
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("asks nothing once whoever asked gave up", async () => {
+    const reply = vi.fn<AgentService["reply"]>();
+    await expect(
+      askOnce(
+        { model: "fake", reply },
+        { input: [], instructions: "", maxOutputTokens: 1 },
+        AbortSignal.abort()
+      )
+    ).resolves.toStrictEqual({ ok: false, reason: "timeout", unsent: true });
+    expect(reply).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("listens no more once it was answered, to a signal that goes on", async () => {
+    const { answer, says, signal } = asked(new AbortController().signal);
+    const heard = signal();
+    expect(getEventListeners(heard, "abort")).toHaveLength(1);
+    says({ cut: false, ok: true, text: "Hi" });
+    await answer;
+    expect(getEventListeners(heard, "abort")).toStrictEqual([]);
+    expect(heard.aborted).toBeFalsy();
   });
 
   it("counts every wait of one answer toward the same limit", () => {

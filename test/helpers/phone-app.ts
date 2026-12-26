@@ -112,10 +112,24 @@ export interface PhoneMessage {
   text: string;
 }
 
+/** A memory of an agent, as the app read it. */
+export interface PhoneMemory {
+  by: string;
+  edited: boolean;
+  id: string;
+  text: string;
+}
+
 export interface PhoneShelf {
+  /** Someone else got there first: `editing` or `removing` is how it is now. */
+  changedSince: boolean;
+  edit: (memory: PhoneMemory, text: string) => Promise<boolean>;
+  editing: PhoneMemory | null;
   failed: boolean;
-  list: { memories: { text: string }[] } | null;
+  list: { memories: PhoneMemory[] } | null;
   load: () => Promise<void>;
+  remove: (memory: PhoneMemory) => Promise<boolean>;
+  removing: PhoneMemory | null;
 }
 
 /** What a routine on the phone's screen can look up. */
@@ -247,6 +261,8 @@ export interface PhoneWikiDesk {
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
   agents: PhoneAgent[];
+  /** Why no agent answers now: what the routines, the arrival and the @ say. */
+  agentsOff: "paused" | "service" | null;
   allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
   arrival: { agentIds: string[]; byId: string | null } | null;
   /** The questions in Today that wait for this person. */
@@ -307,10 +323,14 @@ export interface PhoneStore {
   messages: ReadonlyMap<string, PhoneMessage>;
   notice: string | null;
   offline: { pending: PhoneSend[] };
+  /** Why no agent answers here, when it is said over the field. */
+  offOver: (
+    conversationId: string,
+    thread: string | null
+  ) => "paused" | "service" | null;
   /** This conversation came on screen. */
   opened: (conversationId: string) => void;
   paused: boolean;
-  pausedOver: (conversationId: string, thread: string | null) => boolean;
   phase: string;
   problem: string | null;
   proposals: (conversationId?: string) => PhoneReply[];
@@ -337,8 +357,6 @@ export interface PhoneStore {
   setMyName: (name: string) => Promise<void>;
   setMyPicture: (picture: string | null) => Promise<void>;
   setPaused: (paused: boolean) => Promise<void>;
-  /** The pause is why no agent answers: what the routines, the arrival and the @ say. */
-  saysPaused: boolean;
   servesSources: boolean;
   settings: { raw: Record<string, unknown> };
   skillDesk: (existing: PhoneSkill | null) => PhoneSkillDesk;
@@ -355,6 +373,8 @@ export interface PhoneStore {
     was: PhoneAgentFields,
     now: PhoneAgentFields
   ) => Promise<void>;
+  /** The person this phone is. */
+  you: string | null;
 }
 
 /** The AI accounts connected, as one of the two readings brings them. */
@@ -437,7 +457,7 @@ export interface PhoneApp {
     ): PhoneLink;
   };
   MemoryShelf: new (
-    server: { request: PhoneLink["call"]; you: string },
+    server: Pick<PhoneStore, "request" | "you">,
     agentId: string | null
   ) => PhoneShelf;
   Pairing: {
