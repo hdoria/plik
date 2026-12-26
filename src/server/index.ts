@@ -718,11 +718,15 @@ function appPage(req: IncomingMessage, res: ServerResponse, url: URL, personId: 
 const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   window.__TUCANO_WEB__ = true
   window.__TUCANO_ACCOUNT__ = false
-  // The opening screen, still the server's own before the app's script runs: past a while, it says so.
-  setTimeout(() => {
+  // The opening screen, still the server's own before the app's script runs: past eight seconds from the page's start,
+  // it says that it's slow. On a slow network this script comes later than that, with the screen not in the page yet,
+  // and waits for the page to be read. DOMContentLoaded would be too late: it waits for the app's script.
+  const saySlow = () => {
     const wait = document.querySelector('.boot-wait')
     if (wait) wait.classList.add('is-slow')
-  }, ${BOOT_SLOW_MS})
+    else if (document.readyState === 'loading') document.addEventListener('readystatechange', saySlow, { once: true })
+  }
+  setTimeout(saySlow, Math.max(0, ${BOOT_SLOW_MS} - performance.now()))
   ${ACCESS_SHIM}
   ${RELOAD_SHIM}
   access.unread = true
