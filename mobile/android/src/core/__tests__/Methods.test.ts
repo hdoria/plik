@@ -248,6 +248,14 @@ it("inviting, the iPhone's screens do what the core decides", () => {
   expect(screen).not.toMatch(/UIPasteboard\.general\.(?:url|string) = /)
 })
 
+// The phone's language may be another one. Android's follow the app's by themselves (L10n.locale).
+it("inviting, the iPhone's screens say every date in the language of the account", () => {
+  const screen = readFileSync(join(mobile, 'ios/Tucano/Invites.swift'), 'utf8')
+  const dates = screen.split('\n').filter((line) => /\.formatted\(|DateFormatter|style: \.(?:date|time|relative)/.test(line))
+  expect(dates).toHaveLength(2)
+  expect(dates.filter((line) => !line.includes('.locale(Spoken.shared.locale))'))).toEqual([])
+})
+
 it.each([
   ['iPhone', 'ios/Tucano/People.swift', /if let rights = access\.rights\(store\.me\), rights\.shares, store\.serves\("sharedInvite"\) \{ SharedInviteCard\(store: store, rights: rights\) \}/],
   ['Android', 'android/src/screens/People.tsx', /\{rights\?\.shares === true && store\.serves\('sharedInvite'\) \? <SharedInviteCard rights=\{rights\} \/> : null\}/],
