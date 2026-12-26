@@ -116,7 +116,7 @@ const visit = async (
   if (!page) {
     throw new Error("There is no browser");
   }
-  // Less than the test has: a page that doesn't get there says what it was waited for.
+  // Less than the test has, for a page that doesn't get there to say what was being waited for.
   page.setDefaultTimeout(60_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -637,7 +637,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       }
     );
 
-    // What the wait above says when the list doesn't go back, which is all there is to tell what happened by.
+    // The wait above, when the list doesn't go back: what it says is the only clue to what happened.
     it("says where the list was, and the place kept, when what is waited for never comes", async () => {
       await visit("web", async (page) => {
         await readUpTo(page, "long-200");
