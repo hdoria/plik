@@ -18,7 +18,8 @@ const css = ["styles", "desktop", "rail", "skins", "leve", "completo"]
   .join("\n");
 
 const page = (app: string, sidebar: string): string => `
-  <!doctype html><html data-os="mac"><style>${css}</style>
+  <!doctype html><html data-os="mac">
+  <meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style>
   <div class="app ${app}"><aside class="sidebar">${sidebar}</aside><main class="main"></main></div>`;
 
 const WITH_RAIL = `
@@ -259,6 +260,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))("the rail", () => {
           `<nav class="rail">${names.map(row).join("")}</nav>`
         )
       );
+      await expect(touch.evaluate(() => innerWidth)).resolves.toBe(width);
       const written = await touch
         .locator(".rail__item")
         .evaluateAll((buttons) =>

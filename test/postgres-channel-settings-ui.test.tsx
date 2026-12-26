@@ -221,13 +221,12 @@ describe('a #name that only repeats the label', () => {
     const same = { ...channel, name: 'comissao-de-vendas', label: 'Comissão de Vendas' }
     emit({ type: 'conversation', conversation: same })
     await act(async () => { root.render(<><Sidebar /><ConversationView id="ch" /></>) })
-    const row = [...document.querySelectorAll('.nav-item')].find((item) => item.querySelector('.nav-item__label')?.textContent === same.label)
-    expect(row?.textContent).toBe(same.label)
-    expect(row?.querySelector('.nav-item__label')?.getAttribute('title')).toBe('Comissão de Vendas · #comissao-de-vendas')
+    const rows = () => [...document.querySelectorAll('.nav-item')].filter((item) => item.querySelector('.nav-item__label')?.textContent === same.label)
+    expect(rows().map((row) => row.textContent)).toStrictEqual([same.label])
+    expect(rows()[0]?.querySelector('.nav-item__label')?.getAttribute('title')).toBe('Comissão de Vendas · #comissao-de-vendas')
     expect(document.querySelector('.topbar__name')?.textContent).toBe(same.label)
-    // Another channel with the same label keeps its number in sight.
-    await act(async () => { emit({ type: 'conversation', conversation: { ...same, name: 'comissao-de-vendas-2' } }) })
-    expect(row?.querySelector('small')?.textContent).toBe('#comissao-de-vendas-2')
-    expect(document.querySelector('.topbar__name small')?.textContent).toBe('#comissao-de-vendas-2')
+    // A second channel with the same label keeps its number in sight.
+    await act(async () => { emit({ type: 'conversation', conversation: { ...same, id: 'other', name: 'comissao-de-vendas-2' } }) })
+    expect(rows().map((row) => row.querySelector('small')?.textContent)).toStrictEqual([undefined, '#comissao-de-vendas-2'])
   })
 })
