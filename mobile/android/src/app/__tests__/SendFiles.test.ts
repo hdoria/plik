@@ -58,7 +58,7 @@ const leave: FileLeave = { any: false, to: ['lia'] }
 
 let agents: Json[]
 let conversations: Json[]
-let postgres: Record<string, Json>
+let postgres: Record<string, Json> | null
 let role: string
 let computers: Json
 let computing: Json
@@ -332,6 +332,43 @@ describe.each([
     })
     answer = () => { throw doubt() }
   })
+  /** The first answer is lost, and the server says that it has the one asked for again. */
+  const onceLost = (): void => {
+    let asked = 0
+    answer = () => {
+      asked += 1
+      if (asked === 1) throw doubt()
+      return null
+    }
+  }
+
+  test('isn’t taken for another one with the same words: the server is asked for this one again, a single time', async () => {
+    whole = () => ({ messages: [written('read')] })
+    pages = () => ({ messages: [written('read')], since: 0 })
+    onceLost()
+    store.enqueue('d', null, 'read', media, leave)
+    await settled()
+    expect([store.offline.pending, store.problem, sent.length]).toEqual([[], null, 2])
+    expect(sent[1]).toEqual(sent[0])
+    // It is another one that is there, and this one's second answer is lost too.
+    pages = () => ({ messages: [written('ok')], since: 0 })
+    answer = () => { throw doubt() }
+    store.enqueue('d', null, 'ok', media)
+    await settled()
+    expect(sent).toHaveLength(4)
+    expect(store.offline.pending).toMatchObject([{ text: 'ok', state: 'failed', doubt: true }])
+    expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
+  })
+
+  test('is never sent twice by itself to a server that keeps no id', async () => {
+    postgres = null
+    await store.reload()
+    whole = () => ({ messages: [written('read')] })
+    pages = () => ({ messages: [written('read')], since: 0 })
+    store.enqueue('d', null, 'read', media)
+    await settled()
+    expect([store.offline.pending, store.problem, sent.length]).toEqual([[], null, 1])
+  })
 
   test('is looked for in the conversation, and stays in doubt when it isn’t there', async () => {
     store.enqueue('d', null, 'read', media)
@@ -344,8 +381,10 @@ describe.each([
   test('is found where the server wrote it without telling anyone, in a thread too', async () => {
     whole = () => ({ messages: [written('read')] })
     pages = () => ({ messages: [written('read')], since: 0 })
+    onceLost()
     store.enqueue('d', null, 'read', media)
     await settled()
+    onceLost()
     whole = () => ({ messages: [written('read'), written('again', { id: 'm10', threadId: 'root' })] })
     pages = () => ({ messages: [written('again', { id: 'm10', threadId: 'root' })], since: 0 })
     store.enqueue('d', 'root', 'again', media)
@@ -365,9 +404,11 @@ describe.each([
     const late = new Promise<void>((done) => { come = done })
     whole = () => late.then(() => ({ messages: [said('tip', from), written('Hi')], since: { d: from } }))
     pages = () => ({ messages: [said('tip', from), written('Hi')], since: from })
+    onceLost()
+    const lost = answer
     answer = () => {
-      void line.hear({ kind: 'hello', client: 'y' })
-      throw doubt()
+      if (sent.length === 1) void line.hear({ kind: 'hello', client: 'y' })
+      return lost()
     }
     store.enqueue('d', null, 'Hi', { images: [], docs: [] })
     await settled()
@@ -385,6 +426,7 @@ describe.each([
   test('stays in the queue when it was found and the whole state didn’t come to show it, and goes again with the same id', async () => {
     pages = () => ({ messages: [written('read')], since: 0 })
     whole = () => { throw new Offline() }
+    onceLost()
     store.enqueue('d', null, 'read', media)
     await settled()
     expect([store.phase, store.messages.size]).toEqual(['offline', 0])
@@ -395,8 +437,8 @@ describe.each([
     await settled()
     store.retryPending(store.offline.pending[0]!)
     await settled()
-    expect(sent).toHaveLength(2)
-    expect(sent[1]).toEqual(sent[0])
+    expect(sent).toHaveLength(3)
+    expect(new Set(sent.map((p) => JSON.stringify(p))).size).toBe(1)
     expect(store.offline.pending).toEqual([])
   })
 
@@ -422,6 +464,48 @@ describe.each([
     expect(sent).toHaveLength(3)
     expect([sent[1], sent[2]]).toEqual([sent[0], sent[0]])
     expect(store.offline.pending).toEqual([])
+  })
+
+  test('older than what the server remembers goes again only when the person says so, also when it was waiting for the line', async () => {
+    const weeks = (n: number) => vi.spyOn(Date, 'now').mockReturnValue(start + n * 7 * 24 * 60 * 60_000)
+    const start = Date.now()
+    store.enqueue('d', null, 'read', media)
+    await settled()
+    const item = store.offline.pending[0]!
+    // Asked to go again in time, with no line until it was too late.
+    store.phase = 'offline'
+    store.retryPending(item)
+    expect(item.state).toBe('queued')
+    const clock = weeks(1)
+    store.problem = null
+    answer = () => null
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect([sent.length, item.state, item.doubt]).toEqual([1, 'failed', true])
+    expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
+    store.retryPending(item)
+    await settled()
+    expect([sent.length, item.state]).toEqual([1, 'failed'])
+    store.retryPending(item, true)
+    store.retryPending(item, true)
+    await settled()
+    expect([sent.length, store.offline.pending]).toEqual([2, []])
+    // Gone while the person read the warning.
+    store.retryPending(Object.assign(item, { state: 'failed' }), true)
+    await settled()
+    expect([sent.length, store.offline.pending]).toEqual([2, []])
+    clock.mockRestore()
+  })
+
+  test('that never went goes however long it waited', async () => {
+    store.phase = 'offline'
+    store.enqueue('d', null, 'read', media)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 30 * 24 * 60 * 60_000)
+    answer = () => null
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect([sent.length, store.offline.pending]).toEqual([1, []])
+    clock.mockRestore()
   })
 
   test('keeps its id outside the queue, until the server has it', async () => {

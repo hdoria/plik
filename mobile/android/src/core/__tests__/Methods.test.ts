@@ -39,8 +39,8 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
  */
 const PASSED_ON: Record<string, string[]> = {
   iPhone: [
-    'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)', 'Store.swift: act(call.method)',
-    'Store.swift: act(method)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)',
+    'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)', 'Store.swift: act(method)',
+    'Store.swift: call(message)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: perform(call.method)',
     'Store.swift: request(call.method)', 'Store.swift: request(call.method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
     'Store.swift: request(method)', 'WikiDesk.swift: request(call)',
   ],
@@ -498,7 +498,14 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /func endArrival\(\) async \{ await tell\(\.endArrival\)/],
     ['Store.swift', /await change\(write, has: \{ told\.kept\(setup: self\.firstSetup, arrival: self\.arrival\) \}\)/],
     ['Store.swift', /case \.saved, \.left: return\s+case \.refused\(let why\): problem = "[^\n]*\\\(why\)"\s+case \.unsure: problem = unsureOfSetting\n/],
-    ['Store.swift', /var unsureOfSetting: String \{ String\(localized: "A resposta do servidor não chegou, e não deu para saber se a configuração foi salva\./],
+    ['Store.swift', /var unsureOfSetting: String \{ String\(localized: "Não deu para saber se a configuração foi salva\. Confira antes de tentar de novo\."/],
+  ],
+  'a change nobody can tell the end of blames no connection': [
+    ['Store.swift', /case \.unsure: throw Refusal\(String\(localized: "Não deu para saber se o perfil foi salvo\. Confira antes de tentar de novo\."\), offline: true\)/],
+    ['Store.swift', /let doubt = String\(localized: "Não deu para saber se deu certo\. Veja como está o conector antes de tentar de novo\."\)/],
+    ['AiAccountScreens.swift', /if desk\.unanswered \{ over\(String\(localized: "Ainda não deu para saber se o código foi aceito, /],
+    ['AiAccountScreens.swift', /if desk\.notArrived \{ Text\(notArrived\)[^\n]*UIAccessibility\.post\(notification: \.announcement, argument: notArrived\)/],
+    ['SkillScreens.swift', /case \.lost: String\(localized: "A skill ainda não aparece salva\. Tente de novo: [^\n]*\n\s+case \.unsure: String\(localized: "Não deu para saber se a skill foi salva\. Salve de novo: /],
   ],
   'a state asked for again waits for the one on its way': [
     ['Store.swift', /func reload\(\) async -> Bool \{\s+await reread\(\)\s+return await catchUp\(\)\s+\}/],
@@ -516,8 +523,9 @@ const KEPT: Record<string, [string, RegExp][]> = {
   ],
   // What becomes of a send is the Core's to say (AgentFilesTests.swift, OutgoingTests.swift); the Store of Android has these in SendFiles.test.ts.
   'a message whose answer says nothing sure is looked for, and stays in doubt with its own id': [
-    ['Store.swift', /return \.refused\n {12}\}\n[^\n]*\n {12}let end = await outgoing\.lookedFor\(\n\s+isMine: \{ self\.isMine\(\$0\) \}, here: \{ Array\(self\.stored\.values\) \}, read: \{ await self\.readLast\(conversationId, thread: thread\) \},\n\s+reload: \{ await self\.reload\(\) \}, left: \{ visit != self\.visit \}\)\n/],
+    ['Store.swift', /return \.refused\n {12}\}\n[^\n]*\n {12}var again: [^\n]*\n {12}if onPostgres \{ again = \{ await self\.wasSent\(message\) \} \}\n {12}let end = await outgoing\.lookedFor\(\n\s+isMine: \{ self\.isMine\(\$0\) \}, here: \{ Array\(self\.stored\.values\) \}, read: \{ await self\.readLast\(conversationId, thread: thread\) \},\n\s+again: again,\n\s+reload: \{ await self\.reload\(\) \}, left: \{ visit != self\.visit \}\)\n/],
     ['Store.swift', /\n {12}if end == \.unsure, visit == self\.visit \{ problem = String\(localized: "Envio sem confirmação\. Confira a conversa antes de repetir\."\) \}\n {12}return end\n/],
+    ['Store.swift', /func wasSent\(_ message: ServerCall\) async -> Bool \{\n {8}do \{ try await link\.call\(message\) \} catch \{ return false \}\n {8}return true\n {4}\}\n/],
     // What it reads is only looked at: put in the conversation, it would leave a hole (OutgoingTests.swift).
     ['Store.swift', /func readLast\([^\n]*-> \[Message\] \{\n[^\n]*\.olderMessages\(conversationId, before: 9_007_199_254_740_991, through: thread\)\) else \{ return \[\] \}\n {8}return \(try\? o\["messages"\]\?\.decode\(\[Message\]\.self\)\) \?\? \[\]\n {4}\}\n/],
     ['Store.swift', /same: SameSend\) async -> Bool \{\n[^\n]*\n[^\n]*id: same\.id\(conversationId, text\)\)[^\n]*\n {8}guard visit == self\.visit, end == \.sent else \{ return false \}\n {8}same\.went\(conversationId, text\)/],
@@ -536,6 +544,13 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Offline.swift', /Button\("Editar"\) \{ if item\.doubt \{ editing = item \} else \{ edit\(item\) \} \}/],
     ['Offline.swift', /confirmationDialog\("Esta mensagem pode já estar na conversa"[^\n]*presenting: editing\) \{ item in\s+Button\("Editar"\) \{ edit\(item\) \}\s+\} message: \{ _ in Text\("Confira a conversa antes\. Editada, ela vai como outra mensagem\."\) \}/],
   ],
+  // When it may be there twice is the Core's to say (AgentFilesTests.swift).
+  'a message the server may know no more goes again only when the person says so, once told': [
+    ['Offline.swift', /guard !item\.held else \{\n\s+item\.state = \.failed\n\s+try offline\.put\(item\)\n\s+problem = [^\n]*Envio sem confirmação[^\n]*\n\s+continue\n\s+\}\n(?:(?!item\.state = \.sending)[\s\S])*item\.state = \.sending/],
+    ['Offline.swift', /Button\("Tentar novamente"\) \{ if item\.mayRepeat \{ repeating = item \} else \{ retry\(item, sure: false\) \} \}/],
+    ['Offline.swift', /presenting: repeating\) \{ item in\s+Button\("Tentar novamente"\) \{ retry\(item, sure: true\) \}\s+\} message: \{ _ in Text\("Confira a conversa antes\. Enviada de novo agora, ela pode aparecer duas vezes\."\) \}/],
+    ['Offline.swift', /guard var item = store\.offline\.pending\.first\(where: \{ \$0\.id == item\.id && \$0\.state == \.failed \}\) else \{ return \}\n\s+item\.retry\(sure: sure\)\n/],
+  ],
   // Which failure is a no is the Core's to say (InviteDeskTests.swift); the Store of Android has these in Store.test.ts.
   'a server that failed is a doubt, as an answer that never came, and only its no takes away what was here': [
     ['Store.swift', /do \{ try await request\("decideApproval", decision\) \} catch \{ failed = error \}(?:(?!\n {4}\}\n)[\s\S])*\n {12}let lost = \(failed as\? Refusal\)\.map \{ !refused\(\$0\) \} \?\? false\n/],
@@ -543,7 +558,18 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /do \{ try await sendAgent\(p\) \} catch let r as Refusal where !refused\(r\) \{\n {16}mayBeSaved\(\)\n/],
     ['Store.swift', /as: Connections\.self\) \}\n[^\n]*\n {8}catch \{ no = refused\(error\) \}\n[^\n]*\n {8}connectionsUnread = now == nil\n {8}if now != nil \|\| no \{ connections = now \}\n {8}return \(now, no\)\n/],
     ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == connectionWork\.session \{\n {12}let has = await askConnections\(\)\n/],
-    ['Store.swift', /link\.call\("myAiAccounts"\)[^\n]*\n {8}\} catch \{ no = refused\(error\) \}\n(?:[^\n]*\n){2} {8}if no \{ ai = nil \}\n {8}aiUnread = read == nil\n/],
+    ['Store.swift', /link\.call\("myAiAccounts"\)[^\n]*\n {8}\} catch \{ no = refused\(error\) \}\n(?:[^\n]*\n){2} {8}aiUnread = read == nil\n {8}if read != nil \|\| no \{ ai = read \}\n/],
+    ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == aiWork\.session \{\n {12}let has = await askAi\(\)\n {12}guard aiWork\.changed\(id, in: session\), !has\.refused else \{ return false \}\n {12}if has\.here\?\.shows\(what\) == true \{ return true \}\n {12}throw Refusal\(lost\.why == late \?/],
+    // An answer too late, empty or that can't be read is no refusal, and still says its own words.
+    ['Store.swift', /catch Link\.Failure\.timeout where late != nil \{ throw Refusal\(late \?\? "", code: "failed"\) \}/],
+    ['Store.swift', /throw Refusal\(String\(localized: "Resposta vazia do servidor\."\), code: "failed"\) \}\n {8}do \{ return try json\.decode\(T\.self\) \} catch is DecodingError \{ throw Refusal\(String\(localized: "Resposta inesperada do servidor\."\), code: "failed"\) \}\n/],
+    // A button with no answer looks at the state, and never sends again.
+    ['Store.swift', /do \{ try await link\.call\(method, params\) \} catch \{\n[^\n]*\n {12}guard visit == self\.visit else \{ return \}\n {12}if refused\(error\), case Link\.Failure\.refused\(let why, _\) = error \{ return problem = [^\n]*\n {12}let done = await went\(\)\n {12}guard visit == self\.visit, !done else \{ return \}\n {12}problem = String\(localized: "Não deu para saber/],
+    ['Store.swift', /guard let asked, await self\.reload\(\) else \{ return false \}\n {12}return asked\.shown\(routines: self\.routines, memories: self\.memories\)\n/],
+    ['Store.swift', /asked: \.routine\(r\.id, on: on\)\)\n[\s\S]*asked: \.watch\(r\.id, by: you, on: on\)\) \}\n[\s\S]*asked: \.forget\(m\.id\)\) \}\n/],
+    ['MemoryUsage.swift', /asked: \.confirm\(m\.id, since: m\.confirmedAt\)\)[\s\S]*asked: \.purge\(m\.id\)\)/],
+    ['WikiScreens.swift', /if end == \.unsure \{\n[^\n]*se a página foi apagada[^\n]*\n {16}return\n/],
+    ['WikiMore.swift', /if end == \.unsure \{\n[^\n]*se a versão voltou[^\n]*\n {16}return changed\(\)\n/],
     // What the server says goes on whole to the Core, with its code.
     ['Store.swift', /catch Link\.Failure\.refused\(let why, let code\) \{ throw Refusal\(why, code: code\) \}/],
   ],

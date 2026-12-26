@@ -16,7 +16,7 @@ vi.mock('../../app/Store', () => ({
   },
   useStore: () => phone.store,
 }))
-vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'en' }, t: (x: string) => x }))
+vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'en' }, t: (x: string, ...args: unknown[]) => args.reduce<string>((text, a) => text.replace('%@', String(a)), x) }))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), useTheme: () => ({}) }))
 vi.mock('../../ui/Design', () => ({ Icons: {} }))
 vi.mock('../../ui/Scaffolds', () => names('Confirm'))
@@ -67,4 +67,24 @@ test("a first routine is put right on the server's clock, even when its news com
   await settled()
   expect(sent.map((r) => [r.id, r.conversationId, (r.schedule as { time: string }).time])).toEqual([[undefined, 'dm', '09:00'], ['new', 'dm', '15:00']])
   expect(done).toHaveBeenCalledTimes(1)
+})
+
+test('the question before deleting one has the name it has now, not the one being typed', () => {
+  const named = (name: string): Routine => Routine.decode({ id: 'r', name, agentId: 'a', conversationId: 'c' })
+  const opened = named('Morning')
+  phone.store.routines = [opened]
+  const screen = () => onScreen(h(RoutineEditor, { existing: opened, onDismiss: done }))
+  const asked = (): unknown => screen().find((p) => p.type === 'Confirm')?.props.title
+  const name = () => screen().find((p) => p.type === 'FormField')!.props
+  name().onValueChange!('Evening')
+  expect(asked()).toBeUndefined()
+  screen().find((p) => p.type === 'FormButton' && p.props.title === 'Apagar rotina')!.props.onClick!()
+  expect(asked()).toBe('Apagar Morning?')
+  // Someone else changes its name.
+  phone.store.routines = [named('Daily')]
+  expect(asked()).toBe('Apagar Daily?')
+  // Someone else deletes it: the name it opened with.
+  phone.store.routines = []
+  expect(asked()).toBe('Apagar Morning?')
+  expect(name().value).toBe('Evening')
 })

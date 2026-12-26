@@ -241,6 +241,19 @@ describe.skipIf(!PROOF)("a message in doubt, from a phone", () => {
     60_000
   );
 
+  it("that wasn't written isn't taken for another one with the same words: both are there in the end", async () => {
+    store.problem = null;
+    faults.message = { kept: false };
+    store.enqueue(chat, null, "Twice", NO_FILES, null);
+    await vi.waitUntil(() => faults.message === null, SOON);
+    await expect(
+      store.send("Twice", chat, store.todaySends)
+    ).resolves.toBeTruthy();
+    await sent();
+    expect(store.problem).toBeNull();
+    await expect(written("Twice")).resolves.toBe(2);
+  }, 60_000);
+
   it("asked in Today is one message too, and the same words later are another", async () => {
     faults.message = { kept: true };
     faults.reading = true;

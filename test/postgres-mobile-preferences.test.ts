@@ -45,7 +45,7 @@ const ready =
 const FAKE = path.join(import.meta.dirname, "helpers", "fake-openai.mjs");
 
 const UNSURE =
-  "A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.";
+  "Não deu para saber se a configuração foi salva. Confira antes de tentar de novo.";
 
 const PICTURE =
   "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";

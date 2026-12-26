@@ -197,7 +197,7 @@ export function ChannelSettings({ id, onDismiss }: { id: string; onDismiss: () =
       </Sheet>
       {deleting ? (
         <Confirm
-          title={t('Apagar #%@?', name)}
+          title={t('Apagar #%@?', nameNow)}
           action={t('Apagar')}
           destructive
           onDismiss={() => setDeleting(false)}

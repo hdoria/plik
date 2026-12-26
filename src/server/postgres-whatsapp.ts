@@ -208,8 +208,13 @@ export class PostgresWhatsApp {
             await link.stop()
           }
         }
-      } catch {
+      } catch (error) {
         this.changed()
+        // Changed while the session opened, before anything was cleared. Only this refusal is told:
+        // a device's failure, or a role lost meanwhile, says just that it didn't work.
+        if (error instanceof Refusal && error.code === 'changed') {
+          throw error
+        }
         throw unavailable()
       }
       // The phone is gone even if the actor lost their role while we waited.

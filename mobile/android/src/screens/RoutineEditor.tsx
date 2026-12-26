@@ -258,7 +258,8 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
       {pickingTime ? <TimePickerDialog hour={Math.trunc(time / 60)} minute={time % 60} is24Hour={is24HourFormat()} onTimeSet={(h, m) => setTime(h * 60 + m)} onDismiss={() => setPickingTime(false)} /> : null}
       {deleting && existing != null ? (
         <Confirm
-          title={t('Apagar %@?', name)}
+          // The name it has now, not the one being typed.
+          title={t('Apagar %@?', store.routines.find((r) => r.id === existing.id)?.name ?? existing.name)}
           action={t('Apagar')}
           destructive
           onDismiss={() => setDeleting(false)}

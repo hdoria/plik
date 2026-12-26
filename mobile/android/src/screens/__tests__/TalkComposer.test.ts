@@ -78,13 +78,14 @@ const HINT = 'Vão para o serviço de IA só com esta mensagem, nunca com as ant
 describe('a message that didn’t go', () => {
   let item: PendingSend
   const removePending = vi.fn()
+  const retryPending = vi.fn()
   const field = (): string | undefined => draw().find((p) => p.type === 'Field')!.props.value
   /** Taps the button with these words, beside the message. */
   const tap = (words: string): void => {
     const button = draw().filter((p) => p.props.onPress).find((p) => draw().some((x) => x.props.children === words && x.within.at(-1)?.props.onPress?.toString() === p.props.onPress!.toString()))
     button!.props.onPress!()
   }
-  const agree = (): void => (phone.asks[0]![2] as { text: string; onPress?: () => void }[]).find((b) => b.text === 'Editar')!.onPress!()
+  const agree = (words = 'Editar'): void => (phone.asks[0]![2] as { text: string; onPress?: () => void }[]).find((b) => b.text === words)!.onPress!()
   beforeEach(() => {
     docs = []
     phone.asks = []
@@ -92,6 +93,8 @@ describe('a message that didn’t go', () => {
     phone.store.offline = { draft: () => ({ images: [], docs }), pending: [item] }
     removePending.mockReset()
     phone.store.removePending = removePending
+    retryPending.mockReset()
+    phone.store.retryPending = retryPending
   })
 
   test('goes back to the field at once when it certainly didn’t', () => {
@@ -111,6 +114,19 @@ describe('a message that didn’t go', () => {
     agree()
     expect(field()).toBe('read')
     expect(removePending).toHaveBeenCalledWith(item)
+  })
+
+  test('goes again at once, and in doubt for longer than the server remembers it only after a warning', () => {
+    tap('Tentar novamente')
+    Object.assign(item, { doubt: true, created: Date.now() })
+    tap('Tentar novamente')
+    expect([phone.asks, retryPending.mock.calls]).toEqual([[], [[item], [item]]])
+    item.created -= 7 * 24 * 60 * 60_000
+    tap('Tentar novamente')
+    expect(retryPending).toHaveBeenCalledTimes(2)
+    expect(phone.asks.map(([title, text]) => [title, text])).toEqual([['Esta mensagem pode já estar na conversa', 'Confira a conversa antes. Enviada de novo agora, ela pode aparecer duas vezes.']])
+    agree('Tentar novamente')
+    expect(retryPending).toHaveBeenLastCalledWith(item, true)
   })
 
   test('in doubt takes the place of nothing written while the person read the warning', () => {

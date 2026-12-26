@@ -123,7 +123,7 @@ struct ChannelSettings: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: shownName.trimmingCharacters(in: .whitespaces).isEmpty) { Task { await save() } } }
             }
-            .confirmationDialog("Apagar #\(shownName)?", isPresented: $deleting, titleVisibility: .visible) {
+            .confirmationDialog("Apagar #\(nameNow)?", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Apagar", role: .destructive) {
                     Task {
                         do { try await store.deleteConversation(id); dismiss() } catch { self.error = error.localizedDescription }

@@ -234,6 +234,25 @@ struct AgentFilesTests {
         #expect(kept.doubt && kept.state == .failed)
     }
 
+    @MainActor @Test("in doubt for longer than the server remembers it, it goes again only when the person says so")
+    func tooOld() throws {
+        let week: TimeInterval = 7 * 24 * 3600
+        func item(_ age: TimeInterval, doubt: Bool = true) -> PendingSend {
+            var it = sending(nil)
+            it.created = Date(timeIntervalSinceNow: -age)
+            _ = it.ended(doubt ? .unsure : .refused, lost: false, checked: false)
+            return it
+        }
+        #expect(!item(week - 7200).mayRepeat && !item(week * 2, doubt: false).mayRepeat)
+        var old = item(week)
+        #expect(old.mayRepeat && old.held)
+        old.retry(sure: false)
+        #expect(old.state == .queued && old.held)
+        old.retry(sure: true)
+        let kept = try JSONDecoder().decode(PendingSend.self, from: JSONEncoder().encode(old))
+        #expect(kept.state == .queued && kept.mayRepeat && !kept.held)
+    }
+
     @MainActor @Test("on its way when the app closed, it is in doubt when it opens, and the others are as they were")
     func reopened() {
         for (state, now, doubt) in [(PendingSend.State.sending, PendingSend.State.failed, true), (.queued, .queued, false), (.failed, .failed, false)] {

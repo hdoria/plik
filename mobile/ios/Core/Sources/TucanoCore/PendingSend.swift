@@ -42,6 +42,17 @@ public struct PendingSend: Identifiable, Codable, Sendable {
     private var inDoubt: Bool? // nil in one kept by the app of before
     /// It may be in the conversation already. It stays so until it goes: a refusal is only about the last try.
     public var doubt: Bool { inDoubt == true }
+    private var sure: Bool? // the person said to send it even so
+    /// Sent again, it may be there twice: it may have arrived, and the server knows its id no more.
+    public var mayRepeat: Bool { doubt && !receiptStands(since: created) }
+    /// Then only the person says to send it, and it doesn't go by itself.
+    public var held: Bool { mayRepeat && sure != true }
+
+    /// To the queue once more. `sure`: the person was told that it may be there twice, and said to send it.
+    public mutating func retry(sure: Bool) {
+        state = .queued
+        self.sure = sure
+    }
 
     /// What the person sends, with the leave they gave.
     @MainActor public init(_ draft: ChatDraft, to conversation: String, thread: String?) {

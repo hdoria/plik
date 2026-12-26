@@ -139,4 +139,26 @@ struct AiAccountsTests {
         #expect(try through(#"{"mine":false}"#) == .onlyOne("Ana"))
         #expect(try through(#"{"answers":"everyone"}"#) == nil)
     }
+
+    @Test("a change whose answer never came is told by what the server has now") func shows() throws {
+        let choice = AiChoice(provider: "anthropic", model: "m", account: "s1")
+        let key = #"{"provider":"openai","source":"settings","state":"ready","checkedAt":7,"agents":1}"#
+        let now = try here(), none = try here(#"{"accounts":[],"connections":[]}"#)
+        #expect(try here(account: #"{"name":"Novo nome"}"#).shows(.rename(id: "s1", name: " Novo  nome ")))
+        #expect(!now.shows(.rename(id: "s1", name: "Novo")) && !none.shows(.rename(id: "s1", name: "Novo")))
+        #expect(now.shows(.audience(id: "s1", .owner)) && !now.shows(.audience(id: "s1", .everyone)))
+        #expect(none.shows(.remove(id: "s1")) && !now.shows(.remove(id: "s1")))
+        // One this app can't read isn't one that is gone.
+        #expect(try !here(account: #"{"state":"novo"}"#).shows(.remove(id: "s1")))
+        #expect(now.shows(.connectKey("openai", had: false)) && !now.shows(.connectKey("gemini", had: false)))
+        // Another was there, or nobody knows what was.
+        #expect(!now.shows(.connectKey("openai", had: true)) && !now.shows(.connectKey("openai", had: nil)))
+        #expect(now.shows(.checkKey("openai", since: 6)) && !now.shows(.checkKey("openai", since: 7)))
+        #expect(try !here("{\"connections\":[\(key.replacingOccurrences(of: "ready", with: "review"))]}").shows(.checkKey("openai", since: 6)))
+        let own = try here("{\"connections\":[\(key.replacingOccurrences(of: "settings", with: "server"))]}")
+        #expect(none.shows(.removeKey("openai")) && own.shows(.removeKey("openai")) && !now.shows(.removeKey("openai")))
+        #expect(!own.hasTypedKey("openai") && now.hasTypedKey("openai"))
+        #expect(now.shows(.standard(nil)) && !now.shows(.standard(choice)))
+        #expect(try here(#"{"default":{"provider":"anthropic","model":"m","account":"s1"}}"#).shows(.standard(choice)))
+    }
 }

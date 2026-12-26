@@ -1,5 +1,6 @@
-import { type AiCatalog, type AiChoice, type AiEntry, AiOptions, decodeChoice } from './AiOptions'
+import { type AiCatalog, type AiChoice, type AiEntry, AiOptions, decodeChoice, sameChoice } from './AiOptions'
 import { type JSON, DecodingError, at, listOf, num, obj, str } from './Models'
+import { asServerKeeps } from './Names'
 
 /**
  * The accounts agents answer through, as the page shows and changes them (docs/adr/0012): the
@@ -239,4 +240,35 @@ export function defaultNote(here: AiHere): DefaultNote | null {
   if (a.answers === 'nobody') return say('nobody')
   if (a.answers === 'everyone') return null
   return say(a.mine ? 'onlyYou' : 'onlyOne')
+}
+
+/** What was asked of the server, for when its answer never comes. `had`: there was a key of this person's typing before, or null when that was never read. `since`: when the key had last been checked. */
+export type AskedOfAi =
+  | { readonly kind: 'rename'; readonly id: string; readonly name: string }
+  | { readonly kind: 'audience'; readonly id: string; readonly audience: Audience }
+  | { readonly kind: 'remove'; readonly id: string }
+  | { readonly kind: 'connectKey'; readonly provider: string; readonly had: boolean | null }
+  | { readonly kind: 'checkKey'; readonly provider: string; readonly since: number }
+  | { readonly kind: 'removeKey'; readonly provider: string }
+  | { readonly kind: 'default'; readonly choice: AiChoice | null }
+
+/** Whether a key was typed here for this provider. The server's own isn't one: it stays when the typed one goes. */
+export const hasTypedKey = (here: AiHere, provider: string): boolean =>
+  here.taken.includes(provider) && !here.keys.some((k) => k.provider === provider && k.source === 'server')
+
+/**
+ * Whether it went through, by what the server has now. False says nothing: the server may still be at it, or what it
+ * has is not enough to tell, as with a key put in the place of another.
+ */
+export function wentThrough(asked: AskedOfAi, has: AiHere): boolean {
+  switch (asked.kind) {
+    case 'rename': return has.find(asked.id)?.name === asServerKeeps(asked.name)
+    case 'audience': return has.find(asked.id)?.answers === asked.audience
+    // One this app can't read isn't one that is gone.
+    case 'remove': return has.find(asked.id) === null && has.leftOut === 0
+    case 'connectKey': return asked.had === false && hasTypedKey(has, asked.provider)
+    case 'checkKey': return has.keys.some((k) => k.provider === asked.provider && k.state === 'ready' && (k.checkedAt ?? 0) > asked.since)
+    case 'removeKey': return !hasTypedKey(has, asked.provider)
+    case 'default': return sameChoice(has.standard, asked.choice)
+  }
 }

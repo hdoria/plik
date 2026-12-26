@@ -8,6 +8,7 @@ import { Conversation, type DecodableLike, type JSON as Json, Routine, WikiPage,
 import { Incoming } from '../../core/Wire'
 import { MemoryShelf } from '../../core/AgentMemories'
 import { SourcesShelf } from '../../core/RoutineSources'
+import { AgentReply } from '../../core/Replies'
 import { SignInDesk } from '../../core/SignInDesk'
 import { askedState } from '../../core/Questions'
 import type { Look } from '../../core/Preferences'
@@ -1180,6 +1181,65 @@ describe('what goes up', () => {
     ])
   })
 
+  const kept = { id: 'k1', text: 'x', confirmedAt: 5 }
+  const mine = { id: 'r1', agentId: 'a', conversationId: 'c', requestId: 'm1', status: 'running', createdAt: 1 }
+  const buttons: { method: string; act: () => Promise<void>; done: () => void; failed: string }[] = [
+    { method: 'saveRoutine', act: () => store.setEnabled(store.routines[0]!, false), done: () => { server.snapshot = { ...server.snapshot, routines: [routine('r1', { enabled: false })] } }, failed: 'Não consegui desligar a rotina.' },
+    { method: 'watchRoutine', act: () => store.watch(store.routines[0]!, true), done: () => { server.snapshot = { ...server.snapshot, routines: [routine('r1', { watchers: ['me'] })] } }, failed: 'Não consegui mudar o aviso.' },
+    { method: 'forgetMemory', act: () => store.forget(store.memories[0]!), done: () => { server.snapshot = { ...server.snapshot, memories: [{ ...kept, state: 'forgotten' }] } }, failed: 'Não consegui esquecer.' },
+    { method: 'purgeMemory', act: () => store.perform('purgeMemory', { id: 'k1' }, 'Não.', { kind: 'purge', id: 'k1' }), done: () => { server.snapshot = { ...server.snapshot, memories: [] } }, failed: 'Não.' },
+    { method: 'cancelAgentReply', act: () => store.stopReply(AgentReply.decode(mine)), done: () => { server.replies = [{ ...mine, status: 'cancelled' }] }, failed: 'Não consegui parar.' },
+    { method: 'wikiRunReview', act: () => store.runWikiReview(), done: () => {}, failed: 'Não consegui começar a revisão.' },
+  ]
+  describe.each(DOUBTS)('a button with %s', (_, failure) => {
+    test.each(buttons)('$method says nothing once what it asked for is there, and else that nobody can tell', async ({ method, act, done, failed }) => {
+      server.snapshot = { routines: [routine('r1', { enabled: true })], memories: [kept] }
+      server.replies = [mine]
+      await store.reload()
+      store.you = 'me'
+      const others = line.call
+      let answer: () => Json = () => { throw failure() }
+      line.call = (name, params) => { const said = others(name, params); return name === method ? answer() : said }
+      const told = 'Não deu para saber se deu certo. Confira antes de tentar de novo.'
+      await act()
+      expect(store.problem).toBe(told)
+      // Nothing goes up again by itself.
+      expect(asked(method)).toHaveLength(1)
+      store.problem = null
+      answer = () => { done(); throw failure() }
+      await act()
+      expect(store.problem).toBe(method === 'wikiRunReview' ? told : null)
+      store.problem = null
+      answer = () => { throw new Refused('Not now.') }
+      await act()
+      expect(store.problem).toBe(`${failed} Not now.`)
+      expect(asked(method)).toHaveLength(3)
+    })
+  })
+
+  test('a button without an answer is not told by what was here before, when nothing can be read', async () => {
+    server.snapshot = { memories: [{ ...kept, state: 'forgotten' }] }
+    await store.reload()
+    line.call = () => { throw new Error('the line fell') }
+    await store.forget(store.memories[0]!)
+    expect(store.problem).toBe('Não deu para saber se deu certo. Confira antes de tentar de novo.')
+  })
+
+  test('a button whose answer comes after signing out says nothing to whoever is next', async () => {
+    const others = line.call
+    for (const failure of [new Error('the line fell'), new Refused('Not now.')]) {
+      let fail = (_: unknown): void => {}
+      line.call = (name, params) => { const said = others(name, params); return name === 'wikiRunReview' ? new Promise((_, no) => { fail = no }) : said }
+      const going = store.runWikiReview()
+      await settled()
+      store.phase = 'signedOut'
+      store.phase = 'live'
+      fail(failure)
+      await going
+      expect(store.problem).toBeNull()
+    }
+  })
+
   test('a channel is made, renamed, given a topic and agents, and deleted', async () => {
     server.calls = []
     server.answers.createChannel = 'new'
@@ -1628,7 +1688,7 @@ describe('the connected services', () => {
     }
   }
   const one = (more: Record<string, Json>): Json => ({ connections: [row('c1', more)], callback: '', signedIn: [] })
-  const DOUBT = 'A resposta do servidor não chegou, e não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.'
+  const DOUBT = 'Não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.'
   const NOT_KNOWN = 'Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.'
   const actions: { name: string; act: () => Promise<boolean>; done: Json; undone?: Json; failed: string }[] = [
     { name: 'checkConnection', act: () => store.checkConnection(found('c1')), done: one({ checkedAt: 2 }), undone: list(), failed: 'Não consegui conferir.' },
@@ -1715,6 +1775,28 @@ describe('the connected services', () => {
     await as('admin')
     lost('reconnectService', one({}), new Timeout())
     await expect(store.connect(again, {})).rejects.toMatchObject({ why: NOT_KNOWN })
+  })
+
+  test.each<[string, Json]>([['nothing', null], ['something that cannot be read', { nope: 1 }]])('a service that answers %s is looked for in the list, and connected once', async (_, answer) => {
+    const others = line.call
+    const answers = (has: Json): void => {
+      line.call = (method, params) => {
+        const said = others(method, params)
+        if (method !== 'connectService') return said
+        server.answers.connections = has
+        return answer
+      }
+    }
+    const typed = { url: 'https://x.example/mcp', name: 'X', auth: 'none' }
+    await as('admin')
+    answers(list('c1', 'c2'))
+    expect(await store.connect({ kind: 'address' }, typed)).toEqual({ kind: 'connected' })
+    expect(ids()).toEqual(['c1', 'c2'])
+    line.call = others
+    await as('admin')
+    answers(list('c1'))
+    await expect(store.connect({ kind: 'address' }, typed)).rejects.toMatchObject({ why: NOT_KNOWN })
+    expect(asked('connectService')).toHaveLength(1)
   })
 
   test('with its answer lost, a change is held until it is known, and says nothing to who lost the right meanwhile', async () => {
@@ -2005,6 +2087,109 @@ describe('the AI accounts', () => {
     const second = store.connectAiKey('gemini', key)
     answers[1]!.bring(null)
     expect(await second).toBe(true)
+  })
+
+  const NOT_TOLD = 'Não deu para saber se deu certo. Confira a lista antes de tentar de novo.'
+  /** What happens to one change: it is lost (`failure`), and `has` is what the server has by then (undefined: the line stays down). */
+  const lost = (name: string, failure: unknown, has?: Json): void => {
+    const others = line.call
+    line.call = (method, params) => {
+      if (method === 'aiSettings' && has === undefined) throw new Error('no line')
+      const answer = others(method, params)
+      if (method !== name) return answer
+      server.answers.aiSettings = has ?? null
+      throw failure
+    }
+  }
+  const withKey = (...keys: Record<string, Json>[]): Json => ({ accounts: [account('s1')], default: null, connections: keys.map((k) => ({ provider: 'openai', source: 'settings', state: 'ready', agents: 0, ...k })) })
+  const choice = { provider: 'openai', model: 'm' }
+  const changes: { name: string; act: () => Promise<boolean>; done: Json; failed: string }[] = [
+    { name: 'renameAiAccount', act: () => store.renameAiAccount(store.ai!.find('s1')!, ' Novo '), done: { ...(all() as object), accounts: [account('s1', { name: 'Novo' })] } as Json, failed: 'Não consegui mudar o nome.' },
+    { name: 'removeAiAccount', act: () => store.removeAiAccount(store.ai!.find('s1')!), done: all(), failed: 'Não consegui remover.' },
+    { name: 'setAiAccountAudience', act: () => store.setAiAudience(store.ai!.find('s1')!, 'everyone'), done: { ...(all() as object), accounts: [account('s1', { answers: 'everyone' })] } as Json, failed: 'Não consegui mudar para quem ela responde.' },
+    { name: 'checkAiProvider', act: () => store.checkAiKey('openai', 'OpenAI'), done: withKey({ checkedAt: 2 }), failed: 'Não consegui conferir.' },
+    { name: 'removeAiProvider', act: () => store.removeAiKey('openai'), done: withKey(), failed: 'Não consegui remover.' },
+    { name: 'setAiDefault', act: () => store.setAiDefault(choice), done: { ...(all('s1') as object), default: choice } as Json, failed: 'Não consegui mudar o modelo padrão.' },
+  ]
+  test.each(changes.flatMap((change) => DOUBTS.map(([after, failure]) => ({ ...change, after, failure }))))('$name, with $after, is told by what the server has, and sent once', async ({ name, act, done, failed, failure }) => {
+    const others = line.call
+    await as('admin')
+    lost(name, failure(), done)
+    expect(await act()).toBe(true)
+    expect(store.problem).toBeNull()
+    expect(asked(name)).toHaveLength(1)
+    // As it was before, the server may still be at it; and with no way to read it, nobody knows. Neither is a no.
+    for (const has of [all('s1'), undefined]) {
+      line.call = others
+      await as('admin')
+      store.problem = null
+      lost(name, failure(), has)
+      expect(await act()).toBe(false)
+      expect(store.problem).toBe(NOT_TOLD)
+      expect(ids()).toEqual(['s1'])
+      expect([store.changingAi('s1'), store.changingAi('openai'), store.changingAi('default')]).toEqual([false, false, false])
+      expect(asked(name)).toHaveLength(1)
+    }
+    // The server's own no is said as one, and asks nothing more.
+    line.call = others
+    await as('admin')
+    const answers = held(name)
+    const no = act()
+    answers[0]!.fail('Not that.')
+    expect(await no).toBe(false)
+    expect(store.problem).toBe(`${failed} Not that.`)
+    expect(asked('aiSettings')).toHaveLength(1)
+  })
+
+  test.each(DOUBTS)('a key that got %s is connected if there was none, and else nobody knows', async (_, failure) => {
+    const others = line.call
+    await as('admin')
+    lost('connectAiProvider', failure(), withKey({}, { provider: 'gemini' }))
+    expect(await store.connectAiKey('gemini', 'k')).toBe(true)
+    for (const [provider, has] of [['gemini', all('s1')], ['gemini', undefined], ['openai', all('s1')]] as const) {
+      line.call = others
+      await as('admin')
+      lost('connectAiProvider', failure(), has)
+      await expect(store.connectAiKey(provider, 'k')).rejects.toMatchObject({ why: NOT_TOLD, offline: true })
+      expect(store.changingAi(provider)).toBe(false)
+    }
+    line.call = others
+    await as('admin')
+    lost('connectAiProvider', new Timeout(), all('s1'))
+    await expect(store.connectAiKey('gemini', 'k')).rejects.toMatchObject({ why: 'O provedor está demorando demais. Confira a lista antes de tentar de novo.' })
+    // It took the key, too late to say so.
+    line.call = others
+    await as('admin')
+    lost('connectAiProvider', new Timeout(), withKey({}, { provider: 'gemini' }))
+    expect(await store.connectAiKey('gemini', 'k')).toBe(true)
+  })
+
+  test('a read asked for before a change was checked does not put back what it saw', async () => {
+    await as('admin')
+    const reads = held('aiSettings')
+    await news({ type: 'ai' })
+    const others = line.call
+    line.call = (method, params) => { const answer = others(method, params); if (method === 'removeAiAccount') throw new Error('the line fell'); return answer }
+    const removed = store.removeAiAccount(store.ai!.find('s1')!)
+    await settled()
+    reads[1]!.bring(all())
+    expect(await removed).toBe(true)
+    reads[0]!.bring(all('s1'))
+    await settled()
+    expect(ids()).toEqual([])
+  })
+
+  test('who signs out while a lost change is checked is told nothing', async () => {
+    await as('admin')
+    const reads = held('aiSettings')
+    const others = line.call
+    line.call = (method, params) => { const answer = others(method, params); if (method === 'removeAiAccount') throw new Error('the line fell'); return answer }
+    const removed = store.removeAiAccount(store.ai!.find('s1')!)
+    await settled()
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    reads[0]!.bring(all('s1'))
+    expect(await removed).toBe(false)
+    expect([store.problem, store.ai]).toEqual([null, null])
   })
 
   test("one account's change holds back only that account, and its failure frees only it", async () => {
@@ -2771,8 +2956,8 @@ describe('the preferences', () => {
 })
 
 const REFUSED = 'Não consegui salvar a configuração.'
-const UNSURE = 'A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.'
-const PROFILE_UNSURE = 'A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar.'
+const UNSURE = 'Não deu para saber se a configuração foi salva. Confira antes de tentar de novo.'
+const PROFILE_UNSURE = 'Não deu para saber se o perfil foi salvo. Confira antes de tentar de novo.'
 
 describe.each(DOUBTS)('a change that got %s', (_, failure) => {
   let taken: boolean
@@ -2987,7 +3172,7 @@ describe('the pause, for who is not an administrator', () => {
   test.each([
     ['done', (a: { bring: (body: Json) => void }) => a.bring(null), null],
     ['refused', (a: { fail: (e: Error) => void }) => a.fail(new Refused('Not now.')), 'Não consegui rodar a rotina. Not now.'],
-    ['without an answer', (a: { fail: (e: Error) => void }) => a.fail(new Error('the line fell')), 'Não consegui rodar a rotina.'],
+    ['without an answer', (a: { fail: (e: Error) => void }) => a.fail(new Error('the line fell')), 'Não deu para saber se deu certo. Confira antes de tentar de novo.'],
   ])('two quick taps on "Rodar agora" ask once, and the button comes back when it ends %s', async (_what, end, problem) => {
     const answers: { bring: (body: Json) => void; fail: (e: Error) => void }[] = []
     const others = line.call
@@ -3228,6 +3413,23 @@ describe('the first opening', () => {
     await answers[0]!(false)
     await expect(putting).resolves.toBeUndefined()
     expect(store.problem).toContain('no')
+  })
+
+  test.each<[string, Json, string]>([
+    ['nothing', null, 'Resposta vazia do servidor.'],
+    ['something that cannot be read', { nope: 1 }, 'Resposta inesperada do servidor.'],
+  ])('whose making got %s for an answer is made once, though asked for twice', async (_, answer, why) => {
+    const others = line.call
+    line.call = (name, params) => {
+      const said = others(name, params)
+      if (name !== 'createAgent') return said
+      server.agents = [{ id: 'made', name: 'Ana', instructions: '' }]
+      return answer
+    }
+    const { newAgent } = await import('../../core/AgentForm')
+    await expect(store.createAgent({ ...newAgent, name: 'Ana' }, false)).rejects.toMatchObject({ why, offline: false })
+    expect(await store.createAgent({ ...newAgent, name: 'Ana' }, false)).toBe('made')
+    expect(asked('createAgent')).toHaveLength(1)
   })
 
   test('asks for the first agent as the first, and any other as any other', async () => {
