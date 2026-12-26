@@ -51,6 +51,7 @@ interface LostPicture extends PictureNews {
 const lost = new Set<LostPicture>();
 let asking = false;
 let listening = false;
+let presses = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 // Ends the open question, once what it would answer doesn't matter anymore.
 let cut: (() => void) | undefined;
@@ -208,7 +209,8 @@ export const watchPicture = (
     ask: () => {
       picture.coming = false;
       // Before all the others, and the last one pressed before the first.
-      picture.due = -performance.now();
+      presses += 1;
+      picture.due = -presses;
       picture.tries = Math.max(picture.tries, PATIENCE);
       lost.add(picture);
       startOver();
