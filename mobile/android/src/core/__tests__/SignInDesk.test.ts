@@ -163,11 +163,11 @@ describe('signing in to a subscription', () => {
     expect(desk.step.kind).toBe('connected')
   })
 
-  test('a code whose answer never came leaves it in doubt, never refused', async () => {
+  test.each([['whose answer never came', no(true)], ['the server failed on', no(false, 'failed')]])('a code %s leaves it in doubt, never refused', async (_, why) => {
     const { server, desk } = await started(waiting())
     void desk.finish('codigo')
     await settled()
-    server.last('finishAiAccount').fail(no(true))
+    server.last('finishAiAccount').fail(why)
     await settled()
     expect([desk.step.kind, desk.finishing, desk.unanswered]).toEqual(['waiting', true, true])
     await poll(server, waiting())

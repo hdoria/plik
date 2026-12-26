@@ -42,11 +42,17 @@ export interface SignInDoor {
   me: (req: IncomingMessage) => Promise<object | undefined>;
 }
 
+// The link a visit is about, by its code: one person's invite (`own`), or the
+// one for several people (docs/adr/0020).
+export interface OpenedLink {
+  code: string;
+  own: boolean;
+}
+
 export interface Visit {
   door: SignInDoor;
   ip: string;
-  // The code of the link for several people it is about (docs/adr/0020).
-  link?: string | undefined;
+  link?: OpenedLink | undefined;
   req: IncomingMessage;
   res: ServerResponse;
 }
@@ -166,18 +172,38 @@ const wrongText = ({ left }: Wrong): string =>
 
 // ---------- the page ----------
 
-// Where someone at a link for several people starts, or that it stopped. The
-// same for every address, since it is read before anyone says theirs.
+// Where someone at a link starts, or that it stopped. The same for every address,
+// since it is read before anyone says theirs.
 async function linkStep(
   emails: EmailSignIn,
-  link: string,
+  { code, own }: OpenedLink,
   email?: string
 ): Promise<SignInStep> {
-  const info = await emails.link(link);
+  if (own) {
+    const invite = await emails.ownInvite(code);
+    return invite.codeTo === undefined
+      ? { step: "dead" }
+      : { info: invite, sentTo: invite.codeTo, step: "invite" };
+  }
+  const info = await emails.link(code);
   return info?.role === undefined
     ? { step: "dead" }
     : { ...(email === undefined ? {} : { email }), info, step: "email" };
 }
+
+// What this browser asked for, when it is what this page is about: one asked for
+// by another way is not this link's, and one made from an invite is only at that
+// invite's page.
+const askedHere = (
+  asking: Flow | undefined,
+  link: OpenedLink | undefined
+): Flow | undefined => {
+  const isHere =
+    link === undefined
+      ? asking?.own !== true
+      : asking?.link === hashSecret(link.code);
+  return isHere ? asking : undefined;
+};
 
 async function stepOf(
   { door, link }: Visit,
@@ -189,11 +215,7 @@ async function stepOf(
   }
   const start: SignInStep =
     link === undefined ? { step: "email" } : await linkStep(door.emails, link);
-  // What this browser asked for by another way is not this link's.
-  const flow =
-    link === undefined || asking?.link === hashSecret(link)
-      ? asking
-      : undefined;
+  const flow = askedHere(asking, link);
   if (flow?.proven === true) {
     const offer = await door.emails.invite(secret);
     // An invite of their own may wait for them, even with the link stopped.
@@ -224,7 +246,7 @@ function show(
         link:
           v.link === undefined
             ? undefined
-            : { app: v.door.appLink?.(v.link), code: v.link },
+            : { ...v.link, app: v.door.appLink?.(v.link.code) },
         removed: o.removed,
       },
       step
@@ -255,10 +277,11 @@ export async function signInDoorPage(
   show(v, lang, step, { forgets, removed, status: 401 });
 }
 
-// GET /?invite= with the code of the link for several people. Opening it spends
-// nothing, and every step of coming in by it stays at this address.
-export async function sharedInvitePage(
-  v: Visit & { link: string },
+// GET /?invite= with the code of a link that asks for a code by email first.
+// Opening it spends nothing, and every step of coming in by it stays at this
+// address.
+export async function linkPage(
+  v: Visit & { link: OpenedLink },
   picked: string | null
 ): Promise<void> {
   const secret = cookie(v.req, "signin");
@@ -307,7 +330,7 @@ interface Posted extends Visit {
 // ---------- a browser's forms ----------
 
 const here = ({ lang, link }: Posted): string =>
-  `./?${link === undefined ? "" : `invite=${encodeURIComponent(link)}&`}lang=${lang}`;
+  `./?${link === undefined ? "" : `invite=${encodeURIComponent(link.code)}&`}lang=${lang}`;
 
 async function atEmail(
   p: Posted,
@@ -334,7 +357,7 @@ async function atSameStep(p: Posted, error: string, status = 400) {
 
 async function formAsk(p: Posted, typed: string): Promise<void> {
   const email = signInEmail(typed);
-  if (email === undefined) {
+  if (email === undefined && p.link?.own !== true) {
     await atEmail(
       p,
       typed,
@@ -350,7 +373,7 @@ async function formAsk(p: Posted, typed: string): Promise<void> {
       ip: p.ip,
       known: cookie(p.req, "known"),
       lang: p.lang,
-      link: p.link,
+      link: p.link?.code,
     },
     secret
   );
@@ -403,7 +426,7 @@ async function formCode(p: Posted): Promise<void> {
     return;
   }
   const secret = cookie(p.req, "signin");
-  const flow = await p.emails.flow(secret);
+  const flow = askedHere(await p.emails.flow(secret), p.link);
   const used = await p.emails.use(secret, p.fields.code, browserLabel(p));
   if (used.status === "in") {
     await formIn(p, used.key);
@@ -477,7 +500,8 @@ async function formEmail(p: Posted): Promise<void> {
 }
 
 async function formResend(p: Posted): Promise<void> {
-  const flow = await p.emails.flow(cookie(p.req, "signin"));
+  const secret = cookie(p.req, "signin");
+  const flow = askedHere(await p.emails.flow(secret), p.link);
   if (flow) {
     await formAsk(p, flow.email);
     return;
@@ -510,16 +534,20 @@ const inviteWords = (p: Posted, info: InviteInfo) => {
 
 // Once the address is proved, an app's `flow` is the request's secret with the
 // invite it was told of right after. Every app gives it back as it came, so the
-// server knows what each one showed, the ones already installed too.
+// server knows what each one showed, the ones already installed too. The secret
+// of a request made from one person's invite is longer (email-sign-in.ts), and
+// only the whole length tells them apart.
 const SECRET_LENGTH = 43;
-const heldBy = ({ flow = "" }: Fields) => ({
-  secret: flow.slice(0, SECRET_LENGTH),
-  shown: flow.slice(SECRET_LENGTH),
-});
+const OWN_LENGTH = 2 * SECRET_LENGTH + 1;
+const heldBy = ({ flow = "" }: Fields) => {
+  const own = [OWN_LENGTH, OWN_LENGTH + SECRET_LENGTH].includes(flow.length);
+  const cut = own ? OWN_LENGTH : SECRET_LENGTH;
+  return { secret: flow.slice(0, cut), shown: flow.slice(cut) };
+};
 
 async function jsonAsk(p: Posted): Promise<void> {
   const email = signInEmail(p.fields.email);
-  if (email === undefined) {
+  if (email === undefined && p.link?.own !== true) {
     json(p.res, 400, { error: "email" });
     return;
   }
@@ -529,7 +557,7 @@ async function jsonAsk(p: Posted): Promise<void> {
       email,
       ip: p.ip,
       lang: p.lang,
-      link: p.link,
+      link: p.link?.code,
     },
     heldBy(p.fields).secret
   );
@@ -638,7 +666,6 @@ export async function signInPost(v: Visit): Promise<void> {
   }
   const lang = v.door.langOf(v.req, fields.lang);
   const { invite = "" } = fields;
-  const link = invite === "" ? undefined : invite;
   const { emails } = v.door;
   if (!emails) {
     if (isForm) {
@@ -653,5 +680,9 @@ export async function signInPost(v: Visit): Promise<void> {
     empty(v.res, 400);
     return;
   }
+  const link =
+    invite === ""
+      ? undefined
+      : { code: invite, own: (await emails.link(invite)) === undefined };
   await answer({ ...v, emails, fields, lang, link });
 }

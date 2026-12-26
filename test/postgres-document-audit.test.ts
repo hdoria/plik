@@ -16,6 +16,7 @@ import { noAccess, type Doc, type DocFolder, type FolderAccess } from '../src/sh
 import { L } from '../src/shared/lang'
 import type { Method, Params, Result } from '../src/shared/rpc'
 import { MAX_AGENT_ROUTINES } from '../src/shared/types'
+import { changeTo } from './helpers/folder-access'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, startInstallation } from './helpers/postgres-proof'
 
 const { owner, member } = FIXTURE
@@ -39,8 +40,12 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('the team log of Document
 
   const folder = (name: string, o: { parentId?: string | null; access?: FolderAccess | null } = {}): Promise<DocFolder> =>
     call(owner, 'docFolderSave', { parentId: null, name, rule: '', ...o })
-  const change = (f: DocFolder, o: Partial<Params<'docFolderSave'>>, who: string = owner) =>
-    call(who, 'docFolderSave', { id: f.id, parentId: f.parentId, name: f.name, rule: f.rule, ...o })
+  // `access`: what the folder ends up saying, asked as a sheet asks it.
+  const change = async (f: DocFolder, { access, ...o }: Partial<Params<'docFolderSave'>> & { access?: FolderAccess | null }, who: string = owner) => {
+    const { folders } = await tree(owner)
+    const accessChange = access === undefined ? undefined : changeTo(folders, f.id, access)
+    return await call(who, 'docFolderSave', { id: f.id, ...o, ...(accessChange && { accessChange }) })
+  }
   const tree = (who: string) => call(who, 'docs', undefined as never)
   const personal = async (who: string) => (await tree(who)).folders.find((f) => f.privateTo === who && !f.parentId)!
   const add = (who: string, folderId: string, name: string) => call(who, 'docAdd', { folderId, name, data })

@@ -209,15 +209,15 @@ extension PreferenceKeeper {
         let access = preferences.access
         var next: JSON? = preferences.pick(key, value, own: own) ? value : nil
         while let sending = next {
-            var refused: String?
+            var no: String?
             do { try await write(sending) } catch {
-                if case Link.Failure.refused(let why, _) = error { refused = why } else { refused = "" }
+                if case Link.Failure.refused(let why, _) = error, refused(error) { no = why } else { no = "" }
             }
             // A state asked for before this answer may be from before the change.
             await reread()
-            if refused == nil, preferences.landed(key, under: access) { await reload() }
-            guard let end = preferences.ended(key, accepted: refused == nil, answered: refused != "", under: access) else { return }
-            ended(end, refused)
+            if no == nil, preferences.landed(key, under: access) { await reload() }
+            guard let end = preferences.ended(key, accepted: no == nil, answered: no != "", under: access) else { return }
+            ended(end, no)
             next = end.next
             guard end.lost else { continue }
             await reload()
@@ -233,7 +233,9 @@ extension PreferenceKeeper {
         do {
             try await write()
             return .saved
-        } catch Link.Failure.refused(let why, _) { return access == preferences.access ? .refused(why) : .left } catch {}
+        } catch {
+            if case Link.Failure.refused(let why, _) = error, refused(error) { return access == preferences.access ? .refused(why) : .left }
+        }
         guard access == preferences.access else { return .left }
         let read = await reload()
         guard access == preferences.access else { return .left }

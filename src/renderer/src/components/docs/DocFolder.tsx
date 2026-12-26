@@ -89,7 +89,7 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
         label: on ? L('ui.docs.docFolder.stopAskingForApproval') : L('ui.docs.docFolder.askForApprovalInThisFolder'),
         icon: 'check' as const,
         onClick: () =>
-          void call('docFolderSave', { id: folder.id, parentId: folder.parentId, name: folder.name, rule: folder.rule, needsApproval: !on }).then(
+          void call('docFolderSave', { id: folder.id, needsApproval: !on }).then(
             () => toast(onPostgres()
               ? (on ? L('ui.docs.docFolder.approvalOff') : L('ui.docs.docFolder.approvalOn'))
               : on ? L('ui.docs.docFolder.doneWhatAgentsSaveHereNo') : L('ui.docs.docFolder.doneWhatAgentsSaveHereNow')),
@@ -228,8 +228,8 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
           initial={folder.name}
           confirm={L('ui.docs.docFolder.rename')}
           onSubmit={async (name) => {
-            // No access in the save: the folder keeps who sees it.
-            await call('docFolderSave', { id: folder.id, parentId: folder.parentId, name, rule: folder.rule })
+            // Only the name in the save: the folder keeps its place, what it is for and who sees it, as they are by then.
+            await call('docFolderSave', { id: folder.id, name })
             toast(L('ui.docs.docFolder.renamed'))
           }}
           onClose={() => setRenaming(false)}
@@ -268,7 +268,7 @@ function RuleLine({ folder, may }: { folder: DocFolder; may: boolean }): ReactNo
   const rule = folder.rule.trim()
   const save = (): void => {
     setBusy(true)
-    call('docFolderSave', { id: folder.id, parentId: folder.parentId, name: folder.name, rule: text.trim() }).then(
+    call('docFolderSave', { id: folder.id, rule: text.trim() }).then(
       () => (toast(L('ui.docs.docFolder.ruleSaved')), setEditing(false), setBusy(false)),
       (e: unknown) => (setError(message(e)), setBusy(false))
     )

@@ -283,7 +283,7 @@ export class MemoryShelf {
     if (open === 'editing' && this.open.gone && this.open.editing?.id === memory.id) return false
     if (this.failed || this.list === null) throw why
     // No answer, or a server that failed midway: it may have been done, and the list says so.
-    if (!refused(why) || refusedAs(why, 'failed')) {
+    if (!refused(why)) {
       if (landed(this.now(memory), this.list)) return true
       throw why
     }

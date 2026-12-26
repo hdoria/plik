@@ -301,6 +301,9 @@ test("whoever invites says the email first, and nothing is asked of the server w
   await click(L("ui.people.invite"));
   const [first] = document.querySelectorAll('[role="dialog"] input');
   expect(first).toBe(emailField());
+  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain(
+    L("ui.invite.linkAloneLetsIn")
+  );
   await click(L("ui.invite.createInvite"));
   expect(emailNote()).toBe(L("ui.invite.emailRequired"));
   await typeEmail("lia@");
@@ -348,6 +351,9 @@ test("a server that sends no email asks for none", async () => {
   });
   await click(L("ui.people.invite"));
   expect(emailField()).toBeNull();
+  const said = document.querySelector('[role="dialog"]')?.textContent;
+  expect(said).toContain(L("ui.invite.linkAloneLetsIn"));
+  expect(said).not.toContain(L("ui.sharedInvite.oneHint"));
   await click(L("ui.invite.createInvite"));
   expect(calls).toContainEqual(["invitePerson", { role: "member" }]);
 });

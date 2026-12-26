@@ -199,13 +199,13 @@ describe.skipIf(!PROOF)('agents that read team folders in Documentos on PostgreS
     expect((await worldOf(s, lia)).folders.find((x) => x.id === f.id)?.access?.agents).toEqual({ [fin]: 'read', [jur]: 'read' })
 
     // The owner takes every agent they see away: the one set aside keeps its row, and reads again once it is back.
-    const saved = (await save(s, FIXTURE.owner, f, access({ everyone: 'view', agents: {} }))).value
+    const saved = (await s.docs.saveFolder(FIXTURE.owner, { id: f.id, accessChange: { agents: { [fin]: null, [jur]: null } } })).value
     expect(saved.access?.agents).toEqual({})
     expect(await stored(f.id)).toEqual({ allAgents: null, agents: { [old]: 'read' } })
     await sql.query('UPDATE agents SET archived_at = NULL WHERE id = $1', [old])
     expect(folderIn(await s.docs.tree(FIXTURE.owner), f.id).access?.agents).toEqual({ [old]: 'read' })
     // An agent named that the actor doesn't see, or that doesn't exist, is not granted.
-    await save(s, FIXTURE.owner, f, access({ everyone: 'view', agents: { [old]: 'read', 'agente-inexistente': 'read' } }))
+    await s.docs.saveFolder(FIXTURE.owner, { id: f.id, accessChange: { agents: { 'agente-inexistente': 'read' } } })
     expect(await stored(f.id)).toEqual({ allAgents: null, agents: { [old]: 'read' } })
   })
 

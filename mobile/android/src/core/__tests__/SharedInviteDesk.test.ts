@@ -148,12 +148,13 @@ describe("what became of the link", () => {
 
   test("an answer that never came keeps what was read, and the server's no doesn't", async () => {
     await opened(has("l1"));
-    for (const [offline, kept] of [
-      [true, "l1"],
-      [false, undefined],
+    for (const [offline, why, kept] of [
+      [true, null, "l1"],
+      [false, "failed", "l1"],
+      [false, null, undefined],
     ] as const) {
       const reading = desk.read();
-      server.last("sharedInvite").fail(no(offline));
+      server.last("sharedInvite").fail(no(offline, why));
       // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
       await reading;
       expect([desk.lost, desk.state?.link?.id]).toEqual([true, kept]);
@@ -253,10 +254,13 @@ describe("making one", () => {
     });
   });
 
-  test("an answer that never came is not a no: the link may be there", async () => {
+  test.each<[string, Error]>([
+    ["an answer that never came", no(true)],
+    ["a server that failed", no(false, "failed")],
+  ])("%s is not a no: the link may be there", async (_, doubt) => {
     await opened(none);
     const making = make();
-    server.last("createSharedInvite").fail(no(true));
+    server.last("createSharedInvite").fail(doubt);
     await settled();
     server.last("sharedInvite").ok(has("l2"));
     expect(await making).toBeNull();
