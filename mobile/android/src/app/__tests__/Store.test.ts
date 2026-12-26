@@ -1217,6 +1217,14 @@ describe('what goes up', () => {
     })
   })
 
+  test('a button without an answer is not told by what was here before, when nothing can be read', async () => {
+    server.snapshot = { memories: [{ ...kept, state: 'forgotten' }] }
+    await store.reload()
+    line.call = () => { throw new Error('the line fell') }
+    await store.forget(store.memories[0]!)
+    expect(store.problem).toBe('Não deu para saber se deu certo. Confira antes de tentar de novo.')
+  })
+
   test('a button whose answer comes after signing out says nothing to whoever is next', async () => {
     const others = line.call
     for (const failure of [new Error('the line fell'), new Refused('Not now.')]) {

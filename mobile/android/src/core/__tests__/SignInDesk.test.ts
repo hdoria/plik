@@ -258,6 +258,14 @@ describe('signing in to a subscription', () => {
       expect(said(desk)).toEqual(['waiting', true, true, false])
     })
 
+    test('one asked for again may still have ended a sign-in that is no longer there', async () => {
+      const { server, desk } = await lost()
+      await poll(server, waiting('t1', { checking: false }))
+      expect(said(desk)).toEqual(['waiting', false, false, true])
+      await poll(server, null)
+      expect(desk.step).toEqual({ kind: 'inDoubt' })
+    })
+
     test('starting over forgets it', async () => {
       const { server, desk } = await lost()
       await poll(server, waiting('t1', { checking: false }))

@@ -281,6 +281,15 @@ struct ComputerBookTests {
         #expect(!book.holds("vera") && book.allows("vera") && server.asked.count == 7)
     }
 
+    @Test("with nothing read after a lost change, what was here before does not tell how it ended")
+    func lostAndUnread() async throws {
+        try await open(view(["vera"], runner()))
+        let tap = try await change("vera", true) // it had it already
+        try await server.fail(2, offline: true)
+        try await server.fail(3, offline: true)
+        guard case .failed = await tap.value else { Issue.record("told without knowing"); return }
+    }
+
     @Test("signing out while a lost change is looked for tells no one")
     func lostAndLeft() async throws {
         try await open(view(["vera"], runner()))

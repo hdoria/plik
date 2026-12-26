@@ -252,6 +252,13 @@ describe('changing who may use it', () => {
     expect([book.holds('vera'), book.allows('vera'), asked.length]).toEqual([false, true, 6])
   })
 
+  test('with nothing read after a lost change, what was here before does not tell how it ended', async () => {
+    const change = book.allow('vera', true) // it had it already
+    await failed(1, silence)
+    await failed(2, silence)
+    expect((await change).kind).toBe('failed')
+  })
+
   test('a reading on its way since before a lost change does not tell how it ended', async () => {
     book.news()
     const change = book.allow('nico', true)

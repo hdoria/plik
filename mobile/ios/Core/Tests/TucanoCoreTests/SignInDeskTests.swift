@@ -268,6 +268,29 @@ struct SignInDeskTests {
         server.close()
     }
 
+    @Test("a reading asked for before the code went up says nothing of it") func olderReading() async throws {
+        let (server, desk) = try await started(waiting("t1", notHere))
+        try await until { server.count("aiAccountSignIn") == 1 }
+        desk.finish("codigo")
+        try await server.fail("finishAiAccount", offline: true)
+        try await until { desk.unanswered }
+        try await server.ok("aiAccountSignIn", waiting("t1", notHere))
+        try await until { server.count("aiAccountSignIn") == 2 }
+        #expect(desk.unanswered && !desk.notArrived)
+        server.close()
+    }
+
+    @Test("a code asked for again may still have ended a sign-in that is no longer there") func goneAfterDoubt() async throws {
+        let (server, desk) = try await started(waiting("t1", notHere))
+        desk.finish("codigo")
+        try await server.fail("finishAiAccount", offline: true)
+        try await until { desk.unanswered }
+        while desk.unanswered { try await server.ok("aiAccountSignIn", waiting("t1", notHere)) }
+        try await server.ok("aiAccountSignIn", "null")
+        try await until { desk.step == .inDoubt }
+        server.close()
+    }
+
     @Test("a second code refused without being checked is said in the server's words") func refusedAfterDoubt() async throws {
         let (server, desk) = try await started(waiting("t1", notHere))
         desk.finish("codigo")
