@@ -5,7 +5,6 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cut } from '../core/clip'
 import type { Reach } from '../core/postgres/page-reach'
 import { ReadersBusy } from '../core/postgres/readers-busy'
 import { Refusal } from '../core/postgres/refusal'
@@ -406,7 +405,7 @@ export function documentReader(entry?: string | URL, timeout?: number) {
   // `signal`: aborted when nobody waits for the file any more. It leaves the line, or its reader ends, and it has no words.
   return async (name: string, data: Buffer, signal?: AbortSignal): Promise<string> => {
     const text = await read({ name, data }, signal)
-    return typeof text === 'string' ? cut(text, MOST.text).text : ''
+    return typeof text === 'string' ? text.slice(0, MOST.text) : ''
   }
 }
 
@@ -426,7 +425,7 @@ export function linkReader(entry?: string | URL, timeout?: number) {
     // A page whose way can't be told is not a page: nobody could say whether the team still allows it.
     const led = 'led' in page ? page.led : []
     return typeof title === 'string' && typeof text === 'string' && isWay(led)
-      ? { title: cut(title, MOST.title).text, text: cut(text, MOST.text).text, ...(led.length > 0 ? { led } : {}) }
+      ? { title: title.slice(0, MOST.title), text: text.slice(0, MOST.text), ...(led.length > 0 ? { led } : {}) }
       : undefined
   }
 }
