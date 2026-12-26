@@ -630,6 +630,7 @@ describe("a proposal nobody could approve for now", () => {
 
   it("keeps what was asked last, whichever answer comes first", async () => {
     await opened(editable());
+    await go(<AgentReplyStatus conversationId="dm" />);
     const answered: ((list: AgentReplyView[]) => void)[] = [];
     replies.mockImplementation(
       async () =>
