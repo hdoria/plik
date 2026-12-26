@@ -29,6 +29,7 @@ import type {
   Message,
   Person,
   Skill,
+  Task,
   WikiChange,
   WikiFinding,
 } from "../src/shared/types";
@@ -43,6 +44,7 @@ const { document, window } = parseHTML(
 Object.assign(document, { oninput: null });
 Object.assign(window, { tucano: { onNavigate: noop, viewing: noop } });
 Object.assign(window.HTMLElement.prototype, {
+  animate: noop,
   getBoundingClientRect: () => ({ height: 0, left: 0, top: 0, width: 0 }),
 });
 Object.assign(globalThis, {
@@ -58,6 +60,7 @@ Object.assign(globalThis, {
   addEventListener: window.addEventListener.bind(window),
   cancelAnimationFrame: clearTimeout,
   document,
+  getComputedStyle: () => ({ transform: "none" }),
   localStorage: { getItem: () => null, removeItem: noop, setItem: noop },
   matchMedia: () => ({
     addEventListener: noop,
@@ -201,12 +204,15 @@ const proposal = (id: string): InboxProposal => ({
   id,
   proposal: { kind: "channel", members: [], name: `room-${id}` },
 });
-const change = (id: string): WikiChange => ({
+const change = (
+  id: string,
+  state: WikiChange["state"] = "pending"
+): WikiChange => ({
   at: age(id),
   by: "auto",
   id,
   ops: [{ op: "create", page: id, text: "Text" }],
-  state: "pending",
+  state,
 });
 const finding = (id: string): WikiFinding => ({
   at: age(id),
@@ -215,17 +221,29 @@ const finding = (id: string): WikiFinding => ({
   pages: [id],
   text: `Long ${id}`,
 });
+const task = (id: string, position: number): Task => ({
+  agentId: "lia",
+  createdAt: 1,
+  id,
+  owner: "ana",
+  position,
+  title: `Do ${id}`,
+});
 // A request on the board, and its reply that waits for the person.
-const asked = (id: string, run: Partial<Message["run"]>): Message[] => [
+const asked = (
+  id: string,
+  at: number,
+  run: Partial<Message["run"]>
+): Message[] => [
   {
-    at: age(id),
+    at,
     author: { id: "ana", kind: "person" },
     conversationId: "dm",
     id: `q-${id}`,
     text: `Do ${id}`,
   },
   {
-    at: age(id) + 1,
+    at: at + 1,
     author: { id: "lia", kind: "agent" },
     conversationId: "dm",
     id,
@@ -241,11 +259,14 @@ interface Waiting {
   docDates: InboxDocDate[];
   documents: InboxDoc[];
   findings: WikiFinding[];
+  // The wiki's pages that wait to be given to the team, by title.
+  held: string[];
   memories: Memory[];
   messages: Message[];
   proposals: InboxProposal[];
   questions: Inbox["questions"];
   skills: Skill[];
+  tasks: Task[];
 }
 const NOTHING: Waiting = {
   approvals: [],
@@ -253,11 +274,13 @@ const NOTHING: Waiting = {
   docDates: [],
   documents: [],
   findings: [],
+  held: [],
   memories: [],
   messages: [],
   proposals: [],
   questions: [],
   skills: [],
+  tasks: [],
 };
 let waiting = NOTHING;
 let people: Person[];
@@ -355,6 +378,10 @@ const answers: Answers = {
     told("confirmQuestion", id, ok);
     leaves(id, "questions");
   },
+  continueRun: ({ messageId }) => {
+    told("continueRun", messageId);
+    goesOn(messageId);
+  },
   decideApproval: ({ always, askEach, decision, id }) => {
     const how = always === true ? "always" : decision;
     told("decideApproval", id, askEach === true ? "each time" : how);
@@ -395,6 +422,14 @@ const answers: Answers = {
     told("forgetMemory", id);
     forget(id);
   },
+  purgeMemory: ({ id }) => {
+    told("purgeMemory", id);
+    forget(id);
+  },
+  retryRun: ({ messageId }) => {
+    told("retryRun", messageId);
+    goesOn(messageId);
+  },
   snapshot: () => {
     const { postgres: _, ...snapshot } = postgresSnapshot(
       {
@@ -426,7 +461,13 @@ const answers: Answers = {
       skills: waiting.skills,
     };
   },
-  tasks: () => [],
+  startTask: ({ id }) => {
+    told("startTask", id);
+    waiting = { ...waiting, tasks: waiting.tasks.filter((t) => t.id !== id) };
+    emit({ for: "ana", type: "tasks" });
+    return { conversationId: "dm" };
+  },
+  tasks: () => waiting.tasks,
   vaultKeys: () => [
     {
       agents: [],
@@ -442,6 +483,7 @@ const answers: Answers = {
     dir: "",
     findings: waiting.findings.length,
     graph: { edges: [], nodes: [] },
+    held: waiting.held.map((title) => ({ at: 1, title })),
     kinds: [],
     log: [],
     pages: [],
@@ -455,7 +497,7 @@ const answers: Answers = {
     settleChange(id);
     return { ...change(id), state: "applied" };
   },
-  wikiChanges: ({ state }) => (state === "pending" ? waiting.changes : []),
+  wikiChanges: ({ state }) => waiting.changes.filter((c) => c.state === state),
   wikiDismissFinding: ({ id }) => {
     told("wikiDismissFinding", id);
     waiting = {
@@ -464,9 +506,19 @@ const answers: Answers = {
     };
     emit({ type: "wiki" });
   },
+  wikiRedoChange: ({ id }) => {
+    told("wikiRedoChange", id);
+    settleChange(id);
+    return 1;
+  },
   wikiRefuseChange: ({ id }) => {
     told("wikiRefuseChange", id);
     settleChange(id);
+  },
+  wikiRelease: ({ title }) => {
+    told("wikiRelease", title);
+    waiting = { ...waiting, held: waiting.held.filter((t) => t !== title) };
+    emit({ type: "wiki" });
   },
   wikiReview: () => ({ at: 1, findings: waiting.findings, running: false }),
   wikiSources: () => [],
@@ -499,6 +551,7 @@ const { MemoryPage } = await import("../src/renderer/src/components/Memory");
 const { InboxPage } = await import("../src/renderer/src/components/Pages");
 const { SkillsPage } = await import("../src/renderer/src/components/Skills");
 const { WikiView } = await import("../src/renderer/src/components/Wiki");
+const { Decide } = await import("../src/renderer/src/components/leve/Decide");
 const { Files } = await import("../src/renderer/src/components/leve/Files");
 const { Home } = await import("../src/renderer/src/components/leve/Home");
 const { SharedWaiting } =
@@ -528,6 +581,8 @@ interface List {
   answer: () => string;
   // What opens the list on that page.
   first?: () => string;
+  // The keys that press the button, when not both.
+  keys?: string[];
   page: ReactNode;
   // Whoever is there besides Ana.
   others?: Person[];
@@ -660,8 +715,17 @@ const withBia: Partial<List> = { others: [BIA] };
 const refused: List["says"] = ["decideApproval", "refused"];
 const approved: List["says"] = ["decideApproval", "approved"];
 const always: List["says"] = ["decideApproval", "always"];
+// The board puts first what has waited longest.
 const waitingReply = (status: "waiting_approval" | "waiting_input") =>
-  IDS.flatMap((id) => asked(id, { approvalId: id, status })).toReversed();
+  IDS.flatMap((id, i) => asked(id, 1 + i * 2, { approvalId: id, status }));
+// And, of what stopped, the last to stop.
+const stopped = (status: "failed" | "paused"): Partial<Waiting> => ({
+  messages: IDS.flatMap((id, i) =>
+    asked(id, 1 + i * 2, { endedAt: Date.now() + age(id), status })
+  ),
+});
+// On a card of the board, Space opens the card, whatever has the focus in it.
+const cardKeys = ["Enter"];
 
 const completo: List[] = [
   forYou(
@@ -856,6 +920,14 @@ const completo: List[] = [
     what: "Forgetting a memory",
   },
   {
+    answer: () => L("ui.memory.deletePermanently"),
+    first: () => L("ui.memory.forgotten"),
+    page: <MemoryPage />,
+    says: ["purgeMemory"],
+    waits: { memories: IDS.map((id) => memory(id, { state: "forgotten" })) },
+    what: "Deleting a forgotten memory for good",
+  },
+  {
     answer: () => L("ui.conversation.keep"),
     page: <MemoryNotes ids={[...IDS]} />,
     says: ["decideMemory", true],
@@ -890,7 +962,7 @@ const completo: List[] = [
     page: <WikiView />,
     says: ["wikiApplyChange"],
     view: { kind: "wiki", tab: "pending" },
-    waits: { changes: IDS.map(change) },
+    waits: { changes: IDS.map((id) => change(id)) },
     what: "Approving a change to the wiki",
   },
   {
@@ -898,8 +970,24 @@ const completo: List[] = [
     page: <WikiView />,
     says: ["wikiRefuseChange"],
     view: { kind: "wiki", tab: "pending" },
-    waits: { changes: IDS.map(change) },
+    waits: { changes: IDS.map((id) => change(id)) },
     what: "Rejecting a change to the wiki",
+  },
+  {
+    answer: () => L("ui.wiki.regenerateChange"),
+    page: <WikiView />,
+    says: ["wikiRedoChange"],
+    view: { kind: "wiki", tab: "pending" },
+    waits: { changes: IDS.map((id) => change(id, "conflict")) },
+    what: "Making a change to the wiki again",
+  },
+  {
+    answer: () => L("ui.wiki.releaseToTheTeam"),
+    page: <WikiView />,
+    says: ["wikiRelease"],
+    view: { kind: "wiki" },
+    waits: { held: [...IDS] },
+    what: "Giving a page of the wiki to the team",
   },
   {
     answer: () => L("ui.wiki.dismiss"),
@@ -911,6 +999,7 @@ const completo: List[] = [
   },
   {
     answer: () => L("ui.board.approve"),
+    keys: cardKeys,
     page: <BoardPage />,
     says: approved,
     waits: { ...approvals(), messages: waitingReply("waiting_approval") },
@@ -918,6 +1007,7 @@ const completo: List[] = [
   },
   {
     answer: () => L("ui.board.refuse"),
+    keys: cardKeys,
     page: <BoardPage />,
     says: refused,
     waits: { ...approvals(), messages: waitingReply("waiting_approval") },
@@ -925,6 +1015,7 @@ const completo: List[] = [
   },
   {
     answer: () => L("ui.board.notNow"),
+    keys: cardKeys,
     page: <BoardPage />,
     says: refused,
     waits: {
@@ -935,6 +1026,7 @@ const completo: List[] = [
   },
   {
     answer: () => L("ui.board.cancel"),
+    keys: cardKeys,
     page: <BoardPage />,
     says: ["cancelQuestion"],
     waits: {
@@ -944,6 +1036,28 @@ const completo: List[] = [
       ),
     },
     what: "Cancelling a question on the board",
+  },
+  {
+    // The button also says its key.
+    answer: () => `${L("ui.board.start")} S`,
+    page: <BoardPage />,
+    says: ["startTask"],
+    waits: { tasks: IDS.map(task) },
+    what: "Starting a task on the board",
+  },
+  {
+    answer: () => L("ui.board.continue"),
+    page: <BoardPage />,
+    says: ["continueRun"],
+    waits: stopped("paused"),
+    what: "Going on with a reply on the board",
+  },
+  {
+    answer: () => L("ui.board.tryAgain"),
+    page: <BoardPage />,
+    says: ["retryRun"],
+    waits: stopped("failed"),
+    what: "Trying a reply again on the board",
   },
 ];
 
@@ -961,6 +1075,8 @@ afterEach(async () => {
 });
 
 describe.each([...leve, ...completo])("$what", (list) => {
+  const { keys = ["Enter", " "] } = list;
+
   it("answers one with a double click, and leaves the one that came up", async () => {
     await show(list);
     await click(button(list.answer()), 1);
@@ -977,7 +1093,7 @@ describe.each([...leve, ...completo])("$what", (list) => {
     expect(told.mock.calls).toStrictEqual(saidOf(list, IDS));
   });
 
-  it.each(["Enter", " "])("answers with the key %j", async (key) => {
+  it.each(keys)("answers with the key %j", async (key) => {
     await show(list);
     await focus(button(list.answer()));
     await press(key);
@@ -985,4 +1101,41 @@ describe.each([...leve, ...completo])("$what", (list) => {
     await press(key);
     expect(told.mock.calls).toStrictEqual(saidOf(list, IDS));
   });
+});
+
+// A request with a page of its own: the button that opens the page and the ones that
+// decide can be at the same place.
+const Leve = (): ReactNode => {
+  const view = store.useStore((s) => s.view);
+  return view?.kind === "decide" ? <Decide id={view.id} /> : <Home />;
+};
+describe.each([
+  { highRisk: false, opens: () => L("ui.leve.home.see") },
+  { highRisk: true, opens: () => L("ui.leve.home.seeAndDecide") },
+])("In Leve, the page of a request, high risk $highRisk", (request) => {
+  const { highRisk, opens } = request;
+
+  it.each([
+    { label: () => L("ui.leve.decide.goAhead2"), state: "approved" },
+    { label: () => L("ui.leve.decide.no"), state: "refused" },
+  ])(
+    "opens with a double click, and is $state only with another",
+    async (answer) => {
+      const { label, state } = answer;
+      await show({
+        answer: label,
+        page: <Leve />,
+        says: ["decideApproval", state],
+        view: { kind: "home" },
+        waits: { approvals: [approval("one", { highRisk })] },
+        what: "",
+      });
+      await click(button(opens()), 1);
+      expect(button(opens())).toBeUndefined();
+      await click(button(label()), 2);
+      expect(told).not.toHaveBeenCalled();
+      await click(button(label()), 1);
+      expect(told.mock.calls).toStrictEqual([["decideApproval", "one", state]]);
+    }
+  );
 });

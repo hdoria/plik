@@ -21,6 +21,7 @@ import {
   personScope
 } from '../store'
 import { onPostgres } from '../served'
+import { ownClick } from '../repeat-click'
 import { MemoriesOfAgents } from './AgentMemories'
 import { Sheet } from './Pages'
 import { ago, AgentAvatar, Icon } from './ui'
@@ -155,10 +156,10 @@ export function MemoryPage(): ReactNode {
             <ReadGroup title={L('ui.memory.new')} lead={L('ui.memory.saveASuggestionToAddItTo')}>
               {pending.map((m) => (
                 <Line key={m.id} memory={m} shown>
-                  <button className="text-btn text-btn--strong" onClick={() => decideMemory(m.id, true)}>
+                  <button className="text-btn text-btn--strong" onClick={ownClick(() => decideMemory(m.id, true))}>
                     {L('ui.memory.keep')}
                   </button>
-                  <button className="text-btn" onClick={() => decideMemory(m.id, false)}>
+                  <button className="text-btn" onClick={ownClick(() => decideMemory(m.id, false))}>
                     {L('ui.memory.discard')}
                   </button>
                 </Line>
@@ -169,10 +170,10 @@ export function MemoryPage(): ReactNode {
             <ReadGroup title={L('ui.memory.stillTrue')} lead={L('ui.memory.notConfirmedInOverStaledays', { staleDays: STALE_DAYS })}>
               {stale.map((m) => (
                 <Line key={m.id} memory={m} shown>
-                  <button className="text-btn text-btn--strong" onClick={() => confirmMemory(m.id)}>
+                  <button className="text-btn text-btn--strong" onClick={ownClick(() => confirmMemory(m.id))}>
                     {L('ui.memory.stillTrue2')}
                   </button>
-                  <button className="text-btn" onClick={() => forgetMemory(m.id)}>
+                  <button className="text-btn" onClick={ownClick(() => forgetMemory(m.id))}>
                     {L('ui.memory.forget')}
                   </button>
                 </Line>
@@ -331,7 +332,7 @@ function EditableLine({ memory }: { memory: Memory }): ReactNode {
       <button className="text-btn" onClick={() => { setText(memory.text); setEditing(true) }}>
         {L('ui.memory.edit')}
       </button>
-      <button className="text-btn" onClick={() => forgetMemory(memory.id)}>
+      <button className="text-btn" onClick={ownClick(() => forgetMemory(memory.id))}>
         {L('ui.memory.forget')}
       </button>
     </Line>

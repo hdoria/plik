@@ -14,6 +14,7 @@ import Markdown from 'react-markdown'
 import { safeUrl } from '../links'
 import remarkGfm from 'remark-gfm'
 import { call } from '../rpc'
+import { ownClick } from '../repeat-click'
 import { agentById, amAdmin, navigate, openExternal, personName, setTab, toast, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
 import { Sheet, Toggle } from './Pages'
 import { AdminOnly } from './People'
@@ -1744,12 +1745,12 @@ export function ChangeCard({ change, compact, bare }: { change: WikiChange; comp
             </>
           )}
           {change.state === 'pending' && serves('wikiApplyChange') && (
-            <button className="btn btn--primary btn--sm" onClick={() => act(call('wikiApplyChange', { id: change.id }))}>
+            <button className="btn btn--primary btn--sm" onClick={ownClick(() => act(call('wikiApplyChange', { id: change.id })))}>
               <Icon name="check" size={13} /> {L('ui.wiki.approve')}
             </button>
           )}
           {serves('wikiRefuseChange') && (
-            <button className="btn btn--ghost btn--sm" onClick={() => act(call('wikiRefuseChange', { id: change.id }))}>
+            <button className="btn btn--ghost btn--sm" onClick={ownClick(() => act(call('wikiRefuseChange', { id: change.id })))}>
               {L('ui.wiki.reject')}
             </button>
           )}
@@ -1943,7 +1944,7 @@ function WikiReviewPane(): ReactNode {
                 </button>
               )}
               {admin && serves('wikiDismissFinding') && (
-                <button className="btn btn--ghost btn--sm" disabled={running} onClick={() => dismiss(f.id)}>
+                <button className="btn btn--ghost btn--sm" disabled={running} onClick={ownClick(() => dismiss(f.id))}>
                   {L('ui.wiki.dismiss')}
                 </button>
               )}
