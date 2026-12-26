@@ -369,7 +369,7 @@ describe("the readings of a server", () => {
       const second = documentReader(slower)("b.txt", file);
       const third = documentReader(slower)("c.txt", file);
       // Both waited for from the start: either may give up first, and one that
-      // nobody waits for yet ends the whole run.
+      // nobody waits for yet fails the whole run.
       await Promise.all([
         expect(second).rejects.toThrow(BUSY),
         expect(third).rejects.toThrow(BUSY),
