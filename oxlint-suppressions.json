@@ -20409,9 +20409,6 @@
     "react/exhaustive-effect-dependencies": {
       "count": 1
     },
-    "react/jsx-handler-names": {
-      "count": 1
-    },
     "react/set-state-in-effect": {
       "count": 1
     },
@@ -24410,7 +24407,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 5
+      "count": 4
     },
     "typescript/strict-boolean-expressions": {
       "count": 4

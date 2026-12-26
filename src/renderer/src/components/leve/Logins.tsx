@@ -7,6 +7,7 @@ import { flushSync } from 'react-dom'
 import { L, locale } from '../../../../shared/lang'
 import { isTeam, type Agent } from '../../../../shared/types'
 import { loginOrigin, type VaultLogin } from '../../../../shared/vault'
+import { isRepeat } from '../../repeat-click'
 import { amAdmin, removeVaultLogin, saveVaultLogin, teamMode, useStore, vaultLogins } from '../../store'
 import { useRowFocus } from '../../use-row-focus'
 import { AgentAvatar, Icon } from '../ui'
@@ -183,8 +184,18 @@ function LoginSheet({ login: l, mine, onClose, onDone }: { login?: VaultLogin; m
           {l &&
             (sure ? (
               <>
-                {/* Still focusable while it is deleted, or the keyboard would lose its place. */}
-                <button type="button" className="lv-btn lv-btn--bad" aria-disabled={busy} onClick={remove}>
+                {/* Still focusable while it is deleted, or the keyboard would lose its place. It comes where Delete was:
+                    the second click of a double click there lands on it. */}
+                <button
+                  type="button"
+                  className="lv-btn lv-btn--bad"
+                  aria-disabled={busy}
+                  onClick={(e) => {
+                    if (!isRepeat(e)) {
+                      remove()
+                    }
+                  }}
+                >
                   {L('ui.leve.logins.deleteIt')}
                 </button>
                 <button ref={next} type="button" className="lv-link" onClick={() => setSure(false)}>
