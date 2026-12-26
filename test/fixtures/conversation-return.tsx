@@ -29,8 +29,6 @@ import "../../src/renderer/src/leve.css";
 
 const PAGE = 100;
 const MINUTE = 60_000;
-// How long the list has to get where it is waited for.
-const LIMIT = 15_000;
 const START = new Date(2027, 2, 10, 8).getTime();
 const query = new URLSearchParams(location.search);
 const leve = query.has("leve");
@@ -333,13 +331,13 @@ const talk = {
   },
   // Returns in the very frame in which this message is the first on the screen. If it never is, the error says why: where
   // the list was, how many frames were drawn, and the place it had to go back to.
-  reach: async (id: string): Promise<void> => {
+  reach: async (id: string, ms = 15_000): Promise<void> => {
     const passed: string[] = [];
     let frames = 0;
-    const until = performance.now() + LIMIT;
+    const until = performance.now() + ms;
     // oxlint-disable-next-line promise/avoid-new -- a page that stopped drawing has no frame to end on
     const limit = new Promise<void>((resolve) => {
-      setTimeout(resolve, LIMIT);
+      setTimeout(resolve, ms);
     });
     const drawn = async (): Promise<void> => {
       await frame();
@@ -360,7 +358,7 @@ const talk = {
       const kept =
         view?.kind === "conversation" && placeIn(you, placeName(view.id));
       throw new Error(
-        `${id} was not the first on the screen in ${LIMIT} ms and ${frames} frames. The list was on: ${passed.join("; ")}. Kept: ${JSON.stringify(kept)}`
+        `${id} was not the first on the screen in ${ms} ms and ${frames} frames. The list was on: ${passed.join("; ")}. Kept: ${JSON.stringify(kept)}`
       );
     }
   },

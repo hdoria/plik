@@ -637,6 +637,21 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       }
     );
 
+    // What the wait above says when the list doesn't go back, which is all there is to tell what happened by.
+    it("says where the list was, and the place kept, when what is waited for never comes", async () => {
+      await visit("web", async (page) => {
+        await readUpTo(page, "long-200");
+        await open(page, "other");
+        await open(page, "long");
+        const waited = page.evaluate(async () => {
+          await window.talk?.reach("long-999", 500);
+        });
+        await expect(waited).rejects.toThrow(
+          /long-999 was not the first on the screen in 500 ms and \d+ frames\. The list was on: .*long-200 at -10, \d+ from the end\. Kept: \{.*"id":"long-200"/u
+        );
+      });
+    });
+
     it("goes back in a thread too, and to its latest reply when the place is gone or a notice says so", async () => {
       await visit("web&replies=90", async (page) => {
         const openThread = async (): Promise<void> => {
