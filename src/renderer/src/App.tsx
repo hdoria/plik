@@ -292,7 +292,7 @@ export function App(): ReactNode {
       <NameModal />
       {/* Settled with updateSettings: not offered where it doesn't answer (served.ts). */}
       {serves('updateSettings') && <LooksWindow />}
-      {serves('updateSettings') && <WhatsNew />}
+      {serves('setMySeenVersion') && <WhatsNew />}
       {serves('updateSettings') && <UsageInvite />}
       <Lightbox />
       <ImageMenu />

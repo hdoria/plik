@@ -112,6 +112,9 @@ describe('a new version in Leve', () => {
     as([renata], { settings: { ...real.getState().settings, viewMode: 'leve', seenVersion: '0.3.1' } as Settings })
     await render(<LeveApp />)
     await update({ version: '0.3.2', status: 'idle' })
+    await vi.waitFor(() => {
+      expect(document.querySelector('.whats-new')).not.toBeNull()
+    }, 3000)
     expect(document.querySelector('.whats-new')!.textContent).toContain('Novidades do PopOS 0.3.2')
   })
 })

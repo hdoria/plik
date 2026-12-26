@@ -643,6 +643,8 @@ export interface Api {
   setWebPush: (p: { level: PushLevel; lang?: string; endpoint?: string; p256dh?: string; auth?: string }) => void
   // PostgreSQL: whether nobody is told when I am writing.
   setMyTyping: (p: { hidden: boolean }) => void
+  // PostgreSQL: the version whose news I closed, so no device of mine shows them again. It never goes back.
+  setMySeenVersion: (p: { version: string }) => void
   // What a new installation still lacks, for its owner alone (src/shared/first-setup.ts).
   firstSetup: () => FirstSetup | null
   // The owner leaves it for later, or takes it up again.

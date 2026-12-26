@@ -17,7 +17,7 @@ import { AgentAvatar, Icon, TucaMark } from './ui'
 
 export const LOOKS_AFTER_MS = 900 // the app is seen as it was first, then the window
 const LOOKS_RETRY_MS = 1_500
-const OVERLAYS = '.modal, .lightbox, .search, .coach__card, [role="dialog"]'
+export const OVERLAYS = '.modal, .lightbox, .search, .coach__card, [role="dialog"]'
 
 // Whoever is in Completo with the introduction behind them, and was never shown the looks. A new install, and
 // whoever joins a team now, starts knowing them (looksSeen, src/core/seed.ts and people.ts).

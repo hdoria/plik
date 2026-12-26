@@ -44,6 +44,7 @@ vi.mock(
 const { getState, updateSettings } = await import("../src/renderer/src/store");
 const { createRoot } = await import("react-dom/client");
 const { WhatsNew } = await import("../src/renderer/src/components/Update");
+const { LOOKS_AFTER_MS } = await import("../src/renderer/src/components/Looks");
 
 const HISTORY = `# Changelog
 
@@ -70,6 +71,11 @@ const isLost = async (): Promise<Response> =>
   await Promise.reject(new TypeError("Failed to fetch"));
 
 let root: Root;
+const wait = async (ms: number): Promise<void> => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+};
 const open = async (seenVersion: string | undefined): Promise<void> => {
   const before = getState();
   const { seenVersion: _seen, ...settings } = before.settings;
@@ -85,11 +91,8 @@ const open = async (seenVersion: string | undefined): Promise<void> => {
     root.render(<WhatsNew />);
     await Promise.resolve();
   });
-};
-const wait = async (ms: number): Promise<void> => {
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(ms);
-  });
+  // The app is seen as it was first (src/renderer/src/use-turn.ts).
+  await wait(LOOKS_AFTER_MS);
 };
 const news = (): Element | null => document.querySelector(".whats-new");
 const button = (label: string): Element | undefined =>

@@ -1865,6 +1865,12 @@ export function setMyTyping(hidden: boolean): void {
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyTyping', { hidden })
 }
 
+// The version whose news I closed. Nothing is said when it isn't saved: the news come back at the next opening.
+export function setMySeenVersion(version: string): void {
+  set((s) => withSettings(s, { ...s.settings, seenVersion: version }))
+  call('setMySeenVersion', { version }).catch(() => null)
+}
+
 // Changing language remounts the app. Wait for the settings event so a refusal leaves the page intact.
 export function setMyLanguage(language: Settings['language']): void {
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyLanguage', { language })

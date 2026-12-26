@@ -46,6 +46,9 @@ export function parsePt(lines: string[]): PtSummary | undefined {
   return { ...(intro ? { intro } : {}), points, ...(outro ? { outro } : {}) }
 }
 
+// A version as the apps are numbered: x.y.z, with or without a pre-release suffix.
+export const isVersion = (v: unknown): v is string => typeof v === 'string' && v.length <= 50 && /^\d{1,5}(?:\.\d{1,5}){2}(?:-[\w.-]+)?$/u.test(v)
+
 // 1 when a is newer than b, -1 when older, 0 the same. Plain x.y.z: a pre-release suffix is ignored.
 export function compareVersions(a: string, b: string): number {
   const parts = (v: string): number[] => v.replace(/^v/, '').split(/[.-]/).slice(0, 3).map((n) => Number.parseInt(n, 10) || 0)

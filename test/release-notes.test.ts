@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { compareVersions, newsPages, newsSince, parseChangelog, parsePt, shortItem, shouldMarkSeen, type ReleaseNotes } from '../src/shared/release-notes'
+import { compareVersions, isVersion, newsPages, newsSince, parseChangelog, parsePt, shortItem, shouldMarkSeen, type ReleaseNotes } from '../src/shared/release-notes'
 
 const changelog = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8')
 
@@ -80,6 +80,12 @@ describe('release notes', () => {
     // one would answer with its own, and the two would trade it forever.
     expect(shouldMarkSeen('0.2.29', '0.2.35')).toBe(false)
     expect(shouldMarkSeen('0.2.9', '0.2.10')).toBe(false) // by number, not by text
+  })
+
+  it('takes only a version for a version', () => {
+    const versions = ['0.9.0', '10.20.30', '0.10.0-beta.1']
+    const others = ['', '0.9', 'v0.9.0', '0.9.0\n', '0.9.0 ', '0.9.0.1', '0.9.x', '123456.0.0', `0.9.0-${'a'.repeat(60)}`, '0.9.0-<b>', 9, null, undefined, ['0.9.0']]
+    expect([...others, ...versions].filter(isVersion)).toStrictEqual(versions)
   })
 
   it('takes the Portuguese topics as written: never splits a paragraph into sentences', () => {

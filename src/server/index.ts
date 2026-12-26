@@ -1048,6 +1048,8 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     },
     notifyState,
     testNotify,
+    // What this page and its history of versions came with, whatever the version of the app around them.
+    serverVersion: ${JSON.stringify(version)},
     // In the desktop app, the app's own updates (its page is what's on screen, so it is the one to
     // say a version is ready); in a browser, the server's version, which updates on the server.
     updateState: async () => (desktop && desktop.updateState && (await desktop.updateState())) || { version: ${JSON.stringify(version)}, status: 'off' },

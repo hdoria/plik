@@ -7,8 +7,10 @@ import { PRODUCT } from '../../../shared/product'
 import { newsPages, newsSince, shouldMarkSeen, type NewsPage } from '../../../shared/release-notes'
 import type { UpdateState } from '../../../shared/types'
 import { readChangelog } from '../changelog'
-import { updateSettings, useStore, workingAgents } from '../store'
+import { onPostgres, serves } from '../served'
+import { setMySeenVersion, updateSettings, useStore, workingAgents } from '../store'
 import { useReadAgain } from '../use-read-again'
+import { useTurn } from '../use-turn'
 import { LoadFailed } from './agent-answer'
 import { useLooksDue } from './Looks'
 import { Modal } from './Modal'
@@ -167,6 +169,14 @@ function NewsPageView({ p, titled }: { p: NewsPage; titled: boolean }): ReactNod
   )
 }
 
+const markSeen = (version: string): void => {
+  if (onPostgres()) {
+    setMySeenVersion(version)
+  } else {
+    updateSettings({ seenVersion: version })
+  }
+}
+
 // The history is asked for as this opens (changelog.ts). Closed before it comes, it's still news the next time.
 function News({ version, seen, onClose }: { version: string; seen: string | undefined; onClose: () => void }): ReactNode {
   const { found, retry, said, times } = useReadAgain(readChangelog, version)
@@ -177,7 +187,7 @@ function News({ version, seen, onClose }: { version: string; seen: string | unde
   const nothing = news?.length === 0
   useEffect(() => {
     if (nothing) {
-      updateSettings({ seenVersion: version })
+      markSeen(version)
     }
   }, [nothing, version])
   // ← and → turn the pages (before the page's own keys: the routines' calendar turns weeks with them).
@@ -196,7 +206,7 @@ function News({ version, seen, onClose }: { version: string; seen: string | unde
   const close = (): void => {
     onClose()
     if (news) {
-      updateSettings({ seenVersion: version })
+      markSeen(version)
     }
   }
   const at = Math.min(page, pages.length - 1)
@@ -241,10 +251,11 @@ function News({ version, seen, onClose }: { version: string; seen: string | unde
 // Never for an older one: another app of the workspace on a newer version would write its own back,
 // and the two would trade it forever.
 export function WhatsNew(): ReactNode {
-  const looks = useLooksDue() // the looks are shown first, and then what else came
-  const version = useUpdate()?.version
+  const looks = useLooksDue() && serves('updateSettings') // the looks are shown first, where there are any, and then what else came
+  const app = useUpdate()?.version
+  const version = window.tucano?.serverVersion ?? app
   const seen = useStore((s) => s.settings.seenVersion)
   const [closed, setClosed] = useState(false)
   const due = !!version && !closed && !looks && shouldMarkSeen(version, seen)
-  return due ? <News version={version} seen={seen} onClose={() => { setClosed(true) }} /> : null
+  return useTurn(due) && version !== undefined ? <News version={version} seen={seen} onClose={() => { setClosed(true) }} /> : null
 }
