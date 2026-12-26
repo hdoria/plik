@@ -18770,7 +18770,7 @@
       "count": 2
     },
     "no-sequences": {
-      "count": 2
+      "count": 1
     },
     "no-use-before-define": {
       "count": 2
@@ -18788,7 +18788,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 8
+      "count": 7
     },
     "typescript/no-meaningless-void-operator": {
       "count": 1
@@ -24907,7 +24907,7 @@
       "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 6
+      "count": 5
     },
     "unicorn/catch-error-name": {
       "count": 2
