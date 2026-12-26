@@ -4707,6 +4707,57 @@ p.group-start__title {
   color: #fff;
   background: rgba(0, 0, 0, 0.55);
 }
+/* A picture that didn't come (components/Picture.tsx): its place says so, in the album without moving the others. */
+.artifact-image__show[hidden],
+.artifacts-gallery .gallery__cell[hidden] {
+  display: none;
+}
+.lost-picture {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: min(240px, 100%);
+  min-height: 120px;
+  padding: 12px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--text-2);
+}
+.lost-picture__ways {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.lost-picture__ways .text-btn {
+  padding: 4px 6px;
+  font-size: inherit;
+}
+.artifacts-gallery .lost-picture {
+  display: flex;
+  gap: 0;
+  padding: 4px;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.2;
+}
+.artifacts-gallery .lost-picture .text-btn {
+  padding: 4px 3px;
+}
+.lightbox .lost-picture,
+.lightbox .lost-picture .text-btn {
+  font-size: 14px;
+  color: inherit;
+}
+/* They keep the keyboard's place while the button that asks again goes, and are not something to press: no ring. */
+.lost-picture,
+.lightbox__stage img,
+.side-panel__image img,
+.lv .lost-picture[tabindex]:focus-visible,
+.lv .side-panel__image img[tabindex]:focus-visible {
+  outline: none;
+}
 .artifact-card {
   display: flex;
   align-items: center;
