@@ -718,11 +718,15 @@ function appPage(req: IncomingMessage, res: ServerResponse, url: URL, personId: 
 const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   window.__TUCANO_WEB__ = true
   window.__TUCANO_ACCOUNT__ = false
-  // The opening screen, still the server's own before the app's script runs: past a while, it says so.
-  setTimeout(() => {
+  // The opening screen, still the server's own before the app's script runs: past a while, counted from the page's
+  // start and not from here, it says so. This may come after that, and then the screen isn't in the page yet: it says
+  // so once the page is read, before the app's script runs. DOMContentLoaded would wait for that one.
+  const saySlow = () => {
     const wait = document.querySelector('.boot-wait')
     if (wait) wait.classList.add('is-slow')
-  }, ${BOOT_SLOW_MS})
+    else if (document.readyState === 'loading') document.addEventListener('readystatechange', saySlow, { once: true })
+  }
+  setTimeout(saySlow, Math.max(0, ${BOOT_SLOW_MS} - performance.now()))
   ${ACCESS_SHIM}
   ${RELOAD_SHIM}
   access.unread = true
