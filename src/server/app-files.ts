@@ -11,7 +11,7 @@ import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
 export type Encoding = 'br' | 'gzip' | 'identity'
 export type AppFile = { status: number; headers: Record<string, string>; body?: Buffer }
 
-const COMPRESSIBLE = /\.(?:js|mjs|css|svg|json|html|txt|map|wasm|ttf|otf)$/i
+const COMPRESSIBLE = /\.(?:js|mjs|css|svg|json|html|txt|md|map|wasm|ttf|otf)$/i
 const SMALL = 1024 // under this, compressing saves nothing worth the header
 
 // Whether a client's Accept-Encoding takes this one; one it refuses (q=0) is out.
