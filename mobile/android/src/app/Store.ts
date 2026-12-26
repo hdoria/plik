@@ -58,8 +58,9 @@ import { WikiDesk } from '../core/WikiDesk'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
 import { type AttachedFile, type FileLeave, type FileOffer, calledBy, fileOffer, leaveParams, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
-import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, mayBeMade, newAgent, unseen } from '../core/AgentForm'
+import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, mayBeMade, unseen } from '../core/AgentForm'
 import { AgentReleases } from '../core/AgentRelease'
+import { type Choice, changeAgents } from '../core/ChannelAgents'
 import { AiHere, type AiReach, type Audience, type Subscription } from '../core/AiAccounts'
 import { type AiChoice, AiOptions, choiceKey, decodeChoice } from '../core/AiOptions'
 import {
@@ -1680,11 +1681,17 @@ export class Store {
     if (inTest(this.agent(id)!)) return id
     if (f.testing) this.problem = t('%@ já está disponível para a equipe.', f.name.trim())
     const left: string[] = []
-    for (const c of channelChanges(id, newAgent, f, this.conversations)) {
-      try { await this.setMembers(c.id, c.agentIds) } catch { left.push(`#${this.conversation(c.id)?.name ?? ''}`) }
+    let kept: string | null = null
+    for (const c of channelChanges(id, f, this.conversations)) {
+      try { await this.changeAgents(c.id, c.choice) } catch (e) {
+        if (c.choice.add.length > 0) left.push(`#${this.conversation(c.id)?.name ?? ''}`)
+        // Made by a call whose answer never came, someone may have put it there since: it stays, and the server says why.
+        else if (e instanceof Refusal) kept = e.why
+      }
       if (visit !== this.visit) return null
     }
-    if (left.length > 0) this.problem = t('%@ foi criado, mas não entrou em %@.', f.name.trim(), left.join(', '))
+    const said = [left.length > 0 ? t('%@ foi criado, mas não entrou em %@.', f.name.trim(), left.join(', ')) : null, kept].filter((x) => x !== null)
+    if (said.length > 0) this.problem = said.join(' ')
     return id
   }
   private lostCreation: LostCreation | null = null
@@ -1742,7 +1749,7 @@ export class Store {
       }
       mayBeSaved()
     }
-    for (const c of channelChanges(a.id, was, now, this.conversations)) await this.setMembers(c.id, c.agentIds)
+    for (const c of channelChanges(a.id, now, this.conversations)) await this.changeAgents(c.id, c.choice)
   }
   /** What an agent for this job would be told. Nothing is saved. */
   draftAgent(job: string, ai: AiChoice | null): Promise<JobDraft> {
@@ -1766,7 +1773,13 @@ export class Store {
   async createChannel(name: string): Promise<string | null> { return plain(await this.request('createChannel', { name })) ?? null }
   async renameChannel(id: string, name: string): Promise<void> { await this.request('renameChannel', { id, name }) }
   async setTopic(id: string, topic: string): Promise<void> { await this.request('setTopic', { id, topic }) }
+  /** All the agents of a channel just made. */
   async setMembers(id: string, agents: string[]): Promise<void> { await this.request('setChannelMembers', { id, agentIds: agents }) }
+  /** Puts agents in a channel and takes others out, and leaves whoever else is in it. */
+  changeAgents(id: string, choice: Choice): Promise<void> {
+    const { visit } = this
+    return changeAgents(this, id, choice, () => (visit === this.visit ? (this.conversation(id)?.members ?? null) : null))
+  }
   async deleteConversation(id: string): Promise<void> { await this.request('deleteConversation', { id }) }
 
   // summaries

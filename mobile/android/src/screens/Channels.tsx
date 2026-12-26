@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { isReleased } from '../core/AgentForm';
+import { isOn, noChoice, turn } from '../core/ChannelAgents';
 import { plain, type Agent } from '../core/Models';
 import { Refusal, useStore } from '../app/Store';
 import { AgentFace } from '../ui/Components';
@@ -17,7 +18,7 @@ export function NewChannelSheet({ created, onDismiss }: { created: (id: string) 
   const T = useTheme();
   const haptics = rememberHaptics();
   const [name, setName] = useState('');
-  const [members, setMembers] = useState<ReadonlySet<string>>(new Set());
+  const [members, setMembers] = useState(noChoice);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState<string | null>(null); // the channel, once created: a retry only sets who's in it
@@ -34,7 +35,7 @@ export function NewChannelSheet({ created, onDismiss }: { created: (id: string) 
         }
         const id = madeNow.current;
         if (id != null) {
-          if (members.size > 0) await store.setMembers(id, [...members]);
+          if (members.add.length > 0) await store.setMembers(id, [...members.add]);
           haptics.success();
           setBusy(false);
           onDismiss();
@@ -75,7 +76,7 @@ export function NewChannelSheet({ created, onDismiss }: { created: (id: string) 
             />
           </View>
         </FormSection>
-        <MemberPicker selected={members} onChange={setMembers} />
+        <MemberPicker has={(a) => isOn(members, a, false)} onTurn={(a, on) => setMembers((c) => turn(c, a, on, false))} />
         {error != null ? <FormError text={error} /> : null}
       </FormColumn>
     </Sheet>
@@ -83,7 +84,7 @@ export function NewChannelSheet({ created, onDismiss }: { created: (id: string) 
 }
 
 /** Who's in a channel: the team, each with a toggle. (MemberPicker) */
-export function MemberPicker({ selected, onChange }: { selected: ReadonlySet<string>; onChange: (selected: ReadonlySet<string>) => void }) {
+export function MemberPicker({ has, onTurn }: { has: (agentId: string) => boolean; onTurn: (agentId: string, on: boolean) => void }) {
   const store = useStore();
   const T = useTheme();
   const haptics = rememberHaptics();
@@ -93,16 +94,13 @@ export function MemberPicker({ selected, onChange }: { selected: ReadonlySet<str
   return (
     <FormSection header={t('Quem participa')}>
       {team.map((a) => {
-        const on = selected.has(a.id);
+        const on = has(a.id);
         return (
           <Pressable
             key={a.id}
             onPress={() => {
               haptics.selection();
-              const next = new Set(selected);
-              if (on) next.delete(a.id);
-              else next.add(a.id);
-              onChange(next);
+              onTurn(a.id, !on);
             }}
             accessibilityRole="checkbox"
             accessibilityState={{ checked: on, selected: on }}
@@ -121,12 +119,6 @@ export function MemberPicker({ selected, onChange }: { selected: ReadonlySet<str
   );
 }
 
-function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
-  if (a.size !== b.size) return false;
-  for (const x of a) if (!b.has(x)) return false;
-  return true;
-}
-
 /** A channel's settings: its name, its topic, who's in it; deleting it. (ChannelSettings) */
 export function ChannelSettings({ id, onDismiss }: { id: string; onDismiss: () => void }) {
   const store = useStore();
@@ -134,7 +126,8 @@ export function ChannelSettings({ id, onDismiss }: { id: string; onDismiss: () =
   const [c0] = useState(() => store.conversation(id));
   const [name, setName] = useState(c0?.name ?? '');
   const [topic, setTopic] = useState(c0?.topic ?? '');
-  const [members, setMembers] = useState<ReadonlySet<string>>(() => new Set(c0?.members ?? []));
+  const [turned, setTurned] = useState(noChoice); // of its agents, over whoever is in it now
+  const members = store.conversation(id)?.members ?? [];
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -148,7 +141,7 @@ export function ChannelSettings({ id, onDismiss }: { id: string; onDismiss: () =
         const n = name.trim();
         if (n !== c.name) await store.renameChannel(id, n);
         if (topic !== (c.topic ?? '')) await store.setTopic(id, topic);
-        if (!sameSet(members, new Set(c.members))) await store.setMembers(id, [...members]);
+        await store.changeAgents(id, turned);
         setBusy(false);
         onDismiss();
       } catch (e) {
@@ -180,7 +173,7 @@ export function ChannelSettings({ id, onDismiss }: { id: string; onDismiss: () =
           <FormSection header={t('Assunto')}>
             <FormField value={topic} onValueChange={setTopic} placeholder={t('Do que se fala aqui')} singleLine={false} maxLines={4} />
           </FormSection>
-          <MemberPicker selected={members} onChange={setMembers} />
+          <MemberPicker has={(a) => isOn(turned, a, members.includes(a))} onTurn={(a, on) => setTurned((c) => turn(c, a, on, members.includes(a)))} />
           {error != null ? <FormError text={error} /> : null}
           <FormSection footer={t('Apaga as mensagens e as rotinas que postam nele. Não dá pra desfazer.')}>
             <FormButton title={t('Apagar canal')} destructive onClick={() => setDeleting(true)} />

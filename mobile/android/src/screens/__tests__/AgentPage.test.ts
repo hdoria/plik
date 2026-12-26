@@ -1,7 +1,7 @@
 import { createElement as h, type ReactElement } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { Agent, Routine } from '../../core/Models'
-import { MemberPicker } from '../Channels'
+import { Agent, Conversation, Routine } from '../../core/Models'
+import { ChannelSettings, MemberPicker, NewChannelSheet } from '../Channels'
 import { AgentScreen, RoutinesScreen } from '../Team'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
@@ -39,7 +39,7 @@ vi.mock('../OpenRoutine', () => ({ ...named('OpenRoutine'), opens: () => false }
 vi.mock('../RoutineEditor', () => named('RoutineEditor'))
 vi.mock('../TeamKit', () => ({
   ...named('DropdownMenu', 'FormButton', 'FormColumn', 'FormError', 'FormField', 'FormSection', 'MenuChoice', 'Refreshable', 'RoundInkButton', 'SegmentedTrack', 'SmallButton', 'TucanoSwitch'),
-  rememberHaptics: () => ({ selection: () => {} }),
+  rememberHaptics: () => ({ selection: () => {}, success: () => {} }),
 }))
 vi.mock('../TeamPending', () => named('TeamMeeting', 'TeamWikiAdd', 'TeamWikiPart'))
 
@@ -89,10 +89,55 @@ describe('the page of an agent', () => {
 
 test('the agents of a channel are picked among those the team has: not one in test, nor in the archive', () => {
   team = [agent(), agent({ id: 'b', name: 'Bia', testing: true }), agent({ id: 'c', name: 'Caio', archived: true })]
-  const said = words(onScreen(h(MemberPicker, { selected: new Set<string>(), onChange: () => {} })))
+  const said = words(onScreen(h(MemberPicker, { has: () => false, onTurn: () => {} })))
   expect(said).toContain('Lia')
   expect(said).not.toContain('Bia')
   expect(said).not.toContain('Caio')
+})
+
+describe('who is in a channel', () => {
+  const box = (all: Piece[], name: string): Piece | undefined => all.find((p) => p.type === 'Pressable' && words(all.filter((x) => x.within.includes(p))).includes(name))
+  const on = (all: Piece[]): string[] => team.map((a) => a.name).filter((name) => (box(all, name)?.props as { accessibilityState?: { checked: boolean } }).accessibilityState?.checked === true)
+  const tap = (all: Piece[], name: string): void => box(all, name)!.props.onPress!()
+  const save = (all: Piece[]): void => all.find((p) => p.type === 'Sheet')!.props.onConfirm!()
+  let asked: unknown[][]
+  let working: Promise<unknown>[]
+  beforeEach(() => {
+    asked = []
+    working = []
+    const ask = (name: string, answer: unknown = null) => async (...args: unknown[]) => { asked.push([name, ...args]); return answer }
+    team = ['Ana', 'Bia', 'Caio', 'Davi'].map((name) => agent({ id: name.toLowerCase(), name }))
+    Object.assign(phone.store, {
+      launch: (work: () => Promise<unknown>) => void working.push(work()),
+      renameChannel: ask('rename'), setTopic: ask('topic'), setMembers: ask('list'), changeAgents: ask('change'), createChannel: ask('create', 'new'),
+    })
+  })
+
+  test('its settings show who someone else puts in or takes out, and save only what the person turned', async () => {
+    const holds = (...members: string[]): void => { phone.store.conversation = () => new Conversation({ id: 'c', name: 'team', members }) }
+    const settings = (): Piece[] => onScreen(h(ChannelSettings, { id: 'c', onDismiss: () => {} }))
+    holds('ana', 'bia')
+    expect(on(settings())).toEqual(['Ana', 'Bia'])
+    tap(settings(), 'Caio')
+    tap(settings(), 'Ana')
+    expect(on(settings())).toEqual(['Bia', 'Caio'])
+    // Someone else puts Davi in and takes Bia out.
+    holds('ana', 'davi')
+    expect(on(settings())).toEqual(['Caio', 'Davi'])
+    save(settings())
+    await Promise.all(working)
+    expect(asked).toEqual([['change', 'c', { add: ['caio'], remove: ['ana'] }]])
+  })
+
+  test('a new one gets the whole list', async () => {
+    const making = (): Piece[] => onScreen(h(NewChannelSheet, { created: () => {}, onDismiss: () => {} }))
+    making().find((p) => p.type === 'FormField')!.props.onValueChange!('sales')
+    for (const name of ['Ana', 'Bia', 'Ana', 'Davi']) tap(making(), name)
+    expect(on(making())).toEqual(['Bia', 'Davi'])
+    save(making())
+    await Promise.all(working)
+    expect(asked).toEqual([['create', 'sales'], ['list', 'new', ['bia', 'davi']]])
+  })
 })
 
 test.each([
