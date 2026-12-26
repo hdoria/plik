@@ -6,6 +6,7 @@ import { L } from '../../../../shared/lang'
 import type { InboxDoc, InboxDocDate } from '../../../../shared/docs'
 import { isTeam } from '../../../../shared/types'
 import { useAgentAccess } from '../../postgres-agents'
+import { ownClick } from '../../repeat-click'
 import { call } from '../../rpc'
 import { onPostgres, serverTimeZone, serves } from '../../served'
 import { navigate, toast, useStore } from '../../store'
@@ -167,7 +168,7 @@ function DateCard({ item, reminder }: { item: InboxDocDate; reminder?: Reminder 
       {offered && reminder?.issue && <p className="small muted">{reminder.issue}</p>}
       <div className="dc-decide__acts dc-ib__acts">
         {enabled && (
-          <button className="btn btn--sm btn--primary" disabled={busy !== null} onClick={() => reminder ? setChoosing(true) : remind()}>
+          <button className="btn btn--sm btn--primary" disabled={busy !== null} onClick={ownClick(() => reminder ? setChoosing(true) : remind())}>
             {busy === 'remind' ? L('ui.docs.docInbox.creating') : L('ui.docs.docInbox.createReminder')}
           </button>
         )}
@@ -175,7 +176,7 @@ function DateCard({ item, reminder }: { item: InboxDocDate; reminder?: Reminder 
           {L('ui.docs.docInbox.open')}
         </button>
         {serves('docDateDismiss') && (
-          <button className="btn btn--sm btn--ghost" disabled={busy !== null} onClick={dismiss}>
+          <button className="btn btn--sm btn--ghost" disabled={busy !== null} onClick={ownClick(dismiss)}>
             {L('ui.docs.docInbox.ignore')}
           </button>
         )}
