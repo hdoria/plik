@@ -23,6 +23,7 @@ import {
 import type {
   Agent,
   Approval,
+  Delegation,
   Inbox,
   InboxProposal,
   Memory,
@@ -257,6 +258,7 @@ const asked = (
 interface Waiting {
   approvals: Approval[];
   changes: WikiChange[];
+  delegations: Delegation[];
   docDates: InboxDocDate[];
   documents: InboxDoc[];
   findings: WikiFinding[];
@@ -272,6 +274,7 @@ interface Waiting {
 const NOTHING: Waiting = {
   approvals: [],
   changes: [],
+  delegations: [],
   docDates: [],
   documents: [],
   findings: [],
@@ -458,6 +461,7 @@ const answers: Answers = {
     return {
       ...snapshot,
       approvals: waiting.approvals,
+      delegations: waiting.delegations,
       inbox: inboxNow(),
       skills: waiting.skills,
     };
@@ -1098,7 +1102,11 @@ describe.each([...leve, ...completo])("$what", (list) => {
 
 // The board's cards listen to the keyboard too: Space opens the one that has the
 // focus, and Enter the one the arrows are on.
-const onBoard = completo.filter(({ what }) => what.endsWith("on the board"));
+const onBoard = completo.filter(
+  ({ says: [method], what }) =>
+    what.endsWith("on the board") &&
+    ["cancelQuestion", "decideApproval"].includes(method)
+);
 const cards = (): Element[] => [...document.querySelectorAll("[data-card]")];
 const opened = (): Element | null => document.querySelector(".bd-side");
 describe.each(onBoard)("$what, from the keyboard", (list) => {
@@ -1117,17 +1125,7 @@ describe.each(onBoard)("$what, from the keyboard", (list) => {
 });
 
 describe("A card of the board, from the keyboard", () => {
-  const waits = {
-    ...approvals(),
-    messages: waitingReply("waiting_approval"),
-  };
-  const board: List = {
-    answer: () => L("ui.board.approve"),
-    page: <BoardPage />,
-    says: approved,
-    waits,
-    what: "",
-  };
+  const board = onBoard.find(({ what }) => what === "Approving on the board")!;
 
   it("opens with Space, and answers nothing", async () => {
     await show(board);
@@ -1145,6 +1143,53 @@ describe("A card of the board, from the keyboard", () => {
     expect(opened()).not.toBeNull();
     expect(told).not.toHaveBeenCalled();
   });
+
+  // A task split in parts is one card. Once a part is answered, the next one asks
+  // there, and its button is the one that already has the focus.
+  it.each(["Enter", "a"])(
+    "answers one part of its task with the key %j held down",
+    async (key) => {
+      await show({
+        ...board,
+        waits: {
+          ...approvals(),
+          delegations: IDS.map((id, i) => ({
+            conversationId: "dm",
+            createdAt: 3 + i * 2,
+            from: "lia",
+            id: `part-${id}`,
+            originConversationId: "dm",
+            originMessageId: "whole",
+            requestedBy: "ana",
+            rootId: `q-${id}`,
+            state: "open",
+            text: `Do ${id}`,
+            to: "lia",
+          })),
+          messages: [
+            ...asked("whole", 1, {}),
+            ...IDS.flatMap((id, i) =>
+              asked(id, 3 + i * 2, {
+                approvalId: id,
+                handed: `part-${id}`,
+                status: "waiting_approval",
+              })
+            ),
+          ],
+        },
+      });
+      expect(cards()).toHaveLength(1);
+      await press("ArrowDown");
+      await focus(button(board.answer()));
+      await press(key);
+      await press(key, { repeat: true });
+      expect(told.mock.calls).toStrictEqual(saidOf(board, ["one"]));
+      expect(opened()).toBeNull();
+      // Pressed again, it answers the other.
+      await press(key);
+      expect(told.mock.calls).toStrictEqual(saidOf(board, IDS));
+    }
+  );
 });
 
 // A request with a page of its own: the button that opens the page and the ones that
