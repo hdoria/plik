@@ -26,10 +26,11 @@ private struct SignIn {
 }
 
 /// What the sheet shows. waiting: for the code the page gives or, with a `userCode`, for the person to
-/// type that one there. refused: it didn't start. failed: it started and ended, `said` in the server's
-/// words. inDoubt: nothing says how it ended, and the list is who knows.
+/// type that one there. refused: it didn't start. maybeStarted: nothing says whether it did. failed: it
+/// started and ended, `said` in the server's words. inDoubt: nothing says how it ended, and the list is
+/// who knows.
 public enum SignInStep: Equatable, Sendable {
-    case idle, preparing, inDoubt
+    case idle, preparing, maybeStarted, inDoubt
     case waiting(url: String, userCode: String?)
     case refused(String)
     case failed(SignInFailure, said: String?)
@@ -61,6 +62,8 @@ public final class SignInDesk {
     /// The account being signed in to, once there is one, and the last attempt at it.
     @ObservationIgnored private var id: String?
     @ObservationIgnored private var attempt: String?
+    /// The name of a new account whose answer never came: it may be there.
+    @ObservationIgnored private var doubted: String?
     /// The start on its way, and the leaving.
     @ObservationIgnored private var starting: Task<Void, Never>?
     @ObservationIgnored private var leaving = Task<Void, Never> {}
@@ -77,21 +80,43 @@ public final class SignInDesk {
     public func connect(_ provider: PlanProvider, _ base: String) {
         guard !busy else { return }
         self.provider = provider
-        let names = automaticNames(base)
+        let names = automaticNames(base), doubted = doubted
         start(nil) { desk, run in
-            for (i, name) in names.enumerated() {
+            // One that may be there is looked for before another is asked for, and gone on with.
+            var made: String?
+            if let doubted { made = try await desk.madeBefore(provider, doubted) }
+            for (i, name) in names.enumerated() where made == nil && desk.run == run {
                 desk.name = name
+                desk.doubted = nil
                 do {
-                    let made = try await desk.line.request("connectAiAccount", ["provider": .string(provider.rawValue), "name": .string(name)])
-                    guard let id = made?["id"]?.text else { throw CocoaError(.coderValueNotFound) }
+                    let answer = try await desk.line.request("connectAiAccount", ["provider": .string(provider.rawValue), "name": .string(name)])
+                    guard let id = answer?["id"]?.text else { throw CocoaError(.coderValueNotFound) }
                     desk.id = id
-                    return try desk.opened(made?["signIn"])
-                } catch where nameTaken(error) && i < names.count - 1 && desk.run == run {}
+                    return try desk.opened(answer?["signIn"])
+                } catch {
+                    if desk.run == run, desk.maybe(error) { desk.doubted = name }
+                    // It got there after it was looked for.
+                    if nameTaken(error), name == doubted { made = try await desk.madeBefore(provider, name) }
+                    if made == nil && (!nameTaken(error) || i == names.count - 1 || desk.run != run) { throw error }
+                }
             }
-            throw CocoaError(.coderValueNotFound)
+            guard let made, let doubted, desk.run == run else { throw CocoaError(.coderValueNotFound) }
+            desk.name = doubted
+            desk.doubted = nil
+            desk.id = made
+            return try desk.opened(try await desk.line.request("signInAiAccount", ["id": .string(made)]))
         }
         name = names[0]
     }
+
+    /// The account of that name this person made and never signed in to, if it is there. Throws when nobody can tell.
+    private func madeBefore(_ provider: PlanProvider, _ name: String) async throws -> String? {
+        let here = try AiHere(installation: try await line.request("aiSettings", [:]) ?? .null)
+        return here.accounts.first { $0.mine && $0.provider == provider && $0.name == name.asServerKeeps && $0.signedInAt == nil }?.id
+    }
+
+    /// Whether the start may have happened all the same: no answer came, or none that says which account it made.
+    private func maybe(_ e: any Error) -> Bool { !refused(e) && (id == nil || e is any InviteFailure) }
 
     /// An account there is, signed out.
     public func again(id: String, _ provider: PlanProvider, name: String) {
@@ -138,7 +163,7 @@ public final class SignInDesk {
             } catch {
                 guard self.run == run else { return }
                 busy = false
-                show(.refused(words(error)))
+                show(maybe(error) ? .maybeStarted : .refused(words(error)))
             }
         }
     }
@@ -167,6 +192,7 @@ public final class SignInDesk {
         let starting = starting
         run += 1
         busy = false
+        doubted = nil
         show(.idle)
         guard !over else { return leaving }
         leaving = Task {

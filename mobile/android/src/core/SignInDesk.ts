@@ -1,7 +1,8 @@
-import { type PlanProvider, SIGN_IN_CODE, automaticNames } from './AiAccounts'
+import { AiHere, type PlanProvider, SIGN_IN_CODE, automaticNames } from './AiAccounts'
 import { type InviteLine, refused } from './InviteDesk'
 import { L } from './L'
 import { type JSON, DecodingError, at, obj, str } from './Models'
+import { asServerKeeps } from './Names'
 
 const REASONS = ['missing', 'refused', 'expired', 'managed', 'declined', 'unsure'] as const
 export type SignInFailure = (typeof REASONS)[number]
@@ -27,11 +28,12 @@ function decodeSignIn(json: JSON | undefined): SignIn {
 
 /**
  * What the sheet shows. waiting: for the code the page gives or, with a `userCode`, for the person to
- * type that one there. refused: it didn't start. failed: it started and ended, `said` in the server's
- * words. inDoubt: nothing says how it ended, and the list is who knows.
+ * type that one there. refused: it didn't start. maybeStarted: nothing says whether it did. failed: it
+ * started and ended, `said` in the server's words. inDoubt: nothing says how it ended, and the list is
+ * who knows.
  */
 export type SignInStep =
-  | { readonly kind: 'idle' | 'preparing' | 'inDoubt' }
+  | { readonly kind: 'idle' | 'preparing' | 'maybeStarted' | 'inDoubt' }
   | { readonly kind: 'waiting'; readonly url: string; readonly userCode: string | null }
   | { readonly kind: 'refused'; readonly why: string }
   | { readonly kind: 'failed'; readonly reason: SignInFailure; readonly said: string | null }
@@ -66,6 +68,8 @@ export class SignInDesk {
   /** The account being signed in to, once there is one, and the last attempt at it. */
   private id: string | null = null
   private attempt: string | null = null
+  /** The name of a new account whose answer never came: it may be there. */
+  private doubted: string | null = null
   /** The start on its way, and the leaving. */
   private starting: Promise<void> = Promise.resolve()
   private leaving: Promise<void> = Promise.resolve()
@@ -76,23 +80,47 @@ export class SignInDesk {
   connect(provider: PlanProvider, base: string): Promise<void> {
     if (this.busy) return this.starting
     this.provider = provider
+    const { doubted } = this
     return this.start(null, async (current) => {
+      // One that may be there is looked for before another is asked for, and gone on with.
+      let made = doubted === null ? null : await this.madeBefore(provider, doubted)
       const names = automaticNames(base)
       for (const [i, name] of names.entries()) {
+        if (made !== null || !current()) break
         this.name = name
+        this.doubted = null
         this.changed()
         try {
-          const made = obj((await this.line.request('connectAiAccount', { provider, name })) ?? undefined)
-          const id = str(at(made, 'id'))
+          const answer = obj((await this.line.request('connectAiAccount', { provider, name })) ?? undefined)
+          const id = str(at(answer, 'id'))
           if (id === undefined) throw new DecodingError('no id')
           this.id = id
-          return this.opened(at(made, 'signIn'))
+          return this.opened(at(answer, 'signIn'))
         } catch (e) {
-          if (!nameTaken(e) || i === names.length - 1 || !current()) throw e
+          if (current() && this.maybe(e)) this.doubted = name
+          // It got there after it was looked for.
+          if (nameTaken(e) && name === doubted) made = await this.madeBefore(provider, name)
+          if (made === null && (!nameTaken(e) || i === names.length - 1 || !current())) throw e
         }
       }
-      throw new Error('no name')
+      if (made === null || doubted === null || !current()) throw new Error('no name')
+      this.name = doubted
+      this.doubted = null
+      this.id = made
+      this.changed()
+      return this.opened((await this.line.request('signInAiAccount', { id: made })) ?? undefined)
     })
+  }
+
+  /** The account of that name this person made and never signed in to, if it is there. Throws when nobody can tell. */
+  private async madeBefore(provider: PlanProvider, name: string): Promise<string | null> {
+    const here = AiHere.installation((await this.line.request('aiSettings', {})) ?? null)
+    return here.accounts.find((a) => a.mine && a.provider === provider && a.name === asServerKeeps(name) && a.signedInAt === null)?.id ?? null
+  }
+
+  /** Whether the start may have happened all the same: no answer came, or none that says which account it made. */
+  private maybe(e: unknown): boolean {
+    return !refused(e) && (this.id === null || (e instanceof Error && 'offline' in e))
   }
 
   /** An account there is, signed out. */
@@ -138,7 +166,7 @@ export class SignInDesk {
         this.take(signIn)
         void this.follow(run, signIn.attempt)
       } catch (e) {
-        if (current()) this.show({ kind: 'refused', why: wordsOf(e) })
+        if (current()) this.show(this.maybe(e) ? { kind: 'maybeStarted' } : { kind: 'refused', why: wordsOf(e) })
       } finally {
         if (current()) this.busy = false
       }
@@ -170,6 +198,7 @@ export class SignInDesk {
     const starting = this.starting
     this.run++
     this.busy = false
+    this.doubted = null
     this.finishing = this.unanswered = false
     this.step = { kind: 'idle' }
     this.changed()

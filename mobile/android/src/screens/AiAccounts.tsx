@@ -619,6 +619,7 @@ function SignIn({ desk, asksCode, typed, onType, isNew, onRetry }: { desk: SignI
           </YouSection>
         );
       case 'refused': return over(step.why);
+      case 'maybeStarted': return over(t('Não deu para saber se a entrada começou. Comece de novo: se a conta já foi criada, o app continua nela.'));
       case 'failed': return over(step.said ?? failureWords(step.reason, provider));
       case 'inDoubt': return over(t('Não sei se a entrada foi concluída. Confira a lista antes de começar de novo.'));
       case 'waiting': {

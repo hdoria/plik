@@ -82,6 +82,61 @@ struct SignInDeskTests {
         await left.value
     }
 
+    private func has(_ accounts: String...) -> String { #"{"accounts":[\#(accounts.joined(separator: ","))],"connections":[],"default":null}"# }
+    private let ours = #"{"id":"s1","provider":"anthropic","name":"Claude de Ana","state":"signed-out","mine":true,"owner":"Ana","answers":"owner","signingIn":true,"agents":0}"#
+    private func doubted(code: String? = nil) async throws -> (Server, SignInDesk) {
+        let server = Server()
+        let desk = SignInDesk(server, every: .milliseconds(2))
+        desk.connect(.anthropic, "Claude de Ana")
+        try await server.fail("connectAiAccount", offline: code == nil, code: code)
+        try await until { desk.step != .preparing }
+        return (server, desk)
+    }
+
+    @Test("a start whose answer never came is not said to be refused, and starting over goes on with what it made", arguments: [nil, "failed"]) func maybeStarted(code: String?) async throws {
+        let (server, desk) = try await doubted(code: code)
+        #expect(desk.step == .maybeStarted && server.asked.count == 1)
+        desk.retry()
+        desk.retry()
+        try await server.ok("aiSettings", has(ours.replacingOccurrences(of: "true,\"owner\"", with: "false,\"owner\"").replacingOccurrences(of: "s1", with: "other"), ours))
+        try await server.ok("signInAiAccount", waiting("t2"))
+        try await until { desk.step != .preparing }
+        #expect(server.last("signInAiAccount") == ["id": .string("s1")])
+        #expect(server.count("connectAiAccount") == 1 && desk.name == "Claude de Ana")
+        server.close()
+    }
+
+    @Test("starting over makes one when there is none, and none when there is no way to look") func looksFirst() async throws {
+        let (server, desk) = try await doubted()
+        desk.retry()
+        try await server.fail("aiSettings", offline: true)
+        try await until { desk.step != .preparing }
+        #expect(desk.step == .maybeStarted && server.count("connectAiAccount") == 1)
+        desk.retry()
+        // Signed in to before: it isn't the one just asked for.
+        try await server.ok("aiSettings", has(ours.replacingOccurrences(of: "\"agents\"", with: "\"signedInAt\":5,\"agents\"")))
+        // It got there after it was looked for.
+        try await server.fail("connectAiAccount", offline: false, code: "name-taken")
+        try await server.ok("aiSettings", has(ours))
+        try await server.ok("signInAiAccount", waiting("t2"))
+        try await until { desk.step != .preparing }
+        #expect(server.count("connectAiAccount") == 2 && server.last("signInAiAccount") == ["id": .string("s1")])
+        server.close()
+    }
+
+    @Test("a start of an account there is, with no answer, starts over on the same one") func maybeAgain() async throws {
+        let server = Server()
+        let desk = SignInDesk(server, every: .milliseconds(2))
+        desk.again(id: "s9", .xai, name: "Grok de Ana")
+        try await server.fail("signInAiAccount", offline: true)
+        try await until { desk.step != .preparing }
+        #expect(desk.step == .maybeStarted)
+        desk.retry()
+        try await until { server.count("signInAiAccount") == 2 }
+        #expect(server.asked.count == 2)
+        server.close()
+    }
+
     @Test("two taps make one account, under the name shown") func once() async throws {
         let server = Server()
         let desk = SignInDesk(server, every: .milliseconds(2))

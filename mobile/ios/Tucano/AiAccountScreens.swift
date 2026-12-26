@@ -547,6 +547,7 @@ private struct SignInSections: View {
         case .preparing:
             Section { wait(String(localized: "Preparando o \(plan.program) no servidor…")) } footer: { Text("Na primeira vez, o servidor baixa o programa da \(plan.company). Pode levar alguns minutos.") }
         case .refused(let why): over(why)
+        case .maybeStarted: over(String(localized: "Não deu para saber se a entrada começou. Comece de novo: se a conta já foi criada, o app continua nela."))
         case .failed(let reason, let said): over(said ?? plan.words(reason))
         case .inDoubt: over(String(localized: "Não sei se a entrada foi concluída. Confira a lista antes de começar de novo."))
         case .waiting(let url, let userCode):
