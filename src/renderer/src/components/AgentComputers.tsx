@@ -121,10 +121,12 @@ function Row({ runner: r }: { runner: RunnerView }): ReactNode {
 // The server keeps only what proves the key, so it is shown this once.
 function NewKey({
   lines,
+  network,
   onClose,
   reaches,
 }: {
   lines: string;
+  network: boolean;
   onClose: () => void;
   reaches: boolean;
 }): ReactNode {
@@ -140,12 +142,15 @@ function NewKey({
           e.target.select();
         }}
         readOnly
-        rows={3}
+        rows={network ? 4 : 3}
         spellCheck={false}
         value={lines}
       />
       {!reaches && (
         <p className="small modal__lead">{L("ui.computers.keyAddress")}</p>
+      )}
+      {network && (
+        <p className="small modal__lead">{L("ui.computers.keyNetwork")}</p>
       )}
       <p className="small modal__lead">{L("ui.computers.keyOnce")}</p>
       <footer className="modal__foot">
@@ -170,7 +175,7 @@ function NewKey({
 
 function ConnectDialog({
   onClose,
-  view: { reaches, server },
+  view: { network, reaches, server },
 }: {
   onClose: () => void;
   view: ComputersView;
@@ -199,7 +204,13 @@ function ConnectDialog({
         title={L("ui.computers.keyTitle", { name: name.trim() })}
       >
         <NewKey
-          lines={`POPOS_SERVER_URL=${server}\nPOPOS_RUNNER_KEY=${key}`}
+          lines={[
+            `POPOS_SERVER_URL=${server}`,
+            `POPOS_RUNNER_KEY=${key}`,
+            // Left for whoever installs it, who knows the machine.
+            ...(network === true ? ["POPOS_REFUSED_ADDRESSES="] : []),
+          ].join("\n")}
+          network={network === true}
           onClose={onClose}
           reaches={reaches}
         />

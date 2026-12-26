@@ -67,7 +67,8 @@ services:
     environment:
       POPOS_RUNNER_KEY: ${POPOS_RUNNER_KEY:-}
       POPOS_SERVER_URL: ${POPOS_SERVER_URL:-}
-      # More addresses that what runs in a box may never reach, such as this machine's public ones.
+      # The public addresses of the server and of this machine, which what runs in a box may never reach, or none.
+      # Without it nothing uses the ways out of the profile "network".
       POPOS_REFUSED_ADDRESSES: ${POPOS_REFUSED_ADDRESSES:-}
     init: true
     restart: unless-stopped

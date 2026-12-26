@@ -25,7 +25,7 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
-const SERVED = ['snapshot', 'firstSetup', 'putOffFirstSetup', 'arrival', 'endArrival', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'peopleAndRoles', 'openInvites', 'sharedInvite', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'suspendPerson', 'reactivatePerson', 'setMemberPermissions', 'setMyTheme', 'setMyLanguage', 'setMyFold', 'setMyName', 'setMyPicture', 'setWorkspacePicture', 'teams', 'teamLosses', 'effectiveAccess', 'saveTeam', 'deleteTeam', 'setTeamPeople', 'setTeamManagers', 'setTeamGrants', 'aiSettings', 'aiOptions', 'agentComputers', 'connections', 'companySignIn', 'myCompanyAccount', 'webPush', 'webSearch']
+const SERVED = ['snapshot', 'firstSetup', 'putOffFirstSetup', 'arrival', 'endArrival', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'peopleAndRoles', 'openInvites', 'sharedInvite', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'suspendPerson', 'reactivatePerson', 'setMemberPermissions', 'setMyTheme', 'setMyLanguage', 'setMyFold', 'setMyName', 'setMyPicture', 'setMySeenVersion', 'setWorkspacePicture', 'teams', 'teamLosses', 'effectiveAccess', 'saveTeam', 'deleteTeam', 'setTeamPeople', 'setTeamManagers', 'setTeamGrants', 'aiSettings', 'aiOptions', 'agentComputers', 'connections', 'companySignIn', 'myCompanyAccount', 'webPush', 'webSearch']
 // The one call only a member's page makes: the subscriptions they connected while they ran the installation. It
 // answers with the caller's own alone (test/postgres-ai-audience.test.ts, test/postgres-web-ai-accounts-ui.test.ts).
 const MEMBER_ONLY = ['myAiAccounts']
@@ -457,6 +457,16 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await member.reload()
     await card(member, 'Seu acesso').waitFor()
     expect(await theme(member)).toBe('light')
+
+    // After an update, the news open over the page, once: left open, they would cover all that comes next.
+    const { seenVersion } = await prefsOf('Bruno Ficticio')
+    await admin.query(`UPDATE people SET prefs = prefs || '{"seenVersion":"0.1.0"}' WHERE name = 'Bruno Ficticio'`)
+    await member.reload()
+    await member.locator('.whats-new__release').waitFor()
+    await member.locator('.whats-new').getByRole('button', { name: 'Fechar' }).click()
+    await expect.poll(async () => await prefsOf('Bruno Ficticio')).toMatchObject({ seenVersion })
+    await member.reload()
+    await card(member, 'Seu acesso').waitFor()
 
     // The page on a phone and on a wide screen.
     await shoot(owner, 'owner-1280')

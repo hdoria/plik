@@ -8,6 +8,9 @@
 //   >
 //   > Obrigado à Rayanne!
 // What isn't in the list is text before it (`intro`; an older summary is all intro) or after it (`outro`).
+//
+// An item that a server on PostgreSQL doesn't have, whole, ends with the mark below. GitHub's page doesn't show it, and
+// that server leaves the item out.
 
 export interface PtSummary {
   intro?: string
@@ -24,8 +27,11 @@ export interface ReleaseNotes {
 
 const MAX_ITEM = 240
 
+const SQLITE_ONLY = /\s*<!-- sqlite -->/u
+const heldHere = (items: string[], postgres: boolean): string[] => (postgres ? items.filter((item) => !SQLITE_ONLY.test(item)) : items).map((item) => item.replace(SQLITE_ONLY, ''))
+
 // The lines of the "> **Em português:**" quote, without the "> ".
-export function parsePt(lines: string[]): PtSummary | undefined {
+export function parsePt(lines: string[], postgres = false): PtSummary | undefined {
   const points: string[] = []
   const before: string[] = []
   const after: string[] = []
@@ -43,8 +49,16 @@ export function parsePt(lines: string[]): PtSummary | undefined {
   }
   const [intro, outro] = [text(before), text(after)]
   if (!intro && !outro && points.length === 0) return undefined
-  return { ...(intro ? { intro } : {}), points, ...(outro ? { outro } : {}) }
+  const here = heldHere(points, postgres)
+  // Without any of its topics, what is said before and after them says nothing.
+  if (points.length > 0 && here.length === 0) {
+    return { points: [] }
+  }
+  return { ...(intro ? { intro } : {}), points: here, ...(outro ? { outro } : {}) }
 }
+
+// A version as the apps are numbered: x.y.z, with or without a pre-release suffix.
+export const isVersion = (v: unknown): v is string => typeof v === 'string' && v.length <= 50 && /^\d{1,5}(?:\.\d{1,5}){2}(?:-[\w.-]+)?$/u.test(v)
 
 // 1 when a is newer than b, -1 when older, 0 the same. Plain x.y.z: a pre-release suffix is ignored.
 export function compareVersions(a: string, b: string): number {
@@ -77,7 +91,7 @@ export function shortItem(item: string): string {
   return text.trim()
 }
 
-export function parseChangelog(changelog: string): ReleaseNotes[] {
+export function parseChangelog(changelog: string, postgres = false): ReleaseNotes[] {
   const out: ReleaseNotes[] = []
   for (const chunk of changelog.split(/^## \[/m).slice(1)) {
     const [head = '', ...lines] = chunk.split('\n')
@@ -89,22 +103,36 @@ export function parseChangelog(changelog: string): ReleaseNotes[] {
       if (/^\[[^\]]+\]: /.test(line)) break // the links at the end of the file
       if (line.startsWith('>')) quote.push(line.replace(/^>\s?/, ''))
       else if (line.startsWith('### ')) notes.sections.push({ kind: line.slice(4).trim(), items: [] })
-      else if (line.startsWith('- ') && notes.sections.length) notes.sections.at(-1)!.items.push(shortItem(line.slice(2)))
+      else if (line.startsWith('- ') && notes.sections.length) notes.sections.at(-1)!.items.push(...heldHere([line.slice(2)], postgres).map(shortItem))
     }
-    const pt = parsePt(quote)
+    const pt = parsePt(quote, postgres)
     if (pt) notes.pt = pt
     out.push(notes)
   }
   return out
 }
 
+// The first version whose items say what a server on PostgreSQL doesn't have. The ones before it were never news there.
+const FIRST_ON_POSTGRES = '0.9.0'
+
+// Whether a version has something to read, in Portuguese or not.
+const says = ({ pt: summary, sections }: ReleaseNotes, pt: boolean): boolean => (pt && summary ? summary.points.length > 0 || summary.intro !== undefined : sections.some((s) => s.items.length > 0))
+
 // The versions after `seen` up to the one running (`current`), newest first: three at most.
-// Without `seen`, only the one running.
-export function newsSince(changelog: string, current: string, seen?: string): ReleaseNotes[] {
-  return parseChangelog(changelog)
+// Without `seen`, only the one running. On PostgreSQL, only those with something that is there.
+export function newsSince(changelog: string, current: string, seen?: string, { postgres = false, pt = false } = {}): ReleaseNotes[] {
+  return parseChangelog(changelog, postgres)
     .filter((r) => compareVersions(r.version, current) <= 0 && (seen ? compareVersions(r.version, seen) > 0 : compareVersions(r.version, current) === 0))
+    .filter((r) => !postgres || (compareVersions(r.version, FIRST_ON_POSTGRES) >= 0 && says(r, pt)))
     .slice(0, 3)
 }
+
+// Whether the page of a version is out. The file says it, with the link of that version's heading in a line of its own,
+// at the end: `[0.9.0]: <page>`. GitHub isn't asked.
+export const hasPage = (changelog: string, version: string, page: string): boolean => changelog.split(/\r?\n/u).includes(`[${version}]: ${page}`)
+
+// The text with the name people here know the product by. What is written that way stays: code, addresses, files.
+export const calledBy = (name: string, text: string): string => text.replaceAll(/`[^`]*`|(?<![\w./-])Tucano(?![\w-]|[./]\w)/gu, (found) => (found === 'Tucano' ? name : found))
 
 // A page of the what's-new window: a few topics of one version, so a big release reads in steps
 // instead of a wall to scroll. In Portuguese, the summary's topics (the text before them on the

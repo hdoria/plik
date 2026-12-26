@@ -418,7 +418,7 @@ describe.skipIf(!ready)("calls on the page", () => {
       "SELECT id FROM people WHERE role = 'owner'"
     );
     await server.admin.query(
-      "INSERT INTO people (id, name, role, created_at) VALUES ('person-bia', 'Bia', 'member', 1)"
+      `INSERT INTO people (id, name, role, prefs, created_at) VALUES ('person-bia', 'Bia', 'member', '{"seenVersion":"99.0.0"}', 1)`
     );
     browser = await chromium.launch({
       args: FAKE_DEVICES,
@@ -976,7 +976,7 @@ describe.skipIf(!ready)("calls on the page", () => {
 
   it("turns off every device of whoever loses access, in a call and before one", async () => {
     await server.admin.query(
-      "INSERT INTO people (id, name, role, created_at) VALUES ('person-caio', 'Caio', 'member', 1)"
+      `INSERT INTO people (id, name, role, prefs, created_at) VALUES ('person-caio', 'Caio', 'member', '{"seenVersion":"99.0.0"}', 1)`
     );
     const caio = await person("person-caio", 1280);
     const [first, second] = await Promise.all(

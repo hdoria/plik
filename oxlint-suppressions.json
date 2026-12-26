@@ -20391,9 +20391,6 @@
     "react/exhaustive-effect-dependencies": {
       "count": 1
     },
-    "react/jsx-handler-names": {
-      "count": 1
-    },
     "react/set-state-in-effect": {
       "count": 1
     },
@@ -24389,7 +24386,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 5
+      "count": 4
     },
     "typescript/strict-boolean-expressions": {
       "count": 4
@@ -51941,7 +51938,7 @@
       "count": 4
     },
     "unicorn/consistent-function-scoping": {
-      "count": 11
+      "count": 10
     },
     "unicorn/import-style": {
       "count": 1

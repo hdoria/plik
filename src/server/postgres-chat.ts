@@ -66,6 +66,7 @@ import { AdministrationRefusal } from '../shared/administration'
 import { L } from '../shared/lang'
 import { isPersonalFold } from '../shared/people-view'
 import { isPersonPictureContent } from '../shared/person-picture'
+import { isVersion } from '../shared/release-notes'
 import { isSkin } from '../shared/skins'
 import { FAILED } from '../shared/rpc'
 import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
@@ -1086,7 +1087,7 @@ const noEngines = (): Record<EngineId, EngineStatus> => Object.fromEntries(ENGIN
 // The settings a page opens with: the chat at once (Completo, the introduction done), named after the person and
 // the installation, in the person's own language, theme and look when they chose one.
 export function postgresSettings(o: { name: string; installation: string; prefs: Record<string, unknown> }): Settings {
-  const { typingHidden, skin } = o.prefs
+  const { typingHidden, seenVersion, skin } = o.prefs
   const saved = o.prefs['folded']
   const folded = Array.isArray(saved) ? [...new Set(saved.filter((k): k is string => typeof k === 'string' && isPersonalFold(k)))] : []
   const language = languageOf(o.prefs['language'])
@@ -1106,6 +1107,7 @@ export function postgresSettings(o: { name: string; installation: string; prefs:
     language,
     ...(folded.length ? { folded } : {}),
     ...(typingHidden === true ? { typingHidden } : {}),
+    ...(isVersion(seenVersion) ? { seenVersion } : {}),
     viewMode: 'completo',
     onboarding: { done: true }
   }

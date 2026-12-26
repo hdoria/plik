@@ -329,7 +329,7 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await withoutFirstSetup(server.admin);
     const key = `p_${randomBytes(32).toString("base64url")}`;
     await server.admin.query(
-      "INSERT INTO people (id, name, role, created_at) VALUES ('person-bia', 'Bia', 'member', 1)"
+      `INSERT INTO people (id, name, role, prefs, created_at) VALUES ('person-bia', 'Bia', 'member', '{"seenVersion":"99.0.0"}', 1)`
     );
     await server.admin.query(
       "INSERT INTO person_keys (hash, person_id, created_at) VALUES ($1, 'person-bia', $2)",

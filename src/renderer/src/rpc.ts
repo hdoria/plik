@@ -70,6 +70,8 @@ declare global {
       testNotify?: () => Promise<NotifyState | 'shown'>
       notifyState?: () => NotifyState // a browser only: where its notifications stand now
       capture?: () => Promise<{ type: 'image/png' | 'image/jpeg'; data: string } | null> // desktop only: this window's picture, base64
+      // On a server's page: the version this page and its history of versions came with.
+      serverVersion?: string
       updateState: () => Promise<UpdateState>
       onUpdate: (cb: (state: UpdateState) => void) => void
       checkUpdates: () => void
