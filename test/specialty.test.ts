@@ -87,8 +87,9 @@ describe('studying to be a specialist', () => {
     const topics = longAt(120)
     const saved = longAt(200).map((area, i) => {
       db.saveAgent(agent(`long-${i}`, `long-${i}`))
-      const { area: subject, topics: [first] } = specializer().start(`long-${i}`, { area, topics: [topics[i]!], sources: [], by: db.ownerId() })
-      const added = specializer().add(`long-${i}`, `y${topics[i]!.slice(1)}`, db.ownerId()).topics.at(-1)
+      const sp = specializer()
+      const { area: subject, topics: [first] } = sp.start(`long-${i}`, { area, topics: [topics[i]!], sources: [], by: db.ownerId() })
+      const added = sp.add(`long-${i}`, `y${topics[i]!.slice(1)}`, db.ownerId()).topics.at(-1)
       return { added: added?.title, first: first?.title, subject }
     })
     expect(saved.map((s) => s.subject)).toStrictEqual(keptAt(200))
@@ -245,6 +246,15 @@ describe('its own instructions, once it studied', () => {
     expect(proposed).toEqual([{ conv: 'dm-a1', text: INSTRUCTIONS }])
     // The agent's instructions stay as they were until the person applies the card.
     expect(db.agent('a1')!.instructions).toBe('Cuidar da distribuição do Tucano.')
+  })
+
+  it('proposes long ones with no half of an emoji where they are cut', async () => {
+    const proposed: string[] = []
+    answer = async (task) => (task.includes('suas próprias instruções') ? `${'x'.repeat(7999)}😀 and more` : LEARNED(task))
+    const sp = specializer({ propose: (_a, _c, text) => { proposed.push(text) } })
+    sp.start('a1', { area: 'distribuição', topics: ['Lançamentos'], sources: [], by: db.ownerId() })
+    await until(() => db.agent('a1')!.specialty!.state === 'done')
+    expect(proposed).toStrictEqual(['x'.repeat(7999)])
   })
 
   it('proposes nothing when no topic taught anything', async () => {
