@@ -46,7 +46,7 @@ const withServers = (count: number): string => `
     <div class="rail__end"></div>
     ${item("Expand", "rail__expand")}${item("Settings", "rail__gear")}
     <button class="rail__item rail__me"><span class="avatar avatar--me" style="width: 28px; height: 28px">AF</span>
-    <span class="rail__tip"><span class="rail__label">Ana Fictícia de Albuquerque</span></span></button>
+    <span class="rail__tip"><span class="rail__label">Ana Fictícia de Albuquerque</span><span class="rail__hint">Your profile</span></span></button>
   </nav>
   <div class="sidebar__list">Channels</div>`;
 
@@ -171,6 +171,16 @@ describe.skipIf(!existsSync(chromium.executablePath()))("the rail", () => {
       position: "static",
       sameInkAsTheIcon: true,
     });
+  });
+
+  it("keeps a long name beside my face inside the window", async () => {
+    await show("", withServers(0));
+    await view.locator(".rail__me .rail__label").evaluate((el) => {
+      el.textContent = "Ana Fictícia de Albuquerque Cavalcanti ".repeat(3);
+    });
+    const tip = await view.locator(".rail__me .rail__tip").boundingBox();
+    const foot = (tip?.y ?? 800) + (tip?.height ?? 0);
+    expect(Math.max(0, foot - 800)).toBe(0);
   });
 
   it("cuts a long name under my face instead of widening the phone's rail", async () => {

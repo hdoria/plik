@@ -171,7 +171,8 @@
   .rail__servers > * {
     pointer-events: auto;
   }
-  .rail__servers :is(.rail__label, .rail__hint) {
+  /* One line each: a second one of a long name would go under the window's edge from my face, the last. */
+  :is(.rail__servers, .rail__me) :is(.rail__label, .rail__hint) {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
