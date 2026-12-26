@@ -568,7 +568,7 @@ public struct Snapshot: Decodable, Sendable {
         agentAccess = AgentAccess(postgres?["agents"])
         firstSetup = FirstSetup(postgres)
         arrival = Arrival(postgres)
-        replies = ReplyAccess(available: agentAccess.answers, paused: settings.raw["paused"] == .bool(true))
+        replies = ReplyAccess(available: agentAccess.answers == true, paused: settings.raw["paused"] == .bool(true))
         atWork = atWorkAtOpening(postgres, conversations)
         proposedIn = proposedAtOpening(postgres)
         if case .number(let floor)? = postgres?["summaryFloor"] { summaryFloor = floor } else { summaryFloor = 0 }

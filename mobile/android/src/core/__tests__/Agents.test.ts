@@ -1,4 +1,4 @@
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Server } from '../../app/Servers'
 import { NameTaken, Refusal, Store } from '../../app/Store'
 import { AgentAccess } from '../AgentAccess'
@@ -434,7 +434,28 @@ test('given back, the access offers it again', async () => {
   expect([store.managesAgents, store.draftsAgents]).toEqual([true, true])
 })
 
-test('the pause is what stops the agents only where an AI service answers', () => {
-  const said = [new AgentAccess(false, true), new AgentAccess(true, false)].map((access) => [access.saysPaused(true), access.saysPaused(false)])
-  expect(said).toEqual([[true, false], [false, false]])
+describe('why no agent answers now', () => {
+  const said = (access: AgentAccess) => [access.off(false), access.off(true)]
+
+  // Without an AI service none would answer after the pause either, so that is what stops them.
+  test('is the pause, or the AI service that is not here', () => {
+    expect(said(AgentAccess.decode({ service: 'available' }))).toEqual([null, 'paused'])
+    expect(said(AgentAccess.decode({ service: 'unavailable' }))).toEqual(['service', 'service'])
+  })
+
+  test('is nothing where the server does not say whether an AI service is here', () => {
+    const odd: JSON[] = [null, {}, 3, { manage: true }, { service: 'starting' }, { service: false }]
+    for (const json of odd) {
+      const unsaid = AgentAccess.decode(json)
+      expect([unsaid.answers, ...said(unsaid)]).toEqual([null, null, null])
+      // The pause is still said to who talks to an agent alone.
+      expect([unsaid.offOver({ alone: true, paused: true }), unsaid.offOver({ alone: true, paused: false })]).toEqual(['paused', null])
+    }
+  })
+
+  test('is said over the field to who talks to an agent alone, and in a channel only when it is the pause', () => {
+    const over = (answers: boolean) => [[true, false], [true, true], [false, false], [false, true]].map(([alone, paused]) => new AgentAccess(false, answers).offOver({ alone: alone!, paused: paused! }))
+    expect(over(false)).toEqual(['service', 'service', null, null])
+    expect(over(true)).toEqual([null, 'paused', null, 'paused'])
+  })
 })

@@ -4,12 +4,14 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { cleanName as asServerKeeps } from "../../../../../src/shared/names";
-import { Settings } from "../Models";
+import { type JSON, Settings } from "../Models";
 import {
   Picks,
   appLanguage,
+  arrivalAfter,
   arrivalOf,
   arrivalPeople,
+  arrivalTeam,
   firstSetupOf,
   limited,
   lookOf,
@@ -362,4 +364,34 @@ it("meets the team in the arrival, unless it is paused or there is no one to mee
     teamSays(0, true),
     teamSays(0, false),
   ]).toStrictEqual(["meet", "paused", "nobody", "nobody"]);
+});
+
+it("introduces in the arrival the agents that answer and are still here, and no one without an AI service", () => {
+  const arrival = { agentIds: ["b", "gone", "old", "a"], byId: null };
+  const here = ["a", "b", "old", "other"].map((id) => ({
+    archived: id === "old",
+    id,
+  }));
+  const met = (off: "paused" | "service" | null): string[] =>
+    arrivalTeam(arrival, here, off).map(({ id }) => id);
+  expect([met(null), met("paused"), met("service")]).toStrictEqual([
+    ["b", "a"],
+    ["b", "a"],
+    [],
+  ]);
+  expect(arrivalTeam(null, here, null)).toStrictEqual([]);
+});
+
+it("reads the arrival again as the server says it now, and keeps it when the answer can't be read", () => {
+  const was = { agentIds: [], byId: "p" };
+  expect(arrivalAfter({ agentIds: ["a"], byId: "p" }, was)).toStrictEqual({
+    agentIds: ["a"],
+    byId: "p",
+  });
+  // They wrote something, or closed it on another device.
+  expect(arrivalAfter(null, was)).toBeNull();
+  const unreadable: JSON[] = [{}, 3, [], { agentIds: "a" }];
+  for (const odd of unreadable) {
+    expect(arrivalAfter(odd, was)).toBe(was);
+  }
 });

@@ -456,7 +456,7 @@ private struct TeamStep: View {
     @State private var kept: Arrival? // as it was when it opened: writing to an agent from another device ends it, and this step stays
 
     private var arrival: Arrival? { store.arrival ?? kept }
-    private var team: [Agent] { (arrival?.agentIds ?? []).compactMap { store.agent($0) }.filter { !$0.archived } }
+    private var team: [Agent] { arrival?.team(among: store.agents, off: store.agentsOff) ?? [] }
     private var by: Person? { arrival?.by(in: store.people) }
 
     var body: some View {
@@ -515,9 +515,9 @@ private struct TeamStep: View {
     private var words: String {
         var said: [String] = []
         if let by { said.append(String(localized: "\(by.firstName) te chamou.")) }
-        switch Arrival.Team(agents: team.count, paused: store.saysPaused) {
+        switch Arrival.Team(agents: team.count, paused: store.agentsOff == .paused) {
         case .meet: said.append(String(localized: "Cada agente faz uma coisa bem. Fale com eles como falaria com um colega."))
-        case .paused: said.append(PausedNow.words)
+        case .paused: said.append(AgentAccess.Off.paused.words)
         case .nobody:
             said.append(String(localized: "Ainda não há agente que responda a você."))
             if let who = arrival?.helps(in: store.people) { said.append(String(localized: "Peça acesso a \(who.firstName).")) }
