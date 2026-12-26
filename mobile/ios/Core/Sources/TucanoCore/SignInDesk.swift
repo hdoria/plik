@@ -5,7 +5,11 @@ public enum SignInFailure: String, Sendable { case missing, refused, expired, ma
 
 /// Where a sign-in stands on the server, by its attempt.
 private struct SignIn {
-    enum State { case preparing, done, waiting(url: String, userCode: String?), failed(SignInFailure) }
+    enum State {
+        case preparing, done, failed(SignInFailure)
+        /// checking: whether the page's code got there. Nil: this server doesn't say.
+        case waiting(url: String, userCode: String?, checking: Bool?)
+    }
     let attempt: String
     let state: State
 
@@ -17,7 +21,8 @@ private struct SignIn {
         case "done": state = .done
         case "waiting":
             guard let url = json?["url"]?.text else { throw CocoaError(.coderValueNotFound) }
-            state = .waiting(url: url, userCode: json?["userCode"]?.text)
+            let checking: Bool? = if case .bool(let got)? = json?["checking"] { got } else { nil }
+            state = .waiting(url: url, userCode: json?["userCode"]?.text, checking: checking)
         // A reason newer than this app still ended it.
         case "failed": state = .failed(json?["reason"]?.text.flatMap(SignInFailure.init(rawValue:)) ?? .unsure)
         default: throw CocoaError(.coderInvalidValue)
@@ -55,6 +60,8 @@ public final class SignInDesk {
     public private(set) var finishing = false
     /// And its answer never came: the readings go on until they say.
     public private(set) var unanswered = false
+    /// The last code never got to the server: it is asked for again.
+    public private(set) var notArrived = false
 
     /// Goes up with each sign-in and each leaving: what an older one still hears is let go.
     @ObservationIgnored private var run = 0
@@ -64,6 +71,11 @@ public final class SignInDesk {
     @ObservationIgnored private var attempt: String?
     /// The name of a new account whose answer never came: it may be there.
     @ObservationIgnored private var doubted: String?
+    /// How many codes went up in this attempt, and whether one of them had no answer: it may still be the one being checked.
+    @ObservationIgnored private var codes = 0
+    @ObservationIgnored private var codeInDoubt = false
+    /// Why the server refused the last one, when the one before was in doubt.
+    @ObservationIgnored private var no: String?
     /// The start on its way, and the leaving.
     @ObservationIgnored private var starting: Task<Void, Never>?
     @ObservationIgnored private var leaving = Task<Void, Never> {}
@@ -154,6 +166,8 @@ public final class SignInDesk {
             // The attempt before this one stays until there is another: leaving still has it to cancel.
             if id != self.id { attempt = nil }
             self.id = id
+            codeInDoubt = false
+            no = nil
             do {
                 let signIn = try await ask(self, run)
                 guard self.run == run else { return }
@@ -168,19 +182,26 @@ public final class SignInDesk {
         }
     }
 
-    /// The code the page gave. Once: the attempt ends with it.
+    /// The code the page gave. Once, unless it never got there: the attempt ends with it.
     public func finish(_ typed: String) {
         let code = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !finishing, let id, let attempt, case .waiting(_, userCode: nil) = step, !code.isEmpty, code.utf16.count <= SIGN_IN_CODE else { return }
         let run = run
         finishing = true
+        notArrived = false
+        codes += 1
+        no = nil
         Task {
             do {
                 let signed = try await line.request("finishAiAccount", ["id": .string(id), "attempt": .string(attempt), "code": .string(code)])
                 if self.run == run { show(.connected(plan: signed?["plan"]?.text)) }
             } catch {
                 guard self.run == run else { return }
-                if refused(error) { show(.failed(.refused, said: words(error))) } else { unanswered = true }
+                // A second one is refused while the first is being checked: the readings say which it was.
+                if refused(error) { no = words(error) }
+                if refused(error), !codeInDoubt { return show(.failed(.refused, said: no)) }
+                unanswered = true
+                codeInDoubt = true
             }
         }
     }
@@ -210,15 +231,22 @@ public final class SignInDesk {
         self.step = step
         finishing = false
         unanswered = false
+        notArrived = false
     }
 
     private func take(_ s: SignIn) {
         switch s.state {
         case .preparing: show(.preparing)
         case .done: show(.connected(plan: nil))
-        case .failed(let reason): show(.failed(reason, said: nil))
-        // Still being checked, or never got there: a sign-in reads the same either way.
-        case .waiting(let url, let userCode): if !unanswered { show(.waiting(url: url, userCode: userCode)) }
+        case .failed(let reason): show(.failed(reason, said: reason == .refused ? no : nil))
+        case .waiting(let url, let userCode, let checking):
+            // With no word of it, still being checked and never got there read the same.
+            if unanswered && checking != false { return }
+            if unanswered, let no { return show(.failed(.refused, said: no)) }
+            let again = unanswered || notArrived
+            show(.waiting(url: url, userCode: userCode))
+            // One that got there after all is waited for, as if it had never been asked for again.
+            if checking == true { (finishing, unanswered, codeInDoubt) = (true, true, true) } else { notArrived = again }
         }
     }
 
@@ -234,13 +262,14 @@ public final class SignInDesk {
             try? await Task.sleep(for: every)
             // While a code is being checked, its own answer says how it ended.
             guard open(run), let id, !finishing || unanswered else { continue }
-            let now: SignIn?
+            let now: SignIn?, sent = codes
             do {
                 let said = try await line.request("aiAccountSignIn", ["id": .string(id), "attempt": .string(attempt)])
                 now = said == nil || said == .null ? nil : try SignIn(said)
             } catch { continue } // The next reading may get there: the page is open in the browser, and the app was asleep.
-            guard open(run), !finishing || unanswered else { continue }
-            if let now { take(now) } else { show(unanswered ? .inDoubt : .failed(.expired, said: nil)) }
+            // One asked for before the last code went up says nothing of it.
+            guard open(run), sent == codes, !finishing || unanswered else { continue }
+            if let now { take(now) } else { show(codeInDoubt ? .inDoubt : .failed(.expired, said: nil)) }
         }
     }
 }

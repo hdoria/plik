@@ -590,10 +590,13 @@ private struct SignInSections: View {
             Section("Código da página") {
                 if desk.finishing { wait(String(localized: "Conferindo…")) }
                 else { Secret(value: Binding(get: { typed }, set: { typed = String($0.prefix(SIGN_IN_CODE)) })) }
+                if desk.notArrived { Text(notArrived).foregroundStyle(Theme.danger).onAppear { UIAccessibility.post(notification: .announcement, argument: notArrived) } }
             }
         }
         if desk.unanswered { over(String(localized: "A resposta do servidor não chegou, e o app continua conferindo. Se demorar, comece de novo.")) }
     }
+
+    private var notArrived: String { String(localized: "O código não chegou ao servidor. Cole de novo e envie.") }
 
     private func wait(_ words: String) -> some View {
         HStack(spacing: 10) {

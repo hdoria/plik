@@ -10,7 +10,8 @@ export type SignInFailure = (typeof REASONS)[number]
 /** Where a sign-in stands on the server, by its attempt. */
 type SignIn = { readonly attempt: string } & (
   | { readonly state: 'preparing' | 'done' }
-  | { readonly state: 'waiting'; readonly url: string; readonly userCode: string | null }
+  // checking: whether the page's code got there. Null: this server doesn't say.
+  | { readonly state: 'waiting'; readonly url: string; readonly userCode: string | null; readonly checking: boolean | null }
   | { readonly state: 'failed'; readonly reason: SignInFailure }
 )
 
@@ -19,7 +20,10 @@ function decodeSignIn(json: JSON | undefined): SignIn {
   const [attempt, state, url] = [str(at(o, 'attempt')), str(at(o, 'state')), str(at(o, 'url'))]
   if (attempt !== undefined && attempt !== '') {
     if (state === 'preparing' || state === 'done') return { attempt, state }
-    if (state === 'waiting' && url !== undefined) return { attempt, state, url, userCode: str(at(o, 'userCode')) ?? null }
+    if (state === 'waiting' && url !== undefined) {
+      const checking = at(o, 'checking')
+      return { attempt, state, url, userCode: str(at(o, 'userCode')) ?? null, checking: typeof checking === 'boolean' ? checking : null }
+    }
     // A reason newer than this app still ended it.
     if (state === 'failed') return { attempt, state, reason: REASONS.find((r) => r === str(at(o, 'reason'))) ?? 'unsure' }
   }
@@ -61,6 +65,8 @@ export class SignInDesk {
   finishing = false
   /** And its answer never came: the readings go on until they say. */
   unanswered = false
+  /** The last code never got to the server: it is asked for again. */
+  notArrived = false
 
   /** Goes up with each sign-in and each leaving: what an older one still hears is let go. */
   private run = 0
@@ -70,6 +76,11 @@ export class SignInDesk {
   private attempt: string | null = null
   /** The name of a new account whose answer never came: it may be there. */
   private doubted: string | null = null
+  /** How many codes went up in this attempt, and whether one of them had no answer: it may still be the one being checked. */
+  private codes = 0
+  private codeInDoubt = false
+  /** Why the server refused the last one, when the one before was in doubt. */
+  private no: string | null = null
   /** The start on its way, and the leaving. */
   private starting: Promise<void> = Promise.resolve()
   private leaving: Promise<void> = Promise.resolve()
@@ -160,6 +171,8 @@ export class SignInDesk {
       // The attempt before this one stays until there is another: leaving still has it to cancel.
       if (id !== this.id) this.attempt = null
       this.id = id
+      this.codeInDoubt = false
+      this.no = null
       try {
         const signIn = await ask(current)
         if (!current()) return
@@ -174,20 +187,25 @@ export class SignInDesk {
     return this.starting
   }
 
-  /** The code the page gave. Once: the attempt ends with it. */
+  /** The code the page gave. Once, unless it never got there: the attempt ends with it. */
   async finish(typed: string): Promise<void> {
     const code = typed.trim()
     const { id, attempt, run, step } = this
     if (this.finishing || id === null || attempt === null || step.kind !== 'waiting' || step.userCode !== null || code === '' || code.length > SIGN_IN_CODE) return
     this.finishing = true
+    this.notArrived = false
+    this.codes++
+    this.no = null
     this.changed()
     try {
       const signed = await this.line.request('finishAiAccount', { id, attempt, code })
       if (this.run === run) this.show({ kind: 'connected', plan: str(at(obj(signed ?? undefined), 'plan')) ?? null })
     } catch (e) {
       if (this.run !== run) return
-      if (refused(e)) return this.show({ kind: 'failed', reason: 'refused', said: wordsOf(e) })
-      this.unanswered = true
+      // A second one is refused while the first is being checked: the readings say which it was.
+      if (refused(e)) this.no = wordsOf(e)
+      if (refused(e) && !this.codeInDoubt) return this.show({ kind: 'failed', reason: 'refused', said: this.no })
+      this.unanswered = this.codeInDoubt = true
       this.changed()
     }
   }
@@ -199,7 +217,7 @@ export class SignInDesk {
     this.run++
     this.busy = false
     this.doubted = null
-    this.finishing = this.unanswered = false
+    this.finishing = this.unanswered = this.notArrived = false
     this.step = { kind: 'idle' }
     this.changed()
     if (over) return this.leaving
@@ -216,7 +234,7 @@ export class SignInDesk {
 
   private show(step: SignInStep): void {
     this.step = step
-    this.finishing = this.unanswered = false
+    this.finishing = this.unanswered = this.notArrived = false
     this.changed()
   }
 
@@ -224,10 +242,18 @@ export class SignInDesk {
     switch (s.state) {
       case 'preparing': return this.show({ kind: 'preparing' })
       case 'done': return this.show({ kind: 'connected', plan: null })
-      case 'failed': return this.show({ kind: 'failed', reason: s.reason, said: null })
-      case 'waiting':
-        // Still being checked, or never got there: a sign-in reads the same either way.
-        if (!this.unanswered) this.show({ kind: 'waiting', url: s.url, userCode: s.userCode })
+      case 'failed': return this.show({ kind: 'failed', reason: s.reason, said: s.reason === 'refused' ? this.no : null })
+      case 'waiting': {
+        // With no word of it, still being checked and never got there read the same.
+        if (this.unanswered && s.checking !== false) return
+        if (this.unanswered && this.no !== null) return this.show({ kind: 'failed', reason: 'refused', said: this.no })
+        const notArrived = this.unanswered || this.notArrived
+        this.show({ kind: 'waiting', url: s.url, userCode: s.userCode })
+        // One that got there after all is waited for, as if it had never been asked for again.
+        if (s.checking === true) this.finishing = this.unanswered = this.codeInDoubt = true
+        else this.notArrived = notArrived
+        this.changed()
+      }
     }
   }
 
@@ -238,6 +264,7 @@ export class SignInDesk {
       await new Promise((next) => setTimeout(next, SignInDesk.EVERY))
       // While a code is being checked, its own answer says how it ended.
       if (!open() || this.id === null || (this.finishing && !this.unanswered)) continue
+      const { codes } = this
       let now: SignIn | null
       try {
         const said = await this.line.request('aiAccountSignIn', { id: this.id, attempt })
@@ -245,9 +272,10 @@ export class SignInDesk {
       } catch {
         continue // The next reading may get there: the page is open in the browser, and the app was asleep.
       }
-      if (!open() || (this.finishing && !this.unanswered)) continue
+      // One asked for before the last code went up says nothing of it.
+      if (!open() || codes !== this.codes || (this.finishing && !this.unanswered)) continue
       if (now !== null) this.take(now)
-      else if (this.unanswered) this.show({ kind: 'inDoubt' })
+      else if (this.codeInDoubt) this.show({ kind: 'inDoubt' })
       else this.show({ kind: 'failed', reason: 'expired', said: null })
     }
   }

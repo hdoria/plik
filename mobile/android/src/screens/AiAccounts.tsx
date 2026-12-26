@@ -654,6 +654,7 @@ function SignIn({ desk, asksCode, typed, onType, isNew, onRetry }: { desk: SignI
                 {desk.finishing ? wait(t('Conferindo…')) : <Secret value={typed} onChange={(v) => onType(v.slice(0, SIGN_IN_CODE))} enabled />}
               </YouSection>
             ) : null}
+            {asksCode && desk.notArrived ? <View accessibilityLiveRegion="polite"><YouErrorLine text={t('O código não chegou ao servidor. Cole de novo e envie.')} /></View> : null}
             {desk.unanswered ? over(t('A resposta do servidor não chegou, e o app continua conferindo. Se demorar, comece de novo.')) : null}
           </>
         );
