@@ -476,7 +476,11 @@ export function BoardPage(): ReactNode {
         return
       }
       if (!focus) return
-      if (e.key === 'Enter') return openCard(focus)
+      if (e.key === 'Enter') {
+        // On a button, Enter is the button's. Held down, it is still that one: the card may be gone from under it.
+        if (!e.repeat && !el?.closest?.('button, a')) openCard(focus)
+        return
+      }
       if (focus.startsWith('t:')) {
         const t = tasks.find((x) => `t:${x.id}` === focus)
         if (t && e.key.toLowerCase() === 's' && canStart) void start(t)
@@ -954,7 +958,7 @@ function CardView({ c, ctx, focus, fresh, onOpen, onDecide, onCancel }: { c: Boa
     )
   }
   return (
-    <div data-card={c.id} tabIndex={0} className={cls} onClick={onOpen} aria-label={`${c.title}, ${a?.name ?? ''}`} onKeyDown={(e) => e.key === ' ' && (e.preventDefault(), onOpen())}>
+    <div data-card={c.id} tabIndex={0} className={cls} onClick={onOpen} aria-label={`${c.title}, ${a?.name ?? ''}`} onKeyDown={(e) => e.target === e.currentTarget && e.key === ' ' && (e.preventDefault(), onOpen())}>
       {body}
       {ctx.can.cancelRequest && openRequests.map((part) => <DelegationActions key={part.id} delegation={part.delegation} board label={openRequests.length > 1 ? part.delegation?.text : undefined} />)}
     </div>

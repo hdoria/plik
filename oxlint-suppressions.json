@@ -16870,7 +16870,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 76
+      "count": 75
     },
     "typescript/no-floating-promises": {
       "count": 1
