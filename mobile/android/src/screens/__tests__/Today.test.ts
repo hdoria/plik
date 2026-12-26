@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { Question, WaitingDocument, type JSON as Json } from '../../core/Models'
 import { AgentReply } from '../../core/Replies'
 import { followsFinger } from '../../ui/Standing'
+import * as Haptics from 'expo-haptics'
 import { AskBar, InboxScreen, NeedsYou } from '../Today'
 import { SameSend } from '../../core/SameSend'
 import { clearScreen, onScreen, type Piece } from './onScreen'
@@ -80,9 +81,9 @@ beforeEach(() => {
       sent.push(d.id)
       waits.documents = waits.documents.filter((w) => w !== d)
     },
-    answer: async (q: Question, text: string) => void sent.push([q.id, text]),
-    answerDecision: async (id: string, _: number, answer: { chosen: number[] | null }) => void sent.push([id, answer.chosen]),
-    submitDecisions: async (id: string) => void sent.push([id, 'sent']),
+    answer: async (q: Question, text: string) => { sent.push([q.id, text]); return true },
+    answerDecision: async (id: string, _: number, answer: { chosen: number[] | null }) => { sent.push([id, answer.chosen]); return true },
+    submitDecisions: async (id: string) => { sent.push([id, 'sent']); return true },
     dismissQuestion: async (q: Question) => void sent.push([q.id, 'dismissed']),
   }
 })
@@ -163,6 +164,40 @@ const tap = async (place: () => ReactElement, title: string): Promise<void> => {
   await Promise.all(working)
   onScreen(place())
 }
+
+describe('a question answered as this phone was signed out', () => {
+  let felt: unknown[]
+  beforeEach(() => {
+    felt = []
+    vi.spyOn(Haptics, 'performAndroidHapticsAsync').mockImplementation(async (kind) => void felt.push(kind))
+  })
+  const ready = (q: Question): void => {
+    waits.asked = [q]
+    onScreen(today())
+    now += 600
+  }
+
+  test('with an option: the request that sends it doesn’t go', async () => {
+    let end = (_: boolean): void => {}
+    phone.store.answerDecision = (id: string) => {
+      sent.push([id, 'kept'])
+      return new Promise<boolean>((done) => { end = done })
+    }
+    ready(question('q', CHOICE))
+    taps(onScreen(today()), 'Red')[0]!()
+    await vi.waitFor(() => expect(sent).toEqual([['q', 'kept']]))
+    end(false)
+    await Promise.all(working)
+    expect(sent).toEqual([['q', 'kept']])
+  })
+
+  test.each([[true, 1], [false, 0]])('is felt as done only by who is still here: %s', async (here, times) => {
+    phone.store.answer = async () => here
+    ready(question('q'))
+    await tap(today, 'Red')
+    expect(felt).toHaveLength(times)
+  })
+})
 
 describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, a second quick tap', (_, place) => {
   test.each([

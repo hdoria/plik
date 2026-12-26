@@ -285,7 +285,10 @@ struct TodayScreen: View {
         guard standing.takes(store) else { return }
         busy = q.id
         Task {
-            do { try await store.answer(q, text); UINotificationFeedbackGenerator().notificationOccurred(.success) } catch { store.problem = error.localizedDescription }
+            do {
+                guard try await store.answer(q, text) else { return }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch { store.problem = error.localizedDescription }
             busy = nil
         }
     }
@@ -296,8 +299,8 @@ struct TodayScreen: View {
         busy = q.id
         Task {
             do {
-                try await store.answerDecision(q.id, 0, Answer(chosen: [option]))
-                try await store.submitDecisions(q.id)
+                guard try await store.answerDecision(q.id, 0, Answer(chosen: [option])) else { return }
+                guard try await store.submitDecisions(q.id) else { return }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch { store.problem = error.localizedDescription }
             busy = nil

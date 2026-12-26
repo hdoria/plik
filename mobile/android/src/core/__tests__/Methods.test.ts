@@ -426,11 +426,19 @@ it('the iPhone hears that the invites or the people changed', () => {
 // Android's are run (Store.test.ts and Asked.test.ts).
 it.each([
   ['Store.swift', 'neither how it ended nor its refusal reaches the next session',
-    /func dismiss\(_ q: Question\) async throws -> Bool \{\s+let visit = visit\s+do \{ try await request\(\.cancelQuestion\(q\)\) \} catch \{\s+guard visit == self\.visit else \{ return false \}\s+throw error\s+\}\s+guard visit == self\.visit else \{ return false \}\s+inboxBook\.dismissed\(q\.id\)/],
+    /func dismiss\(_ q: Question\) async throws -> Bool \{\s+guard try await inSession\(\{ visit \}, \{ try await request\(\.cancelQuestion\(q\)\) \}\) else \{ return false \}\s+inboxBook\.dismissed\(q\.id\)/],
   ['Today.swift', 'signed out, no card waits for it', /\.onChange\(of: store\.phase\) \{ if \$1 == \.signedOut \{ busy = nil \} \}/],
   ['Today.swift', 'and its end lets go of no card of the next session', /guard try await store\.dismiss\(q\) else \{ return \} \} catch \{ store\.problem = error\.localizedDescription \}\s+busy = nil/],
   ['People.swift', 'nor closes its sheet', /if try await store\.dismiss\(question\) \{ dismiss\(\) \}/],
-])('a question dismissed before signing out, on the iPhone (%s): %s', (file, _what, code) => {
+  // The rule itself is the Core's (InSessionTests.swift).
+  ['Store.swift', 'an answer the same', /func answer\([^\n]*-> Bool \{\s+try await inSession\(\{ visit \}\) \{ try await request\(\.answerQuestion\(q, text\)\) \}/],
+  ['Store.swift', 'an option the same', /func answerDecision\([^\n]*-> Bool \{\s+try await inSession\(\{ visit \}\) \{ try await request\(\.answerDecision\(messageId, index, answer\)\) \}/],
+  ['Store.swift', 'and the options sent', /func submitDecisions\([^\n]*-> Bool \{\s+try await inSession\(\{ visit \}\) \{ try await request\(\.submitDecisions\(messageId\)\) \}/],
+  ['Today.swift', 'an answer lets go of no card, and is felt by no one', /guard try await store\.answer\(q, text\) else \{ return \}\s+UINotificationFeedbackGenerator\(\)[^\n]*\n\s+\} catch \{ store\.problem = error\.localizedDescription \}\s+busy = nil/],
+  ['Today.swift', 'an option that was kept isn’t sent', /guard try await store\.answerDecision\(q\.id, 0, Answer\(chosen: \[option\]\)\) else \{ return \}\s+guard try await store\.submitDecisions\(q\.id\) else \{ return \}\s+UINotificationFeedbackGenerator/],
+  ['People.swift', 'an answer closes no sheet', /if try await store\.answer\(question, [^\n]*\) \{\s+UINotificationFeedbackGenerator[^\n]*\n\s+dismiss\(\)\s+\}/],
+  ['Decisions.swift', 'the options go in order, and the ones behind stay', /let call = calls\.run \{ try await store\.answerDecision\(messageId, index, answer\) \}\n[\s\S]*let call = calls\.run \{ try await store\.submitDecisions\(messageId\) \}\s+Task \{\s+do \{\s+guard try await call\.value else \{ return \}\s+UINotificationFeedbackGenerator[^\n]*\n\s+onSent\(\)/],
+])('a question dismissed or answered before signing out, on the iPhone (%s): %s', (file, _what, code) => {
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })
 

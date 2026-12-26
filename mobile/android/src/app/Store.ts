@@ -46,6 +46,7 @@ import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
+import { inSession } from '../core/InSession'
 import { refused } from '../core/InviteDesk'
 import { Reread } from '../core/Reread'
 import { turned } from '../core/RoutineForm'
@@ -1464,7 +1465,10 @@ export class Store {
   isAsking(r: Routine): boolean { return this.asking.has(r.id) }
 
   // people
-  async answer(q: Question, text: string): Promise<void> { await this.request('answerQuestion', { id: q.id, text }) }
+  // What is asked about a question says false when this phone was signed out meanwhile (inSession).
+  answer(q: Question, text: string): Promise<boolean> {
+    return inSession(() => this.visit, () => this.request('answerQuestion', { id: q.id, text }))
+  }
   /**
    * Closes the question without an answer: the agent isn't woken. False when this phone was signed out meanwhile: there
    * is nothing to say, not even what the server refused.
@@ -1478,24 +1482,26 @@ export class Store {
   /** On their way: a second tap waits for the first, and hears how it ended. */
   private dismissing = new Map<string, Promise<boolean>>()
   private async closeQuestion(id: string): Promise<boolean> {
-    const { visit } = this
-    try {
-      await this.request('cancelQuestion', { messageId: id })
-    } catch (e) {
-      if (visit !== this.visit) return false
-      throw e
-    }
-    if (visit !== this.visit) return false
+    if (!await inSession(() => this.visit, () => this.request('cancelQuestion', { messageId: id }))) return false
     this.inboxBook.dismissed(id)
     this.showInbox()
     return true
   }
   // A question with decisions (ask_user's options), answered on its card: each answer is kept on
   // the asking message as it's given (null clears it), and sending turns them into my message.
-  answerDecision(messageId: string, index: number, answer: Answer | null): Promise<void> {
-    return this.act('answerDecision', { messageId, index, answer: answer?.json ?? null }, t('Não consegui guardar a resposta.'))
+  answerDecision(messageId: string, index: number, answer: Answer | null): Promise<boolean> {
+    return this.decide(() => this.link.call('answerDecision', { messageId, index, answer: answer?.json ?? null }), t('Não consegui guardar a resposta.'))
   }
-  submitDecisions(messageId: string): Promise<void> { return this.act('submitDecisions', { messageId }, t('Não consegui enviar as respostas.')) }
+  submitDecisions(messageId: string): Promise<boolean> { return this.decide(() => this.link.call('submitDecisions', { messageId }), t('Não consegui enviar as respostas.')) }
+  /** A failure is said as `act` says it, to who is still here. */
+  private async decide(ask: () => Promise<unknown>, failed: string): Promise<boolean> {
+    try {
+      return await inSession(() => this.visit, ask)
+    } catch (e) {
+      this.problem = e instanceof Link.Failure.Refused ? `${failed} ${e.why}` : failed
+      return true
+    }
+  }
   /** Without `about`, what they said they do stays as it is. */
   async setMyName(name: string, about?: string): Promise<void> {
     await this.saveProfile('setMyName', { name, ...(about !== undefined && { about }) })

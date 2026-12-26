@@ -985,6 +985,34 @@ describe('the inbox, when a read fails or a time is over', () => {
     expect(waiting().sort()).toEqual(['q1', 'q2'])
   })
 
+  const ANSWERS: [string, string, () => Promise<boolean>, string][] = [
+    ['an answer', 'answerQuestion', () => store.answer(store.asked[0]!, 'Tomorrow'), ''],
+    ['an option', 'answerDecision', () => store.answerDecision('q1', 0, null), 'Não consegui guardar a resposta.'],
+    ['the options sent', 'submitDecisions', () => store.submitDecisions('q1'), 'Não consegui enviar as respostas.'],
+  ]
+  test.each(ANSWERS.flatMap(([what, method, ask]) => [
+    [what, 'taken', method, ask, null] as const,
+    [what, 'refused', method, ask, new Refused('late')] as const,
+    [what, 'without an answer', method, ask, new Timeout()] as const,
+  ]))('%s before signing out, then %s, says nothing to the next session', async (_what, _how, method, ask, failure) => {
+    const answers = held(method)
+    const asking = ask()
+    await signOut()
+    await signIn()
+    answers[0]!((failure === null ? null : Promise.reject(failure)) as Json)
+    expect(await asking).toBe(false)
+    expect([waiting(), store.problem, store.notice]).toEqual([['q1'], null, null])
+  })
+
+  test.each(ANSWERS)('%s refused in the same session is still told, in the server’s words', async (_what, method, ask, failed) => {
+    refusing(method)
+    if (failed === '') await expect(ask()).rejects.toMatchObject({ why: 'not now' })
+    else {
+      expect(await ask()).toBe(true)
+      expect(store.problem).toBe(`${failed} not now`)
+    }
+  })
+
   test('the next session dismisses the same question by itself, and its second tap waits for its own first', async () => {
     const answers = held('cancelQuestion')
     const old = store.dismissQuestion(store.asked[0]!)

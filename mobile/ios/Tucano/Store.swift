@@ -1121,26 +1121,26 @@ final class Store: PreferenceKeeper {
     func isAsking(_ r: Routine) -> Bool { asking.has(r.id) }
 
     // people
-    func answer(_ q: Question, _ text: String) async throws { try await request(.answerQuestion(q, text)) }
+    // What is asked about a question says false when this phone was signed out meanwhile (inSession).
+    func answer(_ q: Question, _ text: String) async throws -> Bool {
+        try await inSession({ visit }) { try await request(.answerQuestion(q, text)) }
+    }
     /// Closes the question without an answer: the agent isn't woken. False when this phone was signed out meanwhile: there
     /// is nothing to say, not even what the server refused.
     func dismiss(_ q: Question) async throws -> Bool {
-        let visit = visit
-        do { try await request(.cancelQuestion(q)) } catch {
-            guard visit == self.visit else { return false }
-            throw error
-        }
-        guard visit == self.visit else { return false }
+        guard try await inSession({ visit }, { try await request(.cancelQuestion(q)) }) else { return false }
         inboxBook.dismissed(q.id)
         showInbox()
         return true
     }
     /// One of a question's decisions answered on its card (nil clears it): kept on the question until it's sent.
-    func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws {
-        try await request(.answerDecision(messageId, index, answer))
+    func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws -> Bool {
+        try await inSession({ visit }) { try await request(.answerDecision(messageId, index, answer)) }
     }
     /// Sends the decisions answered on the card, as this person's message.
-    func submitDecisions(_ messageId: String) async throws { try await request(.submitDecisions(messageId)) }
+    func submitDecisions(_ messageId: String) async throws -> Bool {
+        try await inSession({ visit }) { try await request(.submitDecisions(messageId)) }
+    }
     /// The open question of the inbox a reply asked, when it's this person's to answer (or waits for their yes).
     func asked(by messageId: String) -> Question? { asked.first { $0.id == messageId } }
     /// Without `about`, what they said they do stays as it is.

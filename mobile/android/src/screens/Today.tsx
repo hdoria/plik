@@ -590,8 +590,7 @@ function QuestionCard({ q, among, openConversation, answer }: { q: Question; amo
     setBusy(true)
     store.launch(async () => {
       try {
-        await store.answer(q, text)
-        confirmHaptic()
+        if (await store.answer(q, text)) confirmHaptic()
       } catch (e) {
         if (e instanceof Refusal) store.problem = e.why
         else throw e
