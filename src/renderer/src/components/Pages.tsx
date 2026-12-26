@@ -2079,7 +2079,7 @@ export function InboxPage(): ReactNode {
   const docsWaiting = inbox.documents ?? []
   const docDates = inbox.docDates ?? []
   const toRead = useStore((s) => noticesToRead(s).length)
-  const reads = answers('readNotices')
+  const reads = onPostgres() && answers('readNotices')
   // One answered by someone else while I was typing stays, with what I typed and who answered.
   const gone = (inbox.answered ?? []).filter((q) => questionDrafts.get(q.id)?.trim() && !inbox.questions.some((x) => x.id === q.id))
   const questions = [...inbox.questions.map((q) => ({ q, done: false })), ...gone.map((q) => ({ q, done: true }))]

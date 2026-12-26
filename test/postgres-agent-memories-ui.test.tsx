@@ -243,6 +243,15 @@ describe("what agents keep, on the Memory page", () => {
     expect(text()).toBe("");
   });
 
+  it("asks nothing of a server on SQLite, which refuses it, and leaves a search to the page", async () => {
+    setServed({});
+    await show();
+    expect(text()).toBe("");
+    await show("colors");
+    expect(text()).toBe(`${NOWHERE} “colors”.`);
+    expect(sent("agentMemories")).toStrictEqual([]);
+  });
+
   it("keeps the keyboard at what came in place of the button, and has a screen reader say so", async () => {
     // Time also goes by on its own: `settle` waits for it.
     vi.useFakeTimers({

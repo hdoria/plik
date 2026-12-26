@@ -500,3 +500,63 @@ describe("a channel's settings in its window, on PostgreSQL", () => {
     expect(sent()).toStrictEqual([]);
   });
 });
+
+// SQLite's server refuses that choice, and an older one on PostgreSQL doesn't have it yet.
+const WINDOW: Method[] = [
+  "createChannel",
+  "renameChannel",
+  "setThreads",
+  "setTopic",
+  "snapshot",
+];
+describe.each<{ methods?: Method[]; offered: boolean; where: string }>([
+  { offered: false, where: "on SQLite" },
+  {
+    methods: [...WINDOW, "setChannelAnswers"],
+    offered: true,
+    where: "on PostgreSQL",
+  },
+  {
+    methods: WINDOW,
+    offered: false,
+    where: "on PostgreSQL, before its server has it",
+  },
+])(
+  "who answers when no one is mentioned, in the channel's window $where",
+  ({ methods, offered }) => {
+    beforeAll(start);
+
+    beforeEach(async () => {
+      await begin(methods);
+    });
+
+    afterEach(close);
+
+    it("is offered only where the server takes it, and where the agents answer says the same", async () => {
+      await inWindow.open();
+      const said = within().textContent ?? "";
+      expect({
+        offered: said.includes(L("ui.channelAnswers.title")),
+        onlyMentioned: said.includes(
+          L("ui.dialogs.withMoreThanOnePersonInThe")
+        ),
+        whoeverIsChosen: said.includes(L("ui.channelAnswers.where")),
+      }).toStrictEqual({
+        offered,
+        onlyMentioned: !offered,
+        whoeverIsChosen: offered,
+      });
+    });
+
+    it("is not sent with the name and the topic", async () => {
+      await inWindow.open();
+      await type(fields()[0], "deals");
+      await type(fields().at(-1), "This week");
+      await inWindow.save();
+      expect(sent()).toStrictEqual([
+        ["renameChannel", { id: "c", name: "deals", topic: "This week" }],
+      ]);
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    });
+  }
+);
