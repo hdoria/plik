@@ -4,6 +4,7 @@ import { Titles } from '../src/core/titles'
 import type { Db } from '../src/core/db'
 import type { Engine, EngineEvent } from '../src/core/engines/types'
 import type { Message, Settings } from '../src/shared/types'
+import { keptAt, longAt } from './helpers/cuts'
 
 const request = (text: string, extra: Partial<Message> = {}): Message => ({ id: 'req', conversationId: 'dm', author: { kind: 'person', id: 'ana' }, text, at: 1, ...extra })
 const reply = (run: Partial<NonNullable<Message['run']>>): Message => ({ id: 'r1', conversationId: 'dm', author: { kind: 'agent', id: 'lia' }, text: '', at: 2, run: { status: 'working', steps: [], ...run } }) as Message
@@ -38,6 +39,17 @@ describe('request titles', () => {
     expect(emit).toHaveBeenCalledWith({ type: 'message', message: expect.objectContaining({ title: 'Notas da versão 0.2.37' }) })
     expect(await titles.title('req')).toBeUndefined()
     expect(runs).toHaveLength(1)
+  })
+
+  it('sends a long request with no half of an emoji where it is cut', async () => {
+    const sent = await Promise.all(
+      longAt(1500).map(async (text) => {
+        const { titles, runs } = setup(request(text))
+        await titles.title('req')
+        return runs[0]
+      })
+    )
+    expect(sent).toStrictEqual(keptAt(1500))
   })
 
   it('a short request is its own title: no model call', async () => {

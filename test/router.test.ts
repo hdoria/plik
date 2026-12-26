@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { handoffPrompt, handoffSystem, parseRoute, replyExcerpt, routerPrompt, routerSystem } from '../src/core/router'
 import type { Agent, Connector, Message } from '../src/shared/types'
+import { keptAt, longAt } from './helpers/cuts'
 
 const agent = (id: string, handle: string, role: string, instructions = ''): Agent => ({
   id,
@@ -113,6 +114,12 @@ describe('handoffPrompt', () => {
   it('includes the recent messages and skips system notes', () => {
     expect(p).toContain('[Edu] revisa o build')
     expect(p).not.toContain('Chamei')
+  })
+
+  it('leaves no half of an emoji where a recent message is cut', () => {
+    const long = longAt(600).map((text) => ({ ...messages[0]!, text }))
+    const asked = handoffPrompt({ reply: 'Valeu, @nina!', author: lia, candidates: [nina], messages: long, members: team, me: 'Edu' })
+    expect(asked).toContain(keptAt(600).map((text) => `[Edu] ${text}\n`).join(''))
   })
 
   it('says who is already replying, only when someone is', () => {

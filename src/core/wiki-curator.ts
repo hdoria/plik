@@ -5,6 +5,7 @@
 // goes in or waits for you, as the wiki's settings say. The conversation shows what was kept,
 // with Undo. A message can also be kept on purpose ("Keep in the wiki"), and "guarda isso"
 // said in the conversation makes the curator keep it.
+import { cut } from '../shared/cut'
 import { L, locale } from '../shared/lang'
 import { asSaid, saidAt, type Agent, type Message, type Person, type Settings, type WikiChange, type WikiOp } from '../shared/types'
 import { cleanTitle, ftsQuery } from './wiki'
@@ -279,7 +280,7 @@ export class WikiCurator {
       wiki.schema().trim(),
       L('core.wikiCurator.index'),
       shown.indexText().trim() || L('core.wikiCurator.wikiIsEmpty'),
-      ...(pages.length ? [L('core.wikiCurator.pagesThatMayBeRelated'), ...pages.map((pg) => `### [[${pg.title}]] (${pg.kind})\n${pg.body.slice(0, MAX_PAGE_CHARS)}`)] : []),
+      ...(pages.length ? [L('core.wikiCurator.pagesThatMayBeRelated'), ...pages.map((pg) => `### [[${pg.title}]] (${pg.kind})\n${cut(pg.body, MAX_PAGE_CHARS).text}`)] : []),
       ...(waiting.length ? [L('core.wikiCurator.changesAlreadyProposedWaiting'), waiting.join('\n')] : []),
       p.kind === 'message'
         ? L('core.wikiCurator.stretchThePersonAskedToKeep')

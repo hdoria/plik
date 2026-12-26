@@ -116,7 +116,8 @@ const visit = async (
   if (!page) {
     throw new Error("There is no browser");
   }
-  page.setDefaultTimeout(120_000);
+  // Less than the test has, for a page that doesn't get there to say what was being waited for.
+  page.setDefaultTimeout(60_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
@@ -618,16 +619,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await open(page, "other");
           await page.evaluate(async (came) => {
             window.talk?.open("long");
-            await new Promise<void>((resolve) => {
-              const look = (): void => {
-                if (window.talk?.where().row === "long-200") {
-                  resolve();
-                } else {
-                  requestAnimationFrame(look);
-                }
-              };
-              look();
-            });
+            await window.talk?.reach("long-200");
             if (came === "a notice") {
               window.talk?.notice("long");
               return;
@@ -644,6 +636,21 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         });
       }
     );
+
+    // The wait above, when the list doesn't go back: what it says is the only clue to what happened.
+    it("says where the list was, and the place kept, when what is waited for never comes", async () => {
+      await visit("web", async (page) => {
+        await readUpTo(page, "long-200");
+        await open(page, "other");
+        await open(page, "long");
+        const waited = page.evaluate(async () => {
+          await window.talk?.reach("long-999", 500);
+        });
+        await expect(waited).rejects.toThrow(
+          /long-999 was not the first on the screen in 500 ms and \d+ frames\. The list was on: .*long-200 at -10, \d+ from the end\. Kept: \{.*"id":"long-200"/u
+        );
+      });
+    });
 
     it("goes back in a thread too, and to its latest reply when the place is gone or a notice says so", async () => {
       await visit("web&replies=90", async (page) => {

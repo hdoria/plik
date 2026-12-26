@@ -8,8 +8,8 @@ import { parse, variablesOf } from '../src/core/whatsapp/cloud'
 import { WhatsAppMedia } from '../src/core/whatsapp/media'
 import { PACE } from '../src/core/whatsapp/qr'
 import { shortId } from '../src/core/whatsapp/store-types'
-import { lineOf, listOf, pollOf } from '../src/core/whatsapp/tools'
-import { contactPatchOf, describe as describeContent, quotedOf } from '../src/core/whatsapp/wire'
+import { lineOf, listOf, pollOf, snippet } from '../src/core/whatsapp/tools'
+import { cleanName, contactPatchOf, describe as describeContent, quotedOf } from '../src/core/whatsapp/wire'
 import { whatsappRequest } from '../src/server/whatsapp-http'
 import { L } from '../src/shared/lang'
 import {
@@ -29,6 +29,7 @@ import {
   type WhatsAppAccess,
   type WhatsAppTemplate
 } from '../src/shared/whatsapp'
+import { keptAt, longAt } from './helpers/cuts'
 
 const NOW = 1_800_000_000_000
 const reply: WhatsAppAccess = { agentId: 'a1', chat: 'c1', level: 'reply', send: 'auto' }
@@ -208,6 +209,13 @@ describe('wire: what the link program says, read into what is kept', () => {
     expect(describeContent(undefined)).toBeUndefined()
   })
 
+  it('leaves no half of an emoji where a name or a quote is cut', () => {
+    expect(longAt(120).map(cleanName)).toStrictEqual(keptAt(120))
+    // The mark at the end counts in the limit.
+    expect(longAt(59).map((text) => snippet(text, 60))).toStrictEqual(keptAt(59).map((text) => `${text}…`))
+    expect(snippet('x'.repeat(60), 60)).toBe('x'.repeat(60))
+  })
+
   it('reads the message that one answers', () => {
     expect(quotedOf({ id: 'Q1', content: { type: 'text', text: 'vamos?' } })).toEqual({ id: 'Q1', text: 'vamos?' })
     expect(quotedOf({ id: 'Q2' })).toEqual({ id: 'Q2', text: '' })
@@ -299,6 +307,15 @@ describe('reading what Meta sends', () => {
     expect(variablesOf('Oi {{first_name}}')).toEqual(['first_name'])
     const t: WhatsAppTemplate = { name: 'x', language: 'pt_BR', body: 'Oi {{1}}', variables: ['1'] }
     expect(t.variables).toHaveLength(1)
+  })
+
+  it('keeps a contact’s long name with no half of an emoji where it is cut', () => {
+    const from = '5511900000001'
+    const names = longAt(120).map((name) => {
+      const value = { metadata: { phone_number_id: PHONE_ID }, contacts: [{ wa_id: from, profile: { name } }], messages: [{ from, id: 'x', timestamp: '1800000000', type: 'text', text: { body: 'oi' } }] }
+      return parse({ entry: [{ changes: [{ value }] }] }).messages[0]?.name
+    })
+    expect(names).toStrictEqual(keptAt(120))
   })
 
   it('skips what is shaped differently, and contacts known only by a username', () => {

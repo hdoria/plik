@@ -256,6 +256,39 @@ describe('covering for someone', () => {
     expect(db.person(ana.id)?.delegateTo).toBeUndefined()
   })
 
+  it('an admin who goes back to seeing part of the team stops covering, and no one else does', () => {
+    const { db, people, ana, bia, carl, dani } = team()
+    const week = Date.now() + 7 * 86_400_000
+    // What was picked for Bia waits while she is an admin, who sees everything and may cover.
+    people.setRole(ana, bia.id, 'admin')
+    people.setDelegation(carl, bia.id, week)
+    people.setDelegation(dani, bia.id, week)
+    people.setDelegation(ana, dani.id, week)
+    expect(db.person(carl.id)).toMatchObject({ delegateTo: bia.id, delegateUntil: week })
+    expect(db.person(dani.id)).toMatchObject({ delegateTo: bia.id, delegateUntil: week })
+    people.setRole(ana, bia.id, 'member')
+    expect(db.person(bia.id)?.access?.mode).toBe('picked')
+    for (const covered of [carl, dani]) {
+      expect(db.person(covered.id)).not.toHaveProperty('delegateTo')
+      expect(db.person(covered.id)).not.toHaveProperty('delegateUntil')
+    }
+    expect(db.person(ana.id)).toMatchObject({ delegateTo: dani.id, delegateUntil: week })
+    // Nor does it start again once she sees the whole team.
+    people.setPersonAccess(ana, bia.id, EVERYTHING)
+    expect(db.person(carl.id)).not.toHaveProperty('delegateTo')
+  })
+
+  it('one who sees the whole team goes on covering, as an admin and as a member again', () => {
+    const { db, people, ana, carl } = team()
+    const week = Date.now() + 7 * 86_400_000
+    people.setDelegation(ana, carl.id, week)
+    for (const role of ['admin', 'member'] as const) {
+      people.setRole(ana, carl.id, role)
+      expect(db.person(carl.id)?.role).toBe(role)
+      expect(db.person(ana.id)).toMatchObject({ delegateTo: carl.id, delegateUntil: week })
+    }
+  })
+
   it('a member is told who can cover for no one, the same people the server refuses, as that changes', () => {
     const t = team()
     const { people, ana, bia, carl, dani } = t

@@ -44,8 +44,8 @@ export function placeholder(kind: 'image' | 'audio' | 'sticker' | 'document' | '
 
 // A name from the other side is only ever a label: never a path, never long.
 export const cleanName = (name: string | null | undefined): string | undefined => {
-  const base = (name ?? '').split(/[\\/]/).pop()?.replace(/\p{Cc}/gu, '').trim().slice(0, 120)
-  return base || undefined
+  const base = (name ?? '').split(/[\\/]/).pop()?.replace(/\p{Cc}/gu, '').trim() ?? ''
+  return cut(base, 120).text || undefined
 }
 
 // The words of a message, a short label for what has none ("[image] caption"), and nothing for what

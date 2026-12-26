@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 
 import { ConversationView } from "../../src/renderer/src/components/Conversation";
 import { LeveConversation } from "../../src/renderer/src/components/leve/Chat";
+import { placeIn, placeName } from "../../src/renderer/src/reading-places";
 import { closeWithAccess } from "../../src/renderer/src/signed-out";
 import {
   getState,
@@ -262,8 +263,14 @@ const rows = (): HTMLElement[] => [
 
 const frame = async (): Promise<void> => {
   // oxlint-disable-next-line promise/avoid-new -- one frame of the page
-  await new Promise((resolve) => {
-    requestAnimationFrame(resolve);
+  await new Promise<void>((resolve, reject) => {
+    const late = setTimeout(() => {
+      reject(new Error("The page drew no frame in 15 s"));
+    }, 15_000);
+    requestAnimationFrame(() => {
+      clearTimeout(late);
+      resolve();
+    });
   });
 };
 
@@ -326,6 +333,32 @@ const talk = {
       await frame();
       // oxlint-disable-next-line eslint/no-await-in-loop -- one step after the other
       await frame();
+    }
+  },
+  // Returns in the very frame in which this message is the first on the screen. If it never is, the error says where the
+  // list was and the place it had to go back to.
+  reach: async (id: string, ms = 15_000): Promise<void> => {
+    const until = performance.now() + ms;
+    const passed: string[] = [];
+    let frames = 0;
+    let { end, offset, row } = talk.where();
+    while (row !== id) {
+      const place = `${row} at ${offset}, ${end} from the end`;
+      if (place !== passed.at(-1)) {
+        passed.push(place);
+      }
+      if (performance.now() > until) {
+        const { view, you } = getState();
+        const kept =
+          view?.kind === "conversation" && placeIn(you, placeName(view.id));
+        throw new Error(
+          `${id} was not the first on the screen in ${ms} ms and ${frames} frames. The list was on: ${passed.join("; ")}. Kept: ${JSON.stringify(kept)}`
+        );
+      }
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one frame after the other
+      await frame();
+      frames += 1;
+      ({ end, offset, row } = talk.where());
     }
   },
   refuse: (on: boolean): void => {
