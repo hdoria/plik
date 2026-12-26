@@ -1068,6 +1068,7 @@ export class Store {
         isMine: (a) => this.isMine(a),
         here: () => this.stored.values(),
         read: () => this.readLast(conversationId, thread),
+        again: this.onPostgres ? () => this.link.call('sendMessage', p).then(() => true, () => false) : null,
         reload: () => this.reload(),
         left: () => visit !== this.visit,
       })

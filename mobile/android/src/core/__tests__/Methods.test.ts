@@ -40,7 +40,7 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
 const PASSED_ON: Record<string, string[]> = {
   iPhone: [
     'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)', 'Store.swift: act(call.method)',
-    'Store.swift: act(method)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)',
+    'Store.swift: act(method)', 'Store.swift: call(message)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)',
     'Store.swift: request(call.method)', 'Store.swift: request(call.method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
     'Store.swift: request(method)', 'WikiDesk.swift: request(call)',
   ],
@@ -516,8 +516,9 @@ const KEPT: Record<string, [string, RegExp][]> = {
   ],
   // What becomes of a send is the Core's to say (AgentFilesTests.swift, OutgoingTests.swift); the Store of Android has these in SendFiles.test.ts.
   'a message whose answer says nothing sure is looked for, and stays in doubt with its own id': [
-    ['Store.swift', /return \.refused\n {12}\}\n[^\n]*\n {12}let end = await outgoing\.lookedFor\(\n\s+isMine: \{ self\.isMine\(\$0\) \}, here: \{ Array\(self\.stored\.values\) \}, read: \{ await self\.readLast\(conversationId, thread: thread\) \},\n\s+reload: \{ await self\.reload\(\) \}, left: \{ visit != self\.visit \}\)\n/],
+    ['Store.swift', /return \.refused\n {12}\}\n[^\n]*\n {12}var again: [^\n]*\n {12}if onPostgres \{ again = \{ await self\.wasSent\(message\) \} \}\n {12}let end = await outgoing\.lookedFor\(\n\s+isMine: \{ self\.isMine\(\$0\) \}, here: \{ Array\(self\.stored\.values\) \}, read: \{ await self\.readLast\(conversationId, thread: thread\) \},\n\s+again: again,\n\s+reload: \{ await self\.reload\(\) \}, left: \{ visit != self\.visit \}\)\n/],
     ['Store.swift', /\n {12}if end == \.unsure, visit == self\.visit \{ problem = String\(localized: "Envio sem confirmação\. Confira a conversa antes de repetir\."\) \}\n {12}return end\n/],
+    ['Store.swift', /func wasSent\(_ message: ServerCall\) async -> Bool \{\n {8}do \{ try await link\.call\(message\) \} catch \{ return false \}\n {8}return true\n {4}\}\n/],
     // What it reads is only looked at: put in the conversation, it would leave a hole (OutgoingTests.swift).
     ['Store.swift', /func readLast\([^\n]*-> \[Message\] \{\n[^\n]*\.olderMessages\(conversationId, before: 9_007_199_254_740_991, through: thread\)\) else \{ return \[\] \}\n {8}return \(try\? o\["messages"\]\?\.decode\(\[Message\]\.self\)\) \?\? \[\]\n {4}\}\n/],
     ['Store.swift', /same: SameSend\) async -> Bool \{\n[^\n]*\n[^\n]*id: same\.id\(conversationId, text\)\)[^\n]*\n {8}guard visit == self\.visit, end == \.sent else \{ return false \}\n {8}same\.went\(conversationId, text\)/],

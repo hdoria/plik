@@ -1,6 +1,10 @@
 import Foundation
 import Observation
 
+/// How long the server knows a send asked for again with its id (RECEIPT_RETENTION_MS, src/core/postgres/message-receipts.ts),
+/// less an hour for what the way there takes. Past it, the same request writes another message.
+func receiptStands(since: Date) -> Bool { Date().timeIntervalSince(since) < (7 * 24 - 1) * 3600 }
+
 /// A lost RPC answer can be confirmed by a new message in the same thread.
 /// A recent "ok" already on screen must never stand in for the one just sent.
 public struct Outgoing: Sendable {
@@ -28,30 +32,47 @@ public struct Outgoing: Sendable {
         return false
     }
 
-    @MainActor private final class Found { var shown: Task<Bool, Never>? }
+    @MainActor private final class Found { var there = false, late = false }
 
     /// Looks for it for ten seconds: on this phone (`here`), and once in the last messages the server has (`read`), which
-    /// may have told no one of it. What is read is never put in the conversation: the messages between it and what is here
-    /// would be missing, and nothing would ask for them. The whole state (`reload`, which says whether it came) shows it,
-    /// also when it is found late. Sent only once it can be seen here: gone from the queue and nowhere else, it would be
-    /// written again. `left`: this phone was signed out.
+    /// may have told no one of it. The same words may be another send's, and only its id tells them apart: once some are
+    /// found, the server is asked for this one again, a single time (`again`, which says whether the server has it; nil for
+    /// one that keeps no id, which would write another). What is read is never put in the conversation: the messages between
+    /// it and what is here would be missing, and nothing would ask for them. The whole state (`reload`, which says whether it
+    /// came) shows it, also when it is found late. Sent only once it can be seen here: gone from the queue and nowhere else,
+    /// it would be written again. `left`: this phone was signed out.
     @MainActor public func lookedFor(
         isMine: @escaping @MainActor (Author) -> Bool, here: @MainActor () -> [Message], read: @escaping @MainActor () async -> [Message],
-        reload: @escaping @MainActor () async -> Bool, left: @escaping @MainActor () -> Bool,
+        again: (@MainActor () async -> Bool)?, reload: @escaping @MainActor () async -> Bool, left: @escaping @MainActor () -> Bool,
         pause: @MainActor () async -> Void = { try? await Task.sleep(nanoseconds: 500_000_000) }
     ) async -> SendEnd {
         let found = Found()
         Task { @MainActor in
             let last = await read()
-            if !left(), isAmong(last, isMine) { found.shown = Task { await reload() } }
+            found.there = isAmong(last, isMine)
+            // The person was told, and may have changed it or thrown it away: it is only shown.
+            if found.late, found.there, !left() { _ = await reload() }
         }
+        defer { found.late = true }
+        var known = again == nil
         for _ in 0..<20 {
-            if let shown = found.shown {
-                let came = await shown.value
+            if found.there || isAmong(here(), isMine) {
+                if !known, let again {
+                    // An app that slept through the search may wake up when the server knows its id no more.
+                    if receiptStands(since: Date(timeIntervalSince1970: since / 1000)) { known = await again() }
+                    if left() { return .unsure }
+                    guard known else {
+                        if found.there { Task { await reload() } }
+                        return .unsure
+                    }
+                    found.there = true // what is here may be the other one
+                }
+                guard found.there else { return .sent }
+                found.there = false
+                let came = await reload()
                 if left() { return .unsure }
-                if came { return .sent }
+                if came || isAmong(here(), isMine) { return .sent }
             }
-            if isAmong(here(), isMine) { return .sent }
             await pause()
             if left() { return .unsure }
         }

@@ -764,12 +764,21 @@ final class Store: PreferenceKeeper {
                 return .refused
             }
             if case Link.Failure.gone = error { return .unsent }
+            var again: (@MainActor () async -> Bool)?
+            if onPostgres { again = { await self.wasSent(message) } }
             let end = await outgoing.lookedFor(
                 isMine: { self.isMine($0) }, here: { Array(self.stored.values) }, read: { await self.readLast(conversationId, thread: thread) },
+                again: again,
                 reload: { await self.reload() }, left: { visit != self.visit })
             if end == .unsure, visit == self.visit { problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.") }
             return end
         }
+    }
+
+    /// Asks for the same send again: whether the server says that it has it. One that keeps no id would write another.
+    private func wasSent(_ message: ServerCall) async -> Bool {
+        do { try await link.call(message) } catch { return false }
+        return true
     }
 
     /// The last messages the server has of a conversation, back to `thread`, none when they can't be read. Only to look at:

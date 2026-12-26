@@ -90,6 +90,8 @@ describe("a message looked for, once its answer said nothing sure", () => {
   /** The message was here as the send was told to be over. */
   let inPlace: boolean;
   let isMine: boolean;
+  /** Null: a server that keeps no id. */
+  let again: (() => Promise<boolean>) | null;
   /** `reload`: whether the whole state came. It takes a while, and `shown` has what was here as it was asked for. */
   const looked = async (
     read: () => Promise<Message[]>,
@@ -97,6 +99,7 @@ describe("a message looked for, once its answer said nothing sure", () => {
   ): Promise<string> => {
     const outgoing = new Outgoing("c", null, "Hi", history.messages.values());
     const end = outgoing.lookedFor({
+      again,
       here: () => history.messages.values(),
       isMine: () => isMine,
       left: () => left,
@@ -120,6 +123,7 @@ describe("a message looked for, once its answer said nothing sure", () => {
     shown = [];
     left = false;
     isMine = true;
+    again = null;
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -205,6 +209,68 @@ describe("a message looked for, once its answer said nothing sure", () => {
     expect([end, shown]).toStrictEqual(["unsure", []]);
     await vi.advanceTimersByTimeAsync(5000);
     expect(shown).toHaveLength(1);
+  });
+
+  describe("on a server that keeps the id of a send", () => {
+    const asked = vi.fn<() => Promise<boolean>>();
+    const found = async (): Promise<Message[]> => await Promise.resolve([mine]);
+    beforeEach(() => {
+      asked.mockReset().mockResolvedValue(true);
+      again = asked;
+    });
+
+    test("is asked for again once when some with its words are found, and is sent if the server has it", async () => {
+      await expect(looked(found)).resolves.toBe("sent");
+      expect([asked.mock.calls, shown]).toStrictEqual([[[]], [["m1"]]]);
+    });
+
+    test("may not be the one on this phone: the whole state still comes to show it", async () => {
+      const end = await looked(async () => {
+        history.heard(mine);
+        return await Promise.resolve([]);
+      });
+      expect([end, asked.mock.calls, shown]).toStrictEqual(["sent", [[]], [["m1", "mine"]]]);
+    });
+
+    test("stays in doubt when the server didn't say so, isn't asked for a third time, and what was found is shown", async () => {
+      asked.mockResolvedValue(false);
+      await expect(looked(found)).resolves.toBe("unsure");
+      expect([asked.mock.calls, shown]).toStrictEqual([[[]], [["m1"]]]);
+    });
+
+    test("is asked for once also when the whole state didn't come", async () => {
+      await expect(looked(found, () => false)).resolves.toBe("unsure");
+      expect([asked.mock.calls, shown]).toStrictEqual([[[]], [["m1"]]]);
+    });
+
+    test("isn't asked for when nothing like it was found, or was only found late", async () => {
+      await expect(looked(async () => await Promise.resolve([]))).resolves.toBe("unsure");
+      const late = async (): Promise<Message[]> =>
+        await new Promise((resolve) => {
+          setTimeout(resolve, 15_000, [mine]);
+        });
+      await expect(looked(late)).resolves.toBe("unsure");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect([asked.mock.calls, shown]).toStrictEqual([[], [["m1"]]]);
+    });
+
+    test("isn't asked for once the server may not know its id any more", async () => {
+      const end = await looked(async () => {
+        // The app slept through the search.
+        vi.setSystemTime(now + 7 * 24 * 60 * 60_000);
+        return await found();
+      });
+      expect([end, asked.mock.calls]).toStrictEqual(["unsure", []]);
+    });
+
+    test("says and shows nothing to who signed out as it was asked for", async () => {
+      asked.mockImplementation(async () => {
+        left = true;
+        return await Promise.resolve(true);
+      });
+      await expect(looked(found)).resolves.toBe("unsure");
+      expect(shown).toStrictEqual([]);
+    });
   });
 
   test("isn't the same words of someone else", async () => {
