@@ -235,6 +235,8 @@ export interface PhoneLeave {
 }
 
 export interface PhoneSend extends PhoneMedia {
+  /** It may be in the conversation already. */
+  doubt?: boolean;
   id: string;
   state: "failed" | "queued" | "sending";
   text: string;
@@ -369,6 +371,11 @@ export interface PhoneStore {
     params?: Record<string, unknown>
   ) => Promise<unknown>;
   retryPending: (item: PhoneSend) => void;
+  send: (
+    text: string,
+    conversationId: string,
+    same: object
+  ) => Promise<boolean>;
   setLanguage: (language: string) => Promise<void>;
   setLook: (look: string, keepBlack: (black: boolean) => void) => Promise<void>;
   setMyName: (name: string) => Promise<void>;
@@ -385,6 +392,8 @@ export interface PhoneStore {
   team: { id: string; name: string }[];
   tellAbout: (name: string, about: string) => Promise<void>;
   theme: string;
+  /** The ids of what Today asks. */
+  todaySends: object;
   updateAgent: (
     agent: PhoneAgent,
     was: PhoneAgentFields,

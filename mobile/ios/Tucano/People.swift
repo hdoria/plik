@@ -148,9 +148,10 @@ struct AnswerSheet: View {
         busy = true
         Task {
             do {
-                try await store.answer(question, text.trimmingCharacters(in: .whitespacesAndNewlines))
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                dismiss()
+                if try await store.answer(question, text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    dismiss()
+                }
             } catch { problem = error.localizedDescription }
             busy = false
         }

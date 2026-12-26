@@ -13,6 +13,7 @@ import { askedState } from '../../core/Questions'
 import type { Look } from '../../core/Preferences'
 import { ImportDesk } from '../../core/AgentTransfer'
 import { endingWords } from '../../ui/ProposalEnding'
+import { Notifications } from '../Notifications'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 
@@ -837,6 +838,60 @@ test('a conversation silenced shows as one only while the server sends notices t
   expect(store.muted).toEqual(['c'])
 })
 
+describe('the registration for notifications', () => {
+  const after = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms)
+  const asks = (): number => asked('setPush').length
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.spyOn(Notifications, 'token').mockResolvedValue('T')
+    vi.stubGlobal('fetch', async () => Response.json({ handle: 'sealed' }))
+    server.methods = [...server.methods!, 'setPush']
+  })
+  afterEach(() => {
+    store.close()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  test.each(DOUBTS)('is tried again after %s, and no more than four times', async (_what, doubt) => {
+    const others = line.call
+    line.call = (name, params) => {
+      const answer = others(name, params)
+      if (name === 'setPush') throw doubt()
+      return answer
+    }
+    await store.reload()
+    await after(0)
+    expect(asks()).toBe(1)
+    await after(5_000)
+    expect(asks()).toBe(2)
+    await after(30_000)
+    await after(120_000)
+    expect([asks(), store.pushReady]).toEqual([4, false])
+    await after(3_600_000)
+    expect(asks()).toBe(4)
+  })
+
+  test('is done once the server takes it, and over when it says no', async () => {
+    const others = line.call
+    let no = true
+    line.call = (name, params) => {
+      const answer = others(name, params)
+      if (name !== 'setPush') return answer
+      if (no) throw new Refused('Not here.')
+      return { on: true }
+    }
+    await store.reload()
+    await after(600_000)
+    expect([asks(), store.pushReady]).toEqual([1, false])
+    no = false
+    store.registerPush()
+    await after(0)
+    expect([asks(), store.pushReady]).toEqual([2, true])
+  })
+})
+
 describe('the inbox, when a read fails or a time is over', () => {
   /** What the server sends, with this long left for each question. */
   const timed = (left: Record<string, number>): Json => ({
@@ -928,6 +983,34 @@ describe('the inbox, when a read fails or a time is over', () => {
     // Nor later: a read of this session still brings it.
     await news({ type: 'inbox', inbox: inbox('q1', 'q2') })
     expect(waiting().sort()).toEqual(['q1', 'q2'])
+  })
+
+  const ANSWERS: [string, string, () => Promise<boolean>, string][] = [
+    ['an answer', 'answerQuestion', () => store.answer(store.asked[0]!, 'Tomorrow'), ''],
+    ['an option', 'answerDecision', () => store.answerDecision('q1', 0, null), 'Não consegui guardar a resposta.'],
+    ['the options sent', 'submitDecisions', () => store.submitDecisions('q1'), 'Não consegui enviar as respostas.'],
+  ]
+  test.each(ANSWERS.flatMap(([what, method, ask]) => [
+    [what, 'taken', method, ask, null] as const,
+    [what, 'refused', method, ask, new Refused('late')] as const,
+    [what, 'without an answer', method, ask, new Timeout()] as const,
+  ]))('%s before signing out, then %s, says nothing to the next session', async (_what, _how, method, ask, failure) => {
+    const answers = held(method)
+    const asking = ask()
+    await signOut()
+    await signIn()
+    answers[0]!((failure === null ? null : Promise.reject(failure)) as Json)
+    expect(await asking).toBe(false)
+    expect([waiting(), store.problem, store.notice]).toEqual([['q1'], null, null])
+  })
+
+  test.each(ANSWERS)('%s refused in the same session is still told, in the server’s words', async (_what, method, ask, failed) => {
+    refusing(method)
+    if (failed === '') await expect(ask()).rejects.toMatchObject({ why: 'not now' })
+    else {
+      expect(await ask()).toBe(true)
+      expect(store.problem).toBe(`${failed} not now`)
+    }
   })
 
   test('the next session dismisses the same question by itself, and its second tap waits for its own first', async () => {
@@ -1212,15 +1295,13 @@ describe('what goes up', () => {
     server.calls = []
     store.markRead('c')
     store.markRead('c')
-    await store.send('Hi', 'c')
-    await store.send('There', 'c', 'm1', [{ name: 'a.png', mime: 'image/png', data: 'AA' }], [{ name: 'a.pdf', data: 'BB' }])
+    await store.send('Hi', 'c', store.todaySends)
     await store.answer(store.asked[0]!, 'Tomorrow')
     await store.answerDecision('m1', 1, null)
     await store.submitDecisions('m1')
     expect(sent()).toEqual([
       ['markRead', { conversationId: 'c' }],
-      ['sendMessage', { conversationId: 'c', text: 'Hi' }],
-      ['sendMessage', { conversationId: 'c', text: 'There', threadId: 'm1', images: [{ name: 'a.png', mime: 'image/png', data: 'AA' }], files: [{ name: 'a.pdf', data: 'BB' }] }],
+      ['sendMessage', { conversationId: 'c', text: 'Hi', clientId: expect.any(String) }],
       ['answerQuestion', { id: 'q1', text: 'Tomorrow' }],
       ['answerDecision', { messageId: 'm1', index: 1, answer: null }],
       ['submitDecisions', { messageId: 'm1' }],
@@ -2901,6 +2982,46 @@ describe('the pause, for who is not an administrator', () => {
     server.postgres = {}
     await store.reload()
     expect(why()).toEqual([null, null, null, null])
+  })
+
+  test.each([
+    ['done', (a: { bring: (body: Json) => void }) => a.bring(null), null],
+    ['refused', (a: { fail: (e: Error) => void }) => a.fail(new Refused('Not now.')), 'Não consegui rodar a rotina. Not now.'],
+    ['without an answer', (a: { fail: (e: Error) => void }) => a.fail(new Error('the line fell')), 'Não consegui rodar a rotina.'],
+  ])('two quick taps on "Rodar agora" ask once, and the button comes back when it ends %s', async (_what, end, problem) => {
+    const answers: { bring: (body: Json) => void; fail: (e: Error) => void }[] = []
+    const others = line.call
+    line.call = (name, params) => {
+      const answer = others(name, params)
+      return name === 'runRoutine' ? new Promise((bring, fail) => answers.push({ bring, fail })) : answer
+    }
+    const [one, other] = ['r1', 'r2'].map((id) => Routine.decode({ id, name: id, agentId: 'a', owner: 'me' })) as [Routine, Routine]
+    const on = (): boolean[] => [one, other].map((r) => !store.isAsking(r))
+    let drawn = on()
+    const stop = store.subscribe(() => { drawn = on() })
+    const taps = [store.run(one), store.run(one)]
+    await settled()
+    expect([asked('runRoutine'), drawn]).toEqual([[{ id: 'r1' }], [false, true]])
+    taps.push(store.run(other))
+    await settled()
+    expect([asked('runRoutine').length, drawn]).toEqual([2, [false, false]])
+    end(answers[0]!)
+    await settled()
+    expect([drawn, store.problem]).toEqual([[true, false], problem])
+    answers[1]!.bring(null)
+    await Promise.all(taps)
+    void store.run(one)
+    await settled()
+    expect([asked('runRoutine').length, drawn]).toEqual([3, [false, true]])
+    // Nor does it stay off for whoever signs in next, whose own request the old end doesn't touch.
+    store.phase = 'signedOut'
+    expect(on()).toEqual([true, true])
+    store.phase = 'live'
+    void store.run(one)
+    answers[2]!.bring(null)
+    await settled()
+    expect(on()).toEqual([false, true])
+    stop()
   })
 
   test('that comes as "Rodar agora" is tapped is what the app says, and not that it ran', async () => {

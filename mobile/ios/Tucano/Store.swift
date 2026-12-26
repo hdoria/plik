@@ -71,6 +71,9 @@ final class Store: PreferenceKeeper {
                 for shelf in sources.allObjects { shelf.forget() }
                 ownWords = [:]
                 typedWords = [:]
+                asking = Turns()
+                todaySends.clear()
+                suggestedSends.clear()
                 visit += 1
                 lives.removeAll()
                 replyNews += 1
@@ -111,6 +114,7 @@ final class Store: PreferenceKeeper {
     @ObservationIgnored private var replyBook = ReplyBook()
     private var replyNews = 0 // goes up with every change to the replies but their words
     private let deciding = Turns() // proposals with a decision on its way
+    private var asking = Turns() // the routines with a request to run on its way, in this session
     @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
     @ObservationIgnored private let sources = NSHashTable<SourcesShelf>.weakObjects() // on the screen of a routine
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
@@ -729,37 +733,50 @@ final class Store: PreferenceKeeper {
 
     // MARK: actions
 
-    /// True once the server has it. A line that broke mid-way may have delivered it anyway: then
-    /// it shows up in the conversation in a few seconds, and that counts as sent (no double).
+    /// Sends one that isn't in the queue. True once the server has it, and false when this phone was signed out meanwhile.
     @discardableResult
-    func send(_ text: String, to conversationId: String, thread: String? = nil) async -> Bool {
-        await send(.sendMessage(text, to: conversationId, thread: thread), Outgoing(conversation: conversationId, thread: thread, text: text, existing: stored.values)) ?? false
+    func send(_ text: String, to conversationId: String, same: SameSend) async -> Bool {
+        let visit = visit
+        let end = await deliver(.sendMessage(text, to: conversationId, id: same.id(conversationId, text)), to: conversationId, thread: nil, text: text)
+        guard visit == self.visit, end == .sent else { return false }
+        same.went(conversationId, text)
+        return true
     }
 
-    /// The same for one that was waiting, with its files. nil: the line went before it did, and nothing was written. Who
-    /// it calls has to be checked again.
-    func send(_ item: PendingSend) async -> Bool? {
-        await send(.sendMessage(item), Outgoing(conversation: item.conversation, thread: item.thread, text: item.text, existing: stored.values))
+    /// The same for one that was waiting, with its files. `unsent`: who it calls has to be checked again.
+    func send(_ item: PendingSend) async -> SendEnd {
+        await deliver(.sendMessage(item), to: item.conversation, thread: item.thread, text: item.text)
     }
 
-    private func send(_ message: ServerCall, _ outgoing: Outgoing) async -> Bool? {
+    /// A line that broke mid-way, or a server that failed, may have delivered it anyway: then it is in the conversation in
+    /// a few seconds, and that counts as sent (no double).
+    private func deliver(_ message: ServerCall, to conversationId: String, thread: String?, text: String) async -> SendEnd {
+        let visit = visit
+        let outgoing = Outgoing(conversation: conversationId, thread: thread, text: text, existing: stored.values)
         do {
             try await link.call(message)
-            return true
-        } catch Link.Failure.refused(let why, let code) {
-            problem = PendingSend.notSent(why, code: code)
-            if PendingSend.behind(code) { Task { await reload() } }
-            return false
-        } catch Link.Failure.gone {
-            return nil
+            return .sent
         } catch {
-            for _ in 0..<20 {
-                if stored.values.contains(where: { outgoing.matches($0) && isMine($0.author) }) { return true }
-                try? await Task.sleep(nanoseconds: 500_000_000)
+            guard visit == self.visit else { return .unsure } // another session: it hears nothing of this one
+            if case Link.Failure.refused(let why, let code) = error, refused(error) {
+                problem = PendingSend.notSent(why, code: code)
+                if PendingSend.behind(code) { Task { await reload() } }
+                return .refused
             }
-            problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.")
-            return false
+            if case Link.Failure.gone = error { return .unsent }
+            let end = await outgoing.lookedFor(
+                isMine: { self.isMine($0) }, here: { Array(self.stored.values) }, read: { await self.readLast(conversationId, thread: thread) },
+                reload: { await self.reload() }, left: { visit != self.visit })
+            if end == .unsure, visit == self.visit { problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.") }
+            return end
         }
+    }
+
+    /// The last messages the server has of a conversation, back to `thread`, none when they can't be read. Only to look at:
+    /// what comes in goes through loadOlder or a snapshot.
+    private func readLast(_ conversationId: String, thread: String?) async -> [Message] {
+        guard case .object(let o)? = try? await link.call(.olderMessages(conversationId, before: 9_007_199_254_740_991, through: thread)) else { return [] }
+        return (try? o["messages"]?.decode([Message].self)) ?? []
     }
 
     func called(by text: String, in conversationId: String) -> [Agent] {
@@ -1030,6 +1047,9 @@ final class Store: PreferenceKeeper {
     var typedWords: [String: [String: String]] = [:]
 
     @ObservationIgnored private var visit = 0 // goes up when this phone is signed out
+    /// The ids of what Today asks and of what a new conversation suggests: after a doubt, each goes again as the same message.
+    @ObservationIgnored let todaySends = SameSend()
+    @ObservationIgnored let suggestedSends = SameSend()
 
     /// The memories a screen shows, of every agent or of one: what it read goes when this person may no longer read it.
     func memoryShelf(agentId: String?) -> MemoryShelf {
@@ -1088,29 +1108,33 @@ final class Store: PreferenceKeeper {
         await perform(.saveRoutine(r.turned(on)), failed: on ? String(localized: "Não consegui ligar a rotina.") : String(localized: "Não consegui desligar a rotina."))
     }
 
-    func run(_ r: Routine) async { await perform(.runRoutine(r.id), failed: String(localized: "Não consegui rodar a rotina.")) }
+    /// One request at a time for each routine: a second tap while the first is on its way asks nothing.
+    func run(_ r: Routine) async {
+        await asking.run(r.id) { await perform(.runRoutine(r.id), failed: String(localized: "Não consegui rodar a rotina.")) }
+    }
+    func isAsking(_ r: Routine) -> Bool { asking.has(r.id) }
 
     // people
-    func answer(_ q: Question, _ text: String) async throws { try await request(.answerQuestion(q, text)) }
+    // What is asked about a question says false when this phone was signed out meanwhile (inSession).
+    func answer(_ q: Question, _ text: String) async throws -> Bool {
+        try await inSession({ visit }) { try await request(.answerQuestion(q, text)) }
+    }
     /// Closes the question without an answer: the agent isn't woken. False when this phone was signed out meanwhile: there
     /// is nothing to say, not even what the server refused.
     func dismiss(_ q: Question) async throws -> Bool {
-        let visit = visit
-        do { try await request(.cancelQuestion(q)) } catch {
-            guard visit == self.visit else { return false }
-            throw error
-        }
-        guard visit == self.visit else { return false }
+        guard try await inSession({ visit }, { try await request(.cancelQuestion(q)) }) else { return false }
         inboxBook.dismissed(q.id)
         showInbox()
         return true
     }
     /// One of a question's decisions answered on its card (nil clears it): kept on the question until it's sent.
-    func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws {
-        try await request(.answerDecision(messageId, index, answer))
+    func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws -> Bool {
+        try await inSession({ visit }) { try await request(.answerDecision(messageId, index, answer)) }
     }
     /// Sends the decisions answered on the card, as this person's message.
-    func submitDecisions(_ messageId: String) async throws { try await request(.submitDecisions(messageId)) }
+    func submitDecisions(_ messageId: String) async throws -> Bool {
+        try await inSession({ visit }) { try await request(.submitDecisions(messageId)) }
+    }
     /// The open question of the inbox a reply asked, when it's this person's to answer (or waits for their yes).
     func asked(by messageId: String) -> Question? { asked.first { $0.id == messageId } }
     /// Without `about`, what they said they do stays as it is.

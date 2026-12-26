@@ -590,8 +590,7 @@ function QuestionCard({ q, among, openConversation, answer }: { q: Question; amo
     setBusy(true)
     store.launch(async () => {
       try {
-        await store.answer(q, text)
-        confirmHaptic()
+        if (await store.answer(q, text)) confirmHaptic()
       } catch (e) {
         if (e instanceof Refusal) store.problem = e.why
         else throw e
@@ -716,11 +715,12 @@ function ScaleOnChange({ id, children }: { id: string; children: ReactNode }) {
   return <Animated.View style={{ opacity: v, transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }) }] }}>{children}</Animated.View>
 }
 
-function AskBar({ dictation, openConversation }: { dictation: Dictation; openConversation: (id: string) => void }) {
+export function AskBar({ dictation, openConversation }: { dictation: Dictation; openConversation: (id: string) => void }) {
   const store = useStore()
   const T = useTheme()
   const [ask, setAsk] = useState('')
   const [sending, setSending] = useState(false)
+  const sendingNow = useRef(false) // `sending` holds a second tap only from the next drawing on
   const [focused, setFocused] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [choosing, setChoosing] = useState(false)
@@ -737,17 +737,21 @@ function AskBar({ dictation, openConversation }: { dictation: Dictation; openCon
   const placeholder = store.team.length === 1 ? t('Peça algo pra %@…', store.team[0].name) : t('Peça algo ao time…')
   const pulse = usePulse(dictation.listening)
 
+  // Written from the start, the same words are another message.
+  useEffect(() => { if (empty) store.todaySends.clear() }, [empty, store])
+
   const send = () => {
     const text = ask.trim()
-    if (text.length === 0 || sending) return
+    if (text.length === 0 || sendingNow.current) return
     if (target.kind === 'invalid') { store.problem = label; return }
     if (dictation.listening) dictation.stop()
+    sendingNow.current = true
     setSending(true)
     store.launch(async () => {
       try {
         const id = await destination(store, target)
         if (id != null) {
-          if (await store.send(text, id)) {
+          if (await store.send(text, id, store.todaySends)) {
             setAsk('')
             Keyboard.dismiss()
             openConversation(id)
@@ -756,6 +760,7 @@ function AskBar({ dictation, openConversation }: { dictation: Dictation; openCon
           store.problem = t('Não achei uma conversa pra mandar o pedido.')
         }
       } finally {
+        sendingNow.current = false
         setSending(false)
       }
     })
