@@ -88,13 +88,15 @@ To make a link:
 2. Pick what the people who join may see, and their teams.
 3. Select **Create link** and copy it. The link is shown once.
 
-Whoever opens it confirms their email with a code, says their name and joins as a member. An address that already belongs to someone signs in to that account and is not counted. An open invite for that address wins over the link.
+The phone apps make it in **People**, from the same window that invites one person, and can also share it or show its QR code.
 
-**People and roles** shows who made the link, until when it works and how many people joined. **Turn off link** stops it at once, also for someone who has its page open and has not confirmed. **Make another link** turns off the current one. The link also stops when its maker may no longer invite, when anyone is suspended, removed or leaves, and after a restore. The page says which of these happened. People who already joined stay.
+Whoever opens it, in a browser, the desktop app or a phone app, confirms their email with a code, says their name and joins as a member. An address that already belongs to someone signs in to that account and is not counted. An open invite for that address wins over the link.
+
+**People and roles** shows who made the link, until when it works and how many people joined. **Turn off link** stops it at once, also for someone who has its page open and has not confirmed. **Make another link** turns off the current one. The link also stops when its maker may no longer invite, when anyone is suspended, removed or leaves, and after a restore. The page says which of these happened. **People** in the phone apps shows and does the same. People who already joined stay.
 
 `PostgresSharedInvites` in `src/core/postgres/shared-invites.ts` reads, makes and closes the link. Only the owner and admins may call it, whatever custom roles someone holds. `create` takes the id of the link on the caller's screen in `replaces` and refuses with `changed` when another one is open. Joining goes through `PostgresPeople.accept`, as with any invite. `shared_invites` keeps the hash of the code, never the code, and a unique index allows one open row.
 
-`test/postgres-shared-invites.test.ts` covers the rules on a disposable PostgreSQL, `test/postgres-shared-invites-web.test.ts` the built server in a browser, and `test/postgres-shared-invites-ui.test.tsx` the page.
+`test/postgres-shared-invites.test.ts` covers the rules on a disposable PostgreSQL, `test/postgres-shared-invites-web.test.ts` the built server in a browser, `test/postgres-shared-invites-ui.test.tsx` the page, and `test/postgres-phone-shared-invites.test.ts` the Android app against the built server.
 
 ## When someone joins
 

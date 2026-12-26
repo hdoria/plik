@@ -60,12 +60,15 @@ Os 110 por hora de cada rede deixam 100 pessoas entrarem do mesmo escritório, c
 
 ## Aplicativos
 
-O app de computador desta versão abre o link, mostra quem convidou e pede o e-mail e o código. Nenhum app de celular aceita este link ainda. Um deles, ou um app de computador mais antigo, pede o nome e manda o código do convite. O servidor responde com uma frase que manda abrir o link no navegador ou no computador. Nada é gasto.
+Os apps de computador, iPhone e Android desta versão abrem o link, mostram quem convidou e como a pessoa entra, e pedem o e-mail, o código e o nome. Um app mais antigo pede o nome e manda o código do convite. O servidor responde com uma frase que manda abrir o link no navegador ou no computador. Nada é gasto.
+
+Nos apps de celular, a ordem das perguntas e o sentido de cada resposta ficam no núcleo (`JoinDesk`), igual nos dois. O `flow` volta ao servidor como veio. O código, o `flow` e o link não vão para registro, e o código não fica guardado no aparelho. Se a resposta do último passo se perde, o app não diz que foi recusa. A pessoa confirma de novo e, passado o prazo em que o servidor aceita o mesmo sim, pede outro código, que abre a conta se ela já entrou.
+
+O dono e os admins criam e desligam o link também nos apps de celular, em **Pessoas** (`SharedInviteDesk`). O app manda em `replaces` o link que a pessoa vê. Se já é outro, mostra o novo antes de trocar. Se a resposta da criação se perde, o app relê e avisa que o link pode ter sido criado. O código dele não aparece de novo, então é preciso criar outro. Um servidor sem essas chamadas não recebe nenhuma delas.
 
 ## O que ficou de fora
 
 - **Conta da empresa** ([0014](0014-entrada-pela-empresa.md)). Aceitar o link com ela exigiria guardar o link na ida e na volta do provedor e repetir ali as regras de contagem e de troca de convite. A pessoa entra com o código e vincula a conta depois, em **Pessoas e papéis**.
-- **Criar o link pelos apps de celular.** É outra entrega da mesma issue.
 - **Aviso de chegada.** Quem criou o link não recebe um aviso por pessoa. **Pessoas e papéis** mostra quantas entraram, e o histórico da equipe mostra quem.
 
 ## Limites conhecidos
