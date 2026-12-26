@@ -88,8 +88,13 @@ const heard = async (next: TeamView[]): Promise<void> => {
   await draw()
 }
 const card = () => document.querySelector(`[data-card="${L('ui.teams.title')}"]`)
-const invites = () => document.querySelector(`[data-card="${L('ui.peopleRoles.invites')}"]`)?.textContent
-const accounts = () => document.querySelector(`[data-card="${L('ui.aiProviders.title')}"]`)?.textContent
+// What a card shows, without what only a screen reader is told.
+const shown = (title: string): string | undefined => {
+  const part = document.querySelector(`[data-card="${title}"]`)
+  return part ? own(part) : undefined
+}
+const invites = () => shown(L('ui.peopleRoles.invites'))
+const accounts = () => shown(L('ui.aiProviders.title'))
 const dialogs = () => [...document.querySelectorAll<HTMLElement>('[role=dialog]')]
 const dialog = () => dialogs().at(-1)
 const own = (b: Element): string => [...b.childNodes].filter((n) => !(n as Element).classList?.contains('sr-only')).map((n) => n.textContent).join('').trim()
@@ -880,6 +885,25 @@ describe('a read the network lost', () => {
     await seconds(1)
     expect(invites()).toContain(L('ui.peopleRoles.couldntLoad'))
     expect(invites()).not.toContain(L('ui.peopleRoles.noPendingInvites'))
+  })
+
+  it('keeps the keyboard at the invites, and says that they came or did not', async () => {
+    permissions = [...permissions, 'invite_members']
+    change.mockRejectedValue(new Refused('no', 'not-allowed'))
+    await draw(['openInvites'])
+    const part = document.querySelector(`[data-card="${L('ui.peopleRoles.invites')}"]`)!
+    const region = part.querySelector('.sr-only[role=status]')
+    const again = button(L('ui.peopleRoles.tryAgain'), part)!
+    const words = again.parentElement!.firstChild
+    await use(L('ui.peopleRoles.tryAgain'), part)
+    expect(document.activeElement).toBe(again)
+    expect(again.parentElement!.firstChild).not.toBe(words)
+    expect(again.parentElement!.textContent).toContain(L('ui.peopleRoles.couldntLoad'))
+    change.mockResolvedValue([])
+    await use(L('ui.peopleRoles.tryAgain'), part)
+    expect(region!.textContent).toBe(L('ui.agentPage.loaded', { names: L('ui.peopleRoles.invites') }))
+    expect(document.activeElement).toBe(region)
+    expect(region!.nextElementSibling!.textContent).toBe(L('ui.peopleRoles.noPendingInvites'))
   })
 
   it('takes the invites off the page once the server refuses them', async () => {

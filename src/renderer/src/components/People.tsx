@@ -449,7 +449,7 @@ const nameOf = (d: Pick<Device, 'label'>): string => (d.label === 'convite' ? L(
 // One that never signed in was made by something that opened a pairing link before its person did
 // (a chat's preview, say). `lead`: the line above the list; `refresh`: fetch again when it changes.
 export function MyDevices({ count, lead, refresh }: { count: number; lead?: string; refresh?: unknown }): ReactNode {
-  const { devices: list, retry, disconnect: signOut } = useMyDevices(refresh ?? count)
+  const { devices: list, lost, retry, disconnect: signOut } = useMyDevices(refresh ?? count)
   const { row, title } = useRowFocus<HTMLParagraphElement>()
   // One try at a time for each device: a second click asks nothing more, until the person says no or the try fails. One
   // that is out never comes back under the same id. The others stay free: whoever lost two is in a hurry for both.
@@ -492,7 +492,7 @@ export function MyDevices({ count, lead, refresh }: { count: number; lead?: stri
       <p ref={title} className="muted small my-devices__lead" tabIndex={-1}>
         {lead ?? L('ui.people.youreSignedInOnCountDevices', { count })}
       </p>
-      {retry && <LoadFailed retry={retry} />}
+      <LoadFailed lost={lost} name={L('ui.leve.team.sharedDevices.yourDevices')} retry={() => retry?.()} />
       {!list && !retry && <p role="status" className="muted small">{L('ui.account.loading')}</p>}
       {list && list.length > 0 && (
         <div className="table">

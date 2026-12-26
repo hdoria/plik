@@ -16355,7 +16355,7 @@
   },
   "src/renderer/src/components/AccessOrigins.tsx": {
     "curly": {
-      "count": 5
+      "count": 3
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -16364,9 +16364,6 @@
       "count": 4
     },
     "promise/prefer-catch": {
-      "count": 1
-    },
-    "react/button-has-type": {
       "count": 1
     },
     "react/exhaustive-effect-dependencies": {
