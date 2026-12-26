@@ -44,6 +44,8 @@ describe("what the app says at the door", () => {
     const { at, sent } = door(500, "");
     await at.ask("rui@example.com", null);
     await at.ask("rui@example.com", FLOW);
+    await at.ask(null, null);
+    await at.ask(null, FLOW);
     await at.askMember("rui@example.com", null);
     await at.askMember("rui@example.com", FLOW);
     await at.use(FLOW, "123456");
@@ -53,6 +55,8 @@ describe("what the app says at the door", () => {
     expect(sent.map(bodyOf)).toStrictEqual([
       { ...all, ...email },
       { ...all, ...email, flow: FLOW },
+      { ...all, do: "email", invite: LINK },
+      { ...all, do: "email", flow: FLOW, invite: LINK },
       { ...all, do: "email", email: "rui@example.com" },
       { ...all, do: "email", email: "rui@example.com", flow: FLOW },
       { ...all, code: "123456", do: "code", flow: FLOW, name: "Pixel 8" },
@@ -80,6 +84,28 @@ describe("what it takes from the answers", () => {
       new Pairing.InviteInfo("Ana", null, shared as null)
     );
   });
+
+  it("of an invite for one that asks for the code: where it goes, and what it says", async () => {
+    const codeTo = "r•••@example.com";
+    const body = { ...said, codeTo, name: "Rui", owner: "Ana" };
+    const own = {
+      codeTo,
+      invited: new Pairing.Invited("Ana", "You join as a Member.", "Rui"),
+    };
+    await expect(door(200, body).at.read()).resolves.toStrictEqual(
+      new Pairing.InviteInfo("Ana", "Rui", null, own)
+    );
+  });
+
+  it.each([{ codeTo: "" }, { codeTo: 7 }, { codeTo: null }])(
+    "of an invite with no address to send to, only a name: %o",
+    async (codeTo) => {
+      const body = { owner: "Ana", role: "member", ...codeTo };
+      await expect(door(200, body).at.read()).resolves.toStrictEqual(
+        new Pairing.InviteInfo("Ana", null)
+      );
+    }
+  );
 
   it("no one knows which link it is when the server didn't answer", async () => {
     await expect(door(200, null).at.read()).resolves.toBeNull();

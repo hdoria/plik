@@ -25,7 +25,8 @@ const toucan = require('../../assets/toucan.png')
  * team, in OnboardingFlow). A name and what they do, and in: the server makes this person and a key
  * of theirs, kept on this phone like any other. What they do is saved as their "about" once the
  * Tucano is open (OnboardingMemo). By a link for several people, their email and the code sent to it
- * come first (JoinDesk). Full screen, over Home. (Join.swift)
+ * come first; by an invite made for an address, only the code (JoinDesk). Full screen, over Home.
+ * (Join.swift)
  */
 export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: Pairing; servers: Servers; joined: (server: Server) => void; onDismiss: () => void }) {
   const T = useTheme()
@@ -43,7 +44,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
   const [otherFocused, setOtherFocused] = useState(false)
   const [unkept, setUnkept] = useState<string | null>(null) // in, but this phone couldn't keep the key
   const roles = [t('Atendimento'), t('Vendas'), t('Marketing'), t('Financeiro')]
-  const { step, busy, suggested, mayResend, resendAt } = desk
+  const { step, busy, suggested, mayResend, resendAt, codeTo } = desk
 
   useEffect(() => {
     void desk.open()
@@ -80,6 +81,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
   const go: Record<JoinStep, { title: string; ready: boolean; act: () => void }> = {
     reading: { title: t('Entrar no time'), ready: false, act: () => {} },
     one: { title: t('Entrar no time'), ready: name.trim().length > 0, act: () => void enter(desk.joinOne(name)) },
+    confirm: { title: t('Receber código'), ready: true, act: () => void desk.confirm() },
     email: { title: t('Receber código'), ready: email.trim().length > 0, act: () => void desk.sendCode(email) },
     code: { title: t('Entrar'), ready: codeDigits(code).length === 6, act: () => void enter(desk.enter(code)) },
     name: { title: t('Entrar no time'), ready: name.trim().length > 0, act: () => void enter(desk.join(name)) },
@@ -89,22 +91,31 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
   const heading: Record<JoinStep, string> = {
     reading: t('Carregando…'),
     one: t('Como te chamam?'),
+    confirm: t('Confirme seu e-mail'),
     email: t('E-mail'),
     code: t('Confira seu e-mail'),
     name: t('Como te chamam?'),
     stopped: t('Este convite não vale mais'),
   }
+  // Whoever an invite made for an address isn't for needs one of their own.
+  const notYours = t('Se esse endereço não for o seu, peça outro convite a quem te chamou.')
+  const sent = t('Se %@ pode entrar aqui, um código de 6 dígitos está a caminho. Ele vale por 10 minutos.', desk.email)
   const text: Record<JoinStep, string | null> = {
     reading: null,
     one: t('É assim que o time e os agentes vão falar com você.'),
+    confirm: `${t('Vamos enviar um código para %@ e confirmar que é você.', codeTo ?? '')} ${notYours}`,
     email: t('Digite seu e-mail para receber um código e confirmar que é você.'),
-    code: t('Se %@ pode entrar aqui, um código de 6 dígitos está a caminho. Ele vale por 10 minutos.', desk.email),
+    code: codeTo === null ? sent : `${sent} ${notYours}`,
     name: t('É assim que o time e os agentes vão falar com você.'),
-    stopped: t('O link venceu, foi desligado ou já trouxe todas as pessoas que podia. Peça outro a quem te chamou.'),
+    stopped:
+      codeTo === null
+        ? t('O link venceu, foi desligado ou já trouxe todas as pessoas que podia. Peça outro a quem te chamou.')
+        : t('Ele já foi usado, passou de 7 dias ou foi cancelado. Peça um link novo a quem te chamou.'),
   }
   const problem = unkept ?? (desk.problem === null ? null : problemWords(desk.problem))
   const naming = step === 'one' || step === 'name'
-  const anotherEmail = <QuietButton title={t('Usar outro e-mail')} style={{ marginTop: step === 'name' ? 14 : 0 }} enabled={!busy} onClick={() => desk.change()} />
+  // Back to where the code is asked for. One made for an address goes to no other.
+  const startAgain = <QuietButton title={codeTo === null ? t('Usar outro e-mail') : t('Pedir outro código')} style={{ marginTop: step === 'name' ? 14 : 0 }} enabled={!busy} onClick={() => desk.change()} />
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -159,7 +170,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
                 onDone={act}
               />
               <QuietButton title={mayResend ? t('Enviar outro código') : t('Daqui a pouco dá para pedir outro')} enabled={mayResend && !busy} style={{ marginTop: 10 }} onClick={() => void desk.resend()} />
-              {anotherEmail}
+              {codeTo === null ? startAgain : null}
             </>
           ) : null}
           {naming ? <BigField placeholder={t('Seu nome')} value={name} onValueChange={setName} style={{ marginTop: 18 }} imeAction="go" onDone={act} /> : null}
@@ -216,7 +227,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
                   />
                 </Animated.View>
               </Flow>
-              {step === 'name' ? anotherEmail : null}
+              {step === 'name' ? startAgain : null}
             </>
           ) : null}
 
