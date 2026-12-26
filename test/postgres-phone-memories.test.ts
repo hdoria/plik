@@ -172,4 +172,68 @@ describe.skipIf(!builtServerReady)("an agent's memory on two phones", () => {
     await expect(mine.remove(shown(mine))).resolves.toBeTruthy();
     await expect(words()).resolves.toStrictEqual([]);
   }, 60_000);
+
+  it("takes a lost answer for done also when the server tidied the words", async () => {
+    mine.editing = shown(mine);
+    loseNextAnswer(ana);
+    await expect(
+      mine.edit(mine.editing, ` ${NOTE},\r\n\n\n\tor\u200B before `)
+    ).resolves.toBeTruthy();
+    await expect(words()).resolves.toStrictEqual([`${NOTE},\n\n or before`]);
+    expect(shown(mine).text).toBe(`${NOTE},\n\n or before`);
+  }, 60_000);
+
+  it("doesn't take the same words from someone else for its own lost change", async () => {
+    mine.editing = shown(mine);
+    const { request } = ana;
+    ana.request = async (method, params) => {
+      ana.request = request;
+      await expect(theirs.edit(shown(theirs), MINE)).resolves.toBeTruthy();
+      throw Object.assign(new Error(`${method} fell`), {
+        offline: true,
+        params,
+      });
+    };
+    await expect(mine.edit(mine.editing, MINE)).rejects.toMatchObject({
+      offline: true,
+    });
+    expect(shown(mine)).toMatchObject({ by: place.keptBy, text: MINE });
+  }, 60_000);
+
+  it("keeps open the one that someone else deleted, and says so, on saving or on reading again", async () => {
+    mine.editing = shown(mine);
+    await expect(theirs.remove(shown(theirs))).resolves.toBeTruthy();
+    await expect(mine.edit(mine.editing, MINE)).resolves.toBeFalsy();
+    expect(mine.gone).toBeTruthy();
+    expect(mine.editing).toMatchObject({ id, text: NOTE });
+    expect(mine.list?.memories.some((memory) => memory.id === id)).toBeFalsy();
+
+    id = randomUUID();
+    await keepMemory(server, place, id, NOTE);
+    await Promise.all([mine.load(), theirs.load()]);
+    mine.editing = shown(mine);
+    expect(mine.gone).toBeFalsy();
+    await expect(theirs.remove(shown(theirs))).resolves.toBeTruthy();
+    await mine.load();
+    expect(mine.gone).toBeTruthy();
+    mine.editing = null;
+    expect(mine.gone).toBeFalsy();
+  }, 60_000);
+
+  // Last, because the others need the channel.
+  it("shows nothing more of it to whoever no longer sees its conversation", async () => {
+    theirs.editing = shown(theirs);
+    await ana.request("deleteConversation", { id: place.conversationId });
+    await vi.waitFor(
+      () => {
+        expect(bia.conversation(place.conversationId)).toBeNull();
+      },
+      { interval: 50, timeout: 20_000 }
+    );
+    await expect(theirs.edit(theirs.editing, MINE)).rejects.toMatchObject({
+      code: "not-found",
+    });
+    expect(theirs.editing).toBeNull();
+    expect(theirs.gone).toBeFalsy();
+  }, 60_000);
 });

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { Standing } from '../Standing'
+import { Finger, Standing } from '../Standing'
 
 test('a card takes no decision when it has just come up, nor when what is around it has just changed', () => {
   const card = new Standing()
@@ -11,4 +11,28 @@ test('a card takes no decision when it has just come up, nor when what is around
   expect(card.takes(1700)).toBe(true)
   card.seen('p2', 2000)
   expect([card.takes(2024), card.takes(2599), card.takes(2600)]).toEqual([false, false, true])
+})
+
+test('a tap is from when the finger went down, however late the app gets to it', () => {
+  const finger = new Finger()
+  finger.down(1000)
+  expect(finger.tapped(1900)).toBe(1000)
+  finger.down(2000)
+  expect(finger.tapped(2050)).toBe(2000)
+})
+
+test('a tap with no finger, as a screen reader or a keyboard gives, is from now', () => {
+  const finger = new Finger()
+  expect(finger.tapped(500)).toBe(500)
+  finger.down(1000)
+  finger.up()
+  expect(finger.tapped(1900)).toBe(1900)
+})
+
+test('a time that cannot be of this tap is not used', () => {
+  const finger = new Finger()
+  finger.down(1_700_000_000_000)
+  expect(finger.tapped(1900)).toBe(1900)
+  finger.down(Number.NaN)
+  expect(finger.tapped(1900)).toBe(1900)
 })

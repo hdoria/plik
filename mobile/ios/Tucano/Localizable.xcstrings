@@ -874,6 +874,7 @@
         }
       }
     },
+    "Esta memória foi apagada e não dá mais para mudá-la. O seu texto continua aqui para você copiar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This memory was deleted, so it can't be changed any more. Your text is still here for you to copy."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esta memória foi apagada e não dá mais para mudá-la. O seu texto continua aqui para você copiar."}}}},
     "Estado desconhecido": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Unknown state"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Estado desconhecido"}}}},
     "Esperando você entrar…": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Waiting for you to sign in…"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esperando você entrar…"}}}},
     "Esta instalação foi restaurada de um backup. Confira o conector e dê de novo o acesso aos agentes.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This installation was restored from a backup. Check the connector and give the agents their access again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esta instalação foi restaurada de um backup. Confira o conector e dê de novo o acesso aos agentes."}}}},
@@ -3010,22 +3011,6 @@
         }
       }
     },
-    "%@ quer %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ wants to %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ quer %@"
-          }
-        }
-      }
-    },
     "%@ também está aqui.": {
       "localizations": {
         "en": {
@@ -3102,22 +3087,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ tokens"
-          }
-        }
-      }
-    },
-    "%@ vai usar %@ sem pedir de novo.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ will use %@ without asking again."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ vai usar %@ sem pedir de novo."
           }
         }
       }
@@ -3663,22 +3632,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "**%@** está trabalhando"
-          }
-        }
-      }
-    },
-    "**%@** pede sua aprovação": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "**%@** needs your approval"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "**%@** pede sua aprovação"
           }
         }
       }
@@ -9742,22 +9695,6 @@
         }
       }
     },
-    "Não consegui registrar a decisão. %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't record the decision. %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui registrar a decisão. %@"
-          }
-        }
-      }
-    },
     "Não consegui remover.": {
       "localizations": {
         "en": {
@@ -10138,22 +10075,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não deu pra conectar"
-          }
-        }
-      }
-    },
-    "Não perguntar mais pra %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Don't ask again for %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não perguntar mais pra %@"
           }
         }
       }
@@ -11600,22 +11521,6 @@
         }
       }
     },
-    "Por que não? (opcional)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Why not? (optional)"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Por que não? (opcional)"
-          }
-        }
-      }
-    },
     "Português": {
       "localizations": {
         "en": {
@@ -12929,38 +12834,6 @@
         }
       }
     },
-    "Segure pra aprovar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hold to approve"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Segure pra aprovar"
-          }
-        }
-      }
-    },
-    "Segure…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hold…"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Segure…"
-          }
-        }
-      }
-    },
     "Sem anúncio, sem rastreamento": {
       "localizations": {
         "en": {
@@ -13661,6 +13534,7 @@
         }
       }
     },
+    "Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Tap ignored: this card had just appeared or moved. Check it and tap again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo."}}}},
     "Toque pra conectar com ele": {
       "localizations": {
         "en": {
@@ -14147,22 +14021,6 @@
         }
       }
     },
-    "Vale só pra esta ação, com estes valores. Ações de alto risco sempre perguntam.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Applies only to this action, with these values. High-risk actions always ask."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vale só pra esta ação, com estes valores. Ações de alto risco sempre perguntam."
-          }
-        }
-      }
-    },
     "Valem em todos os seus aparelhos e na página. O Preto OLED é só deste aparelho.": {
       "localizations": {
         "en": {
@@ -14239,22 +14097,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ver e aprovar"
-          }
-        }
-      }
-    },
-    "Ver menos": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show less"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ver menos"
           }
         }
       }
@@ -14707,22 +14549,6 @@
         }
       }
     },
-    "alto risco": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "high risk"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "alto risco"
-          }
-        }
-      }
-    },
     "amanhã, %@": {
       "localizations": {
         "en": {
@@ -14767,22 +14593,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "aprendido nas conversas"
-          }
-        }
-      }
-    },
-    "aprovada": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "approved"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "aprovada"
           }
         }
       }
@@ -14991,22 +14801,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "em andamento"
-          }
-        }
-      }
-    },
-    "esperando": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "waiting"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "esperando"
           }
         }
       }
@@ -15279,22 +15073,6 @@
         }
       }
     },
-    "outra pessoa": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "someone else"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "outra pessoa"
-          }
-        }
-      }
-    },
     "padrão": {
       "localizations": {
         "en": {
@@ -15487,22 +15265,6 @@
         }
       }
     },
-    "recusada": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "declined"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "recusada"
-          }
-        }
-      }
-    },
     "repetida": {
       "localizations": {
         "en": {
@@ -15645,22 +15407,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "vazio"
-          }
-        }
-      }
-    },
-    "venceu": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "expired"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "venceu"
           }
         }
       }

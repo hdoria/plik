@@ -53,6 +53,7 @@ const PRICES = "https://example.org/prices";
 const SECRET = "The safe opens with 4417";
 const NO_WEB =
   "can't open a web page or search the web by yourself in a routine";
+const NONE_FOR_THE_WEB = "Routines never open a web page or search the web";
 
 let asked = 0;
 const calls =
@@ -101,6 +102,10 @@ const during =
 // What a round may look up or propose. It may make a file whatever it read (postgres-made-files.test.ts).
 const tools = (request?: ReplyRequest): string[] =>
   (request?.tools ?? []).map((t) => t.name).filter((t) => t !== FILE_TOOL);
+
+// How many times a round hears that a routine has no web, before one is proposed.
+const heard = (request?: ReplyRequest): number =>
+  (request?.instructions.split(NONE_FOR_THE_WEB).length ?? 0) - 1;
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "an agent that reads the web, on PostgreSQL",
@@ -616,6 +621,52 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await d.settle();
         expect(d.sent.at(-1)?.instructions).toContain(NO_WEB);
         expect(tools(d.sent.at(-1))).not.toContain("web_read");
+      }, 60_000);
+    });
+
+    describe("where it may propose a routine", () => {
+      it("knows that one has no web, before it opens a page and after, while its own web is on", async () => {
+        const d = await setup([
+          open(PLANS),
+          says("Routines don't use the web."),
+          says("Hello."),
+        ]);
+        await d.ask(`Tell me every day if ${PLANS} changed`);
+        // Once a page was opened it proposes nothing, and could still offer one for another message.
+        expect(
+          d.sent.map((r) => tools(r).includes("create_routine"))
+        ).toStrictEqual([true, false]);
+        // With no address in the message too: "the news, every day" has none.
+        await d.ask("Send me the news every day");
+        expect(d.sent.map(heard)).toStrictEqual([1, 1, 1]);
+        await d.turn(false);
+        d.next([says("I can't open pages.")]);
+        await d.ask(`Tell me every day if ${PLANS} changed`);
+        expect(tools(d.sent.at(-1))).toContain("create_routine");
+        expect(heard(d.sent.at(-1))).toBe(0);
+      }, 60_000);
+
+      it("isn't told where it proposes none: in a channel, in a routine, or in another attempt", async () => {
+        const d = await setup([says("In a channel.")]);
+        await d.chat.setChannelPeople(
+          { id: owner },
+          { id: closed, people: [owner, d.actor] }
+        );
+        await d.ask(`@${d.handle} read ${PLANS} every day`, closed);
+        d.next([says("In a routine."), failing]);
+        await runOf(d, "Tell me if a to-do is late");
+        const { reply } = await d.ask("Send me the news every day");
+        d.next([says("Another attempt.")]);
+        await d.replies.retry(d.actor, reply?.id ?? "");
+        await d.settle();
+        expect(
+          d.sent.map((r) => [tools(r).includes("create_routine"), heard(r)])
+        ).toStrictEqual([
+          [false, 0],
+          [false, 0],
+          [true, 1],
+          [false, 0],
+        ]);
       }, 60_000);
     });
 

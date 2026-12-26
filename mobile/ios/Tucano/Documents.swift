@@ -100,7 +100,7 @@ struct DocumentReview: View {
         }
     }
     private func decide() {
-        guard standing.takes else { return }
+        guard standing.takes(store) else { return }
         guard !busy, let current = store.waitingDocuments.first(where: { $0.id == item.id }),
               current.doc.version == item.doc.version, reviewed == nil || reviewed == item.doc.version else {
             store.problem = String(localized: "Confira a versão mais recente."); return

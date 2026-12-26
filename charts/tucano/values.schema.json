@@ -160,6 +160,13 @@
           "type": "string",
           "pattern": "^([1-9][0-9]{0,3})?$"
         },
+        "TUCANO_AGENT_NETWORK": {
+          "enum": [
+            "",
+            "0",
+            "1"
+          ]
+        },
         "TZ": {
           "type": "string"
         }

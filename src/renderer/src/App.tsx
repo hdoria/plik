@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { L, tagOf } from '../../shared/lang'
 import { Snowfall, useHoliday } from './components/Holiday'
 import { EmailBanner } from './components/EmailBanner'
@@ -307,12 +307,14 @@ export function App(): ReactNode {
 // Until the workspace arrives, the opening screen (src/shared/boot-screen.ts), never a blank window.
 // On a server the page already shows it before the app starts, so it stays, at once and without fading
 // in again; on this computer the workspace is there at once, so it waits a moment before showing.
-// Past BOOT_SLOW_MS from the page's start, it says it's taking longer than usual.
+// Past BOOT_SLOW_MS from the page's start, it says it's taking longer than usual: a class on what is already
+// there, as in the server's page (src/server/index.ts WEB), so that nothing on it starts over.
 function BootWait(): ReactNode {
   const web = !!(window as { __TUCANO_WEB__?: boolean }).__TUCANO_WEB__
   const { icon, name, ownIcon } = useBrand()
   const [shown, setShown] = useState(web)
   const [slow, setSlow] = useState(() => performance.now() >= BOOT_SLOW_MS)
+  const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (shown) return
     const t = setTimeout(() => setShown(true), 600)
@@ -323,6 +325,12 @@ function BootWait(): ReactNode {
     const t = setTimeout(() => setSlow(true), Math.max(0, BOOT_SLOW_MS - performance.now()))
     return () => clearTimeout(t)
   }, [slow])
+  // After every render, before it's painted: a new brand draws the screen again, without the class.
+  useLayoutEffect(() => {
+    if (slow) {
+      box.current?.firstElementChild?.classList.add('is-slow')
+    }
+  })
   if (!shown) return null
-  return <div dangerouslySetInnerHTML={{ __html: bootScreen({ title: L('ui.app.loadingYourTucano', { product: name }), slow: L('ui.app.takingLongerThanUsual'), icon: ownIcon ? icon : null, isSlow: slow, fade: !web }) }} />
+  return <div ref={box} dangerouslySetInnerHTML={{ __html: bootScreen({ title: L('ui.app.loadingYourTucano', { product: name }), slow: L('ui.app.takingLongerThanUsual'), icon: ownIcon ? icon : null, fade: !web }) }} />
 }

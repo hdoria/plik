@@ -77,6 +77,7 @@ expect 'TUCANO_PROXY_ELSEWHERE: "1"' "a proxy outside the pod"
 expect 'TUCANO_CONNECTOR_INTERNAL_ORIGINS: "https://mcp.example.internal:8443"' "internal connectors"
 expect 'TUCANO_AI_PROCESSES: "4"' "calls to subscriptions"
 expect 'TUCANO_AI_PROCESS_MEMORY: "512"' "their memory"
+expect 'TUCANO_AGENT_NETWORK: "1"' "the internet of the agents' computers"
 expect "kind: HTTPRoute" "HTTPRoute"
 expect 'storage: "2Gi"' "state size"
 expect 'storage: "512Mi"' "revocations size"
@@ -104,6 +105,7 @@ refuse "the SQLite chart's auth.token" "${min[@]}" --set auth.token=x
 refuse "the SQLite chart's otel" "${min[@]}" --set otel.endpoint=http://collector.example:4318
 refuse "a trust proxy that is not 0 or 1" "${min[@]}" --set-string config.TUCANO_TRUST_PROXY=yes
 refuse "a proxy elsewhere that is not 0 or 1" "${min[@]}" --set-string config.TUCANO_PROXY_ELSEWHERE=yes
+refuse "an agents' network that is not 0 or 1" "${min[@]}" --set-string config.TUCANO_AGENT_NETWORK=yes
 refuse "too many calls to subscriptions" "${min[@]}" --set-string config.TUCANO_AI_PROCESSES=33
 refuse "an internal connector with a path" "${min[@]}" --set-string config.TUCANO_CONNECTOR_INTERNAL_ORIGINS=https://mcp.example.internal/mcp
 refuse "a gateway without parentRefs" "${min[@]}" --set gateway.enabled=true

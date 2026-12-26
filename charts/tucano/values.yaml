@@ -87,6 +87,9 @@ config:
   # TUCANO_AI_PROCESS_MEMORY the MB each may use (384). Raise resources.limits.memory with them.
   TUCANO_AI_PROCESSES: ""
   TUCANO_AI_PROCESS_MEMORY: ""
+  # TUCANO_AGENT_NETWORK is "1" to let a person approve the internet for one answer of an agent. Leave it empty for now:
+  # docs/agent-computers.md says why.
+  TUCANO_AGENT_NETWORK: ""
   TZ: UTC
 
 # persistence is two volumes, never one: the data directory (/state: server.key, pairing

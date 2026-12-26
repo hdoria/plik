@@ -9415,9 +9415,6 @@
     "no-shadow": {
       "count": 1
     },
-    "no-unused-vars": {
-      "count": 1
-    },
     "prefer-destructuring": {
       "count": 8
     },
@@ -18770,7 +18767,7 @@
       "count": 2
     },
     "no-sequences": {
-      "count": 2
+      "count": 1
     },
     "no-use-before-define": {
       "count": 2
@@ -18788,7 +18785,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 8
+      "count": 7
     },
     "typescript/no-meaningless-void-operator": {
       "count": 1
@@ -21515,7 +21512,7 @@
   },
   "src/renderer/src/components/Update.tsx": {
     "curly": {
-      "count": 7
+      "count": 6
     },
     "import/consistent-type-specifier-style": {
       "count": 2
@@ -21535,11 +21532,8 @@
     "typescript/no-confusing-void-expression": {
       "count": 8
     },
-    "typescript/no-non-null-assertion": {
-      "count": 1
-    },
     "typescript/strict-boolean-expressions": {
-      "count": 9
+      "count": 8
     },
     "typescript/strict-void-return": {
       "count": 1
@@ -24907,7 +24901,7 @@
       "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 6
+      "count": 5
     },
     "unicorn/catch-error-name": {
       "count": 2
@@ -29151,9 +29145,6 @@
     },
     "require-unicode-regexp": {
       "count": 4
-    },
-    "typescript/strict-boolean-expressions": {
-      "count": 1
     },
     "unicorn/prefer-string-replace-all": {
       "count": 4

@@ -220,6 +220,18 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
     await expect(store.addLink(member, { url: 'https://example.com/meio' })).rejects.toThrow(L('core.postgresTasks.invalid'))
   })
 
+  it('keeps the title of a link without the half of an emoji the site left in it', async () => {
+    const titles = ['Texto \uD83D', '\uDE00 Texto 😀', '\uD83D']
+    const store = new PostgresWikiSources(pool, { readLink: async () => await Promise.resolve({ title: titles.shift()!, text: 'Texto da página.' }) })
+    const end = await store.addLink(member, { url: 'https://example.com/fim' })
+    const start = await store.addLink(member, { url: 'https://example.com/inicio' })
+    const alone = await store.addLink(member, { url: 'https://example.com/nada' })
+    expect([end.title, start.title, alone.title]).toStrictEqual(['Texto', 'Texto 😀', 'example.com'])
+    await wiki.removeSource(owner, end.id)
+    await wiki.removeSource(owner, start.id)
+    await wiki.removeSource(owner, alone.id)
+  })
+
   it('reads a page only from where the team allows, and keeps where it was stopped', async () => {
     const seen: (DestinationRules | undefined)[] = []
     const store = new PostgresWikiSources(pool, { readLink: async (_, reach) => {

@@ -159,11 +159,16 @@ function AgentMemoryEditor({ shelf, memory, onDismiss }: { shelf: MemoryShelf; m
       title={t('Editar memória')}
       dirty={text !== memory.text}
       busy={shelf.busy(memory.id)}
-      confirm={t('Salvar')}
+      confirm={shelf.gone ? null : t('Salvar')}
       confirmEnabled={text.trim().length > 0}
       onConfirm={save}
     >
       <FormColumn>
+        {shelf.gone ? (
+          <View accessibilityLiveRegion="polite" style={{ alignSelf: 'stretch' }}>
+            <FormError text={t('Esta memória foi apagada e não dá mais para mudá-la. O seu texto continua aqui para você copiar.')} />
+          </View>
+        ) : null}
         {shelf.changedSince ? (
           <View accessibilityLiveRegion="polite" style={{ alignSelf: 'stretch', gap: 18 }}>
             <FormError
@@ -174,7 +179,7 @@ function AgentMemoryEditor({ shelf, memory, onDismiss }: { shelf: MemoryShelf; m
             <FormSection><Text selectable style={[body(15), { color: T.text, paddingVertical: 12 }]}>{memory.text}</Text></FormSection>
           </View>
         ) : null}
-        <FormSection footer={memory.used ? null : t('Para usar de novo, edite e salve: quem lê a conversa agora poderá ler esta memória.')}>
+        <FormSection footer={memory.used || shelf.gone ? null : t('Para usar de novo, edite e salve: quem lê a conversa agora poderá ler esta memória.')}>
           <FormField value={text} onValueChange={setText} placeholder={t('Texto da memória')} maxLength={AGENT_MEMORY_LIMIT} singleLine={false} minLines={3} maxLines={10} />
         </FormSection>
         {error !== null ? <FormError text={error} /> : null}

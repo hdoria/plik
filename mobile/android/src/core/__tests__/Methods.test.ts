@@ -559,6 +559,18 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Chat.swift', /struct Hello: View \{(?:(?!\n\}\n)[\s\S])*let examples = [^\n]*\|\| store\.offOver\(conversationId, thread: nil\) != nil \? \[\] : /],
     ['Paused.swift', /struct PausedOver: View \{(?:(?!\n\}\n)[\s\S])*\n {8}\.announces\(said\)/],
   ],
+  'a memory deleted while it is changed is said, on the screen and by VoiceOver, with what was typed left there and no way to save it': [
+    ['AgentMemories.swift', /\.sheet\(item: Binding\(get: \{ desk\.shelf\?\.editing \}/],
+    ['AgentMemories.swift', /if shelf\.gone \{ Section \{ Text\(Self\.gone\)/],
+    ['AgentMemories.swift', /if !shelf\.gone \{\s+ToolbarItem\(placement: \.confirmationAction\) \{\s+SavingButton\("Salvar"/],
+    ['AgentMemories.swift', /if !memory\.used, !shelf\.gone \{ Text\("Para usar de novo/],
+    ['AgentMemories.swift', /static var gone: String \{ String\(localized: "Esta memória foi apagada [^"]*"\) \}/],
+    ['AgentMemories.swift', /TextField\("Texto da memória", text: \$text[^\n]*\.disabled\(busy\)\n/],
+    ['AgentMemories.swift', /var heard: String\? \{ shelf\.gone \? Self\.gone : /],
+    ['AgentMemories.swift', /\.onChange\(of: heard\) \{ if let heard \{ UIAccessibility\.post\(notification: \.announcement, argument: heard\) \} \}/],
+    // Its question scrolls by itself: the system's own, as the Android app's does in Dialog.test.ts.
+    ['AgentMemories.swift', /\.confirmationDialog\("Apagar esta memória\?"/],
+  ],
   'a text saved longer than its field stays whole': [
     ['Join.swift', /onChange\(of: name\) \{ before, now in name = limited\(before, now, max: 60, saved: store\.me\?\.name \?\? ""\) \}/],
     ['Join.swift', /onChange\(of: about\) \{ before, now in about = limited\(before, now, max: 200, saved: was \?\? ""\) \}/],

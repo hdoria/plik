@@ -2,12 +2,14 @@
 // Settings, and what's new once it's running. The main process looks and downloads (src/main/updates.ts).
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
-import changelog from '../../../../CHANGELOG.md?raw'
 import { L, lang, locale } from '../../../shared/lang'
 import { PRODUCT } from '../../../shared/product'
 import { newsPages, newsSince, shouldMarkSeen, type NewsPage } from '../../../shared/release-notes'
 import type { UpdateState } from '../../../shared/types'
+import { readChangelog } from '../changelog'
 import { updateSettings, useStore, workingAgents } from '../store'
+import { useReadAgain } from '../use-read-again'
+import { LoadFailed } from './agent-answer'
 import { useLooksDue } from './Looks'
 import { Modal } from './Modal'
 import { ago, Icon } from './ui'
@@ -165,24 +167,22 @@ function NewsPageView({ p, titled }: { p: NewsPage; titled: boolean }): ReactNod
   )
 }
 
-// After an update, once: what came in since the version I last saw (a new install saw its own).
-export function WhatsNew(): ReactNode {
-  const looks = useLooksDue() // the looks are shown first, and then what else came
-  const version = useUpdate()?.version
-  const seen = useStore((s) => s.settings.seenVersion)
-  const news = useMemo(() => (version && seen !== version ? newsSince(changelog, version, seen) : []), [version, seen])
-  const pages = useMemo(() => newsPages(news, lang() === 'pt'), [news])
+// The history is asked for as this opens (changelog.ts). Closed before it comes, it's still news the next time.
+function News({ version, seen, onClose }: { version: string; seen: string | undefined; onClose: () => void }): ReactNode {
+  const { found, retry, said, times } = useReadAgain(readChangelog, version)
+  const news = useMemo(() => (found === undefined ? undefined : newsSince(found, version, seen)), [found, version, seen])
+  const pages = useMemo(() => newsPages(news ?? [], lang() === 'pt'), [news])
   const [page, setPage] = useState(0)
-  const [closed, setClosed] = useState(false)
-  // A newer version with nothing written: seen, quietly. Never an older one: another app of the
-  // workspace on a newer version would write its own back, and the two would trade it forever.
+  // A newer version with nothing written: seen, quietly.
+  const nothing = news?.length === 0
   useEffect(() => {
-    if (shouldMarkSeen(version, seen) && news.length === 0) updateSettings({ seenVersion: version })
-  }, [version, seen, news.length])
-  const open = !!version && !closed && !looks && news.length > 0
+    if (nothing) {
+      updateSettings({ seenVersion: version })
+    }
+  }, [nothing, version])
   // ← and → turn the pages (before the page's own keys: the routines' calendar turns weeks with them).
   useEffect(() => {
-    if (!open || pages.length < 2) return
+    if (pages.length < 2) return
     const keys = (e: KeyboardEvent): void => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
       e.stopImmediatePropagation()
@@ -191,18 +191,25 @@ export function WhatsNew(): ReactNode {
     }
     window.addEventListener('keydown', keys, true)
     return () => window.removeEventListener('keydown', keys, true)
-  }, [open, pages.length])
-  if (!open) return null
+  }, [pages.length])
+  if (nothing) return null
   const close = (): void => {
-    setClosed(true)
-    updateSettings({ seenVersion: version })
+    onClose()
+    if (news) {
+      updateSettings({ seenVersion: version })
+    }
   }
   const at = Math.min(page, pages.length - 1)
+  const shown = pages[at]
   const last = at === pages.length - 1
+  const title = L('ui.update.whatsNewInTucanoVersion', { app: PRODUCT.displayName, version })
+  const waits = !shown && !said
   return (
-    <Modal usage="news" title={L('ui.update.whatsNewInTucanoVersion', { app: PRODUCT.displayName, version })} onClose={close} className="whats-new">
-      <div className={`whats-new__body ${pages.length > 1 ? 'whats-new__body--paged' : ''}`}>
-        <NewsPageView p={pages[at]!} titled={news.length > 1} />
+    <Modal usage="news" title={title} onClose={close} className="whats-new">
+      <div className={`whats-new__body ${waits || pages.length > 1 ? 'whats-new__body--paged' : ''}`}>
+        <LoadFailed lost={said ? times : 0} name={title} retry={retry} />
+        {waits && <p className="muted small" role="status">{L('ui.account.loading')}</p>}
+        {shown && <NewsPageView p={shown} titled={(news?.length ?? 0) > 1} />}
       </div>
       <footer className="modal__foot">
         <a className="link" href={notes(version)} target="_blank" rel="noreferrer">
@@ -220,10 +227,24 @@ export function WhatsNew(): ReactNode {
             </button>
           </div>
         )}
-        <button className="btn btn--primary btn--sm" autoFocus onClick={last ? close : () => setPage(at + 1)}>
-          {last ? L('ui.update.gotIt') : L('ui.update.next')}
-        </button>
+        {shown && (
+          <button className="btn btn--primary btn--sm" autoFocus onClick={last ? close : () => setPage(at + 1)}>
+            {last ? L('ui.update.gotIt') : L('ui.update.next')}
+          </button>
+        )}
       </footer>
     </Modal>
   )
+}
+
+// After an update, once: what came in since the version I last saw (a new install saw its own).
+// Never for an older one: another app of the workspace on a newer version would write its own back,
+// and the two would trade it forever.
+export function WhatsNew(): ReactNode {
+  const looks = useLooksDue() // the looks are shown first, and then what else came
+  const version = useUpdate()?.version
+  const seen = useStore((s) => s.settings.seenVersion)
+  const [closed, setClosed] = useState(false)
+  const due = !!version && !closed && !looks && shouldMarkSeen(version, seen)
+  return due ? <News version={version} seen={seen} onClose={() => { setClosed(true) }} /> : null
 }

@@ -28,7 +28,7 @@ Two people who change the list at the same time don't undo each other: the secon
 | A page imported into the [wiki](postgres-wiki-sources.md) | The address asked for and every redirect |
 | A page an [agent opens](postgres-agents.md#reading-a-web-page) for an answer | The address the person wrote and every redirect |
 | A [web search](postgres-agents.md#searching-the-web) of an agent, and its key when it is put or checked | `api.exa.ai`, before the connection and as the search is handed over. A result at a place left out never reaches the agent, though nobody visits it |
-| What an agent runs in [its computer](agent-computers.md#the-network), when the computer has a network. None has one yet | Every connection. Without a list, only on ports 80 and 443 |
+| What an agent runs in [its computer](agent-computers.md#the-network), in an answer whose [internet a person approved](agent-computers.md#ask-for-the-internet) | Every connection. Without a list, only on ports 80 and 443 |
 
 Agents on this server have no other way out: none opens a page nobody pointed to, and none sends an email or a message to an outside service on its own. There is no list of recipients because nothing here would use it. A new way out has to ask `blockedPlace` first, and has its line in this table.
 

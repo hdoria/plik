@@ -10,6 +10,7 @@ import { Servers } from './src/app/Servers'
 import { Home } from './src/screens/Home'
 import { AvatarArtHost } from './src/ui/Avatars'
 import { installCoreTranslation } from './src/ui/L10n'
+import { followsFinger } from './src/ui/Standing'
 import { ThemeProvider, useTheme, useTucanoFonts } from './src/ui/Theme'
 
 // What the core needs from the phone (MainActivity.onCreate): its HTTP, the pins of the computers
@@ -57,7 +58,7 @@ export default function App() {
 function Frame({ children }: { children: React.ReactNode }) {
   const T = useTheme()
   return (
-    <View style={{ flex: 1, backgroundColor: T.bg, alignItems: 'center' }}>
+    <View {...followsFinger} style={{ flex: 1, backgroundColor: T.bg, alignItems: 'center' }}>
       <StatusBar style={T.dark ? 'light' : 'dark'} />
       <View style={{ flex: 1, width: '100%', maxWidth: 760 }}>{children}</View>
     </View>

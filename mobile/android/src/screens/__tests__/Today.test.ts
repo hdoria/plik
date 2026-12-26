@@ -2,6 +2,7 @@ import { createElement as h, type ComponentProps, type ReactElement } from 'reac
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { Question, WaitingDocument, type JSON as Json } from '../../core/Models'
 import { AgentReply } from '../../core/Replies'
+import { followsFinger } from '../../ui/Standing'
 import { InboxScreen, NeedsYou } from '../Today'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
@@ -30,7 +31,6 @@ vi.mock('../../ui/Scaffolds', () => ({ ...named('Screen', 'Sheet'), useKeyboardH
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), softShadow: () => ({}), useTheme: () => ({}) }))
 vi.mock('../../ui/When', () => ({ When: {} }))
 vi.mock('../ActivityFeed', () => named('ActivityFeed', 'WorkSummary'))
-vi.mock('../Approvals', () => named('ApprovalCard', 'ApprovalSheet'))
 vi.mock('../Artifacts', () => ({ absolute: () => '', ArtifactKinds: { icon: () => '' } }))
 vi.mock('../Asked', () => named('AnswerSheet', 'AskedRow'))
 vi.mock('../Chat', () => ({ useHapticFeedback: () => ({ performHapticFeedback: () => {} }) }))
@@ -52,16 +52,20 @@ let now: number
 /** Every decision that left the phone, in order. */
 let sent: unknown[]
 let working: Promise<unknown>[]
+/** What the bar said of a tap that did nothing. */
+let told: unknown[]
 beforeEach(() => {
   clearScreen()
   waits = { asked: [], proposals: [], documents: [] }
   sent = []
   working = []
+  told = []
   now = 0
   vi.spyOn(performance, 'now').mockImplementation(() => now)
   phone.store = {
     agent: () => null, conversation: () => null, isDeciding: () => false, serverZone: 'UTC', wordsOver: () => null, wordsTyped: () => null,
-    pendingApprovals: [], proposals: () => waits.proposals,
+    proposals: () => waits.proposals,
+    tell: (...said: unknown[]) => void told.push(said),
     get asked() { return waits.asked },
     get waitingDocuments() { return waits.documents },
     launch: (work: () => Promise<unknown>) => void working.push(work()),
@@ -88,9 +92,11 @@ const today = (): ReactElement => {
     ...waits.proposals.map((r) => ({ kind: 'proposal', r }) as const),
     ...waits.documents.map((d) => ({ kind: 'document', d }) as const),
   ]
-  return h(NeedsYou, { all, openConversation: () => {}, decide: () => {}, answer: () => {} })
+  return h(NeedsYou, { all, openConversation: () => {}, answer: () => {} })
 }
 const inbox = (): ReactElement => h(InboxScreen)
+
+const IGNORED = ['Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.', false, true]
 
 /** The buttons with this title, in reading order: ours, or whatever is pressed with those words in it. */
 const taps = (all: Piece[], title: string): (() => void)[] =>
@@ -116,12 +122,13 @@ describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, a secon
     now += 600
     await tap(place, 'Aprovar')
     expect(sent).toEqual(['first'])
+    expect(told).toEqual([])
     now += 100
     await tap(place, 'Aprovar')
-    expect(sent).toEqual(['first'])
+    expect([sent, told]).toEqual([['first'], [IGNORED]])
     now += 500
     await tap(place, 'Aprovar')
-    expect(sent).toEqual(['first', 'second'])
+    expect([sent, told]).toEqual([['first', 'second'], [IGNORED]])
   })
 
   test('decides nothing of the document after another', async () => {
@@ -151,9 +158,49 @@ describe('in Today, a question that took the place of a proposal', () => {
     await tap(today, 'Aprovar')
     now += 100
     await tap(today, title)
-    expect(sent).toEqual(['first'])
+    expect([sent, told]).toEqual([['first'], [IGNORED]])
     now += 500
     await tap(today, title)
-    expect(sent).toEqual(['first', ...answered])
+    expect([sent, told]).toEqual([['first', ...answered], [IGNORED]])
+  })
+})
+
+describe('a tap the app gets to late', () => {
+  afterEach(() => followsFinger.onTouchEnd())
+  const touch = () => followsFinger.onTouchStartCapture({ nativeEvent: { timestamp: now } })
+
+  test('decides nothing when the finger went down before the card had been there long enough', async () => {
+    waits.proposals = [proposal('first')]
+    onScreen(today())
+    now += 100
+    touch()
+    now += 900
+    await tap(today, 'Aprovar')
+    expect([sent, told]).toEqual([[], [IGNORED]])
+  })
+
+  test('decides when the finger went down in time', async () => {
+    waits.proposals = [proposal('first')]
+    onScreen(today())
+    now += 600
+    touch()
+    now += 900
+    await tap(today, 'Aprovar')
+    expect([sent, told]).toEqual([['first'], []])
+  })
+
+  test.each([
+    ['went up', () => followsFinger.onTouchEnd()],
+    ['was taken by the list to scroll', () => followsFinger.onTouchCancel()],
+    ['was on something that left the screen, so nobody heard it go up', () => followsFinger.onClickCapture()],
+  ])('counts from now when a screen reader or a keyboard gives it, after the last finger %s', async (_what, before) => {
+    waits.proposals = [proposal('first')]
+    onScreen(today())
+    now += 100
+    touch()
+    now += 900
+    before()
+    await tap(today, 'Aprovar')
+    expect([sent, told]).toEqual([['first'], []])
   })
 })

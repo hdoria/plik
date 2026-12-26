@@ -6,6 +6,7 @@
 // script made waits here for the answer (computer-attachments.ts).
 import type { Ran } from "../../runner/protocol.ts";
 import { JobError } from "../../runner/wire.ts";
+import type { Refused, RefusedFor } from "../../runner/wire.ts";
 import { AdministrationRefusal } from "../../shared/administration";
 import { RUN_LIMITS } from "../../shared/agent-computer-tools";
 import type { RunCall } from "../../shared/agent-computer-tools";
@@ -47,13 +48,23 @@ const UNAVAILABLE = failure(
   "The computer doesn't answer now, and nothing ran. Say what you could not do."
 );
 
+type Scripted = Ran & { refused?: Refused[] };
+
 interface Taken {
   attached: string[];
   notAttached: { file: string; why: string }[];
 }
 
+// Why the script didn't reach a place, for the model to say.
+const KEPT_FROM: Record<RefusedFor, string> = {
+  inside: "It isn't a public site. Nothing internal can be reached.",
+  list: "The team doesn't allow this place.",
+  much: "This computer has sent and received all it may.",
+  port: "Only ports 80 and 443 can be reached.",
+};
+
 const said = (
-  { code, cut, stderr, stdout, timedOut }: Ran,
+  { code, cut, refused = [], stderr, stdout, timedOut }: Scripted,
   { attached, notAttached }: Taken
 ): string =>
   JSON.stringify({
@@ -64,6 +75,14 @@ const said = (
     ...(cut ? { cut } : {}),
     stdout,
     ...(stderr === "" ? {} : { stderr }),
+    ...(refused.length === 0
+      ? {}
+      : {
+          notReached: refused.map(({ place, why }) => ({
+            place,
+            why: KEPT_FROM[why],
+          })),
+        }),
     ...(attached.length === 0 ? {} : { attached }),
     ...(notAttached.length === 0 ? {} : { notAttached }),
   });

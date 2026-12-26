@@ -43,6 +43,13 @@ extension ServerCall {
     public static func setChannelMembers(_ id: String, _ agents: [String]) -> Self {
         ServerCall("setChannelMembers", ["id": .string(id), "agentIds": .array(agents.map(JSON.string))])
     }
+    /// Only who comes in and who goes out: whoever else is in it is not said.
+    public static func changeChannelMembers(_ id: String, _ choice: Choice) -> Self {
+        var p: [String: JSON] = ["id": .string(id)]
+        if !choice.add.isEmpty { p["add"] = .array(choice.add.map(JSON.string)) }
+        if !choice.remove.isEmpty { p["remove"] = .array(choice.remove.map(JSON.string)) }
+        return ServerCall("setChannelMembers", p)
+    }
     public static func deleteConversation(_ id: String) -> Self { ServerCall("deleteConversation", ["id": .string(id)]) }
     public static func channelSummary(_ conversationId: String) -> Self { ServerCall("channelSummary", ["conversationId": .string(conversationId)]) }
 }

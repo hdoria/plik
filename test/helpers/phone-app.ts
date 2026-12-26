@@ -126,6 +126,8 @@ export interface PhoneShelf {
   edit: (memory: PhoneMemory, text: string) => Promise<boolean>;
   editing: PhoneMemory | null;
   failed: boolean;
+  /** Someone else deleted the one in `editing`. */
+  gone: boolean;
   list: { memories: PhoneMemory[] } | null;
   load: () => Promise<void>;
   remove: (memory: PhoneMemory) => Promise<boolean>;
@@ -139,8 +141,15 @@ export interface PhoneSourcesShelf {
   sources: { kinds: string[]; review: boolean } | null;
 }
 
+/** What a person turned on and off in a list others change too. */
+export interface PhoneChoice {
+  readonly add: readonly string[];
+  readonly remove: readonly string[];
+}
+
 /** What the form of an agent keeps, of what the tests choose. */
 export interface PhoneAgentFields {
+  readonly channels: PhoneChoice;
   readonly instructions: string;
   readonly name: string;
   readonly role: string;
@@ -267,6 +276,8 @@ export interface PhoneStore {
   arrival: { agentIds: string[]; byId: string | null } | null;
   /** The questions in Today that wait for this person. */
   asked: PhoneQuestion[];
+  /** Puts agents in a channel and takes others out of it. */
+  changeAgents: (id: string, choice: PhoneChoice) => Promise<void>;
   close: () => void;
   computers: {
     allows: (agentId: string) => boolean;
@@ -278,7 +289,13 @@ export interface PhoneStore {
       runners: readonly { name: string; ready: number; standing: string }[];
     } | null;
   };
-  conversations: { id: string; isChannel: boolean; name: string }[];
+  conversation: (id: string) => object | null;
+  conversations: {
+    id: string;
+    isChannel: boolean;
+    members: string[];
+    name: string;
+  }[];
   createAgent: (
     fields: Record<string, unknown>,
     handleTyped: boolean,
@@ -506,7 +523,7 @@ export interface PhoneApp {
     ): PhoneLink;
   };
   MemoryShelf: new (
-    server: Pick<PhoneStore, "request" | "you">,
+    server: Pick<PhoneStore, "agent" | "conversation" | "request" | "you">,
     agentId: string | null
   ) => PhoneShelf;
   Pairing: {
@@ -540,10 +557,7 @@ export interface PhoneApp {
     server: { id: string; origin: string; pin: null },
     token: string
   ) => PhoneStore;
-  agentFields: (
-    agent: PhoneAgent,
-    conversations: readonly never[]
-  ) => PhoneAgentFields;
+  agentFields: (agent: PhoneAgent) => PhoneAgentFields;
   changes: (
     id: string,
     was: PhoneAgentFields,
@@ -578,6 +592,8 @@ export interface PhoneApp {
     current: PhoneAgent,
     ...known: readonly PhoneAgentFields[]
   ) => string[];
+  /** Whether two texts of a memory differ only in what the server tidies. */
+  sameWords: (one: string, other: string) => boolean;
   /** What it keeps outside the files: the texts not sent yet. */
   storage: Map<string, string>;
   signInWait: (
@@ -633,6 +649,7 @@ const FROM = {
     "connectOutcome",
     "connectParams",
     "fetchHttp",
+    "sameWords",
     "signInWait",
   ],
 };

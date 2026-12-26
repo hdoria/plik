@@ -4,6 +4,7 @@
 // and a connected service never meet in one answer. The door and the link are
 // the real ones, and the boxes, the AI and the service the test's own. Real
 // PostgreSQL in Docker: only with POSTGRES_PROOF=1.
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -20,6 +21,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { z } from "zod";
 
 import { serviceFor } from "../src/core/ai/providers";
 import type { Transport } from "../src/core/ai/service";
@@ -42,11 +44,12 @@ import { PostgresWebSearch } from "../src/core/postgres/web-search";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { Runners } from "../src/core/runners/runners.ts";
-import { RUN_SPEC } from "../src/shared/agent-computer-tools";
+import { RUN_ONLINE_SPEC, RUN_SPEC } from "../src/shared/agent-computer-tools";
 import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
 import { FILE_SPEC } from "../src/shared/agent-made-files";
 import { SERVICE_TOOLS } from "../src/shared/agent-service-tools";
 import { WEB_SPEC } from "../src/shared/agent-web-tools";
+import { failureNote } from "../src/shared/agents";
 import type { AgentLimits, AgentReplyView } from "../src/shared/agents";
 import { AI_CATALOG } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
@@ -122,6 +125,22 @@ const cameBefore = (reply?: AgentReplyView) => {
 };
 const NOTHING = { ranCode: undefined, readOutside: undefined };
 const READ_ONE = { ranCode: undefined, readOutside: true };
+
+// The names of the tools a round was offered.
+const Round = z.object({ tools: z.array(z.object({ name: z.string() })) });
+const toolsOf = (sent: string | undefined): string[] =>
+  Round.parse(JSON.parse(sent ?? "")).tools.map((t) => t.name);
+
+const cardOf = (reply?: AgentReplyView) => {
+  if (reply?.proposal?.tool !== "use_network") {
+    throw new Error(`No request: ${JSON.stringify(reply)}`);
+  }
+  return reply.proposal;
+};
+const beforeNetwork = (reply?: AgentReplyView) => {
+  const { ranCode, readOutside } = cardOf(reply);
+  return { ranCode, readOutside };
+};
 
 // Long enough for a busy machine: one second isn't.
 const SOON = { timeout: 15_000 };
@@ -1480,6 +1499,561 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
       expect(s.sent[2]).toContain("can't open: 1 CSV file");
       expect(box?.ran).toStrictEqual([]);
+    }, 60_000);
+
+    // The operator's switch, which is off in every test above.
+    const withNetwork = async (): Promise<void> => {
+      await door.close();
+      runners = new Runners();
+      computers = new PostgresComputers(pool, {
+        network: true,
+        runners,
+        server: "https://popos.example",
+      });
+      door = await runnerDoor(computers, runners);
+    };
+    const WHY = "Install the package that reads the old format";
+    const asksNetwork = calling("use_network", { reason: WHY });
+    const network = TOOL_SPECS.use_network;
+
+    it("answers again with the internet once the person approves it, for that answer alone", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      await new PersonalMemories(pool, () => {}).save(
+        d.person.id,
+        { op: "add", scope: "me", text: "Private: allergic to pears" },
+        Date.now() - 100
+      );
+      const asked = await d.ask(
+        [runs("cat /work/sales.csv"), asksNetwork],
+        withSheet
+      );
+      expect(offers(s.sent[0], network)).toBeTruthy();
+      expect(offers(s.sent[0], RUN_SPEC)).toBeTruthy();
+      expect(s.sent[0]).toContain("allergic to pears");
+      expect(cardOf(asked)).toMatchObject({
+        ranCode: true,
+        reason: WHY,
+        status: "pending",
+      });
+      await ended(box);
+      expect(box?.network).toBeFalsy();
+
+      s.sent.length = 0;
+      s.steps.push(runs("cat /work/sales.csv"), say("Added up"));
+      await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+      await s.settle();
+      const again = await d.reply();
+      expect(again?.id).not.toBe(asked?.id);
+      expect(again).toMatchObject({ status: "done" });
+      // The card went on to the answer that has it.
+      expect(cardOf(again)).toMatchObject({
+        id: cardOf(asked).id,
+        status: "done",
+      });
+      expect(box?.network).toBeTruthy();
+      expect(s.sent).toHaveLength(2);
+      expect(offers(s.sent[0], RUN_ONLINE_SPEC)).toBeTruthy();
+      expect(offers(s.sent[0], RUN_SPEC)).toBeFalsy();
+      expect(offers(s.sent[0], network)).toBeFalsy();
+      expect(s.sent[0]).toContain(WHY);
+      expect(s.sent[0]).not.toContain("allergic to pears");
+      // Its file is there again.
+      expect(s.sent[1]).toContain("Fictional;1234");
+      await ended(box);
+
+      // The next message has none.
+      s.sent.length = 0;
+      await d.ask([runs("ls"), say("Done")]);
+      expect(offers(s.sent[0], RUN_SPEC)).toBeTruthy();
+      expect(box?.network).toBeFalsy();
+      const told = await new PostgresTeamHistory(pool).activity(owner);
+      expect(JSON.stringify(told)).toContain("use_network");
+      expect(JSON.stringify(told)).not.toContain(WHY);
+      // Of the three it used, newest first, only the one in the middle had it.
+      const used = told.filter(
+        (e) => e.kind === "computer.used" && e.personId === d.person.id
+      );
+      expect(used.map((e) => e.detail?.network)).toStrictEqual([
+        undefined,
+        "yes",
+        undefined,
+      ]);
+    }, 90_000);
+
+    it("gives the answer with the internet nothing to use but the computer, whatever the agent may", async () => {
+      await withNetwork();
+      await connected();
+      const fake = await fakeSearch();
+      try {
+        const key = Buffer.from(alpha.secrets.serverKey, "base64");
+        const search = new PostgresWebSearch(pool, {
+          fetch: fake.fetch,
+          sealer: sealer(key, alpha.identity.id, "web search v1"),
+        });
+        await search.connect(owner, "search-key-that-opens-nothing-1234");
+        const s = await server({ search });
+        const d = await desk(s);
+        await s.agents.update(owner, d.agent.id, {
+          web: true,
+          webSearch: true,
+        });
+        const { allows } = await tracker(s);
+        await allows(d.agent.id);
+        await new PostgresWiki(pool).save(owner, {
+          body: "Close what is done",
+          kind: "Project",
+          title: `Closing ${(serial += 1)}`,
+        });
+        const { value: folder } = await new PostgresDocuments(pool, {
+          extract: async (_, bytes) => await Promise.resolve(bytes.toString()),
+        }).saveFolder(owner, {
+          access: {
+            agents: { [d.agent.id]: "read" },
+            allAgents: null,
+            everyone: null,
+            people: { [d.person.id]: "edit" },
+          },
+          name: `Terms ${(serial += 1)}`,
+          needsApproval: false,
+          parentId: null,
+          rule: "",
+        });
+        expect(folder.id).toBeTruthy();
+        const asked = await d.ask([asksNetwork], {
+          searchWeb: true,
+          text: "Compare https://example.com/plans with ours",
+        });
+        // All of it is there for the answer that asked.
+        expect(toolsOf(s.sent[0])).toStrictEqual(
+          expect.arrayContaining([
+            "create_task",
+            "docs_read",
+            "run_code",
+            "service_propose",
+            "service_read",
+            "use_network",
+            "web_read",
+            "web_search",
+            "wiki_read",
+          ])
+        );
+        s.sent.length = 0;
+        s.steps.push(runs("ls"), say("Done"));
+        await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+        await s.settle();
+        expect(s.sent.map(toolsOf)).toStrictEqual([["run_code"], ["run_code"]]);
+      } finally {
+        await fake.close();
+      }
+    }, 60_000);
+
+    it("says on its card what was read or run before, the wiki too", async () => {
+      await withNetwork();
+      await connected();
+      const s = await server({ limits: { contextMessages: 1 } });
+      const title = `Closing ${(serial += 1)}`;
+      await new PostgresWiki(pool).save(owner, {
+        body: "Close what is done",
+        kind: "Project",
+        title,
+      });
+      const [d, sent, ran] = [await desk(s), await desk(s), await desk(s)];
+      expect(beforeNetwork(await d.ask([asksNetwork]))).toStrictEqual(NOTHING);
+      await d.ask([calling("wiki_read", { page: title }), say("Close it")]);
+      expect(beforeNetwork(await d.ask([asksNetwork]))).toStrictEqual(READ_ONE);
+
+      const picture = { images: [plan], shareFiles: true };
+      expect(
+        beforeNetwork(await sent.ask([asksNetwork], picture))
+      ).toStrictEqual(READ_ONE);
+      expect(beforeNetwork(await sent.ask([asksNetwork]))).toStrictEqual(
+        READ_ONE
+      );
+
+      await ran.ask([runs("ls"), say("Listed")]);
+      expect(beforeNetwork(await ran.ask([asksNetwork]))).toStrictEqual({
+        ranCode: true,
+        readOutside: undefined,
+      });
+    }, 90_000);
+
+    it("asks for no internet after it looked at a connected service", async () => {
+      await withNetwork();
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const { allows, finds, lists } = await tracker(s);
+      await allows(d.agent.id);
+      for (const look of [finds, lists]) {
+        s.sent.length = 0;
+        // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+        const reply = await d.ask([look, asksNetwork]);
+        expect(offers(s.sent[0], network)).toBeTruthy();
+        expect(offers(s.sent[1], network)).toBeFalsy();
+        expect(reply?.proposal).toBeUndefined();
+      }
+    }, 60_000);
+
+    it("opens nothing for an approval of more than a day ago, and says so", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const checked = box?.opened.length;
+      const s = await server();
+      const [late, still] = [await desk(s), await desk(s)];
+      const DAY = 24 * 60 * 60 * 1000;
+      const left = async (d: typeof late, ago: number) => {
+        const { id } = cardOf(await d.ask([asksNetwork]));
+        // The server stops before it starts.
+        await s.replies.stop();
+        await s.tools.decide(d.person.id, id, "approved");
+        await sql.query(
+          "UPDATE agent_replies SET created_at = $2 WHERE requested_by = $1 AND uses_network",
+          [d.person.id, Date.now() - ago]
+        );
+        await s.replies.start();
+        await s.settle();
+        const all = await s.replies.replies(d.person.id, d.dm.id);
+        return all.find((r) => r.proposal !== undefined);
+      };
+      s.sent.length = 0;
+      const ended24 = await left(late, DAY + 1000);
+      expect(ended24).toMatchObject({
+        reason: "approval-late",
+        status: "failed",
+      });
+      expect(s.sent).toHaveLength(1);
+      expect(box?.opened).toHaveLength(checked ?? -1);
+      const { rows } = await sql.query(
+        "SELECT text FROM messages WHERE id = $1",
+        [ended24?.answerId]
+      );
+      expect(rows).toStrictEqual([{ text: failureNote("approval-late") }]);
+
+      s.steps.push(asksNetwork, runs("ls"), say("Done"));
+      const kept = await left(
+        {
+          ...still,
+          ask: async () => {
+            await still.send();
+            await s.settle();
+            return await still.reply();
+          },
+        },
+        DAY - 60_000
+      );
+      expect(kept).toMatchObject({ status: "done" });
+      expect(box?.network).toBeTruthy();
+    }, 60_000);
+
+    it("forgets why with the person who was asked", async () => {
+      await withNetwork();
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const conversationId = await new PostgresChannels(
+        pool,
+        s.chat
+      ).createChannel(
+        { id: owner },
+        { name: `asked-${(serial += 1)}`, people: [d.person.id] }
+      );
+      s.steps.push(asksNetwork);
+      await d.send({
+        conversationId,
+        text: `@${d.agent.handle} add them up`,
+      });
+      await s.settle();
+      const reasons = async () => {
+        const { rows } = await sql.query<{ reason: string }>(
+          "SELECT args ->> 'reason' AS reason FROM tool_approvals WHERE requested_by = $1",
+          [d.person.id]
+        );
+        return rows;
+      };
+      await expect(reasons()).resolves.toStrictEqual([{ reason: WHY }]);
+      await admin.removePerson(owner, d.person.id);
+      await admin.purgePerson(owner, d.person.id);
+      await expect(reasons()).resolves.toStrictEqual([]);
+    }, 60_000);
+
+    it("offers no internet while the operator keeps it off, nor opens one approved before", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const checked = box?.opened.length;
+      const d = await desk(await server());
+      const asked = await d.ask([asksNetwork]);
+      const off = new PostgresComputers(pool, {
+        runners,
+        server: "https://popos.example",
+      });
+      const s = await server({ with: off });
+      await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+      await s.settle();
+      expect(cardOf(await d.reply())).toMatchObject({ status: "revoked" });
+      s.steps.push(asksNetwork);
+      await answerRpc(s.chat, { id: d.person.id }, "sendMessage", {
+        conversationId: d.dm.id,
+        text: "And now?",
+      });
+      await s.settle();
+      expect(offers(s.sent[0], RUN_SPEC)).toBeTruthy();
+      expect(offers(s.sent[0], network)).toBeFalsy();
+      expect(box?.opened).toHaveLength(checked ?? -1);
+      await expect(
+        refusal(
+          off.open(
+            { agentId: d.agent.id, personId: d.person.id },
+            { network: true }
+          )
+        )
+      ).resolves.toBe("You may not do that.");
+    }, 60_000);
+
+    it("opens nothing when they refuse, and leaves nothing to approve", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const checked = box?.opened.length;
+      const s = await server();
+      const d = await desk(s);
+      const { id } = cardOf(await d.ask([asksNetwork]));
+      s.sent.length = 0;
+      await s.tools.decide(d.person.id, id, "refused");
+      await refusal(s.tools.decide(d.person.id, id, "approved"));
+      await s.settle();
+      expect(cardOf(await d.reply())).toMatchObject({ status: "refused" });
+      expect(s.sent).toStrictEqual([]);
+      expect(box?.opened).toHaveLength(checked ?? -1);
+    }, 60_000);
+
+    it("makes one answer of two approvals, and takes nobody else's", async () => {
+      await withNetwork();
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const { id } = cardOf(await d.ask([asksNetwork]));
+      const other = await joins();
+      await expect(
+        refusal(s.tools.decide(other.id, id, "approved"))
+      ).resolves.not.toBe("ok");
+      await Promise.all(
+        [0, 1].map(
+          async () => await refusal(s.tools.decide(d.person.id, id, "approved"))
+        )
+      );
+      await s.settle();
+      const { rows } = await sql.query(
+        "SELECT 1 FROM agent_replies WHERE requested_by = $1 AND uses_network",
+        [d.person.id]
+      );
+      expect(rows).toHaveLength(1);
+    }, 60_000);
+
+    it("ends as revoked when they may no longer use a computer", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const checked = box?.opened.length;
+      const s = await server();
+      const d = await desk(s);
+      const { id } = cardOf(await d.ask([asksNetwork]));
+      s.sent.length = 0;
+      await d.person.loses();
+      await s.tools.decide(d.person.id, id, "approved");
+      await s.settle();
+      expect(cardOf(await d.reply())).toMatchObject({ status: "revoked" });
+      expect(s.sent).toStrictEqual([]);
+      expect(box?.opened).toHaveLength(checked ?? -1);
+    }, 60_000);
+
+    it("gives the answer with the internet nothing the agent remembers or proposed there", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      await d.ask([
+        calling("create_task", {
+          agent_does_it: true,
+          due: null,
+          notes: "",
+          title: "Call the orchard",
+        }),
+      ]);
+      await sql.query(
+        `INSERT INTO agent_memories (id, agent_id, conversation_id, message_id, body, read_at, read_seq, kept_by, kept_at)
+         SELECT gen_random_uuid()::text, $1, q.conversation_id, q.id, 'The orchard pays in pears', q.at, q.seq, $2, q.at
+           FROM messages q WHERE q.conversation_id = $3 AND q.author_kind = 'person'`,
+        [d.agent.id, d.person.id, d.dm.id]
+      );
+      s.sent.length = 0;
+      const { id } = cardOf(await d.ask([asksNetwork]));
+      expect(s.sent[0]).toContain("The orchard pays in pears");
+      expect(s.sent[0]).toContain("What you proposed");
+      s.sent.length = 0;
+      s.steps.push(runs("ls"), say("Done"));
+      await s.tools.decide(d.person.id, id, "approved");
+      await s.settle();
+      expect(box?.network).toBeTruthy();
+      expect(s.sent).toHaveLength(2);
+      // The agent's own message may name what it proposed: that was said there.
+      expect(s.sent.join("\n")).not.toMatch(/pays in pears|What you proposed/u);
+    }, 60_000);
+
+    it("sends nothing it made with the request, which starts over", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      box?.makes.set("/work/sums.csv", Buffer.from("city,total\n"));
+      const s = await server();
+      const d = await desk(s);
+      const make = runs("make", "sums.csv");
+      const { id } = cardOf(await d.ask([make, asksNetwork], withSheet));
+      expect(s.sent[1]).toContain(String.raw`\"attached\":[\"sums.csv\"]`);
+      await expect(sentFiles(d.dm.id)).resolves.toStrictEqual([]);
+      s.steps.push(make, say("Attached"));
+      await s.tools.decide(d.person.id, id, "approved");
+      await s.settle();
+      await expect(sentFiles(d.dm.id)).resolves.toHaveLength(1);
+    }, 60_000);
+
+    it("keeps the request waiting while the computer is in use", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const s = await server();
+      const [d, other] = [await desk(s), await desk(s)];
+      const { id } = cardOf(await d.ask([asksNetwork]));
+      s.steps.push(runs("wait"));
+      await other.send();
+      await started(box);
+      const approve = async (one: string) =>
+        await refusal(s.tools.decide(d.person.id, one, "approved"));
+      await expect(approve(id)).resolves.toBe(L("core.computers.busy"));
+      expect(cardOf(await d.reply())).toMatchObject({ status: "pending" });
+      const holding = await other.reply();
+      await s.replies.cancel(other.person.id, holding?.id ?? "");
+      await s.settle();
+      await ended(box);
+      await expect(approve(id)).resolves.toBe("ok");
+      await s.settle();
+      expect(cardOf(await d.reply())).toMatchObject({ status: "done" });
+    }, 60_000);
+
+    it("takes one approval at a time from each person, even before the first opens its computer", async () => {
+      await withNetwork();
+      const boxes = await connected(2);
+      const s = await server();
+      const [d, other] = [await desk(s), await desk(s)];
+      const second = await s.agents.openDm(d.person.id, other.agent.id);
+      const first = cardOf(await d.ask([asksNetwork]));
+      s.steps.push(asksNetwork);
+      await d.send({ conversationId: second.id });
+      await s.settle();
+      const [asked] = await s.replies.replies(d.person.id, second.id);
+      const next = cardOf(asked);
+      const waits = new AbortController();
+      s.steps.push(async () => {
+        await once(waits.signal, "abort");
+        return { text: "Done" };
+      });
+      await s.tools.decide(d.person.id, first.id, "approved");
+      await expect(
+        refusal(s.tools.decide(d.person.id, next.id, "approved"))
+      ).resolves.toBe(L("core.computers.busy"));
+      waits.abort();
+      await s.settle();
+      await expect(
+        refusal(s.tools.decide(d.person.id, next.id, "approved"))
+      ).resolves.toBe("ok");
+      await s.settle();
+      expect(boxes.every((b) => b.env === undefined)).toBeTruthy();
+    }, 60_000);
+
+    it("goes on waiting while no computer is connected", async () => {
+      await withNetwork();
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const { id } = cardOf(await d.ask([asksNetwork]));
+      await door.close();
+      runners = new Runners();
+      const away = new PostgresComputers(pool, {
+        network: true,
+        runners,
+        server: "https://popos.example",
+      });
+      door = await runnerDoor(away, runners);
+      const t = await server({ with: away });
+      await expect(
+        refusal(t.tools.decide(d.person.id, id, "approved"))
+      ).resolves.toBe(L("core.computers.away"));
+      expect(cardOf(await d.reply())).toMatchObject({ status: "pending" });
+    }, 60_000);
+
+    it("ends what runs with the internet once they may no longer", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const { id } = cardOf(await d.ask([asksNetwork]));
+      s.steps.push(runs("wait"));
+      await s.tools.decide(d.person.id, id, "approved");
+      await started(box);
+      expect(box?.network).toBeTruthy();
+      await d.person.loses();
+      await ended(box);
+      await s.settle();
+      await expect(d.reply()).resolves.toMatchObject({ status: "refused" });
+    }, 60_000);
+
+    it("has no internet and runs nothing in another attempt at that answer", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const checked = box?.opened.length;
+      const s = await server();
+      const d = await desk(s);
+      const { id } = cardOf(await d.ask([asksNetwork], withSheet));
+      s.steps.push(calling("unknown_tool", {}));
+      await s.tools.decide(d.person.id, id, "approved");
+      await s.settle();
+      const failed = await d.reply();
+      expect(failed).toMatchObject({ status: "failed" });
+      s.sent.length = 0;
+      await s.replies.retry(d.person.id, failed?.id ?? "");
+      await s.settle();
+      expect(s.sent).toHaveLength(1);
+      expect(offers(s.sent[0], RUN_SPEC)).toBeFalsy();
+      expect(offers(s.sent[0], RUN_ONLINE_SPEC)).toBeFalsy();
+      expect(box?.opened).toHaveLength(checked ?? -1);
+    }, 60_000);
+
+    it("asks for no internet after it read the wiki, nor with a reason that makes no sense", async () => {
+      await withNetwork();
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      await d.ask([calling("wiki_index", {}), say("Done")]);
+      expect(offers(s.sent[0], network)).toBeTruthy();
+      expect(offers(s.sent[1], RUN_SPEC)).toBeTruthy();
+      expect(offers(s.sent[1], network)).toBeFalsy();
+      const reply = await d.ask([
+        calling("use_network", { reason: " " }),
+        say("Without it, then"),
+      ]);
+      expect(reply?.proposal).toBeUndefined();
+    }, 60_000);
+
+    it("says on what it asks of a service that an earlier answer had the internet", async () => {
+      await withNetwork();
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const { allows, propose } = await tracker(s);
+      await allows(d.agent.id);
+      const { id } = cardOf(await d.ask([asksNetwork]));
+      s.steps.push(say("Done"));
+      await s.tools.decide(d.person.id, id, "approved");
+      await s.settle();
+      expect(cameBefore(await d.ask([propose]))).toStrictEqual(READ_ONE);
     }, 60_000);
   }
 );

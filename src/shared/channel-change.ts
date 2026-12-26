@@ -1,7 +1,7 @@
 // The agents fixed in a channel (setChannelMembers) and who reads a closed one (setChannelPeople), as a call changes
 // them: who comes in and who goes out, over whoever is there when the server gets to it, so two people changing
 // different ones both get what they asked, and whoever left meanwhile stays out. A call may bring the whole list
-// instead, which leaves only those: the phones and the MCP server do it with the agents.
+// instead, which leaves only those: the MCP server and a phone app from before this do it with the agents.
 export interface AddRemove {
   add?: string[] | null | undefined;
   remove?: string[] | null | undefined;

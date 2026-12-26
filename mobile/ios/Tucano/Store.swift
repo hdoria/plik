@@ -52,7 +52,6 @@ final class Store: PreferenceKeeper {
                 agentAccess = AgentAccess()
                 lostCreation = nil
                 agentReleases.forget()
-                approvals = []
                 memories = []
                 people = []
                 routines = []
@@ -90,7 +89,6 @@ final class Store: PreferenceKeeper {
     private(set) var arrival: Arrival? // what receives who an invite just brought
     var agents: [Agent] = []
     var conversations: [Conversation] = []
-    var approvals: [Approval] = []
     var routines: [Routine] = []
     var memories: [Memory] = []
     var connectors: [Connector] = []
@@ -344,7 +342,6 @@ final class Store: PreferenceKeeper {
             agentAccess = accessMeanwhile ?? snap.agentAccess
             agents = snap.agents
             conversations = snap.conversations.filter { !history.gone($0.id) }
-            approvals = snap.approvals
             memories = snap.memories
             connectors = snap.connectors
             skillBook.opened(snap.skills)
@@ -460,7 +457,6 @@ final class Store: PreferenceKeeper {
         case .messagesRemoved(let ids):
             history.removed(ids)
             bump()
-        case .approval(let a): upsert(&approvals, a)
         case .routine(let r): upsert(&routines, r)
         case .routineRemoved(let id): routines.removeAll { $0.id == id }
         case .routinesChanged:
@@ -706,16 +702,12 @@ final class Store: PreferenceKeeper {
         return conversations.sorted { index.lastAt($0.id) > index.lastAt($1.id) }
     }
 
-    /// The approvals this person can decide now: on a server with people, the ones in their inbox
-    /// (an agent's go to its person, whoever covers for them, and the admins).
-    var pendingApprovals: [Approval] { (inbox?.approvals ?? approvals).filter(\.isPending).sorted { $0.createdAt > $1.createdAt } }
-
     /// Questions agents asked this person.
     var asked: [Question] { (inbox?.questions ?? []).filter { $0.state == "open" }.sorted { $0.createdAt > $1.createdAt } }
 
     /// Everything that waits on this person.
     var waitingDocuments: [WaitingDocument] { (inbox?.documents ?? []).sorted { $0.updatedAt < $1.updatedAt } }
-    var waitingCount: Int { pendingApprovals.count + asked.count + waitingDocuments.count + proposals().count }
+    var waitingCount: Int { asked.count + waitingDocuments.count + proposals().count }
 
     /// Who is at work on what this person asked. Without the line, nobody knows.
     var working: [AtWork] {
@@ -850,15 +842,22 @@ final class Store: PreferenceKeeper {
         replyNews += 1
     }
 
-    /// Decisions whose answer was lost: how they ended, now that it is here.
+    /// Decisions whose answer was lost, or that a service was still running: how they ended, now that it is here.
     private func tellCleared() {
         let ended = replyBook.cleared()
         guard !ended.isEmpty else { return }
         for p in ended { ownWords[p.id] = nil }
-        var endings: [Ending] = []
-        for p in ended { let e = p.ending ?? .unseen; if !endings.contains(e) { endings.append(e) } }
-        let well = endings.filter(\.well).map(\.words).joined(separator: " ")
-        let badly = endings.filter { !$0.well }.map(\.words).joined(separator: " ")
+        func said(well: Bool) -> String {
+            var all: [String] = []
+            for p in ended {
+                let ending = p.ending ?? .unseen
+                let words = p.saidAway(ending.words)
+                if ending.well == well, !all.contains(words) { all.append(words) }
+            }
+            return all.joined(separator: " ")
+        }
+        let well = said(well: true)
+        let badly = said(well: false)
         if !well.isEmpty { tell(well, well: true, lost: true) }
         if !badly.isEmpty { tell(badly, well: false, lost: true) }
     }
@@ -1074,7 +1073,7 @@ final class Store: PreferenceKeeper {
             // The answer to this one was lost, or to one before it: it may have been decided, and how it is now says so.
             if let now, !now.waits, refused == nil || lost || doubted {
                 ownWords[p.id] = nil
-                return .ended(now)
+                return .ended(replyBook.saying(reply.conversationId, now))
             }
             if refused == nil || lost || doubted { replyBook.doubt(reply.conversationId, p.id) }
             if let refused, !lost || (known && now?.waits == true) { throw refused }
@@ -1082,14 +1081,6 @@ final class Store: PreferenceKeeper {
             return .unconfirmed
         }
         return ended ?? nil
-    }
-
-    /// Throws the server's refusal (or no connection), for the sheet to show and keep what was typed.
-    func decide(_ a: Approval, approve: Bool, reason: String? = nil, always: Bool = false) async throws {
-        var p: [String: JSON] = ["id": .string(a.id), "decision": .string(approve ? "approved" : "refused")]
-        if always { p["always"] = .bool(true) }
-        if let reason, !reason.isEmpty { p["reason"] = .string(reason) }
-        try await request("decideApproval", p)
     }
 
     func setEnabled(_ r: Routine, _ on: Bool) async {
@@ -1281,11 +1272,16 @@ final class Store: PreferenceKeeper {
         if made.inTest { return id }
         if f.testing { problem = String(localized: "\(name) já está disponível para a equipe.") }
         var left: [String] = []
-        for c in f.channelChanges(id, since: AgentFields(), in: conversations) {
-            do { try await setMembers(c.id, c.agentIds) } catch { left.append("#\(conversation(c.id)?.name ?? "")") }
+        var said: [String] = []
+        for c in f.channelChanges(id, in: conversations) {
+            do { try await changeAgents(c.id, c.choice) } catch {
+                // Made by a call whose answer never came, someone may have put it there since: it stays, and the server says why.
+                if !c.choice.add.isEmpty { left.append("#\(conversation(c.id)?.name ?? "")") } else if let no = error as? Refusal { said = [no.why] }
+            }
             guard visit == self.visit else { return nil }
         }
-        if !left.isEmpty { problem = String(localized: "\(name) foi criado, mas não entrou em \(left.joined(separator: ", ")).") }
+        if !left.isEmpty { said.insert(String(localized: "\(name) foi criado, mas não entrou em \(left.joined(separator: ", "))."), at: 0) }
+        if !said.isEmpty { problem = said.joined(separator: " ") }
         return id
     }
     /// The agent with this name that a creation made though its answer never came.
@@ -1341,7 +1337,7 @@ final class Store: PreferenceKeeper {
             }
             mayBeSaved()
         }
-        for c in now.channelChanges(id, since: was, in: conversations) { try await setMembers(c.id, c.agentIds) }
+        for c in now.channelChanges(id, in: conversations) { try await changeAgents(c.id, c.choice) }
     }
     /// What an agent for this job would be told. Nothing is saved.
     func draftAgent(_ job: String, ai: AiChoice?) async throws -> JobDraft {
@@ -1365,7 +1361,13 @@ final class Store: PreferenceKeeper {
     func createChannel(_ name: String) async throws -> String? { try await request(.createChannel(name))?.plain }
     func renameChannel(_ id: String, _ name: String) async throws { try await request(.renameChannel(id, name)) }
     func setTopic(_ id: String, _ topic: String) async throws { try await request(.setTopic(id, topic)) }
+    /// All the agents of a channel just made.
     func setMembers(_ id: String, _ agents: [String]) async throws { try await request(.setChannelMembers(id, agents)) }
+    /// Puts agents in a channel and takes others out, and leaves whoever else is in it.
+    func changeAgents(_ id: String, _ choice: Choice) async throws {
+        let visit = visit
+        try await changeAgents(of: id, choice) { visit == self.visit ? conversation(id)?.members : nil }
+    }
     func deleteConversation(_ id: String) async throws { try await request(.deleteConversation(id)) }
 
     // summaries
