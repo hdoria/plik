@@ -64,6 +64,16 @@ public struct PendingSend: Identifiable, Codable, Sendable {
         return sent == nil && !checked ? .again : .failed
     }
 
+    /// The server's code for a message that calls an agent the person didn't allow (src/shared/agent-files.ts).
+    static let otherAgents = "files-other-agents"
+
+    /// What the person hears when the server refuses a message. Back in the field, one with files asks again who gets them.
+    public static func notSent(_ why: String, code: String?) -> String {
+        code == otherAgents
+            ? String(localized: "A mensagem agora chama outros agentes e não foi enviada. Edite-a para escolher de novo se eles recebem os arquivos.", bundle: Words.bundle)
+            : String(localized: "Não consegui enviar a mensagem.", bundle: Words.bundle) + " " + why
+    }
+
     /// What sendMessage takes. Its id goes along: asked again, the server writes the message once.
     public var params: [String: JSON] {
         var p: [String: JSON] = ["conversationId": .string(conversation), "text": .string(text), "clientId": .string(id.uuidString)]
@@ -75,6 +85,8 @@ public struct PendingSend: Identifiable, Codable, Sendable {
         if !media.docs.isEmpty { p["files"] = .array(media.docs.map { .object(["name": .string($0.name), "data": .string($0.data.base64EncodedString())]) }) }
         if let leave {
             p["shareFiles"] = .bool(true)
+            // The server writes no message that calls anyone else.
+            p["shareFilesWith"] = .array(leave.to.map(JSON.string))
             if leave.any { p["shareAnyFile"] = .bool(true) }
         }
         return p

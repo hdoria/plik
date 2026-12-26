@@ -209,8 +209,10 @@ struct AgentFilesTests {
 
     @MainActor @Test("the server hears of a leave only when there is one, with the message's own id, also after it was kept")
     func params() throws {
-        for (leave, more) in [(nil, [:]), (FileLeave(any: false, to: ["lia"]), ["shareFiles": .bool(true)]),
-                              (FileLeave(any: true, to: ["lia"]), ["shareFiles": .bool(true), "shareAnyFile": .bool(true)])] as [(FileLeave?, [String: JSON])] {
+        for (leave, more) in [(nil, [:]), (FileLeave(any: false, to: ["lia", "bob"]), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia"), .string("bob")])]),
+                              // Nobody allowed is said too: a client that says nothing is another thing.
+                              (FileLeave(any: false, to: []), ["shareFiles": .bool(true), "shareFilesWith": .array([])]),
+                              (FileLeave(any: true, to: ["lia"]), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia")]), "shareAnyFile": .bool(true)])] as [(FileLeave?, [String: JSON])] {
             let item = sending(leave, thread: "root")
             let plain: [String: JSON] = [
                 "conversationId": .string("c"), "threadId": .string("root"), "text": .string("read"), "clientId": .string(item.id.uuidString),
@@ -221,6 +223,13 @@ struct AgentFilesTests {
             let kept = try JSONDecoder().decode(PendingSend.self, from: JSONEncoder().encode(item))
             #expect(kept.params == item.params && kept.leave == leave)
         }
+    }
+
+    @Test("the server says that a message calls others: the person is asked to choose again, and for no other refusal")
+    func refused() {
+        #expect(PendingSend.notSent("It calls others.", code: PendingSend.otherAgents)
+            == "A mensagem agora chama outros agentes e não foi enviada. Edite-a para escolher de novo se eles recebem os arquivos.")
+        for code in ["conflict", nil] { #expect(PendingSend.notSent("Too many.", code: code) == "Não consegui enviar a mensagem. Too many.") }
     }
 
     @Test("a message kept by the app of before has no leave")

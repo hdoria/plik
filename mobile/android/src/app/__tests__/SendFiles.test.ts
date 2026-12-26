@@ -15,7 +15,7 @@ const { line, Refused, Offline, Gone } = vi.hoisted(() => ({
     reconnect: (): void => {},
   },
   Refused: class {
-    constructor(readonly why: string) {}
+    constructor(readonly why: string, readonly code: string | null = null) {}
   },
   Offline: class {},
   Gone: class {},
@@ -113,8 +113,8 @@ describe('a message with files', () => {
     store.enqueue('c', 'root', '@lia read', media, { any: true, to: ['lia'] })
     await settled()
     expect(sent).toEqual([
-      { conversationId: 'd', text: 'read', files, clientId: expect.any(String), shareFiles: true },
-      { conversationId: 'c', threadId: 'root', text: '@lia read', files, clientId: expect.any(String), shareFiles: true, shareAnyFile: true },
+      { conversationId: 'd', text: 'read', files, clientId: expect.any(String), shareFiles: true, shareFilesWith: ['lia'] },
+      { conversationId: 'c', threadId: 'root', text: '@lia read', files, clientId: expect.any(String), shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true },
     ])
     expect(store.offline.pending).toEqual([])
   })
@@ -268,6 +268,25 @@ describe('a message with files', () => {
     store.enqueue('d', null, 'read', media, leave)
     await settled()
     expect(store.problem).toBe('Não consegui enviar a mensagem. No PDFs.')
+    expect(store.offline.pending).toMatchObject([{ text: 'read', docs: [PDF], state: 'failed' }])
+  })
+
+  test('that the server says would reach another agent stays with its words and its files, to choose again', async () => {
+    await line.hear({ kind: 'down' })
+    store.enqueue('d', null, 'read', media, leave)
+    answer = () => { throw new Refused('It calls others.', 'files-other-agents') }
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect(sent).toHaveLength(1)
+    expect(store.problem).toBe('A mensagem agora chama outros agentes e não foi enviada. Edite-a para escolher de novo se eles recebem os arquivos.')
+    expect(store.offline.pending).toMatchObject([{ text: 'read', docs: [PDF], state: 'failed' }])
+  })
+
+  test('whose answer was lost isn’t told as refused', async () => {
+    answer = () => { throw new Offline() }
+    store.enqueue('d', null, 'read', media, leave)
+    await settled()
+    expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
     expect(store.offline.pending).toMatchObject([{ text: 'read', docs: [PDF], state: 'failed' }])
   })
 })
