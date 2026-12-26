@@ -276,6 +276,8 @@ const COMING_IN: Record<string, RegExp> = {
     /TimelineView\(\.explicit\(\[desk\.resendAt\]\)\)[\s\S]*let may = desk\.mayResend\(\.now\)[\s\S]*await desk\.resend\(\)[^\n]*\n[^\n]*\n\s+\.disabled\(!may \|\| desk\.busy\)\s+\}\s+anotherEmail\s[\s\S]*Button\("Usar outro e-mail"\) \{ desk\.change\(\) \}\n[^\n]*\n\s+\.disabled\(desk\.busy\)[\s\S]*if desk\.step == \.name \{ anotherEmail\./,
   'the code goes from the screen once its step is over': /\.onChange\(of: desk\.step\) \{ if desk\.step != \.code \{ code = "" \} \}/,
   'what went wrong and what changed show, and are said': /if desk\.changed \{\s+Text\(Self\.changed\)[\s\S]*if let words = desk\.problem\?\.words \{\s+Label\(words[\s\S]*\n {8}\.announces\(said\)\n[\s\S]*return desk\.problem\?\.words \?\? \(desk\.changed \? Self\.changed : /,
+  "the server's address always shows": /\?\? pairing\.name\)\n[^\n]*\n[^\n]*\n\s+if owner != nil \{ Text\(pairing\.name\)/,
+  'what was typed holds while it is on its way': /var emailField: (?:(?!\n {4}\}\n)[\s\S])*\.disabled\(desk\.busy\)[\s\S]*var codeField: (?:(?!VStack)[\s\S])*\.disabled\(desk\.busy\)/,
   'who invited and what one comes in as show': /desk\.invited\.map \{ \$0\.by \?\? "" \} \?\? owner[\s\S]*if let joinsAs = desk\.invited\?\.joinsAs \{\s+Text\(verbatim: joinsAs\)/,
 }
 

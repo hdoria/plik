@@ -1,11 +1,11 @@
 import { createElement } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Http } from "../../core/Http";
 import type { HttpRequest } from "../../core/Http";
 import { Pairing } from "../../core/Pairing";
 import { InviteSheet, NameSheet } from "../Join";
-import { clearScreen, onScreen } from "./onScreen";
+import { clearScreen, drawsAgain, onScreen } from "./onScreen";
 import type { Piece, Props } from "./onScreen";
 
 const phone = vi.hoisted(() => ({
@@ -175,6 +175,7 @@ describe("coming in by a link for several people", () => {
   let kept: unknown[][];
   let opened: unknown[];
   let left: number;
+  let keeping: () => void;
 
   const pairing = new Pairing({
     invite: "AbCdEfGhIjKlMnOpQrStUv",
@@ -183,12 +184,13 @@ describe("coming in by a link for several people", () => {
   const servers = {
     deviceName: "Pixel 8",
     keep: (...said: unknown[]) => {
+      keeping();
       kept.push(said);
       return { id: "s1" };
     },
   } as unknown as Parameters<typeof InviteSheet>[0]["servers"];
-  const shown = async (): Promise<Piece[]> => {
-    const node = createElement(InviteSheet, {
+  const sheet = () =>
+    createElement(InviteSheet, {
       joined: (server) => opened.push(server),
       onDismiss: () => {
         left += 1;
@@ -196,6 +198,8 @@ describe("coming in by a link for several people", () => {
       pairing,
       servers,
     });
+  const shown = async (): Promise<Piece[]> => {
+    const node = sheet();
     onScreen(node);
     await new Promise((resolve) => {
       setTimeout(resolve);
@@ -227,6 +231,7 @@ describe("coming in by a link for several people", () => {
     clearScreen();
     [answers, asked, kept, opened, left] = [[[200, link]], [], [], [], 0];
     phone.onboarding = [];
+    keeping = () => {};
     Http.setDefault({
       request: (request) => {
         asked.push(request);
@@ -241,6 +246,10 @@ describe("coming in by a link for several people", () => {
       },
       stream: () => Promise.reject(new Error("no stream")),
     });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("goes from who invited to the email, the code, the name, and in", async () => {
@@ -391,6 +400,80 @@ describe("coming in by a link for several people", () => {
     expect(left).toBe(1);
     phone.back();
     expect(left).toBe(2);
+  });
+
+  it.each<[string, [number, object | null]]>([
+    ["several people", [200, link]],
+    ["one person", [200, { owner: "Bia", role: "member" }]],
+    ["someone the server didn't tell of", [200, null]],
+    ["no one anymore", [200, { owner: "Bia", shared: true }]],
+  ])("shows the server's address over an invite for %s", async (_, answer) => {
+    // Before the server said anything, and so before any field.
+    const first = onScreen(sheet());
+    expect(first.map(({ type }) => type)).not.toContain("BigField");
+    expect(first.map(({ props }) => props.children)).toContain(
+      "ana.example.com"
+    );
+    clearScreen();
+    answers = [answer];
+    expect(await texts()).toContain("ana.example.com");
+  });
+
+  it("asks nothing more of the server once it left the screen", async () => {
+    await shown();
+    (await piece("BigField"))?.onValueChange?.("rui@example.com");
+    const send = await piece("BigButton");
+    onScreen(null);
+    send?.onClick?.();
+    expect(said()).toStrictEqual([]);
+  });
+
+  it("holds what was typed while it is on its way", async () => {
+    const editable = () =>
+      onScreen(sheet()).find(({ type }) => type === "BigField")?.props.editable;
+    answers.push([200, { flow: FLOW, resendIn: 0 }], [200, proved]);
+    const goes = async (typed: string) => {
+      (await piece("BigField"))?.onValueChange?.(typed);
+      const button = await piece("BigButton");
+      const before = editable();
+      button?.onClick?.();
+      return [before, editable()];
+    };
+    await expect(goes("rui@example.com")).resolves.toStrictEqual([true, false]);
+    await expect(goes("123456")).resolves.toStrictEqual([true, false]);
+  });
+
+  it("lets another code go when its time comes, by itself", async () => {
+    answers.push([200, { flow: FLOW, resendIn: 30 }]);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await shown();
+    await go("rui@example.com");
+    const soon = "Daqui a pouco dá para pedir outro";
+    await expect(piece("QuietButton", soon)).resolves.toBeDefined();
+    vi.advanceTimersByTime(25_000);
+    expect(drawsAgain()).toBe(false);
+    vi.advanceTimersByTime(6000);
+    expect(drawsAgain()).toBe(true);
+    await expect(
+      piece("QuietButton", "Enviar outro código")
+    ).resolves.toMatchObject({ enabled: true });
+  });
+
+  it("says when this phone couldn't keep the key, and stays open", async () => {
+    keeping = () => {
+      throw new Error("This phone can't keep it.");
+    };
+    answers.push([200, { flow: FLOW, resendIn: 0 }], [200, { key: KEY }]);
+    await shown();
+    await go("rui@example.com");
+    await go("123456");
+    const problem = (await shown()).find(
+      ({ props }) => props.accessibilityLiveRegion === "assertive"
+    )?.props.children;
+    expect(problem).toMatchObject({
+      props: { text: "This phone can't keep it." },
+    });
+    expect([opened, left, phone.onboarding]).toStrictEqual([[], 0, []]);
   });
 
   it("asks only for a name by an invite for one person", async () => {

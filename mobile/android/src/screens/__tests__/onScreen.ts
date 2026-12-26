@@ -136,6 +136,9 @@ export function onScreen(node: ReactNode): Piece[] {
   throw new Error('It never stops drawing')
 }
 
+/** Something asked for another drawing since the last one: a phone would show it by itself. */
+export const drawsAgain = (): boolean => changed
+
 export function clearScreen(): void {
   kept = new Map()
 }
