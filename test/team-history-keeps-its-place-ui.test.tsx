@@ -5,7 +5,7 @@
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 
 import type { State } from "../src/renderer/src/store";
 import { ACTIVITY_PAGE_SIZE } from "../src/shared/administration";
@@ -38,7 +38,7 @@ Object.assign(globalThis, {
 });
 // React checks for it before it listens for typing.
 Object.assign(document, { oninput: null });
-const scrollIntoView = vi.fn<() => void>();
+const scrollIntoView = vi.fn<(this: Element) => void>();
 Object.assign(window.HTMLElement.prototype, { scrollIntoView });
 
 const ANA: Person = { about: "", id: "ana", name: "Ana", role: "owner" };
@@ -62,6 +62,8 @@ interface Asked {
 let answers: { [M in Method]?: Result<M> } = {};
 const fails = new Map<Method, "refused" | "silent">();
 let asked: Asked[] = [];
+// Held back until the test lets them go.
+const held = new Map<Method, () => void>();
 const back = (method: Method): object => {
   const how = fails.get(method);
   if (how === "refused") {
@@ -74,9 +76,14 @@ const port = {
   postMessage: (one: Asked): void => {
     asked.push(one);
     const data = structuredClone({ ...back(one.method), id: one.id });
-    queueMicrotask(() => {
+    const answer = (): void => {
       port.onmessage({ data });
-    });
+    };
+    if (held.has(one.method)) {
+      held.set(one.method, answer);
+    } else {
+      queueMicrotask(answer);
+    }
   },
 };
 const arrive = (): void => {
@@ -208,6 +215,7 @@ beforeEach(async () => {
   now = { agents: [], invitesRev: 0, people: [ANA], ready: true, you: ANA.id };
   answers = { activity: [entry], removedPeople: [NOA, ARI] };
   fails.clear();
+  held.clear();
   asked = [];
   scrollIntoView.mockClear();
   await connect(vi.fn<() => void>());
@@ -384,6 +392,7 @@ describe("a deletion without an answer", () => {
     expect(rowsOf(ACTIVITY)).toHaveLength(1);
     // Asked for from the end of a long list, it would be out of sight.
     expect(scrollIntoView).toHaveBeenCalledOnce();
+    expect(scrollIntoView.mock.contexts[0]).toBe(alerts()[0]);
   });
 
   it("is said again for each person", async () => {
@@ -442,6 +451,23 @@ describe("a deletion without an answer", () => {
       L("ui.teamHistory.purged", { who: NOA.name })
     );
   });
+});
+
+test("a deletion without an answer takes nobody there who went elsewhere", async () => {
+  await draw();
+  fails.set("purgePerson", "silent");
+  held.set("purgePerson", vi.fn<() => void>());
+  await purge(NOA.name);
+  expect(alerts()).toHaveLength(0);
+  const select = choice();
+  select.focus();
+  await act(async () => {
+    held.get("purgePerson")?.();
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  failsIn(WHO_LEFT);
+  expect(document.activeElement).toBe(select);
+  expect(scrollIntoView).not.toHaveBeenCalled();
 });
 
 const bothLeft = (words: string): void => {

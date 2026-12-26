@@ -384,10 +384,11 @@ type Lost = 'read' | 'purge' | null
 function WhoLeft({ children, doubts, lead, list, lost, retry, waits }: { children: (p: Departed) => ReactNode; doubts: number; lead: string; list: Departed[] | null; lost: Lost; retry: () => void; waits: boolean }): ReactNode {
   const title = L('ui.leve.team.people.whoLeft')
   const place = useRef<HTMLParagraphElement>(null)
-  // It is said above the list: whoever asked from the end of a long one is taken there, and nobody else.
+  // It is said above the list: whoever asked from the end of a long one is taken there, and nobody with the focus
+  // elsewhere. A click leaves it nowhere in Safari. What scrolls is the notice: `place` is out of the page's flow.
   useEffect(() => {
-    if (lost === 'purge' && place.current !== null && place.current === document.activeElement) {
-      place.current.scrollIntoView({ block: 'nearest' })
+    if (lost === 'purge' && (document.activeElement ?? document.body).contains(place.current)) {
+      place.current?.nextElementSibling?.scrollIntoView({ block: 'nearest' })
     }
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each doubt is said anew
   }, [lost, doubts])
