@@ -344,6 +344,7 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
     await again.press('Enter')
     await expect.poll(cameLate).toBe(2)
     // The keyboard goes on from the picture, which opens.
+    await late.locator('.lost-picture').waitFor({ state: 'detached' })
     await late.keyboard.press('Enter')
     await late.locator('.lightbox').waitFor()
     await late.close()
