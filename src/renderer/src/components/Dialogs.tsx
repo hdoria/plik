@@ -20,7 +20,7 @@ import { FeedbackDialog } from './Feedback'
 import { STORE } from '../../../shared/store'
 import { useDesktopLayout } from './DesktopBar'
 import { onPostgres, serves } from '../served'
-import { useChoice, usePeopleChoice } from '../channel-choice'
+import { useChoice, useNextKeeper, usePeopleChoice } from '../channel-choice'
 import { call } from '../rpc'
 import { radioKeys } from '../radio-keys'
 import type { MessageHit, Person } from '../../../shared/types'
@@ -321,7 +321,7 @@ function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: (
   const others = people.filter((p) => p.id !== you)
   const inIt = conv.people?.map((p) => p.id) ?? []
   const { change, everyone, has, locked, setEveryone, turn } = usePeopleChoice(conv, you)
-  const [next, setNext] = useState(conv.people?.find((p) => p.id !== you)?.id ?? '')
+  const { next, pick } = useNextKeeper(conv, you)
   const [error, setError] = useState<string | null>(null)
   const fail = (e: unknown): void => setError(message(e))
   const save = (): void => (change ? void setChannelPeople(conv.id, change).then(onClose, fail) : onClose())
@@ -373,7 +373,7 @@ function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: (
           {keeper && rest.length > 0 && (
             <label className="field">
               <span className="muted small">{L('ui.dialogs.chooseChannelKeeper')}</span>
-              <select value={next} onChange={(e) => setNext(e.target.value)}>
+              <select value={next} onChange={(e) => pick(e.target.value)}>
                 {rest.map((p) => (
                   <option key={p} value={p}>
                     {people.find((x) => x.id === p)?.name ?? p}

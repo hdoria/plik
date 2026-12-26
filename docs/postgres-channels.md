@@ -60,6 +60,7 @@ In the browser, the new-channel dialog on PostgreSQL asks who reads the channel:
 - Leaving is a revocation, as when the keeper takes someone out with `setChannelPeople`. It goes through `PostgresChat.changeMembership`: it takes the conversation's turn, writes the revocation to `channel_revocations` and the registry before the commit, and drops the channel from the person's open pages at the commit (`onLeave`). A registry that refuses the revocation rolls everything back: the person stays, the keeper stays, no line is written and nobody hears anything.
 - The person who left gets the line naming the next keeper (when there is one), then one `conversation_removed`. From the commit on, they read nothing there: the opening leaves the channel out, sends, pages back, threads and search are refused, and nothing written afterwards is counted unread for them. The others get the channel with its people now. The owner and the admins outside the channel hear nothing.
 - Leaving removes only the membership row. A person let back in later gets a new join boundary, as anyone added does.
+- Whom the window and Leve's sheets name (`useNextKeeper` in `src/renderer/src/channel-choice.ts`) is always someone in the channel by then: whoever the keeper picked, while they are in it, or else whoever has been there the longest. It is the same when the keeper hands the channel on and stays.
 
 ### Setting a channel aside
 

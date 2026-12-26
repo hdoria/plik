@@ -1,5 +1,5 @@
-// The channel's windows and Leve's sheet of a group (channel-choice.ts), up to the call: each sends only the agents and
-// the people the person turned, over whoever is in the channel by then.
+// The channel's windows and Leve's sheets of a group (channel-choice.ts), up to the call: each sends only the agents and
+// the people the person turned, over whoever is in the channel by then, and hands the channel on only to one of them.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import {
@@ -16,10 +16,10 @@ import { toAgent } from "../src/shared/agents";
 import { L, setLang } from "../src/shared/lang";
 import type { CoreEvent } from "../src/shared/rpc";
 import type { Agent, Conversation, Person } from "../src/shared/types";
+import { keyboardOf } from "./helpers/keyboard";
 
-const { document, window } = parseHTML(
-  '<html><body><div id="root"></div></body></html>'
-);
+const dom = parseHTML('<html><body><div id="root"></div></body></html>');
+const { document, window } = dom;
 const nothing = (): void => undefined;
 Object.assign(globalThis, {
   HTMLElement: window.HTMLElement,
@@ -41,6 +41,7 @@ Object.assign(globalThis, {
   requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
   window,
 });
+const { active, focus, press } = keyboardOf(dom);
 Object.assign(document, { oninput: null });
 Object.assign(window, {
   innerHeight: 800,
@@ -409,5 +410,188 @@ describe.each([inPeople, inSheet])("who reads it, picked in $name", (place) => {
     await expect(saved()).resolves.toStrictEqual([
       { id: "sales", people: null },
     ]);
+  });
+});
+
+// Who is in it with Ana by now. It was handed to her once, so the page of the group offers her to pass it on.
+const withAna = async (...others: string[]): Promise<void> => {
+  await settle(() => {
+    emit({
+      conversation: { ...channel(["lia"], ["ana", ...others]), keptAt: 1 },
+      type: "conversation",
+    });
+  });
+};
+const nameOf = (id: string): string | undefined =>
+  people.find((p) => p.id === id)?.name;
+const radio = (id: string): HTMLButtonElement | undefined =>
+  [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+    (b) => b.querySelector("strong")?.textContent === nameOf(id)
+  );
+
+// Each place that asks who looks after it next: who has to be there for it to open, who shows as picked, and what its
+// button says and asks for.
+const inPassing = {
+  asked: "passChannel",
+  label: (chosen: string) => L("ui.leve.team.group.passItToChosen", { chosen }),
+  name: "the channel's window",
+  open: inPeople.open,
+  opensWith: [],
+  pick: async (id: string) => {
+    const select = document.querySelector("select");
+    await settle(() => {
+      Object.defineProperty(select, "value", { configurable: true, value: id });
+      select?.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+  },
+  picked: () => document.querySelector("option[selected]")?.textContent,
+};
+const inLeaving = {
+  asked: "leaveChannel",
+  label: (chosen: string) =>
+    L("ui.leve.team.group.passItToChosenAndLeave", { chosen }),
+  name: "Leve's sheet to leave the group",
+  open: async () => {
+    await settle(() => {
+      root.render(<GroupTalk id="sales" />);
+    });
+    await click(L("ui.leve.team.group.groupSettings"));
+    await click(L("ui.leve.team.group.leaveTheGroup"));
+  },
+  opensWith: [],
+  pick: async (id: string) => {
+    await settle(() => {
+      radio(id)?.dispatchEvent(new window.Event("click", { bubbles: true }));
+    });
+  },
+  picked: () =>
+    document.querySelector('[role="radio"][aria-checked="true"] strong')
+      ?.textContent,
+};
+const inHanding = {
+  ...inLeaving,
+  asked: "passChannel",
+  label: inPassing.label,
+  name: "Leve's sheet to pass the group on",
+  open: async () => {
+    await settle(() => {
+      root.render(<GroupTalk id="sales" />);
+    });
+    await click(L("ui.leve.team.group.passItToSomeoneElse"));
+  },
+  opensWith: ["bruno"],
+};
+
+describe.each([inPassing, inLeaving, inHanding])(
+  "who looks after it next, in $name",
+  (place) => {
+    // Who the list has picked, and whom the button hands it to.
+    const shown = (): unknown[] => [
+      place.picked(),
+      ...people.flatMap(({ name }) =>
+        [
+          ...document.querySelectorAll('[role="dialog"] button:not(:disabled)'),
+        ].some((b) => (b.textContent ?? "").includes(place.label(name)))
+          ? [name]
+          : []
+      ),
+    ];
+    const handedTo = async (name: string): Promise<unknown[]> => {
+      await click(place.label(name));
+      return sent(place.asked);
+    };
+
+    beforeAll(start);
+
+    beforeEach(() => {
+      setLang("en");
+      rpc.mockReset();
+      rpc.mockResolvedValue(undefined);
+      root = createRoot(at);
+    });
+
+    afterEach(close);
+
+    it("is someone still there once whoever it proposed leaves", async () => {
+      await withAna("bruno", "carla");
+      await place.open();
+      expect(shown()).toStrictEqual(["Bruno", "Bruno"]);
+      await withAna("carla");
+      expect(shown()).toStrictEqual(["Carla", "Carla"]);
+      await expect(handedTo("Carla")).resolves.toStrictEqual([
+        { id: "sales", to: "carla" },
+      ]);
+    });
+
+    it("stays whoever was picked by hand for as long as they are there", async () => {
+      await withAna("bruno", "carla", "davi");
+      await place.open();
+      await place.pick("davi");
+      expect(shown()).toStrictEqual(["Davi", "Davi"]);
+      // Who it proposes changes, and who was picked doesn't.
+      await withAna("carla", "davi");
+      expect(shown()).toStrictEqual(["Davi", "Davi"]);
+      await withAna("carla", "bruno");
+      expect(shown()).toStrictEqual(["Carla", "Carla"]);
+      // Let back in, Davi is still the one this person picked.
+      await withAna("carla", "bruno", "davi");
+      await expect(handedTo("Davi")).resolves.toStrictEqual([
+        { id: "sales", to: "davi" },
+      ]);
+    });
+
+    it("can be whoever comes in while only its keeper is there", async () => {
+      await withAna(...place.opensWith);
+      await place.open();
+      await withAna();
+      expect(shown()).toStrictEqual([undefined]);
+      await withAna("carla");
+      expect(shown()).toStrictEqual(["Carla", "Carla"]);
+      await withAna("carla", "davi");
+      expect(shown()).toStrictEqual(["Carla", "Carla"]);
+      await place.pick("davi");
+      await expect(handedTo("Davi")).resolves.toStrictEqual([
+        { id: "sales", to: "davi" },
+      ]);
+    });
+  }
+);
+
+describe("who looks after it next, leaving by the window and with the arrows", () => {
+  beforeAll(start);
+
+  beforeEach(async () => {
+    setLang("en");
+    rpc.mockReset();
+    rpc.mockResolvedValue(undefined);
+    root = createRoot(at);
+    await withAna("bruno", "carla", "davi");
+  });
+
+  afterEach(close);
+
+  it("is someone still there when the keeper leaves by the channel's window", async () => {
+    await inPassing.open();
+    await withAna("carla", "davi");
+    await click(L("ui.dialogs.leaveTheChannel"));
+    expect(sent("leaveChannel")).toStrictEqual([{ id: "sales", to: "carla" }]);
+  });
+
+  it("is picked by hand with the arrows of Leve's sheet too", async () => {
+    await inLeaving.open();
+    await focus(radio("bruno"));
+    await press("ArrowDown");
+    await press("ArrowDown");
+    expect([active(), inLeaving.picked()]).toStrictEqual([
+      radio("davi"),
+      "Davi",
+    ]);
+    await withAna("carla", "davi");
+    expect([active(), inLeaving.picked()]).toStrictEqual([
+      radio("davi"),
+      "Davi",
+    ]);
+    await click(inLeaving.label("Davi"));
+    expect(sent("leaveChannel")).toStrictEqual([{ id: "sales", to: "davi" }]);
   });
 });
