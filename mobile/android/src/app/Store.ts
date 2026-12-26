@@ -1618,7 +1618,10 @@ export class Store {
 
   // MARK: what the "Tucano completo" did, now here: the same calls its page makes
 
-  /** A call whose refusal the form shows: it throws the server's own words. */
+  /**
+   * A call whose refusal the form shows: it throws the server's own words. An answer too late, empty or that can't be read
+   * says its own too, and is no refusal (`failed`): the server may have done what was asked.
+   */
   async request(method: string, params?: Record<string, JSON>, type?: undefined, late?: string): Promise<JSON | null>
   /** `late`: what to say when the answer takes too long, for a call that may. */
   async request<T>(method: string, params: Record<string, JSON>, type: DecodableLike<T>, late?: string): Promise<T>
@@ -1628,15 +1631,15 @@ export class Store {
       json = await this.link.call(method, params)
     } catch (e) {
       if (e instanceof Link.Failure.Refused) throw new Refusal(e.why, false, e.code)
-      if (late !== undefined && e instanceof Link.Failure.Timeout) throw new Refusal(late)
+      if (late !== undefined && e instanceof Link.Failure.Timeout) throw new Refusal(late, false, 'failed')
       throw new Refusal(t('Sem conexão com o seu Tucano.'), true)
     }
     if (type === undefined) return json
-    if (json === null) throw new Refusal(t('Resposta vazia do servidor.'))
+    if (json === null) throw new Refusal(t('Resposta vazia do servidor.'), false, 'failed')
     try {
       return decodeWith(json, type)
     } catch (e) {
-      if (e instanceof DecodingError) throw new Refusal(t('Resposta inesperada do servidor.'))
+      if (e instanceof DecodingError) throw new Refusal(t('Resposta inesperada do servidor.'), false, 'failed')
       throw e
     }
   }

@@ -1248,10 +1248,11 @@ final class Store: PreferenceKeeper {
     // MARK: what the "Tucano completo" did, now here: the same calls its page makes
 
     /// A call whose refusal the form shows: it throws the server's own words. `late`: what to say when
-    /// the answer takes too long, for a call that may.
+    /// the answer takes too long, for a call that may. An answer too late, empty or that can't be read says its own
+    /// words too, and is no refusal (`failed`): the server may have done what was asked.
     @discardableResult
     func request(_ method: String, _ params: [String: JSON] = [:], late: String? = nil) async throws -> JSON? {
-        do { return try await link.call(method, params) } catch Link.Failure.refused(let why, let code) { throw Refusal(why, code: code) } catch Link.Failure.timeout where late != nil { throw Refusal(late ?? "") } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
+        do { return try await link.call(method, params) } catch Link.Failure.refused(let why, let code) { throw Refusal(why, code: code) } catch Link.Failure.timeout where late != nil { throw Refusal(late ?? "", code: "failed") } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
     }
 
     /// As the invites ask (InviteLine): a protocol takes no default.
@@ -1259,8 +1260,8 @@ final class Store: PreferenceKeeper {
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? { try await request(method, params, late: nil) }
 
     func request<T: Decodable>(_ method: String, _ params: [String: JSON] = [:], as type: T.Type, late: String? = nil) async throws -> T {
-        guard let json = try await request(method, params, late: late) else { throw Refusal(String(localized: "Resposta vazia do servidor.")) }
-        return try json.decode(T.self)
+        guard let json = try await request(method, params, late: late) else { throw Refusal(String(localized: "Resposta vazia do servidor."), code: "failed") }
+        do { return try json.decode(T.self) } catch is DecodingError { throw Refusal(String(localized: "Resposta inesperada do servidor."), code: "failed") }
     }
 
     /// Fire and forget, with a banner when it fails.

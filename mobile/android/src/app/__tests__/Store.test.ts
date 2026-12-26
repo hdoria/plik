@@ -1769,6 +1769,28 @@ describe('the connected services', () => {
     await expect(store.connect(again, {})).rejects.toMatchObject({ why: NOT_KNOWN })
   })
 
+  test.each<[string, Json]>([['nothing', null], ['something that cannot be read', { nope: 1 }]])('a service that answers %s is looked for in the list, and connected once', async (_, answer) => {
+    const others = line.call
+    const answers = (has: Json): void => {
+      line.call = (method, params) => {
+        const said = others(method, params)
+        if (method !== 'connectService') return said
+        server.answers.connections = has
+        return answer
+      }
+    }
+    const typed = { url: 'https://x.example/mcp', name: 'X', auth: 'none' }
+    await as('admin')
+    answers(list('c1', 'c2'))
+    expect(await store.connect({ kind: 'address' }, typed)).toEqual({ kind: 'connected' })
+    expect(ids()).toEqual(['c1', 'c2'])
+    line.call = others
+    await as('admin')
+    answers(list('c1'))
+    await expect(store.connect({ kind: 'address' }, typed)).rejects.toMatchObject({ why: NOT_KNOWN })
+    expect(asked('connectService')).toHaveLength(1)
+  })
+
   test('with its answer lost, a change is held until it is known, and says nothing to who lost the right meanwhile', async () => {
     await as('admin')
     lost('removeConnection', list())
@@ -2127,6 +2149,11 @@ describe('the AI accounts', () => {
     await as('admin')
     lost('connectAiProvider', new Timeout(), all('s1'))
     await expect(store.connectAiKey('gemini', 'k')).rejects.toMatchObject({ why: 'O provedor está demorando demais. Confira a lista antes de tentar de novo.' })
+    // It took the key, too late to say so.
+    line.call = others
+    await as('admin')
+    lost('connectAiProvider', new Timeout(), withKey({}, { provider: 'gemini' }))
+    expect(await store.connectAiKey('gemini', 'k')).toBe(true)
   })
 
   test('a read asked for before a change was checked does not put back what it saw', async () => {
@@ -3378,6 +3405,23 @@ describe('the first opening', () => {
     await answers[0]!(false)
     await expect(putting).resolves.toBeUndefined()
     expect(store.problem).toContain('no')
+  })
+
+  test.each<[string, Json, string]>([
+    ['nothing', null, 'Resposta vazia do servidor.'],
+    ['something that cannot be read', { nope: 1 }, 'Resposta inesperada do servidor.'],
+  ])('whose making got %s for an answer is made once, though asked for twice', async (_, answer, why) => {
+    const others = line.call
+    line.call = (name, params) => {
+      const said = others(name, params)
+      if (name !== 'createAgent') return said
+      server.agents = [{ id: 'made', name: 'Ana', instructions: '' }]
+      return answer
+    }
+    const { newAgent } = await import('../../core/AgentForm')
+    await expect(store.createAgent({ ...newAgent, name: 'Ana' }, false)).rejects.toMatchObject({ why, offline: false })
+    expect(await store.createAgent({ ...newAgent, name: 'Ana' }, false)).toBe('made')
+    expect(asked('createAgent')).toHaveLength(1)
   })
 
   test('asks for the first agent as the first, and any other as any other', async () => {
