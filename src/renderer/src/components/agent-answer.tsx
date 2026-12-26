@@ -172,15 +172,24 @@ export const Place = ({
   );
 };
 
+// The words and the look of a failure, for a page that has its own.
+interface Failure {
+  buttonClassName?: string;
+  className?: string;
+  text?: string;
+  tryAgain?: string;
+}
+
 // What a place shows when no answer came, said at once, and once more each time
 // someone asks again and none comes. What fails by itself meanwhile is not news.
 export const NoAnswerCame = ({
+  buttonClassName = "text-btn",
+  className = "note note--error",
   lost: times,
   onRetry,
   text = L("ui.agentPage.couldntLoad"),
-}: Pick<Answer<unknown>, "lost" | "onRetry"> & {
-  text?: string;
-}): ReactNode => {
+  tryAgain = L("ui.peopleRoles.tryAgain"),
+}: Failure & Pick<Answer<unknown>, "lost" | "onRetry">): ReactNode => {
   const lost = useContext(LostFocus);
   const asked = useRef(false);
   const [said, sayAgain] = useReducer((n: number) => n + 1, 0);
@@ -202,11 +211,11 @@ export const NoAnswerCame = ({
     [lost]
   );
   return (
-    <p className="note note--error" role="alert">
+    <p className={className} role="alert">
       {/* The same words are only heard again when they are put there again. The button stays, with the focus. */}
       <span key={said}>{text}</span>{" "}
       <button
-        className="text-btn"
+        className={buttonClassName}
         onClick={() => {
           asked.current = true;
           onRetry();
@@ -214,7 +223,7 @@ export const NoAnswerCame = ({
         ref={button}
         type="button"
       >
-        {L("ui.peopleRoles.tryAgain")}
+        {tryAgain}
       </button>
     </p>
   );
@@ -260,52 +269,79 @@ export const Answered = <T,>({
   );
 };
 
-// In a card or window that reads its part from the server, where the button that
-// asks again goes, and there also while nothing failed: once the button leaves,
-// this says what came, by its `name`, and has the focus the button had, so the
-// keyboard goes on from the same place.
-// `waits`: it isn't here yet, for a card that puts something else in the
-// button's place as soon as it is pressed.
-export const LoadFailed = ({
-  lost,
-  name,
-  retry,
-  waits = false,
-}: {
+interface Coming {
   lost: number;
   name: string;
-  retry: () => void;
   waits?: boolean;
+}
+
+// Around a card that may leave the page when what comes has nothing for it, with
+// NoAnswerCame in the card: once the button that asks again leaves, this says
+// what came, by its `name`, and has the focus the button had, so the keyboard
+// goes on from the same place.
+// `gone`: the card isn't there. After a failure someone saw, it is said that
+// there is nothing; before one, this isn't there either.
+// `place`: what says it, for a card that has more to give the focus back for.
+// `waits`: it isn't here yet, for a card that puts something else in the
+// button's place as soon as it is pressed.
+export const WhatCame = ({
+  children,
+  gone = false,
+  lost,
+  name,
+  place,
+  waits = false,
+}: Coming & {
+  children: ReactNode;
+  gone?: boolean;
+  place?: RefObject<HTMLParagraphElement | null>;
 }): ReactNode => {
-  const sentence = useRef<HTMLParagraphElement>(null);
+  const own = useRef<HTMLParagraphElement>(null);
+  const sentence = place ?? own;
   const lostFocus = useLostFocus(sentence);
   const [now, setNow] = useState<"came" | "failed">();
   let next = now;
   if (lost > 0) {
-    next = "failed";
+    next = gone ? now : "failed";
   } else if (now === "failed" && !waits) {
     next = "came";
   }
   if (next !== now) {
     setNow(next);
   }
+  const said = gone
+    ? `${name}. ${L("ui.people.nothingHereYet")}`
+    : L("ui.agentPage.loaded", { names: name });
   return (
     <LostFocus value={lostFocus}>
-      <p
-        className="sr-only"
-        ref={sentence}
-        role="status"
-        tabIndex={next === undefined ? undefined : -1}
-      >
-        {next === "came" && L("ui.agentPage.loaded", { names: name })}
-      </p>
-      {lost > 0 && (
-        <NoAnswerCame
-          lost={lost}
-          onRetry={retry}
-          text={L("ui.peopleRoles.couldntLoad")}
-        />
+      {(next !== undefined || !gone) && (
+        <p
+          className="sr-only"
+          ref={sentence}
+          role="status"
+          tabIndex={next === undefined ? undefined : -1}
+        >
+          {next === "came" && said}
+        </p>
       )}
+      {children}
     </LostFocus>
   );
 };
+
+// In a card or window that stays, where the button that asks again goes, and
+// there also while nothing failed.
+export const LoadFailed = ({
+  lost,
+  name,
+  retry,
+  text = L("ui.peopleRoles.couldntLoad"),
+  waits = false,
+  ...look
+}: Coming & Failure & { retry: () => void }): ReactNode => (
+  <WhatCame lost={lost} name={name} waits={waits}>
+    {lost > 0 && (
+      <NoAnswerCame {...look} lost={lost} onRetry={retry} text={text} />
+    )}
+  </WhatCame>
+);

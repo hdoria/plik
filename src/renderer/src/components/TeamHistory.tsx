@@ -13,6 +13,7 @@ import { readAgain } from '../read-again'
 import { call } from '../rpc'
 import { serves } from '../served'
 import { roleLabel, useStore } from '../store'
+import { LoadFailed } from './agent-answer'
 import { Modal } from './Modal'
 import { Card } from './Pages'
 import { tokens } from './ui'
@@ -367,6 +368,7 @@ export function TeamHistory({ people, suspended, owner }: { people: PersonView[]
   const departures = serves('removedPeople')
   const canPurge = owner && serves('purgePerson')
   const [removed, setRemoved] = useState<Result<'removedPeople'> | null>(null)
+  const [activityCame, setActivityCame] = useState(false)
   const [failed, setFailed] = useState<'read' | 'purge' | null>(null)
   const [revision, setRevision] = useState(0)
   const refresh = (): void => {
@@ -382,22 +384,27 @@ export function TeamHistory({ people, suspended, owner }: { people: PersonView[]
     })
   }, [departures, failed, revision, canPurge])
 
-  // A refusal can mean the reader lost access. Clear both cards, including already loaded pages.
-  if (failed)
-    return (
-      <p role="alert" className="note note--error">
-        {failed === 'purge' ? L('ui.personExit.purgeFailed') : L('ui.peopleRoles.couldntLoad')}{' '}
-        <button className="text-btn" onClick={() => (setRemoved(null), setFailed(null))}>
-          {L('ui.peopleRoles.tryAgain')}
-        </button>
-      </p>
-    )
+  const retry = (): void => {
+    setRemoved(null)
+    setActivityCame(false)
+    setFailed(null)
+  }
   const names = new Map([...people, ...suspended].map((p) => [p.id, p.name]))
   if (departures) for (const p of removed ?? []) names.set(p.id, p.name)
   const title = L('ui.leve.team.people.whoLeft')
+  const activity = serves('activity')
+  const cards = new Intl.ListFormat(locale(), { type: 'conjunction' }).format([...(departures ? [title] : []), ...(activity ? [L('ui.people.activity')] : [])])
+  // A refusal can mean the reader lost access. Clear both cards, including already loaded pages.
   return (
     <>
-      {departures && (
+      <LoadFailed
+        lost={failed ? 1 : 0}
+        name={cards}
+        retry={retry}
+        text={failed === 'purge' ? L('ui.personExit.purgeFailed') : L('ui.peopleRoles.couldntLoad')}
+        waits={(departures && !removed) || (activity && !activityCame)}
+      />
+      {!failed && departures && (
         <Card title={title} lead={canPurge ? L('ui.teamHistory.includingPending') : L('ui.teamHistory.recent')}>
           {!removed?.length ? (
             <Status busy={!removed} />
@@ -420,12 +427,12 @@ export function TeamHistory({ people, suspended, owner }: { people: PersonView[]
           )}
         </Card>
       )}
-      {serves('activity') && <Activity names={names} revision={revision} onFailure={() => setFailed('read')} />}
+      {!failed && activity && <Activity names={names} revision={revision} onCame={() => { setActivityCame(true) }} onFailure={() => setFailed('read')} />}
     </>
   )
 }
 
-function Activity({ names, revision, onFailure }: { names: Map<string, string>; revision: number; onFailure: () => void }): ReactNode {
+function Activity({ names, revision, onCame, onFailure }: { names: Map<string, string>; revision: number; onCame: () => void; onFailure: () => void }): ReactNode {
   const invites = useStore((s) => s.invitesRev)
   const agents = useStore((s) => s.agents)
   const [personId, setPersonId] = useState('')
@@ -447,6 +454,7 @@ function Activity({ names, revision, onFailure }: { names: Map<string, string>; 
       setEntries((items) => (last ? [...items, ...page] : page))
       setMore(page.length === ACTIVITY_PAGE_SIZE)
       setBusy(false)
+      onCame()
     }, (again) => {
       if (!again) {
         onFailure()
