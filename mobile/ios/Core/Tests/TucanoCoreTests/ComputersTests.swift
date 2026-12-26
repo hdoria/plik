@@ -5,9 +5,6 @@ import Testing
 /// A server that answers when the test says.
 @MainActor private final class ComputerServer: ComputerLine {
     struct Asked { let method: String; let params: [String: JSON]; let answer: CheckedContinuation<JSON?, any Error> }
-    /// A no in the server's own words, and an answer that never came: what the Store throws.
-    struct Failure: InviteFailure { let offline: Bool }
-
     var isAdmin = true
     var methods: Set<String> = ["agentComputers", "agentsWithComputer", "setComputerAccess"]
     private(set) var asked: [Asked] = []
@@ -30,8 +27,9 @@ import Testing
         try await sent(n).answer.resume(returning: answer)
         await settle()
     }
-    func fail(_ n: Int, offline: Bool) async throws {
-        try await sent(n).answer.resume(throwing: Failure(offline: offline))
+    func fail(_ n: Int, offline: Bool) async throws { try await fail(n, No(offline: offline)) }
+    func fail(_ n: Int, _ why: No) async throws {
+        try await sent(n).answer.resume(throwing: why)
         await settle()
     }
 }
@@ -119,15 +117,15 @@ struct ComputerBookTests {
         #expect(server.names == ["agentComputers", "agentComputers"])
     }
 
-    @Test("a reading that failed keeps the last one and says so; the next one clears it")
-    func failed() async throws {
+    @Test("a reading that failed keeps the last one and says so; the next one clears it", arguments: doubts)
+    func failed(_ why: No) async throws {
         Task { [book] in await book.read() }
-        try await server.fail(1, offline: true)
+        try await server.fail(1, why)
         #expect(book.view == nil && book.lost)
         try await open(view(["vera"]))
         #expect(book.allows("vera") && !book.lost)
         book.news()
-        try await server.fail(3, offline: true)
+        try await server.fail(3, why)
         #expect(book.allows("vera") && book.lost)
     }
 

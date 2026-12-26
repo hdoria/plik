@@ -22,8 +22,9 @@ import { Store } from '../Store'
 const { erased, line, Refused, Timeout } = vi.hoisted(() => ({
   erased: [] as string[],
   line: { call: (_method: string, _params: unknown): unknown => null, hear: (_: unknown): unknown => null },
-  Refused: class {
-    constructor(readonly why: string, readonly code: string | null = null) {}
+  Refused: class extends Error {
+    readonly offline = false
+    constructor(readonly why: string, readonly code: string | null = null) { super(why) }
   },
   Timeout: class {},
 }))
@@ -62,6 +63,12 @@ vi.mock('../../core/Link', () => ({
     }
   },
 }))
+
+/** What leaves in doubt whether something was done: neither is the server's no. */
+const DOUBTS: [string, () => Error, boolean][] = [
+  ['no answer', () => new Error('the line fell'), true],
+  ['a server that failed', () => new Refused('The server could not answer.', 'failed'), false],
+]
 
 const reply = (id: string, status: string, more: Record<string, Json> = {}): Record<string, Json> => ({
   id, agentId: 'a', conversationId: 'c', requestId: 'm1', status, createdAt: 1, ...more,
@@ -1067,12 +1074,12 @@ describe('the connected services', () => {
   const ids = (): string[] | undefined => store.connections?.list.map((c) => c.id)
   const people = (role: string): Promise<void> => news({ type: 'people', people: [{ id: 'me', name: 'Me', role }] })
   /** Every answer of one method waits here to be brought. */
-  const held = (name: string): { bring: (body: Json) => void; fail: (why: string) => void }[] => {
-    const answers: { bring: (body: Json) => void; fail: (why: string) => void }[] = []
+  const held = (name: string): { bring: (body: Json) => void; fail: (why: string, code?: string) => void }[] => {
+    const answers: { bring: (body: Json) => void; fail: (why: string, code?: string) => void }[] = []
     const others = line.call
     line.call = (method, params) => {
       const answer = others(method, params)
-      return method === name ? new Promise((bring, no) => answers.push({ bring, fail: (why) => no(new Refused(why)) })) : answer
+      return method === name ? new Promise((bring, no) => answers.push({ bring, fail: (why, code) => no(new Refused(why, code)) })) : answer
     }
     return answers
   }
@@ -1323,10 +1330,10 @@ describe('the connected services', () => {
     { name: 'removeConnection', act: () => store.removeConnection(found('c1')), done: list(), failed: 'Não consegui remover.' },
     { name: 'setConnectionAccess', act: () => store.setConnectionAccess(found('c1'), 'a', 'write'), done: one({ access: [{ agentId: 'a', level: 'write' }] }), undone: list(), failed: 'Não consegui mudar o acesso.' },
   ]
-  test.each(actions)('$name, with its answer lost, is told by what the server has', async ({ name, act, done, undone, failed }) => {
+  test.each(actions.flatMap((action) => DOUBTS.map(([after, failure]) => ({ ...action, after, failure }))))('$name, with $after, is told by what the server has', async ({ name, act, done, undone, failed, failure }) => {
     const others = line.call
     await as('admin')
-    lost(name, done)
+    lost(name, done, failure())
     expect(await act()).toBe(true)
     expect(store.problem).toBeNull()
     expect(store.connections).toEqual(Connections.decode(done))
@@ -1335,7 +1342,7 @@ describe('the connected services', () => {
     if (undone !== undefined) {
       line.call = others
       await as('admin')
-      lost(name, undone)
+      lost(name, undone, failure())
       expect(await act()).toBe(false)
       expect(store.problem).toContain(failed)
       expect(store.connections).toEqual(Connections.decode(undone))
@@ -1346,7 +1353,7 @@ describe('the connected services', () => {
       line.call = others
       await as('admin')
       store.problem = null
-      lost(name, has)
+      lost(name, has, failure())
       expect(await act()).toBe(false)
       expect(store.problem).toBe(DOUBT)
       expect(ids()).toEqual(['c1'])
@@ -1364,17 +1371,17 @@ describe('the connected services', () => {
     expect(asked('connections')).toHaveLength(1)
   })
 
-  test('a service whose answer was lost is connected if it is new there, and else nobody knows', async () => {
+  test.each(DOUBTS)('a service that got %s is connected if it is new there, and else nobody knows', async (_, failure) => {
     const others = line.call
     const typed = { url: 'https://x.example/mcp', name: 'X', auth: 'none' }
     await as('admin')
-    lost('connectService', list('c1', 'c2'))
+    lost('connectService', list('c1', 'c2'), failure())
     expect(await store.connect({ kind: 'address' }, typed)).toEqual({ kind: 'connected' })
     expect(ids()).toEqual(['c1', 'c2'])
     for (const has of [list('c1'), undefined]) {
       line.call = others
       await as('admin')
-      lost('connectService', has)
+      lost('connectService', has, failure())
       await expect(store.connect({ kind: 'address' }, typed)).rejects.toMatchObject({ why: NOT_KNOWN })
       expect(store.changingConnection('')).toBe(false)
     }
@@ -1427,6 +1434,19 @@ describe('the connected services', () => {
     reads[0]!.fail('Not yours.')
     expect(await renamed).toBe(false)
     expect([store.connections, store.problem]).toEqual([null, null])
+  })
+
+  test('a reading the server failed at leaves what is here, and one refused takes it away', async () => {
+    await as('admin')
+    const reads = held('connections')
+    const read = store.readConnections()
+    reads[0]!.fail('The server could not answer.', 'failed')
+    await read
+    expect([ids(), store.connectionsUnread]).toEqual([['c1'], true])
+    const again = store.readConnections()
+    reads[1]!.fail('Not yours.')
+    await again
+    expect([store.connections, store.connectionsUnread]).toEqual([null, true])
   })
 
   test('of two reads at once, the older never takes the place of the newer', async () => {
@@ -1606,11 +1626,15 @@ describe('the AI accounts', () => {
     expect([ids(), store.aiUnread]).toEqual([['new'], true])
   })
 
-  test('a reading that is refused takes away what it showed', async () => {
+  test('a reading the server failed at leaves what it showed, and one refused takes it away', async () => {
     await as('admin')
     const reads = held('aiSettings')
     await news({ type: 'ai' })
-    reads[0]!.fail('Só quem administra.')
+    reads[0]!.fail('The server could not answer.', 'failed')
+    await settled()
+    expect([ids(), store.aiUnread]).toEqual([['s1'], true])
+    await news({ type: 'ai' })
+    reads[1]!.fail('Só quem administra.')
     await settled()
     expect([store.ai, store.aiUnread]).toEqual([null, true])
   })
@@ -1921,7 +1945,7 @@ describe('what an agent proposes', () => {
     expect(asked('agentReplies')).toHaveLength(3)
   })
 
-  describe('whose end could not be read', () => {
+  describe.each(DOUBTS)('whose end could not be read, after %s', (_, failure, offline) => {
     const back = async (): Promise<void> => {
       await line.hear({ kind: 'hello', client: 'y' })
       await settled()
@@ -1932,7 +1956,7 @@ describe('what an agent proposes', () => {
       decide = async () => {
         server.replies = [proposing('p2'), proposing('p1', status)]
         await line.hear({ kind: 'down' })
-        throw new Error('the line fell')
+        throw failure()
       }
       // The opening of a conversation with nothing else waiting names it no more.
       const others = line.call
@@ -1965,8 +1989,8 @@ describe('what an agent proposes', () => {
 
     test('still waiting says nothing yet, and says how it ends', async () => {
       const [p1] = store.proposals()
-      decide = () => { throw new Error('the line fell') }
-      await expect(store.decideProposal(p1!, true)).rejects.toMatchObject({ offline: true })
+      decide = () => { throw failure() }
+      await expect(store.decideProposal(p1!, true)).rejects.toMatchObject({ offline })
       await news({ type: 'agent_replies', conversationId: 'c', replies: [proposing('p2'), proposing('p1')] })
       expect(store.notice).toBeNull()
       await news({ type: 'agent_replies', conversationId: 'c', replies: [proposing('p2'), proposing('p1', 'done')] })
@@ -1975,8 +1999,8 @@ describe('what an agent proposes', () => {
 
     test('decided again, says how it ended and not that it was decided already', async () => {
       const [p1] = store.proposals()
-      decide = () => { throw new Error('the line fell') }
-      await expect(store.decideProposal(p1!, true)).rejects.toMatchObject({ offline: true })
+      decide = () => { throw failure() }
+      await expect(store.decideProposal(p1!, true)).rejects.toMatchObject({ offline })
       decide = () => {
         server.replies = [proposing('p2'), proposing('p1', 'done')]
         throw new Refused('That proposal was already decided.')
@@ -1990,7 +2014,7 @@ describe('what an agent proposes', () => {
       const others = line.call
       decide = () => {
         server.replies = [proposing('p2'), proposing('p1', 'done')]
-        throw new Error('the line fell')
+        throw failure()
       }
       line.call = (method, params) => {
         if (method === 'agentReplies') throw new Error('the line fell')
@@ -2376,7 +2400,7 @@ const REFUSED = 'Não consegui salvar a configuração.'
 const UNSURE = 'A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.'
 const PROFILE_UNSURE = 'A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar.'
 
-describe('a change whose answer never came', () => {
+describe.each(DOUBTS)('a change that got %s', (_, failure) => {
   let taken: boolean
   let reaches: boolean
   let me: Record<string, Json>
@@ -2401,7 +2425,7 @@ describe('a change whose answer never came', () => {
       } else if (name === 'setMyName' || name === 'setMyPicture') {
         if (taken) me = { ...me, ...sent }
       } else return answer
-      throw new Error('the line went')
+      throw failure()
     }
     await store.reload()
   })
@@ -2444,7 +2468,7 @@ describe('a change whose answer never came', () => {
   test('says nothing of who was here to who comes next', async () => {
     const others = line.call
     let lose = (): void => {}
-    line.call = (name, params) => (name === 'setMyName' || name === 'pauseAgents' ? new Promise((_, fail) => { const before = lose; lose = () => { before(); fail(new Error('the line went')) } }) : others(name, params))
+    line.call = (name, params) => (name === 'setMyName' || name === 'pauseAgents' ? new Promise((_, fail) => { const before = lose; lose = () => { before(); fail(failure()) } }) : others(name, params))
     const telling = store.tellAbout('Ana', 'Sales')
     const pausing = store.setPaused(true)
     await settled()
@@ -2495,7 +2519,9 @@ describe('the pause, for who is not an administrator', () => {
 
 interface LookCase { name: string; theme: string; black: boolean; steps: string[]; look: string; blackAfter: boolean; sent: string[]; refused: boolean; unsure?: boolean }
 // The same table runs on the iPhone's Core (PreferencesTests.swift).
-const LOOKS: LookCase[] = JSON.parse(readFileSync(join(import.meta.dirname, '../../../../look-cases.json'), 'utf8'))
+const TABLE: LookCase[] = JSON.parse(readFileSync(join(import.meta.dirname, '../../../../look-cases.json'), 'utf8'))
+// A server that failed leaves what a lost answer leaves.
+const LOOKS = [...TABLE, ...TABLE.filter((look) => look.steps.includes('lose')).map((look) => ({ ...look, name: `${look.name} (the server failed)`, steps: look.steps.map((step) => (step === 'lose' ? 'fail' : step)) }))]
 
 describe('the look, picked while something else happens', () => {
   test.each(LOOKS)('$name', async (look) => {
@@ -2523,6 +2549,7 @@ describe('the look, picked while something else happens', () => {
       accept: () => { take(); answer() },
       refuse: () => answer(new Refused('no')),
       lose: () => answer(new Error('the line went')),
+      fail: () => answer(new Refused('The server could not answer.', 'failed')),
       elsewhere: (theme) => { server.settings.theme = theme },
       told: () => news({ type: 'settings', settings: { workspaceName: 'Me', theme: server.settings.theme!, language: 'pt' } }),
       reload: () => store.reload(),
@@ -2602,23 +2629,23 @@ describe('the first opening', () => {
     expect(asked('createAgent').map((p) => (p as { first?: boolean }).first)).toEqual([true, undefined])
   })
 
-  test.each([
+  test.each<[string, { method: string; why: () => Error; offline: boolean } | null, boolean]>([
     ['taken', null, true],
-    ['taken, though a channel was not', { method: 'setChannelMembers', lost: false }, true],
-    ['whose answer never came', { method: 'updateAgent', lost: true }, true],
-    ['refused', { method: 'updateAgent', lost: false }, false],
+    ['taken, though a channel was not', { method: 'setChannelMembers', why: () => new Refused('no'), offline: false }, true],
+    ...DOUBTS.map(([after, why, offline]) => [`that got ${after}`, { method: 'updateAgent', why, offline }, true] as [string, { method: string; why: () => Error; offline: boolean }, boolean]),
+    ['refused', { method: 'updateAgent', why: () => new Refused('no'), offline: false }, false],
   ])('the change of an agent may be saved, or surely is not: one %s', async (_, fails, saved) => {
     const { agentFields } = await import('../../core/AgentForm')
     const others = line.call
     line.call = (name, params) => {
-      if (name === fails?.method) throw fails.lost ? new Error('the line fell') : new Refused('no')
+      if (name === fails?.method) throw fails.why()
       return others(name, params)
     }
     const a = store.agent('a')!
     const was = agentFields(a, store.conversations)
     const mayBeSaved = vi.fn()
     const saving = store.updateAgent(a, was, { ...was, role: 'Meu', channels: new Set() }, mayBeSaved)
-    await (fails === null ? saving : expect(saving).rejects.toMatchObject({ offline: fails.lost }))
+    await (fails === null ? saving : expect(saving).rejects.toMatchObject({ offline: fails.offline }))
     expect(mayBeSaved).toHaveBeenCalledTimes(saved ? 1 : 0)
   })
 })
@@ -2828,7 +2855,7 @@ describe('agents in a file', () => {
     expect([store.exportsAgents, store.importsAgents]).toEqual([false, false])
   })
 
-  test("an import whose answer never came looks for them in the team, and the server's no is a no", async () => {
+  test.each(DOUBTS)("an import that got %s looks for them in the team, and the server's no is a no", async (_, failure) => {
     const base = line.call
     const file = { size: 2, bytes: async () => new TextEncoder().encode('{}') }
     let lost: Error | InstanceType<typeof Refused> = new Refused('nome repetido')
@@ -2843,7 +2870,7 @@ describe('agents in a file', () => {
     await desk.pick(file)
     await expect(desk.confirm()).rejects.toMatchObject({ why: 'nome repetido', offline: false })
     expect(desk.unsure).toBe(false)
-    lost = new Error('timeout')
+    lost = failure()
     await desk.confirm()
     expect([desk.unsure, desk.done]).toEqual([true, null])
     team = [...team, { id: 'n1', name: 'Faro', handle: 'faro' }]

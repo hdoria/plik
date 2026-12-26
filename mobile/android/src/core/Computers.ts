@@ -72,7 +72,7 @@ type Said = ComputersView | readonly string[]
  * The agents' computers as the server last said them, and the changes to who may use one. (Computers.swift)
  */
 export class ComputerBook {
-  /** The last reading failed: what was said before stays, unless the server refused it. */
+  /** The last reading failed: what was said before stays, unless the server said no to it. */
   lost = false
 
   private said: Said | null = null

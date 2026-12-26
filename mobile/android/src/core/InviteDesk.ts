@@ -3,13 +3,17 @@ import type { JSON } from './Models'
 import { asServerKeeps } from './Names'
 import { Reread } from './Reread'
 
-/** Who asks the server (the Store). What it throws says in `offline` whether the answer never came: only then may the thing have been done. */
+/** Who asks the server (the Store). What it throws says in `offline` whether the answer never came, and in `code` which one came (`refused`). */
 export interface InviteLine {
   request(method: string, params: Record<string, JSON>): Promise<JSON | null>
 }
 
-/** The server's no: what was asked wasn't done. Anything else (no answer, or one that can't be read) leaves it in doubt. */
-export const refused = (e: unknown): boolean => e instanceof Error && 'offline' in e && e.offline === false
+/**
+ * The server's no: what was asked wasn't done, or isn't this person's to see. Anything else leaves it in doubt: no answer,
+ * one that can't be read, or a server that failed (FAILED in src/shared/rpc.ts), which doesn't know how far it went.
+ * An older server doesn't say that it failed, and its failure still reads as a no.
+ */
+export const refused = (e: unknown): boolean => e instanceof Error && 'offline' in e && e.offline === false && !('code' in e && e.code === 'failed')
 
 /** The server's no because the invite isn't open: used, cancelled, or with another link by now. */
 const notOpen = (e: unknown): boolean => refused(e) && e instanceof Error && 'code' in e && e.code === 'not-found'

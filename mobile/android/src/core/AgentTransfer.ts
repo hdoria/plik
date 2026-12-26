@@ -244,12 +244,6 @@ async function textOf(source: FileSource): Promise<string> {
   return text
 }
 
-/**
- * The server's no, explained: nothing was saved. One that failed (FAILED in src/shared/rpc.ts) answers too, and
- * doesn't know how far it went: that is a doubt, as when no answer comes.
- */
-const explained = (e: unknown): boolean => refused(e) && !(e instanceof Error && 'code' in e && e.code === 'failed')
-
 /** An import sent: the same file, asked again with the same `clientId`, comes in once. */
 interface Sent {
   readonly clientId: string
@@ -327,7 +321,7 @@ export class ImportDesk {
       this.finish(rows(obj(answer)?.agents).map((a) => ({ id: word(a.id), name: word(a.name) })))
     } catch (e) {
       if (turn !== this.turn) return
-      if (explained(e)) {
+      if (refused(e)) {
         // Said of this try alone: in doubt over one before it, the doubt stays, and so does the id.
         this.sending = false
         this.changed()

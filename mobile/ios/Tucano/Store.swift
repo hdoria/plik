@@ -1013,26 +1013,26 @@ final class Store: PreferenceKeeper {
         let visit = visit
         let ended = try await deciding.run(p.id) { () async throws -> Decided? in
             let doubted = replyBook.trust(p.id)
-            var refused: Error?
-            do { try await request("decideApproval", decision) } catch { refused = error }
+            var failed: Error?
+            do { try await request("decideApproval", decision) } catch { failed = error }
             guard visit == self.visit, !self.lost(reply.conversationId) else { return nil }
-            replyBook.decided(reply.conversationId, reply: refused == nil ? reply.id : nil)
+            replyBook.decided(reply.conversationId, reply: failed == nil ? reply.id : nil)
             repliesChanged(reply.conversationId)
-            let (known, now) = await readBack(accepted: refused == nil) {
+            let (known, now) = await readBack(accepted: failed == nil) {
                 visit == self.visit ? await loadReplies(reply.conversationId) : .failed // which reads nothing of a lost conversation
             } now: {
                 replyBook.proposal(reply.conversationId, p.id)
             }
             guard visit == self.visit, !self.lost(reply.conversationId) else { return nil }
-            let lost = (refused as? Refusal)?.offline == true
+            let lost = (failed as? Refusal).map { !refused($0) } ?? false
             // The answer to this one was lost, or to one before it: it may have been decided, and how it is now says so.
-            if let now, !now.waits, refused == nil || lost || doubted {
+            if let now, !now.waits, failed == nil || lost || doubted {
                 ownWords[p.id] = nil
                 return .ended(now)
             }
-            if refused == nil || lost || doubted { replyBook.doubt(reply.conversationId, p.id) }
-            if let refused, !lost || (known && now?.waits == true) { throw refused }
-            if refused == nil { ownWords[p.id] = nil }
+            if failed == nil || lost || doubted { replyBook.doubt(reply.conversationId, p.id) }
+            if let failed, !lost || (known && now?.waits == true) { throw failed }
+            if failed == nil { ownWords[p.id] = nil }
             return .unconfirmed
         }
         return ended ?? nil
@@ -1258,7 +1258,7 @@ final class Store: PreferenceKeeper {
             var p = f.creation(handleTyped: handleTyped)
             if first { p["first"] = .bool(true) }
             return try await request("createAgent", p, as: Agent.self).id
-        } catch let r as Refusal where r.offline {
+        } catch let r as Refusal where !refused(r) {
             if visit == self.visit { lostCreation = LostCreation(asked: f, before: before) }
             throw r
         } catch let r as Refusal where nameTaken(r) {
@@ -1273,10 +1273,10 @@ final class Store: PreferenceKeeper {
     /// Gives an agent in test to the team: true once it has it, false when there is nothing to say.
     func releaseAgent(_ id: String) async throws -> Bool { try await agentReleases.release(id) }
     /// Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves. `mayBeSaved`:
-    /// the server took the change, or its answer never came. Not called for one it refused.
+    /// the server took the change, or nobody knows. Not called for one it refused.
     func updateAgent(_ id: String, from was: AgentFields, to now: AgentFields, mayBeSaved: () -> Void = {}) async throws {
         if let p = now.changes(id, since: was) {
-            do { try await sendAgent(p) } catch let r as Refusal where r.offline {
+            do { try await sendAgent(p) } catch let r as Refusal where !refused(r) {
                 mayBeSaved()
                 throw r
             }
@@ -1360,14 +1360,14 @@ final class Store: PreferenceKeeper {
     /// What the server has now, shown unless something asked for after it already is. Neither a list nor a no: there was no answer.
     private func askConnections() async -> (list: Connections?, refused: Bool) {
         let session = connectionWork.session, place = connectionWork.turn()
-        var now: Connections?, refused = false
+        var now: Connections?, no = false
         do { now = try await link.call("connections", as: Connections.self) }
         // A no is about who asks: nothing stays. Without an answer, what's here does, and the screen says that it may be old.
-        catch Link.Failure.refused { refused = true } catch {}
-        guard !stopped, session == connectionWork.session, connectionWork.stands(place) else { return (now, refused) }
+        catch { no = refused(error) }
+        guard !stopped, session == connectionWork.session, connectionWork.stands(place) else { return (now, no) }
         connectionsUnread = now == nil
-        if now != nil || refused { connections = now }
-        return (now, refused)
+        if now != nil || no { connections = now }
+        return (now, no)
     }
 
     /// Being changed now: the service itself, or what one agent may do with it.
@@ -1382,7 +1382,7 @@ final class Store: PreferenceKeeper {
         do {
             let done = try await change()
             return connectionWork.changed(key, in: session) ? done : nil
-        } catch let lost as Refusal where lost.offline && session == connectionWork.session {
+        } catch let lost as Refusal where !refused(lost) && session == connectionWork.session {
             let has = await askConnections()
             guard connectionWork.changed(key, in: session), !has.refused else { return nil }
             switch what.went(by: has.list) {
@@ -1487,13 +1487,13 @@ final class Store: PreferenceKeeper {
     func readAi() async {
         guard phase == .live, let reach = aiReach, reach == aiFor, aiWork.read() else { return }
         let session = aiWork.session
-        var read: AiHere?, refused = false
+        var read: AiHere?, no = false
         do {
             read = reach == .installation ? try AiHere(installation: await link.call("aiSettings") ?? .null) : try AiHere(own: await link.call("myAiAccounts") ?? .null)
-        } catch { if case Link.Failure.refused = error { refused = true } }
+        } catch { no = refused(error) }
         guard let again = aiWork.ended(in: session), !stopped else { return }
         // Refused, it isn't this person's to see. With no answer, what's here stays, and the screen says that it may be old.
-        if refused { ai = nil }
+        if no { ai = nil }
         aiUnread = read == nil
         if let read { ai = read }
         if again { await readAi() }

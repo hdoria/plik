@@ -5,6 +5,8 @@ import { Agent, type JSON } from '../Models'
 /** A no in the server's own words, and an answer that never came: what the Store throws. */
 const no = Object.assign(new Error('no'), { offline: false })
 const silence = Object.assign(new Error('silence'), { offline: true })
+/** The server failed on the way: it answered, and that is no word on who may see them. */
+const broken = Object.assign(new Error('broken'), { offline: false, code: 'failed' })
 
 const runner = (p: Record<string, JSON> = {}): Record<string, JSON> => ({
   connected: true, id: 'r', name: 'Main', ready: 2, refused: 0, silent: 0, ...p,
@@ -79,15 +81,15 @@ describe('what an administrator sees', () => {
     expect(methods()).toEqual(['agentComputers', 'agentComputers'])
   })
 
-  test('a reading that failed keeps the last one and says so; the next one clears it', async () => {
+  test.each([['with no answer', silence], ['by the server', broken]])('a reading that failed %s keeps the last one and says so; the next one clears it', async (_, why) => {
     void book.read()
-    await failed(1, silence)
+    await failed(1, why)
     expect([book.view, book.lost]).toEqual([null, true])
     void book.read()
     await said(2, view(['vera']))
     expect([book.allows('vera'), book.lost]).toEqual([true, false])
     book.news()
-    await failed(3, silence)
+    await failed(3, why)
     expect([book.allows('vera'), book.lost]).toEqual([true, true])
   })
 

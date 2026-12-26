@@ -27,7 +27,7 @@ vi.mock('../../app/Offline', () => ({
 vi.mock('../Link', () => ({
   Link: class {
     call = call
-    static Failure = { Refused: class { constructor(readonly why: string, readonly code: string | null = null) {} }, SignedOut: class {}, Timeout: class {} }
+    static Failure = { Refused: class extends Error { readonly offline = false; constructor(readonly why: string, readonly code: string | null = null) { super(why) } }, SignedOut: class {}, Timeout: class {} }
   },
 }))
 
@@ -154,12 +154,16 @@ test('an agent this person does not see is made, and nothing says it went into a
   expect(store.problem).toBe('%@ foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.|Ana')
 })
 
-test('asked again after an answer that never came, the agent already made is the one used', async () => {
-  const lost = () => { throw new Error('offline') }
+// A server that failed may have made it too.
+test.each([
+  ['an answer that never came', () => new Error('offline'), true],
+  ['a failure of the server', () => new Link.Failure.Refused('The server could not answer.', 'failed'), false],
+])('asked again after %s, the agent already made is the one used', async (_, failure, offline) => {
+  const lost = () => { throw failure() }
   const ana = { id: 'novo', name: 'Ana', handle: 'ana', color: 'teal', instructions: 'Escreva.' }
   const { store, sent } = await open(team(manager), { createAgent: lost }, joined(ana))
   const f: AgentFields = { ...newAgent, name: 'Ana', handle: 'ana', instructions: 'Escreva.', channels: new Set(['c2']) }
-  await expect(store.createAgent(f, false)).rejects.toMatchObject({ offline: true })
+  await expect(store.createAgent(f, false)).rejects.toMatchObject({ offline })
   expect(await store.createAgent({ ...f, role: 'Redatora' }, false)).toBe('novo')
   expect(sent).toEqual([
     ['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: 'Escreva.' }],
