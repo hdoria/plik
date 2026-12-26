@@ -174,6 +174,13 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp arrivals on Pos
     await wa.receive(id, { ...incoming, id: 'quote', fromMe: true, content: long })
     await wa.receive(id, { ...incoming, id: 'long', content: long, quoted: { id: 'quote', fromMe: true, content: incoming.content } })
     expect(await run(s => s.message(id, chat, 'long'))).toMatchObject({ text: 'x'.repeat(8_000), quoted: { id: 'quote', text: 'x'.repeat(200) } })
+    // An emoji the cut falls in goes whole, on arrival and in an edit.
+    const emoji: LinkContent = { type: 'text', text: `${'x'.repeat(7999)}😀` }
+    const whole = { text: 'x'.repeat(7999) }
+    await wa.receive(id, { ...incoming, id: 'emoji', content: emoji })
+    await expect(run(async s => await s.message(id, chat, 'emoji'))).resolves.toMatchObject(whole)
+    await wa.receive(id, { ...edit, target: 'long', content: emoji })
+    await expect(run(async s => await s.message(id, chat, 'long'))).resolves.toMatchObject(whole)
     await wa.receive(id, { ...incoming, id: 'orphan', quoted: { id: 'unknown', fromMe: false, content: incoming.content } })
     expect(await run(s => s.message(id, chat, 'orphan'))).toMatchObject({ quoted: { id: 'unknown', text: '' } })
   })

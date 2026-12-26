@@ -166,7 +166,8 @@ function linkSource(url: URL, page: LinkRead | undefined): Contribution | undefi
   if (!page || 'blocked' in page || !page.text.trim()) {
     return undefined
   }
-  const title = clip(cleanTitle(page.title), 200, 800) || clip(url.hostname, 200, 800)
+  // A site may cut its title in the middle of an emoji: the half it leaves isn't kept.
+  const title = clip(cleanTitle(page.title.replaceAll(/\p{Surrogate}/gu, '')), 200, 800) || clip(url.hostname, 200, 800)
   return { kind: 'link', title, body: textOf(page.text, WIKI_LIMITS.body).trim(), url: url.href, data: null }
 }
 

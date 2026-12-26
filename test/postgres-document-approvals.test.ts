@@ -13,6 +13,7 @@ import pg from 'pg'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
+import { EVENT_NOTE_MAX, NOTE_MAX } from '../src/core/postgres/document-approvals'
 import { PostgresDocuments } from '../src/core/postgres/documents'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { Refusal } from '../src/core/postgres/refusal'
@@ -177,6 +178,13 @@ describe.skipIf(!PROOF)('approval in team folders on PostgreSQL', () => {
     const back = await docs.decide(FIXTURE.owner, { id: first.id, ok: false, note: '  Faltou a cláusula\u0007 fictícia  ', version: 3 })
     expect(back).toMatchObject({ status: 'draft', officialVersion: 2, statusNote: 'Faltou a cláusula  fictícia' })
     expect((await docs.history(ana, first.id)).events.at(-1)).toMatchObject({ action: 'changes-asked', detail: 'Faltou a cláusula  fictícia' })
+    // A note that is cut, here and in the history, ends before the emoji the cut falls in.
+    const [short, middle] = ['x'.repeat(EVENT_NOTE_MAX - 1), 'y'.repeat(NOTE_MAX - EVENT_NOTE_MAX - 2)]
+    const other = await docs.add(ana, { folderId: first.folderId, name: 'nota.txt', data: b64('Texto fictício') })
+    const long = await docs.decide(FIXTURE.owner, { id: other.id, ok: false, note: `${short}😀${middle}😀 fim`, version: 1 })
+    expect(long.statusNote).toBe(`${short}😀${middle}`)
+    const { events } = await docs.history(ana, other.id)
+    expect(events.at(-1)).toMatchObject({ action: 'changes-asked', detail: short })
     // The editor answers with a new version, which waits again; restoring an older one is a save too.
     const fourth = await version(ana, back, 'Versão 4 fictícia')
     expect(fourth).toMatchObject({ version: 4, status: 'review', officialVersion: 2, statusNote: '' })

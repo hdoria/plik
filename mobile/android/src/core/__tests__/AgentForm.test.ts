@@ -6,6 +6,7 @@ import {
   withAvatar, withColor, withWiki,
 } from '../AgentForm'
 import { AGENT_MEMORY_LIMIT } from '../AgentMemories'
+import { noChoice } from '../ChannelAgents'
 import { Agent, Conversation, Person, parseJSON } from '../Models'
 
 const lia = Agent.decode(parseJSON(`{
@@ -14,21 +15,20 @@ const lia = Agent.decode(parseJSON(`{
   "ai": {"provider": "openai", "model": "gpt-6-luna", "account": "c1"}, "modelId": "", "limit": 0, "grants": {}
 }`))
 const channel = (id: string, members: string[], more: object = {}) => new Conversation({ id, name: id, members, ...more })
-const conversations = [channel('geral', ['a1', 'a2']), channel('vendas', ['a2']), new Conversation({ id: 'dm', kind: 'dm', name: 'a1', members: ['a1'] })]
-const was = agentFields(lia, conversations)
+const was = agentFields(lia)
 
 test('an agent opens as it is', () => {
   expect(was).toEqual({
     name: 'Lia', handle: 'lia', role: 'Pesquisa', instructions: 'Pesquise.', effort: 'medium', web: true,
     look: { color: 'teal', customColor: '#112233', avatar: { id: 'controller' }, avatarFinish: 'felt' },
     ai: { provider: 'openai', model: 'gpt-6-luna', account: 'c1' },
-    channels: new Set(['geral']),
+    channels: noChoice,
     wiki: 'none', testing: false,
   })
 })
 
 test('nothing changed, nothing sent', () => {
-  expect(changes('a1', was, agentFields(lia, conversations))).toBeNull()
+  expect(changes('a1', was, agentFields(lia))).toBeNull()
   expect(changes('a1', was, { ...was, name: ' Lia ', handle: '' })).toBeNull()
 })
 
@@ -68,7 +68,7 @@ test('a new agent starts in test and without the wiki, and each choice is sent o
 })
 
 test('what an agent reads of the wiki changes only when the person changes it', () => {
-  const reading = (wiki: string) => agentFields(Agent.decode({ id: 'a', wiki }), [])
+  const reading = (wiki: string) => agentFields(Agent.decode({ id: 'a', wiki }))
   const [none, read, newer] = ['none', 'read', 'write'].map(reading)
   expect([none, read, newer].map(readsWiki)).toEqual([false, true, false])
   expect([none, read, newer].map(wikiKnown)).toEqual([true, true, false])
@@ -80,7 +80,7 @@ test('what an agent reads of the wiki changes only when the person changes it', 
 })
 
 test('from a wiki choice the app does not know, not reading is one choice away, and so is leaving it', () => {
-  const newer = agentFields(Agent.decode({ id: 'a', wiki: 'write' }), [])
+  const newer = agentFields(Agent.decode({ id: 'a', wiki: 'write' }))
   expect(wikiChoices(newer)).toEqual(['write', 'none', 'read'])
   expect(wikiChoices(newer).map((wiki) => changes('a', newer, { ...newer, wiki }))).toEqual([null, { id: 'a', wiki: 'none' }, { id: 'a', wiki: 'read' }])
   // Known, it is on or off.
@@ -102,17 +102,15 @@ test('an agent in test is shown so while it is on the team, not in the archive',
   expect([agent({ testing: true }), agent({ testing: true, archived: true }), agent({})].map(shownInTest)).toEqual([true, false, false])
 })
 
-test('a channel keeps its other agents, those that came in while the form was open too', () => {
-  const now = { ...was, channels: new Set(['vendas']) }
-  const later = [channel('geral', ['a1', 'a2', 'a3']), channel('vendas', ['a2', 'a4'])]
-  expect(channelChanges('a1', was, now, later)).toEqual([
-    { id: 'geral', agentIds: ['a2', 'a3'] },
-    { id: 'vendas', agentIds: ['a2', 'a4', 'a1'] },
-  ])
+test('a channel is told only that this agent comes in or goes out', () => {
+  const now = { ...was, channels: { add: ['vendas'], remove: ['geral'] } }
+  const [comes, goes] = [{ add: ['a1'], remove: [] }, { add: [], remove: ['a1'] }]
+  const dm = new Conversation({ id: 'vendas', kind: 'dm', name: 'a2', members: ['a2'] })
+  expect(channelChanges('a1', now, [channel('geral', ['a1', 'a2']), channel('vendas', ['a2', 'a4']), dm])).toEqual([{ id: 'geral', choice: goes }, { id: 'vendas', choice: comes }])
   // Asked again after half of it went through: only what is missing.
-  expect(channelChanges('a1', was, now, [channel('geral', ['a2']), channel('vendas', ['a2'])])).toEqual([{ id: 'vendas', agentIds: ['a2', 'a1'] }])
+  expect(channelChanges('a1', now, [channel('geral', ['a2']), channel('vendas', ['a2'])])).toEqual([{ id: 'vendas', choice: comes }])
   // What the person didn't touch isn't theirs to put back.
-  expect(channelChanges('a1', was, was, [channel('geral', ['a2'])])).toEqual([])
+  expect(channelChanges('a1', was, [channel('geral', ['a2']), channel('vendas', ['a1'])])).toEqual([])
 })
 
 test('a channel is changed by its maker, and by an administrator when it is open to everyone', () => {
@@ -229,7 +227,7 @@ test.each<[string, Partial<AgentFields>, object]>([
   // Not when only one of the two changed it, nor when both did the same.
   expect(overwritten(was, now(mine), lia)).toEqual([])
   expect(overwritten(was, was, theirs(other))).toEqual([])
-  expect(overwritten(was, agentFields(theirs(other), conversations), theirs(other))).toEqual([])
+  expect(overwritten(was, agentFields(theirs(other)), theirs(other))).toEqual([])
 })
 
 test('all that would be lost is told at once, and what each one changed apart is not', () => {
@@ -262,7 +260,7 @@ test('one emoji is not another', () => {
 test('what the person chose to replace is asked no more, and what changed after they chose is', () => {
   const mine = now({ role: 'Meu', instructions: 'As minhas.' })
   const seen = theirs({ role: 'Dela' })
-  const known = agreed(agentFields(seen, []), ['role'])
+  const known = agreed(agentFields(seen), ['role'])
   expect(overwritten(was, mine, seen, known)).toEqual([])
   expect(overwritten(was, mine, theirs({ role: 'Dela', instructions: 'As dela.' }), known)).toEqual(['instructions'])
   expect(overwritten(was, mine, theirs({ role: 'Outra vez' }), known)).toEqual(['role'])
@@ -274,7 +272,7 @@ test('what the question did not name is still asked about when the person change
   const shown = overwritten(was, mine, current)
   expect(shown).toEqual(['instructions'])
   // Saving failed, and then the role is changed too.
-  const known = agreed(agentFields(current, []), shown)
+  const known = agreed(agentFields(current), shown)
   expect(overwritten(was, { ...mine, role: 'Meu' }, current, known, mine)).toEqual(['role'])
 })
 
@@ -306,7 +304,7 @@ test('an agent made and not shown is a matter of access only when the agents wer
   const f = { ...newAgent, name: 'Ana' }
   expect(unseen(f, true)).toBe('no-access')
   expect(unseen(f, false)).toBe('not-read')
-  expect(unseen({ ...f, channels: new Set(['c']) }, false)).toBe('not-read-nor-placed')
+  expect(unseen({ ...f, channels: { add: ['c'], remove: [] } }, false)).toBe('not-read-nor-placed')
   // In test, it would go into no channel.
-  expect(unseen({ ...f, testing: true, channels: new Set(['c']) }, false)).toBe('not-read')
+  expect(unseen({ ...f, testing: true, channels: { add: ['c'], remove: [] } }, false)).toBe('not-read')
 })

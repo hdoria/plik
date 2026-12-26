@@ -1109,6 +1109,50 @@ describe('what goes up', () => {
     ])
   })
 
+  describe("a channel's agents, changed", () => {
+    const old = 'Invalid request (agentIds).'
+    /** The server says no to the change, and takes the whole list. */
+    const refuses = (no: unknown): void => {
+      const others = line.call
+      line.call = (method, params) => {
+        const answer = others(method, params)
+        if (method === 'setChannelMembers' && !('agentIds' in (params as object))) throw no
+        return answer
+      }
+    }
+    const change = { add: ['b'], remove: ['gone'] }
+    beforeEach(async () => {
+      server.snapshot = { conversations: [{ id: 'c', kind: 'channel', name: 'team', members: ['a', 'gone'] }] }
+      await store.reload()
+      // Someone else puts one in, after the screen opened.
+      await news({ type: 'conversation', conversation: { id: 'c', kind: 'channel', name: 'team', members: ['a', 'gone', 'later'] } })
+      server.calls = []
+    })
+
+    test('go up as who comes in and who goes out', async () => {
+      await store.changeAgents('c', change)
+      expect(sent()).toEqual([['setChannelMembers', { id: 'c', ...change }]])
+    })
+
+    test('go whole to a server from before that, with who someone else put in', async () => {
+      refuses(new Refused(old))
+      await store.changeAgents('c', change)
+      expect(sent()).toEqual([['setChannelMembers', { id: 'c', ...change }], ['setChannelMembers', { id: 'c', agentIds: ['a', 'later', 'b'] }]])
+    })
+
+    test.each([
+      ['is refused to this person', new Refused('no'), { why: 'no', offline: false }],
+      ['has no answer', new Error('the line fell'), { offline: true }],
+      ['takes too long', new Timeout(), { offline: true }],
+      ['is of a channel that is gone', new Refused(old), { why: old }],
+    ])('go once when it %s', async (which, no, said) => {
+      if (which.includes('gone')) await news({ type: 'conversation_removed', id: 'c' })
+      refuses(no)
+      await expect(store.changeAgents('c', change)).rejects.toMatchObject(said)
+      expect(asked('setChannelMembers')).toEqual([{ id: 'c', ...change }])
+    })
+  })
+
   test("a channel's summary is read as it is now, and changed with the time it was read at", async () => {
     server.methods = [...server.methods!, 'channelSummary']
     server.answers.channelSummary = { text: 'So far', updatedAt: 7, until: 3, canEdit: true }
@@ -2998,9 +3042,9 @@ describe('the first opening', () => {
       return others(name, params)
     }
     const a = store.agent('a')!
-    const was = agentFields(a, store.conversations)
+    const was = agentFields(a)
     const mayBeSaved = vi.fn()
-    const saving = store.updateAgent(a, was, { ...was, role: 'Meu', channels: new Set() }, mayBeSaved)
+    const saving = store.updateAgent(a, was, { ...was, role: 'Meu', channels: { add: [], remove: ['c'] } }, mayBeSaved)
     await (fails === null ? saving : expect(saving).rejects.toMatchObject({ offline: fails.lost }))
     expect(mayBeSaved).toHaveBeenCalledTimes(saved ? 1 : 0)
   })

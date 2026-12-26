@@ -12,8 +12,13 @@ describe('the opening screen', () => {
     expect(html).toContain('<p class="boot-wait__title">Carregando seu Tucano</p>')
     expect(html).toContain('class="boot-wait__bar"')
     expect(html).toContain('<p class="boot-wait__slow">Está demorando mais que o normal.</p>')
-    expect(bootScreen({ title: 't', slow: 's', isSlow: true })).toContain('class="boot-wait is-slow"')
     expect(bootScreen({ title: 't', slow: 's', fade: false })).toContain('class="boot-wait boot-wait--now"')
+  })
+
+  it('has the slow-connection word come in by itself, once the class says it is slow', () => {
+    const css = readFileSync(new URL('../src/renderer/src/styles.css', import.meta.url), 'utf-8')
+    expect(css).toMatch(/\.boot-wait__slow \{[^}]*opacity: 0;\s+transition: opacity /u)
+    expect(css).toMatch(/\.boot-wait\.is-slow \.boot-wait__slow \{\s+opacity: 1;/u)
   })
 
   it('escapes its texts', () => {
