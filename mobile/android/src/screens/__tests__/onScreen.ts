@@ -50,6 +50,9 @@ export interface Props {
   children?: ReactNode
   title?: string
   label?: string
+  text?: string
+  placeholder?: string
+  confirmEnabled?: boolean
   enabled?: boolean
   numberOfLines?: number
   maxLength?: number
