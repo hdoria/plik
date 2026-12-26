@@ -420,6 +420,53 @@ export interface PhoneInviteDesk {
   revoke: (invite: PhoneInvite) => Promise<string | null>;
 }
 
+/** The link that lets several people in, as the phone reads it. */
+export interface PhoneSharedInvite {
+  createdBy: string;
+  id: string;
+  joined: number;
+  status: string;
+  teams: readonly string[];
+}
+
+/** Where a phone makes and turns off the link for several people. */
+export interface PhoneSharedInviteDesk {
+  follow: (rights: object | null) => void;
+  lost: boolean;
+  make: (
+    draft: object,
+    opened: object,
+    now: object,
+    here: { agents: never[]; channels: never[]; teams: readonly object[] },
+    seen: PhoneSharedInvite | null
+  ) => Promise<{ link: string } | null>;
+  read: () => Promise<void>;
+  state: {
+    available: boolean;
+    ended: string | null;
+    link: PhoneSharedInvite | null;
+  } | null;
+  turnOff: (link: PhoneSharedInvite) => Promise<void>;
+}
+
+/** What the server says to someone coming in by an invite. */
+export type PhoneJoinDoor = Record<
+  "ask" | "join" | "joinOne" | "read" | "use",
+  (...asked: never[]) => Promise<unknown>
+>;
+
+/** An invite's link opened on a phone. */
+export interface PhoneJoinDesk {
+  close: () => void;
+  enter: (code: string) => Promise<{ joined: boolean; key: string } | null>;
+  invited: { by: string | null; joinsAs: string | null } | null;
+  join: (name: string) => Promise<{ joined: boolean; key: string } | null>;
+  open: () => Promise<void>;
+  problem: { kind: string } | null;
+  sendCode: (email: string) => Promise<void>;
+  step: string;
+}
+
 export interface PhoneApp {
   Agent: { decode: (json: unknown) => PhoneAgent };
   AgentReply: { list: (json: unknown) => PhoneReply[] };
@@ -446,6 +493,7 @@ export interface PhoneApp {
   InviteDraft: new (fields: { name?: string; teams?: string[] }) => object;
   InviteRights: { decode: (json: unknown) => object };
   InviteTeam: { list: (json: unknown) => readonly object[] };
+  JoinDesk: new (door: PhoneJoinDoor) => PhoneJoinDesk;
   Link: {
     Failure: { Refused: new (why: string) => Error };
     new (
@@ -461,9 +509,14 @@ export interface PhoneApp {
     agentId: string | null
   ) => PhoneShelf;
   Pairing: {
+    parse: (link: string) => { invite: string | null; origin: string } | null;
     join: (origin: string, invite: string, name: string) => Promise<string>;
     redeem: (origin: string, code: string, name: string) => Promise<string>;
   };
+  SharedInviteDesk: new (
+    line: Pick<PhoneStore, "request">,
+    origin: string
+  ) => PhoneSharedInviteDesk;
   SignInDesk: new (line: {
     request: (method: string, params: object) => Promise<unknown>;
   }) => PhoneSignInDesk;
@@ -507,6 +560,11 @@ export interface PhoneApp {
     target: PhoneServiceTarget,
     typed: Record<string, string>
   ) => Record<string, unknown>;
+  serverJoinDoor: (
+    origin: string,
+    invite: string,
+    phone: { device: string; lang: () => string }
+  ) => PhoneJoinDoor;
   /** Every file the app wrote, by its path. */
   disk: Map<string, string>;
   fetchHttp: PhoneHttp;
@@ -549,6 +607,9 @@ const FROM = {
   "core/AiAccounts.ts": ["AiHere"],
   "core/InviteDesk.ts": ["InviteDesk"],
   "core/Invites.ts": ["InviteDraft", "InviteRights", "InviteTeam"],
+  "core/JoinDesk.ts": ["JoinDesk"],
+  "core/JoinDoor.ts": ["serverJoinDoor"],
+  "core/SharedInviteDesk.ts": ["SharedInviteDesk"],
   "core/SignInDesk.ts": ["SignInDesk"],
   "core/index.ts": [
     "Agent",
