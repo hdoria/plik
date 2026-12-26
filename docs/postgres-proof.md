@@ -142,7 +142,7 @@ Across both installations, `verify` checks that ids, server keys, passwords, vol
 
 The server accepts an invite in one transaction.
 
-1. Take the administration lock, then lock the invite row if the code is unused, unrevoked and within its week. Recheck the issuer's permissions and each selected resource.
+1. Take the administration lock, then lock the invite row if the code is unused, unrevoked and within its week. Recheck the issuer's permissions and each selected resource. Where the installation sends email, refuse an invite made for an address that this request did not prove.
 2. Check the name under a transaction lock that every join takes, so two invites never give the same name.
 3. Write the person with their access and preferences, mark the invite used, write the person's key (its hash only) and the `person.joined` activity entry.
 4. Commit. Only then is the `notify` listener told who joined. It never hears a key, a code or a hash.

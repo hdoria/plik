@@ -2,7 +2,7 @@
 
 **Decisão de 26/12/2026.** Quem é dono ou admin pode criar um link que várias pessoas usam para entrar. Cada uma confirma o próprio e-mail com um código, diz o nome uma vez e entra como membro, com uma conta só dela. O link vale 7 dias, traz até 100 pessoas e pode ser desligado na hora ([#727](https://github.com/hdoria/popos/issues/727)).
 
-O convite de uma pessoa continua como era, agora sempre com e-mail nas instalações que enviam e-mail ([0013](0013-entrada-por-e-mail.md)).
+O convite de uma pessoa continua à parte. Nas instalações que enviam e-mail ele leva o endereço dela e [pede o código que chega nele](0013-entrada-por-e-mail.md#o-link-de-um-convite).
 
 ## As regras
 

@@ -168,7 +168,7 @@ Leave out the security and the port: the defaults are `starttls` on 587, one of 
 
 ### Who has an address
 
-Each person puts their own address on their account, in **Pessoas e papéis** (People and roles), and confirms it with a code. An administrator can't do it for them. An invite for one person carries their address, which is required here: that person signs in with it, says their name and is in. An invite made without one before this rule works until it expires, and making another link for it asks for the address.
+Each person puts their own address on their account, in **Pessoas e papéis** (People and roles), and confirms it with a code. An administrator can't do it for them. An invite for one person carries their address, which is required here: that person signs in with it, or opens the invite's link, types the code sent to that address, says their name and is in. An invite made without one before this rule works until it expires, and making another link for it asks for the address.
 
 With `TUCANO_URL` set to the address people open, that invite also goes by email. An address that only the server itself answers doesn't count: `http://127.0.0.1:7337`, which `docker-compose.yml` fills in when you leave it out, or `localhost`. The message says where to go and that a code will come, without the invite's link, who made it or anything they typed. The list of invites says whether it is being sent, was sent or couldn't be confirmed as sent, and **Make another link** sends it again and cancels the link before it. One address gets at most 3 of them an hour and 6 a day, and one person sends at most 30 an hour and 100 a day. Past that, or without such a `TUCANO_URL`, whoever made the invite sends its link. "Sent" means that the mail server took the message.
 
@@ -216,8 +216,8 @@ The owner can connect the company's identity provider, any that speaks OpenID Co
 | Microsoft Entra ID | `https://login.microsoftonline.com/<tenant id>/v2.0`, with the tenant's id and not `common` |
 | Okta | `https://<your org>.okta.com` |
 
-- **An invite made for an email** takes only an account whose email the provider says it checked (the `email_verified` claim), and that email becomes the person's here. They can start from the invite's link or from the sign-in page. An invite without an email takes any account of whoever has its link, unless the provider says it checked an email that is already someone's here. The invite's own form, with only a name, still works.
-- Microsoft Entra ID usually doesn't send `email_verified`. Where the server sends no email, make those invites without an address and send their link. Where it does, every invite has an address, so people come in with the code or the link and link the account after they are in.
+- **An invite made for an email** takes only an account whose email the provider says it checked (the `email_verified` claim), and that email becomes the person's here. They can start from the invite's link or from the sign-in page. An invite without an email takes any account of whoever has its link, unless the provider says it checked an email that is already someone's here. The invite can still be accepted without that account: with the code sent to its email, or with only a name where the server sends no email or the invite has none.
+- Microsoft Entra ID usually doesn't send `email_verified`. Where the server sends no email, make those invites without an address and send their link. Where it does, every invite has an address, so people come in with the code and link the account after they are in.
 - **Turning someone off in the provider doesn't take them out of here.** Their devices stay signed in. [Suspend](postgres-suspension.md) or remove them here too.
 - Whoever runs the provider can sign in as anyone who linked an account.
 - Changing the provider's address or the client's id undoes every link, and each person links theirs again. A new secret for the same client keeps them.
@@ -259,7 +259,7 @@ The three lines after it carry the same code, and the first one used spends it:
 
 The app trades the code for a key of its own, and the code stops working. A code made by `pair` without a name is the owner's. Once signed in, **Settings › People › Connect a phone** makes a code for whoever is signed in: each person connects their own phone, as themselves. The app needs the server on HTTPS (a reverse proxy, below), or on `127.0.0.1` while testing.
 
-Someone you invite can also open the invite link in the app: one page shows the team, who invited them and their name already filled in, and they're in.
+Someone you invite can also open the invite link in the app: it shows who invited them, asks for the code sent to their email when the server sends email, has their name already filled in, and they're in.
 
 ## Reaching it
 
@@ -365,7 +365,7 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 |---|---|
 | `GET /brand.json`, `/brand.css`, `/manifest.webmanifest` and `/brand/*` | The installation's public brand, theme, manifest, icon and legal documents. The invitation and pairing pages use the same brand. |
 | `GET /sw.js` | The [worker a browser wakes for a notice](postgres-push.md). It is the same on every installation. |
-| `GET /?invite=<code>` and `POST /join` | The invite's page and form. Two joins with the same invite let one person in. An invite that is spent, past its week, taken back or of another installation shows the dead invite and lets no one in. |
+| `GET /?invite=<code>` and `POST /join` | The invite's page and form. An invite made for an email asks for the code sent there first, where the server sends email, and goes on at `POST /sign-in`. Two joins with the same invite let one person in. An invite that is spent, past its week, taken back or of another installation shows the dead invite and lets no one in. |
 | `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code. A code made by `server.js pair` is the owner's, or the person's it names. |
 | `GET /` without a key | `401`. A browser also gets the page to sign in with. |
 | `GET /sign-in` and `POST /sign-in` | [Signing in by email](#signing-in-by-email): the page's forms, from this origin only, and the same in JSON for the desktop app. |
