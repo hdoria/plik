@@ -7823,6 +7823,15 @@ table.csv th {
 .whats-new__back svg {
   transform: scaleX(-1);
 }
+/* On a phone, the link to the full notes has a line of its own: beside the pager, it pushed the button out of the window. */
+@media (max-width: 560px) {
+  .whats-new .modal__foot {
+    flex-wrap: wrap;
+  }
+  .whats-new .modal__foot > .link {
+    flex-basis: 100%;
+  }
+}
 /* Importing from Hermes: where it reads, then what comes in, scrolling while the buttons stay. */
 .modal__card.hermes-import {
   width: min(520px, calc(100vw - 32px));
