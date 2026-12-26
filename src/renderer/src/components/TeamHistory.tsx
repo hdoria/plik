@@ -379,14 +379,23 @@ function Cards({ children }: { children: ReactNode }): ReactNode {
 
 type Lost = 'read' | 'purge' | null
 
-// `children`: what the reader may do about each person. `waits`: the list is being read.
-function WhoLeft({ children, lead, list, lost, retry, waits }: { children: (p: Departed) => ReactNode; lead: string; list: Departed[] | null; lost: Lost; retry: () => void; waits: boolean }): ReactNode {
+// `children`: what the reader may do about each person. `doubts`: how many deletions got no answer. `waits`: the list is
+// being read.
+function WhoLeft({ children, doubts, lead, list, lost, retry, waits }: { children: (p: Departed) => ReactNode; doubts: number; lead: string; list: Departed[] | null; lost: Lost; retry: () => void; waits: boolean }): ReactNode {
   const title = L('ui.leve.team.people.whoLeft')
+  const place = useRef<HTMLParagraphElement>(null)
+  // It is said above the list: whoever asked from the end of a long one is taken there, and nobody else.
+  useEffect(() => {
+    if (lost === 'purge' && place.current !== null && place.current === document.activeElement) {
+      place.current.scrollIntoView({ block: 'nearest' })
+    }
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each doubt is said anew
+  }, [lost, doubts])
   return (
     <Card title={title} lead={lead}>
-      <WhatCame lost={lost ? 1 : 0} name={title} waits={waits}>
+      <WhatCame lost={lost ? 1 : 0} name={title} place={place} waits={waits}>
         {lost === 'read' && <NoAnswerCame lost={1} onRetry={retry} text={L('ui.peopleRoles.couldntLoad')} />}
-        {lost === 'purge' && <NoAnswerCame lost={1} onRetry={retry} text={L('ui.personExit.purgeFailed')} tryAgain={L('ui.panel.reload')} />}
+        {lost === 'purge' && <NoAnswerCame key={doubts} lost={1} onRetry={retry} text={L('ui.personExit.purgeFailed')} tryAgain={L('ui.panel.reload')} />}
         {(waits || (!lost && list?.length === 0)) && <Status busy={waits} />}
         {list !== null && list.length > 0 && (
           <div role="list" aria-label={title} aria-busy={waits} className="table">
@@ -441,7 +450,7 @@ export function TeamHistory({ people, suspended, owner }: { people: PersonView[]
     if (doubts.some((id) => !list.some((p) => p.id === id && unpurged(p)))) {
       setDeletions((n) => n + 1)
     }
-    setDoubts([])
+    setDoubts((ids) => ids.filter((id) => !doubts.includes(id)))
     setRemoved(list)
     setFresh(true)
     opens('departures', true)
@@ -461,10 +470,13 @@ export function TeamHistory({ people, suspended, owner }: { people: PersonView[]
     })
   }, [departures, refused, lost, revision, canPurge])
 
-  const purged = (id: string): void => {
-    setRemoved((list) => list?.map((p) => (p.id === id ? { ...p, purgedAt: Date.now() } : p)) ?? null)
+  const reread = (): void => {
     setFresh(false)
     setLost(null)
+  }
+  const purged = (id: string): void => {
+    setRemoved((list) => list?.map((p) => (p.id === id ? { ...p, purgedAt: Date.now() } : p)) ?? null)
+    reread()
     setRevision((n) => n + 1)
     setDeletions((n) => n + 1)
   }
@@ -494,7 +506,7 @@ export function TeamHistory({ people, suspended, owner }: { people: PersonView[]
       {!refused && (
         <Cards>
           {departures && (
-            <WhoLeft lead={canPurge ? L('ui.teamHistory.includingPending') : L('ui.teamHistory.recent')} list={removed} lost={lost} retry={() => { setLost(null) }} waits={!fresh && !lost}>
+            <WhoLeft lead={canPurge ? L('ui.teamHistory.includingPending') : L('ui.teamHistory.recent')} doubts={doubts.length} list={removed} lost={lost} retry={reread} waits={!fresh && !lost}>
               {(p) => canPurge && unpurged(p) && !doubts.includes(p.id) && (
                 <ExitButton kind="purge" person={p} onPurged={() => { purged(p.id) }} onFailure={(reason) => { purgeFailed(p.id, reason) }} />
               )}

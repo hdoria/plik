@@ -38,6 +38,8 @@ Object.assign(globalThis, {
 });
 // React checks for it before it listens for typing.
 Object.assign(document, { oninput: null });
+const scrollIntoView = vi.fn<() => void>();
+Object.assign(window.HTMLElement.prototype, { scrollIntoView });
 
 const ANA: Person = { about: "", id: "ana", name: "Ana", role: "owner" };
 let now: Partial<State> = {};
@@ -207,6 +209,7 @@ beforeEach(async () => {
   answers = { activity: [entry], removedPeople: [NOA, ARI] };
   fails.clear();
   asked = [];
+  scrollIntoView.mockClear();
   await connect(vi.fn<() => void>());
   root = createRoot(page());
   document.querySelector<HTMLElement>("#elsewhere")?.focus();
@@ -294,6 +297,17 @@ describe("the activity, without an answer", () => {
     expect(document.activeElement).toBe(place);
   });
 
+  it("keeps the keyboard there when the last page comes, with no failure", async () => {
+    answers = { ...answers, activity: FULL };
+    await draw();
+    answers = { ...answers, activity: [{ ...entry, id: "older" }] };
+    await press(buttonIn(card(ACTIVITY), L("ui.people.older")));
+    expect(rowsOf(ACTIVITY)).toHaveLength(ACTIVITY_PAGE_SIZE + 1);
+    expect(card(ACTIVITY)?.querySelectorAll("button")).toHaveLength(0);
+    expect(document.activeElement).toBe(voices(card(ACTIVITY))[0]);
+    expect(said()).toStrictEqual([]);
+  });
+
   it("leaves the keyboard where it went meanwhile", async () => {
     answers = { ...answers, activity: FULL };
     await draw();
@@ -368,6 +382,22 @@ describe("a deletion without an answer", () => {
     expect(document.activeElement).toBe(voices(card(WHO_LEFT))[0]);
     expect(rowsOf(WHO_LEFT)).toHaveLength(2);
     expect(rowsOf(ACTIVITY)).toHaveLength(1);
+    // Asked for from the end of a long list, it would be out of sight.
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+  });
+
+  it("is said again for each person", async () => {
+    const heard = alerts()[0]?.firstChild;
+    await purge(ARI.name);
+    failsIn(WHO_LEFT);
+    expect(heard?.isConnected).toBeFalsy();
+    expect(purgeOf(ARI.name)).toBeUndefined();
+    expect(purgeOf(NOA.name)).toBeUndefined();
+    expect(document.activeElement).toBe(voices(card(WHO_LEFT))[0]);
+    fails.clear();
+    await press(again());
+    expect(purgeOf(ARI.name)).toBeDefined();
+    expect(purgeOf(NOA.name)).toBeDefined();
   });
 
   it("is never made again by itself, nor offered before the list is read", async () => {

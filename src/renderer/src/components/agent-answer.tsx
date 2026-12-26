@@ -154,6 +154,8 @@ const useLostFocus = (
   useLayoutEffect(() => {
     if (lost.current) {
       lost.current = false;
+      // What left without a failure found no place for the focus yet.
+      to.current?.setAttribute("tabindex", "-1");
       to.current?.focus({ preventScroll: true });
     }
   });
