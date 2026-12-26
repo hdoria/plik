@@ -33,8 +33,8 @@ import {
 import type { CodeRow, Wrong } from "./email-codes";
 import { signInLimited } from "./email-limits";
 import type { EmailSecrets } from "./email-secrets";
-import { mayJoin, openInviteFor } from "./invite-rows";
-import type { InviteRow } from "./invite-rows";
+import { invitationFor, mayJoin, openSharedInvite } from "./invite-rows";
+import type { InviteRow, Newcomer } from "./invite-rows";
 import { knownBrowser, rememberBrowser } from "./known-browsers";
 import type { PostgresPeople } from "./people";
 import { emailTaken } from "./person-emails";
@@ -53,18 +53,27 @@ export type Asked =
   | ({ flow: string; status: "sent" } & PendingEmail)
   // This browser's last code is too recent for another. It still works.
   | ({ status: "early" } & PendingEmail)
-  | { retryAt: number; status: "limited" };
+  | { retryAt: number; status: "limited" }
+  // The link for several people it came by lets nobody in any more.
+  | { status: "closed" };
 
 type Again = { key: string; status: "in" } | { status: "gone" };
 
 export type Used =
   | Again
+  // The address is proved, but the link for several people stopped meanwhile.
+  | { status: "closed" }
   // The address is proved and an invite waits for it. `flow`: the secret that
   // holds the proof from now on, unless it is the one that came with the code.
   | { flow?: string; status: "join" }
   | Wrong;
 
-export type Flow = PendingEmail & { lang: Lang; proven: boolean };
+// `link`: the link for several people it came by, by its hash.
+export type Flow = PendingEmail & {
+  lang: Lang;
+  link?: string;
+  proven: boolean;
+};
 
 export type Joined =
   | { changed: Offer }
@@ -88,6 +97,11 @@ export interface Offer {
 // Good only with the request it was made for, and tells nothing of the invite.
 const markOf = (row: CodeRow, invite: InviteRow): string =>
   hashSecret(`${row.id}:${invite.hash}`);
+
+const newcomerOf = (row: CodeRow): Newcomer => ({
+  email: row.email,
+  shared: row.shared_invite,
+});
 
 async function held(
   c: PoolClient,
@@ -139,7 +153,9 @@ export class EmailSignIn {
   // A code for whoever asks, known here or not. `flow`: the secret this browser
   // got the last time, whose code this one replaces. Someone else's asking for
   // the same address leaves this one alone, or anyone could undo it. `known`: the
-  // secret of a browser that signed in before.
+  // secret of a browser that signed in before. `link`: the code of the link for
+  // several people they came by. Whether it still works is all that is said of
+  // it, and that has nothing to do with the address.
   async ask(
     p: {
       device: string;
@@ -147,6 +163,7 @@ export class EmailSignIn {
       ip: string;
       known?: string | undefined;
       lang: Lang;
+      link?: string | undefined;
     },
     flow: unknown,
     now = Date.now()
@@ -156,7 +173,19 @@ export class EmailSignIn {
     const secret = newSecret();
     const asked = await transaction<Asked>(this.pool, async (c) => {
       const last = await held(c, flow, now);
-      if (last && last.email === p.email && last.proven_at === null) {
+      const again = last?.email === p.email ? last : undefined;
+      // Another code for the same address goes on by the link it came by.
+      const shared =
+        p.link === undefined
+          ? (again?.shared_invite ?? null)
+          : hashSecret(p.link);
+      if (
+        p.link !== undefined &&
+        !(await openSharedInvite(c, hashSecret(p.link), now))
+      ) {
+        return { status: "closed" };
+      }
+      if (last && again?.proven_at === null && again.shared_invite === shared) {
         const pending = pendingOf(last);
         if (pending.resendAt > now) {
           return { status: "early", ...pending };
@@ -166,7 +195,10 @@ export class EmailSignIn {
       const retryAt = await signInLimited(
         c,
         this.secrets,
-        { asker: { browser, ip: p.ip }, email: p.email },
+        {
+          asker: { browser, ip: p.ip, link: shared ?? undefined },
+          email: p.email,
+        },
         now
       );
       if (retryAt !== undefined) {
@@ -181,6 +213,7 @@ export class EmailSignIn {
         id: hashSecret(secret),
         lang: p.lang,
         now,
+        shared,
       });
       return { flow: secret, status: "sent", ...made };
     });
@@ -256,6 +289,7 @@ export class EmailSignIn {
         ? {
             ...pendingOf(row),
             lang: langIn(row.lang),
+            ...(row.shared_invite === null ? {} : { link: row.shared_invite }),
             proven: row.proven_at !== null && !isSpent(row),
           }
         : undefined;
@@ -306,7 +340,7 @@ export class EmailSignIn {
         await keepKey(c, key, { label, now, personId: person });
         return { key, status: "in" };
       }
-      if (await mayJoin(c, row.email, now)) {
+      if (await mayJoin(c, newcomerOf(row), now)) {
         // The request stays for a second click, as any that was used.
         await writeProof(c, row, {
           expiresAt: now + JOIN_MS,
@@ -316,11 +350,19 @@ export class EmailSignIn {
         await spendCode(c, row.id, now);
         return { flow: proof, status: "join" };
       }
+      if (
+        row.shared_invite !== null &&
+        !(await openSharedInvite(c, row.shared_invite, now))
+      ) {
+        await deleteCode(c, row.id);
+        return { status: "closed" };
+      }
       return await missedCode(c, row);
     });
   }
 
-  // The invite whoever proved this address may accept: the newest made for it.
+  // The invite whoever proved this address may accept: the newest made for it, or
+  // else the link for several people they came by.
   async invite(
     flow: unknown,
     now = Date.now()
@@ -330,7 +372,7 @@ export class EmailSignIn {
       if (!row || row.proven_at === null || isSpent(row)) {
         return { info: {} };
       }
-      const invite = await openInviteFor(c, row.email, now);
+      const invite = await invitationFor(c, newcomerOf(row), now);
       return invite ? await this.offer(c, row, invite) : { info: {} };
     });
   }
@@ -344,6 +386,12 @@ export class EmailSignIn {
       info: await this.people.infoOf(c, invite),
       shown: markOf(row, invite),
     };
+  }
+
+  // The link for several people, by its code: what its page shows, nothing once
+  // it stopped, and unset for a code that never was one.
+  async link(code: string, now = Date.now()): Promise<InviteInfo | undefined> {
+    return await this.people.sharedInviteInfo(code, now);
   }
 
   // Someone new comes in by the address they proved, as an invite's link does,
@@ -375,7 +423,7 @@ export class EmailSignIn {
         ) {
           return null;
         }
-        const invite = await openInviteFor(c, row.email, now, true);
+        const invite = await invitationFor(c, newcomerOf(row), now, true);
         if (!invite) {
           return null;
         }

@@ -40,6 +40,8 @@ import { MyDevices } from './People'
 import { Card, LanguagePicker, Page, ServerPictureRow, Toggle } from './Pages'
 import { PersonAvatar } from './PersonPicture'
 import { PushCard } from './PushCard'
+import { InviteKind, SharedInviteForm, SharedInviteStatus, useSharedInvite } from './SharedInvite'
+import type { SharedLink } from './SharedInvite'
 import { SkinPicker } from './SkinPicker'
 import { suspend, SuspendedCard, suspends } from './Suspension'
 import { ExitButton, TeamHistory } from './TeamHistory'
@@ -120,6 +122,7 @@ export function PeopleRolesPage(): ReactNode {
     })
   }, [mayInvite, invitesRev, people, invitesTries])
   useKeptInvite(invites.list)
+  const shared = useSharedInvite(mayInvite && admin && serves('sharedInvite'))
 
   return (
     <Page title={L('ui.peopleRoles.title')}>
@@ -154,7 +157,7 @@ export function PeopleRolesPage(): ReactNode {
             <PeopleCard access={access} view={view} profiles={mayScope ? people : []} seen={seen} onSuspended={(id) => setLanding({ list: 'suspended', id })} />
             {suspends() && <SuspendedCard key={`suspended-${access.id}`} access={access} people={view.suspended ?? []} remove={confirmRemoval} onOpen={(id) => setLanding({ list: 'people', id })} />}
             {onPostgres() && serves('teams') && <TeamsCard key={access.id} access={access} people={view.people} />}
-            {mayInvite && <InvitesCard access={access} invites={invites} retry={() => { setInvitesTries((n) => n + 1) }} people={view.people} canIssue={verified && !restricted(me)} mayScope={mayScope} />}
+            {mayInvite && <InvitesCard access={access} invites={invites} retry={() => { setInvitesTries((n) => n + 1) }} shared={shared} people={view.people} canIssue={verified && !restricted(me)} mayScope={mayScope} />}
             {(abilities(access).editRoles || view.roles.length > 0) && <RolesCard access={access} view={view} />}
             {(oversees(access) || abilities(access).editDefaults) && <DefaultsCard access={access} members={view.members} />}
             {loaded?.people === people && (access.role === 'owner' || access.role === 'admin') && access.permissions.includes('manage_members') && <TeamHistory people={view.people} suspended={view.suspended ?? []} owner={access.role === 'owner'} />}
@@ -424,9 +427,9 @@ const mailLine = ({ expired, mail }: PendingInvite, renews: boolean): string => 
   return mail === 'sent' ? L('ui.invite.mailSent') : L('ui.invite.mailWaiting')
 }
 
-function InvitesCard({ access, invites: { list: invites, lost }, retry, people, canIssue, mayScope }: { access: AccessView; invites: Invites; retry: () => void; people: PersonView[]; canIssue: boolean; mayScope: boolean }): ReactNode {
+function InvitesCard({ access, invites: { list: invites, lost }, retry, shared, people, canIssue, mayScope }: { access: AccessView; invites: Invites; retry: () => void; shared: SharedLink; people: PersonView[]; canIssue: boolean; mayScope: boolean }): ReactNode {
   // A permission check must never turn a scoped draft into an unrestricted invitation.
-  const [making, setMaking] = useState<{ access: AccessView; mayScope: boolean } | null>(null)
+  const [making, setMaking] = useState<{ access: AccessView; many: boolean; mayScope: boolean } | null>(null)
   const canCreate = canIssue && serves('invitePerson')
   const now = Date.now()
   const mayHandle = (i: PendingInvite): boolean => i.role === 'member' || abilities(access).inviteAdmins
@@ -436,11 +439,12 @@ function InvitesCard({ access, invites: { list: invites, lost }, retry, people, 
       title={L('ui.peopleRoles.invites')}
       lead={L('ui.peopleRoles.eachLinkWorksFor7Days')}
       action={canCreate && (
-        <button className="btn btn--primary btn--sm" onClick={() => setMaking({ access, mayScope })}>
+        <button className="btn btn--primary btn--sm" onClick={() => setMaking({ access, many: false, mayScope })}>
           <Icon name="plus" size={14} /> {L('ui.people.invite')}
         </button>
       )}
     >
+      <SharedInviteStatus shared={shared} names={new Map(people.map((p) => [p.id, p.name]))} canCreate={canCreate && serves('createSharedInvite')} onAnother={() => { setMaking({ access, many: true, mayScope }) }} />
       <LoadFailed lost={lost} name={L('ui.peopleRoles.invites')} retry={retry} />
       {invites === null && !lost && <p role="status" className="muted small">{L('ui.account.loading')}</p>}
       {invites?.length === 0 && !lost && <p className="muted small">{L('ui.peopleRoles.noPendingInvites')}</p>}
@@ -469,7 +473,7 @@ function InvitesCard({ access, invites: { list: invites, lost }, retry, people, 
           })}
         </div>
       )}
-      {canCreate && making?.access === access && making.mayScope === mayScope && <InviteDialog admins={abilities(access).inviteAdmins} mayScope={mayScope} onClose={() => setMaking(null)} />}
+      {canCreate && making?.access === access && making.mayScope === mayScope && <InviteDialog admins={abilities(access).inviteAdmins} mayScope={mayScope} shared={shared} starts={making.many} onClose={() => setMaking(null)} />}
     </Card>
   )
 }
@@ -533,7 +537,9 @@ function InviteActions({ invite, canRenew }: { invite: PendingInvite; canRenew: 
 
 // A new invite: whom for, what they do, and their role (an admin's only for the owner). Made, it shows its link
 // once, ready to copy or send. A server that sends email asks for the person's address, before anything else.
-function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope: boolean; onClose: () => void }): ReactNode {
+// Owners and admins may make a link for several people here instead.
+function InviteDialog({ admins, mayScope, shared, starts, onClose }: { admins: boolean; mayScope: boolean; shared: SharedLink; starts: boolean; onClose: () => void }): ReactNode {
+  const [many, setMany] = useState(starts)
   const team = useStore((s) => s.settings.workspaceLabel?.trim() ?? '')
   const [name, setName] = useState('')
   const [about, setAbout] = useState('')
@@ -568,45 +574,51 @@ function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope
     )
   }
   const roles = admins ? (['member', 'admin'] as const) : (['member'] as const)
+  const offersMany = shared.state?.available === true && serves('createSharedInvite')
   return (
     <Modal title={L('ui.invite.inviteTo', { team, hasTeam: !!team })} onClose={onClose} className="invite-dialog">
-      {asksEmail && <InviteEmailField value={email} error={emailError} onEnter={make} onChange={(typed) => { setEmail(typed); setEmailError('') }} />}
-      <div className="grid2">
-        <label className="field">
-          <span className="field__label">{L('ui.invite.name')}</span>
-          <input autoFocus={!asksEmail} value={name} maxLength={60} placeholder={L('ui.invite.eGJulia')} onChange={(e) => (setName(e.target.value), setError(''))} />
-          <span className="hint">{L('ui.invite.theyConfirmItWhenTheyJoin')}</span>
-        </label>
-        <label className="field">
-          <span className="field__label">{L('ui.invite.whatTheyDo')}</span>
-          <input value={about} maxLength={200} placeholder={L('ui.invite.eGHandlesFinance')} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && make()} />
-        </label>
-      </div>
-      <div className="field">
-        <span className="field__label" id="people-roles-invite-role">
-          {L('ui.invite.role')}
-        </span>
-        <div className={`choices ${roles.length > 1 ? 'invite-roles' : ''}`} role="radiogroup" {...radioKeys('picks')} aria-labelledby="people-roles-invite-role">
-          {roles.map((r) => (
-            <button key={r} type="button" role="radio" aria-checked={role === r} className={`choice ${role === r ? 'is-on' : ''}`} disabled={busy} onClick={() => setRole(r)}>
-              <b>{roleLabel(r)}</b>
-              <small>{r === 'admin' ? L('ui.peopleRoles.adminManagesMembersAndRoles') : L('ui.peopleRoles.memberDoesWhatTheirRolesAllow')}</small>
+      {offersMany && <InviteKind many={many} busy={busy} onPick={setMany} />}
+      {many ? <SharedInviteForm mayScope={mayScope} shared={shared} onBusy={setBusy} onClose={onClose} /> : (
+        <>
+          {asksEmail && <InviteEmailField value={email} error={emailError} onEnter={make} onChange={(typed) => { setEmail(typed); setEmailError('') }} />}
+          <div className="grid2">
+            <label className="field">
+              <span className="field__label">{L('ui.invite.name')}</span>
+              <input autoFocus={!asksEmail} value={name} maxLength={60} placeholder={L('ui.invite.eGJulia')} onChange={(e) => (setName(e.target.value), setError(''))} />
+              <span className="hint">{L('ui.invite.theyConfirmItWhenTheyJoin')}</span>
+            </label>
+            <label className="field">
+              <span className="field__label">{L('ui.invite.whatTheyDo')}</span>
+              <input value={about} maxLength={200} placeholder={L('ui.invite.eGHandlesFinance')} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && make()} />
+            </label>
+          </div>
+          <div className="field">
+            <span className="field__label" id="people-roles-invite-role">
+              {L('ui.invite.role')}
+            </span>
+            <div className={`choices ${roles.length > 1 ? 'invite-roles' : ''}`} role="radiogroup" {...radioKeys('picks')} aria-labelledby="people-roles-invite-role">
+              {roles.map((r) => (
+                <button key={r} type="button" role="radio" aria-checked={role === r} className={`choice ${role === r ? 'is-on' : ''}`} disabled={busy} onClick={() => setRole(r)}>
+                  <b>{roleLabel(r)}</b>
+                  <small>{r === 'admin' ? L('ui.peopleRoles.adminManagesMembersAndRoles') : L('ui.peopleRoles.memberDoesWhatTheirRolesAllow')}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+          {scoped && <MemberAccessFields scope={scope} busy={busy} teamed={joins.some((t) => t.agents.length > 0 || t.channels.length > 0)} />}
+          {role === 'member' && <InviteTeamsField teams={teams} busy={busy} seesAll={!scoped || scope.draft.mode === 'all'} />}
+          {error && <p className="note note--error">{error}</p>}
+          <footer className="modal__foot">
+            <span className="grow" />
+            <button className="btn btn--ghost btn--sm" onClick={onClose}>
+              {L('ui.invite.cancel')}
             </button>
-          ))}
-        </div>
-      </div>
-      {scoped && <MemberAccessFields scope={scope} busy={busy} teamed={joins.some((t) => t.agents.length > 0 || t.channels.length > 0)} />}
-      {role === 'member' && <InviteTeamsField teams={teams} busy={busy} seesAll={!scoped || scope.draft.mode === 'all'} />}
-      {error && <p className="note note--error">{error}</p>}
-      <footer className="modal__foot">
-        <span className="grow" />
-        <button className="btn btn--ghost btn--sm" onClick={onClose}>
-          {L('ui.invite.cancel')}
-        </button>
-        <button className="btn btn--primary btn--sm" disabled={disabled} onClick={make}>
-          {L('ui.invite.createInvite')}
-        </button>
-      </footer>
+            <button className="btn btn--primary btn--sm" disabled={disabled} onClick={make}>
+              {L('ui.invite.createInvite')}
+            </button>
+          </footer>
+        </>
+      )}
     </Modal>
   )
 }
