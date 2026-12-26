@@ -21,7 +21,14 @@ import { EmailSignIn } from "../src/core/postgres/email-sign-in";
 import { queueInviteEmail } from "../src/core/postgres/invite-email";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { setEmail } from "../src/core/postgres/person-emails";
+import { Refusal } from "../src/core/postgres/refusal";
 import { transaction } from "../src/core/postgres/transaction";
+import type { Emails } from "../src/server/emails";
+import type {
+  PostgresChatPages,
+  PostgresMethod,
+} from "../src/server/postgres-chat";
+import { servePeople } from "../src/server/postgres-people";
 import { emailWriter } from "../src/server/sign-in-email";
 import type { InviteMail } from "../src/shared/administration";
 import { setLang } from "../src/shared/lang";
@@ -60,6 +67,10 @@ let held: Promise<void> | undefined;
 let count = 0;
 
 const address = (): string => `convite-${randomUUID().slice(0, 8)}@example.com`;
+// A page this file doesn't look at hears of a change.
+const quiet = (): void => {
+  count += 1;
+};
 const mailsTo = (email: string): Mail[] =>
   mails.filter(({ to }) => to === email);
 
@@ -833,6 +844,49 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
       };
       await expect(read(admin)).resolves.toStrictEqual(["sent", "waiting"]);
       await expect(read(silent)).resolves.toStrictEqual(["sent", "failed"]);
+    },
+    LATE
+  );
+
+  it.each<[string, Pick<Emails, "invites"> | undefined, string]>([
+    ["with no public address to put in a message", {}, "email-required"],
+    ["not at all", undefined, "made"],
+  ])(
+    "asks for whom it is by whether the server sends email: %s",
+    async (_what, sends, said) => {
+      const served = new Map<string, PostgresMethod>();
+      servePeople(
+        // oxlint-disable-next-line no-unsafe-type-assertion -- what servePeople asks of the pages
+        {
+          peopleChanged: quiet,
+          register: (method: string, answer: PostgresMethod) => {
+            served.set(method, answer);
+          },
+          tell: quiet,
+        } as unknown as PostgresChatPages,
+        pool,
+        undefined,
+        undefined,
+        sends
+      );
+      const answer = async (): Promise<string | undefined> => {
+        try {
+          await served.get("invitePerson")?.({
+            now: Date.now(),
+            params: { role: "member" },
+            person: {
+              about: "",
+              id: FIXTURE.owner,
+              name: "Ana",
+              role: "owner",
+            },
+          });
+          return "made";
+        } catch (error) {
+          return error instanceof Refusal ? error.code : String(error);
+        }
+      };
+      await expect(answer()).resolves.toBe(said);
     },
     LATE
   );
