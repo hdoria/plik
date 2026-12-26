@@ -362,11 +362,11 @@ describe("having the agent search the web for one answer", () => {
       ids.push(id);
       return false;
     };
-    await draft.send(fails, false, false, true);
+    await draft.send(fails, undefined, false, true);
     expect(draft.kept()).toMatchObject({ searchWeb: true });
     const again = new MessageDraft();
     again.restore(draft.kept());
-    await again.send(fails, false, false, true);
+    await again.send(fails, undefined, false, true);
     await again.send(fails);
     expect(ids[1]).toBe(ids[0]);
     expect(ids[2]).not.toBe(ids[0]);

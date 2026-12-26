@@ -74,6 +74,11 @@ at the root (`src/server/folder-key.ts`). In a folder the key's cookie is `tucan
    server's own, so two tabs get the same.
 3. The events bring the new key and the old one. The old one is disconnected as above, and its cookie goes.
 
+A browser keeps the bridge, whose address changes with its content, and may not ask for it. The events then do step 2, and
+the page's first call, which comes with the new key on the old one's line, gets a `410`. The page asks for the events
+again a second later, and they do step 3. If the app was already running, the whole page loads again instead, and that
+does step 3 too.
+
 Both keys work between the last two steps, so an answer lost on the way signs nobody out. A new key that was disconnected
 is not brought back by the old one, which ends as the browser next opens the page. A key that was only ever in the
 folder isn't changed: it gets the cookie's new name, and goes on in every browser that has it.

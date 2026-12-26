@@ -8,11 +8,14 @@ import { Event } from '../Wire'
 const { call, Refused } = vi.hoisted(() => ({
   call: vi.fn(),
   Refused: class extends Error {
-    constructor(readonly why: string) {
+    readonly offline = false
+    constructor(readonly why: string, readonly code: string | null = null) {
       super(why)
     }
   },
 }))
+/** What leaves a change in doubt: its answer never came, or the server failed on the way. */
+const DOUBTS = [['whose answer was lost', () => new Error('the line fell')], ['the server failed on', () => new Refused('Try again.', 'failed')]] as const
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
 vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null, leave() {} } }))
@@ -531,11 +534,11 @@ describe('the store', () => {
       expect(desk.notice).toMatchObject({ kind: 'refused', error: { why: REFUSED } })
     })
 
-    it('an edit whose answer was lost, and is there, was saved: no one else changed it', async () => {
+    it.each(DOUBTS)('an edit %s, and is there, was saved: no one else changed it', async (_, lost) => {
       const desk = store.skillDesk(skill({ agents: ['vera', 'nico'] }))
       desk.edit(typed('# Mine\n'))
       const done = desk.save()
-      ;(await next(1)).fail(LOST)
+      ;(await next(1)).fail(lost())
       ;(await next(2)).bring([raw(skill({ body: '# Mine', agents: ['nico', 'vera'], updatedAt: 12 }))])
       expect(await done).toBe(true)
       expect(sent()).toHaveLength(1)
@@ -559,9 +562,9 @@ describe('the store', () => {
       expect(desk.notice).toMatchObject({ kind: 'changed', now: p })
     })
 
-    it('a new skill whose answer was lost, and is there, was made: the name isn’t someone else’s', async () => {
+    it.each(DOUBTS)('a new skill %s, and is there, was made: the name isn’t someone else’s', async (_, lost) => {
       const done = creating().save()
-      ;(await next(1)).fail(LOST)
+      ;(await next(1)).fail(lost())
       ;(await next(2)).bring([...two, made].map(raw))
       expect(await done).toBe(true)
       expect(sent()).toHaveLength(1)
@@ -624,26 +627,26 @@ describe('the store', () => {
       expect(await again).toBe(true)
     })
 
-    it('says it wasn’t saved when the answer was lost and it isn’t there', async () => {
+    it.each(DOUBTS)('says that one %s wasn’t saved when it isn’t there', async (_, lost) => {
       const desk = store.skillDesk(skill())
       desk.edit(typed('# Mine'))
       const done = desk.save()
-      ;(await next(1)).fail(LOST)
+      ;(await next(1)).fail(lost())
       ;(await next(2)).bring(two.map(raw))
       expect(await done).toBe(false)
       expect([desk.notice, desk.form.body]).toEqual([{ kind: 'lost' }, '# Mine'])
     })
 
-    it('not knowing, it says so, and looks at the server before sending again', async () => {
+    it.each(DOUBTS)('not knowing of one %s, it says so, and looks at the server before sending again', async (_, lost) => {
       const desk = creating()
       const done = desk.save()
-      ;(await next(1)).fail(LOST)
-      ;(await next(2)).fail(LOST)
+      ;(await next(1)).fail(lost())
+      ;(await next(2)).fail(lost())
       expect(await done).toBe(false)
       expect(desk.notice).toEqual({ kind: 'unsure' })
 
       const blind = desk.save()
-      ;(await next(3)).fail(LOST)
+      ;(await next(3)).fail(lost())
       expect(await blind).toBe(false)
       expect([desk.notice, sent().length]).toEqual([{ kind: 'unsure' }, 1])
 
@@ -711,13 +714,13 @@ describe('the store', () => {
     })
   })
 
-  it.each([
+  describe.each(DOUBTS)('a change %s', (_why, lost) => it.each([
     ['archive', (s: Store) => s.archiveSkill(skill(), true), skill({ state: 'archived', updatedAt: 11 })],
     ['delete', (s: Store) => s.removeSkill(skill()), null],
     ['restore', (s: Store) => s.restoreSkill(skill(), new SkillVersion({ id: 7, name: 'taken', description: 'Old', body: '# Old' })), skill({ description: 'Old', body: '# Old', updatedAt: 11 })],
-  ])('looks at the server before saying it couldn’t %s, when the answer was lost', async (_, change, now) => {
+  ])('looks at the server before saying it couldn’t %s', async (_, change, now) => {
     const there = change(store)
-    ;(await next(1)).fail(new Error('the line fell'))
+    ;(await next(1)).fail(lost())
     ;(await next(2)).bring(now === null ? [] : [raw(now)])
     expect(await there).toBe(true)
     expect(store.problem).toBeNull()
@@ -725,11 +728,11 @@ describe('the store', () => {
     await open()
     asked = []
     const not = change(store)
-    ;(await next(1)).fail(new Error('the line fell'))
+    ;(await next(1)).fail(lost())
     ;(await next(2)).bring(two.map(raw))
     expect(await not).toBe(false)
     expect(store.problem).toMatch(/^Não consegui/)
-  })
+}))
 
   it('a list that did not come is not an empty one, until it comes', async () => {
     expect(store.library.standing).toBe('here')

@@ -27,6 +27,7 @@ export const pickEncoding = (accept: string | undefined): Encoding => (accepts(a
 export const isHashed = (path: string, root: string): boolean => path.startsWith(`${root}${sep}assets${sep}`)
 
 type Kept = { mtimeMs: number; size: number; raw: Buffer; br?: Buffer; gzip?: Buffer; version?: string }
+interface Asked { acceptEncoding?: string | undefined; ifNoneMatch?: string | undefined; version?: string | undefined }
 // By the file itself (device and inode), not its path: on a case-insensitive disk (a server on a Mac)
 // "Index.js" and "index.js" are one file and one entry. The build has a few dozen files; a bound all
 // the same, the least recently used going first.
@@ -68,22 +69,35 @@ function encoded(file: Kept, encoding: Encoding): Buffer {
   return file.raw
 }
 
-// The answer for one of the app's files: 404 when it isn't there, 304 when the browser already has this one.
-export function appFile(path: string, root: string, type: string, req: { acceptEncoding?: string; ifNoneMatch?: string; version?: string | undefined }): AppFile {
-  const file = read(path)
-  if (!file) return { status: 404, headers: {} }
-  const encoding = COMPRESSIBLE.test(path) && file.size >= SMALL ? pickEncoding(req.acceptEncoding) : 'identity'
+function answer(file: Kept, is: { tag: string; text: boolean; hashed: boolean; type: string }, req: Asked): AppFile {
+  const encoding = is.text && file.size >= SMALL ? pickEncoding(req.acceptEncoding) : 'identity'
   // One tag per encoding: the gzip and the brotli bytes are different representations (RFC 9110 8.8.3).
-  const tag = `"${file.size.toString(36)}-${Math.trunc(file.mtimeMs).toString(36)}${encoding === 'identity' ? '' : `-${encoding}`}"`
+  const tag = `"${is.tag}${encoding === 'identity' ? '' : `-${encoding}`}"`
   // private: the files come only after signing in, so no cache shared between people keeps them;
   // the browser (and the desktop app's server window) still keeps them for good.
-  const caching = isHashed(path, root) || req.version === contentOf(file) ? 'private, max-age=31536000, immutable' : 'private, no-cache'
+  const caching = is.hashed || req.version === contentOf(file) ? 'private, max-age=31536000, immutable' : 'private, no-cache'
   const base = { etag: tag, 'cache-control': caching, vary: 'accept-encoding' }
   if (req.ifNoneMatch && req.ifNoneMatch.split(',').some((t) => t.trim().replace(/^W\//, '') === tag)) return { status: 304, headers: base }
   const body = encoded(file, encoding)
   return {
     status: 200,
-    headers: { 'content-type': type, ...base, ...(encoding === 'identity' ? {} : { 'content-encoding': encoding }), 'content-length': String(body.length) },
+    headers: { 'content-type': is.type, ...base, ...(encoding === 'identity' ? {} : { 'content-encoding': encoding }), 'content-length': String(body.length) },
     body
   }
+}
+
+// The answer for one of the app's files: 404 when it isn't there, 304 when the browser already has this one.
+export function appFile(path: string, root: string, type: string, req: Asked): AppFile {
+  const file = read(path)
+  if (!file) return { status: 404, headers: {} }
+  return answer(file, { tag: `${file.size.toString(36)}-${Math.trunc(file.mtimeMs).toString(36)}`, text: COMPRESSIBLE.test(path), hashed: isHashed(path, root), type }, req)
+}
+
+// A text the server makes as it starts, the same for whoever asks (the page's bridge), sent and kept as a file is.
+// `version`: what its address says is in it (?v=).
+export function ownText(text: string, type: string): { version: string; answer: (req: Asked) => AppFile } {
+  const raw = Buffer.from(text)
+  const file: Kept = { mtimeMs: 0, size: raw.length, raw }
+  const version = contentOf(file)
+  return { version, answer: (req) => answer(file, { tag: version, text: true, hashed: false, type }, req) }
 }

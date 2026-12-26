@@ -30,12 +30,13 @@ import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveMessageEdits } from "../src/server/postgres-message-edits";
 import { serveTeamHistory } from "../src/server/postgres-team-history";
 import type { AgentReplyView } from "../src/shared/agents";
-import { actorOfPerson } from "../src/shared/docs";
-import type { DocFolder, DocsTree } from "../src/shared/docs";
+import { actorOfPerson, noAccess } from "../src/shared/docs";
+import type { DocFolder, DocsTree, FolderAccess } from "../src/shared/docs";
 import { L } from "../src/shared/lang";
 import { TOOL_LIMITS } from "../src/shared/tool-approvals";
 import type { ToolProposalView } from "../src/shared/tool-approvals";
 import type { ActivityEntry, Agent, Person } from "../src/shared/types";
+import { changeTo } from "./helpers/folder-access";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
 import {
@@ -265,10 +266,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const accessOf = (
         people: Record<string, Level>,
         reads: boolean
-      ): object => ({
+      ): FolderAccess => ({
+        ...noAccess(),
         agents: reads ? { [agent.id]: "read" } : {},
-        allAgents: null,
-        everyone: null,
         people,
       });
       const folder = async (
@@ -296,13 +296,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         });
       const minutes = await folder(`Minutes ${serial}`);
       // The folder as it is, with this changed.
-      const change = async (f: DocFolder, more: object): Promise<void> => {
+      const change = async (
+        f: DocFolder,
+        { access, ...more }: Record<string, unknown> & { access?: FolderAccess }
+      ): Promise<void> => {
+        const { folders } = await boss.call<DocsTree>("docs");
         await boss.call("docFolderSave", {
           id: f.id,
-          name: f.name,
-          parentId: f.parentId,
-          rule: "",
           ...more,
+          ...(access && { accessChange: changeTo(folders, f.id, access) }),
         });
       };
       // A file of the owner's.
@@ -785,9 +787,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           async (f) => {
             await change(f, {
               access: {
+                ...noAccess(),
                 agents: { [another.id]: "read", [d.agent.id]: "read" },
-                allAgents: null,
-                everyone: null,
                 people: { [member.id]: "edit" },
               },
             });
@@ -1228,13 +1229,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // The path they see begins at a folder the agent doesn't read: written whole, it is that folder all the same.
       const above = await d.folder("Clients", { reads: false });
       const inside = await d.folder("Acme", { parentId: above.id });
-      const access = {
-        agents: { [agent.id]: "read" },
-        allAgents: null,
-        everyone: null,
-        people: { [member.id]: "edit" },
-      };
-      await d.change(inside, { access });
+      await d.change(inside, {
+        access: d.accessOf({ [member.id]: "edit" }, true),
+      });
       d.steps.push(document("Clients/Acme"), document("Clients"));
       const deep = cardOf(await d.say(page, dm, { text }));
       expect(deep).toMatchObject({

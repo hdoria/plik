@@ -152,9 +152,9 @@ function put<T extends string>(rec: Record<string, T>, id: string, level: T | un
   return level ? { ...rest, [id]: level } : rest
 }
 
-// A click on a row, as a new access. What the sheet doesn't show (a colleague picked one by one in
+// A click on a row, as a new access. What the sheet doesn't show (a colleague picked one by one, `agent`, only in
 // Completo) stays as it was.
-export type AccessPick = { row: 'everyone'; step: Step } | { row: 'person'; id: string; step: Step } | { row: 'allAgents'; step: Step } | { row: 'area'; id: string; step: Step }
+export type AccessPick = { row: 'everyone'; step: Step } | { row: 'person'; id: string; step: Step } | { row: 'allAgents'; step: Step } | { row: 'area'; id: string; step: Step } | { row: 'agent'; id: string; step: Step }
 
 export function pickAccess(access: FolderAccess, pick: AccessPick): FolderAccess {
   const next: FolderAccess = { ...access, people: { ...access.people }, sectors: { ...access.sectors }, agents: { ...access.agents } }
@@ -169,6 +169,7 @@ export function pickAccess(access: FolderAccess, pick: AccessPick): FolderAccess
     return level ? { ...next, allAgents: level } : next
   }
   if (pick.row === 'person') return { ...next, people: put(next.people, pick.id, PERSON[pick.step]) }
+  if (pick.row === 'agent') return { ...next, agents: put(next.agents, pick.id, COLLEAGUE[pick.step]) }
   return { ...next, sectors: put(next.sectors, pick.id, COLLEAGUE[pick.step]) }
 }
 
@@ -190,16 +191,6 @@ function rulesByName<T extends DocLevel | AgentLevel>(marked: Record<string, T>,
 // above would have its own rule, and stay open to them after the one above closes.
 export function accessToSave(draft: FolderAccess, from: FolderAccess): FolderAccess {
   return { ...draft, people: rulesByName(draft.people, from.people, draft.everyone), sectors: rulesByName(draft.sectors, from.sectors, draft.allAgents) }
-}
-
-// The same access, however its keys were written: for "did anything change?".
-export function sameAccess(a: FolderAccess | null, b: FolderAccess | null): boolean {
-  const norm = (x: FolderAccess | null): string => {
-    if (!x) return 'null'
-    const rec = (r: Record<string, string>): [string, string][] => Object.entries(r).sort(([p], [q]) => p.localeCompare(q))
-    return JSON.stringify([x.everyone ?? '', x.allAgents ?? '', rec(x.people), rec(x.sectors), rec(x.agents)])
-  }
-  return norm(a) === norm(b)
 }
 
 // ---------- who sees a folder, in a few words ----------

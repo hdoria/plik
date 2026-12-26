@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { noAccess, type DocFolder, type FolderAccess } from '../src/shared/docs'
 import type { ActivityEntry, Agent, Message, Person, Routine, Run } from '../src/shared/types'
-import { accessRows, accessToSave, activityWords, areasOf, askedLine, askersIn, askersOf, filterDone, folderWho, pickAccess, routineLists, sameAccess, watching } from '../src/renderer/src/components/leve/team/shared-data'
+import { accessRows, accessToSave, activityWords, areasOf, askedLine, askersIn, askersOf, filterDone, folderWho, pickAccess, routineLists, watching } from '../src/renderer/src/components/leve/team/shared-data'
 import { setProductName } from '../src/shared/lang'
 // The copy here is checked as written, for the product name it names (L()'s `product`, docs/branding.md).
 setProductName('Tucano')
@@ -185,13 +185,6 @@ describe('a folder’s access, as the rows of "Quem entra"', () => {
     // With no more than the row above, whoever was named stays, at the least of what they had and what is marked.
     const named = now > above ? now : steps[Math.min(now, had)]!
     expect(saved).toStrictEqual({ ...of(0), people: person[named], sectors: area[named] })
-  })
-
-  it('knows the same access however its keys were written', () => {
-    expect(sameAccess(access({ people: { a: 'view', b: 'edit' } }), access({ people: { b: 'edit', a: 'view' } }))).toBe(true)
-    expect(sameAccess(access(), null)).toBe(false)
-    expect(sameAccess(null, null)).toBe(true)
-    expect(sameAccess(access({ everyone: 'view' }), access({ everyone: 'edit' }))).toBe(false)
   })
 })
 

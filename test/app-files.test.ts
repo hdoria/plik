@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 import { afterAll, describe, expect, it } from 'vitest'
-import { accepts, appFile, pickEncoding, versionOf } from '../src/server/app-files'
+import { accepts, appFile, ownText, pickEncoding, versionOf } from '../src/server/app-files'
 
 const root = mkdtempSync(join(tmpdir(), 'tucano-app-files-'))
 mkdirSync(join(root, 'assets'))
@@ -68,6 +68,27 @@ describe("the app's own files", () => {
     expect(caching()).toBe('private, no-cache')
     expect(versionOf(join(root, 'gone.css'))).toBeUndefined()
     expect(appFile(join(root, 'gone.css'), root, 'text/css', {}).status).toBe(404)
+  })
+
+  it('sends a text of its own as a file, and keeps it for good only by what is in it', () => {
+    const said = 'const bridge = 1\n'.repeat(400)
+    const text = ownText(said, JS)
+    expect(text.version).toBe(createHash('sha256').update(said).digest('hex').slice(0, 16))
+    const br = text.answer({ acceptEncoding: 'gzip, br', version: text.version })
+    expect(br.headers).toMatchObject({ 'cache-control': 'private, max-age=31536000, immutable', 'content-encoding': 'br', 'content-type': JS, vary: 'accept-encoding' })
+    expect(brotliDecompressSync(br.body!).toString()).toBe(said)
+    expect(br.body!.length).toBeLessThan(said.length / 10)
+    expect(gunzipSync(text.answer({ acceptEncoding: 'gzip' }).body!).toString()).toBe(said)
+    const plain = text.answer({})
+    expect(plain.body!.toString()).toBe(said)
+    // A page of another version asks this server by the content it knew.
+    expect(plain.headers['cache-control']).toBe('private, no-cache')
+    expect(text.answer({ version: '0123456789abcdef' }).headers['cache-control']).toBe('private, no-cache')
+    expect(text.answer({ ifNoneMatch: plain.headers.etag }).status).toBe(304)
+    // Another text of the same size is another file.
+    const other = ownText(said.replaceAll('1', '2'), JS)
+    expect(other.version).not.toBe(text.version)
+    expect(other.answer({ ifNoneMatch: plain.headers.etag }).status).toBe(200)
   })
 
   it('asks again for the others, and answers "unchanged" when the browser already has them', () => {

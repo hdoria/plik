@@ -27,6 +27,7 @@ import { L } from '../../shared/lang'
 import type { Params } from '../../shared/rpc'
 import type { Person, WikiSource } from '../../shared/types'
 import { effectiveAccess, seenByAll } from '../../shared/doc-access'
+import { sameAccess } from '../../shared/folder-change'
 import { cut } from '../clip'
 import { addWikiFile, lockWiki, publishedSource } from './wiki-sources'
 import { NAME_LOCK } from './person-names'
@@ -45,6 +46,7 @@ import type { AiServices, AiSource } from './ai-services'
 import { aiServices } from './ai-services'
 import { catalogueMaterial, decideDate, keepProposal, personalRoot, startCatalogue, upcomingDates, withArrivals } from './document-arrivals'
 import { documentArrivals, documentAttachments, documentEvents, documentFolderAccess, documentFolderAgentAccess, documentFolders, documents } from './documents-schema'
+import { changeAsked, changedAccess, fieldsAsked } from './folder-save'
 import { documentContains, documentSnippet } from './document-search'
 import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, notAKind, notAllowed, notShared, onlyAdmin, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere } from './documents-rules'
 import type { Extract } from './documents-rules'
@@ -263,7 +265,8 @@ export class PostgresDocuments {
     })
   }
 
-  // A new folder (no id) or one changed: its name, what it is for, where it is and who sees it.
+  // A new folder (no id) or one changed: its name, what it is for, where it is and who sees it. Whatever a change leaves
+  // out stays as the database says it now.
   //  - At the top: a team folder, made by an owner or an admin only. Inside a personal folder: personal, never shared.
   //    Inside a team folder: the team's, for whoever may change that one.
   //  - A folder stays personal or the team's: it moves only among its own kind, a team folder by an owner or an admin.
@@ -273,17 +276,19 @@ export class PostgresDocuments {
   //  - Agents only read, and only a team folder: every agent (`allAgents`) or some (`agents`). Writing or a sector is
   //    refused, never kept as if it held. Left out of the request (`allAgents` or `agents` absent), what is stored
   //    stays; an agent the actor doesn't see keeps its grant whatever they send.
+  //  - `accessChange` names only the rows an owner or an admin changed, and is laid over what the folder says once this
+  //    write has its turn, or what the one above says then: two people changing one folder never undo each other.
   async saveFolder(actorId: string, input: unknown, now = Date.now()): Promise<Changed<DocFolder>> {
     if (!input || typeof input !== 'object' || Array.isArray(input)) invalid()
     const p = input as Record<string, unknown>
     if (p['needsApproval'] !== undefined && typeof p['needsApproval'] !== 'boolean') invalid()
-    if (typeof p['name'] !== 'string' || typeof p['rule'] !== 'string') invalid()
-    if (p['parentId'] !== null && typeof p['parentId'] !== 'string') invalid()
-    const id = p['id'] === undefined ? undefined : (idOf(p['id']) ?? folderGone())
-    const parentId = p['parentId'] === null ? null : (idOf(p['parentId']) ?? folderGone())
-    const name = cleanName(p['name'] as string)
-    const rule = cleanText(p['rule'] as string, this.limits.rule)
-    const asked = accessAsked(p['access'], this.limits.grants)
+    const { id, parentId, ...given } = fieldsAsked(p, this.limits.rule)
+    const { access: whole, accessChange: rows } = p
+    const asked = accessAsked(whole, this.limits.grants)
+    const change = changeAsked(rows, this.limits.grants)
+    if (change && (id === undefined || asked !== undefined)) {
+      invalid()
+    }
     return this.write(actorId, async ({ db, w, me }) => {
       // Only people still here are named; someone removed since the page read the folder is left out, as on SQLite. So
       // is someone suspended, for whoever isn't told of it: their grant stays as stored (withAgents) and nothing says why.
@@ -306,7 +311,11 @@ export class PostgresDocuments {
         ).length > 0
 
       if (id === undefined) {
+        const { name = '', rule = '' } = given
         if (!name) return refuse(L('core.docsCore.giveTheFolderAName'))
+        if (parentId === undefined) {
+          return invalid()
+        }
         if (parentId === null) {
           if (!isAdmin(w.actor)) return onlyAdmin()
         } else if (!w.rows.has(parentId) || !may(w, parentId, 'edit')) return folderGone()
@@ -341,9 +350,13 @@ export class PostgresDocuments {
       if (!f || !may(w, id, 'view')) return folderGone()
       if (!may(w, id, 'edit')) return notAllowed()
       const current = shownTo(w, visibleFolder(w.folders.find((x) => x.id === id)!, (id) => may(w, id, 'view')))
-      if (!f.team && (access || askedApproval)) return notShared()
+      if (!f.team && (access || change || askedApproval)) return notShared()
+      if (change && !isAdmin(w.actor)) {
+        return onlyAdmin()
+      }
       const approvalChange = f.team && askedApproval !== undefined && askedApproval !== f.needsApproval ? askedApproval : undefined
       if (approvalChange !== undefined && !isAdmin(w.actor)) return onlyAdmin()
+      const { name = f.name, rule = f.rule } = given
       if (!f.team && f.parentId === null) {
         // The personal folder: only what it is for changes; it keeps its name and its place.
         if (rule === f.rule) return same(current)
@@ -353,7 +366,7 @@ export class PostgresDocuments {
       if (!name) return refuse(L('core.docsCore.giveTheFolderAName'))
       // A folder shown at the top because its parent is out of sight stays where it is.
       const hidden = current.parentId !== f.parentId
-      const to = parentId === null && hidden ? f.parentId : parentId
+      const to = parentId === undefined || (parentId === null && hidden) ? f.parentId : parentId
       const moving = to !== f.parentId
       if (moving) {
         if (to === null) {
@@ -370,7 +383,8 @@ export class PostgresDocuments {
         const height = Math.max(...[...under].map((u) => depthOf(w, u))) - depthOf(w, f.id)
         if ((to === null ? 0 : depthOf(w, to) + 1) + height > this.limits.depth) return refuse(L('core.postgresDocuments.tooDeep', { max: this.limits.depth }))
       }
-      const accessChange = f.team && access !== undefined && !sameAccess(access, stored) ? access : undefined
+      const next = change ? changedAccess(w, { parentId: to, stored }, change, this.limits.grants) : access
+      const accessChange = f.team && next !== undefined && !sameAccess(next, stored) ? next : undefined
       if (accessChange !== undefined && !isAdmin(w.actor)) return onlyAdmin()
       const kept = await uniqueName(name, siblingTaken(to, f.id))
       if (kept === f.name && rule === f.rule && !moving && accessChange === undefined && approvalChange === undefined) return same(current)
@@ -1087,14 +1101,6 @@ function sharedWithEveryone(w: World, id: string, invited: boolean): boolean {
 
 // A folder's path in words, for the team's log.
 const pathOf = (folders: DocFolder[], id: string): string => folderPath(folders, id).join(' › ')
-
-// Whether two accesses say the same: who sees, who edits, for everyone, and which agents read.
-function sameAccess(a: FolderAccess | null, b: FolderAccess | null): boolean {
-  if (a === null || b === null) return a === b
-  if ((a.everyone ?? null) !== (b.everyone ?? null) || (a.allAgents ?? null) !== (b.allAgents ?? null)) return false
-  const same = <T>(x: Record<string, T>, y: Record<string, T>): boolean => Object.keys(x).length === Object.keys(y).length && Object.keys(x).every((k) => x[k] === y[k])
-  return same(a.people, b.people) && same(a.agents, b.agents)
-}
 
 // What a page asked for agents, settled against what the folder says now (`stored`, its own access or null): left out,
 // what is stored stays; sent, it holds only for the agents the actor sees, and every other grant stays as stored. Nobody

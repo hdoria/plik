@@ -237,7 +237,7 @@ public final class MemoryShelf {
         if opened == .editing, deleted, edited?.id == memory.id { return false }
         guard !self.failed, let list else { throw why }
         // No answer, or a server that failed midway: it may have been done, and the list says so.
-        if !refused(why) || refusedAs(why, "failed") {
+        if !refused(why) {
             if landed(now(memory), list) { return true }
             throw why
         }

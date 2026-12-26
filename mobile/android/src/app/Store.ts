@@ -45,6 +45,7 @@ import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
+import { refused } from '../core/InviteDesk'
 import { Reread } from '../core/Reread'
 import { turned } from '../core/RoutineForm'
 import type { SourcesShelf } from '../core/RoutineSources'
@@ -55,7 +56,7 @@ import { ChannelSummary, OpenSummary } from '../core/Summaries'
 import { Turns } from '../core/Turns'
 import { WikiDesk } from '../core/WikiDesk'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
-import { type AttachedFile, type FileLeave, type FileOffer, calledBy, fileOffer, leaveParams, sameAgents } from '../core/AgentFiles'
+import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
 import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, mayBeMade, unseen } from '../core/AgentForm'
 import { AgentReleases } from '../core/AgentRelease'
@@ -77,7 +78,7 @@ import type { Server } from './Servers'
 
 /** What the server answered when it said no, in its own words, for a form to show. */
 export class Refusal extends Error {
-  /** `offline`: no answer came. `code`: which refusal it is, when the app does something about it. */
+  /** `offline`: no answer came. `code`: which refusal it is, when the app does something about it. Whether it is a no at all: `refused`. */
   constructor(readonly why: string, readonly offline: boolean = false, readonly code: string | null = null) {
     super(why)
     this.name = 'Refusal'
@@ -1037,7 +1038,8 @@ export class Store {
       return true
     } catch (e) {
       if (e instanceof Link.Failure.Refused) {
-        this.problem = t('Não consegui enviar a mensagem.') + ' ' + e.why
+        this.problem = notSent(e.why, e.code)
+        if (behind(e.code)) void this.reload()
         return false
       }
       if (more.shareFiles === true && e instanceof Link.Failure.Gone) return null
@@ -1384,7 +1386,7 @@ export class Store {
           () => this.replyBook.proposal(reply.conversationId, p.id),
         )
         if (left()) return null
-        const lost = failed instanceof Refusal && failed.offline
+        const lost = failed instanceof Refusal && !refused(failed)
         // The answer to this one was lost, or to one before it: it may have been decided, and how it is now says so.
         if (now?.waits === false && (failed === null || lost || doubted)) {
           this.ownWords.delete(p.id)
@@ -1478,7 +1480,7 @@ export class Store {
     try {
       await write()
     } catch (e) {
-      if (!(e instanceof Refusal) || !e.offline || picks !== this.picks || this.closed) throw e
+      if (!(e instanceof Refusal) || refused(e) || picks !== this.picks || this.closed) throw e
       const read = await this.reload()
       if (picks !== this.picks || this.closed) throw e
       if (read && has()) return
@@ -1705,13 +1707,13 @@ export class Store {
       if (e instanceof NameTaken && mayBeMade(lost, f.name, this.me, read)) {
         throw new NameTaken(t('Esse nome já está em uso, talvez pelo agente que você acabou de criar e ainda não vê. Confirme com o dono ou um administrador antes de criar outro.'))
       }
-      if (e instanceof Refusal && e.offline && visit === this.visit) this.lostCreation = { asked: f, before }
+      if (e instanceof Refusal && !refused(e) && visit === this.visit) this.lostCreation = { asked: f, before }
       throw e
     }
   }
   /**
    * Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves. `mayBeSaved`:
-   * the server took the change, or its answer never came. Not called for one it refused.
+   * the server took the change, or nobody knows. Not called for one it refused.
    */
   async updateAgent(a: Agent, was: AgentFields, now: AgentFields, mayBeSaved: () => void = () => {}): Promise<void> {
     const p = changes(a.id, was, now)
@@ -1719,7 +1721,7 @@ export class Store {
       try {
         await this.naming(this.request('updateAgent', p))
       } catch (e) {
-        if (e instanceof Refusal && e.offline) mayBeSaved()
+        if (e instanceof Refusal && !refused(e)) mayBeSaved()
         throw e
       }
       mayBeSaved()
@@ -1817,7 +1819,7 @@ export class Store {
       read = await this.link.call('connections', Connections)
     } catch (e) {
       // Without an answer, what's here stays, and the screen says that it may be old. A no is about who asks: nothing stays.
-      if (e instanceof Link.Failure.Refused) read = 'refused'
+      if (refused(e)) read = 'refused'
     }
     if (this.closed || session !== this.connectionWork.session || !this.connectionWork.stands(turn)) return read
     this.set('connectionsUnread', !(read instanceof Connections))
@@ -1843,7 +1845,7 @@ export class Store {
       return session === work.session ? done : null
     } catch (e) {
       if (session !== work.session) return null
-      if (!(e instanceof Refusal) || !e.offline) throw e
+      if (!(e instanceof Refusal) || refused(e)) throw e
       const has = await this.askConnections()
       if (session !== work.session || has === 'refused') return null
       const how = howItWent(asked, has)
@@ -1953,7 +1955,7 @@ export class Store {
       read = reach === 'installation' ? await this.link.call('aiSettings', AiHere.installation) : await this.link.call('myAiAccounts', AiHere.own)
     } catch (e) {
       // Refused, it isn't this person's to see. With no answer, what's here stays, and the screen says that it may be old.
-      if (e instanceof Link.Failure.Refused && reads === this.aiReads) this.set('ai', null)
+      if (refused(e) && reads === this.aiReads) this.set('ai', null)
     }
     const { again } = reads.ended()
     if (this.closed || reads !== this.aiReads) return
@@ -2063,20 +2065,20 @@ export class Store {
     this.changed()
     let next: JSON | undefined = now ? value : undefined
     while (next !== undefined) {
-      let refused: string | null = null
+      let no: string | null = null
       try {
         await write(next)
       } catch (e) {
-        refused = e instanceof Link.Failure.Refused ? e.why : ''
+        no = e instanceof Link.Failure.Refused && refused(e) ? e.why : ''
       }
       // A state asked for before this answer may be from before the change.
       await this.reloading
-      if (picks === this.picks && !this.closed && refused === null && picks.landed(key)) await this.reload()
+      if (picks === this.picks && !this.closed && no === null && picks.landed(key)) await this.reload()
       if (picks !== this.picks || this.closed) return
-      const end = picks.ended(key, refused === null, refused !== '')
+      const end = picks.ended(key, no === null, no !== '')
       if (end.own !== undefined) here?.keep(end.own)
       if (end.keep !== undefined) this.settle(key, end.keep)
-      if (end.failed) this.problem = `${t('Não consegui salvar a configuração.')} ${refused ?? ''}`.trim()
+      if (end.failed) this.problem = `${t('Não consegui salvar a configuração.')} ${no ?? ''}`.trim()
       this.changed()
       next = end.next
       if (end.lost !== true) continue

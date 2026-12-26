@@ -12,8 +12,13 @@ public protocol InviteFailure: Error { var offline: Bool { get } }
 /// Which refusal it was, when the app does something about it.
 public protocol CodedFailure: InviteFailure { var code: String? { get } }
 
-/// The server's no: what was asked wasn't done. Anything else (no answer, or one that can't be read) leaves it in doubt.
-func refused(_ e: any Error) -> Bool { (e as? any InviteFailure)?.offline == false }
+/// The server's no: what was asked wasn't done, or isn't this person's to see. Anything else leaves it in doubt: no answer,
+/// one that can't be read, or a server that failed (FAILED in src/shared/rpc.ts), which doesn't know how far it went.
+/// An older server doesn't say that it failed, and its failure still reads as a no.
+public func refused(_ e: any Error) -> Bool {
+    if case Link.Failure.refused(_, let code) = e { return code != "failed" }
+    return (e as? any InviteFailure)?.offline == false && (e as? any CodedFailure)?.code != "failed"
+}
 
 /// The server's no because the invite isn't open: used, cancelled, or with another link by now.
 private func notOpen(_ e: any Error) -> Bool { refused(e) && (e as? any CodedFailure)?.code == "not-found" }

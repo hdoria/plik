@@ -11,6 +11,7 @@ import { KEY_PROVIDERS } from './ai-providers'
 import { COMPANY_LIMITS } from './company-sign-in'
 import { CONNECTION_AUTH, CONNECTION_LIMITS } from './connections'
 import { MAX_SERVER_DOC_BYTES } from './docs'
+import { folderSaveError } from './folder-change'
 import { L } from './lang'
 import { PUSH_LEVELS } from './push'
 import type { Method } from './rpc'
@@ -25,7 +26,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   markRead: { conversationId: 's' },
   snapshot: {},
   artifactText: { id: 's' },
-  sendMessage: { conversationId: 's', text: 's', images: 'a?', files: 'a?', threadId: 's?', mode: 's?', steerTo: 's?', clientId: 's?', shareFiles: 'b?', shareAnyFile: 'b?', sharePersonalDocs: 'b?', searchWeb: 'b?' },
+  sendMessage: { conversationId: 's', text: 's', images: 'a?', files: 'a?', threadId: 's?', mode: 's?', steerTo: 's?', clientId: 's?', shareFiles: 'b?', shareFilesWith: 'S?', shareAnyFile: 'b?', sharePersonalDocs: 'b?', searchWeb: 'b?' },
   react: { messageId: 's', emoji: 's', on: 'b' },
   startCall: { conversationId: 's' },
   joinCall: { callId: 's' },
@@ -289,7 +290,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   wikiAddNote: { text: 's', title: 's?' },
   wikiOpenOriginal: { id: 's' },
   docs: {},
-  docFolderSave: { id: 's?', parentId: 's|null', name: 's', rule: 's', access: 'o|null?', needsApproval: 'b?' },
+  docFolderSave: { id: 's?', parentId: 's|null?', name: 's?', rule: 's?', access: 'o|null?', accessChange: 'o?', needsApproval: 'b?' },
   docFolderRemove: { id: 's' },
   docAdd: { folderId: 's', name: 's', data: 's', summary: 's?' },
   docSaveArtifact: { artifactId: 's', folderId: 's', consent: 'b?', audience: 's?' },
@@ -493,6 +494,9 @@ export function paramsError(method: Method, params: unknown): string | undefined
   }
   const [one, other] = EITHER[method] ?? []
   const brings = (field: string): boolean => given[field] !== undefined && (given[field] !== null || shape[field]?.includes('|null') === true)
+  if (method === 'docFolderSave') {
+    return folderSaveError(given, invalid)
+  }
   return one && other && one.some(brings) === other.some(brings) ? invalid(one.join(', ')) : undefined
 }
 

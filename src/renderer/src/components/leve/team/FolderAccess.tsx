@@ -1,21 +1,24 @@
 // "Quem entra em <pasta>": who sees and who changes what is in a folder, as Leve asks it. People one by
 // one (and the whole company at once), colleagues by area, and whether what a colleague keeps there waits
 // for a yes. The same rule as Completo's dialog (components/docs/DocAccess.tsx, src/shared/doc-access.ts);
-// what this sheet doesn't show (a colleague picked alone) is kept as it was. Only whoever looks after the
-// Tucano gets here, and the core checks again. Here too: a new folder.
+// what this sheet doesn't show (a colleague picked alone) is kept as it was. It shows the folder as it is now, with the
+// marks made here on it, and saves only those. Only whoever looks after the Tucano gets here, and the core checks
+// again. Here too: a new folder.
 import { useMemo, useState, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import { approvalNeeded, effectiveAccess } from '../../../../../shared/doc-access'
-import { noAccess, type DocFolder, type FolderAccess } from '../../../../../shared/docs'
+import { noAccess, type DocFolder } from '../../../../../shared/docs'
+import { changeBetween } from '../../../../../shared/folder-change'
 import { isTeam } from '../../../../../shared/types'
 import { call } from '../../../rpc'
 import { toast, useStore } from '../../../store'
+import { useFolderMarks } from '../../../folder-marks'
 import { radioKeys } from '../../../radio-keys'
 import { message as errorText } from '../../Invite'
 import { Toggle } from '../../Pages'
 import { Icon } from '../../ui'
 import { PersonFace, Sheet, firstName, personLine } from './bits'
-import { accessRows, accessToSave, areasOf, pickAccess, sameAccess, type AccessPick, type Step } from './shared-data'
+import { accessRows, accessToSave, areasOf, type AccessPick, type Step } from './shared-data'
 
 const PEOPLE = (): [string, string, string] => [L('ui.leve.team.folderAccess.cantSee'), L('ui.leve.team.folderAccess.sees'), L('ui.leve.team.folderAccess.edits')]
 const COLLEAGUES = (): [string, string, string] => [L('ui.leve.team.folderAccess.cantRead'), L('ui.leve.team.folderAccess.reads'), L('ui.leve.team.folderAccess.readsAndKeeps')]
@@ -36,30 +39,38 @@ function Steps({ labels, value, floor = 0, label, onChange }: { labels: [string,
 
 const list = (xs: string[]): string => (xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} ${L('ui.leve.team.folderAccess.and')} ${xs[xs.length - 1]}`)
 
-export function FolderAccessSheet({ folder, folders, onClose }: { folder: DocFolder; folders: DocFolder[]; onClose: () => void }): ReactNode {
+export function FolderAccessSheet({ folder: opened, folders, onClose }: { folder: DocFolder; folders: DocFolder[]; onClose: () => void }): ReactNode {
   const people = useStore((s) => s.people)
   const you = useStore((s) => s.you)
   const agents = useStore((s) => s.agents)
   const areas = useMemo(() => areasOf(agents), [agents])
+  // As it is now: someone else may change it while the sheet is open.
+  const folder = folders.find((f) => f.id === opened.id) ?? opened
   const parent = folder.parentId ? folders.find((f) => f.id === folder.parentId) : undefined
   const here = useMemo(() => effectiveAccess(folders, folder.id).access, [folders, folder.id])
   const above = useMemo(() => (folder.parentId ? effectiveAccess(folders, folder.parentId).access : noAccess()), [folders, folder.parentId])
-  // What the marks begin from, and whether it is the rule of the folder above: as the folder is, or as "follow again" left it.
-  const [from, setFrom] = useState({ access: here, inherited: folder.access === null && !!folder.parentId })
-  const [draft, setDraft] = useState<FolderAccess>(here)
+  const follows = folder.access === null && !!folder.parentId
+  // "Follow again" was picked: the marks begin from what the folder above says.
+  const [again, setAgain] = useState(false)
+  const from = again ? above : here
+  const { draft, mark, clear } = useFolderMarks(from)
   // What Done saves. A folder inside another follows the one above until something changes here, and again once it is
   // changed back: it is said on the sheet as it will be saved.
-  const next = accessToSave(draft, from.access)
-  const follow = from.inherited && sameAccess(next, from.access)
+  const rowsChanged = changeBetween(from, accessToSave(draft, from))
+  const follow = (again || follows) && !rowsChanged
+  const accessChange = again && !follows ? { ...rowsChanged, follows: true } : rowsChanged
   // A folder above that asks for approval asks for it here too: this one can't switch it off.
   const forced = !!folder.parentId && approvalNeeded(folders, folder.parentId)
-  const [approval, setApproval] = useState(folder.needsApproval)
+  const [asks, setAsks] = useState<boolean>()
+  const approval = asks ?? folder.needsApproval
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
   const rows = accessRows(draft, people, areas)
   const pick = (p: AccessPick): void => {
-    setDraft(pickAccess(draft, p))
+    const now = accessRows(from, people, areas)
+    const had = p.row === 'person' ? now.people : now.areas
+    mark(p, 'id' in p ? had.find((r) => r.id === p.id)?.step : undefined)
     setError('')
   }
   const person = (id: string): (typeof people)[number] | undefined => people.find((p) => p.id === id)
@@ -70,13 +81,10 @@ export function FolderAccessSheet({ folder, folders, onClose }: { folder: DocFol
 
   const save = (): void => {
     if (busy) return
-    const access = follow ? null : next
-    const stored = folder.access ?? (folder.parentId ? null : noAccess())
-    const accessChanged = !sameAccess(access, stored)
     const approvalChanged = approval !== folder.needsApproval
-    if (!accessChanged && !approvalChanged) return onClose()
+    if (!accessChange && !approvalChanged) return onClose()
     setBusy(true)
-    call('docFolderSave', { id: folder.id, parentId: folder.parentId, name: folder.name, rule: folder.rule, ...(accessChanged ? { access } : {}), ...(approvalChanged ? { needsApproval: approval } : {}) }).then(
+    call('docFolderSave', { id: folder.id, ...(accessChange ? { accessChange } : {}), ...(approvalChanged ? { needsApproval: approval } : {}) }).then(
       () => {
         toast(L('ui.leve.team.folderAccess.doneTheFolderNameNowWorks', { name: folder.name }))
         onClose()
@@ -106,8 +114,8 @@ export function FolderAccessSheet({ folder, folders, onClose }: { folder: DocFol
                 type="button"
                 className="lv-link"
                 onClick={() => {
-                  setDraft(above)
-                  setFrom({ access: above, inherited: true })
+                  clear()
+                  setAgain(!follows)
                 }}
               >
                 {L('ui.leve.team.folderAccess.followNameAgain', { name: parent.name })}
@@ -188,7 +196,7 @@ export function FolderAccessSheet({ folder, folders, onClose }: { folder: DocFol
                 : L('ui.leve.team.folderAccess.whatAColleagueKeepsHereHolds')}
           </span>
         </span>
-        <Toggle on={forced || approval} disabled={forced} onChange={setApproval} label={L('ui.leve.team.folderAccess.askForApprovalInThisFolder')} />
+        <Toggle on={forced || approval} disabled={forced} onChange={(on) => { setAsks(on === folder.needsApproval ? undefined : on) }} label={L('ui.leve.team.folderAccess.askForApprovalInThisFolder')} />
       </label>
 
       {error && <p className="lv-field__bad">{error}</p>}
