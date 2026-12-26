@@ -236,6 +236,8 @@
     width: 72px;
     min-height: 48px;
     height: auto;
+    /* A long name takes two lines, each under the icon's middle. */
+    text-align: center;
   }
   /* Under the icon it is on the bar, in the bar's ink, and not on a tooltip's paper. */
   .sidebar .rail .rail__tip {
