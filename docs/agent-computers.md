@@ -108,11 +108,11 @@ For each connection:
 
 ### Why it is apart
 
-The way out reads what anyone on the internet wrote, so it has neither the runner's key nor a box's folder. It runs as a user of its own, with its own limits, on a Docker network that nothing else is on: not the other way out, the link, the server or the database.
+The way out reads what anyone on the internet wrote, so it has neither the runner's key nor a box's folder. It runs as a user of its own, with its own limits, on a Docker network with no other container on it: not the other way out, the link, the server or the database.
 
 - **The link believes nothing it says.** It calls and the way out answers, in short messages with a deadline each. The link counts the bytes, sets the pace and asks the server by itself. A way out that lies, stops or never ends what it says loses that connection, and the rest goes on.
-- **It serves one environment,** and ends with it. Docker starts it again as it was made. When it dies in the middle, that environment has no network until it ends, and the others don't notice.
-- **What this doesn't stop.** The way out says where a connection goes, checks the address, connects and ends itself with the environment. If someone took that program over, none of this could be trusted, neither the allowed destinations nor that it comes back clean for the next environment of the same box. Only a firewall, or a machine of its own for the runner, would keep it from what is around. It would still have no key, and nothing of the other box. Starting its container again brings it back as it was made.
+- **It serves one environment,** and ends with it. Docker starts it again. When it dies in the middle, that environment has no network until it ends, and the others don't notice.
+- **What this doesn't stop.** The way out says where a connection goes, checks the address, connects and ends itself with the environment. If someone took that program over, none of this could be trusted, but it would still have no key and nothing of the other box. [What that means](#if-a-way-out-is-taken-over) is below.
 
 ### Start the ways out
 
@@ -128,6 +128,22 @@ To turn it off, take the line out, remove the ways out, since Docker Compose lea
 
 ```sh
 docker compose --env-file runner.env --profile network --file deploy/runner.yaml rm --stop --force out-1 out-2
+```
+
+### If a way out is taken over
+
+Nobody but the way out itself ends it or checks what it does with its connection. So, until its container is started again:
+
+- **It has the internet,** also with no environment open that a person approved, and with the setting off on the server. The limits of bytes and pace, and what the server takes back, hold only for what goes through the link.
+- **It stays for the next environments of the same box,** which may be of another person. It sees where their code goes, and reads and changes what goes over plain `http`. What goes over `https` it can't read.
+- **The place is the one it says.** So the allowed destinations don't hold, and the team history and what the agent hears of a refusal may be wrong.
+- **It is told the addresses to refuse,** with each connection.
+- **It reaches what the machine publishes,** as any container does: the ports of the machine and of other containers that are open to it. Only a firewall, or a machine of its own for the runner, keeps it from those.
+
+To be sure that a way out is as it was made, make it again. Do it whenever you doubt one. It ends the network of the environments that are open:
+
+```sh
+docker compose --env-file runner.env --profile network --file deploy/runner.yaml up --detach --force-recreate out-1 out-2
 ```
 
 ### Where it may go
@@ -149,7 +165,7 @@ The programs in the box find the way out in their usual variables (`HTTPS_PROXY`
 | Connections at once | 32, with the ones that wait. Each carries one request of plain `http`, with up to 200 headers, and then it is closed |
 | New connections | About 20 a second, 2 questions to the server at once. One that is over sooner holds its place for a tenth of a second |
 | Time to connect | 10 seconds |
-| Time with nothing said, by the code or the site | 5 minutes, or 10 seconds once the site has said it all. Then the connection is closed |
+| Time with nothing said, by the code or the site | 5 minutes, or 10 seconds once the site has said it all. Then the connection is closed. The program sees it close, and neither the agent nor the log is told why |
 | Time to send the head of a request | 10 seconds. The answer has no other limit of its own |
 
 - **What isn't checked.** The way out knows the site's name and nothing of what goes over `https`. A site that serves others from the same address can take the code to one of those. Over port 443 any protocol passes, not only the web's, so someone outside can keep a live terminal in the box while a script runs.
