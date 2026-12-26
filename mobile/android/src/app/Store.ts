@@ -2236,7 +2236,7 @@ export class Store {
         }
         return
       } catch (e) {
-        if (signal.aborted || e instanceof Link.Failure.Refused || e instanceof Link.Failure.SignedOut) return
+        if (signal.aborted || refused(e) || e instanceof Link.Failure.SignedOut) return
       }
     }
   }

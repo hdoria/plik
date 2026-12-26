@@ -13,6 +13,7 @@ import { askedState } from '../../core/Questions'
 import type { Look } from '../../core/Preferences'
 import { ImportDesk } from '../../core/AgentTransfer'
 import { endingWords } from '../../ui/ProposalEnding'
+import { Notifications } from '../Notifications'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 
@@ -835,6 +836,60 @@ test('a conversation silenced shows as one only while the server sends notices t
   await store.reload()
   expect([store.silenced('c'), store.silenced('other')]).toEqual([true, false])
   expect(store.muted).toEqual(['c'])
+})
+
+describe('the registration for notifications', () => {
+  const after = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms)
+  const asks = (): number => asked('setPush').length
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.spyOn(Notifications, 'token').mockResolvedValue('T')
+    vi.stubGlobal('fetch', async () => Response.json({ handle: 'sealed' }))
+    server.methods = [...server.methods!, 'setPush']
+  })
+  afterEach(() => {
+    store.close()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  test.each(DOUBTS)('is tried again after %s, and no more than four times', async (_what, doubt) => {
+    const others = line.call
+    line.call = (name, params) => {
+      const answer = others(name, params)
+      if (name === 'setPush') throw doubt()
+      return answer
+    }
+    await store.reload()
+    await after(0)
+    expect(asks()).toBe(1)
+    await after(5_000)
+    expect(asks()).toBe(2)
+    await after(30_000)
+    await after(120_000)
+    expect([asks(), store.pushReady]).toEqual([4, false])
+    await after(3_600_000)
+    expect(asks()).toBe(4)
+  })
+
+  test('is done once the server takes it, and over when it says no', async () => {
+    const others = line.call
+    let no = true
+    line.call = (name, params) => {
+      const answer = others(name, params)
+      if (name !== 'setPush') return answer
+      if (no) throw new Refused('Not here.')
+      return { on: true }
+    }
+    await store.reload()
+    await after(600_000)
+    expect([asks(), store.pushReady]).toEqual([1, false])
+    no = false
+    store.registerPush()
+    await after(0)
+    expect([asks(), store.pushReady]).toEqual([2, true])
+  })
 })
 
 describe('the inbox, when a read fails or a time is over', () => {
