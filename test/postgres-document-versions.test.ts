@@ -4,12 +4,19 @@ import { join } from 'node:path'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresDocuments } from '../src/core/postgres/documents'
+import { DOC_LIMITS } from '../src/core/postgres/documents-rules'
 import { Refusal } from '../src/core/postgres/refusal'
+import { extractFile } from '../src/core/wiki-extract'
 import { noAccess, type Doc } from '../src/shared/docs'
+import { L } from '../src/shared/lang'
 import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, startInstallation } from './helpers/postgres-proof'
+import { wordFile } from './helpers/word-file'
 
 const data = (text: string) => Buffer.from(text).toString('base64')
 const replacement = (doc: Doc, text: string) => ({ id: doc.id, folderId: doc.folderId, expectedVersion: doc.version, name: 'updated.txt', data: data(text) })
+
+// More than a file's text may have, after some emojis.
+const long = (letter: string) => `${'😀'.repeat(50)}${letter.repeat(DOC_LIMITS.text)}`
 
 describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document versions on PostgreSQL', () => {
   const { owner, member } = FIXTURE
@@ -102,6 +109,40 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document versions on Pos
     expect(await flaky.history(member, unread.id)).toEqual(before)
     await flaky.trash(member, unread.id)
     await flaky.purge(member, unread.id)
+  })
+
+  it('keeps that a long text was cut, in its history too, and leaves a text saved before as it is', async () => {
+    const files = new PostgresDocuments(pool, { extract: extractFile })
+    const { folders } = await docs.tree(member)
+    const folderId = folders.find((f) => f.privateTo === member)?.id ?? ''
+    const rest = `\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`
+    // As much as fits with what is said of the rest: an emoji is one character, and in a Word file two.
+    const kept = (letter: string, emoji: number) => `${'😀'.repeat(50)}${letter.repeat(DOC_LIMITS.text - rest.length - 50 * emoji)}${rest}`
+    const bytes = await wordFile([long('w')])
+    const word = await files.add(member, { folderId, name: 'long.docx', data: bytes.toString('base64') })
+    const first = await files.add(member, { folderId, name: 'long.txt', data: data(long('a')) })
+    const next = await files.addVersion(member, replacement(first, long('b')))
+    // What the search, the agents and the wiki have of a text file. Its page shows the file itself.
+    const bodies = async () => {
+      const { rows } = await pool.query<{ body: string }>(`SELECT 1 AS now, body FROM documents WHERE id = $1
+        UNION ALL SELECT 0, body FROM document_versions WHERE document_id = $1 ORDER BY now`, [first.id])
+      return rows.map((row) => row.body)
+    }
+    const saved = await bodies()
+    const shown = await Promise.all([word.id, first.id].map(async (id) => await files.text(member, id)))
+    // Compared before they are shown: a difference this long takes long to print.
+    expect([saved.length, saved[0] === kept('a', 1), saved[1] === kept('b', 1)]).toStrictEqual([2, true, true])
+    expect([shown[0]?.text === kept('w', 2), shown[1]?.text === long('b')]).toStrictEqual([true, true])
+
+    // One saved before its text said so: the same bytes again change nothing.
+    await pool.query('UPDATE documents SET body = $2 WHERE id = $1', [first.id, 'b'])
+    await expect(files.addVersion(member, replacement(next, long('b')))).resolves.toStrictEqual(next)
+    const after = await bodies()
+    expect(after[1]).toBe('b')
+    await Promise.all([word.id, first.id].map(async (id) => {
+      await files.trash(member, id)
+      await files.purge(member, id)
+    }))
   })
 
   it('fills the text of a file waiting for approval without approving it', async () => {

@@ -18,9 +18,11 @@ const TEXT = new Set(['.txt', '.md', '.markdown', '.json', '.log', '.yml', '.yam
 export const ACCEPTS = ['.pdf', '.docx', '.xlsx', '.csv', ...TEXT]
 
 const tidy = (s: string): string => s.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+// What says a text was cut counts too: whoever keeps a file's text takes no more than MAX_TEXT of it.
 const clip = (s: string): string => {
-  const kept = cut(tidy(s), MAX_TEXT)
-  return kept.cut ? `${kept.text}\n\n${L('core.wikiExtract.restOfTheTextWasCut')}` : kept.text
+  const text = tidy(s)
+  const rest = `\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`
+  return text.length <= MAX_TEXT ? text : `${cut(text, MAX_TEXT - rest.length).text}${rest}`
 }
 
 // A grid as a Markdown table; a long one keeps its first rows.
@@ -302,7 +304,8 @@ export async function extractAttachment(name: string, data: Buffer): Promise<str
       if (IMAGES.has(ext)) return L('core.wikiExtract.zipSkipImage')
       if (e.size > MAX_FILE) return L('core.wikiExtract.fileIsOverMaxfileMb', { maxFile: MAX_FILE / 1024 / 1024 })
       if (read >= MAX_ZIP_READ) return L('core.wikiExtract.zipSkipCount', { max: MAX_ZIP_READ })
-      if (unzipped + e.size > MAX_UNZIPPED || chars >= MAX_TEXT) return L('core.wikiExtract.zipSkipTotal')
+      // One that was cut may have a character less than fits, so as not to end in half of one.
+      if (unzipped + e.size > MAX_UNZIPPED || chars >= MAX_TEXT - 1) return L('core.wikiExtract.zipSkipTotal')
       return undefined
     }
     let why = skip()

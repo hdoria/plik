@@ -248,6 +248,15 @@ describe("what agents keep, on the Memory page", () => {
       again?.focus();
       expect(document.activeElement).toBe(again);
 
+      // No answer again: the same words, put there again to be heard.
+      const words = again?.parentElement?.firstChild;
+      await press(L("ui.peopleRoles.tryAgain"));
+      expect(words?.isConnected).toBeFalsy();
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+        L("ui.agentPage.couldntLoad")
+      );
+      expect(document.activeElement).toBe(again);
+
       if (agentMemories !== undefined) {
         answers.agentMemories = agentMemories;
       }

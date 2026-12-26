@@ -852,6 +852,36 @@ describe("an agent's page", () => {
       expect(list?.querySelectorAll(".table__row")).toHaveLength(2);
     });
 
+    it.each(["connections", "docs", "webSearch"] as const)(
+      "says each time that no answer came to the button: %s",
+      async (method) => {
+        desk = { web: true };
+        broken = new Set([method]);
+        await show();
+        const button = again();
+        const alert = button.parentElement;
+        const whole = alert?.textContent;
+        button.focus();
+        for (const _time of ["second", "third"]) {
+          const words = alert?.firstChild;
+          // oxlint-disable-next-line no-await-in-loop -- one after the other
+          await click(L("ui.peopleRoles.tryAgain"));
+          // oxlint-disable-next-line no-await-in-loop -- one after the other
+          await pass();
+          // The same words are heard again when they are put there again.
+          expect(words?.isConnected).toBeFalsy();
+          expect(alert?.textContent).toBe(whole);
+          expect(document.activeElement).toBe(button);
+        }
+        // One that fails with nobody waiting for it is not news.
+        const words = alert?.firstChild;
+        connectionsRev += 1;
+        docsRev += 1;
+        await show();
+        expect(alert?.firstChild).toBe(words);
+      }
+    );
+
     it("leaves the keyboard where it went meanwhile", async () => {
       broken = new Set(["connections"]);
       await show();

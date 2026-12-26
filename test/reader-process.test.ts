@@ -11,12 +11,14 @@ import { deflateSync } from "node:zlib";
 
 import ExcelJS from "exceljs";
 import { build } from "vite";
-import { beforeAll, expect, test, vi } from "vitest";
+import { beforeAll, expect, onTestFinished, test, vi } from "vitest";
 
+import { MAX_TEXT } from "../src/core/wiki-extract";
 import { documentReader, linkReader } from "../src/server/document-reader";
 import { READER_LIMITS } from "../src/server/reader-process";
 import { ANY_DESTINATION } from "../src/shared/destinations";
 import { MAX_WIKI_FILE } from "../src/shared/rpc-shapes";
+import { wordFile } from "./helpers/word-file";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const MINUTE = 60_000;
@@ -203,10 +205,19 @@ test(
   2 * MINUTE
 );
 
+// The language this server is in until the test ends, whatever the one of the machine is.
+function speaks(language: string | undefined): void {
+  vi.stubEnv("TUCANO_LOCALE", language);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+}
+
 // As many as a company's own sheets have, with days, money and percentages, which each took memory outside V8.
 test(
   "reads a sheet of 40 thousand rows",
   async () => {
+    speaks(undefined);
     const book = new ExcelJS.Workbook();
     const sheet = book.addWorksheet("Sales");
     sheet.columns = [
@@ -225,6 +236,40 @@ test(
     await expect(read("sales.xlsx", data)).resolves.toMatch(
       /^## Sales\n\n\| 1 \| 02\/01\/2026 \| R\$ 1,50 \| 12,5% \| Client 1 \|/u
     );
+  },
+  2 * MINUTE
+);
+
+// What the reader writes by itself stays in what the wiki and Documents keep.
+test.each([
+  {
+    cut: "[the rest of the text was cut]",
+    day: "1/2/2026",
+    page: "Page 1",
+    server: "en",
+  },
+  {
+    cut: "[o resto do texto foi cortado]",
+    day: "02/01/2026",
+    page: "Página 1",
+    server: undefined,
+  },
+])(
+  "writes in the language of its server, or in Portuguese when it has none: $server",
+  async ({ cut, day, page, server }) => {
+    speaks(server);
+    const read = documentReader(path.join(dir, "files.mjs"), MINUTE);
+    const words = "Twenty letters or more of notes";
+    await expect(read("notes.pdf", pdf(words))).resolves.toBe(
+      `${page}\n\n${words}`
+    );
+    const long = await wordFile(["a".repeat(MAX_TEXT + 1)]);
+    const kept = await read("long.docx", long);
+    expect(kept.slice(-cut.length - 3)).toBe(`a\n\n${cut}`);
+    const book = new ExcelJS.Workbook();
+    book.addWorksheet("Sales").addRow([new Date(Date.UTC(2026, 0, 2))]);
+    const sheet = Buffer.from(await book.xlsx.writeBuffer());
+    await expect(read("sales.xlsx", sheet)).resolves.toContain(`| ${day} |`);
   },
   2 * MINUTE
 );
