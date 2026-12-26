@@ -1,4 +1,4 @@
-// What keeps the history of versions out of the page's opening, at the end of every build (scripts/standard/opening.ts).
+// What keeps the history of versions out of the page's scripts, at the end of every build (scripts/standard/opening.ts).
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,9 +16,6 @@ const HISTORY =
   "# Changelog\n\n## [Unreleased]\n\n## [0.9.0] - 2026-12-24\n\n- **One.** First.\n";
 // As the build writes a file imported as text.
 const AS_TEXT = `var history=${JSON.stringify(HISTORY)};`;
-const PAGE = `<script src="./lost-app.js"></script>
-<script type="module" crossorigin src="./assets/index-AbC.js"></script>
-<link rel="modulepreload" crossorigin href="./assets/Leve-DeF.js">`;
 
 let root = "";
 const put = (file: string, text: string): void => {
@@ -37,7 +34,6 @@ beforeEach(() => {
   root = mkdtempSync(path.join(tmpdir(), "popos-opening-"));
   mkdirSync(path.join(root, "out", "renderer", "assets"), { recursive: true });
   put("CHANGELOG.md", HISTORY);
-  put("out/renderer/index.html", PAGE);
   put("out/renderer/lost-app.js", "");
   put("out/renderer/assets/index-AbC.js", 'import"./Leve-DeF.js";');
   put("out/renderer/assets/Leve-DeF.js", 'var at="CHANGELOG-GhI.md";');
@@ -47,37 +43,38 @@ afterEach(() => {
   rmSync(root, { force: true, recursive: true });
 });
 
-describe("what the page opens with", () => {
-  it("is checked at the end of every build", () => {
+describe("the scripts of the page", () => {
+  it("are checked at the end of every build", () => {
     expect(manifest.scripts.build).toContain(
       "node scripts/standard/opening.ts"
     );
   });
 
-  it("passes with the history of versions apart, or in a script that comes later", () => {
-    put("out/renderer/assets/Later-JkL.js", AS_TEXT);
-    expect(check()).toStrictEqual({ said: "", status: 0 });
+  it("pass with the history of versions in a file of its own", () => {
+    expect(check().status).toBe(0);
   });
 
-  it.each(["index-AbC.js", "Leve-DeF.js"])(
-    "fails with the history in %s, and says where",
+  // One that isn't in the page's first scripts may still come on every opening.
+  it.each(["Leve-DeF.js", "Later-JkL.js"])(
+    "fail with the history in %s, and say where",
     (file) => {
       put(`out/renderer/assets/${file}`, AS_TEXT);
       const { said, status } = check();
       expect(status).toBe(1);
       expect(said).toContain(
-        `CHANGELOG.md comes with the page again, in assets/${file}`
+        `CHANGELOG.md is inside ${path.join("assets", file)}`
       );
     }
   );
 
-  it("fails when the news have no history to read", () => {
+  it("fail when the news have no history to read", () => {
     rmSync(path.join(root, "out/renderer/assets/CHANGELOG-GhI.md"));
     expect(check().status).toBe(1);
   });
 
-  it("fails when it can't tell what the page opens with", () => {
-    put("out/renderer/index.html", "<p>Another page</p>");
+  it("fail when there is no script to look into", () => {
+    rmSync(path.join(root, "out/renderer/assets/index-AbC.js"));
+    rmSync(path.join(root, "out/renderer/assets/Leve-DeF.js"));
     expect(check().status).toBe(1);
   });
 });
