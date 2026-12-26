@@ -30,7 +30,7 @@ O navegador pode estar com a conta de outra pessoa aberta no provedor: um comput
 
 ## Aceitar um convite
 
-O convite aberto pelo link tem também o botão da conta da empresa. Pela página de entrada dá na mesma, porque o convite que vai por e-mail não leva link: a conta que ninguém vinculou, mas tem o e-mail de um convite aberto, é recebida por ele.
+O convite aberto pelo link tem também o botão da conta da empresa, na primeira página e na que espera o código. O link para várias pessoas não vai junto com esse botão, porque a conta da empresa não o aceita: quem tem um convite para o próprio e-mail é recebido por ele. Pela página de entrada dá na mesma, porque o convite que vai por e-mail não leva link: a conta que ninguém vinculou, mas tem o e-mail de um convite aberto, é recebida por ele.
 
 Na volta, a pessoa lê quem a chamou e qual conta vai abrir a dela dali em diante, confere o nome e confirma. Só então o servidor escreve alguma coisa, tudo na mesma transação: a pessoa, as equipes do convite, o vínculo e a chave do aparelho.
 

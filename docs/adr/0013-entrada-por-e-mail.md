@@ -34,9 +34,9 @@ Quem abre o link de um convite com endereço lê quem convidou, com que papel en
 - **A página não diz o endereço inteiro.** Quem tem só o link vê `d•••@example.com`: a primeira letra e o domínio. Um nome de até duas letras não mostra nenhuma. Se o endereço não for o da pessoa, a página diz para pedir outro convite a quem a chamou.
 - **Pelo link, o convite é sempre o do link**, mesmo que haja um mais novo para o mesmo endereço. Se ele for cancelado, renovado, vencer ou for usado no meio do caminho, nada é criado, e a tela diz que ele não vale mais.
 - **O pedido leva o convite dentro do próprio segredo.** O segredo é um número sorteado seguido do hash do convite, e o banco guarda o hash do conjunto. Quem troca ou tira a parte do convite fica com um segredo que não existe. Por isso não foi preciso guardar nada novo no banco, e os apps, que devolvem o segredo como veio, não mudam.
-- **Os limites são os de quem pede código por e-mail**, na tabela de [Os limites](#os-limites). Não há limite novo.
-- **Um app que não conhece o código** pede o nome e manda o link. O servidor responde com uma frase que manda abrir o convite no navegador ou no computador. O convite não é gasto e a resposta não conta como tentativa errada. Os apps de celular estão nesse caso por enquanto.
-- **Sem envio de e-mail nada muda**: o link pede só o nome. O mesmo vale para um convite sem endereço, até ele vencer. Se a instalação deixa de enviar e-mail, os convites abertos voltam a pedir só o nome.
+- **Cada rede tem uma conta à parte para cada convite**, na tabela de [Os limites](#os-limites). Ela não se mistura com a do e-mail digitado na entrada, porque a página não diz o endereço inteiro. O total por e-mail continua somando os dois caminhos, porque é ele que protege a caixa da pessoa.
+- **Um app que não conhece o código** pede o nome e manda o link. O servidor responde com uma frase que manda abrir o convite no navegador. O convite não é gasto e a resposta não conta como tentativa errada. Os apps de celular estão nesse caso por enquanto.
+- **Sem envio de e-mail nada muda**: o link pede só o nome. O mesmo vale para um convite sem endereço, até ele vencer. Se a instalação deixa de enviar e-mail, os convites abertos voltam a pedir só o nome. Por isso a documentação manda cancelá-los antes, e a janela de convidar diz, sem envio de e-mail, que quem abrir o link entra só com o nome.
 
 O servidor diz tudo isso a um app em JSON. `GET /?invite=<código>` traz `codeTo`, com o endereço em parte, quando o convite pede o código. O app manda `do: "email"` com `invite`, sem `email`, para `POST /sign-in`, e segue com o código e o nome como em qualquer entrada por e-mail.
 
@@ -93,6 +93,7 @@ Quando o servidor de e-mail recusa ou não responde, fica sabendo quem está con
 | Quem pede | Limite |
 | --- | --- |
 | Um estranho, por e-mail e rede | 5 por hora, 10 por dia |
+| Quem abre o link de um convite, por convite e rede, no lugar da conta por e-mail e rede | 5 por hora, 10 por dia |
 | Um estranho, por rede | 40 em 15 minutos |
 | Todos os estranhos, por e-mail | 30 por hora, 60 por dia |
 | Um navegador que já entrou com aquele e-mail | 10 em 15 minutos, à parte dos estranhos |
@@ -110,7 +111,7 @@ O teto geral conta só a mensagem que vai mesmo sair, na hora de entregá-la ao 
 
 Um estranho consegue no máximo 60 códigos por dia de um e-mail. Com 5 tentativas em cada um, são 300 palpites em um milhão de códigos: 0,03% de chance por dia. Quem também tiver um navegador que já entrou com aquele e-mail soma outros 40 códigos: 100 códigos, 500 palpites, 0,05% por dia.
 
-**O que ainda dá para fazer.** Quem pede de 6 ou mais redes consegue gastar o limite de um e-mail. Enquanto isso, essa pessoa não entra num aparelho novo com código. Os aparelhos dela continuam conectados, um navegador que ela já usou continua pedindo código, e um link sempre abre. Quem ficou com um navegador que já entrou com aquele e-mail pode gastar os 40 do dia. Os outros navegadores conhecidos passam então para os limites de estranho, e só param se esses também acabarem. O app de mesa não tem a prova do navegador conhecido: conta como estranho. Quem souber o endereço de muita gente da equipe também pode gastar a cota diária do servidor de e-mail, que costuma ser menor do que o teto daqui.
+**O que ainda dá para fazer.** Quem pede de 6 ou mais redes consegue gastar o limite de um e-mail. Enquanto isso, essa pessoa não entra num aparelho novo com código. Os aparelhos dela continuam conectados, um navegador que ela já usou continua pedindo código, e um link de uso único, feito por quem administra o servidor, sempre abre. O link de um convite com endereço não: ele depende do código. Quem tem esse link também pode pedir códigos, e por isso o convidado pode ter de esperar para pedir o dele. A página diz quanto falta, e o convite continua valendo. Quem ficou com um navegador que já entrou com aquele e-mail pode gastar os 40 do dia. Os outros navegadores conhecidos passam então para os limites de estranho, e só param se esses também acabarem. O app de mesa não tem a prova do navegador conhecido: conta como estranho. Quem souber o endereço de muita gente da equipe também pode gastar a cota diária do servidor de e-mail, que costuma ser menor do que o teto daqui.
 
 ## O app de mesa
 

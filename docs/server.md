@@ -170,6 +170,8 @@ Leave out the security and the port: the defaults are `starttls` on 587, one of 
 
 Each person puts their own address on their account, in **Pessoas e papéis** (People and roles), and confirms it with a code. An administrator can't do it for them. An invite for one person carries their address, which is required here: that person signs in with it, or opens the invite's link, types the code sent to that address, says their name and is in. An invite made without one before this rule works until it expires, and making another link for it asks for the address.
 
+Before you turn email off, cancel the invites still open in **Pessoas e papéis**. Without email no code can go out, so their links ask only for a name.
+
 With `TUCANO_URL` set to the address people open, that invite also goes by email. An address that only the server itself answers doesn't count: `http://127.0.0.1:7337`, which `docker-compose.yml` fills in when you leave it out, or `localhost`. The message says where to go and that a code will come, without the invite's link, who made it or anything they typed. The list of invites says whether it is being sent, was sent or couldn't be confirmed as sent, and **Make another link** sends it again and cancels the link before it. One address gets at most 3 of them an hour and 6 a day, and one person sends at most 30 an hour and 100 a day. Past that, or without such a `TUCANO_URL`, whoever made the invite sends its link. "Sent" means that the mail server took the message.
 
 A device that came in by email is in **Your devices** like any other. Behind a reverse proxy, set `TUCANO_TRUST_PROXY=1`, or everyone shares one network's limit.
@@ -259,7 +261,7 @@ The three lines after it carry the same code, and the first one used spends it:
 
 The app trades the code for a key of its own, and the code stops working. A code made by `pair` without a name is the owner's. Once signed in, **Settings › People › Connect a phone** makes a code for whoever is signed in: each person connects their own phone, as themselves. The app needs the server on HTTPS (a reverse proxy, below), or on `127.0.0.1` while testing.
 
-Someone you invite can also open the invite link in the app: it shows who invited them, asks for the code sent to their email when the server sends email, has their name already filled in, and they're in.
+Someone you invite can also open the invite link in the app: it shows who invited them, with their name already filled in, and they're in. An invite made for an email, on a server that sends email, asks for the code sent there, and the phone app can't do that yet. It asks for the name and then says to open the link in the browser. The invite stays open.
 
 ## Reaching it
 

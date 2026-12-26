@@ -85,7 +85,7 @@ then is the invite spent. When the invite was made for an address and the server
 code goes, in part (`codeTo` in the invite's JSON), and asks for that code
 ([ADR 0013](adr/0013-entrada-por-e-mail.md#o-link-de-um-convite)). There is no address to type. With the link for several
 people ([ADR 0020](adr/0020-link-de-convite-geral.md)) the app asks for the email and its code before the name. An app
-from before either of them shows the server's answer: open the link in a browser or on a computer.
+from before either of them shows the server's answer: open the link in the browser.
 
 1. Main shows its own dialog with the server's address. Nothing is spent before the person confirms.
 2. `redeemCode` (`src/main/redeem.ts`) posts the code to `<origin>/pair` and gets a device key back. A used, expired or
