@@ -113,6 +113,32 @@ describe("the computer of an answer", () => {
     expect(late).not.toHaveProperty("exitCode");
   });
 
+  it("says which places the script didn't reach, and why", async () => {
+    const { run, use } = setup();
+    expect(told(await use.run(does("x"), time))).not.toHaveProperty(
+      "notReached"
+    );
+    run.mockResolvedValueOnce({
+      ...ok,
+      refused: [
+        { place: "10.0.0.7", why: "inside" },
+        { place: "one.invalid:22", why: "port" },
+        { place: "two.invalid", why: "list" },
+      ],
+    });
+    expect(told(await use.run(does("x"), time)).notReached).toStrictEqual([
+      {
+        place: "10.0.0.7",
+        why: "It isn't a public site. Nothing internal can be reached.",
+      },
+      {
+        place: "one.invalid:22",
+        why: "Only ports 80 and 443 can be reached.",
+      },
+      { place: "two.invalid", why: "The team doesn't allow this place." },
+    ]);
+  });
+
   it.each([
     ["ended badly", async () => ({ ...ok, code: 1 })],
     ["ran out of time", async () => ({ ...ok, code: 137, timedOut: true })],

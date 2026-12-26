@@ -678,6 +678,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "create_wiki_page",
         "edit_wiki_page",
         "create_document",
+        "use_network",
       ];
       expect(lost.toSorted()).toStrictEqual(
         ["agent", "message"]

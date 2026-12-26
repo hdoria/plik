@@ -169,7 +169,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     beforeEach(async () => {
       pool = await startInstallation(alpha);
       runners = new Runners();
-      computers = new PostgresComputers(pool, { runners, server: SERVER });
+      computers = new PostgresComputers(pool, {
+        network: true,
+        runners,
+        server: SERVER,
+      });
       admin = new PostgresAdministration(pool);
       const serverKey = Buffer.from(alpha.secrets.serverKey, "base64");
       ({ agents, replies } = agentChat(pool, {

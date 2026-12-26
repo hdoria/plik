@@ -1019,7 +1019,8 @@ try {
   // The key agents search the web with never goes to an origin of the company's own network: `internal` is for connectors.
   const search = new PostgresWebSearch(pool, { fetch: remoteFetch(), sealer: sealer(key, database.installation.id, 'web search v1') })
   const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
-  computers = new PostgresComputers(pool, { runners, server: publicUrl })
+  // Off until the operator says so (docs/agent-computers.md, "Ask for the internet"): no screen turns it on.
+  computers = new PostgresComputers(pool, { network: process.env.TUCANO_AGENT_NETWORK === '1', runners, server: publicUrl })
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, agents: { service, connectors, computers, search } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)

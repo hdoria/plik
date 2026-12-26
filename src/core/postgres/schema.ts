@@ -502,6 +502,8 @@ export const agentReplies = pgTable(
     // 0100: whether the person asked for a search with it, and what went out (src/core/postgres/web-search.ts).
     searchesWeb: boolean('searches_web').notNull().default(false),
     webSearches: text('web_searches').array(),
+    // 0101: the attempt whose computer has a way out, once whoever asked approved it (docs/agent-computers.md).
+    usesNetwork: boolean('uses_network').notNull().default(false),
     parentReplyId: text('parent_reply_id'),
     truncated: boolean('truncated').notNull().default(false),
     retryNote: text('retry_note'),
@@ -525,7 +527,8 @@ export const agentReplies = pgTable(
     check('agent_replies_parent_check', sql.raw('(parent_reply_id <> id)')),
     check('agent_replies_truncated_check', sql.raw(`((NOT truncated) OR (status = 'done'::text))`)),
     check('agent_replies_retry_note_check', sql.raw('((retry_note IS NULL) OR ((parent_reply_id IS NOT NULL) AND ((length(retry_note) >= 1) AND (length(retry_note) <= 1000))))')),
-    check('agent_replies_sharing_check', sql.raw('((parent_reply_id IS NULL) OR ((NOT shares_files) AND (NOT shares_personal_docs)))')),
+    check('agent_replies_sharing_check', sql.raw('((parent_reply_id IS NULL) OR ((uses_network OR (NOT shares_files)) AND (NOT shares_personal_docs)))')),
+    check('agent_replies_uses_network_check', sql.raw('((parent_reply_id IS NOT NULL) OR (NOT uses_network))')),
     check('agent_replies_any_file_check', sql.raw('(shares_files OR (NOT shares_any_file))')),
     check('agent_replies_searches_web_check', sql.raw('((parent_reply_id IS NULL) OR (NOT searches_web))')),
     check('agent_replies_web_searches_check', sql.raw('((web_searches IS NULL) OR (searches_web AND (cardinality(web_searches) >= 1) AND (cardinality(web_searches) <= 12)))')),
@@ -538,7 +541,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read', 'web_search', 'web_open'] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read', 'web_search', 'web_open', 'use_network'] as const
 // One tool a round asked for, by its name alone, and whether its arguments made sense.
 export interface ReceiptCall {
   tool: (typeof RECEIPT_TOOLS)[number]
@@ -640,9 +643,9 @@ export const messageReactions = pgTable(
   ]
 )
 
-const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'service_propose'] as const
+const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'use_network', 'service_propose'] as const
 
-// 0009, 0057, 0077, 0080, 0086, 0093, 0097: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057, 0077, 0080, 0086, 0093, 0097, 0101: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {
