@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { SpecialtyChoice } from "../src/renderer/src/components/SpecialtyParts";
 import type { State } from "../src/renderer/src/store";
 import { noAccess } from "../src/shared/docs";
 import type { DocFolder } from "../src/shared/docs";
@@ -423,7 +424,7 @@ const x = (name: string): Element =>
 
 // Two files may have the same name.
 function Files(): ReactNode {
-  const [choice, setChoice] = useState({
+  const [choice, setChoice] = useState<SpecialtyChoice>({
     area: "",
     files: ["a", "b", "b", "c"].map((name) => ({ data: "", name })),
     sources: [],
