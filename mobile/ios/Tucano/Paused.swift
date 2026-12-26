@@ -3,7 +3,8 @@ import TucanoCore
 
 // That someone paused every agent, said to everyone and not only to who can resume them, where the page says it
 // (Paused.tsx): on the tabs as over its list of conversations (Sidebar.tsx), over the field (PostgresAgents.tsx
-// ReplyLines), and by the agents that @ offers, over the routines and in the arrival (agents-off.ts).
+// ReplyLines), and by the agents that @ offers, over the routines and in the arrival (agents-off.ts). All but the tabs
+// say it too where no AI service is here to answer.
 
 /// On a tab: everyone reads it, and an administrator lets them go on.
 struct AgentsPaused: View {
@@ -36,45 +37,57 @@ struct PausedOver: View {
     @Environment(Store.self) private var store
 
     var body: some View {
-        let paused = store.pausedOver(conversationId, thread: thread)
+        let said = store.offOver(conversationId, thread: thread).map(words)
         VStack(spacing: 0) {
-            if paused {
-                Text(words).font(.system(size: 14)).foregroundStyle(Theme.text2)
+            if let said {
+                Text(said).font(.system(size: 14)).foregroundStyle(Theme.text2)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).padding(.vertical, 8)
             }
         }
-        .announces(paused ? words : nil)
+        .announces(said)
     }
 
-    private var words: String {
-        guard let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name) else { return String(localized: "Os agentes estão pausados agora.") }
-        return String(localized: "Os agentes estão pausados. Suas mensagens para \(a.name) ficam salvas, mas não vai ter resposta.")
+    private func words(_ off: AgentAccess.Off) -> String {
+        guard let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name) else { return off.words }
+        return switch off {
+        case .paused: String(localized: "Os agentes estão pausados. Suas mensagens para \(a.name) ficam salvas, mas não vai ter resposta.")
+        case .service: String(localized: "Agentes não respondem neste servidor agora. Suas mensagens para \(a.name) ficam salvas, mas não vai ter resposta.")
+        }
     }
 }
 
-/// By the agents that @ offers, unless it is already said over the field, or it isn't the pause that stops them.
+/// By the agents that @ offers, unless it is already said over the field.
 struct PausedMention: View {
     let conversationId: String
     let thread: String?
     @Environment(Store.self) private var store
 
     var body: some View {
-        if store.saysPaused, !store.pausedOver(conversationId, thread: thread) {
-            Text("Os agentes estão pausados agora.").font(.system(size: 13)).foregroundStyle(Theme.text2)
+        if let off = store.agentsOff, store.offOver(conversationId, thread: thread) == nil {
+            Text(off.words).font(.system(size: 13)).foregroundStyle(Theme.text2)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
         }
     }
 }
 
-/// Over the routines: none of them runs until the pause ends.
+/// Over the routines: none of them runs while this lasts.
 struct PausedNow: View {
-    static var words: String { String(localized: "Os agentes estão pausados agora.") }
+    let off: AgentAccess.Off
 
     var body: some View {
-        Text(Self.words).font(.system(size: 14)).foregroundStyle(Theme.text2)
+        Text(off.words).font(.system(size: 14)).foregroundStyle(Theme.text2)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+extension AgentAccess.Off {
+    var words: String {
+        switch self {
+        case .paused: String(localized: "Os agentes estão pausados agora.")
+        case .service: String(localized: "Agentes não respondem neste servidor agora.")
+        }
     }
 }
 

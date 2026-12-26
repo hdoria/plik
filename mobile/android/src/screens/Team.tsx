@@ -686,7 +686,7 @@ function RoutineCard({ store, r, tap }: { store: Store; r: Routine; tap: () => v
             );
           })()
         ) : null}
-        {store.canEdit(r) ? <SmallButton title={t('Rodar agora')} icon={Icons.PlayArrow} onClick={() => store.launch(() => store.run(r))} /> : null}
+        {store.runs(r) ? <SmallButton title={t('Rodar agora')} icon={Icons.PlayArrow} onClick={() => store.launch(() => store.run(r))} /> : null}
       </View>
     </Pressable>
   );

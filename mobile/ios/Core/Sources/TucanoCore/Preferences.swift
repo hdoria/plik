@@ -342,10 +342,23 @@ public struct Arrival: Equatable, Sendable {
     public let agentIds: [String]
     public let byId: String?
 
-    init?(_ postgres: JSON?) {
-        guard let arrival = postgres?["arrival"], case .array(let ids)? = arrival["agentIds"] else { return nil }
+    init?(_ postgres: JSON?) { self.init(answer: postgres?["arrival"]) }
+
+    private init?(answer: JSON?) {
+        guard case .array(let ids)? = answer?["agentIds"] else { return nil }
         agentIds = ids.compactMap(\.words)
-        byId = arrival["byId"]?.words
+        byId = answer?["byId"]?.words
+    }
+
+    /// The server asked again (`arrival`): nil once it is over. An answer that can't be read leaves it as it `was`.
+    public static func after(_ answer: JSON?, was: Arrival) -> Arrival? {
+        guard let answer, answer != .null else { return nil }
+        return Arrival(answer: answer) ?? was
+    }
+
+    /// The agents it introduces, among the ones here now: none without an AI service, as on the page (ArrivalCard.tsx).
+    public func team(among agents: [Agent], off: AgentAccess.Off?) -> [Agent] {
+        off == .service ? [] : agentIds.compactMap { id in agents.first { $0.id == id && !$0.archived } }
     }
 
     /// Who invited them, while still among the ones here now.

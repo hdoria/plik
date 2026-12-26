@@ -3,9 +3,9 @@
 /// and the server is who decides. Unsaid, nothing is offered.
 public struct AgentAccess: Equatable, Sendable {
     public let manage: Bool // may create agents and change them
-    public let answers: Bool // an AI service answers here: a draft can be asked for
+    public let answers: Bool? // an AI service answers here: a draft can be asked for. Nil: the server didn't say
 
-    public init(manage: Bool = false, answers: Bool = false) { self.manage = manage; self.answers = answers }
+    public init(manage: Bool = false, answers: Bool? = nil) { self.manage = manage; self.answers = answers }
 
     public enum Change: Equatable, Sendable { case edit, restore }
 
@@ -27,8 +27,32 @@ public struct AgentAccess: Equatable, Sendable {
     /// May give this agent in test to the team.
     public func releases(_ a: Agent) -> Bool { manage && a.inTest && !a.archived && !a.deleted }
 
-    /// It is the pause that stops the agents: without an AI service none would answer after it either.
-    public func saysPaused(_ paused: Bool) -> Bool { paused && answers }
+    /// Why no agent answers now: there is no AI service, or someone paused them all.
+    public enum Off: Equatable, Sendable { case service, paused }
 
-    init(_ json: JSON?) { self.init(manage: json?["manage"] == .bool(true), answers: json?["service"] == .string("available")) }
+    /// The same rule as the page's (agents-off.ts). Without an AI service none would answer after the pause either. Nil
+    /// while they answer, and where the server doesn't say: not knowing isn't that there is none.
+    public func off(paused: Bool) -> Off? {
+        switch answers {
+        case true?: paused ? .paused : nil
+        case false?: .service
+        case nil: nil
+        }
+    }
+
+    /// The one to say over the field (PostgresAgents.tsx ReplyLines). `alone`: with an agent, which is where the missing
+    /// service is said. `paused`: the pause is said there (`ReplyBook.pausedOver`).
+    public func offOver(alone: Bool, paused: Bool) -> Off? {
+        if answers == false { return alone ? .service : nil }
+        return paused ? .paused : nil
+    }
+
+    init(_ json: JSON?) {
+        let answers: Bool? = switch json?["service"] {
+        case .string("available")?: true
+        case .string("unavailable")?: false
+        default: nil
+        }
+        self.init(manage: json?["manage"] == .bool(true), answers: answers)
+    }
 }

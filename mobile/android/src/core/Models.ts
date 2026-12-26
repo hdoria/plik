@@ -1316,7 +1316,7 @@ export class Snapshot {
       you: c.str('you'),
       needsName: c.bool('needsName', false),
       inbox: c.maybe('inbox', Inbox),
-      replies: { available: agentAccess.answers, paused: at(settings.raw, 'paused') === true },
+      replies: { available: agentAccess.answers === true, paused: at(settings.raw, 'paused') === true },
       atWork: atWorkAtOpening(postgres, conversations),
       served: Served.of(json),
       agentAccess,
