@@ -593,7 +593,7 @@ private struct SignInSections: View {
                 if desk.notArrived { Text(notArrived).foregroundStyle(Theme.danger).onAppear { UIAccessibility.post(notification: .announcement, argument: notArrived) } }
             }
         }
-        if desk.unanswered { over(String(localized: "A resposta do servidor não chegou, e o app continua conferindo. Se demorar, comece de novo.")) }
+        if desk.unanswered { over(String(localized: "Ainda não deu para saber se o código foi aceito, e o app continua conferindo. Se demorar, comece de novo.")) }
     }
 
     private var notArrived: String { String(localized: "O código não chegou ao servidor. Cole de novo e envie.") }

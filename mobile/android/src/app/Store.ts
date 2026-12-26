@@ -1526,7 +1526,7 @@ export class Store {
   /** Null takes it off. */
   setMyPicture(picture: string | null): Promise<void> { return this.saveProfile('setMyPicture', { picture }) }
   private saveProfile(method: string, sent: ProfileChange): Promise<void> {
-    return this.saving(() => this.request(method, { ...sent }), () => profileHas(this.me, sent), t('A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar.'))
+    return this.saving(() => this.request(method, { ...sent }), () => profileHas(this.me, sent), t('Não deu para saber se o perfil foi salvo. Confira antes de tentar de novo.'))
   }
   /** Without an answer it may have been saved: the whole state, read again, says so (`has`), and else nobody knows (`unsure`). */
   private async saving(write: () => Promise<unknown>, has: () => boolean, unsure: string): Promise<void> {
@@ -1918,7 +1918,7 @@ export class Store {
 
   /** The same, with a banner when it fails or nobody can tell: whether it went through. */
   private async tryChange(key: string, asked: AskedOfConnections, failed: string, change: () => Promise<unknown>): Promise<boolean> {
-    const doubt = t('A resposta do servidor não chegou, e não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.')
+    const doubt = t('Não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.')
     try {
       return (await this.changeConnection(key, asked, true, doubt, async () => { await change(); return true })) === true
     } catch (e) {
@@ -2166,7 +2166,7 @@ export class Store {
     }
   }
 
-  private get unsureOfSetting(): string { return t('A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.') }
+  private get unsureOfSetting(): string { return t('Não deu para saber se a configuração foi salva. Confira antes de tentar de novo.') }
 
   /** The server's word on one of the settings. */
   private settle(key: string, value: JSON): void {

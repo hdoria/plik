@@ -498,7 +498,13 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /func endArrival\(\) async \{ await tell\(\.endArrival\)/],
     ['Store.swift', /await change\(write, has: \{ told\.kept\(setup: self\.firstSetup, arrival: self\.arrival\) \}\)/],
     ['Store.swift', /case \.saved, \.left: return\s+case \.refused\(let why\): problem = "[^\n]*\\\(why\)"\s+case \.unsure: problem = unsureOfSetting\n/],
-    ['Store.swift', /var unsureOfSetting: String \{ String\(localized: "A resposta do servidor não chegou, e não deu para saber se a configuração foi salva\./],
+    ['Store.swift', /var unsureOfSetting: String \{ String\(localized: "Não deu para saber se a configuração foi salva\. Confira antes de tentar de novo\."/],
+  ],
+  'a change nobody can tell the end of blames no connection': [
+    ['Store.swift', /case \.unsure: throw Refusal\(String\(localized: "Não deu para saber se o perfil foi salvo\. Confira antes de tentar de novo\."\), offline: true\)/],
+    ['Store.swift', /let doubt = String\(localized: "Não deu para saber se deu certo\. Veja como está o conector antes de tentar de novo\."\)/],
+    ['AiAccountScreens.swift', /if desk\.unanswered \{ over\(String\(localized: "Ainda não deu para saber se o código foi aceito, /],
+    ['SkillScreens.swift', /case \.lost: String\(localized: "A skill ainda não aparece salva\. Tente de novo: [^\n]*\n\s+case \.unsure: String\(localized: "Não deu para saber se a skill foi salva\. Salve de novo: /],
   ],
   'a state asked for again waits for the one on its way': [
     ['Store.swift', /func reload\(\) async -> Bool \{\s+await reread\(\)\s+return await catchUp\(\)\s+\}/],

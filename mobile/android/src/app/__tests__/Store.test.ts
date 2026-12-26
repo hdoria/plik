@@ -1680,7 +1680,7 @@ describe('the connected services', () => {
     }
   }
   const one = (more: Record<string, Json>): Json => ({ connections: [row('c1', more)], callback: '', signedIn: [] })
-  const DOUBT = 'A resposta do servidor não chegou, e não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.'
+  const DOUBT = 'Não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.'
   const NOT_KNOWN = 'Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.'
   const actions: { name: string; act: () => Promise<boolean>; done: Json; undone?: Json; failed: string }[] = [
     { name: 'checkConnection', act: () => store.checkConnection(found('c1')), done: one({ checkedAt: 2 }), undone: list(), failed: 'Não consegui conferir.' },
@@ -2948,8 +2948,8 @@ describe('the preferences', () => {
 })
 
 const REFUSED = 'Não consegui salvar a configuração.'
-const UNSURE = 'A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.'
-const PROFILE_UNSURE = 'A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar.'
+const UNSURE = 'Não deu para saber se a configuração foi salva. Confira antes de tentar de novo.'
+const PROFILE_UNSURE = 'Não deu para saber se o perfil foi salvo. Confira antes de tentar de novo.'
 
 describe.each(DOUBTS)('a change that got %s', (_, failure) => {
   let taken: boolean

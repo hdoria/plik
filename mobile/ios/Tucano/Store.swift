@@ -1173,7 +1173,7 @@ final class Store: PreferenceKeeper {
         case .saved: return
         case .refused(let why): throw Refusal(why)
         case .left: throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true)
-        case .unsure: throw Refusal(String(localized: "A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar."), offline: true)
+        case .unsure: throw Refusal(String(localized: "Não deu para saber se o perfil foi salvo. Confira antes de tentar de novo."), offline: true)
         }
     }
     /// Leaving this Tucano for good: access ends, and what was mine alone (DMs, memories, my routines) goes now.
@@ -1502,7 +1502,7 @@ final class Store: PreferenceKeeper {
 
     /// The same, with a banner when it fails or nobody can tell: whether it went through.
     private func tryChange(_ key: String, _ what: AskedOfConnections, failed: String, _ change: () async throws -> Void) async -> Bool {
-        let doubt = String(localized: "A resposta do servidor não chegou, e não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.")
+        let doubt = String(localized: "Não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.")
         do {
             return try await changeConnection(key, what, went: (), doubt: doubt, change) != nil
         } catch {
@@ -1739,7 +1739,7 @@ final class Store: PreferenceKeeper {
         if end.failed { problem = [String(localized: "Não consegui salvar a configuração."), refused ?? ""].filter { !$0.isEmpty }.joined(separator: " ") }
         if end.unsure { problem = unsureOfSetting }
     }
-    private var unsureOfSetting: String { String(localized: "A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.") }
+    private var unsureOfSetting: String { String(localized: "Não deu para saber se a configuração foi salva. Confira antes de tentar de novo.") }
 
     /// The replies follow the pause the server confirmed.
     private func pauseReplies() {
