@@ -659,8 +659,11 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const stick = useRef(!saved)
   const restored = useRef(false)
   const before = useRef<{ height: number; top: number; row?: HTMLElement; y?: number } | null>(null) // the list as it was, while older messages come
+  // The next frame that keeps the list on the place it went back to.
+  const holding = useRef(0)
   const [looking, setLooking] = useState(!!saved)
   const toEnd = useCallback((): void => {
+    cancelAnimationFrame(holding.current)
     stick.current = true
     before.current = null
     ref.current?.scrollTo({ top: ref.current.scrollHeight })
@@ -764,11 +767,11 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
       restore()
       left -= 1
       if (left > 0) {
-        frame = requestAnimationFrame(hold)
+        holding.current = requestAnimationFrame(hold)
       }
     }
-    let frame = requestAnimationFrame(hold)
-    const cancel = (): void => cancelAnimationFrame(frame)
+    holding.current = requestAnimationFrame(hold)
+    const cancel = (): void => cancelAnimationFrame(holding.current)
     el.addEventListener('wheel', cancel, { once: true, passive: true })
     el.addEventListener('pointerdown', cancel, { once: true })
     return () => {

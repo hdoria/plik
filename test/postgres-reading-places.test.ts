@@ -30,6 +30,19 @@ const idOf = async (sql: string): Promise<string> => {
   const { rows } = await server.admin.query<{ id: string }>(sql);
   return rows[0]?.id ?? "";
 };
+// What the owner said in the channel, `from` now on.
+const say = async (
+  name: string,
+  { count, every, from }: { count: number; every: number; from: number }
+): Promise<void> => {
+  await server.admin.query(
+    `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
+     SELECT $1::text || '-' || n, c.id, 'person', p.id, repeat('Recado ' || n || E'\\n\\n', 1 + n % 3), $2::bigint + n * $3::bigint
+     FROM generate_series(0, $4::int - 1) n, people p, conversations c
+     WHERE p.role = 'owner' AND c.kind = 'channel'`,
+    [name, Date.now() + from, every, count]
+  );
+};
 const newContext = async (): Promise<BrowserContext> =>
   await browser.newContext({
     colorScheme: "light",
@@ -118,13 +131,7 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
     server.command("owner", "Ana Prado");
     await server.start({});
     await withoutFirstSetup(server.admin);
-    await server.admin.query(
-      `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
-       SELECT 'said-' || n, c.id, 'person', p.id, repeat('Recado ' || n || E'\\n\\n', 1 + n % 3), $1::bigint + n * 60000
-       FROM generate_series(0, 299) n, people p, conversations c
-       WHERE p.role = 'owner' AND c.kind = 'channel'`,
-      [Date.now() - 301 * 60_000]
-    );
+    await say("said", { count: 300, every: 60_000, from: -301 * 60_000 });
     browser = await chromium.launch({ headless: true });
     mine = await newContext();
   }, 300_000);
@@ -199,17 +206,19 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
       if (!bia) {
         throw new Error("Bia has no key");
       }
+      // What was said before the first invite stays the owner's: she reads what came after it.
+      await say("after", { count: 90, every: 1, from: 0 });
       await mine.addCookies([bia]);
       await page.reload();
       await expect
         .poll(async () => await where(page))
         .toMatchObject({ end: true });
       await expect(kept(page)).resolves.toStrictEqual({});
-      await readUpTo(page, "said-250");
+      await readUpTo(page, "after-40");
       await page.reload();
       await expect
         .poll(async () => await where(page))
-        .toMatchObject({ offset: -10, row: "said-250" });
+        .toMatchObject({ offset: -10, row: "after-40" });
       const hersNow = await kept(page);
       expect(Object.keys(hersNow)).toHaveLength(1);
       expect(Object.keys(hersNow)[0]).not.toContain(ana);
