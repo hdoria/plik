@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { type AgentRecord, mentionedHandles, missingFor } from '../../shared/agents'
+import type { Permission } from '../../shared/administration'
 import type { Conversation, Person } from '../../shared/types'
 import { isAdmin } from '../policy-people'
 import { permissionsIn } from './administration'
@@ -42,46 +43,106 @@ interface AgentRequest {
   picked?: string | null
 }
 
+// A message that called, as whoever asked may still read it.
+export interface AskedMessage {
+  id: string
+  conversation_id: string
+  seq: string
+  at: string
+  text: string
+  author_kind: string
+  author_id: string
+  thread_id: string | null
+  sent_with_handles: boolean | null
+  routine_revision: number | null
+  joined_after_seq: string | null
+}
+
+// Those of these messages that are still there, not deleted, and from after this person last came in.
+export async function askedMessages(c: PoolClient, personId: string, ids: readonly string[]): Promise<AskedMessage[]> {
+  const { rows } = await c.query<AskedMessage>(
+    `SELECT m.id, m.conversation_id, m.seq, m.at, m.text, m.author_kind, m.author_id, m.thread_id, m.sent_with_handles, m.routine_revision, p.joined_after_seq FROM messages m
+     LEFT JOIN conversation_people p ON p.conversation_id = m.conversation_id AND p.person_id = $2
+     WHERE m.id = ANY($1) AND m.deleted_at IS NULL AND (p.kept_access OR p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
+    [ids, personId]
+  )
+  return rows
+}
+
+// What stillAsked looks at. The rule is one, wherever it reads: in the database, one after the other, or in what a
+// snapshot read at once for many requests (proposal-approval.ts).
+export interface AskedReads {
+  agent: (id: string) => Promise<AgentRecord | undefined>
+  conversation: (id: string) => Promise<Conversation | undefined>
+  historyLimit: () => Promise<number>
+  message: (personId: string, id: string) => Promise<AskedMessage | undefined>
+  // Whether anyone but them is here.
+  others: (personId: string) => Promise<boolean>
+  ownerId: () => Promise<string>
+  permissions: (personId: string) => Promise<Permission[]>
+  person: (id: string) => Promise<Person | undefined>
+  routine: (message: AskedMessage, agentId: string) => Promise<Asked['routine']>
+  soleAgent: (members: string[]) => Promise<string | undefined>
+}
+
+// In the database. `locks`: what must not change before the commit is held. A read-only snapshot takes none.
+export const askedReads = (c: PoolClient, locks: boolean): AskedReads => ({
+  agent: async (id) => await activeAgent(c, id),
+  conversation: async (id) => await conversationAt(c, id, locks ? 'FOR SHARE' : undefined),
+  historyLimit: async () => await historyLimit(c),
+  message: async (personId, id) => {
+    const [message] = await askedMessages(c, personId, [id])
+    return message
+  },
+  others: async (personId) => {
+    const { rows } = await c.query('SELECT 1 FROM people WHERE active AND id <> $1 LIMIT 1', [personId])
+    return rows.length > 0
+  },
+  ownerId: async () => await ownerIdIn(c),
+  permissions: async (personId) => await permissionsIn(c, personId),
+  person: async (id) => await presentPerson(c, id),
+  // A run from before they kept the routine's revision (0099) is of the one every routine had then, 0.
+  routine: async (message, agentId) => {
+    const { rows } = await c.query<NonNullable<Asked['routine']>>(
+      `SELECT id, scope, owner FROM routines WHERE id = $1 AND agent_id = $2 AND conversation_id = $3 AND revision = coalesce($4, 0)${locks ? ' FOR SHARE' : ''}`,
+      [message.author_id, agentId, message.conversation_id, message.routine_revision]
+    )
+    return rows[0]
+  },
+  soleAgent: async (members) => await soleActivePin(c, members)
+})
+
 // Whoever called, the conversation and the agent, while the call may still be answered: they are here, read the
 // conversation, hold what calling it takes there and see the agent, which is not set aside (and is the DM's
 // own, in a DM); the calling message is still there, not deleted by its author, and from after they last came in.
-// A proposal's decision (tool-approvals.ts) checks the same.
-export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'offer' | 'attempt'): Promise<Asked | undefined> {
-  const person = await presentPerson(c, row.requested_by)
-  const conversation = await conversationAt(c, row.conversation_id, purpose === 'offer' ? undefined : 'FOR SHARE')
-  if (!person || !conversation || conversation.archived || !sees(person, conversation, await ownerIdIn(c))) return undefined
-  if (!(await canInvoke(c, conversation, person.id))) return undefined
-  const agent = await activeAgent(c, row.agent_id)
+// A proposal's decision (proposal-approval.ts) checks the same. An offer is read in a read-only snapshot, which takes
+// no lock.
+export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'offer' | 'attempt', at: AskedReads = askedReads(c, purpose !== 'offer')): Promise<Asked | undefined> {
+  const person = await at.person(row.requested_by)
+  const conversation = await at.conversation(row.conversation_id)
+  if (!person || !conversation || conversation.archived || !sees(person, conversation, await at.ownerId())) return undefined
+  if (missingFor(conversation.kind === 'dm' ? 'dm' : 'channel', await at.permissions(person.id)).length) return undefined
+  const agent = await at.agent(row.agent_id)
   if (!agent || !seesAgent(person, [], agent.id) || (conversation.kind === 'dm' && conversation.name !== agent.id)) return undefined
-  const { rows } = await c.query<{ seq: string; at: string; text: string; author_kind: string; author_id: string; thread_id: string | null; sent_with_handles: boolean | null; routine_revision: number | null; joined_after_seq: string | null }>(
-    `SELECT m.seq, m.at, m.text, m.author_kind, m.author_id, m.thread_id, m.sent_with_handles, m.routine_revision, p.joined_after_seq FROM messages m
-     LEFT JOIN conversation_people p ON p.conversation_id = m.conversation_id AND p.person_id = $3
-     WHERE m.id = $1 AND m.conversation_id = $2 AND m.deleted_at IS NULL AND (p.kept_access OR p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
-    [row.request_id, row.conversation_id, person.id]
-  )
-  if (!rows[0]) return undefined
+  const message = await at.message(person.id, row.request_id)
+  if (!message || message.conversation_id !== conversation.id) return undefined
   // Only its files are left, and those alone call no one (AgentReplies.sent): there is nothing to ask again.
-  if (purpose && !rows[0].text) {
+  if (purpose && !message.text) {
     return undefined
   }
   // A later attempt must never resurface the private part of a channel from before its first invite.
-  if (conversation.kind === 'channel' && (purpose || row.parent_reply_id) && Number(rows[0].at) < (await historyLimit(c))) return undefined
+  if (conversation.kind === 'channel' && (purpose || row.parent_reply_id) && Number(message.at) < (await at.historyLimit())) return undefined
   // A call without an @ was for the channel's lead, for one of its agents the AI chose or is choosing among
   // (channel-routing.ts), or for the sole agent fixed in a solo channel.
   // Recheck before dispatch and publication. An edit since then chose no other agent: what counts is how the message was sent.
   let routine: Asked['routine']
-  if (rows[0].author_kind === 'routine') {
+  if (message.author_kind === 'routine') {
     // The prompt never chooses an agent. A save that outdates the run (outdatesRuns), removing or moving the routine,
-    // unpinning the agent or revoking the caller's role stops both dispatch and publication, and a new attempt. A run
-    // from before they kept the routine's revision (0099) is of the one every routine had then, 0.
-    // An offer is read in a read-only snapshot, which takes no lock.
-    routine = (await c.query<NonNullable<Asked['routine']>>(
-      `SELECT id, scope, owner FROM routines WHERE id = $1 AND agent_id = $2 AND conversation_id = $3 AND revision = coalesce($4, 0)${purpose === 'offer' ? '' : ' FOR SHARE'}`,
-      [rows[0].author_id, agent.id, conversation.id, rows[0].routine_revision]
-    )).rows[0]
+    // unpinning the agent or revoking the caller's role stops both dispatch and publication, and a new attempt.
+    routine = await at.routine(message, agent.id)
     if (!routine || (routine.scope === 'channel' ? !isAdmin(person) : routine.owner !== person.id)) return undefined
     if (conversation.kind === 'channel' && (conversation.pair || !conversation.members.includes(agent.id))) return undefined
-  } else if (conversation.kind === 'channel' && !(rows[0].sent_with_handles ?? mentionedHandles(rows[0].text).length > 0)) {
+  } else if (conversation.kind === 'channel' && !(message.sent_with_handles ?? mentionedHandles(message.text).length > 0)) {
     if (conversation.answers) {
       const its = conversation.answers === 'auto' ? conversation.members.includes(agent.id) : conversation.lead === agent.id
       // One taken up under the other choice ends with it.
@@ -90,9 +151,9 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
         return undefined
       }
     } else {
-      if (conversation.pair || await soleActivePin(c, conversation.members) !== agent.id) return undefined
-      if ((await c.query('SELECT 1 FROM people WHERE active AND id <> $1 LIMIT 1', [person.id])).rowCount) return undefined
+      if (conversation.pair || await at.soleAgent(conversation.members) !== agent.id) return undefined
+      if (await at.others(person.id)) return undefined
     }
   }
-  return { person, conversation, agent, ...(routine ? { routine } : {}), seq: rows[0].seq, requestThreadId: rows[0].thread_id, joinedAfter: rows[0].joined_after_seq }
+  return { person, conversation, agent, ...(routine ? { routine } : {}), seq: message.seq, requestThreadId: message.thread_id, joinedAfter: message.joined_after_seq }
 }

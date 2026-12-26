@@ -655,8 +655,9 @@ export interface Question {
 // A question from someone else's DM comes without where it was asked (they see the question only).
 export interface Inbox {
   refreshInMs?: number // time until the next decision or join notice expires, measured on the server
-  // messageId: the agent's message that says what it proposes, once written.
-  toolProposals?: { conversationId: string; agentId: string; messageId?: string; proposal: ToolProposalView }[]
+  // messageId: the agent's message that says what it proposes, once written. approvalUnavailable: as on its reply
+  // (AgentReplyView).
+  toolProposals?: { conversationId: string; agentId: string; messageId?: string; proposal: ToolProposalView; approvalUnavailable?: true }[]
   approvals: Approval[]
   // With the decisions asked (ask_user's options) and what was answered on the card so far.
   questions: (Omit<Question, 'conversationId' | 'threadId'> & { conversationId?: string; threadId?: string; decisions?: Decision[]; answers?: (Answer | null)[] })[]

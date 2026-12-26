@@ -780,11 +780,20 @@ export async function place(c: PoolClient, personId: string, conversationId: str
   return { ...(person ? { person } : {}), everyone, ownerId: everyone.find((q) => q.role === 'owner')?.id ?? '', ...(conversation ? { conversation } : {}) }
 }
 
+const CONVERSATION_COLUMNS = 'id, kind, name, closed, label, topic, threads, pair, owner, created_by, created_at, archived, kept_at, agent_ids, answers, lead_agent_id, summary, summary_at'
+
 export async function conversationAt(c: PoolClient, id: string, lock?: Lock): Promise<Conversation | undefined> {
-  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT id, kind, name, closed, label, topic, threads, pair, owner, created_by, created_at, archived, kept_at, agent_ids, answers, lead_agent_id, summary, summary_at FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
+  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT ${CONVERSATION_COLUMNS} FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
   if (!row) return undefined
   const people = (await c.query<ChannelPerson>('SELECT person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = $1 ORDER BY joined_at, person_id', [id])).rows
   return toConversation({ ...row, people })
+}
+
+// Several at once, for what is only shown: no lock.
+export async function conversationsAt(c: PoolClient, ids: readonly string[]): Promise<Conversation[]> {
+  const { rows } = await c.query<Omit<ConversationRow, 'people'>>(`SELECT ${CONVERSATION_COLUMNS} FROM conversations WHERE id = ANY($1)`, [ids])
+  const { rows: people } = await c.query<ChannelPerson & { conversation_id: string }>('SELECT conversation_id, person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = ANY($1) ORDER BY joined_at, person_id', [ids])
+  return rows.map((row) => toConversation({ ...row, people: people.filter((p) => p.conversation_id === row.id) }))
 }
 
 // The caller, while they have access.

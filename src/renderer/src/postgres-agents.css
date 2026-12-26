@@ -359,6 +359,16 @@
 .stack-list .tool-proposals__close {
   top: 4px;
 }
+/* Why it can't be approved for now, over the one button left (components/PostgresToolApprovals.tsx). */
+.approval__held {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.approval__held:not(:empty) {
+  margin: 4px 0 12px;
+}
 /* The lines of a wiki page that go and those that come in their place (components/ProposedPage.tsx). */
 .approval__passage {
   margin: 0 0 10px;

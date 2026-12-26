@@ -138,6 +138,9 @@ const cardOf = (reply?: AgentReplyView) => {
   }
   return reply.proposal;
 };
+// Whether its card offers the approval.
+const approvable = (reply?: AgentReplyView): boolean =>
+  cardOf(reply).status === "pending" && reply?.approvalUnavailable !== true;
 const beforeNetwork = (reply?: AgentReplyView) => {
   const { ranCode, readOutside } = cardOf(reply);
   return { ranCode, readOutside };
@@ -1871,6 +1874,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         server: "https://popos.example",
       });
       const s = await server({ with: off });
+      const [shown] = await s.replies.replies(d.person.id, d.dm.id);
+      expect([asked, shown].map(approvable)).toStrictEqual([true, false]);
       await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
       await s.settle();
       expect(cardOf(await d.reply())).toMatchObject({ status: "revoked" });
@@ -1940,7 +1945,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const d = await desk(s);
       const { id } = cardOf(await d.ask([asksNetwork]));
       s.sent.length = 0;
+      expect(approvable(await d.reply())).toBeTruthy();
       await d.person.loses();
+      expect(approvable(await d.reply())).toBeFalsy();
       await s.tools.decide(d.person.id, id, "approved");
       await s.settle();
       expect(cardOf(await d.reply())).toMatchObject({ status: "revoked" });
@@ -2074,6 +2081,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           refusal(t.tools.decide(d.person.id, id, "approved"))
         ).resolves.toBe(L("core.computers.away"));
         expect(cardOf(await d.reply())).toMatchObject({ status: "pending" });
+        // No page hears when one comes back, nor when agents work again: trying says what it waits for.
+        const [shown] = await t.replies.replies(d.person.id, d.dm.id);
+        expect(approvable(shown)).toBeTruthy();
+        await s.replies.pause(owner, true);
+        expect(approvable(await d.reply())).toBeTruthy();
+        await s.replies.pause(owner, false);
       },
       60_000
     );

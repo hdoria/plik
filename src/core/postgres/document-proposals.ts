@@ -34,14 +34,14 @@ import { drizzleOn } from "./drizzle";
 import { NAME_LOCK } from "./person-names";
 import { Refusal } from "./refusal";
 
-interface Open {
+export interface Open {
   // Of the folders the agent reads there, the ones whoever asked may change.
   ids: Set<string>;
   readable: Set<string>;
   world: World;
 }
 
-async function openTo(
+export async function openTo(
   c: PoolClient,
   a: Asked,
   personal: boolean
@@ -220,6 +220,12 @@ function placeOf(w: World, id: string): string {
   const place = [path, people.toSorted(), agents.toSorted()];
   return sha256(Buffer.from(JSON.stringify(place)));
 }
+// Whether the folder is still open to both, and the one that the card showed.
+export const stillPlaced = (
+  open: Open | undefined,
+  { folder, place }: Pick<DocumentProposal["args"], "folder" | "place">
+): boolean =>
+  open?.ids.has(folder) === true && placeOf(open.world, folder) === place;
 
 // The name Documentos would keep: Markdown when it has no ending of a file, and nothing when it has one of another kind.
 // A .json, .log, .yml or .yaml is text there, but not one an agent proposes.
@@ -324,10 +330,7 @@ export class DocumentProposals extends PostgresDocuments {
     }
     await lockDocs(c);
     const open = await openTo(c, a, personal);
-    if (
-      open?.ids.has(folder) !== true ||
-      placeOf(open.world, folder) !== place
-    ) {
+    if (open === undefined || !stillPlaced(open, { folder, place })) {
       throw new Refusal(
         L("core.postgresDocuments.audienceChanged"),
         PLACE_CHANGED

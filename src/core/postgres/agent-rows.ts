@@ -62,6 +62,12 @@ export async function activeAgents(db: Pool | PoolClient): Promise<AgentRecord[]
   return rows.map(toRecord)
 }
 
+// Those of these that are active.
+export async function activeAgentsOf(db: Pool | PoolClient, ids: readonly string[]): Promise<AgentRecord[]> {
+  const { rows } = await db.query<AgentRow>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ANY($1) AND archived_at IS NULL`, [ids])
+  return rows.map(toRecord)
+}
+
 // The ones someone can add to a channel, a team or a person's selection: an agent in test waits for its release, and is
 // only in the selection of whoever imported it (agent-transfer.ts).
 export async function releasedAgents(db: Pool | PoolClient): Promise<AgentRecord[]> {

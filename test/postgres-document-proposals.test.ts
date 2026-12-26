@@ -146,6 +146,22 @@ const cardIn = async (
   return cardOf(all.find((r) => r.proposal?.id === id)?.proposal);
 };
 
+// Whether its card offers the approval.
+const approvable = async (
+  page: Page,
+  conversationId: string,
+  id: string
+): Promise<boolean> => {
+  const all = await page.call<AgentReplyView[]>("agentReplies", {
+    conversationId,
+  });
+  const reply = all.find((r) => r.proposal?.id === id);
+  return (
+    cardOf(reply?.proposal).status === "pending" &&
+    reply?.approvalUnavailable !== true
+  );
+};
+
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "a document an agent proposes on PostgreSQL",
   () => {
@@ -826,7 +842,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         d.steps.push(document(f.name));
         const card = cardOf(await d.say(page, dm));
         expect(card.folder).toBe(f.name);
+        const before = await approvable(page, dm, card.id);
         await changed(f);
+        const after = await approvable(page, dm, card.id);
+        expect([what, before, after]).toStrictEqual([what, true, false]);
         // The card stops naming a folder they no longer see, before and after they answer it.
         const now = await cardIn(page, dm, card.id);
         expect([what, now.folder !== undefined]).toStrictEqual([what, sees]);
@@ -851,6 +870,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         folder: "Above › Inside",
         folderId: inside.id,
       });
+      await change(above, { name: "Over" });
+      await expect(approvable(page, dm, deep.id)).resolves.toBeFalsy();
+      // It can be approved while the folder is again as the card showed it.
+      await change(above, { name: "Above" });
+      await expect(approvable(page, dm, deep.id)).resolves.toBeTruthy();
       await change(above, { name: "Over" });
       await decide(page, deep.id);
       await expect(status(deep.id)).resolves.toBe("changed");
