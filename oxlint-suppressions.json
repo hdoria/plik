@@ -17133,7 +17133,7 @@
       "count": 18
     },
     "curly": {
-      "count": 163
+      "count": 161
     },
     "eqeqeq": {
       "count": 17
@@ -17192,9 +17192,6 @@
     "prefer-named-capture-group": {
       "count": 11
     },
-    "prefer-template": {
-      "count": 2
-    },
     "promise/always-return": {
       "count": 4
     },
@@ -17250,7 +17247,7 @@
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 157
+      "count": 156
     },
     "typescript/no-floating-promises": {
       "count": 1
@@ -17274,7 +17271,7 @@
       "count": 10
     },
     "typescript/strict-boolean-expressions": {
-      "count": 293
+      "count": 290
     },
     "typescript/strict-void-return": {
       "count": 3
@@ -26858,37 +26855,19 @@
   },
   "src/renderer/src/session.ts": {
     "curly": {
-      "count": 4
+      "count": 1
     },
     "no-inline-comments": {
-      "count": 3
-    },
-    "prefer-destructuring": {
-      "count": 1
-    },
-    "typescript/consistent-return": {
-      "count": 1
-    },
-    "typescript/consistent-type-definitions": {
       "count": 1
     },
     "typescript/no-unsafe-argument": {
       "count": 1
     },
     "typescript/no-unsafe-assignment": {
-      "count": 3
-    },
-    "typescript/no-unsafe-member-access": {
-      "count": 3
-    },
-    "typescript/no-unsafe-return": {
       "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 4
-    },
-    "unicorn/prefer-spread": {
-      "count": 1
+      "count": 2
     }
   },
   "src/renderer/src/settings-structure.ts": {
@@ -26950,7 +26929,7 @@
       "count": 7
     },
     "curly": {
-      "count": 215
+      "count": 214
     },
     "default-case": {
       "count": 1
@@ -26971,7 +26950,7 @@
       "count": 1
     },
     "no-empty-function": {
-      "count": 8
+      "count": 7
     },
     "no-inline-comments": {
       "count": 77
@@ -27007,7 +26986,7 @@
       "count": 2
     },
     "promise/always-return": {
-      "count": 5
+      "count": 3
     },
     "promise/prefer-catch": {
       "count": 7
@@ -27022,7 +27001,7 @@
       "count": 5
     },
     "typescript/consistent-return": {
-      "count": 2
+      "count": 1
     },
     "typescript/consistent-type-definitions": {
       "count": 3

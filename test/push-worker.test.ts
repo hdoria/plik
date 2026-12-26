@@ -160,7 +160,7 @@ describe("a touch", () => {
     await one.touch({});
     expect(one.opened).toStrictEqual([
       `${HOME}#/c/c%201/t/m%2F1`,
-      `${HOME}#/c/c-2`,
+      `${HOME}#/c/c-2/latest`,
       HOME,
     ]);
   });
@@ -180,7 +180,7 @@ describe("a touch", () => {
     const tab: Tab = { focused: false, told: [], url: HOME };
     const one = worker(HOME, [tab], false);
     await one.touch({ conversationId: "c-1", threadId: "" });
-    expect(one.opened).toStrictEqual([`${HOME}#/c/c-1`]);
+    expect(one.opened).toStrictEqual([`${HOME}#/c/c-1/latest`]);
   });
 });
 

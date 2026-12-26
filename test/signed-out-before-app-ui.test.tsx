@@ -91,6 +91,7 @@ describe(
         localStorage: Object.defineProperty(
           {
             "popos.myEmail.ana.asked": "ana@example.com",
+            "popos.places./ ana.reading": "{}",
             "popos.theme": "dark",
           },
           "removeItem",
@@ -108,6 +109,7 @@ describe(
       expect(gone).toStrictEqual([
         ...Object.values(TAB_TEXTS),
         "popos.myEmail.ana.asked",
+        "popos.places./ ana.reading",
       ]);
       expect(body.textContent).toBe("");
       Object.defineProperty(document, "body", { value: body });

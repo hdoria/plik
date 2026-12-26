@@ -1,6 +1,6 @@
 # Avisos com o app fechado, no PostgreSQL
 
-Cada pessoa escolhe, em cada aparelho, se quer ser avisada do que chega quando o app não está aberto. O aviso aparece na tela do celular ou do computador, como o de qualquer aplicativo, e um toque leva à conversa.
+Cada pessoa escolhe, em cada aparelho, se quer ser avisada do que chega quando o app não está aberto. O aviso aparece na tela do celular ou do computador, como o de qualquer aplicativo, e um toque leva à conversa, no que acabou de chegar, e não onde a pessoa tinha parado de ler.
 
 A escolha fica em **Pessoas e papéis**, no cartão **Avisos com o app fechado**, com três opções:
 

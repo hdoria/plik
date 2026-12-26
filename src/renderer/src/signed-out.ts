@@ -8,15 +8,18 @@ import { forgetAskedEmails } from "./asked-email";
 import { closeCalls } from "./call-room";
 import { forgetComposerDrafts } from "./composer-drafts";
 import { forgetProposalDrafts } from "./proposal-drafts";
+import { forgetPlaces } from "./reading-places";
 
 export const closeWithAccess = (root: Pick<Root, "unmount">): void => {
   window.addEventListener(
     "tucano:signed-out",
     () => {
-      // Whoever opens this browser next doesn't find what was written in it.
+      // Whoever opens this browser next doesn't find what was written in it, nor
+      // where it was being read.
       forgetAgentEdits();
       forgetAskedEmails();
       forgetComposerDrafts();
+      forgetPlaces();
       forgetProposalDrafts();
       root.unmount();
       void closeCalls();

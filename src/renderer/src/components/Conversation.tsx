@@ -1,6 +1,6 @@
 import { useVisibleClock as useNow } from '../visible-clock'
 import { useVirtualRows } from '../virtual-rows'
-import { readingPosition, rememberReading } from '../session'
+import { keepPlace, placeIn, placeName } from '../reading-places'
 import { captureThoughtLine, restoreThoughtLine, type ThoughtLine } from '../thought-reading'
 import { L, lang, locale } from '../../../shared/lang'
 import { noNewsPhrase } from '../../../shared/routine-news'
@@ -157,6 +157,7 @@ import { describeRoutine, when } from './Routines'
 import { Popover } from './Popover'
 import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reactions'
 import { useKeptLines } from '../routine-lines'
+import { onHand, useReturn, useReturnOver } from '../return-place'
 import { foundNothing, idsOf, lineRun, runId, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { Proposals } from './Tuca'
 import { FoldToggle } from './Fold'
@@ -611,8 +612,8 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const messages = useMemo(() => asShown(all, cardAnswers(everything)), [all, everything])
   // A routine's message rides on its reply, and its runs with nothing new fold into one line (routine-runs.ts).
   const routines = useStore((s) => s.routines)
-  const readingKey = rootId ? 'thread/' + rootId : 'chat/' + conversationId
-  const [saved] = useState(() => !focus && (!lead || rootId) ? readingPosition(readingKey) : undefined)
+  const place = placeName(conversationId, rootId)
+  const [saved] = useState(() => !focus && (!lead || rootId) ? placeIn(getState().you, place) : undefined)
   const joined = useMemo(() => shownMessages(messages, routines, replies ? (mid) => !!replies.get(mid)?.length : undefined), [messages, routines, replies])
   const whole = useKeptLines(joined, saved?.id)
   // In a thread, what the agents asked of each other and did about it is one line (backstage.ts).
@@ -657,22 +658,47 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const ref = useRef<HTMLDivElement>(null)
   const stick = useRef(!saved)
   const restored = useRef(false)
+  const before = useRef<{ height: number; top: number; row?: HTMLElement; y?: number } | null>(null) // the list as it was, while older messages come
+  // The next frame that keeps the list on the place it went back to.
+  const holding = useRef(0)
+  const [looking, setLooking] = useState(!!saved)
+  const toEnd = useCallback((): void => {
+    cancelAnimationFrame(holding.current)
+    stick.current = true
+    before.current = null
+    ref.current?.scrollTo({ top: ref.current.scrollHeight })
+  }, [])
+  const over = useReturnOver(ref, { focus, looking, name: place, toEnd })
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    const remember = (): void => rememberReading(readingKey, el)
+    const remember = (): void => {
+      const { conversations, you } = getState()
+      // Not back there yet: what is on the screen is not where they stopped. Nor is a conversation they lost theirs to keep.
+      if ((saved && !restored.current && !over) || !conversations.some((c) => c.id === conversationId)) {
+        return
+      }
+      keepPlace(you, place, { atOf: (id) => messageById(getState(), lineRun(id), conversationId)?.at, list: el })
+    }
+    // A phone puts the page away without saying that it goes, and may never bring it back.
+    const hidden = (): void => {
+      if (document.visibilityState === 'hidden') {
+        remember()
+      }
+    }
     window.addEventListener('pagehide', remember)
+    document.addEventListener('visibilitychange', hidden)
     return () => {
       remember()
       window.removeEventListener('pagehide', remember)
+      document.removeEventListener('visibilitychange', hidden)
     }
-  }, [readingKey, !!messages.length])
-  useEffect(() => {
-    if (saved && !rootId && older && !restored.current) void loadOlder(conversationId, lineRun(saved.id))
-  }, [saved, rootId, conversationId, older])
+  }, [place, saved, conversationId, over, !!messages.length])
+  // A row that draws nothing is no place to go back to.
+  const drawn = useMemo(() => (saved ? shown.filter((row) => !(row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id)))) : shown), [saved, shown, obvious, chain])
+  const { nearest, place: back } = useReturn(drawn, over ? undefined : saved, { conversationId, older: !!older })
   const [farFromBottom, setFarFromBottom] = useState(false)
   const [loading, setLoading] = useState(false)
-  const before = useRef<{ height: number; top: number; row?: HTMLElement; y?: number } | null>(null) // the list as it was, while older messages come
   // In a DM, whose it is (for the empty state).
   const dmAgent = useStore((s) => {
     const c = s.conversations.find((x) => x.id === conversationId)
@@ -695,7 +721,8 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const position = anchor && !focus && !lead ? shown.findIndex((row) => rowKey(row) === anchor) : 0
   const start = Math.max(0, Math.min(position, shown.length - MESSAGE_BATCH))
   const keys = useMemo(() => shown.map(rowKey), [shown])
-  const windowed = useVirtualRows(ref, keys, start, focusAt, focusKey, saved?.id, stick)
+  const spot = back === 'end' ? undefined : (back?.id ?? nearest)
+  const windowed = useVirtualRows(ref, keys, start, focusAt, focusKey, spot, stick)
   const visible = shown.slice(windowed.from, windowed.to)
   const first = keys[start]
   useEffect(() => {
@@ -717,28 +744,41 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
 
   useLayoutEffect(() => {
     const el = ref.current
-    if (!saved || !el || restored.current || focus) return
-    const row = el.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(saved.id)}"]`)
-    if (!row) {
-      if (!older && !rootId) el.scrollTop = el.scrollHeight
+    if (!back || !el || restored.current || focus) return
+    const row = back === 'end' ? null : el.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(back.id)}"]`)
+    restored.current = true
+    setLooking(false)
+    before.current = null
+    stick.current = !row
+    if (!row || back === 'end') {
+      // None is near, or that one draws nothing: never a screen with no rows.
+      el.scrollTop = el.scrollHeight
       return
     }
-    restored.current = true
-    stick.current = false
-    const restore = (): void => { el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - saved.offset }
+    const restore = (): void => { el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - back.offset }
     restore()
-    // Chromium replaces content-visibility estimates during the next layout. Its own scroll
-    // anchoring runs after the first frame and can move the saved row a second time.
-    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(restore) })
-    const cancel = (): void => cancelAnimationFrame(frame)
-    el.addEventListener('wheel', cancel, { once: true, passive: true })
-    el.addEventListener('pointerdown', cancel, { once: true })
+    // Chromium replaces content-visibility estimates a few frames later: a row above that takes its real
+    // height pushes this one down, and scroll anchoring can move it too. Held until they are done.
+    let left = 10
+    const hold = (): void => {
+      if (!row.isConnected) {
+        return
+      }
+      restore()
+      left -= 1
+      if (left > 0) {
+        holding.current = requestAnimationFrame(hold)
+      }
+    }
+    holding.current = requestAnimationFrame(hold)
+    const cancel = (): void => cancelAnimationFrame(holding.current)
+    const done = new AbortController()
+    onHand(el, done.signal, cancel)
     return () => {
       cancel()
-      el.removeEventListener('wheel', cancel)
-      el.removeEventListener('pointerdown', cancel)
+      done.abort()
     }
-  }, [saved, shown, older, focus, rootId])
+  }, [back, shown, focus])
 
   // To the end when a message arrives or changes there; the rows growing on their own (a reply
   // streaming, an image loading) are watched below, so a word streamed doesn't lay the list out again.
