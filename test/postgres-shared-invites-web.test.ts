@@ -159,7 +159,7 @@ describe.skipIf(!builtServerReady)("the link for several people", () => {
       const many = desk.getByRole("radio", {
         name: "Link para várias pessoas",
       });
-      await desk.getByRole("radio", { checked: true }).first().focus();
+      await desk.getByRole("radio", { name: "Uma pessoa" }).focus();
       await desk.keyboard.press("ArrowDown");
       await expect(many.getAttribute("aria-checked")).resolves.toBe("true");
       await desk.getByText("Quem tiver este link entra no servidor.").waitFor();
