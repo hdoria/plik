@@ -9,7 +9,12 @@ const WAITS_MS = [1000, 2000, 4000, 8000, 16_000];
 // How many of them go by before the page says that the picture didn't come. It
 // goes on asking meanwhile.
 const PATIENCE = 3;
-const ANSWER_MS = 15_000;
+// The ones to be asked about this soon after one that had no answer.
+const TOGETHER_MS = 1000;
+const ANSWER_MS = 5000;
+// How long a picture that the server has may take before the person can ask for
+// it again. It may still come.
+const COMES_MS = 10_000;
 const NEVER = Number.POSITIVE_INFINITY;
 // A proxy in front of the server that takes no HEAD: asking for the picture
 // itself will tell.
@@ -20,6 +25,8 @@ const PASSING = new Set([408, 425, 429]);
 export interface PictureNews {
   // The server has it: time to ask for it again.
   onHere: () => void;
+  // It was asked for again and is taking long.
+  onLate: () => void;
   // It didn't come, and the person should know. Said each time.
   onMissing: () => void;
 }
@@ -34,6 +41,8 @@ export interface WatchedPicture {
 }
 
 interface LostPicture extends PictureNews {
+  // The server has it, and the browser is bringing it.
+  coming: boolean;
   due: number;
   tries: number;
   url: string;
@@ -43,26 +52,43 @@ const lost = new Set<LostPicture>();
 let asking = false;
 let listening = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
+// Ends the open question, once what it would answer doesn't matter anymore.
+let cut: (() => void) | undefined;
 
 // The browser never says why a picture didn't come: a refusal and a network
 // that dropped look the same to the page. The server does.
-const answerOn = async (url: string): Promise<"here" | "none" | "refused"> => {
+const answerOn = async (
+  url: string
+): Promise<"cut" | "here" | "none" | "refused"> => {
+  const question = new AbortController();
+  let unanswered: "cut" | "none" = "none";
+  const late = setTimeout(() => {
+    question.abort();
+  }, ANSWER_MS);
+  cut = () => {
+    unanswered = "cut";
+    question.abort();
+  };
   try {
     const { ok, status } = await fetch(url, {
       cache: "no-store",
       method: "HEAD",
-      signal: AbortSignal.timeout(ANSWER_MS),
+      signal: question.signal,
     });
     if (ok || NO_HEAD.has(status)) {
       return "here";
     }
     return status >= 500 || PASSING.has(status) ? "none" : "refused";
   } catch {
-    return "none";
+    return unanswered;
+  } finally {
+    clearTimeout(late);
+    cut = undefined;
   }
 };
 
 const wait = (picture: LostPicture): void => {
+  picture.coming = false;
   picture.due = performance.now() + (WAITS_MS[picture.tries] ?? NEVER);
   picture.tries += 1;
   if (picture.tries > PATIENCE) {
@@ -70,36 +96,35 @@ const wait = (picture: LostPicture): void => {
   }
 };
 
-// The next question, when the first of them is due.
-const plan = (askDue: () => Promise<void>): void => {
-  clearTimeout(timer);
-  const due = Math.min(...[...lost].map((picture) => picture.due));
-  if (asking || due === NEVER) {
-    return;
+const waitTogether = (unanswered: LostPicture): void => {
+  // Behind the others next time: it may be the only one the server fails on.
+  if (lost.delete(unanswered)) {
+    lost.add(unanswered);
   }
-  timer = setTimeout(
-    () => {
-      void askDue();
-    },
-    Math.max(0, due - performance.now())
-  );
+  // The same network for all: the ones about to be asked about wait too.
+  const soon = performance.now() + TOGETHER_MS;
+  for (const picture of lost) {
+    if (!picture.coming && picture.due < soon) {
+      wait(picture);
+    }
+  }
 };
 
-const askOn = async (picture: LostPicture): Promise<void> => {
+const see = async (picture: LostPicture): Promise<void> => {
+  if (picture.coming) {
+    picture.due = NEVER;
+    picture.onLate();
+    return;
+  }
   const answer = await answerOn(picture.url);
   if (answer === "none") {
-    // The same network for all: the ones about to be asked about wait too.
-    const soon = performance.now() + WAITS_MS[0];
-    for (const other of lost) {
-      if (other.due < soon) {
-        wait(other);
-      }
-    }
-  } else if (!lost.has(picture)) {
-    // It left the page meanwhile.
+    waitTogether(picture);
+  } else if (answer === "cut" || !lost.has(picture)) {
+    // Asked about again right away, or no longer on the page.
   } else if (answer === "here") {
     // It stays among the lost until it comes, with the tries it had.
-    picture.due = NEVER;
+    picture.coming = true;
+    picture.due = performance.now() + COMES_MS;
     picture.onHere();
   } else {
     lost.delete(picture);
@@ -107,17 +132,52 @@ const askOn = async (picture: LostPicture): Promise<void> => {
   }
 };
 
-const askDue = async (): Promise<void> => {
-  asking = true;
-  // The last one lost first: it is the nearest to what the person is reading.
-  for (const picture of [...lost].toReversed()) {
-    // Another one's answer may have put it off, or it left the page meanwhile.
-    if (lost.has(picture) && picture.due <= performance.now()) {
-      // oxlint-disable-next-line no-await-in-loop -- one question at a time
-      await askOn(picture);
+// The one that waits for longest, and the first of those that wait the same.
+const nextOne = (): LostPicture | undefined => {
+  let next: LostPicture | undefined;
+  for (const picture of lost) {
+    if (picture.due < (next?.due ?? NEVER)) {
+      next = picture;
     }
   }
+  return next;
+};
+
+const isDue = (picture: LostPicture | undefined): picture is LostPicture =>
+  picture !== undefined && picture.due <= performance.now();
+
+// The next question, when the first of them is due.
+const plan = (askDue: () => Promise<void>): void => {
+  clearTimeout(timer);
+  const next = nextOne();
+  if (asking || next === undefined) {
+    return;
+  }
+  timer = setTimeout(
+    () => {
+      void askDue();
+    },
+    Math.max(0, next.due - performance.now())
+  );
+};
+
+const askDue = async (): Promise<void> => {
+  asking = true;
+  for (let next = nextOne(); isDue(next); next = nextOne()) {
+    // oxlint-disable-next-line no-await-in-loop -- one question at a time
+    await see(next);
+  }
   asking = false;
+  plan(askDue);
+};
+
+// Now, and not after a question that may be lost to the network of before.
+const askNow = (picture: LostPicture): void => {
+  picture.coming = false;
+  picture.due = 0;
+};
+const startOver = (): void => {
+  cut?.();
   plan(askDue);
 };
 
@@ -129,10 +189,10 @@ const listen = (): void => {
   window.addEventListener("online", () => {
     // From the first wait again, for the ones the page gave up on too.
     for (const picture of lost) {
-      picture.due = 0;
+      askNow(picture);
       picture.tries = 0;
     }
-    plan(askDue);
+    startOver();
   });
 };
 
@@ -140,13 +200,19 @@ export const watchPicture = (
   url: string,
   news: PictureNews
 ): WatchedPicture => {
-  const picture: LostPicture = { ...news, due: NEVER, tries: 0, url };
+  const picture: LostPicture = {
+    ...news,
+    coming: false,
+    due: NEVER,
+    tries: 0,
+    url,
+  };
   return {
     ask: () => {
-      picture.due = 0;
+      askNow(picture);
       picture.tries = Math.max(picture.tries, PATIENCE);
       lost.add(picture);
-      plan(askDue);
+      startOver();
     },
     forget: () => {
       picture.tries = 0;

@@ -58,9 +58,11 @@ const picture = (id: string): Artifact => ({
 });
 const addressOf = (id: string): string => `tucano://artifact/${id}/${id}.png`;
 
-// What the network and the server do with each address: `lost`, no answer at
-// all, or the status of the answer. `broken`: an answer the browser can't draw.
-type Fate = "broken" | "lost" | number;
+// What the network and the server do with each address: `lost`, a request that
+// drops, `silent`, one with no answer and no end, or the status of the answer.
+// The server has a `broken` one, which the browser can't draw, and a `slow` one,
+// which doesn't come.
+type Fate = "broken" | "lost" | "silent" | "slow" | number;
 let fateOf = (_url: string): Fate => 200;
 // What reached the network, in order, and when.
 let asked: { at: number; method: "GET" | "HEAD"; url: string }[] = [];
@@ -81,16 +83,20 @@ const times = (method: "GET" | "HEAD"): number[] =>
 // whether it came.
 const known = new WeakSet<Element>();
 const drawn = new WeakSet<Element>();
+const settle = (img: Element | undefined, came: boolean): void => {
+  if (img !== undefined && came) {
+    drawn.add(img);
+  }
+  img?.dispatchEvent(new window.Event(came ? "load" : "error"));
+};
 const askFor = (img: Element): void => {
   const url = img.getAttribute("src") ?? "";
   known.add(img);
   note("GET", url);
   setTimeout(() => {
-    const came = fateOf(url) === 200;
-    if (came) {
-      drawn.add(img);
+    if (fateOf(url) !== "slow") {
+      settle(img, fateOf(url) === 200);
     }
-    img.dispatchEvent(new window.Event(came ? "load" : "error"));
   }, LATENCY);
 };
 const askForNew = (): void => {
@@ -193,19 +199,27 @@ beforeEach(() => {
   };
   vi.stubGlobal(
     "fetch",
-    async (url: string, { method }: { method: "GET" | "HEAD" }) => {
+    async (
+      url: string,
+      { method, signal }: { method: "HEAD"; signal: AbortSignal }
+    ) => {
       note(method, url);
       open += 1;
       mostAtOnce = Math.max(mostAtOnce, open);
       await new Promise((resolve) => {
-        setTimeout(resolve, LATENCY);
+        signal.addEventListener("abort", resolve);
+        if (fateOf(url) !== "silent") {
+          setTimeout(resolve, LATENCY);
+        }
       });
       open -= 1;
       const fate = fateOf(url);
-      if (fate === "lost") {
+      if (signal.aborted || fate === "lost" || fate === "silent") {
         throw new TypeError("Failed to fetch");
       }
-      return new Response(null, { status: fate === "broken" ? 200 : fate });
+      return new Response(null, {
+        status: typeof fate === "number" ? fate : 200,
+      });
     }
   );
   root = page === null ? undefined : createRoot(page);
@@ -214,8 +228,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => {
     root?.unmount();
-    // A question still open ends here.
-    await vi.advanceTimersByTimeAsync(LATENCY);
+    // A question still open ends here, for want of an answer.
+    await vi.advanceTimersByTimeAsync(10_000);
   });
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -362,6 +376,54 @@ describe("a picture the network lost", () => {
     expect(words()).toContain(FAILED);
   });
 
+  it("waits only so long for an answer", async () => {
+    fateOf = () => "silent";
+    await showUntilAsked(<ArtifactCard id="p1" />);
+    await pass(MINUTES);
+    expect(times("HEAD")).toStrictEqual([1, 8, 17, 30, 51]);
+    expect(words()).toContain(FAILED);
+  });
+
+  it("is asked for at once when the network comes back during a question", async () => {
+    fateOf = () => "silent";
+    await showUntilAsked(<ArtifactCard id="p1" />);
+    await pass(1500);
+    expect(times("HEAD")).toStrictEqual([1]);
+    fateOf = () => 200;
+    networkBack();
+    await pass(200);
+    expect(seen()).toStrictEqual([addressOf("p1")]);
+  });
+
+  it("can be asked for again when the server has it and it doesn't come", async () => {
+    await showUntilAsked(<ArtifactCard id="p1" />);
+    fateOf = () => "slow";
+    await pass(8000);
+    expect(tryAgain()).toBeUndefined();
+    await pass(5000);
+    // Still on its way: nothing says that it was lost, and no one asks again.
+    expect(words()).toContain(LOADING);
+    expect(tryAgain()).toBeDefined();
+    await pass(MINUTES);
+    expect(times("GET")).toHaveLength(2);
+    fateOf = () => 200;
+    await press(tryAgain());
+    await pass(200);
+    expect(seen()).toStrictEqual([addressOf("p1")]);
+  });
+
+  it("still comes after the page said that it was late", async () => {
+    await showUntilAsked(<ArtifactCard id="p1" />);
+    fateOf = () => "slow";
+    await pass(15_000);
+    await act(async () => {
+      settle([...document.querySelectorAll("img")].at(-1), true);
+      await Promise.resolve();
+    });
+    expect(seen()).toStrictEqual([addressOf("p1")]);
+    expect(tryAgain()).toBeUndefined();
+  });
+
   it("isn't asked for once it left the page", async () => {
     await showUntilAsked(<ArtifactCard id="p1" />);
     await pass(500);
@@ -449,6 +511,34 @@ describe("many pictures lost together", () => {
     expect(times("HEAD")).toHaveLength(40);
     expect(times("GET")).toHaveLength(40);
     expect(mostAtOnce).toBe(1);
+  });
+
+  it.each(["p1", "p20", "p40"])(
+    "don't wait for one that the server fails on (%s)",
+    async (id) => {
+      fateOf = (url) => (url === addressOf(id) ? 500 : "lost");
+      await showUntilAsked(all);
+      fateOf = (url) => (url === addressOf(id) ? 500 : 200);
+      await pass(MINUTES);
+      expect(seen()).toHaveLength(39);
+    }
+  );
+
+  it("don't keep the one that a person asks for waiting", async () => {
+    fateOf = (url) => (url === addressOf("p1") ? 404 : "silent");
+    await showUntilAsked(
+      <>
+        <ArtifactCard id="p1" />
+        <ArtifactCard id="p2" />
+      </>
+    );
+    await pass(2000);
+    // The question about the other one is still open.
+    expect(times("HEAD")).toStrictEqual([1, 1]);
+    fateOf = (url) => (url === addressOf("p1") ? 200 : "silent");
+    await press(tryAgain());
+    await pass(200);
+    expect(seen()).toStrictEqual([addressOf("p1")]);
   });
 
   it("don't wait for one that the server refuses", async () => {

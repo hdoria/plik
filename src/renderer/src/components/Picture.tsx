@@ -54,6 +54,9 @@ const PictureAt = ({
         onHere: () => {
           setAttempt((n) => n + 1);
         },
+        onLate: () => {
+          setCanAsk(true);
+        },
         onMissing: () => {
           setState("missing");
           setCanAsk(true);
