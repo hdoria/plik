@@ -177,7 +177,8 @@ export interface State {
   summaryFloor?: number // channel roots before the installation's first invitation
   messages: Record<string, Message[]> // per conversation, oldest first; read through messagesIn and the indexes below
   history: Record<string, number> // per conversation with older messages still in the core: from when it's here whole
-  // PostgreSQL: from when every run of a routine is here, wherever it ran (loadRuns). None was read since the opening: null.
+  // PostgreSQL: from when every run of a routine is here, wherever it ran (loadRuns). None was read since the opening:
+  // null, or 0 when it brought every conversation whole.
   runsFrom?: number | null
   approvals: Approval[]
   memories: Memory[]
@@ -668,9 +669,10 @@ export async function loadThread(rootId: string): Promise<void> {
   set((s) => ({ ...s, messages: { ...s.messages, [id]: mergeMessages(messagesIn(s, id), list.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, list) }))
 }
 
-// Whether runs of routines from `from` on aren't here. With every conversation whole, they all are.
+// Whether runs of routines from `from` on aren't here, by what the opening brought: one that a conversation's older
+// pages bring since then comes without how it went.
 const runsMissing = (from: number): boolean =>
-  onPostgres() && serves('routineRuns') && Object.keys(state.history).length > 0 && from < (state.runsFrom ?? Infinity)
+  onPostgres() && serves('routineRuns') && from < (state.runsFrom ?? Infinity)
 
 async function readRuns(from: number): Promise<void> {
   const started = historyClock
@@ -1530,7 +1532,7 @@ export async function start(): Promise<void> {
       summaryFloor: snap.postgres?.summaryFloor,
       messages: byConversation(snap.messages),
       history: snap.since ?? {},
-      runsFrom: null,
+      runsFrom: Object.keys(snap.since ?? {}).length > 0 ? null : 0,
       connectors: snap.connectors,
       approvals: snap.approvals,
       memories: snap.memories,
