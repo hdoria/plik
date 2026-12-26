@@ -243,14 +243,15 @@
   .sidebar .rail .rail__tip {
     color: inherit;
   }
+  /* A block: inline, its lines would be as far apart as the page's text. */
   .rail__label {
+    display: block;
     font-size: 10px;
     font-weight: 500;
     line-height: 1.2;
   }
   /* Someone's own name can be longer than the rail. */
   .rail__me .rail__label {
-    display: block;
     max-width: 72px;
     overflow: hidden;
     text-overflow: ellipsis;

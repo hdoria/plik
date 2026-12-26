@@ -71,7 +71,7 @@ const namesIn = (language: string): string[] =>
 
 interface Written {
   icon: { left: number; right: number };
-  lines: { left: number; right: number }[];
+  lines: { left: number; right: number; top: number }[];
   name: string;
 }
 const middle = ({ left, right }: { left: number; right: number }): number =>
@@ -79,6 +79,9 @@ const middle = ({ left, right }: { left: number; right: number }): number =>
 // How far a line of a name is from the middle of its icon, in pixels.
 const offCentre = ({ icon, lines }: Written): number[] =>
   lines.map((line) => Math.abs(middle(line) - middle(icon)));
+// How far each line of a name is from the one above it, in pixels.
+const lineSteps = ({ lines }: Written): number[] =>
+  lines.slice(1).map((line, above) => line.top - lines[above]!.top);
 
 describe.skipIf(!existsSync(chromium.executablePath()))("the rail", () => {
   let browser: Browser;
@@ -271,9 +274,10 @@ describe.skipIf(!existsSync(chromium.executablePath()))("the rail", () => {
             const icon = button.querySelector("svg")!.getBoundingClientRect();
             return {
               icon: { left: icon.left, right: icon.right },
-              lines: [...text.getClientRects()].map(({ left, right }) => ({
+              lines: [...text.getClientRects()].map(({ left, right, top }) => ({
                 left,
                 right,
+                top,
               })),
               name: label.textContent,
             };
@@ -284,6 +288,10 @@ describe.skipIf(!existsSync(chromium.executablePath()))("the rail", () => {
       expect(written.some(({ lines }) => lines.length > 1)).toBeTruthy();
       expect(
         written.filter((name) => offCentre(name).some((off) => off > 1))
+      ).toStrictEqual([]);
+      // Two lines of 10 px read as one name, not as two.
+      expect(
+        written.filter((name) => lineSteps(name).some((step) => step > 14))
       ).toStrictEqual([]);
     }
   );
