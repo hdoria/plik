@@ -69,7 +69,7 @@ public final class SignInDesk {
     /// The account being signed in to, once there is one, and the last attempt at it.
     @ObservationIgnored private var id: String?
     @ObservationIgnored private var attempt: String?
-    /// The name of a new account whose answer never came: it may be there.
+    /// The name of a new account whose answer never came: it may be there, until there is one to sign in to.
     @ObservationIgnored private var doubted: String?
     /// How many codes went up in this attempt, and whether one of them had no answer: it may still be the one being checked.
     @ObservationIgnored private var codes = 0
@@ -99,11 +99,11 @@ public final class SignInDesk {
             if let doubted { made = try await desk.madeBefore(provider, doubted) }
             for (i, name) in names.enumerated() where made == nil && desk.run == run {
                 desk.name = name
-                desk.doubted = nil
                 do {
                     let answer = try await desk.line.request("connectAiAccount", ["provider": .string(provider.rawValue), "name": .string(name)])
                     guard let id = answer?["id"]?.text else { throw CocoaError(.coderValueNotFound) }
                     desk.id = id
+                    desk.doubted = nil
                     return try desk.opened(answer?["signIn"])
                 } catch {
                     if desk.run == run, desk.maybe(error) { desk.doubted = name }

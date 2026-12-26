@@ -74,7 +74,7 @@ export class SignInDesk {
   /** The account being signed in to, once there is one, and the last attempt at it. */
   private id: string | null = null
   private attempt: string | null = null
-  /** The name of a new account whose answer never came: it may be there. */
+  /** The name of a new account whose answer never came: it may be there, until there is one to sign in to. */
   private doubted: string | null = null
   /** How many codes went up in this attempt, and whether one of them had no answer: it may still be the one being checked. */
   private codes = 0
@@ -99,13 +99,13 @@ export class SignInDesk {
       for (const [i, name] of names.entries()) {
         if (made !== null || !current()) break
         this.name = name
-        this.doubted = null
         this.changed()
         try {
           const answer = obj((await this.line.request('connectAiAccount', { provider, name })) ?? undefined)
           const id = str(at(answer, 'id'))
           if (id === undefined) throw new DecodingError('no id')
           this.id = id
+          this.doubted = null
           return this.opened(at(answer, 'signIn'))
         } catch (e) {
           if (current() && this.maybe(e)) this.doubted = name

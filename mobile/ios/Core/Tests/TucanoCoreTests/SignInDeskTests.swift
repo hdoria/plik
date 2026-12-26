@@ -124,6 +124,26 @@ struct SignInDeskTests {
         server.close()
     }
 
+    @Test("one that may be there is still looked for after another start is refused", arguments: ["name-taken", nil]) func stillLooks(code: String?) async throws {
+        let (server, desk) = try await doubted()
+        desk.retry()
+        try await server.ok("aiSettings", has())
+        try await server.fail("connectAiAccount", offline: false, code: code)
+        if code != nil {
+            try await until { server.count("aiSettings") == 2 }
+            try await server.fail("aiSettings", offline: true)
+        }
+        try await until { desk.step != .preparing }
+        let looks = server.count("aiSettings")
+        desk.retry()
+        try await until { server.count("aiSettings") == looks + 1 || server.count("connectAiAccount") > 2 }
+        #expect(server.count("connectAiAccount") == 2)
+        try await server.ok("aiSettings", has(ours))
+        try await server.ok("signInAiAccount", waiting("t2"))
+        #expect(server.last("signInAiAccount") == ["id": .string("s1")])
+        server.close()
+    }
+
     @Test("a start of an account there is, with no answer, starts over on the same one") func maybeAgain() async throws {
         let server = Server()
         let desk = SignInDesk(server, every: .milliseconds(2))

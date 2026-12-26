@@ -378,6 +378,25 @@ describe('a start whose answer never came', () => {
     expect(server.count('connectAiAccount')).toBe(2)
   })
 
+  test.each([['the name is taken and nobody can look', 'name-taken'], ['the server refuses it', undefined]])('is still looked for when %s', async (_, code) => {
+    const { server, desk } = await doubted()
+    void desk.retry()
+    await settled()
+    server.last('aiSettings').ok(has())
+    await settled()
+    server.last('connectAiAccount').fail(no(false, code))
+    await settled()
+    if (code !== undefined) server.last('aiSettings').fail(no(true))
+    await settled()
+    const looks = server.count('aiSettings')
+    void desk.retry()
+    await settled()
+    expect([server.count('aiSettings'), server.count('connectAiAccount')]).toEqual([looks + 1, 2])
+    server.last('aiSettings').ok(has(account()))
+    await settled()
+    expect(server.last('signInAiAccount').params).toEqual({ id: 's1' })
+  })
+
   test('a second start whose answer is lost too is looked for again', async () => {
     const { server, desk } = await doubted()
     void desk.retry()
