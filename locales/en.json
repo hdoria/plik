@@ -1696,6 +1696,7 @@
   "core.postgresWiki.tooManyPages": "The wiki can hold up to {max} pages.",
   "core.toolApprovals.notFound": "That proposal isn't available.",
   "core.toolApprovals.decided": "That proposal was already decided.",
+  "core.agentMemories.changed": "That memory changed after you opened it, and nothing was done. Try again to see what it says now.",
   "core.agentMemories.full": "This agent already keeps as many memories of this conversation as it can. Delete one first.",
   "core.agentMemories.notFound": "That memory is no longer available.",
   "core.agentMemories.notYours": "Only whoever manages agents or approved this memory can change it.",
