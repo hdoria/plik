@@ -92,18 +92,20 @@ extension AgentAccess.Off {
 }
 
 extension View {
-    /// VoiceOver says it when it changes with this on screen, as the page's `aria-live` does. What was there already is read in its place.
+    /// VoiceOver says it when it changes with this on screen, in the tab that is shown, as the page's `aria-live` does. What was there
+    /// already is read in its place.
     func announces(_ words: String?) -> some View { modifier(Announces(words: words)) }
 }
 
 private struct Announces: ViewModifier {
     let words: String?
+    @Environment(\.tabShown) private var tabShown // the tabs behind this one stay on screen, unseen (Root.swift)
     @State private var shown = false // not under another screen, which may say the same
 
     func body(content: Content) -> some View {
         content
             .onAppear { shown = true }
             .onDisappear { shown = false }
-            .onChange(of: words) { if shown, let words { UIAccessibility.post(notification: .announcement, argument: words) } }
+            .onChange(of: words) { if shown, tabShown, let words { UIAccessibility.post(notification: .announcement, argument: words) } }
     }
 }

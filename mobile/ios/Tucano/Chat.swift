@@ -668,7 +668,7 @@ struct Composer: View {
         .disabled(draft.posting)
         .onChange(of: offer?.leave) { draft.offered(offer?.leave) }
         .onChange(of: draft.text) { draft.offered(offer?.leave) }
-        .onChange(of: draft.leaveCleared) { if draft.leaveCleared { UIAccessibility.post(notification: .announcement, argument: Self.leaveCleared) } }
+        .announces(draft.leaveCleared ? Self.leaveCleared : nil)
         // Whether the agents have a computer to open any file on.
         .task(id: attached) { if attached { await store.computers.read() } }
         .onDisappear { dictation.stop(); draft.leave = nil }
