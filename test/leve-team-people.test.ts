@@ -195,6 +195,11 @@ describe('who answers for whom', () => {
     expect(coverOf({ delegateTo: 'livia', delegateUntil: DEC4 }, people, NOW)).toBeUndefined()
     expect(coverChoices(julia, people).map((p) => p.id)).toEqual(['carla', 'fabio', 'marcos', 'renata'])
     expect(coverChoices(renata, people).map((p) => p.id)).toEqual(['carla', 'fabio', 'julia', 'marcos'])
+    // A member isn't sent what Lívia sees, only that she covers for no one.
+    const { access: _access, ...rest } = livia
+    const sent = people.map((p) => (p.id === 'livia' ? { ...rest, coversNoOne: true as const } : p))
+    expect(coverOf({ delegateTo: 'livia', delegateUntil: DEC4 }, sent, NOW)).toBeUndefined()
+    expect(coverChoices(julia, sent).map((p) => p.id)).toStrictEqual(['carla', 'fabio', 'marcos', 'renata'])
   })
 
   it('lists whom I answer for, and writes the line under a name', () => {
