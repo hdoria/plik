@@ -107,6 +107,31 @@ export async function keepTeams(
   }
 }
 
+// The same, of the link for several people.
+export async function teamsOfShared(
+  c: PoolClient,
+  link: string
+): Promise<string[]> {
+  const { rows } = await c.query<{ team_id: string }>(
+    "SELECT team_id FROM shared_invite_teams WHERE invite = $1 ORDER BY team_id",
+    [link]
+  );
+  return rows.map((r) => r.team_id);
+}
+
+export async function keepSharedTeams(
+  c: PoolClient,
+  link: string,
+  teamIds: readonly string[]
+): Promise<void> {
+  if (teamIds.length > 0) {
+    await c.query(
+      "INSERT INTO shared_invite_teams (invite, team_id) SELECT $1, unnest($2::text[])",
+      [link, teamIds]
+    );
+  }
+}
+
 // Puts whoever just came in in the invite's teams, by whoever made it. One deleted
 // since, or where they may no longer put this person, is left out: neither keeps the
 // person out.

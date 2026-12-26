@@ -81,7 +81,8 @@ connection page, or the system hands it over (`open-url`, or an argument on Wind
 
 An invite's link works too: `https://<host>/?invite=<code>` pasted, or `popos://connect?url=<origin>&invite=<code>`, which
 the invite's page offers as **Open in the app**. After the same dialog, the app asks for the name on its own page. Only
-then is the invite spent.
+then is the invite spent. With the link for several people ([ADR 0020](adr/0020-link-de-convite-geral.md)) the app asks for
+the email and its code before the name.
 
 1. Main shows its own dialog with the server's address. Nothing is spent before the person confirms.
 2. `redeemCode` (`src/main/redeem.ts`) posts the code to `<origin>/pair` and gets a device key back. A used, expired or

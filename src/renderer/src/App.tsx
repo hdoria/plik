@@ -9,6 +9,7 @@ import { completoStart, getState, goBack, goForward, isLeve, LEVE_KINDS, navigat
 import { LeveApp } from './components/leve/Leve'
 import { navButton, navKey, navSwipe, type NavStep } from './nav-keys'
 import { DesktopCornerControls, DesktopLayoutProvider, useLayout } from './components/DesktopBar'
+import { SharedInviteReady } from './components/SharedInviteReady'
 import { ScreenFailed, ScreenGuard } from './components/ScreenGuard'
 import { Sidebar } from './components/Sidebar'
 import { SidebarResize } from './components/SidebarResize'
@@ -287,6 +288,7 @@ export function App(): ReactNode {
       <Snowfall />
       <Dialogs />
       <InviteDialogs />
+      <SharedInviteReady />
       <NameModal />
       {/* Settled with updateSettings: not offered where it doesn't answer (served.ts). */}
       {serves('updateSettings') && <LooksWindow />}

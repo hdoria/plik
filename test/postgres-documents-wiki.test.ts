@@ -9,6 +9,7 @@ import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresDocuments } from '../src/core/postgres/documents'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { Refusal } from '../src/core/postgres/refusal'
+import { PostgresSharedInvites } from '../src/core/postgres/shared-invites'
 import { PostgresWikiSources } from '../src/core/postgres/wiki-sources'
 import type { PostgresMethod } from '../src/server/postgres-chat'
 import { serveDocuments } from '../src/server/postgres-documents'
@@ -103,6 +104,16 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('publishing a document to
     expect(await sent(doc)).toHaveLength(0)
     await admin.revokeInvite(owner, pending.id)
     expect((await docs.tree(member)).forAll).toContain(inside.id)
+    // So is whoever may come in by the link for several people.
+    const links = new PostgresSharedInvites(pool, { available: true })
+    const link = await links.create(owner, {})
+    const linked = await docs.tree(member)
+    expect(linked.forAll).not.toContain(inside.id)
+    await expect(docs.toWiki(member, selected(doc))).rejects.toThrow(L('core.docs.onlyADocumentTheWholeTeam'))
+    await expect(sent(doc)).resolves.toHaveLength(0)
+    await links.close(owner, link.id)
+    const after = await docs.tree(member)
+    expect(after.forAll).toContain(inside.id)
     const { code } = await admin.createInvite(owner, { role: 'member' })
     const joined = await new PostgresPeople(pool).join(code, 'Pessoa Convidada')
     if ('error' in joined) throw new Error(joined.error)
