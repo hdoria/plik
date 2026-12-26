@@ -226,6 +226,34 @@ it("inviting, the iPhone's screens do what the core decides", () => {
   expect(screen).not.toMatch(/UIPasteboard\.general\.(?:url|string) = /)
 })
 
+/** What the iPhone's sheet of an invite asks of the core (JoinDesk). Android's is run (Join.test.ts). */
+const COMING_IN: Record<string, RegExp> = {
+  'it opens by reading the invite, and leaving lets go of it': /\n {8}\.task \{ await desk\.open\(\) \}\n {8}\.onDisappear \{ desk\.close\(\) \}\n/,
+  'each step has its own fields': /switch desk\.step \{\s+case \.email: emailField\s+case \.code: codeField\s+case \.one, \.name: nameFields\s+case \.reading, \.stopped: EmptyView\(\)/,
+  'the button does what the step asks':
+    /case \.one: enter \{ await desk\.joinOne\(name\) \}\s+case \.email: Task \{ await desk\.sendCode\(email\) \}\s+case \.code: enter \{ await desk\.enter\(code\) \}\s+case \.name: enter \{ await desk\.join\(name\) \}\s+case \.stopped: dismiss\(\)/,
+  'nothing goes while something is on its way': /Button\(action: go\) \{(?:(?!\n {16}\}\n)[\s\S])*\n {16}\}\n\s+\.buttonStyle\(\.big\)\n\s+\.disabled\(desk\.busy \|\| !ready\)/,
+  'a key is kept, and only who just joined goes through the steps of someone new':
+    /guard let came = await coming\(\) else \{ return \}\s+let s = servers\.keep\(origin: pairing\.origin, key: came\.key\)\s+if came\.joined \{ OnboardingMemo\.joined\(s, about: about\) \}\s+dismiss\(\)\s+joined\(s\)/,
+  'another code is asked for when the desk says, and the email can be corrected':
+    /TimelineView\(\.explicit\(\[desk\.resendAt\]\)\)[\s\S]*let may = desk\.mayResend\(\.now\)[\s\S]*await desk\.resend\(\)[^\n]*\n[^\n]*\n\s+\.disabled\(!may \|\| desk\.busy\)[\s\S]*Button\("Usar outro e-mail"\) \{ desk\.change\(\) \}/,
+  'the code goes from the screen once its step is over': /\.onChange\(of: desk\.step\) \{ if desk\.step != \.code \{ code = "" \} \}/,
+  'what went wrong and what changed show, and are said': /if desk\.changed \{\s+Text\(Self\.changed\)[\s\S]*if let words = desk\.problem\?\.words \{\s+Label\(words[\s\S]*\n {8}\.announces\(said\)\n[\s\S]*return desk\.problem\?\.words \?\? \(desk\.changed \? Self\.changed : /,
+  'who invited and what one comes in as show': /desk\.invited\.map \{ \$0\.by \?\? "" \} \?\? owner[\s\S]*if let joinsAs = desk\.invited\?\.joinsAs \{\s+Text\(verbatim: joinsAs\)/,
+}
+
+it.each(Object.entries(COMING_IN))('coming in by an invite, on the iPhone: %s', (_, how) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano/Join.swift'), 'utf8')).toMatch(how)
+})
+
+// The link, the code and the secret of the request let someone in.
+it.each([
+  ['iPhone', ['ios/Tucano/Join.swift', 'ios/Core/Sources/TucanoCore/JoinDesk.swift', 'ios/Core/Sources/TucanoCore/JoinDoor.swift', 'ios/Core/Sources/TucanoCore/Pairing.swift'], /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(|UserDefaults|AppStorage|SceneStorage/],
+  ['Android', ['android/src/screens/Join.tsx', 'android/src/core/JoinDesk.ts', 'android/src/core/JoinDoor.ts', 'android/src/core/Pairing.ts'], /\bconsole\s*\.|AsyncStorage|SecureStore/],
+] as const)('coming in by an invite, in the %s app, writes to no log and keeps no code on the phone', (_, paths, kept) => {
+  expect(paths.filter((path) => kept.test(readFileSync(join(mobile, path), 'utf8')))).toEqual([])
+})
+
 /** What the iPhone's sheet asks of the core on the way to a service's page. Android's is run (ServiceSheet.test.ts). */
 const PAGE_OPENED: Record<string, RegExp> = {
   'before the tap, it says where one signs in': /if target\.atItsPage\(service\.typed\) \{ Section \{ Text\("Você entra na página do serviço, que abre no navegador\. Use uma conta que tenha só o que os agentes precisam\."\) \} \}/,

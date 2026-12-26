@@ -4,14 +4,15 @@ import { Animated, BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressa
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Image } from 'expo-image'
 import type { Server, Servers } from '../app/Servers'
-import { redeemErrorWords } from '../app/Servers'
 import { useStore } from '../app/Store'
 import { Person } from '../core/Models'
 import { limited } from '../core/Preferences'
-import { Pairing } from '../core/Pairing'
+import { codeDigits, type CameIn, JoinDesk, type JoinProblem, type JoinStep } from '../core/JoinDesk'
+import { serverJoinDoor } from '../core/JoinDoor'
+import type { Pairing } from '../core/Pairing'
 import { PersonFace } from '../ui/Components'
 import { BigButton, BigField, Chip, Field, Flow, Icon, Icons, QuietButton } from '../ui/Design'
-import { t } from '../ui/L10n'
+import { L10n, t, tp } from '../ui/L10n'
 import { choosePicture } from '../ui/ProfilePicture'
 import { Sheet } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
@@ -23,76 +24,86 @@ const toucan = require('../../assets/toucan.png')
  * "Eduardo te chamou pro time": the first of the invitee's three steps (then O combinado and the
  * team, in OnboardingFlow). A name and what they do, and in: the server makes this person and a key
  * of theirs, kept on this phone like any other. What they do is saved as their "about" once the
- * Tucano is open (OnboardingMemo). Full screen, over Home. (Join.swift)
+ * Tucano is open (OnboardingMemo). By a link for several people, their email and the code sent to it
+ * come first (JoinDesk). Full screen, over Home. (Join.swift)
  */
 export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: Pairing; servers: Servers; joined: (server: Server) => void; onDismiss: () => void }) {
   const T = useTheme()
   const insets = useSafeAreaInsets()
   const keyboard = useKeyboardHeight() // the keyboard's room (Kotlin's WindowInsets.ime): edge to edge, the window doesn't shrink for it
-  const [owner, setOwner] = useState<string | null>(null)
+  const [, redraw] = useState(0)
+  const [desk] = useState(
+    () => new JoinDesk(serverJoinDoor(pairing.origin, pairing.invite ?? '', { device: servers.deviceName, lang: () => (L10n.isEnglish ? 'en' : 'pt') }), () => redraw((n) => n + 1)),
+  )
+  const [email, setEmail] = useState('')
+  const [code, setCode] = useState('')
   const [name, setName] = useState('')
   const [role, setRole] = useState<string | null>(null) // one of the chips
   const [other, setOther] = useState('') // or their own words
   const [otherFocused, setOtherFocused] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState<string | null>(null)
+  const [unkept, setUnkept] = useState<string | null>(null) // in, but this phone couldn't keep the key
   const roles = [t('Atendimento'), t('Vendas'), t('Marketing'), t('Financeiro')]
-  const ready = name.trim().length > 0
-  const busyNow = useRef(false)
-  const alive = useRef(true)
-  useEffect(
-    () => () => {
-      alive.current = false
-    },
-    [],
-  )
+  const { step, busy, suggested, mayResend, resendAt } = desk
 
   useEffect(() => {
-    let live = true
-    void (async () => {
-      const invite = pairing.invite
-      const info = invite != null ? await Pairing.inviteInfo(pairing.origin, invite) : null
-      if (!live) return
-      if (info == null) {
-        setOwner((o) => o ?? '')
-        return
-      }
-      setOwner(info.owner)
-      setName((n) => (n.length === 0 && info.name != null ? info.name : n))
-    })()
-    return () => {
-      live = false
-    }
-  }, [pairing])
+    void desk.open()
+    return () => desk.close()
+  }, [desk])
+  useEffect(() => {
+    if (suggested !== null) setName((n) => (n.length === 0 ? suggested : n))
+  }, [suggested])
+  // The code stays only while it is asked for.
+  useEffect(() => {
+    if (step !== 'code') setCode('')
+  }, [step])
+  useEffect(() => {
+    if (step !== 'code' || mayResend) return
+    const timer = setTimeout(() => redraw((n) => n + 1), Math.max(0, resendAt - Date.now()) + 50)
+    return () => clearTimeout(timer)
+  }, [step, mayResend, resendAt])
 
-  const join = () => {
-    const invite = pairing.invite
-    if (invite == null) return
-    if (busyNow.current || busy || !ready) return
-    busyNow.current = true
-    setBusy(true)
-    setProblem(null)
+  const enter = async (coming: Promise<CameIn | null>) => {
     Keyboard.dismiss()
+    setUnkept(null)
     const about = (role ?? other).trim()
-    void (async () => {
-      try {
-        const key = await Pairing.join(pairing.origin, invite, name.trim())
-        const s = servers.keep(pairing.origin, key)
-        await OnboardingMemo.joined(s, about)
-        onDismiss()
-        joined(s)
-      } catch (e) {
-        if (!alive.current) return
-        if (e instanceof Pairing.RedeemError) {
-          setProblem(e instanceof Pairing.RedeemError.Refused ? t('Esse convite já foi usado ou passou do prazo. Peça um novo a quem te convidou.') : redeemErrorWords(e))
-        } else {
-          setProblem(e instanceof Error ? e.message : String(e))
-        }
-      }
-      busyNow.current = false
-      if (alive.current) setBusy(false)
-    })()
+    const came = await coming
+    if (came === null) return
+    try {
+      const s = servers.keep(pairing.origin, came.key)
+      if (came.joined) await OnboardingMemo.joined(s, about)
+      onDismiss()
+      joined(s)
+    } catch (e) {
+      setUnkept(e instanceof Error ? e.message : String(e))
+    }
   }
+  const go: Record<JoinStep, { title: string; ready: boolean; act: () => void }> = {
+    reading: { title: t('Entrar no time'), ready: false, act: () => {} },
+    one: { title: t('Entrar no time'), ready: name.trim().length > 0, act: () => void enter(desk.joinOne(name)) },
+    email: { title: t('Receber código'), ready: email.trim().length > 0, act: () => void desk.sendCode(email) },
+    code: { title: t('Entrar'), ready: codeDigits(code).length === 6, act: () => void enter(desk.enter(code)) },
+    name: { title: t('Entrar no time'), ready: name.trim().length > 0, act: () => void enter(desk.join(name)) },
+    stopped: { title: t('Fechar'), ready: true, act: onDismiss },
+  }
+  const { title, ready, act } = go[step]
+  const heading: Record<JoinStep, string> = {
+    reading: t('Carregando…'),
+    one: t('Como te chamam?'),
+    email: t('E-mail'),
+    code: t('Confira seu e-mail'),
+    name: t('Como te chamam?'),
+    stopped: t('Este convite não vale mais'),
+  }
+  const text: Record<JoinStep, string | null> = {
+    reading: null,
+    one: t('É assim que o time e os agentes vão falar com você.'),
+    email: t('Digite seu e-mail para receber um código e confirmar que é você.'),
+    code: t('Se %@ pode entrar aqui, um código de 6 dígitos está a caminho. Ele vale por 10 minutos.', desk.email),
+    name: t('É assim que o time e os agentes vão falar com você.'),
+    stopped: t('O link venceu, foi desligado ou já trouxe todas as pessoas que podia. Peça outro a quem te chamou.'),
+  }
+  const problem = unkept ?? (desk.problem === null ? null : problemWords(desk.problem))
+  const naming = step === 'one' || step === 'name'
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -117,86 +128,152 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
       <View style={{ flex: 1, paddingBottom: Math.max(insets.bottom, keyboard) }}>
         <OnboardingBar back={onDismiss} step={1} of={3} style={{ paddingHorizontal: 24, marginTop: 8 }} />
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
-          <Invitation pairing={pairing} owner={owner} top={22} />
+          <Invitation pairing={pairing} desk={desk} top={22} />
 
-          <Text style={[display(30, 'black'), { color: T.text, paddingTop: 34 }]}>{t('Como te chamam?')}</Text>
-          <Text style={[body(15), { color: T.text2, paddingTop: 8 }]}>{t('É assim que o time e os agentes vão falar com você.')}</Text>
-          <BigField placeholder={t('Seu nome')} value={name} onValueChange={setName} style={{ marginTop: 18 }} imeAction="go" onDone={join} />
-
-          <Text style={[body(14, 'semibold'), { color: T.text2, paddingTop: 22 }]}>
-            {t('O que você faz no time?')}
-            {' '}
-            <Text style={{ fontWeight: '400' }}>{t('(opcional)')}</Text>
-          </Text>
-          <Flow spacing={8} style={{ marginTop: 10 }}>
-            {roles.map((r) => (
-              <Chip
-                key={r}
-                title={r}
-                selected={role === r}
-                onClick={() => {
-                  const next = role === r ? null : r
-                  setRole(next)
-                  if (next != null) {
-                    setOther('')
-                    Keyboard.dismiss()
-                  }
-                }}
+          {/* The same pieces at every step, so a screen reader says what they turn into. */}
+          <View accessibilityLiveRegion="polite" style={{ alignSelf: 'stretch' }}>
+            {desk.changed ? <Text style={[body(15, 'medium'), { color: T.text, paddingTop: 22 }]}>{t('O convite mudou enquanto esta página estava aberta. Confira e confirme de novo.')}</Text> : null}
+          </View>
+          <View accessibilityLiveRegion="polite" style={{ alignSelf: 'stretch', paddingTop: 34 }}>
+            <Text accessibilityRole="header" style={[display(30, 'black'), { color: T.text }]}>{heading[step]}</Text>
+            {text[step] !== null ? <Text style={[body(15), { color: T.text2, paddingTop: 8 }]}>{text[step]}</Text> : null}
+          </View>
+          {step === 'email' ? (
+            <BigField placeholder={t('E-mail')} value={email} onValueChange={setEmail} style={{ marginTop: 18 }} capitalization="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" editable={!busy} imeAction="go" onDone={act} />
+          ) : null}
+          {step === 'code' ? (
+            <>
+              <BigField
+                placeholder={t('Os 6 dígitos do e-mail')}
+                accessibilityLabel={t('Código')}
+                value={code}
+                onValueChange={(v) => setCode(codeDigits(v))}
+                style={{ marginTop: 18 }}
+                capitalization="none"
+                autoCorrect={false}
+                autoComplete="one-time-code"
+                keyboardType="number-pad"
+                editable={!busy}
+                imeAction="go"
+                onDone={act}
               />
-            ))}
-            <Animated.View
-              style={{
-                width: otherWidth,
-                height: 40,
-                backgroundColor: other.length === 0 ? T.chip : T.panel,
-                borderRadius: 20,
-                borderWidth: 2,
-                borderColor: otherFocused || other.length > 0 ? T.ink : 'transparent',
-                paddingHorizontal: 14, // Compose's 16, less the border (an RN border takes room)
-                justifyContent: 'center',
-              }}
-            >
-              <Field
-                value={other}
-                onValueChange={(v) => {
-                  setOther(v)
-                  if (v.length > 0) setRole(null)
-                }}
-                placeholder={t('Outro…')}
-                singleLine
-                numberOfLines={1}
-                textStyle={[body(14, 'semibold'), { color: T.text }]}
-                capitalization="sentences"
-                imeAction="done"
-                onDone={() => Keyboard.dismiss()}
-                onFocusChange={setOtherFocused}
-              />
-            </Animated.View>
-          </Flow>
+              <QuietButton title={mayResend ? t('Enviar outro código') : t('Daqui a pouco dá para pedir outro')} enabled={mayResend && !busy} style={{ marginTop: 10 }} onClick={() => void desk.resend()} />
+              <QuietButton title={t('Usar outro e-mail')} enabled={!busy} onClick={() => desk.change()} />
+            </>
+          ) : null}
+          {naming ? <BigField placeholder={t('Seu nome')} value={name} onValueChange={setName} style={{ marginTop: 18 }} imeAction="go" onDone={act} /> : null}
 
-          {problem != null ? <ProblemLine text={problem} style={{ marginTop: 18 }} /> : null}
+          {naming ? (
+            <>
+              <Text style={[body(14, 'semibold'), { color: T.text2, paddingTop: 22 }]}>
+                {t('O que você faz no time?')}
+                {' '}
+                <Text style={{ fontWeight: '400' }}>{t('(opcional)')}</Text>
+              </Text>
+              <Flow spacing={8} style={{ marginTop: 10 }}>
+                {roles.map((r) => (
+                  <Chip
+                    key={r}
+                    title={r}
+                    selected={role === r}
+                    onClick={() => {
+                      const next = role === r ? null : r
+                      setRole(next)
+                      if (next != null) {
+                        setOther('')
+                        Keyboard.dismiss()
+                      }
+                    }}
+                  />
+                ))}
+                <Animated.View
+                  style={{
+                    width: otherWidth,
+                    height: 40,
+                    backgroundColor: other.length === 0 ? T.chip : T.panel,
+                    borderRadius: 20,
+                    borderWidth: 2,
+                    borderColor: otherFocused || other.length > 0 ? T.ink : 'transparent',
+                    paddingHorizontal: 14, // Compose's 16, less the border (an RN border takes room)
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Field
+                    value={other}
+                    onValueChange={(v) => {
+                      setOther(v)
+                      if (v.length > 0) setRole(null)
+                    }}
+                    placeholder={t('Outro…')}
+                    singleLine
+                    numberOfLines={1}
+                    textStyle={[body(14, 'semibold'), { color: T.text }]}
+                    capitalization="sentences"
+                    imeAction="done"
+                    onDone={() => Keyboard.dismiss()}
+                    onFocusChange={setOtherFocused}
+                  />
+                </Animated.View>
+              </Flow>
+            </>
+          ) : null}
+
+          <View accessibilityLiveRegion="assertive" style={{ alignSelf: 'stretch' }}>
+            {problem !== null ? <ProblemLine text={problem} style={{ marginTop: 18 }} /> : null}
+          </View>
         </ScrollView>
         <View style={{ alignSelf: 'stretch', backgroundColor: T.bg, paddingHorizontal: 24, paddingTop: 10, paddingBottom: 8, alignItems: 'center', gap: 12 }}>
-          <BigButton title={t('Entrar no time')} style={{ opacity: ready ? 1 : 0.5 }} enabled={!busy && ready} busy={busy} onClick={join} />
-          <Text style={[body(13), { color: T.text3, textAlign: 'center' }]}>{t('Seu acesso é só seu. Dá pra sair e apagar seus dados quando quiser.')}</Text>
+          <BigButton title={title} style={{ opacity: ready ? 1 : 0.5 }} enabled={!busy && ready} busy={busy} onClick={act} />
+          {step === 'stopped' ? null : <Text style={[body(13), { color: T.text3, textAlign: 'center' }]}>{t('Seu acesso é só seu. Dá pra sair e apagar seus dados quando quiser.')}</Text>}
         </View>
       </View>
     </Pressable>
   )
 }
 
-/** Who invited, to where: the dark card. */
-function Invitation({ pairing, owner, top }: { pairing: Pairing; owner: string | null; top: number }) {
+/** Why it didn't go, for the person. */
+function problemWords(p: JoinProblem): string {
+  switch (p.kind) {
+    case 'said':
+      return p.why
+    case 'wrong':
+      return tp('Esse código não confere. Restam %lld tentativas.', p.left)
+    case 'limited':
+      return tp('Muitos pedidos por agora. Tente de novo em %lld minutos.', p.minutes)
+    case 'bad-email':
+      return t('Esse e-mail parece errado. Confira e tente de novo.')
+    case 'no-email':
+      return t('Este servidor não está enviando e-mail agora. Fale com quem te chamou.')
+    case 'late':
+      return t('Esse código não vale mais. Peça outro.')
+    case 'no-tries':
+      return t('Esse código não confere e não dá mais para tentar com ele. Peça outro.')
+    case 'maybe-in':
+      return t('Uma resposta se perdeu, e você pode já ter entrado. Peça outro código para o mesmo e-mail: se você já entrou, ele abre a sua conta.')
+    case 'used':
+      return t('Esse convite já foi usado ou passou do prazo. Peça um novo a quem te convidou.')
+    case 'too-many':
+      return t('Tentativas demais. Espere uns minutos e tente de novo.')
+    case 'no-answer':
+      return t('Não consegui falar com o seu Tucano. Confira a internet e tente de novo.')
+  }
+}
+
+/** Who invited, to where, and what they come in as when the link says it: the dark card. */
+function Invitation({ pairing, desk, top }: { pairing: Pairing; desk: JoinDesk; top: number }) {
   const T = useTheme()
-  const line = owner != null && owner.length > 0 ? t('%@ te chamou pro time', owner) : owner == null ? t('Convite pro time') : t('Você foi convidado pro time')
+  const { owner, invited, step } = desk
+  const by = step === 'stopped' ? null : invited !== null ? invited.by : owner
+  const joinsAs = invited?.joinsAs ?? null
+  const line = by != null && by.length > 0 ? t('%@ te chamou pro time', by) : owner == null || step === 'stopped' ? t('Convite pro time') : t('Você foi convidado pro time')
   // The invite tells only who owns it: "Tucano de Eduardo", and where it runs, smaller.
   const title = owner != null ? (owner.length === 0 ? t('Um Tucano') : t('Tucano de %@', owner)) : pairing.name
-  const all = [line, title, owner != null ? pairing.name : null].filter((x): x is string => x != null).join('. ')
+  const all = [line, title, owner != null ? pairing.name : null, joinsAs].filter((x): x is string => x != null).join('. ')
   return (
     <View accessible accessibilityLabel={all} style={{ marginTop: top, alignSelf: 'stretch', backgroundColor: T.ink, borderRadius: 30, padding: 22, gap: 16 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        {owner != null && owner.length > 0 ? (
-          <PersonFace person={new Person({ id: owner, name: owner })} size={34} />
+        {by != null && by.length > 0 ? (
+          <PersonFace person={new Person({ id: by, name: by })} size={34} />
         ) : (
           <Image source={toucan} contentFit="cover" style={{ width: 34, height: 34, borderRadius: 17 }} />
         )}
@@ -212,6 +289,7 @@ function Invitation({ pairing, owner, top }: { pairing: Pairing; owner: string |
             {pairing.name}
           </Text>
         ) : null}
+        {joinsAs !== null ? <Text style={[body(15), { color: alpha(T.onInk, 0.78), paddingTop: 6 }]}>{joinsAs}</Text> : null}
       </View>
     </View>
   )
