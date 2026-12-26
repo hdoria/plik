@@ -7,7 +7,7 @@ import UIKit
 /// team, in OnboardingFlow). A name and what they do, and in: the server makes this person and a
 /// key of theirs, kept on this phone like any other. What they do is saved as their "about" once
 /// the Tucano is open (OnboardingMemo). By a link for several people, their email and the code sent
-/// to it come first (JoinDesk).
+/// to it come first; by an invite made for an address, only the code (JoinDesk).
 struct InviteSheet: View {
     let pairing: Pairing
     var joined: (Server) -> Void
@@ -56,7 +56,7 @@ struct InviteSheet: View {
                     case .email: emailField
                     case .code: codeField
                     case .one, .name: nameFields
-                    case .reading, .stopped: EmptyView()
+                    case .reading, .confirm, .stopped: EmptyView()
                     }
 
                     if let words = desk.problem?.words {
@@ -108,6 +108,7 @@ struct InviteSheet: View {
         switch desk.step {
         case .reading: String(localized: "Carregando…")
         case .one, .name: String(localized: "Como te chamam?")
+        case .confirm: String(localized: "Confirme seu e-mail")
         case .email: String(localized: "E-mail")
         case .code: String(localized: "Confira seu e-mail")
         case .stopped: String(localized: "Este convite não vale mais")
@@ -118,16 +119,23 @@ struct InviteSheet: View {
         switch desk.step {
         case .reading: nil
         case .one, .name: String(localized: "É assim que o time e os agentes vão falar com você.")
+        case .confirm: "\(String(localized: "Vamos enviar um código para \(desk.codeTo ?? "") e confirmar que é você.")) \(Self.notYours)"
         case .email: String(localized: "Digite seu e-mail para receber um código e confirmar que é você.")
-        case .code: String(localized: "Se \(desk.email) pode entrar aqui, um código de 6 dígitos está a caminho. Ele vale por 10 minutos.")
-        case .stopped: String(localized: "O link venceu, foi desligado ou já trouxe todas as pessoas que podia. Peça outro a quem te chamou.")
+        case .code: desk.codeTo == nil ? sent : "\(sent) \(Self.notYours)"
+        case .stopped:
+            desk.codeTo == nil ? String(localized: "O link venceu, foi desligado ou já trouxe todas as pessoas que podia. Peça outro a quem te chamou.")
+                : String(localized: "Ele já foi usado, passou de 7 dias ou foi cancelado. Peça um link novo a quem te chamou.")
         }
     }
+
+    private var sent: String { String(localized: "Se \(desk.email) pode entrar aqui, um código de 6 dígitos está a caminho. Ele vale por 10 minutos.") }
+    /// Whoever an invite made for an address isn't for needs one of their own.
+    private static var notYours: String { String(localized: "Se esse endereço não for o seu, peça outro convite a quem te chamou.") }
 
     private var button: String {
         switch desk.step {
         case .reading, .one, .name: String(localized: "Entrar no time")
-        case .email: String(localized: "Receber código")
+        case .confirm, .email: String(localized: "Receber código")
         case .code: String(localized: "Entrar")
         case .stopped: String(localized: "Fechar")
         }
@@ -139,7 +147,7 @@ struct InviteSheet: View {
         case .one, .name: !filled(name).isEmpty
         case .email: !filled(email).isEmpty
         case .code: code.count == JoinDesk.codeLength
-        case .stopped: true
+        case .confirm, .stopped: true
         }
     }
 
@@ -151,6 +159,7 @@ struct InviteSheet: View {
         switch desk.step {
         case .reading: break
         case .one: enter { await desk.joinOne(name) }
+        case .confirm: Task { await desk.confirm() }
         case .email: Task { await desk.sendCode(email) }
         case .code: enter { await desk.enter(code) }
         case .name: enter { await desk.join(name) }
@@ -194,14 +203,15 @@ struct InviteSheet: View {
                     .buttonStyle(QuietButtonStyle(color: Theme.text))
                     .disabled(!may || desk.busy)
             }
-            anotherEmail
+            if desk.codeTo == nil { startAgain }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 10)
     }
 
-    private var anotherEmail: some View {
-        Button("Usar outro e-mail") { desk.change() }
+    /// Back to where the code is asked for. One made for an address goes to no other.
+    private var startAgain: some View {
+        Button(desk.codeTo == nil ? String(localized: "Usar outro e-mail") : String(localized: "Pedir outro código")) { desk.change() }
             .buttonStyle(QuietButtonStyle(color: Theme.text))
             .disabled(desk.busy)
     }
@@ -234,7 +244,7 @@ struct InviteSheet: View {
                 .animation(.spring(duration: 0.25), value: other.isEmpty)
         }
         .padding(.top, 10)
-        if desk.step == .name { anotherEmail.frame(maxWidth: .infinity).padding(.top, 14) }
+        if desk.step == .name { startAgain.frame(maxWidth: .infinity).padding(.top, 14) }
     }
 
     /// Who invited, to where, and what they come in as when the link says it: the dark card.

@@ -261,7 +261,7 @@ The three lines after it carry the same code, and the first one used spends it:
 
 The app trades the code for a key of its own, and the code stops working. A code made by `pair` without a name is the owner's. Once signed in, **Settings › People › Connect a phone** makes a code for whoever is signed in: each person connects their own phone, as themselves. The app needs the server on HTTPS (a reverse proxy, below), or on `127.0.0.1` while testing.
 
-Someone you invite can also open the invite link in the app: it shows who invited them, with their name already filled in, and they're in. An invite made for an email, on a server that sends email, asks for the code sent there, and the phone app can't do that yet. It asks for the name and then says to open the link in the browser. The invite stays open.
+Someone you invite can also open the invite link in the app: it shows who invited them, with their name already filled in, and they're in. An invite made for an email, on a server that sends email, first says where the code goes, with only part of the address, and asks for the code sent there. A phone app from before this version can't do that: it asks for the name and then says to open the link in the browser. The invite stays open.
 
 ## Reaching it
 

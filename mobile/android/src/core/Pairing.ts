@@ -146,7 +146,9 @@ export class Pairing {
     if (o === null) return new Pairing.InviteInfo('', null) // it answered, and says nothing of invites
     const invited = Pairing.Invited.of(o)
     const shared = at(o, 'shared') !== true ? null : string(o, 'role') === null ? 'stopped' : invited
-    return new Pairing.InviteInfo(string(o, 'owner') ?? '', invited.name, shared)
+    const codeTo = string(o, 'codeTo') ?? ''
+    const own = shared !== null || codeTo === '' ? null : { codeTo, invited }
+    return new Pairing.InviteInfo(string(o, 'owner') ?? '', invited.name, shared, own)
   }
 
   /** One step of coming in by email (POST /sign-in, as JSON): what the server answered, or null when nothing came. */
@@ -285,6 +287,8 @@ export namespace Pairing {
       readonly name: string | null,
       /** A link for several people: what it says, or that it lets no one in anymore. Null: an invite for one. */
       readonly shared: Invited | 'stopped' | null = null,
+      /** An invite for one that asks for a code first: the address it goes to, in part, and what the invite says. */
+      readonly own: { readonly codeTo: string; readonly invited: Invited } | null = null,
     ) {}
   }
 

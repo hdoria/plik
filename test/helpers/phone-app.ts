@@ -476,13 +476,19 @@ export type PhoneJoinDoor = Record<
 export interface PhoneJoinDesk {
   change: () => void;
   close: () => void;
+  /** The address an invite for one was made for, in part. */
+  codeTo: string | null;
+  confirm: () => Promise<void>;
+  email: string;
   enter: (code: string) => Promise<{ joined: boolean; key: string } | null>;
   invited: { by: string | null; joinsAs: string | null } | null;
   join: (name: string) => Promise<{ joined: boolean; key: string } | null>;
+  joinOne: (name: string) => Promise<{ joined: boolean; key: string } | null>;
   open: () => Promise<void>;
   problem: { kind: string } | null;
   sendCode: (email: string) => Promise<void>;
   step: string;
+  suggested: string | null;
 }
 
 export interface PhoneApp {
