@@ -112,10 +112,24 @@ export interface PhoneMessage {
   text: string;
 }
 
+/** A memory of an agent, as the app read it. */
+export interface PhoneMemory {
+  by: string;
+  edited: boolean;
+  id: string;
+  text: string;
+}
+
 export interface PhoneShelf {
+  /** Someone else got there first: `editing` or `removing` is how it is now. */
+  changedSince: boolean;
+  edit: (memory: PhoneMemory, text: string) => Promise<boolean>;
+  editing: PhoneMemory | null;
   failed: boolean;
-  list: { memories: { text: string }[] } | null;
+  list: { memories: PhoneMemory[] } | null;
   load: () => Promise<void>;
+  remove: (memory: PhoneMemory) => Promise<boolean>;
+  removing: PhoneMemory | null;
 }
 
 /** What a routine on the phone's screen can look up. */
@@ -355,6 +369,8 @@ export interface PhoneStore {
     was: PhoneAgentFields,
     now: PhoneAgentFields
   ) => Promise<void>;
+  /** The person this phone is. */
+  you: string | null;
 }
 
 /** The AI accounts connected, as one of the two readings brings them. */
@@ -437,7 +453,7 @@ export interface PhoneApp {
     ): PhoneLink;
   };
   MemoryShelf: new (
-    server: { request: PhoneLink["call"]; you: string },
+    server: Pick<PhoneStore, "request" | "you">,
     agentId: string | null
   ) => PhoneShelf;
   Pairing: {

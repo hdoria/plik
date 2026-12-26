@@ -222,16 +222,19 @@ export const NoAnswerCame = ({
 
 // A list from the server, under the name its card has: the wait, the list, or
 // the button that asks again. A newer answer to what is already here is not news.
-// `bare`: what stands there now isn't the list, and has no name.
+// `bare`: what stands there now isn't the list, and has no name. `keeps`: the
+// last list stays under a failure, for what a person may be writing in it.
 export const Answered = <T,>({
   answer: { lost, onRetry, value },
   bare = false,
   children,
+  keeps = false,
   name,
 }: {
   answer: Answer<T>;
   bare?: boolean;
   children: (value: T) => ReactNode;
+  keeps?: boolean;
   name: string;
 }): ReactNode => {
   const say = useContext(Voice);
@@ -252,7 +255,7 @@ export const Answered = <T,>({
       {!failed && value === undefined && (
         <p className="muted small">{L("ui.workspaceManager.loading")}</p>
       )}
-      {!failed && value !== undefined && children(value)}
+      {(keeps || !failed) && value !== undefined && children(value)}
     </Place>
   );
 };

@@ -1,6 +1,6 @@
-// linkedom keeps no focus. Here it has one, as a browser does: only a button,
-// a fold's words or what has a `tabindex` takes it, and what left the page has
-// it no more.
+// linkedom keeps no focus. Here it has one, as a browser does: only a button, a
+// field, a fold's words or what has a `tabindex` takes it, and what left the
+// page has it no more.
 export const keepFocus = ({
   document,
   HTMLElement,
@@ -12,7 +12,7 @@ export const keepFocus = ({
   Object.defineProperty(HTMLElement.prototype, "focus", {
     configurable: true,
     value(this: HTMLElement) {
-      if (this.matches("button, summary, [tabindex]")) {
+      if (this.matches("button, input, summary, textarea, [tabindex]")) {
         focusOn(this);
       }
     },
