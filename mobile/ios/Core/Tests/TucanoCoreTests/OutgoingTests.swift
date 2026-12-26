@@ -26,6 +26,9 @@ struct OutgoingTests {
         var left = false
         var mine = true
         var pause: @MainActor () -> Void = {}
+        /// What the server says of the same send asked for again; nil for one that keeps no id. `asked`: how many times.
+        var again: (@MainActor () -> Bool)?
+        var asked = 0
         var ids: [String] { history.messages.keys.sorted() }
         init() throws { try open(#"{"id":"m1","conversationId":"c","text":"m1","at":11}"#, since: 10, asked: history.asking()) }
         func open(_ messages: String, since: Double, asked: Int) throws {
@@ -34,8 +37,11 @@ struct OutgoingTests {
         }
         /// `reload`: whether the whole state came. `shown` has what was here as it was asked for.
         func look(_ read: @escaping @MainActor () async -> [Message], reload: @escaping @MainActor () -> Bool = { true }) async -> SendEnd {
-            await Outgoing(conversation: "c", thread: nil, text: "Hi", existing: history.messages.values).lookedFor(
+            var ask: (@MainActor () async -> Bool)?
+            if let again { ask = { self.asked += 1; await Task.yield(); return again() } }
+            return await Outgoing(conversation: "c", thread: nil, text: "Hi", existing: history.messages.values).lookedFor(
                 isMine: { _ in self.mine }, here: { Array(self.history.messages.values) }, read: read,
+                again: ask,
                 reload: {
                     self.shown.append(self.ids)
                     try? await Task.sleep(nanoseconds: 5_000_000) // it takes a while: the search waits for it
@@ -111,6 +117,50 @@ struct OutgoingTests {
         phone.pause = { phone.left = true; phone.history.heard(mine) }
         end = await phone.look { [] }
         #expect(end == .unsure)
+    }
+
+    @MainActor @Test("the same words may be another send's: a server that keeps its id is asked for it again, a single time")
+    func askedAgain() async throws {
+        let mine = try message(said("mine", "Hi", at: Date().timeIntervalSince1970 * 1000))
+        func phone(_ again: @escaping @MainActor () -> Bool) throws -> Phone { let p = try Phone(); p.again = again; return p }
+        let has = try phone { true }
+        var end = await has.look { [mine] }
+        #expect(end == .sent && has.asked == 1 && has.shown == [["m1"]])
+        // What is on this phone may be the other one: the whole state still comes to show it.
+        let here = try phone { true }
+        end = await here.look { here.history.heard(mine); return [] }
+        #expect(end == .sent && here.asked == 1 && here.shown == [["m1", "mine"]])
+        let lost = try phone { false }
+        end = await lost.look { [mine] }
+        for _ in 0..<100 where lost.shown.isEmpty { try await Task.sleep(nanoseconds: 1_000_000) }
+        #expect(end == .unsure && lost.asked == 1 && lost.shown == [["m1"]])
+        let unseen = try phone { true }
+        end = await unseen.look({ [mine] }, reload: { false })
+        #expect(end == .unsure && unseen.asked == 1 && unseen.shown == [["m1"]])
+        // Nor is the other one taken for it when that state didn't come: only one that gets here after.
+        let other = try message(said("other", "Hi", at: Date().timeIntervalSince1970 * 1000))
+        let hidden = try phone { true }
+        end = await hidden.look({ hidden.history.heard(other); return [] }, reload: { false })
+        #expect(end == .unsure && hidden.asked == 1)
+        let after = try phone { true }
+        var pauses = 0
+        after.pause = { pauses += 1; if pauses == 10 { after.history.heard(mine) } }
+        end = await after.look({ after.history.heard(other); return [] }, reload: { false })
+        #expect(end == .sent && pauses == 10 && after.asked == 1)
+        let none = try phone { true }
+        end = await none.look { [] }
+        #expect(end == .unsure && none.asked == 0)
+        let out = try phone { true }
+        out.again = { out.left = true; return true }
+        end = await out.look { [mine] }
+        #expect(end == .unsure && out.asked == 1 && out.shown.isEmpty)
+    }
+
+    @Test("the server knows the id of a send for a week, and the app counts on a little less")
+    func receipt() {
+        let week: TimeInterval = 7 * 24 * 3600
+        #expect(receiptStands(since: Date()) && receiptStands(since: Date(timeIntervalSinceNow: 2 * 3600 - week)))
+        #expect(!receiptStands(since: Date(timeIntervalSinceNow: 60 - week)) && !receiptStands(since: Date(timeIntervalSinceNow: -week)))
     }
 
     @MainActor @Test("one found late still shows, for the person who checks the conversation")

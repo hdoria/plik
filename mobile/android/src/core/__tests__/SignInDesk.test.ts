@@ -176,6 +176,112 @@ describe('signing in to a subscription', () => {
     expect(desk.step).toEqual({ kind: 'inDoubt' })
   })
 
+  describe('a code with no answer, on a server that says whether it got there', () => {
+    const lost = async (why = no(true)) => {
+      const at = await started(waiting('t1', { checking: false }))
+      void at.desk.finish('codigo')
+      await settled()
+      at.server.last('finishAiAccount').fail(why)
+      await settled()
+      return at
+    }
+    const said = (desk: SignInDesk) => [desk.step.kind, desk.finishing, desk.unanswered, desk.notArrived]
+
+    test('is asked for again when it did not, and goes up a second time', async () => {
+      const { server, desk } = await lost()
+      expect(said(desk)).toEqual(['waiting', true, true, false])
+      await poll(server, waiting('t1', { checking: false }))
+      expect(said(desk)).toEqual(['waiting', false, false, true])
+      // It stays said while the person pastes it again.
+      await poll(server, waiting('t1', { checking: false }))
+      expect(said(desk)).toEqual(['waiting', false, false, true])
+      void desk.finish('codigo')
+      await settled()
+      expect(said(desk)).toEqual(['waiting', true, false, false])
+      expect(server.count('finishAiAccount')).toBe(2)
+      server.last('finishAiAccount').ok({ plan: 'max' })
+      await settled()
+      expect(desk.step).toEqual({ kind: 'connected', plan: 'max' })
+    })
+
+    test('is waited for while it is checked, and no other goes up', async () => {
+      const { server, desk } = await lost(no(false, 'failed'))
+      await poll(server, waiting('t1', { checking: true }))
+      void desk.finish('outro')
+      await settled()
+      expect([...said(desk), server.count('finishAiAccount')]).toEqual(['waiting', true, true, false, 1])
+      await poll(server, { attempt: 't1', state: 'failed', reason: 'managed' })
+      expect(desk.step).toEqual({ kind: 'failed', reason: 'managed', said: null })
+    })
+
+    test('that gets there after the field came back is waited for all the same', async () => {
+      const { server, desk } = await lost()
+      await poll(server, waiting('t1', { checking: false }))
+      await poll(server, waiting('t1', { checking: true }))
+      expect(said(desk)).toEqual(['waiting', true, true, false])
+      await poll(server, null)
+      expect(desk.step).toEqual({ kind: 'inDoubt' })
+    })
+
+    test('a second one refused does not end the first, which is being checked', async () => {
+      const { server, desk } = await lost()
+      await poll(server, waiting('t1', { checking: false }))
+      void desk.finish('codigo')
+      await settled()
+      server.last('finishAiAccount').fail(no(false))
+      await settled()
+      expect(said(desk)).toEqual(['waiting', true, true, false])
+      await poll(server, waiting('t1', { checking: true }))
+      expect(said(desk)).toEqual(['waiting', true, true, false])
+    })
+
+    test.each([['ended it', { attempt: 't1', state: 'failed', reason: 'refused' }], ['was not even checked', waiting('t1', { checking: false })]])('a second one refused that %s is said in the words of the server', async (_, now) => {
+      const { server, desk } = await lost()
+      await poll(server, waiting('t1', { checking: false }))
+      void desk.finish('errado')
+      await settled()
+      server.last('finishAiAccount').fail(no(false))
+      await settled()
+      await poll(server, now)
+      expect(desk.step).toEqual({ kind: 'failed', reason: 'refused', said: 'não' })
+    })
+
+    test('a reading asked for before it went up says nothing of it', async () => {
+      const { server, desk } = await started(waiting('t1', { checking: false }))
+      await vi.advanceTimersByTimeAsync(1500)
+      void desk.finish('codigo')
+      await settled()
+      server.last('finishAiAccount').fail(no(true))
+      await settled()
+      server.last('aiAccountSignIn').ok(waiting('t1', { checking: false }))
+      await settled()
+      expect(said(desk)).toEqual(['waiting', true, true, false])
+    })
+
+    test('one asked for again may still have ended a sign-in that is no longer there', async () => {
+      const { server, desk } = await lost()
+      await poll(server, waiting('t1', { checking: false }))
+      expect(said(desk)).toEqual(['waiting', false, false, true])
+      await poll(server, null)
+      expect(desk.step).toEqual({ kind: 'inDoubt' })
+    })
+
+    test('starting over forgets it', async () => {
+      const { server, desk } = await lost()
+      await poll(server, waiting('t1', { checking: false }))
+      void desk.retry()
+      await settled()
+      server.last('signInAiAccount').ok(waiting('t2', { checking: false }))
+      await settled()
+      expect(said(desk)).toEqual(['waiting', false, false, false])
+      void desk.finish('errado')
+      await settled()
+      server.last('finishAiAccount').fail(no(false))
+      await settled()
+      expect(desk.step).toEqual({ kind: 'failed', reason: 'refused', said: 'não' })
+    })
+  })
+
   test('one the server no longer has is over', async () => {
     const { server, desk } = await started(waiting())
     await poll(server, null)
@@ -186,6 +292,144 @@ describe('signing in to a subscription', () => {
     const { server, desk } = await started()
     await poll(server, { attempt: 't1', state: 'failed', reason: 'managed' })
     expect(desk.step).toEqual({ kind: 'failed', reason: 'managed', said: null })
+  })
+})
+
+describe('a start whose answer never came', () => {
+  const account = (more: Record<string, JSON> = {}): JSON => ({ id: 's1', provider: 'anthropic', name: 'Claude de Ana', state: 'signed-out', mine: true, owner: 'Ana', answers: 'owner', signingIn: true, agents: 0, ...more })
+  const has = (...accounts: JSON[]): JSON => ({ accounts, connections: [], default: null })
+  const doubts: [string, Error][] = [['the line fell', no(true)], ['the server failed', no(false, 'failed')]]
+  async function doubted(why: Error = no(true)) {
+    const server = new Server()
+    const desk = new SignInDesk(server)
+    void desk.connect('anthropic', 'Claude de Ana')
+    await settled()
+    server.last('connectAiAccount').fail(why)
+    await settled()
+    return { server, desk }
+  }
+
+  test.each(doubts)('when %s, is not said to be refused, and nothing is asked for again alone', async (_, why) => {
+    const { server, desk } = await doubted(why)
+    expect(desk.step).toEqual({ kind: 'maybeStarted' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(server.methods).toEqual(['connectAiAccount'])
+  })
+
+  test('starting over goes on with the account that was made', async () => {
+    const { server, desk } = await doubted()
+    void desk.retry()
+    void desk.retry()
+    await settled()
+    expect(server.methods).toEqual(['connectAiAccount', 'aiSettings'])
+    server.last('aiSettings').ok(has(account({ id: 'other', mine: false }), account()))
+    await settled()
+    expect(server.last('signInAiAccount').params).toEqual({ id: 's1' })
+    server.last('signInAiAccount').ok(waiting('t2'))
+    await settled()
+    expect([desk.step.kind, desk.name, server.count('connectAiAccount')]).toEqual(['waiting', 'Claude de Ana', 1])
+    void desk.leave()
+    await settled()
+    expect(server.last('cancelAiAccount').params).toEqual({ id: 's1', attempt: 't2' })
+  })
+
+  test('starting over makes one when there is none, and an account signed in to before is not it', async () => {
+    const { server, desk } = await doubted()
+    void desk.retry()
+    await settled()
+    server.last('aiSettings').ok(has(account({ signedInAt: 5 }), account({ provider: 'openai' })))
+    await settled()
+    expect(server.count('connectAiAccount')).toBe(2)
+    expect(server.methods).not.toContain('signInAiAccount')
+    server.last('connectAiAccount').ok({ id: 's2', signIn: waiting() })
+    await settled()
+    expect(desk.step.kind).toBe('waiting')
+  })
+
+  test('with no way to look, makes no other, and says once more that it cannot tell', async () => {
+    const { server, desk } = await doubted()
+    for (const _ of [1, 2]) {
+      void desk.retry()
+      await settled()
+      server.last('aiSettings').fail(no(true))
+      await settled()
+      expect(desk.step).toEqual({ kind: 'maybeStarted' })
+    }
+    expect(server.count('connectAiAccount')).toBe(1)
+    void desk.retry()
+    await settled()
+    server.last('aiSettings').fail(no(false))
+    await settled()
+    expect(desk.step).toEqual({ kind: 'refused', why: 'não' })
+  })
+
+  test('one that gets there after it was looked for is gone on with, and gets no second name', async () => {
+    const { server, desk } = await doubted()
+    void desk.retry()
+    await settled()
+    server.last('aiSettings').ok(has())
+    await settled()
+    server.last('connectAiAccount').fail(no(false, 'name-taken'))
+    await settled()
+    expect(server.count('aiSettings')).toBe(2)
+    server.last('aiSettings').ok(has(account()))
+    await settled()
+    expect(server.last('signInAiAccount').params).toEqual({ id: 's1' })
+    expect(server.count('connectAiAccount')).toBe(2)
+  })
+
+  test.each([['the name is taken and nobody can look', 'name-taken'], ['the server refuses it', undefined]])('is still looked for when %s', async (_, code) => {
+    const { server, desk } = await doubted()
+    void desk.retry()
+    await settled()
+    server.last('aiSettings').ok(has())
+    await settled()
+    server.last('connectAiAccount').fail(no(false, code))
+    await settled()
+    if (code !== undefined) server.last('aiSettings').fail(no(true))
+    await settled()
+    const looks = server.count('aiSettings')
+    void desk.retry()
+    await settled()
+    expect([server.count('aiSettings'), server.count('connectAiAccount')]).toEqual([looks + 1, 2])
+    server.last('aiSettings').ok(has(account()))
+    await settled()
+    expect(server.last('signInAiAccount').params).toEqual({ id: 's1' })
+  })
+
+  test('a second start whose answer is lost too is looked for again', async () => {
+    const { server, desk } = await doubted()
+    void desk.retry()
+    await settled()
+    server.last('aiSettings').ok(has())
+    await settled()
+    server.last('connectAiAccount').fail(no(true))
+    await settled()
+    expect(desk.step).toEqual({ kind: 'maybeStarted' })
+    void desk.retry()
+    await settled()
+    expect([server.count('aiSettings'), server.count('connectAiAccount')]).toEqual([2, 2])
+  })
+
+  test('of an account there is, starts over on the same one', async () => {
+    const server = new Server()
+    const desk = new SignInDesk(server)
+    void desk.again({ id: 's9', provider: 'xai', name: 'Grok de Ana' })
+    await settled()
+    server.last('signInAiAccount').fail(no(true))
+    await settled()
+    expect(desk.step).toEqual({ kind: 'maybeStarted' })
+    void desk.retry()
+    await settled()
+    expect(server.methods).toEqual(['signInAiAccount', 'signInAiAccount'])
+  })
+
+  test('is forgotten with the sheet', async () => {
+    const { server, desk } = await doubted()
+    void desk.leave()
+    void desk.connect('openai', 'ChatGPT de Ana')
+    await settled()
+    expect(server.methods).toEqual(['connectAiAccount', 'connectAiAccount'])
   })
 })
 

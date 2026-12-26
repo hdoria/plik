@@ -271,6 +271,10 @@ struct WikiPageScreen: View {
             if end == .busy { return store.problem = WikiVersionSheet.onItsWay }
             if store.problem == WikiVersionSheet.onItsWay { store.problem = nil } // said by another screen of the page, and over now
             store.wikiRevision += 1
+            if end == .unsure {
+                if store.phase != .signedOut { store.problem = String(localized: "Não deu para saber se a página foi apagada. Confira antes de tentar de novo.") }
+                return
+            }
             guard case .changed(let now) = end else { return closeRoute(.wiki(title)) }
             guard shown else { return store.problem = String(localized: "Não consegui apagar \(title). A página mudou depois que você a abriu.") }
             seen = now

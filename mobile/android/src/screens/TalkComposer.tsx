@@ -8,6 +8,7 @@ import { File } from 'expo-file-system';
 import { stopReading } from '../app/ReadAloud';
 import { type FileLeave, type FilesChoice, follow } from '../core/AgentFiles';
 import { Attach } from '../core/Attach';
+import { mayRepeat } from '../core/Outgoing';
 import { useTabShown } from '../app/Nav';
 import type { PendingSend } from '../app/Offline';
 import { Refusal, useStore } from '../app/Store';
@@ -205,6 +206,12 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
     Alert.alert(t('Esta mensagem pode já estar na conversa'), t('Confira a conversa antes. Editada, ela vai como outra mensagem.'), [{ text: t('Cancelar') }, { text: t('Editar'), onPress: take }]);
   };
 
+  // One the server knows no more by its id could be there twice.
+  const retry = (p: PendingSend) => {
+    if (!mayRepeat(p)) { store.retryPending(p); return; }
+    Alert.alert(t('Esta mensagem pode já estar na conversa'), t('Confira a conversa antes. Enviada de novo agora, ela pode aparecer duas vezes.'), [{ text: t('Cancelar') }, { text: t('Tentar novamente'), onPress: () => store.retryPending(p, true) }]);
+  };
+
   // What's typed after the last @, while it's being typed.
   let mentionQuery: string | null = null;
   {
@@ -263,7 +270,7 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
             <Text style={[body(14),{color:T.text}]} numberOfLines={2}>{p.text || p.docs[0]?.name || p.images[0]?.name}</Text>
             <View style={{flexDirection:'row',flexWrap:'wrap',gap:14}}>
               <Text style={[body(13),{color:T.text2}]}>{p.state==='sending'?t('Enviando…'):p.state==='queued'?t('Na fila'):p.doubt===true?t('Sem confirmação'):t('Não enviado')}</Text>
-              {p.state==='failed'&&<Pressable accessibilityRole="button" onPress={()=>store.retryPending(p)}><Text style={{color:T.accent}}>{t('Tentar novamente')}</Text></Pressable>}
+              {p.state==='failed'&&<Pressable accessibilityRole="button" onPress={()=>retry(p)}><Text style={{color:T.accent}}>{t('Tentar novamente')}</Text></Pressable>}
               {p.state!=='sending'&&<Pressable accessibilityRole="button" onPress={()=>Alert.alert(t('Descartar mensagem?'),undefined,[{text:t('Cancelar')},{text:t('Descartar'),onPress:()=>store.removePending(p)}])}><Text style={{color:T.danger}}>{t('Descartar')}</Text></Pressable>}
               {p.state!=='sending'&&!canSend&&!busy&&<Pressable accessibilityRole="button" onPress={()=>edit(p)}><Text style={{color:T.accent}}>{t('Editar')}</Text></Pressable>}
             </View>

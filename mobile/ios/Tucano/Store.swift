@@ -764,12 +764,21 @@ final class Store: PreferenceKeeper {
                 return .refused
             }
             if case Link.Failure.gone = error { return .unsent }
+            var again: (@MainActor () async -> Bool)?
+            if onPostgres { again = { await self.wasSent(message) } }
             let end = await outgoing.lookedFor(
                 isMine: { self.isMine($0) }, here: { Array(self.stored.values) }, read: { await self.readLast(conversationId, thread: thread) },
+                again: again,
                 reload: { await self.reload() }, left: { visit != self.visit })
             if end == .unsure, visit == self.visit { problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.") }
             return end
         }
+    }
+
+    /// Asks for the same send again: whether the server says that it has it. One that keeps no id would write another.
+    private func wasSent(_ message: ServerCall) async -> Bool {
+        do { try await link.call(message) } catch { return false }
+        return true
     }
 
     /// The last messages the server has of a conversation, back to `thread`, none when they can't be read. Only to look at:
@@ -994,7 +1003,10 @@ final class Store: PreferenceKeeper {
     }
 
     func stop(_ reply: AgentReply) async {
-        await act("cancelAgentReply", reply.named, failed: String(localized: "Não consegui parar."))
+        await act("cancelAgentReply", reply.named, failed: String(localized: "Não consegui parar.")) {
+            guard await self.loadReplies(reply.conversationId) != .failed else { return false }
+            return !self.replyBook.going(reply.conversationId, thread: nil).contains { $0.id == reply.id }
+        }
         await loadReplies(reply.conversationId)
     }
 
@@ -1105,7 +1117,7 @@ final class Store: PreferenceKeeper {
     }
 
     func setEnabled(_ r: Routine, _ on: Bool) async {
-        await perform(.saveRoutine(r.turned(on)), failed: on ? String(localized: "Não consegui ligar a rotina.") : String(localized: "Não consegui desligar a rotina."))
+        await perform(.saveRoutine(r.turned(on)), failed: on ? String(localized: "Não consegui ligar a rotina.") : String(localized: "Não consegui desligar a rotina."), asked: .routine(r.id, on: on))
     }
 
     /// One request at a time for each routine: a second tap while the first is on its way asks nothing.
@@ -1161,17 +1173,17 @@ final class Store: PreferenceKeeper {
         case .saved: return
         case .refused(let why): throw Refusal(why)
         case .left: throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true)
-        case .unsure: throw Refusal(String(localized: "A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar."), offline: true)
+        case .unsure: throw Refusal(String(localized: "Não deu para saber se o perfil foi salvo. Confira antes de tentar de novo."), offline: true)
         }
     }
     /// Leaving this Tucano for good: access ends, and what was mine alone (DMs, memories, my routines) goes now.
     func leave() async throws { try await request(.leave) }
-    func watch(_ r: Routine, _ on: Bool) async { await perform(.watchRoutine(r.id, on), failed: String(localized: "Não consegui mudar o aviso.")) }
+    func watch(_ r: Routine, _ on: Bool) async { await perform(.watchRoutine(r.id, on), failed: String(localized: "Não consegui mudar o aviso."), asked: .watch(r.id, by: you, on: on)) }
     /// May change this routine: admins any; a member their own.
     func canEdit(_ r: Routine) -> Bool { isAdmin || (!r.isTeams && (r.owner == nil || r.owner == you)) }
     /// "Rodar agora" is there: not while no agent would do it. A tap that comes too late still goes up, and the server says why not.
     func runs(_ r: Routine) -> Bool { canEdit(r) && agentsOff == nil }
-    func forget(_ m: Memory) async { await act("forgetMemory", ["id": .string(m.id)], failed: String(localized: "Não consegui esquecer.")) }
+    func forget(_ m: Memory) async { await perform("forgetMemory", ["id": .string(m.id)], failed: String(localized: "Não consegui esquecer."), asked: .forget(m.id)) }
 
     func dm(with agent: Agent) async -> String? {
         if let c = conversations.first(where: { !$0.isChannel && $0.name == agent.id }) { return c.id }
@@ -1236,10 +1248,11 @@ final class Store: PreferenceKeeper {
     // MARK: what the "Tucano completo" did, now here: the same calls its page makes
 
     /// A call whose refusal the form shows: it throws the server's own words. `late`: what to say when
-    /// the answer takes too long, for a call that may.
+    /// the answer takes too long, for a call that may. An answer too late, empty or that can't be read says its own
+    /// words too, and is no refusal (`failed`): the server may have done what was asked.
     @discardableResult
     func request(_ method: String, _ params: [String: JSON] = [:], late: String? = nil) async throws -> JSON? {
-        do { return try await link.call(method, params) } catch Link.Failure.refused(let why, let code) { throw Refusal(why, code: code) } catch Link.Failure.timeout where late != nil { throw Refusal(late ?? "") } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
+        do { return try await link.call(method, params) } catch Link.Failure.refused(let why, let code) { throw Refusal(why, code: code) } catch Link.Failure.timeout where late != nil { throw Refusal(late ?? "", code: "failed") } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
     }
 
     /// As the invites ask (InviteLine): a protocol takes no default.
@@ -1247,18 +1260,23 @@ final class Store: PreferenceKeeper {
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? { try await request(method, params, late: nil) }
 
     func request<T: Decodable>(_ method: String, _ params: [String: JSON] = [:], as type: T.Type, late: String? = nil) async throws -> T {
-        guard let json = try await request(method, params, late: late) else { throw Refusal(String(localized: "Resposta vazia do servidor.")) }
-        return try json.decode(T.self)
+        guard let json = try await request(method, params, late: late) else { throw Refusal(String(localized: "Resposta vazia do servidor."), code: "failed") }
+        do { return try json.decode(T.self) } catch is DecodingError { throw Refusal(String(localized: "Resposta inesperada do servidor."), code: "failed") }
     }
 
     /// Fire and forget, with a banner when it fails.
-    func perform(_ method: String, _ params: [String: JSON] = [:], failed: String) async { await act(method, params, failed: failed) }
+    func perform(_ method: String, _ params: [String: JSON] = [:], failed: String, asked: AskedOfState? = nil) async {
+        await act(method, params, failed: failed) {
+            guard let asked, await self.reload() else { return false }
+            return asked.shown(routines: self.routines, memories: self.memories)
+        }
+    }
 
     // The same for the calls the core writes.
     @discardableResult
     func request(_ call: ServerCall) async throws -> JSON? { try await request(call.method, call.params) }
     func request<T: Decodable>(_ call: ServerCall, as type: T.Type) async throws -> T { try await request(call.method, call.params, as: type) }
-    func perform(_ call: ServerCall, failed: String) async { await act(call.method, call.params, failed: failed) }
+    func perform(_ call: ServerCall, failed: String, asked: AskedOfState? = nil) async { await perform(call.method, call.params, failed: failed, asked: asked) }
 
     /// Deletes pages and brings versions back, over what the person saw.
     @ObservationIgnored private(set) lazy var wikiDesk = WikiDesk(self)
@@ -1484,7 +1502,7 @@ final class Store: PreferenceKeeper {
 
     /// The same, with a banner when it fails or nobody can tell: whether it went through.
     private func tryChange(_ key: String, _ what: AskedOfConnections, failed: String, _ change: () async throws -> Void) async -> Bool {
-        let doubt = String(localized: "A resposta do servidor não chegou, e não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.")
+        let doubt = String(localized: "Não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.")
         do {
             return try await changeConnection(key, what, went: (), doubt: doubt, change) != nil
         } catch {
@@ -1573,16 +1591,23 @@ final class Store: PreferenceKeeper {
     func readAi() async {
         guard phase == .live, let reach = aiReach, reach == aiFor, aiWork.read() else { return }
         let session = aiWork.session
+        _ = await askAi()
+        guard let again = aiWork.ended(in: session), !stopped else { return }
+        if again { await readAi() }
+    }
+
+    /// What the server has now, shown unless something asked for after it already is. Neither the accounts nor a no: there was no answer.
+    private func askAi() async -> (here: AiHere?, refused: Bool) {
+        let session = aiWork.session, place = aiWork.turn()
         var read: AiHere?, no = false
         do {
-            read = reach == .installation ? try AiHere(installation: await link.call("aiSettings") ?? .null) : try AiHere(own: await link.call("myAiAccounts") ?? .null)
+            read = aiFor == .installation ? try AiHere(installation: await link.call("aiSettings") ?? .null) : try AiHere(own: await link.call("myAiAccounts") ?? .null)
         } catch { no = refused(error) }
-        guard let again = aiWork.ended(in: session), !stopped else { return }
+        guard !stopped, session == aiWork.session, aiWork.stands(place) else { return (read, no) }
         // Refused, it isn't this person's to see. With no answer, what's here stays, and the screen says that it may be old.
-        if no { ai = nil }
         aiUnread = read == nil
-        if let read { ai = read }
-        if again { await readAi() }
+        if read != nil || no { ai = read }
+        return (read, no)
     }
 
     /// What an agent answers through, as the count of who chose each account sees it.
@@ -1591,55 +1616,63 @@ final class Store: PreferenceKeeper {
     /// Being changed now: an account, a provider's key, or the default model (`default`).
     func changingAi(_ id: String) -> Bool { aiWork.isChanging(id) }
     /// False: one is on its way already, or how it ended is no longer this person's to know: they signed out, or lost the right.
-    private func changeAi(_ id: String, _ change: () async throws -> Void) async throws -> Bool {
+    /// When the answer is lost, what the server has now says whether it went through; when that can't be told either, it
+    /// says so. `late`: what is said instead of one that took too long.
+    private func changeAi(_ id: String, _ what: AskedOfAi, late: String? = nil, _ change: () async throws -> Void) async throws -> Bool {
         guard aiWork.change(id) else { return false }
         let session = aiWork.session
         do {
             try await change()
             return aiWork.changed(id, in: session)
+        } catch let lost as Refusal where !refused(lost) && session == aiWork.session {
+            let has = await askAi()
+            guard aiWork.changed(id, in: session), !has.refused else { return false }
+            if has.here?.shows(what) == true { return true }
+            throw Refusal(lost.why == late ? lost.why : String(localized: "Não deu para saber se deu certo. Confira a lista antes de tentar de novo."), offline: true)
         } catch {
             guard aiWork.changed(id, in: session) else { return false }
             throw error
         }
     }
-    /// The same, with a banner when it fails: whether it went through.
-    private func tryAi(_ id: String, failed: String, _ change: () async throws -> Void) async -> Bool {
-        do { return try await changeAi(id, change) } catch {
-            problem = (error as? Refusal).map { "\(failed) \($0.why)" } ?? failed
+    /// The same, with a banner when it fails or nobody can tell: whether it went through.
+    private func tryAi(_ id: String, _ what: AskedOfAi, failed: String, _ change: () async throws -> Void) async -> Bool {
+        do { return try await changeAi(id, what, change) } catch {
+            problem = (error as? Refusal).map { $0.offline ? $0.why : "\(failed) \($0.why)" } ?? failed
             return false
         }
     }
 
     func renameAiAccount(_ a: Subscription, _ name: String) async {
-        _ = await tryAi(a.id, failed: String(localized: "Não consegui mudar o nome.")) {
+        _ = await tryAi(a.id, .rename(id: a.id, name: name), failed: String(localized: "Não consegui mudar o nome.")) {
             try await request("renameAiAccount", ["id": .string(a.id), "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines))])
         }
     }
     func removeAiAccount(_ a: Subscription) async -> Bool {
-        await tryAi(a.id, failed: String(localized: "Não consegui remover.")) { try await request("removeAiAccount", ["id": .string(a.id)]) }
+        await tryAi(a.id, .remove(id: a.id), failed: String(localized: "Não consegui remover.")) { try await request("removeAiAccount", ["id": .string(a.id)]) }
     }
     func setAiAudience(_ a: Subscription, _ audience: Subscription.Audience) async {
-        _ = await tryAi(a.id, failed: String(localized: "Não consegui mudar para quem ela responde.")) {
+        _ = await tryAi(a.id, .audience(id: a.id, audience), failed: String(localized: "Não consegui mudar para quem ela responde.")) {
             try await request("setAiAccountAudience", ["id": .string(a.id), "audience": .string(audience.rawValue)])
         }
     }
     /// The provider checks it, and it goes up and is kept nowhere. Throws why it wasn't taken; false: one is on its way already, or the person left.
     func connectAiKey(_ provider: String, _ key: String) async throws -> Bool {
         let late = String(localized: "O provedor está demorando demais. Confira a lista antes de tentar de novo.")
-        return try await changeAi(provider) {
+        return try await changeAi(provider, .connectKey(provider, had: ai?.hasTypedKey(provider)), late: late) {
             try await request("connectAiProvider", ["provider": .string(provider), "key": .string(key.trimmingCharacters(in: .whitespacesAndNewlines))], late: late)
         }
     }
     func checkAiKey(_ provider: String, name: String) async {
-        if await tryAi(provider, failed: String(localized: "Não consegui conferir."), { try await request("checkAiProvider", ["provider": .string(provider)]) }) {
+        let since = ai?.keys.first { $0.provider == provider }?.checkedAt ?? 0
+        if await tryAi(provider, .checkKey(provider, since: since), failed: String(localized: "Não consegui conferir."), { try await request("checkAiProvider", ["provider": .string(provider)]) }) {
             notice = String(localized: "\(name) aceitou a chave.")
         }
     }
     func removeAiKey(_ provider: String) async {
-        _ = await tryAi(provider, failed: String(localized: "Não consegui remover.")) { try await request("removeAiProvider", ["provider": .string(provider)]) }
+        _ = await tryAi(provider, .removeKey(provider), failed: String(localized: "Não consegui remover.")) { try await request("removeAiProvider", ["provider": .string(provider)]) }
     }
     func setAiDefault(_ choice: AiChoice?) async {
-        _ = await tryAi("default", failed: String(localized: "Não consegui mudar o modelo padrão.")) { try await request("setAiDefault", ["choice": choice?.json ?? .null]) }
+        _ = await tryAi("default", .standard(choice), failed: String(localized: "Não consegui mudar o modelo padrão.")) { try await request("setAiDefault", ["choice": choice?.json ?? .null]) }
     }
 
     // skills
@@ -1667,13 +1700,13 @@ final class Store: PreferenceKeeper {
         }
     }
 
-    /// Whether it went through; what the server refused goes to the banner.
+    /// Whether it went through; what the server refused, or nobody can tell, goes to the banner.
     private func said(_ end: SkillChange, failed: String) -> Bool {
         switch end {
         case .done: return true
         case .busy: return false
         case .failed(let error):
-            if let no = error as? Refusal, !no.offline { problem = "\(failed) \(no.why)" } else { problem = failed }
+            problem = if refused(error), let no = error as? Refusal { "\(failed) \(no.why)" } else { String(localized: "Não deu para saber se deu certo. Confira antes de tentar de novo.") }
             return false
         }
     }
@@ -1706,7 +1739,7 @@ final class Store: PreferenceKeeper {
         if end.failed { problem = [String(localized: "Não consegui salvar a configuração."), refused ?? ""].filter { !$0.isEmpty }.joined(separator: " ") }
         if end.unsure { problem = unsureOfSetting }
     }
-    private var unsureOfSetting: String { String(localized: "A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.") }
+    private var unsureOfSetting: String { String(localized: "Não deu para saber se a configuração foi salva. Confira antes de tentar de novo.") }
 
     /// The replies follow the pause the server confirmed.
     private func pauseReplies() {
@@ -1736,9 +1769,16 @@ final class Store: PreferenceKeeper {
         }
     }
 
-    private func act(_ method: String, _ params: [String: JSON], failed: String) async {
+    /// With no answer, `went` finds out whether it was done; when that can't be told, it says so, and nothing goes up again.
+    private func act(_ method: String, _ params: [String: JSON], failed: String, went: () async -> Bool) async {
+        let visit = visit
         do { try await link.call(method, params) } catch {
-            if case Link.Failure.refused(let why, _) = error { problem = "\(failed) \(why)" } else { problem = failed }
+            // Whoever signs in next asked for nothing.
+            guard visit == self.visit else { return }
+            if refused(error), case Link.Failure.refused(let why, _) = error { return problem = "\(failed) \(why)" }
+            let done = await went()
+            guard visit == self.visit, !done else { return }
+            problem = String(localized: "Não deu para saber se deu certo. Confira antes de tentar de novo.")
         }
     }
 

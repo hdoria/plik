@@ -46,7 +46,7 @@ export function MemoryScreen() {
 
   // One's own memories are theirs alone; an agent's notes are the admins' (src/core/policy-people.ts).
   const mayChange = (m: Memory) => m.person != null || m.privateTo != null || store.isAdmin;
-  const confirm = (m: Memory) => store.launch(() => store.perform('confirmMemory', { id: m.id }, t('Não consegui confirmar.')));
+  const confirm = (m: Memory) => store.launch(() => store.perform('confirmMemory', { id: m.id }, t('Não consegui confirmar.'), { kind: 'confirm', id: m.id, since: m.confirmedAt }));
 
   const add = t('Adicionar');
   return (
@@ -120,7 +120,7 @@ export function MemoryScreen() {
           onDismiss={() => setPurging(null)}
           onConfirm={() => {
             const m = purging;
-            store.launch(() => store.perform('purgeMemory', { id: m.id }, t('Não consegui apagar.')));
+            store.launch(() => store.perform('purgeMemory', { id: m.id }, t('Não consegui apagar.'), { kind: 'purge', id: m.id }));
           }}
         />
       ) : null}

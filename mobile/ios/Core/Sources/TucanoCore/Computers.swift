@@ -36,7 +36,7 @@ public struct ComputersView: Decodable, Hashable, Sendable {
 /// The computer of an agent that was given one: ready, or why it isn't (none connected, none isolated, none that answers).
 public enum ComputerStanding: Sendable { case ready, off, refused, empty }
 
-/// What came of a change. Busy: it wasn't sent. Stale: the person signed out meanwhile, and there is no one to tell.
+/// What came of a change. Failed: refused, or a doubt (`refused` tells). Busy: it wasn't sent. Stale: the person signed out meanwhile, and there is no one to tell.
 public enum ComputerChange: Sendable { case done, busy, stale, failed(any Error) }
 
 /// Who asks the server, and for whom (the Store).
@@ -125,8 +125,15 @@ public final class ComputerBook {
         var end = ComputerChange.done
         do { _ = try await line.request("setComputerAccess", ["agentId": .string(agentId), "allowed": .bool(allowed)]) } catch { end = .failed(error) }
         guard asked == session else { return .stale }
+        if case .failed(let error) = end, !refused(error) {
+            // It may have been done: what the server has now says so.
+            await read()
+            guard asked == session else { return .stale }
+            changing[agentId] = nil
+            return !lost && view?.agents.contains(agentId) == allowed ? .done : end
+        }
         changing[agentId] = nil
-        if case .failed = end { ask() } else { keep(agentId, allowed) } // without an answer, it may have been done
+        if case .failed = end { ask() } else { keep(agentId, allowed) }
         return end
     }
 

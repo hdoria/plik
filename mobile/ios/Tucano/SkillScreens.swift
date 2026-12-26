@@ -298,8 +298,8 @@ private struct SaveNotice: View {
         case .changed:
             String(localized: "Esta skill mudou depois que você abriu o formulário. Nada foi salvo, e o seu texto continua aqui. Salvar por cima troca a versão atual pela sua.")
         case .gone: String(localized: "Esta skill foi apagada depois que você abriu o formulário. Nada foi salvo. Copie o seu texto se quiser guardar.")
-        case .lost: String(localized: "A conexão caiu e a skill não foi salva. Tente de novo.")
-        case .unsure: String(localized: "A conexão caiu, e não consegui conferir se a skill foi salva. Salve de novo: antes de enviar, o app confere o que ficou no servidor.")
+        case .lost: String(localized: "A skill ainda não aparece salva. Tente de novo: antes de enviar, o app confere o que ficou no servidor.")
+        case .unsure: String(localized: "Não deu para saber se a skill foi salva. Salve de novo: antes de enviar, o app confere o que ficou no servidor.")
         case .refused(let error): error.localizedDescription
         }
     }

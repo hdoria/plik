@@ -9,6 +9,8 @@ public enum WikiEnd: Hashable, Sendable {
     case changed(WikiPage?)
     /// A change of this page is on its way already.
     case busy
+    /// No answer came, and the page doesn't tell: the server may still be at it.
+    case unsure
 }
 
 /// A page and what happened to it, read together: nil when no page has that title any more.
@@ -51,10 +53,16 @@ public final class WikiDesk {
                 return .done
             } catch let failed {
                 let now: WikiPage?
-                do { now = try await page(title) } catch { throw failed }
+                do { now = try await page(title) } catch {
+                    if refused(failed) { throw failed }
+                    return .unsure
+                }
                 // It may be this very change, whose answer was lost: what was asked for is so.
                 if isDone(now) { return .done }
-                if now?.hash == seen?.hash { throw failed }
+                if now?.hash == seen?.hash {
+                    if refused(failed) { throw failed }
+                    return .unsure
+                }
                 return .changed(now)
             }
         } ?? .busy

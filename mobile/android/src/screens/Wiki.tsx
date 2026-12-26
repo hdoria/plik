@@ -471,6 +471,7 @@ export function WikiPageScreen({ title }: { title: string }) {
         if (store.problem === onItsWay()) store.problem = null; // said by another screen of the page, and over now
         store.wikiRevision++;
         if (end === 'done') nav.close(Route.Wiki(title));
+        else if (end === 'unsure') store.problem = store.phase === 'signedOut' ? null : t('Não deu para saber se a página foi apagada. Confira antes de tentar de novo.');
         else if (away.current) store.problem = t('Não consegui apagar %@. A página mudou depois que você a abriu.', title);
         else setChanged(end);
       } catch (e) {
@@ -1058,7 +1059,8 @@ export function WikiVersionSheet({ title, version, seen, onDismiss, changed, res
         if (end === null) return setError(onItsWay());
         if (store.problem === onItsWay()) store.problem = null;
         if (end === 'done') return restored();
-        setAsking(end);
+        if (end === 'unsure') setError(t('Não deu para saber se a versão voltou. Confira a página antes de tentar de novo.'));
+        else setAsking(end);
         changed();
       } catch (e) {
         setError(t('Não consegui voltar a esta versão. %@', youWords(e)));
