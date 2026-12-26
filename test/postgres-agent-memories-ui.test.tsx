@@ -9,10 +9,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentMemoryView } from "../src/shared/agent-memories";
 import { L } from "../src/shared/lang";
 import type { Method, Params, Result } from "../src/shared/rpc";
+import { keepFocus } from "./helpers/keep-focus";
 
 const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
+keepFocus(window);
 Object.assign(window, { tucano: { onNavigate() {}, viewing() {} } });
 Object.assign(globalThis, {
   HTMLElement: window.HTMLElement,
@@ -26,15 +28,6 @@ Object.assign(globalThis, {
     removeEventListener() {},
   }),
   window,
-});
-
-// linkedom keeps no focus: what was given it, and where the person went on to.
-const focusing = vi.fn<() => void>();
-window.HTMLElement.prototype.focus = focusing;
-let elsewhere: Element | null = null;
-Object.defineProperty(document, "activeElement", {
-  configurable: true,
-  get: () => elsewhere ?? document.body,
 });
 
 const calls: [Method, unknown][] = [];
@@ -184,8 +177,6 @@ describe("what agents keep, on the Memory page", () => {
       people: [{ id: "bia", name: "Bia" }],
       you: "ana",
     });
-    elsewhere = null;
-    focusing.mockClear();
     const place = document.querySelector("#root");
     if (place === null) {
       throw new Error("The page has no root");
@@ -209,6 +200,7 @@ describe("what agents keep, on the Memory page", () => {
     // Only in the person's own notes: this section goes, and says nothing of them.
     await show("colors", true);
     expect(text()).toBe("");
+    expect(document.querySelector(`[aria-label="${TITLE}"]`)).toBeNull();
 
     await show();
     expect(text()).toContain(TITLE);
@@ -226,6 +218,44 @@ describe("what agents keep, on the Memory page", () => {
     expect(text()).toBe(`${NOWHERE} “colors”.`);
     await show();
     expect(text()).toBe("");
+  });
+
+  it("keeps the keyboard at what came in place of the button, and has a screen reader say so", async () => {
+    // Time also goes by on its own: `settle` waits for it.
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ["setTimeout", "clearTimeout"],
+    });
+    try {
+      const { agentMemories } = answers;
+      answers.agentMemories = () => {
+        throw new Error("no");
+      };
+      await show();
+      const again = document.querySelector<HTMLElement>(
+        '[role="alert"] button'
+      );
+      const region = document.querySelector('[role="status"]');
+      expect(region?.textContent).toBe("");
+      again?.focus();
+      expect(document.activeElement).toBe(again);
+
+      if (agentMemories !== undefined) {
+        answers.agentMemories = agentMemories;
+      }
+      await press(L("ui.peopleRoles.tryAgain"));
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(TITLE);
+      expect(document.activeElement?.textContent).toContain("Invoices");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(document.querySelector('[role="status"]')).toBe(region);
+      expect(region?.textContent).toBe(
+        L("ui.agentPage.loaded", { names: TITLE })
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("asks before it deletes one, and offers no change to who may not", async () => {
@@ -291,27 +321,25 @@ describe("what agents keep, on the Memory page", () => {
     expect(heard()).toContain(L("ui.agentMemories.changedEdit"));
     expect(heard()).toContain("On the 6th");
     expect(heard()).toContain(L("ui.agentMemories.editedBy", { who: "Bia" }));
-    expect(focusing.mock.contexts).toStrictEqual([field()]);
+    expect(document.activeElement).toBe(field());
 
     // Whoever went on to something else meanwhile stays there.
-    elsewhere = document.createElement("input");
+    const elsewhere = document.createElement("input");
+    document.body.append(elsewhere);
+    elsewhere.focus();
     answers.editAgentMemory = changedTo("On the 8th", "bia");
     await save();
-    expect(focusing).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(elsewhere);
 
     await press(L("ui.memory.cancel"));
-    elsewhere = null;
+    elsewhere.remove();
     await press(L("ui.agentMemories.remove"));
     answers.removeAgentMemory = changedTo("On the 9th", "bia");
     await press(L("ui.agentMemories.removeNow"));
     expect(heard()).toContain(L("ui.agentMemories.changedRemove"));
     expect(heard()).toContain(L("ui.agentMemories.editedBy", { who: "Bia" }));
     // Not on the button that deletes: its words were not read yet.
-    expect(focusing.mock.contexts).toHaveLength(2);
-    expect(focusing.mock.contexts[1]).toHaveProperty(
-      "textContent",
-      L("ui.memory.cancel")
-    );
+    expect(document.activeElement?.textContent).toBe(L("ui.memory.cancel"));
   });
 
   it("tells a change of one's own, whose answer was lost, from someone else's", async () => {

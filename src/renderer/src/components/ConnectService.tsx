@@ -18,6 +18,7 @@ import type {
   ConnectionView,
   ConnectOutcome,
 } from "../../../shared/connections";
+import { abilitiesOf } from "../../../shared/connector-abilities";
 import {
   CATALOG,
   CATEGORIES,
@@ -354,6 +355,35 @@ function About({ entry }: { entry: CatalogEntry | undefined }): ReactNode {
   );
 }
 
+// What the service lets agents do, by the two levels of access each may get.
+function Abilities({ entry }: { entry: CatalogEntry }): ReactNode {
+  const can = abilitiesOf(entry.id);
+  if (can === undefined) {
+    return null;
+  }
+  return (
+    <section className="connect-service__can">
+      <h3>{L("ui.connections.can")}</h3>
+      <dl>
+        <dt>{L("ui.connections.levelRead")}</dt>
+        <dd>{can.reads}</dd>
+        {can.writes !== undefined && (
+          <>
+            <dt>{L("ui.connections.canWrite")}</dt>
+            <dd>
+              {can.writes}
+              <span className="muted small">
+                {L("ui.connections.canWriteAsks")}
+              </span>
+            </dd>
+          </>
+        )}
+      </dl>
+      <p className="muted small">{L("ui.connections.canWho")}</p>
+    </section>
+  );
+}
+
 // A sign-in under way: the service's page, and its name on the server.
 type SignIn = Extract<ConnectOutcome, { page: string }>;
 
@@ -423,6 +453,7 @@ function ServiceForm({
       }}
     >
       <About entry={entry} />
+      {entry !== undefined && !again && <Abilities entry={entry} />}
       <TargetFields set={setValues} target={target} values={values} />
       {asksApp && (
         <OwnApp

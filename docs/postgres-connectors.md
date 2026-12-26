@@ -14,6 +14,8 @@ Pick it in the catalog, or give its MCP address. There are three ways to sign in
 | A token | It is pasted once, and sent to that service only |
 | None | For a service open to whoever reaches it |
 
+For a service of the catalog, the window first says what agents can do there, with one line for reading and one for changes. The texts are in `src/shared/connector-abilities.ts`, written from each service's own documentation. The tools the service gives after connecting are what counts.
+
 Some services register no app on their own: Google, Slack and Figma. The window shows how to create the company's app there, with the return address to paste.
 
 A service is kept only after it answers with its tools. A wrong token, an address that isn't an MCP server and a service that doesn't answer within 20 seconds each get their own message. Nothing is kept for someone who stops being an administrator, or is [suspended](postgres-suspension.md), before the service answers.
