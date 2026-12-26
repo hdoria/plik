@@ -6,6 +6,7 @@ import {
   type AgentFields, AgentLimits, JobDraft, type SentField, agentFields, agreed, askDraft, clip, dropDraft, firstAsked, formProblem, handleFrom, inTest, openForm, overwritten, readsWiki, savesForm, takeDraft, wikiChoices, wikiKnown, withAvatar, withColor, withWiki,
 } from '../core/AgentForm';
 import { type AiEntry, type AiNote, type AiOptions, choiceKey } from '../core/AiOptions';
+import { isOn, turn } from '../core/ChannelAgents';
 import { at, deepEqual, obj, plain, type Agent, type JSON } from '../core/Models';
 import aiCatalog from '../generated/ai-catalog.json';
 import { avatars } from '../generated/avatar';
@@ -103,7 +104,7 @@ export function AgentEditor({
   const T = useTheme();
   const haptics = rememberHaptics();
 
-  const [was] = useState<AgentFields>(() => (existing === null ? firstAsked : agentFields(existing, store.conversations))); // as it opened, to know what changed
+  const [was] = useState<AgentFields>(() => (existing === null ? firstAsked : agentFields(existing))); // as it opened, to know what changed
   const [form, setForm] = useState(() => openForm(was));
   const { fields: f, draft } = form;
   const drafting = form.asked !== null;
@@ -201,7 +202,7 @@ export function AgentEditor({
       const now = store.agent(existing.id) ?? existing;
       const fields = overwritten(was, f, now, ...known.current);
       if (fields.length > 0) {
-        setReplacing({ fields, theirs: agentFields(now, []) });
+        setReplacing({ fields, theirs: agentFields(now) });
         return;
       }
     }
@@ -392,15 +393,18 @@ export function AgentEditor({
           {tests ? <TestFirst testing={f.testing} enabled={!busy} onChange={(on) => set({ testing: on })} /> : null}
           {channels.length > 0 ? (
             <FormSection header={t('Canais')} footer={testing ? t('Este agente está em teste. Ele só entra em canais depois de liberado para a equipe.') : null}>
-              {channels.map((c) => (
-                <FormToggle
-                  key={c.id}
-                  title={`# ${c.name}`}
-                  checked={!testing && f.channels.has(c.id)}
-                  enabled={!testing && !busy}
-                  onChange={(on: boolean) => { const channels = new Set(f.channels); if (on) channels.add(c.id); else channels.delete(c.id); set({ channels }); }}
-                />
-              ))}
+              {channels.map((c) => {
+                const now = id !== null && c.members.includes(id);
+                return (
+                  <FormToggle
+                    key={c.id}
+                    title={`# ${c.name}`}
+                    checked={!testing && isOn(f.channels, c.id, now)}
+                    enabled={!testing && !busy}
+                    onChange={(on: boolean) => set({ channels: turn(f.channels, c.id, on, now) })}
+                  />
+                );
+              })}
             </FormSection>
           ) : null}
           {existing !== null && store.serves('archiveAgent') ? (

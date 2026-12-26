@@ -32,6 +32,9 @@ struct ServerCallTests {
         try goes(.renameChannel("c", "deals"), "renameChannel", #"{"id":"c","name":"deals"}"#)
         try goes(.setTopic("c", "This week"), "setTopic", #"{"id":"c","topic":"This week"}"#)
         try goes(.setChannelMembers("c", ["a", "b"]), "setChannelMembers", #"{"id":"c","agentIds":["a","b"]}"#)
+        try goes(.changeChannelMembers("c", Choice(add: ["a"], remove: ["b"])), "setChannelMembers", #"{"id":"c","add":["a"],"remove":["b"]}"#)
+        try goes(.changeChannelMembers("c", Choice(add: ["a"])), "setChannelMembers", #"{"id":"c","add":["a"]}"#)
+        try goes(.changeChannelMembers("c", Choice(remove: ["b"])), "setChannelMembers", #"{"id":"c","remove":["b"]}"#)
         try goes(.deleteConversation("c"), "deleteConversation", #"{"id":"c"}"#)
         try goes(.channelSummary("c"), "channelSummary", #"{"conversationId":"c"}"#)
     }

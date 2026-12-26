@@ -89,11 +89,11 @@ test('losing the access hides it at once', async () => {
 
 test('an agent is made, then put in its channels', async () => {
   const { store, sent } = await open(team(manager), { createAgent: () => ({ id: 'novo', name: 'Ana' }) }, joined({ id: 'novo', name: 'Ana' }))
-  const f: AgentFields = { ...newAgent, name: 'Ana', handle: 'ana', instructions: 'Escreva.', channels: new Set(['c2']) }
+  const f: AgentFields = { ...newAgent, name: 'Ana', handle: 'ana', instructions: 'Escreva.', channels: { add: ['c2'], remove: [] } }
   expect(await store.createAgent(f, false)).toBe('novo')
   expect(sent).toEqual([
     ['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: 'Escreva.' }],
-    ['setChannelMembers', { id: 'c2', agentIds: ['a2', 'novo'] }],
+    ['setChannelMembers', { id: 'c2', add: ['novo'] }],
   ])
 })
 
@@ -102,27 +102,27 @@ test('a channel that refuses does not undo the agent, nor asks for it again', as
     createAgent: () => ({ id: 'novo' }),
     setChannelMembers: () => { throw new Link.Failure.Refused('You may not do that.') },
   }, joined({ id: 'novo', name: 'Ana' }))
-  expect(await store.createAgent({ ...newAgent, name: 'Ana', channels: new Set(['c2']) }, false)).toBe('novo')
+  expect(await store.createAgent({ ...newAgent, name: 'Ana', channels: { add: ['c2'], remove: [] } }, false)).toBe('novo')
   expect(store.problem).toContain('#vendas')
 })
 
 test('a change sends what changed, and nothing when nothing did', async () => {
   const { store, sent } = await open(team(manager))
   const a = store.agents[0]
-  const was = agentFields(a, store.conversations)
+  const was = agentFields(a)
   await store.updateAgent(a, was, was)
   expect(sent).toEqual([])
-  await store.updateAgent(a, was, { ...was, role: 'Pesquisa', channels: new Set() })
+  await store.updateAgent(a, was, { ...was, role: 'Pesquisa', channels: { add: [], remove: ['c1'] } })
   expect(sent).toEqual([
     ['updateAgent', { id: 'a1', role: 'Pesquisa' }],
-    ['setChannelMembers', { id: 'c1', agentIds: ['a2'] }],
+    ['setChannelMembers', { id: 'c1', remove: ['a1'] }],
   ])
 })
 
 test('a refusal reaches the form in the words of the server', async () => {
   const { store } = await open(team(manager), { updateAgent: () => { throw new Link.Failure.Refused('That name or handle is already in use.', 'name-taken') } })
   const a = store.agents[0]
-  const was = agentFields(a, store.conversations)
+  const was = agentFields(a)
   await expect(store.updateAgent(a, was, { ...was, name: 'Ana' })).rejects.toEqual(new NameTaken('That name or handle is already in use.'))
 })
 
@@ -149,7 +149,7 @@ test('an agent is edited, brought back, or left alone', () => {
 
 test('an agent this person does not see is made, and nothing says it went into a channel', async () => {
   const { store, sent } = await open(team(manager), { createAgent: () => ({ id: 'novo', name: 'Ana' }) })
-  expect(await store.createAgent({ ...newAgent, name: 'Ana', channels: new Set(['c2']) }, false)).toBeNull()
+  expect(await store.createAgent({ ...newAgent, name: 'Ana', channels: { add: ['c2'], remove: [] } }, false)).toBeNull()
   expect(sent.map(([method]) => method)).toEqual(['createAgent'])
   expect(store.problem).toBe('%@ foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.|Ana')
 })
@@ -158,13 +158,13 @@ test('asked again after an answer that never came, the agent already made is the
   const lost = () => { throw new Error('offline') }
   const ana = { id: 'novo', name: 'Ana', handle: 'ana', color: 'teal', instructions: 'Escreva.' }
   const { store, sent } = await open(team(manager), { createAgent: lost }, joined(ana))
-  const f: AgentFields = { ...newAgent, name: 'Ana', handle: 'ana', instructions: 'Escreva.', channels: new Set(['c2']) }
+  const f: AgentFields = { ...newAgent, name: 'Ana', handle: 'ana', instructions: 'Escreva.', channels: { add: ['c2'], remove: [] } }
   await expect(store.createAgent(f, false)).rejects.toMatchObject({ offline: true })
   expect(await store.createAgent({ ...f, role: 'Redatora' }, false)).toBe('novo')
   expect(sent).toEqual([
     ['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: 'Escreva.' }],
     ['updateAgent', { id: 'novo', role: 'Redatora' }],
-    ['setChannelMembers', { id: 'c2', agentIds: ['a2', 'novo'] }],
+    ['setChannelMembers', { id: 'c2', add: ['novo'] }],
   ])
   expect(store.madeBefore('Ana')).toBeNull()
 })
@@ -234,7 +234,7 @@ test('an agent in test goes to the team by who manages agents, on a server that 
 test('an agent made in test says so, and is asked into no channel', async () => {
   const made = { id: 'novo', name: 'Ana', testing: true }
   const { store, sent } = await open(team(manager, TESTS), { createAgent: () => made }, joined(made, team(manager, TESTS)))
-  const f: AgentFields = { ...firstAsked, name: 'Ana', wiki: 'read', channels: new Set(['c2']) }
+  const f: AgentFields = { ...firstAsked, name: 'Ana', wiki: 'read', channels: { add: ['c2'], remove: [] } }
   expect(await store.createAgent(f, false)).toBe('novo')
   expect(sent).toEqual([['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: '', wiki: 'read', testing: true }]])
 })
@@ -279,7 +279,7 @@ test('signed out, nothing of making agents stays: not the right, nor an answer s
   expect(store.madeBefore('Ana')).toBeNull()
 })
 
-const askedAll: AgentFields = { ...firstAsked, name: 'Ana', channels: new Set(['c1', 'c2']) }
+const askedAll: AgentFields = { ...firstAsked, name: 'Ana', channels: { add: ['c1', 'c2'], remove: [] } }
 const lose = () => { throw new Error('offline') }
 const methods = (sent: [string, JSON][]) => sent.map(([method]) => method)
 
@@ -378,7 +378,7 @@ test('made as the line went down, the agent is not said to be one this person ha
 
 test('made as the line went down, the channels it did not go into are told', async () => {
   const { store } = await open(team(manager), { createAgent: () => { dropLine(); return { id: 'novo', name: 'Ana' } } })
-  await store.createAgent({ ...newAgent, name: 'Ana', channels: new Set(['c2']) }, false)
+  await store.createAgent({ ...newAgent, name: 'Ana', channels: { add: ['c2'], remove: [] } }, false)
   expect(store.problem).toBe(`${UNREAD} Ele ainda não entrou nos canais que você escolheu.`)
 })
 

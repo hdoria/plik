@@ -1281,8 +1281,8 @@ final class Store: PreferenceKeeper {
         if made.inTest { return id }
         if f.testing { problem = String(localized: "\(name) já está disponível para a equipe.") }
         var left: [String] = []
-        for c in f.channelChanges(id, since: AgentFields(), in: conversations) {
-            do { try await setMembers(c.id, c.agentIds) } catch { left.append("#\(conversation(c.id)?.name ?? "")") }
+        for c in f.channelChanges(id, in: conversations) {
+            do { try await changeAgents(c.id, c.choice) } catch { left.append("#\(conversation(c.id)?.name ?? "")") }
             guard visit == self.visit else { return nil }
         }
         if !left.isEmpty { problem = String(localized: "\(name) foi criado, mas não entrou em \(left.joined(separator: ", ")).") }
@@ -1341,7 +1341,7 @@ final class Store: PreferenceKeeper {
             }
             mayBeSaved()
         }
-        for c in now.channelChanges(id, since: was, in: conversations) { try await setMembers(c.id, c.agentIds) }
+        for c in now.channelChanges(id, in: conversations) { try await changeAgents(c.id, c.choice) }
     }
     /// What an agent for this job would be told. Nothing is saved.
     func draftAgent(_ job: String, ai: AiChoice?) async throws -> JobDraft {
@@ -1365,7 +1365,13 @@ final class Store: PreferenceKeeper {
     func createChannel(_ name: String) async throws -> String? { try await request(.createChannel(name))?.plain }
     func renameChannel(_ id: String, _ name: String) async throws { try await request(.renameChannel(id, name)) }
     func setTopic(_ id: String, _ topic: String) async throws { try await request(.setTopic(id, topic)) }
+    /// All the agents of a channel just made.
     func setMembers(_ id: String, _ agents: [String]) async throws { try await request(.setChannelMembers(id, agents)) }
+    /// Puts agents in a channel and takes others out, and leaves whoever else is in it.
+    func changeAgents(_ id: String, _ choice: Choice) async throws {
+        let visit = visit
+        try await changeAgents(of: id, choice) { visit == self.visit ? conversation(id)?.members : nil }
+    }
     func deleteConversation(_ id: String) async throws { try await request(.deleteConversation(id)) }
 
     // summaries

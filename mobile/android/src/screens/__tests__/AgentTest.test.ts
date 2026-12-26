@@ -123,7 +123,7 @@ describe('the form of an agent', () => {
 
   test('a wiki choice the app does not know is said, and stays when something else changes', async () => {
     const a = agent({ wiki: 'write' })
-    const was = agentFields(a, [])
+    const was = agentFields(a)
     const saved = async (): Promise<AgentFields> => {
       find(onScreen(changing(a)), 'FormSheet')!.onConfirm!()
       await Promise.all(working)
@@ -419,6 +419,21 @@ describe('the form of an agent', () => {
     expect(channel(making()).enabled).toBe(true)
     clearScreen()
     expect([agent({ testing: true }), agent()].map((a) => { clearScreen(); return channel(changing(a)).enabled })).toEqual([false, true])
+  })
+
+  test('its channels show where someone else puts it or takes it out of, and keep what the person turned', async () => {
+    const channel = (id: string, ...members: string[]): Conversation => new Conversation({ id, name: id, members })
+    Object.assign(phone.store, { conversations: [channel('news'), channel('sales', 'a'), channel('team', 'a')], editsChannel: () => true, serves: (method: string) => method === 'setChannelMembers' })
+    const place = (): ReactElement => changing(agent())
+    const on = (): string[] => onScreen(place()).filter((p) => p.type === 'FormToggle' && (p.props as Shown).checked).map((p) => p.props.title!)
+    expect(on()).toEqual(['# sales', '# team'])
+    find(onScreen(place()), 'FormToggle', '# sales')!.onChange!(false)
+    expect(on()).toEqual(['# team'])
+    phone.store.conversations = [channel('news', 'a'), channel('sales', 'a', 'b'), channel('team')]
+    expect(on()).toEqual(['# news'])
+    find(onScreen(place()), 'FormSheet')!.onConfirm!()
+    await Promise.all(working)
+    expect((sent[0]![3] as AgentFields).channels).toEqual({ add: [], remove: ['sales'] })
   })
 
   test('saving follows the rule of the form', () => {
