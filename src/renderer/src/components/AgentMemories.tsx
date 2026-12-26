@@ -87,7 +87,8 @@ const Origin = ({
 };
 
 // A button that had the keyboard's place loses it while a change goes. When the
-// change doesn't go through, `T` gets it, unless the person went on elsewhere.
+// change doesn't go through, `T` gets it, unless the person went on elsewhere:
+// what is around `T` isn't, and takes the focus of a click on a button in Safari.
 const usePlaceBack = <T extends HTMLElement>(
   busy: boolean
 ): RefObject<T | null> => {
@@ -95,7 +96,7 @@ const usePlaceBack = <T extends HTMLElement>(
   const was = useRef(busy);
   useEffect(() => {
     const at = document.activeElement ?? document.body;
-    if (was.current && !busy && at === document.body) {
+    if (was.current && !busy && at.contains(place.current)) {
       place.current?.focus();
     }
     was.current = busy;
@@ -435,6 +436,7 @@ export const AgentMemories = ({
       <Answered
         answer={answer}
         bare={lacks}
+        keeps
         name={L(
           agentId === undefined ? "ui.agentMemories.title" : "ui.memory.memory"
         )}
@@ -442,7 +444,7 @@ export const AgentMemories = ({
         {({ more }) => (
           <>
             {lacks && none}
-            {!lacks && found.length === 0 && (
+            {!lacks && !failed && found.length === 0 && (
               <p className="muted small">{L("ui.agentMemories.none")}</p>
             )}
             {!lacks && (

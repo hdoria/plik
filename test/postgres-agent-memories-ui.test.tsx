@@ -157,6 +157,14 @@ const changedTo = (now: string, by: string) => (): never => {
 const heard = (): string =>
   document.querySelector("blockquote")?.closest('[role="alert"]')
     ?.textContent ?? "";
+// The one voice of the lists, and the time it takes to say that they came.
+const voice = (): string =>
+  document.querySelector('[role="status"]')?.textContent ?? "";
+const wait = async (): Promise<void> => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+};
 const sent = (wanted: Method): unknown[] =>
   calls.filter(([method]) => method === wanted).map(([, p]) => p);
 const NOWHERE = L("ui.memory.noMemoryWith");
@@ -340,6 +348,75 @@ describe("what agents keep, on the Memory page", () => {
     expect(heard()).toContain(L("ui.agentMemories.editedBy", { who: "Bia" }));
     // Not on the button that deletes: its words were not read yet.
     expect(document.activeElement?.textContent).toBe(L("ui.memory.cancel"));
+  });
+
+  it("gives the keyboard's place back from the list around it, where a click may have left it", async () => {
+    await show();
+    await press(L("ui.memory.edit"));
+    document.querySelector<HTMLElement>(`[aria-label="${TITLE}"]`)?.focus();
+    answers.editAgentMemory = changedTo("On the 6th", "bia");
+    await save();
+    expect(document.activeElement).toBe(field());
+  });
+
+  it("keeps what is being written while the list is read again, and when that fails", async () => {
+    kept = ["m1", "m2", "m3"].map((id) => memory(id, `words of ${id}`));
+    const { agentMemories } = answers;
+    const removed = (id: string) => (): void => {
+      kept = kept.filter((m) => m.id !== id);
+    };
+    await show();
+    await press(L("ui.memory.edit"));
+    await write("On the 7th");
+    answers.removeAgentMemory = removed("m2");
+    await press(L("ui.agentMemories.remove"));
+    await press(L("ui.agentMemories.removeNow"));
+    expect(text()).not.toContain("words of m2");
+    expect(field().value).toBe("On the 7th");
+
+    answers.removeAgentMemory = removed("m3");
+    answers.agentMemories = () => {
+      throw new NoAnswer("No answer");
+    };
+    await press(L("ui.agentMemories.remove"));
+    await press(L("ui.agentMemories.removeNow"));
+    expect(text()).toContain(L("ui.agentPage.couldntLoad"));
+    expect(field().value).toBe("On the 7th");
+
+    if (agentMemories !== undefined) {
+      answers.agentMemories = agentMemories;
+    }
+    await press(L("ui.peopleRoles.tryAgain"));
+    expect(text()).not.toContain("words of m3");
+    expect(field().value).toBe("On the 7th");
+  });
+
+  it("says a change of someone else's once, and nothing of the list behind it", async () => {
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ["setTimeout", "clearTimeout"],
+    });
+    try {
+      await show();
+      await wait();
+      const loaded = L("ui.agentPage.loaded", { names: TITLE });
+      expect(voice()).toBe(loaded);
+      await press(L("ui.memory.edit"));
+      answers.editAgentMemory = changedTo("On the 6th", "bia");
+      await save();
+      expect(voice()).toBe(loaded);
+      expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+
+      // Given up: the list is read again behind it.
+      await press(L("ui.memory.cancel"));
+      expect(sent("agentMemories")).toHaveLength(3);
+      expect(voice()).toBe(loaded);
+      await wait();
+      expect(voice()).toBe(loaded);
+      expect(document.querySelectorAll('[role="alert"]')).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("tells a change of one's own, whose answer was lost, from someone else's", async () => {
