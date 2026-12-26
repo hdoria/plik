@@ -31,8 +31,10 @@ const iconAt = (src: string): string =>
   `<span class="boot-wait__icon" style="${escape(`background-image:url("${inCss(src)}")`)}" aria-hidden="true"></span>`
 
 // `icon`: where the server serves the company's own icon. Without one, the toucan.
-export function bootScreen(o: { title: string; slow: string; icon?: string | null; isSlow?: boolean; fade?: boolean }): string {
-  const cls = `boot-wait${o.isSlow ? ' is-slow' : ''}${o.fade === false ? ' boot-wait--now' : ''}`
+// The word that it's slow is always in it, unseen until whoever shows it adds the class `is-slow`: drawn again
+// with the class, everything on it would start over.
+export function bootScreen(o: { title: string; slow: string; icon?: string | null; fade?: boolean }): string {
+  const cls = `boot-wait${o.fade === false ? ' boot-wait--now' : ''}`
   return (
     `<div class="${cls}" role="status" aria-live="polite">` +
     (typeof o.icon === 'string' ? iconAt(o.icon) : BIRD) +

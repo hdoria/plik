@@ -29149,9 +29149,6 @@
     "require-unicode-regexp": {
       "count": 4
     },
-    "typescript/strict-boolean-expressions": {
-      "count": 1
-    },
     "unicorn/prefer-string-replace-all": {
       "count": 4
     }
