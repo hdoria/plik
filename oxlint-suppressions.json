@@ -19824,9 +19824,6 @@
     "no-eq-null": {
       "count": 1
     },
-    "no-inline-comments": {
-      "count": 1
-    },
     "no-nested-ternary": {
       "count": 3
     },

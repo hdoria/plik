@@ -14,10 +14,14 @@ export const EVERYTHING: PersonAccess = { mode: 'all', sectors: [], agents: [], 
 // Whether this person's view is cut down at all.
 export const restricted = (p: Who | undefined): boolean => !!p && p.role === 'member' && p.access?.mode === 'picked'
 
-// Whether `who` covers for `of` right now. Never someone restricted: covering decides another
-// person's approvals and answers their questions, whatever agent or channel they come from.
-export const covers = (of: Pick<Person, 'delegateTo' | 'delegateUntil'> | undefined, who: (Who & Pick<Person, 'id'>) | undefined, now = Date.now()): boolean =>
-  !!who && !restricted(who) && delegating(of, who.id, now)
+// Whether this person may cover for someone. Never someone restricted: covering decides another
+// person's approvals and answers their questions, whatever agent or channel they come from. A page
+// that isn't told what they see is told that alone (coversNoOne).
+export const mayCover = (p: (Who & Pick<Person, 'coversNoOne'>) | undefined): boolean => !!p && !restricted(p) && !p.coversNoOne
+
+// Whether `who` covers for `of` right now.
+export const covers = (of: Pick<Person, 'delegateTo' | 'delegateUntil'> | undefined, who: (Who & Pick<Person, 'id' | 'coversNoOne'>) | undefined, now = Date.now()): boolean =>
+  !!who && mayCover(who) && delegating(of, who.id, now)
 
 // This person with what their teams add counted in, for a page that says what they see. Never what an editor starts from.
 export const withTeams = <P extends Pick<Person, 'access' | 'sees'>>(p: P): P => (p.sees ? { ...p, access: p.sees } : p)

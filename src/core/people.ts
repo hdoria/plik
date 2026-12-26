@@ -12,7 +12,7 @@ import type { Db } from './db'
 import { can, isAdmin, isPersonalSetting, must } from './policy-people'
 import { maskSecrets } from './step-text'
 import { harnessSummary } from './mcp'
-import { agentsFor, assertAgentVisible, pairLabelFor, peopleFor, viewedConversations, withinAccess } from './access-policy'
+import { agentsFor, assertAgentVisible, pairLabelFor, rosterFor, viewedConversations, withinAccess } from './access-policy'
 import { cleanAccess, covers, EVERYTHING, restricted, seesAgent, sharedAccess, visibleAgentIds } from '../shared/access'
 import { requesterDecides } from '../shared/actions'
 import { cleanName, dmOwner, hashSecret, INVITE_DAYS, JOINED_NOTICE_DAYS, MAX_NAME, nameKey, nameLongError, nameTakenError, newInviteCode, newKey, personHandles } from './people-rules'
@@ -365,7 +365,7 @@ export class People {
       case 'agent':
         return this.agentHidden(person, event.agent.id) ? undefined : event
       case 'people':
-        return { type: 'people', people: peopleFor(person, event.people), ...(event.former ? { former: event.former } : {}) }
+        return { type: 'people', people: rosterFor(person, event.people), ...(event.former ? { former: event.former } : {}) }
       // This computer's lines to the servers it's lent to: its owner's only.
       case 'node':
         return person.role === 'owner' ? event : undefined
@@ -688,7 +688,7 @@ export class People {
       agents: agentsFor(this.db, person, base.agents),
       browsers: base.browsers.filter((v) => !this.agentHidden(person, v.agentId) && this.browserReaches(person, v)).map((v) => this.browserFor(person, v)),
       computers: base.computers.filter((c) => !this.agentHidden(person, c.agentId)).map((c) => this.computerFor(person, c)),
-      people: peopleFor(person, this.db.people()),
+      people: rosterFor(person, this.db.people()),
       ...(this.db.formerPeople().length ? { former: this.db.formerPeople() } : {}),
       you: person.id,
       inbox: this.inbox(person),

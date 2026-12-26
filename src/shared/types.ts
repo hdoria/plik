@@ -602,6 +602,9 @@ export interface Person {
   devices?: number // how many keys (browsers, apps) they have
   picture?: string // their own picture, a small square as a data URL; unset: their initials
   access?: PersonAccess // what they see; unset: everything. Sent to admins and to the person alone
+  // They see only part of the team, so they can't cover for anyone. Only in what is sent to someone who isn't told their
+  // `access` (SQLite, src/core/access-policy.ts); the server itself decides by `access`.
+  coversNoOne?: true
   sees?: PersonAccess // `access` with what their teams add, and without an agent in test they don't see now (PostgreSQL), only while that differs. Sent to admins alone: `access` stays the selection their editor writes back, and one's own already has it all
 }
 

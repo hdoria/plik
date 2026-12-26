@@ -1,5 +1,5 @@
-// Who covers for me, on the owner's people page left open while the team changes: whoever the list shows is whom the
-// button sends, someone who can cover by then.
+// Who covers for me, on the people page left open while the team changes: whoever the list shows is whom the button
+// sends, someone who can cover by then, also for a member, who isn't told what the others see.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -57,6 +57,8 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => {
 const { createRoot } = await import("react-dom/client");
 const store = await import("../src/renderer/src/store");
 const { PeoplePane } = await import("../src/renderer/src/components/People");
+const { Cover } =
+  await import("../src/renderer/src/components/leve/team/PeopleYou");
 
 const ana: Person = { about: "", id: "ana", name: "Ana", role: "owner" };
 const bruno: Person = { about: "", id: "bruno", name: "Bruno", role: "member" };
@@ -66,6 +68,12 @@ const davi: Person = { about: "", id: "davi", name: "Davi", role: "member" };
 const cut = (person: Person): Person => ({
   ...person,
   access: { agents: [], channels: [], mode: "picked", sectors: [] },
+});
+
+// The same person as the server sends them to a member (src/core/access-policy.ts).
+const cutForMembers = (person: Person): Person => ({
+  ...person,
+  coversNoOne: true,
 });
 
 const at = document.querySelector<HTMLElement>("#root");
@@ -93,6 +101,18 @@ const open = async (): Promise<void> => {
   });
 };
 const list = (): Element | null => document.querySelector(".cover-row select");
+// Everyone the list offers, and why the others aren't there, when it says so.
+const offered = (): (string | null)[] =>
+  [...document.querySelectorAll(".cover-row option")].map(
+    (option) => option.textContent
+  );
+const reason = (): string | undefined =>
+  document.querySelector(".access-cover-hint")?.textContent;
+// Everyone offered in Simple.
+const faces = (): (string | undefined)[] =>
+  [...document.querySelectorAll(".lvt-pchip")].map(
+    (face) => face.getAttribute("title")?.split(" · ")[0]
+  );
 const pick = async ({ id }: Person): Promise<void> => {
   await settle(() => {
     const select = list();
@@ -191,5 +211,73 @@ describe("who covers for me, with the page open", () => {
     await withAna(bruno, carla);
     await pick(carla);
     await expect(chosen()).resolves.toStrictEqual(sends(carla));
+  });
+
+  describe("as a member", () => {
+    const eva: Person = { about: "", id: "eva", name: "Eva", role: "owner" };
+    const me: Person = { ...ana, role: "member" };
+    const withMe = async (...others: Person[]): Promise<void> => {
+      await settle(() => {
+        emit({ people: [...others, eva], type: "people" });
+      });
+    };
+
+    it("is only someone the server takes, and says why the others aren't there", async () => {
+      await withMe(me, cutForMembers(bruno), carla);
+      await open();
+      expect(offered()).toStrictEqual(["Carla", "Eva"]);
+      expect(reason()).toBe(L("ui.people.onlyPeopleWhoCanSeeTheWhole"));
+      await expect(chosen()).resolves.toStrictEqual(sends(carla));
+      // Bruno comes to see the whole team, and Carla only part of it.
+      await withMe(me, bruno, cutForMembers(carla));
+      expect(offered()).toStrictEqual(["Bruno", "Eva"]);
+      await expect(chosen()).resolves.toStrictEqual(sends(bruno));
+      await withMe(me, cutForMembers(bruno), cutForMembers(carla));
+      expect(offered()).toStrictEqual(["Eva"]);
+      await expect(chosen()).resolves.toStrictEqual(sends(eva));
+      await withMe(me, bruno, carla);
+      expect(offered()).toStrictEqual(["Bruno", "Carla", "Eva"]);
+      expect(reason()).toBeUndefined();
+      await expect(chosen()).resolves.toStrictEqual(sends(bruno));
+    });
+
+    it("is chosen again once whoever was covering no longer can", async () => {
+      const covered: Person = {
+        ...me,
+        delegateTo: "bruno",
+        delegateUntil: Date.now() + 86_400_000,
+      };
+      await withMe(covered, bruno, carla);
+      await open();
+      expect(list()).toBeNull();
+      await withMe(covered, cutForMembers(bruno), carla);
+      expect(offered()).toStrictEqual(["Carla", "Eva"]);
+    });
+
+    it("is only someone the server takes in Simple too", async () => {
+      const press = async (selector: string): Promise<void> => {
+        await settle(() => {
+          document
+            .querySelector(selector)
+            ?.dispatchEvent(new window.Event("click", { bubbles: true }));
+        });
+      };
+      await withMe(me, cutForMembers(bruno), carla);
+      await settle(() => {
+        root.render(<Cover />);
+      });
+      expect(faces()).toStrictEqual(["Carla", "Eva"]);
+      await press(".lvt-pchip");
+      await press(".lv-btn--go");
+      expect(rpc.mock.calls).toStrictEqual([
+        ["setDelegation", { to: "carla", until }],
+      ]);
+      // Picked, and then sees only part of the team: gone from there, and nothing is sent.
+      rpc.mockClear();
+      await withMe(me, bruno, cutForMembers(carla));
+      expect(faces()).toStrictEqual(["Bruno", "Eva"]);
+      await press(".lv-btn--go");
+      expect(rpc.mock.calls).toStrictEqual([]);
+    });
   });
 });
