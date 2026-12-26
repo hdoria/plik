@@ -283,7 +283,7 @@ describe('a conversation this person lost', () => {
     const box = new Offline('s')
     for (const id of ['sending', 'd']) {
       box.enqueue(id, null, `on its way to ${id}`, media)
-      box.setState(box.pending.at(-1)!, 'sending')
+      box.setState(box.pending.at(-1)!, { state: 'sending' })
     }
     for (const id of ['files', 'd']) box.saveDraft(id, 'x_1%|"', media)
     for (const id of ['told', 'd']) await Notifications.post(phone, 'Ana', 'hi', id, null, false)

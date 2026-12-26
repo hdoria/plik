@@ -9,7 +9,7 @@ import { personScope, type Agent, type Approval, type EngineId, type Message, ty
 import { Db, MIGRATIONS } from '../src/core/db'
 import { fakeEngine } from '../src/core/engines/fake'
 import type { Engine, Turn } from '../src/core/engines/types'
-import { Hub, INVITE_DAYS, People, requesterOf, type PortLike } from '../src/core/people'
+import { hashSecret, Hub, INVITE_DAYS, People, requesterOf, type PortLike } from '../src/core/people'
 import { Runner } from '../src/core/runs'
 
 const dir = (): string => mkdtempSync(join(tmpdir(), 'tucano-people-'))
@@ -107,6 +107,15 @@ describe('two people', () => {
     return m
   }
   const base = (): Omit<Snapshot, 'people' | 'you' | 'needsName' | 'conversations' | 'inbox'> => ({ settings: {} as Settings, agents: db.agents(), messages: db.messages(), connectors: [], approvals: db.approvals(), memories: db.memories(), artifacts: [], computers: [], browsers: [], routines: db.routines(), skills: [], platform: 'mac', packaged: false, isolatedComputers: true })
+
+  it('keeps what someone does with no half of an emoji where it is cut, in the invite and coming in', () => {
+    const kept = [`${'x'.repeat(498)}😀`, 'x'.repeat(499), 'x'.repeat(500)]
+    const long = [498, 499, 500].map((n) => `${'x'.repeat(n)}😀 and more`)
+    const invited = long.map((about) => people.createInvite(owner, { role: 'member', about }).code)
+    expect(invited.map((code) => db.invite(hashSecret(code))?.about)).toStrictEqual(kept)
+    const joined = long.map((about, i) => people.join(invited[i], `Pessoa ${i}`, Date.now(), { about: `y${about.slice(1)}` }))
+    expect(joined.map((out) => 'person' in out && out.person.about)).toStrictEqual(kept.map((about) => `y${about.slice(1)}`))
+  })
 
   it('each sees only their own DM in the snapshot, with its messages and their own memories', () => {
     say('m1', 'ana-dm', { kind: 'person', id: owner.id }, 'segredo da Ana')

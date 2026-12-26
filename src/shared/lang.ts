@@ -10,7 +10,8 @@ import tr from '../../locales/tr.json' with { type: 'json' }
 import { formatParts, parseMessage, type Part, type Values } from './icu'
 import { PRODUCT } from './product'
 
-// A new language is its catalog and one line here; nothing that calls L() changes.
+// A new language is its catalog and one line here; nothing that calls L() changes. The built page carries
+// of each only IN_EVERY_LANGUAGE, and the rest comes in a file per language (page-languages.ts).
 const CATALOGS: Record<string, Readonly<Record<string, string>>> = { pt, en, tr }
 export const SOURCE_LANG = 'en'
 // Pseudolocalization, for development: the English text with accents, brackets and a third
@@ -22,6 +23,9 @@ export type Lang = string
 // In the order the pickers list them.
 export const LANGS: readonly Lang[] = Object.keys(CATALOGS)
 export const isLang = (code: unknown): code is Lang => typeof code === 'string' && (code === PSEUDO || Object.hasOwn(CATALOGS, code))
+
+// The catalog a language is said from: the source one for the pseudo-language, and for one that this app doesn't have.
+export const catalogOf = (code: Lang): Lang => (Object.hasOwn(CATALOGS, code) ? code : SOURCE_LANG)
 
 let current: Lang = 'pt'
 
@@ -110,6 +114,24 @@ export const setProductName = (name: string): void => {
   ambient = { product: name }
 }
 export const productNameInMessages = (): string => String(ambient['product'])
+
+// A language's texts that came apart, in place of the few the page had of it.
+export const addTexts = (code: Lang, texts: Readonly<Record<string, string>>): void => {
+  CATALOGS[code] = texts
+  compiled.delete(code)
+}
+
+// What someone wrote in another language, and what the server says with nothing but words, are known by their text in
+// each one. These the page has in all of them.
+export const IN_EVERY_LANGUAGE = [
+  'shared.agentTemplates.engineering',
+  'shared.agentTemplates.people',
+  'shared.agentTemplates.projects',
+  'shared.agentTemplates.sales',
+  'shared.agentTemplates.support',
+  'shared.devices.alreadyDisconnected'
+] as const
+export const isSaidIn = (id: (typeof IN_EVERY_LANGUAGE)[number], text: string | undefined): boolean => LANGS.some((code) => inLang(code, () => L(id)) === text)
 
 // The message `id` in the current language, with its values filled in. A message the
 // language doesn't have yet comes in English; an id no catalog has (a bug the checks

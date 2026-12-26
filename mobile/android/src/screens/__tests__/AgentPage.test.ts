@@ -129,6 +129,73 @@ describe('who is in a channel', () => {
     expect(asked).toEqual([['change', 'c', { add: ['caio'], remove: ['ana'] }]])
   })
 
+  describe('the name and the topic in its settings', () => {
+    const holds = (name: string, topic: string): void => { phone.store.conversation = () => new Conversation({ id: 'c', name, topic, members: ['ana'] }) }
+    const settings = (): Piece[] => onScreen(h(ChannelSettings, { id: 'c', onDismiss: () => {} }))
+    const field = (placeholder: string): Piece => settings().find((p) => p.type === 'FormField' && p.props.placeholder === placeholder)!
+    const [NAME, TOPIC] = ['nome', 'Do que se fala aqui']
+    const fields = (): unknown[] => [NAME, TOPIC].map((name) => field(name).props.value)
+    const saves = async (): Promise<unknown[][]> => {
+      asked = []
+      save(settings())
+      await Promise.all(working)
+      return asked
+    }
+    const agents = (...add: string[]): unknown[] => ['change', 'c', { add, remove: [] }]
+    beforeEach(() => holds('team', 'Plans'))
+
+    test('show what someone else writes, and stay theirs when the person changes only the agents', async () => {
+      expect(fields()).toEqual(['team', 'Plans'])
+      tap(settings(), 'Bia')
+      holds('sales', 'Prices')
+      expect(fields()).toEqual(['sales', 'Prices'])
+      expect(await saves()).toEqual([agents('bia')])
+    })
+
+    test('save only the one the person typed in, over what someone else wrote there', async () => {
+      field(TOPIC).props.onValueChange!(' This week ')
+      holds('sales', 'Prices')
+      expect(fields()).toEqual(['sales', ' This week '])
+      expect(await saves()).toEqual([['topic', 'c', 'This week'], agents()])
+    })
+
+    test('typed back to what they were, leave what someone else wrote', async () => {
+      field(NAME).props.onValueChange!('teams')
+      holds('sales', 'Plans')
+      field(NAME).props.onValueChange!('team')
+      expect(fields()).toEqual(['team', 'Plans'])
+      expect(await saves()).toEqual([agents()])
+    })
+
+    test('once saved, are not sent again after a no to the rest', async () => {
+      const { Refusal } = await import('../../app/Store')
+      const no = Object.assign(new (Refusal as unknown as new () => Error)(), { why: 'No.' })
+      const { changeAgents } = phone.store
+      phone.store.changeAgents = () => Promise.reject(no)
+      field(NAME).props.onValueChange!('deals')
+      field(TOPIC).props.onValueChange!('')
+      expect(await saves()).toEqual([['rename', 'c', 'deals'], ['topic', 'c', '']])
+      expect(settings().some((p) => p.type === 'FormError' && p.props.text === 'No.')).toBe(true)
+      // Someone else writes in both before the person tries again.
+      holds('sales', 'Prices')
+      phone.store.changeAgents = changeAgents
+      expect(await saves()).toEqual([agents()])
+    })
+
+    test('wait for the channel, and send nothing once it is gone', async () => {
+      phone.store.conversation = () => null
+      const ready = (): unknown => settings().find((p) => p.type === 'Sheet')!.props.confirmEnabled
+      expect(fields()).toEqual(['', ''])
+      expect(ready()).toBe(false)
+      holds('team', 'Plans')
+      expect(fields()).toEqual(['team', 'Plans'])
+      expect(ready()).toBe(true)
+      field(NAME).props.onValueChange!('deals')
+      phone.store.conversation = () => null
+      expect(await saves()).toEqual([])
+    })
+  })
+
   test('a new one gets the whole list', async () => {
     const making = (): Piece[] => onScreen(h(NewChannelSheet, { created: () => {}, onDismiss: () => {} }))
     making().find((p) => p.type === 'FormField')!.props.onValueChange!('sales')
@@ -152,11 +219,25 @@ test.each([
   expect(said()).not.toContain(now)
 })
 
+test('a routine asked to run has its button off until the answer comes, a tap on it opens nothing, and the others stay as they are', () => {
+  let asking = ['r1']
+  Object.assign(phone.store, {
+    you: 'me', isShared: false, conversation: () => null, canEdit: () => true, runs: () => true, isAsking: (r: Routine) => asking.includes(r.id),
+    routines: ['r1', 'r2'].map((id) => Routine.decode({ id, name: id, agentId: 'a', owner: 'me' })),
+  })
+  /** Of each card: whether "Rodar agora" is on, and whether the card opens. */
+  const cards = (): unknown[] => onScreen(h(RoutinesScreen)).filter(({ props }) => props.title === 'Rodar agora')
+    .map(({ props, within }) => [props.enabled, within.findLast(({ type }) => type === 'Pressable')!.props.onPress !== undefined])
+  expect(cards()).toEqual([[false, false], [true, true]])
+  asking = []
+  expect(cards()).toEqual([[true, true], [true, true]])
+})
+
 test('a routine is run now only where the Store says it runs, and the rest of its card stays', () => {
   let runs = false
   const ran: string[] = []
   Object.assign(phone.store, {
-    you: 'me', isShared: true, conversation: () => null, name: () => 'Ana', canEdit: () => true, runs: () => runs,
+    you: 'me', isShared: true, conversation: () => null, name: () => 'Ana', canEdit: () => true, runs: () => runs, isAsking: () => false,
     routines: [Routine.decode({ id: 'r', name: 'Resumo', agentId: 'a', prompt: 'Resuma', scope: 'channel', enabled: true })],
     launch: (work: () => unknown) => work(), run: (r: Routine) => ran.push(r.id),
   })

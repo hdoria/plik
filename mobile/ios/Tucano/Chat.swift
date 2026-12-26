@@ -240,7 +240,7 @@ struct Hello: View {
                             guard sending == nil else { return }
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             sending = e
-                            Task { await store.send(e, to: conversationId); sending = nil }
+                            Task { await store.send(e, to: conversationId, same: store.suggestedSends); sending = nil }
                         } label: {
                             Text(e).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.agentText(agent.color, custom: agent.customColor))
                                 .multilineTextAlignment(.leading)

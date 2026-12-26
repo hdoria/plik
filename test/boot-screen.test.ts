@@ -17,8 +17,14 @@ describe('the opening screen', () => {
 
   it('has the slow-connection word come in by itself, once the class says it is slow', () => {
     const css = readFileSync(new URL('../src/renderer/src/styles.css', import.meta.url), 'utf-8')
-    expect(css).toMatch(/\.boot-wait__slow \{[^}]*opacity: 0;\s+transition: opacity /u)
+    expect(css).toMatch(/\.boot-wait__slow \{[^}]*opacity: 0;[^}]*transition: opacity /u)
     expect(css).toMatch(/\.boot-wait\.is-slow \.boot-wait__slow \{\s+opacity: 1;/u)
+  })
+
+  it("keeps the slow-connection word from a screen reader until it is slow: see-through alone, it's read from the start", () => {
+    const css = readFileSync(new URL('../src/renderer/src/styles.css', import.meta.url), 'utf-8')
+    expect(css).toMatch(/\.boot-wait__slow \{[^}]*visibility: hidden;[^}]*transition: opacity [^;]*, visibility /u)
+    expect(css).toMatch(/\.boot-wait\.is-slow \.boot-wait__slow \{[^}]*visibility: visible;/u)
   })
 
   it('escapes its texts', () => {

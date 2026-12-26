@@ -12,6 +12,7 @@ import type { State } from "../src/renderer/src/store";
 import { L, setLang } from "../src/shared/lang";
 import type { Method, Params, Result } from "../src/shared/rpc";
 import type { Connector, Device, Person } from "../src/shared/types";
+import { focusShows } from "./helpers/focus-shows";
 
 const { document, window } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
@@ -50,6 +51,7 @@ const active = (): Element =>
     ? focused
     : document.body;
 Object.defineProperty(document, "activeElement", { get: active });
+focusShows(window);
 
 const PEOPLE: Person[] = [
   { about: "", id: "ana", name: "Ana", role: "owner" },

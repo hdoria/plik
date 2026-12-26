@@ -12,6 +12,7 @@ import { isLimited, localUrl, resolveLocal, type LocalReach } from './local-path
 import { basename, join, resolve, sep } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { MessagePortMain } from 'electron'
+import { cut } from '../shared/cut'
 import { L, inLang, isLang, lang, langOf, locale, setLang, setProductName, type Lang } from '../shared/lang'
 import { isPersonPicture } from '../shared/person-picture'
 import { validateWorkspacePicture } from '../shared/workspace-picture'
@@ -2799,7 +2800,7 @@ function dmFor(ctx: Ctx, agentId: string): string {
   return dmWith(agentId, ctx.person.id)
 }
 // A to-do's text as kept: no control characters but newlines, no longer than `max`.
-const cleanTaskText = (s: unknown, max: number): string => (typeof s === 'string' ? s.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '').trim().slice(0, max) : '')
+const cleanTaskText = (s: unknown, max: number): string => (typeof s === 'string' ? cut(s.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '').trim(), max).text : '')
 
 function reachMessage(ctx: Ctx, messageId: string): void {
   reach(ctx, db.messageConversation(messageId))
@@ -4734,7 +4735,7 @@ const api: Handlers = {
     if (clean.length > MAX_NAME) throw new Error(nameLongError())
     if (people.nameTaken(clean, ctx.person.id)) throw new Error(nameTakenError())
     db.renamePerson(ctx.person.id, clean)
-    if (typeof about === 'string') db.setAbout(ctx.person.id, about.trim().slice(0, 500))
+    if (typeof about === 'string') db.setAbout(ctx.person.id, cut(about.trim(), 500).text)
     if (ctx.person.role === 'owner') {
       db.setSettings({ workspaceName: clean })
       emit({ type: 'settings', settings: settings() })

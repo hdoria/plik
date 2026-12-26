@@ -95,7 +95,7 @@ function NameRow(): ReactNode {
 
 // The app's language, and the one the team answers in: the system's own menu over the value.
 function LanguageRow(): ReactNode {
-  const language = useStore((s) => s.settings.language)
+  const language = useStore((s) => s.languagePicked ?? s.settings.language)
   return (
     <label className="lv-set__row lv-set__row--pick">
       <span className="lv-set__icon" style={{ background: '#5a7bd8' }}>

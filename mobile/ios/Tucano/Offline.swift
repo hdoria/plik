@@ -25,7 +25,7 @@ final class Offline {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         for file in files where file.lastPathComponent.hasPrefix("send-") {
             guard var item = try? JSONDecoder().decode(PendingSend.self, from: Data(contentsOf: file)) else { continue }
-            if item.state == .sending { item.state = .failed }
+            item.reopened()
             pending.append(item)
         }
         pending.sort { $0.created < $1.created }
@@ -165,18 +165,17 @@ extension Store {
                     }
                     item.state = .sending
                     try offline.put(item)
-                    let ok = await send(item)
-                    guard !stopped, phase != .signedOut else { return }
-                    switch PendingSend.after(ok, lost: lost(item.conversation), checked: checked == item.id) {
+                    let end = await send(item)
+                    // Signed out meanwhile, it isn't here: the next session gets nothing of it.
+                    guard !stopped, offline.pending.contains(where: { $0.id == item.id }) else { return }
+                    switch item.ended(end, lost: lost(item.conversation), checked: checked == item.id) {
                     case .over: try offline.discard(item)
                     case .again:
                         checked = item.id
-                        item.state = .queued
                         try offline.put(item)
                         await reload()
                     case .failed:
-                        if ok == nil { problem = String(localized: "Não consegui enviar a mensagem.") }
-                        item.state = .failed
+                        if end == .unsent { problem = String(localized: "Não consegui enviar a mensagem.") }
                         try offline.put(item)
                     }
                 }
@@ -191,6 +190,7 @@ struct OutboxRows: View {
     let thread: String?
     let draft: ChatDraft
     @State private var removing: PendingSend?
+    @State private var editing: PendingSend? // one that may be in the conversation already, for the person to hear it first
     var body: some View {
         let items = store.offline.pending.filter { $0.conversation == conversation && $0.thread == thread }
         if !items.isEmpty {
@@ -203,7 +203,7 @@ struct OutboxRows: View {
                             case .sending: ProgressView(); Text("Enviando…")
                             case .queued: Text("Aguardando conexão")
                             case .failed:
-                                Text("Não enviado").foregroundStyle(.red)
+                                Text(item.doubt ? "Sem confirmação" : "Não enviado").foregroundStyle(.red)
                                 Button("Tentar novamente") {
                                     var retry = item
                                     retry.state = .queued
@@ -214,11 +214,7 @@ struct OutboxRows: View {
                             Spacer()
                             if item.state != .sending {
                                 if !draft.hasContent && !draft.busy {
-                                    Button("Editar") {
-                                        guard !draft.hasContent, !draft.busy, current(item) else { return }
-                                        item.edit(draft)
-                                        remove(item)
-                                    }
+                                    Button("Editar") { if item.doubt { editing = item } else { edit(item) } }
                                 }
                                 Button(role: .destructive) { removing = item } label: { Image(systemName: "trash") }.accessibilityLabel("Descartar")
                             }
@@ -229,7 +225,15 @@ struct OutboxRows: View {
             .confirmationDialog("Descartar envio?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
                 Button("Descartar", role: .destructive) { remove(item) }
             }
+            .confirmationDialog("Esta mensagem pode já estar na conversa", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }), titleVisibility: .visible, presenting: editing) { item in
+                Button("Editar") { edit(item) }
+            } message: { _ in Text("Confira a conversa antes. Editada, ela vai como outra mensagem.") }
         }
+    }
+    private func edit(_ item: PendingSend) {
+        guard !draft.hasContent, !draft.busy, current(item) else { return }
+        item.edit(draft)
+        remove(item)
     }
     private func current(_ item: PendingSend) -> Bool {
         store.offline.pending.contains { $0.id == item.id && $0.state != .sending }

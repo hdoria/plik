@@ -331,7 +331,7 @@ export class AgentVoice {
         recentChat: rows.toReversed().map((m) => ({
           at: new Date(Number(m.at)).toISOString(),
           identity: `${m.author_kind === "agent" ? AGENT : PERSON}${m.author_id}`,
-          text: m.text.slice(0, LONGEST),
+          text: cutAt(m.text, LONGEST).text,
         })),
         roster: [
           {
