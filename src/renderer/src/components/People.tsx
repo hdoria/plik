@@ -542,7 +542,9 @@ function MeCard(): ReactNode {
   const others = people.filter((p) => p.id !== me?.id && !restricted(p)) // someone restricted covers for no one (see covers)
   const left = people.some((p) => p.id !== me?.id && restricted(p))
   const covering = me?.delegateTo && covers(me, personById({ people }, me.delegateTo)) ? personById({ people }, me.delegateTo) : undefined
-  const [to, setTo] = useState(others[0]?.id ?? '')
+  // Only a pick made by hand is kept, while they are on the list: what shows there is what is sent.
+  const [picked, setPicked] = useState<string>()
+  const to = (others.find((p) => p.id === picked) ?? others[0])?.id ?? ''
   const [until, setUntil] = useState(dateInput(Date.now() + 7 * 86_400_000))
   if (!me) return null
   const cover = (): void => {
@@ -566,7 +568,7 @@ function MeCard(): ReactNode {
             {!covering && left && <p className="access-cover-hint small">{L('ui.people.onlyPeopleWhoCanSeeTheWhole')}</p>}
             {!covering && (
               <div className="row row--center cover-row">
-                <select value={to} aria-label={L('ui.people.who')} onChange={(e) => setTo(e.target.value)}>
+                <select value={to} aria-label={L('ui.people.who')} onChange={(e) => setPicked(e.target.value)}>
                   {others.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
