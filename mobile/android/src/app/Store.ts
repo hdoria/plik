@@ -1134,7 +1134,7 @@ export class Store {
     this.changed()
   }
 
-  /** Decisions whose answer was lost: how they ended, now that it is here. */
+  /** Decisions whose answer was lost, or that a service was still running: how they ended, now that it is here. */
   private tellCleared(): void {
     const ended = this.replyBook.cleared()
     for (const p of ended) this.ownWords.delete(p.id)
@@ -1353,7 +1353,7 @@ export class Store {
         // The answer to this one was lost, or to one before it: it may have been decided, and how it is now says so.
         if (now?.waits === false && (failed === null || lost || doubted)) {
           this.ownWords.delete(p.id)
-          return now
+          return this.replyBook.saying(reply.conversationId, now)
         }
         if (failed === null || lost || doubted) this.replyBook.doubt(reply.conversationId, p.id)
         if (failed !== null && (!lost || (known && now?.waits === true))) throw failed

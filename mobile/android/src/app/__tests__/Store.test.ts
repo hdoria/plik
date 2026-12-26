@@ -12,6 +12,7 @@ import { SignInDesk } from '../../core/SignInDesk'
 import { askedState } from '../../core/Questions'
 import type { Look } from '../../core/Preferences'
 import { ImportDesk } from '../../core/AgentTransfer'
+import { endingWords } from '../../ui/ProposalEnding'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 
@@ -1780,6 +1781,61 @@ describe('what an agent proposes', () => {
     }
     expect(await store.decideProposal(p1!, true)).toBe('unconfirmed')
     expect(waits()).toEqual(['p2'])
+  })
+
+  test("whose end the news brought first says it when it can't be read again", async () => {
+    const [p1] = store.proposals()
+    const others = line.call
+    line.call = (method, params) => {
+      if (method === 'agentReplies') throw new Refused('not now')
+      return others(method, params)
+    }
+    decide = async () => {
+      await news({ type: 'agent_replies', conversationId: 'c', replies: [proposing('p2'), proposing('p1', 'done')] })
+      return null
+    }
+    expect(await store.decideProposal(p1!, true)).toMatchObject({ id: 'p1', status: 'done' })
+    expect([store.notice, store.problem]).toEqual([null, null])
+  })
+
+  describe('that a service was still running', () => {
+    const nowIs = (status: string): Json[] => [
+      proposing('p2'),
+      reply('rp1', 'done', { proposal: { id: 'p1', tool: 'service_propose', status, service: 'Mail', call: 'send_message', arguments: '{}', createdAt: 1, expiresAt: 9 } }),
+    ]
+    beforeEach(async () => {
+      await news({ type: 'agent_replies', conversationId: 'c', replies: nowIs('pending') })
+      decide = () => {
+        server.replies = nowIs('running')
+        return null
+      }
+      const running = await store.decideProposal(store.proposals().find((r) => r.proposal?.id === 'p1')!, true)
+      expect(running).toMatchObject({ status: 'running' })
+    })
+
+    test('and failed later is told then, wherever this person is, and only once', async () => {
+      expect([store.notice, store.problem]).toEqual([null, null])
+      await news({ type: 'agent_replies', conversationId: 'c', replies: nowIs('failed') })
+      expect(store.problem).toBe(endingWords('serviceFailed'))
+      store.problem = null
+      await news({ type: 'agent_replies', conversationId: 'c', replies: nowIs('failed') })
+      expect(store.problem).toBeNull()
+    })
+
+    test('and ended with the line down is told once it is back', async () => {
+      server.replies = nowIs('unknown')
+      await line.hear({ kind: 'down' })
+      await line.hear({ kind: 'hello', client: 'y' })
+      await settled()
+      expect(store.problem).toBe(endingWords('serviceUnknown'))
+    })
+
+    test('is told to nobody else', async () => {
+      store.phase = 'signedOut'
+      await live()
+      await news({ type: 'agent_replies', conversationId: 'c', replies: nowIs('failed') })
+      expect(store.problem).toBeNull()
+    })
   })
 
   test('two quick taps decide it once, and one refused lets go only of its own', async () => {

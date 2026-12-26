@@ -836,7 +836,7 @@ final class Store: PreferenceKeeper {
         replyNews += 1
     }
 
-    /// Decisions whose answer was lost: how they ended, now that it is here.
+    /// Decisions whose answer was lost, or that a service was still running: how they ended, now that it is here.
     private func tellCleared() {
         let ended = replyBook.cleared()
         guard !ended.isEmpty else { return }
@@ -1028,7 +1028,7 @@ final class Store: PreferenceKeeper {
             // The answer to this one was lost, or to one before it: it may have been decided, and how it is now says so.
             if let now, !now.waits, refused == nil || lost || doubted {
                 ownWords[p.id] = nil
-                return .ended(now)
+                return .ended(replyBook.saying(reply.conversationId, now))
             }
             if refused == nil || lost || doubted { replyBook.doubt(reply.conversationId, p.id) }
             if let refused, !lost || (known && now?.waits == true) { throw refused }
