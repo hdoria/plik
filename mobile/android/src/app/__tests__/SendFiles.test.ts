@@ -466,6 +466,48 @@ describe.each([
     expect(store.offline.pending).toEqual([])
   })
 
+  test('older than what the server remembers goes again only when the person says so, also when it was waiting for the line', async () => {
+    const weeks = (n: number) => vi.spyOn(Date, 'now').mockReturnValue(start + n * 7 * 24 * 60 * 60_000)
+    const start = Date.now()
+    store.enqueue('d', null, 'read', media)
+    await settled()
+    const item = store.offline.pending[0]!
+    // Asked to go again in time, with no line until it was too late.
+    store.phase = 'offline'
+    store.retryPending(item)
+    expect(item.state).toBe('queued')
+    const clock = weeks(1)
+    store.problem = null
+    answer = () => null
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect([sent.length, item.state, item.doubt]).toEqual([1, 'failed', true])
+    expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
+    store.retryPending(item)
+    await settled()
+    expect([sent.length, item.state]).toEqual([1, 'failed'])
+    store.retryPending(item, true)
+    store.retryPending(item, true)
+    await settled()
+    expect([sent.length, store.offline.pending]).toEqual([2, []])
+    // Gone while the person read the warning.
+    store.retryPending(Object.assign(item, { state: 'failed' }), true)
+    await settled()
+    expect([sent.length, store.offline.pending]).toEqual([2, []])
+    clock.mockRestore()
+  })
+
+  test('that never went goes however long it waited', async () => {
+    store.phase = 'offline'
+    store.enqueue('d', null, 'read', media)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 30 * 24 * 60 * 60_000)
+    answer = () => null
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect([sent.length, store.offline.pending]).toEqual([1, []])
+    clock.mockRestore()
+  })
+
   test('keeps its id outside the queue, until the server has it', async () => {
     const ids = (): unknown[] => sent.map((p) => (p as { clientId: string }).clientId)
     expect(await store.send('Hi', 'd', store.todaySends)).toBe(false)

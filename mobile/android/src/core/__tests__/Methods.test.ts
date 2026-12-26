@@ -537,6 +537,13 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Offline.swift', /Button\("Editar"\) \{ if item\.doubt \{ editing = item \} else \{ edit\(item\) \} \}/],
     ['Offline.swift', /confirmationDialog\("Esta mensagem pode já estar na conversa"[^\n]*presenting: editing\) \{ item in\s+Button\("Editar"\) \{ edit\(item\) \}\s+\} message: \{ _ in Text\("Confira a conversa antes\. Editada, ela vai como outra mensagem\."\) \}/],
   ],
+  // When it may be there twice is the Core's to say (AgentFilesTests.swift).
+  'a message the server may know no more goes again only when the person says so, once told': [
+    ['Offline.swift', /guard !item\.held else \{\n\s+item\.state = \.failed\n\s+try offline\.put\(item\)\n\s+problem = [^\n]*Envio sem confirmação[^\n]*\n\s+continue\n\s+\}\n(?:(?!item\.state = \.sending)[\s\S])*item\.state = \.sending/],
+    ['Offline.swift', /Button\("Tentar novamente"\) \{ if item\.mayRepeat \{ repeating = item \} else \{ retry\(item, sure: false\) \} \}/],
+    ['Offline.swift', /presenting: repeating\) \{ item in\s+Button\("Tentar novamente"\) \{ retry\(item, sure: true\) \}\s+\} message: \{ _ in Text\("Confira a conversa antes\. Enviada de novo agora, ela pode aparecer duas vezes\."\) \}/],
+    ['Offline.swift', /guard var item = store\.offline\.pending\.first\(where: \{ \$0\.id == item\.id && \$0\.state == \.failed \}\) else \{ return \}\n\s+item\.retry\(sure: sure\)\n/],
+  ],
   // Which failure is a no is the Core's to say (InviteDeskTests.swift); the Store of Android has these in Store.test.ts.
   'a server that failed is a doubt, as an answer that never came, and only its no takes away what was here': [
     ['Store.swift', /do \{ try await request\("decideApproval", decision\) \} catch \{ failed = error \}(?:(?!\n {4}\}\n)[\s\S])*\n {12}let lost = \(failed as\? Refusal\)\.map \{ !refused\(\$0\) \} \?\? false\n/],

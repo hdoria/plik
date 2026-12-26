@@ -21,6 +21,8 @@ export type PendingSend = MediaDraft & {
   state: QueueState['state']
   /** It may be in the conversation already (QueueState). */
   doubt?: boolean
+  /** The person said to send it even so (mayRepeat). */
+  sure?: boolean
 }
 /** What is here now, for the next time the app opens without a line. */
 export type Kept = Pick<Snapshot, 'you' | 'people' | 'agents' | 'conversations' | 'served'> & { readonly messages: Iterable<Message> }

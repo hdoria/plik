@@ -156,6 +156,13 @@ extension Store {
                         try offline.put(item)
                         continue
                     }
+                    // While it waited, the server may have forgotten it: only the person sends it then.
+                    guard !item.held else {
+                        item.state = .failed
+                        try offline.put(item)
+                        problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.")
+                        continue
+                    }
                     // While it waited, a channel's agents or its people may have changed: its files go to no one else.
                     guard item.reaches(called(by: item.text, in: item.conversation)) else {
                         item.state = .failed
@@ -190,6 +197,7 @@ struct OutboxRows: View {
     let thread: String?
     let draft: ChatDraft
     @State private var removing: PendingSend?
+    @State private var repeating: PendingSend? // one that could be there twice, for the person to hear it first
     @State private var editing: PendingSend? // one that may be in the conversation already, for the person to hear it first
     var body: some View {
         let items = store.offline.pending.filter { $0.conversation == conversation && $0.thread == thread }
@@ -204,12 +212,7 @@ struct OutboxRows: View {
                             case .queued: Text("Aguardando conexão")
                             case .failed:
                                 Text(item.doubt ? "Sem confirmação" : "Não enviado").foregroundStyle(.red)
-                                Button("Tentar novamente") {
-                                    var retry = item
-                                    retry.state = .queued
-                                    do { try store.offline.put(retry); store.flushQueue() }
-                                    catch { store.problem = error.localizedDescription }
-                                }
+                                Button("Tentar novamente") { if item.mayRepeat { repeating = item } else { retry(item, sure: false) } }
                             }
                             Spacer()
                             if item.state != .sending {
@@ -228,12 +231,21 @@ struct OutboxRows: View {
             .confirmationDialog("Esta mensagem pode já estar na conversa", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }), titleVisibility: .visible, presenting: editing) { item in
                 Button("Editar") { edit(item) }
             } message: { _ in Text("Confira a conversa antes. Editada, ela vai como outra mensagem.") }
+            .confirmationDialog("Esta mensagem pode já estar na conversa", isPresented: Binding(get: { repeating != nil }, set: { if !$0 { repeating = nil } }), titleVisibility: .visible, presenting: repeating) { item in
+                Button("Tentar novamente") { retry(item, sure: true) }
+            } message: { _ in Text("Confira a conversa antes. Enviada de novo agora, ela pode aparecer duas vezes.") }
         }
     }
     private func edit(_ item: PendingSend) {
         guard !draft.hasContent, !draft.busy, current(item) else { return }
         item.edit(draft)
         remove(item)
+    }
+    private func retry(_ item: PendingSend, sure: Bool) {
+        // While the person read, it may have gone.
+        guard var item = store.offline.pending.first(where: { $0.id == item.id && $0.state == .failed }) else { return }
+        item.retry(sure: sure)
+        do { try store.offline.put(item); store.flushQueue() } catch { store.problem = error.localizedDescription }
     }
     private func current(_ item: PendingSend) -> Bool {
         store.offline.pending.contains { $0.id == item.id && $0.state != .sending }

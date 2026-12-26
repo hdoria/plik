@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { History } from "../History";
 import { delay } from "../L";
 import { Message, Snapshot } from "../Models";
-import { Outgoing, afterSend, reopened } from "../Outgoing";
+import { Outgoing, afterSend, mayRepeat, reopened } from "../Outgoing";
 import { SameSend } from "../SameSend";
 
 /** A message that may have arrived without this phone hearing of it. The iPhone's core has the same cases. */
@@ -41,6 +41,16 @@ describe("a message of the queue, once it was sent", () => {
     expect(reopened("queued")).toStrictEqual({ state: "queued" });
     expect(reopened("failed")).toStrictEqual({ state: "failed" });
   });
+});
+
+test("a message in doubt may be there twice once the server knows its id no more, and one that never went can't", () => {
+  const [hour, now] = [60 * 60_000, Date.now()];
+  const week = 7 * 24 * hour;
+  expect(mayRepeat({ created: now - week + 2 * hour, doubt: true })).toBeFalsy();
+  // A little before the server's own week, for what the way there takes.
+  expect(mayRepeat({ created: now - week + 60_000, doubt: true })).toBeTruthy();
+  expect(mayRepeat({ created: now - 2 * week, doubt: true })).toBeTruthy();
+  expect(mayRepeat({ created: now - 2 * week })).toBeFalsy();
 });
 
 describe("the id of a message that isn't in the queue", () => {

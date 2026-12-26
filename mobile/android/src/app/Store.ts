@@ -6,7 +6,7 @@ import { Link } from '../core/Link'
 import { comesBack, contentOf, conversationOf, filesWithout, revives, withoutManaging } from '../core/Access'
 import { History } from '../core/History'
 import { pushHandle } from '../core/Push'
-import { Outgoing, type SendEnd, afterSend } from '../core/Outgoing'
+import { Outgoing, mayRepeat, type SendEnd, afterSend } from '../core/Outgoing'
 import { SameSend } from '../core/SameSend'
 import {
   Agent,
@@ -379,9 +379,10 @@ export class Store {
       return false
     }
   }
-  retryPending(item:PendingSend) {
-    if(item.state!=='failed') return
-    try {this.offline.setState(item,{state:'queued'})} catch {this.problem=t('Não consegui guardar o envio neste aparelho.');return}
+  /** `sure`: the person was told that it may be there twice (mayRepeat), and said to send it. */
+  retryPending(item:PendingSend,sure=false) {
+    if(item.state!=='failed' || !this.offline.pending.includes(item)) return
+    try {this.offline.setState(item,{state:'queued',sure})} catch {this.problem=t('Não consegui guardar o envio neste aparelho.');return}
     this.changed()
     void this.flushQueue()
   }
@@ -400,6 +401,13 @@ export class Store {
         if(!item) break
         if(!this.conversation(item.conversation)){
           this.offline.setState(item,{state:'failed'})
+          this.changed()
+          continue
+        }
+        // While it waited, the server may have forgotten it: only the person sends it then.
+        if(mayRepeat(item) && item.sure!==true){
+          this.offline.setState(item,{state:'failed'})
+          this.problem=t('Envio sem confirmação. Confira a conversa antes de repetir.')
           this.changed()
           continue
         }

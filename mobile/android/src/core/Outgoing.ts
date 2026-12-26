@@ -7,10 +7,14 @@ import type { Author, Message } from './Models'
  */
 export type SendEnd = 'sent' | 'refused' | 'unsure' | 'unsent'
 
-/** Where a message of the queue is. `doubt`: it may be in the conversation already. It stays until the message goes: a refusal is only about the last try. */
+/**
+ * Where a message of the queue is. `doubt`: it may be in the conversation already. It stays until the message goes: a
+ * refusal is only about the last try. `sure`: the person said to send it even so.
+ */
 export interface QueueState {
   readonly state: 'queued' | 'sending' | 'failed'
   readonly doubt?: boolean
+  readonly sure?: boolean
 }
 
 /** What becomes of it once it was sent. `lost`: the person lost the conversation, and nothing for it stays here. `checked`: it was already checked again. */
@@ -31,6 +35,9 @@ export function reopened(state: QueueState['state']): QueueState {
  */
 const RECEIPT_MS = (7 * 24 - 1) * 60 * 60_000
 export const receiptStands = (since: number): boolean => Date.now() - since < RECEIPT_MS
+
+/** Sent again, it may be there twice: it may have arrived, and the server knows its id no more. Only the person says to. */
+export const mayRepeat = (send: { readonly doubt?: boolean; readonly created: number }): boolean => send.doubt === true && !receiptStands(send.created)
 
 /**
  * The app, for a send that is looked for. `here`: the messages on this phone. `read`: the last ones the server has.
