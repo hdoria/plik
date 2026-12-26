@@ -22,7 +22,7 @@ vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.sto
 vi.mock('../../ui/Avatars', () => named('DrawnAgent'))
 vi.mock('../../ui/Components', () => named('AgentFace'))
 vi.mock('../../ui/Design', () => ({ ...named('GroupLabel', 'Icon', 'IconTile', 'WorkingRing'), Icons: { AutoMirrored: { Rounded: {} } } }))
-vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'pt-BR' }, t: (x: string) => x }))
+vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'pt-BR' }, t: (x: string, ...args: unknown[]) => args.reduce<string>((text, a) => text.replace('%@', String(a)), x) }))
 vi.mock('../../ui/Presence', () => ({ Presence: { isWorking: () => false }, feminine: () => false, presence: () => ({ kind: 'free' }) }))
 vi.mock('../../ui/Scaffolds', () => ({ ...named('Confirm', 'Empty', 'Screen', 'Sheet'), TopBar: ({ actions }: { actions: ReactElement }) => actions }))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), useTheme: () => ({ agent: () => '', agentSoft: () => '', agentText: () => '' }) }))
@@ -80,7 +80,7 @@ describe('the page of an agent', () => {
   })
 
   test('has the pencil only for who may change it', () => {
-    const pencil = (): Piece | undefined => page(agent()).find((p) => (p.props as { accessibilityLabel?: string }).accessibilityLabel === 'Editar %@')
+    const pencil = (): Piece | undefined => page(agent()).find((p) => (p.props as { accessibilityLabel?: string }).accessibilityLabel === 'Editar Lia')
     expect(pencil()).toBeUndefined()
     offer = 'edit'
     expect(pencil()).toBeDefined()
@@ -180,6 +180,17 @@ describe('who is in a channel', () => {
       holds('sales', 'Prices')
       phone.store.changeAgents = changeAgents
       expect(await saves()).toEqual([agents()])
+    })
+
+    test('leave the question before deleting it with the name it has now', () => {
+      const asked = (): unknown => settings().find((p) => p.type === 'Confirm')?.props.title
+      field(NAME).props.onValueChange!('deals')
+      expect(asked()).toBeUndefined()
+      settings().find((p) => p.type === 'FormButton')!.props.onClick!()
+      expect(asked()).toBe('Apagar #team?')
+      holds('sales', 'Plans')
+      expect(asked()).toBe('Apagar #sales?')
+      expect(fields()).toEqual(['deals', 'Plans'])
     })
 
     test('wait for the channel, and send nothing once it is gone', async () => {
