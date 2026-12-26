@@ -85,7 +85,8 @@ export function serveDocuments(pages: Pick<PostgresChatPages, 'register' | 'tell
 function checked<M extends (typeof DOCUMENT_METHODS)[number]>(method: M, params: unknown): Params<M> {
   const wrong = paramsError(method, params) ?? limitError(method, params)
   if (wrong) throw new Refusal(wrong)
-  return (params ?? {}) as Params<M>
+  const given: unknown = params ?? {}
+  return given as Params<M>
 }
 
 // ---------- the files ----------
