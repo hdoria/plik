@@ -1,0 +1,988 @@
+// What waits for the person comes as a list, and what is answered leaves it: the
+// next one comes up to its place. When the server answers between the two clicks
+// of a double click, the second one lands on the next item, which the person has
+// not read, and answers nothing there. A click of its own does, and so do Enter
+// and Space. The real store, with the server replaced at the RPC boundary.
+import { setImmediate as settled } from "node:timers/promises";
+
+import { parseHTML } from "linkedom";
+import { act } from "react";
+import type { ReactNode } from "react";
+import type { Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { postgresSnapshot } from "../src/server/postgres-chat";
+import type { Doc, InboxDoc, InboxDocDate } from "../src/shared/docs";
+import { L, setLang } from "../src/shared/lang";
+import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
+import {
+  ACCESS_REQUEST,
+  CONNECT_ACCOUNT,
+  personScope,
+} from "../src/shared/types";
+import type {
+  Agent,
+  Approval,
+  Inbox,
+  InboxProposal,
+  Memory,
+  Message,
+  Person,
+  Skill,
+  WikiChange,
+  WikiFinding,
+} from "../src/shared/types";
+import { COFRE } from "../src/shared/vault";
+import { focusShows } from "./helpers/focus-shows";
+import { keyboardOf } from "./helpers/keyboard";
+
+const noop = (): void => {};
+const { document, window } = parseHTML(
+  '<!doctype html><html><body><div id="root"></div></body></html>'
+);
+Object.assign(document, { oninput: null });
+Object.assign(window, { tucano: { onNavigate: noop, viewing: noop } });
+Object.assign(window.HTMLElement.prototype, {
+  getBoundingClientRect: () => ({ height: 0, left: 0, top: 0, width: 0 }),
+});
+Object.assign(globalThis, {
+  Element: window.Element,
+  HTMLElement: window.HTMLElement,
+  IS_REACT_ACT_ENVIRONMENT: true,
+  Node: window.Node,
+  ResizeObserver: class {
+    observe = noop;
+    unobserve = noop;
+    disconnect = noop;
+  },
+  addEventListener: window.addEventListener.bind(window),
+  cancelAnimationFrame: clearTimeout,
+  document,
+  localStorage: { getItem: () => null, removeItem: noop, setItem: noop },
+  matchMedia: () => ({
+    addEventListener: noop,
+    matches: false,
+    removeEventListener: noop,
+  }),
+  removeEventListener: window.removeEventListener.bind(window),
+  requestAnimationFrame: (paint: (at: number) => void) =>
+    setTimeout(paint, 0, 0),
+  window,
+});
+const { focus, press } = keyboardOf({ document, window });
+focusShows(window, () => true);
+
+const FAR = Number.MAX_SAFE_INTEGER;
+const LIA: Agent = {
+  archived: false,
+  color: "sky",
+  computer: false,
+  effort: "low",
+  grants: {},
+  handle: "lia",
+  id: "lia",
+  instructions: "",
+  limit: 0,
+  memory: "auto",
+  modelId: "sonnet",
+  name: "Lia",
+  role: "",
+  used: 0,
+};
+// The first of each list is the newest, as Início orders them.
+const IDS = ["one", "two"] as const;
+const age = (id: string): number => (id === "one" ? 2 : 1);
+
+const approval = (id: string, more: Partial<Approval> = {}): Approval => ({
+  agentId: "lia",
+  args: {},
+  connectorId: "tracker",
+  connectorName: "Tracker",
+  conversationId: "dm",
+  createdAt: age(id),
+  expiresAt: FAR,
+  hash: id,
+  highRisk: false,
+  id,
+  messageId: `m-${id}`,
+  state: "pending",
+  tool: "zzz",
+  why: `Because of ${id}.`,
+  ...more,
+});
+const memory = (id: string, more: Partial<Memory> = {}): Memory => ({
+  agentId: "lia",
+  confirmedAt: age(id),
+  createdAt: age(id),
+  id,
+  messageIds: [],
+  origin: "agent",
+  scope: personScope("ana"),
+  state: "pending",
+  text: `About ${id}`,
+  ...more,
+});
+const skill = (id: string): Skill => ({
+  agents: [],
+  body: "Do it.",
+  createdAt: age(id),
+  description: `When ${id}.`,
+  id,
+  name: id,
+  proposedBy: "lia",
+  state: "pending",
+  updatedAt: age(id),
+});
+const doc = (id: string): Doc => ({
+  catalogedAt: null,
+  createdAt: age(id),
+  createdBy: "agent:lia",
+  filing: null,
+  folderId: "f",
+  hash: id,
+  id,
+  kind: "pdf",
+  name: `${id}.pdf`,
+  officialVersion: null,
+  origin: {},
+  routineId: null,
+  size: 1,
+  status: "review",
+  statusAt: null,
+  statusBy: null,
+  statusNote: "",
+  summary: "",
+  trashedAt: null,
+  updatedAt: age(id),
+  updatedBy: "agent:lia",
+  version: 1,
+});
+const file = (id: string): InboxDoc => ({ doc: doc(id), folderPath: ["F"] });
+const date = (id: string): InboxDocDate => ({
+  date: {
+    date: "2030-01-01",
+    docId: `d-${id}`,
+    id,
+    routineId: null,
+    state: "open",
+    what: "Renewal",
+  },
+  daysLeft: 9,
+  doc: doc(`d-${id}`),
+  folderPath: [],
+});
+const question = (
+  id: string,
+  more: Partial<Inbox["questions"][number]> = {}
+): Inbox["questions"][number] => ({
+  agentId: "lia",
+  askedTo: "bia",
+  confirm: "pending",
+  conversationId: "dm",
+  createdAt: age(id),
+  deadlineAt: FAR,
+  id,
+  requestedBy: "ana",
+  state: "open",
+  text: "Which day?",
+  ...more,
+});
+const DECISIONS = [
+  {
+    kind: "single" as const,
+    options: [{ label: "Monday" }, { label: "Friday" }],
+    question: "Which day?",
+  },
+];
+const proposal = (id: string): InboxProposal => ({
+  agentId: "lia",
+  at: age(id),
+  by: "bia",
+  id,
+  proposal: { kind: "channel", members: [], name: `room-${id}` },
+});
+const change = (id: string): WikiChange => ({
+  at: age(id),
+  by: "auto",
+  id,
+  ops: [{ op: "create", page: id, text: "Text" }],
+  state: "pending",
+});
+const finding = (id: string): WikiFinding => ({
+  at: age(id),
+  id,
+  kind: "log",
+  pages: [id],
+  text: `Long ${id}`,
+});
+// A request on the board, and its reply that waits for the person.
+const asked = (id: string, run: Partial<Message["run"]>): Message[] => [
+  {
+    at: age(id),
+    author: { id: "ana", kind: "person" },
+    conversationId: "dm",
+    id: `q-${id}`,
+    text: `Do ${id}`,
+  },
+  {
+    at: age(id) + 1,
+    author: { id: "lia", kind: "agent" },
+    conversationId: "dm",
+    id,
+    run: { replyTo: `q-${id}`, status: "done", steps: [], ...run },
+    text: "",
+  },
+];
+
+// What waits, on the server.
+interface Waiting {
+  approvals: Approval[];
+  changes: WikiChange[];
+  docDates: InboxDocDate[];
+  documents: InboxDoc[];
+  findings: WikiFinding[];
+  memories: Memory[];
+  messages: Message[];
+  proposals: InboxProposal[];
+  questions: Inbox["questions"];
+  skills: Skill[];
+}
+const NOTHING: Waiting = {
+  approvals: [],
+  changes: [],
+  docDates: [],
+  documents: [],
+  findings: [],
+  memories: [],
+  messages: [],
+  proposals: [],
+  questions: [],
+  skills: [],
+};
+let waiting = NOTHING;
+let people: Person[];
+let lia: Agent;
+const inboxNow = (): Inbox => ({
+  approvals: waiting.approvals,
+  docDates: waiting.docDates,
+  documents: waiting.documents,
+  proposals: waiting.proposals,
+  questions: waiting.questions,
+});
+let emit: (e: CoreEvent) => void = noop;
+// What the server was told, in order.
+const told = vi.fn<(method: Method, id: string, answer?: unknown) => void>();
+
+// Answered: it waits no more, and whoever has the page open hears so.
+const leaves = (
+  id: string,
+  list: "docDates" | "documents" | "proposals" | "questions"
+): void => {
+  waiting = {
+    ...waiting,
+    docDates: waiting.docDates.filter(
+      (d) => list !== "docDates" || d.date.id !== id
+    ),
+    documents: waiting.documents.filter(
+      (d) => list !== "documents" || d.doc.id !== id
+    ),
+    proposals: waiting.proposals.filter(
+      (p) => list !== "proposals" || p.id !== id
+    ),
+    questions: waiting.questions.filter(
+      (q) => list !== "questions" || q.id !== id
+    ),
+  };
+  emit({ inbox: inboxNow(), type: "inbox" });
+};
+const goesOn = (id: string): void => {
+  const reply = waiting.messages.find((m) => m.id === id);
+  if (reply?.run) {
+    emit({
+      message: { ...reply, run: { ...reply.run, status: "working" } },
+      type: "message",
+    });
+  }
+};
+const settleApproval = (id: string, state: Approval["state"]): void => {
+  const was = waiting.approvals.find((a) => a.id === id)!;
+  waiting = {
+    ...waiting,
+    approvals: waiting.approvals.filter((a) => a.id !== id),
+  };
+  emit({ approval: { ...was, state }, type: "approval" });
+  emit({ inbox: inboxNow(), type: "inbox" });
+  goesOn(id);
+};
+const forget = (id: string): void => {
+  waiting = {
+    ...waiting,
+    memories: waiting.memories.filter((m) => m.id !== id),
+  };
+  emit({ id, type: "memory_removed" });
+};
+const settleChange = (id: string): void => {
+  waiting = {
+    ...waiting,
+    changes: waiting.changes.filter((c) => c.id !== id),
+  };
+  emit({ type: "wiki" });
+};
+type Answers = {
+  [M in Method]?: (params: Params<M>) => Result<M>;
+};
+const answers: Answers = {
+  answerKeyRequest: ({ answer }) => {
+    told("answerKeyRequest", answer.id, answer.existing);
+    settleApproval(answer.id, "approved");
+  },
+  applyProposal: ({ messageId }) => {
+    told("applyProposal", messageId);
+    leaves(messageId, "proposals");
+    return { id: "made" };
+  },
+  cancelQuestion: ({ messageId }) => {
+    told("cancelQuestion", messageId);
+    leaves(messageId, "questions");
+    goesOn(messageId);
+  },
+  confirmMemory: ({ id }) => {
+    told("confirmMemory", id);
+    const was = waiting.memories.find((m) => m.id === id)!;
+    emit({ memory: { ...was, confirmedAt: Date.now() }, type: "memory" });
+  },
+  confirmQuestion: ({ id, ok }) => {
+    told("confirmQuestion", id, ok);
+    leaves(id, "questions");
+  },
+  decideApproval: ({ always, askEach, decision, id }) => {
+    const how = always === true ? "always" : decision;
+    told("decideApproval", id, askEach === true ? "each time" : how);
+    settleApproval(id, decision);
+  },
+  decideMemory: ({ accept, id }) => {
+    told("decideMemory", id, accept);
+    if (accept) {
+      const was = waiting.memories.find((m) => m.id === id)!;
+      emit({ memory: { ...was, state: "active" }, type: "memory" });
+    } else {
+      forget(id);
+    }
+  },
+  decideSkill: ({ approve, id }) => {
+    told("decideSkill", id, approve);
+    emit({ id, type: "skill_removed" });
+  },
+  dismissProposal: ({ messageId }) => {
+    told("dismissProposal", messageId);
+    leaves(messageId, "proposals");
+  },
+  docDateDismiss: ({ id }) => {
+    told("docDateDismiss", id);
+    leaves(id, "docDates");
+  },
+  docDecide: ({ id, ok }) => {
+    told("docDecide", id, ok);
+    leaves(id, "documents");
+    return doc(id);
+  },
+  docRemind: ({ id }) => {
+    told("docRemind", id);
+    leaves(id, "docDates");
+    return { routineId: "r" };
+  },
+  forgetMemory: ({ id }) => {
+    told("forgetMemory", id);
+    forget(id);
+  },
+  snapshot: () => {
+    const { postgres: _, ...snapshot } = postgresSnapshot(
+      {
+        agents: [lia],
+        boardReplies: [],
+        conversations: [
+          {
+            id: "dm",
+            kind: "dm",
+            members: ["lia"],
+            name: "lia",
+            owner: "ana",
+          },
+        ],
+        former: [],
+        managesAgents: true,
+        memories: waiting.memories,
+        messages: waiting.messages,
+        pendingDms: [],
+        people,
+        you: "ana",
+      },
+      { installation: "Casa", methods: [], name: "Ana", prefs: {} }
+    );
+    return {
+      ...snapshot,
+      approvals: waiting.approvals,
+      inbox: inboxNow(),
+      skills: waiting.skills,
+    };
+  },
+  tasks: () => [],
+  vaultKeys: () => [
+    {
+      agents: [],
+      approve: false,
+      createdAt: 1,
+      hint: "",
+      id: "k",
+      name: "KEY",
+      updatedAt: 1,
+    },
+  ],
+  wiki: () => ({
+    dir: "",
+    findings: waiting.findings.length,
+    graph: { edges: [], nodes: [] },
+    kinds: [],
+    log: [],
+    pages: [],
+    pending: waiting.changes.length,
+    recent: [],
+    server: true,
+    sources: 0,
+  }),
+  wikiApplyChange: ({ id }) => {
+    told("wikiApplyChange", id);
+    settleChange(id);
+    return { ...change(id), state: "applied" };
+  },
+  wikiChanges: ({ state }) => (state === "pending" ? waiting.changes : []),
+  wikiDismissFinding: ({ id }) => {
+    told("wikiDismissFinding", id);
+    waiting = {
+      ...waiting,
+      findings: waiting.findings.filter((f) => f.id !== id),
+    };
+    emit({ type: "wiki" });
+  },
+  wikiRefuseChange: ({ id }) => {
+    told("wikiRefuseChange", id);
+    settleChange(id);
+  },
+  wikiReview: () => ({ at: 1, findings: waiting.findings, running: false }),
+  wikiSources: () => [],
+};
+vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
+  ...(await original()),
+  call: async <M extends Method>(
+    method: M,
+    ...[params]: Params<M> extends undefined ? [] : [Params<M>]
+  ): Promise<Result<M>> => {
+    const answer: Answers[M] = answers[method];
+    if (answer === undefined) {
+      throw new Error(`Nothing answers ${method}`);
+    }
+    return await Promise.resolve(answer(params!));
+  },
+  connect: async (apply: typeof emit) => {
+    emit = apply;
+    await Promise.resolve();
+  },
+  disconnect: noop,
+}));
+
+const { createRoot } = await import("react-dom/client");
+const store = await import("../src/renderer/src/store");
+const { BoardPage } = await import("../src/renderer/src/components/Board");
+const { MemoryNotes } =
+  await import("../src/renderer/src/components/Conversation");
+const { MemoryPage } = await import("../src/renderer/src/components/Memory");
+const { InboxPage } = await import("../src/renderer/src/components/Pages");
+const { SkillsPage } = await import("../src/renderer/src/components/Skills");
+const { WikiView } = await import("../src/renderer/src/components/Wiki");
+const { Files } = await import("../src/renderer/src/components/leve/Files");
+const { Home } = await import("../src/renderer/src/components/leve/Home");
+const { SharedWaiting } =
+  await import("../src/renderer/src/components/leve/team/SharedWaiting");
+
+let root: Root;
+const button = (label: string): Element | undefined =>
+  [...document.querySelectorAll("button")].find(
+    (b) => b.textContent.trim() === label
+  );
+// `count`: which click of the same burst it is, as the browser tells it.
+const click = async (el: Element | undefined, count: number): Promise<void> => {
+  await act(async () => {
+    el!.dispatchEvent(
+      Object.assign(new window.Event("click", { bubbles: true }), {
+        detail: count,
+      })
+    );
+    await settled();
+  });
+};
+
+interface List {
+  // The agent, when something of its own is needed for the card.
+  agent?: Partial<Agent>;
+  // The button that answers, and what it tells the server.
+  answer: () => string;
+  // What opens the list on that page.
+  first?: () => string;
+  page: ReactNode;
+  // Whoever is there besides Ana.
+  others?: Person[];
+  says: [method: Method, answer?: unknown];
+  view?: Parameters<typeof store.navigate>[0];
+  waits: Partial<Waiting>;
+  what: string;
+}
+const show = async (list: List): Promise<void> => {
+  const { agent, first, others = [], page, view, waits } = list;
+  waiting = { ...NOTHING, ...waits };
+  people = [{ about: "", id: "ana", name: "Ana", role: "owner" }, ...others];
+  lia = { ...LIA, ...agent };
+  await act(async () => {
+    await store.start();
+  });
+  await act(async () => {
+    if (view) {
+      store.navigate(view);
+    }
+    root.render(page);
+    await settled();
+  });
+  if (first) {
+    await click(button(first()), 1);
+  }
+};
+const saidOf = ({ says: [method, ...answer] }: List, ids: readonly string[]) =>
+  ids.map((id) => [method, id, ...answer]);
+
+const leve: List[] = [
+  {
+    answer: () => L("ui.leve.home.goAhead2"),
+    page: <Home />,
+    says: ["decideApproval", "approved"],
+    waits: { approvals: IDS.map((id) => approval(id)) },
+    what: "In Leve, allowing a request",
+  },
+  {
+    answer: () => L("ui.leve.home.no"),
+    page: <Home />,
+    says: ["decideApproval", "refused"],
+    waits: { approvals: IDS.map((id) => approval(id, { highRisk: true })) },
+    what: "In Leve, refusing a request with no way back",
+  },
+  {
+    answer: () => L("ui.leve.home.notNow"),
+    page: <Home />,
+    says: ["decideApproval", "refused"],
+    waits: {
+      approvals: IDS.map((id) =>
+        approval(id, { account: "ana", tool: CONNECT_ACCOUNT })
+      ),
+    },
+    what: "In Leve, not connecting an account",
+  },
+  {
+    answer: () => L("ui.leve.home.keep"),
+    page: <Home />,
+    says: ["decideMemory", true],
+    waits: { memories: IDS.map((id) => memory(id)) },
+    what: "In Leve, keeping what a colleague noticed",
+  },
+  {
+    answer: () => L("ui.leve.home.noNeed"),
+    page: <Home />,
+    says: ["decideMemory", false],
+    waits: { memories: IDS.map((id) => memory(id)) },
+    what: "In Leve, leaving what a colleague noticed",
+  },
+  {
+    answer: () => L("ui.leve.home.keepItForNextTime"),
+    page: <Home />,
+    says: ["decideSkill", true],
+    waits: { skills: IDS.map(skill) },
+    what: "In Leve, keeping a way of doing it",
+  },
+  {
+    answer: () => L("ui.leve.home.noNeed"),
+    page: <Home />,
+    says: ["decideSkill", false],
+    waits: { skills: IDS.map(skill) },
+    what: "In Leve, leaving a way of doing it",
+  },
+  {
+    answer: () => L("ui.leve.files.keep"),
+    page: <Files tab="sabe" />,
+    says: ["decideMemory", true],
+    waits: { memories: IDS.map((id) => memory(id)) },
+    what: "In Leve's Files, keeping what the team noticed",
+  },
+  {
+    answer: () => L("ui.leve.files.no"),
+    page: <Files tab="sabe" />,
+    says: ["decideMemory", false],
+    waits: { memories: IDS.map((id) => memory(id)) },
+    what: "In Leve's Files, leaving what the team noticed",
+  },
+  {
+    answer: () => L("ui.leve.files.forget"),
+    page: <Files tab="sabe" />,
+    says: ["forgetMemory"],
+    waits: { memories: IDS.map((id) => memory(id, { state: "active" })) },
+    what: "In Leve's Files, forgetting what the team knows",
+  },
+  {
+    answer: () => L("ui.leve.team.sharedWaiting.approve"),
+    page: <SharedWaiting />,
+    says: ["docDecide", true],
+    waits: { documents: IDS.map(file) },
+    what: "In Leve's Files, approving a file",
+  },
+];
+
+const BIA: Person = { about: "", id: "bia", name: "Bia", role: "member" };
+const forYou = (
+  what: string,
+  answer: List["answer"],
+  says: List["says"],
+  waits: Partial<Waiting>,
+  more: Partial<List> = {}
+): List => ({ answer, page: <InboxPage />, says, waits, what, ...more });
+const approvals = (more?: Partial<Approval>): Partial<Waiting> => ({
+  approvals: IDS.map((id) => approval(id, more)),
+});
+const access = (args: Approval["args"]) =>
+  approvals({ args, tool: ACCESS_REQUEST });
+const asksFirst: Partial<List> = { agent: { askFirst: ["tracker"] } };
+const withBia: Partial<List> = { others: [BIA] };
+const refused: List["says"] = ["decideApproval", "refused"];
+const approved: List["says"] = ["decideApproval", "approved"];
+const always: List["says"] = ["decideApproval", "always"];
+const waitingReply = (status: "waiting_approval" | "waiting_input") =>
+  IDS.flatMap((id) => asked(id, { approvalId: id, status })).toReversed();
+
+const completo: List[] = [
+  forYou(
+    "Approving a call",
+    () => L("ui.conversation.approve"),
+    approved,
+    approvals()
+  ),
+  forYou(
+    "Approving a call for good",
+    () => L("ui.conversation.approveAndAlwaysAllow"),
+    always,
+    approvals()
+  ),
+  forYou(
+    "Approving a service's action for good",
+    () =>
+      L("ui.conversation.approveAndAlwaysAllowForgood", {
+        forGood: "GMAIL_SEND_EMAIL",
+      }),
+    always,
+    approvals({
+      args: { tools: [{ arguments: {}, tool_slug: "GMAIL_SEND_EMAIL" }] },
+      connectorId: "composio",
+      tool: "COMPOSIO_MULTI_EXECUTE_TOOL",
+    })
+  ),
+  forYou(
+    "Allowing one use",
+    () => L("ui.conversation.allowThisOnce"),
+    approved,
+    approvals(),
+    asksFirst
+  ),
+  forYou(
+    "Refusing one use",
+    () => L("ui.conversation.notNow"),
+    refused,
+    approvals(),
+    asksFirst
+  ),
+  forYou(
+    "Allowing every use",
+    () => L("ui.conversation.allowAlways"),
+    always,
+    approvals(),
+    asksFirst
+  ),
+  forYou(
+    "Giving a service to read",
+    () => L("ui.conversation.allowReading"),
+    approved,
+    access({ level: "read" })
+  ),
+  forYou(
+    "Giving a service",
+    () => L("ui.conversation.allowAlways"),
+    approved,
+    access({ level: "read_write" })
+  ),
+  forYou(
+    "Giving a service, asking each time",
+    () => L("ui.conversation.askEachUse"),
+    ["decideApproval", "each time"],
+    access({ level: "read_write" })
+  ),
+  forYou(
+    "Refusing a service",
+    () => L("ui.conversation.notNow"),
+    refused,
+    access({ level: "read" })
+  ),
+  forYou(
+    "Leaving an account for later",
+    () => L("ui.connectorStore.notNow"),
+    refused,
+    approvals({ account: "ana", tool: CONNECT_ACCOUNT })
+  ),
+  forYou(
+    "Giving a saved key",
+    () => L("ui.vault.giveItToWho", { who: "Lia" }),
+    ["answerKeyRequest", "k"],
+    approvals({ args: { name: "KEY" }, connectorId: COFRE })
+  ),
+  forYou(
+    "Refusing a key",
+    () => L("ui.vault.refuse"),
+    refused,
+    approvals({ args: { name: "KEY" }, connectorId: COFRE })
+  ),
+  forYou(
+    "Letting an agent ask someone",
+    () => L("ui.conversation.goAheadAndAskName", { name: "Bia" }),
+    ["confirmQuestion", true],
+    { questions: IDS.map((id) => question(id)) },
+    withBia
+  ),
+  forYou(
+    "Not letting an agent ask someone",
+    () => L("ui.conversation.dontAsk"),
+    ["confirmQuestion", false],
+    { questions: IDS.map((id) => question(id)) },
+    withBia
+  ),
+  forYou(
+    "Letting an agent ask someone to choose",
+    () => L("ui.conversation.goAheadAndAskName", { name: "Bia" }),
+    ["confirmQuestion", true],
+    { questions: IDS.map((id) => question(id, { decisions: DECISIONS })) },
+    withBia
+  ),
+  forYou(
+    "Not letting an agent ask someone to choose",
+    () => L("ui.conversation.dontAsk"),
+    ["confirmQuestion", false],
+    { questions: IDS.map((id) => question(id, { decisions: DECISIONS })) },
+    withBia
+  ),
+  forYou(
+    "Applying what someone asked for",
+    () => L("ui.tuca.apply"),
+    ["applyProposal"],
+    { proposals: IDS.map(proposal) },
+    withBia
+  ),
+  forYou(
+    "Discarding what someone asked for",
+    () => L("ui.tuca.discard"),
+    ["dismissProposal"],
+    { proposals: IDS.map(proposal) },
+    withBia
+  ),
+  forYou(
+    "Approving a document",
+    () => L("ui.docs.docStatus.approve"),
+    ["docDecide", true],
+    { documents: IDS.map(file) }
+  ),
+  forYou(
+    "Making a reminder of a date",
+    () => L("ui.docs.docInbox.createReminder"),
+    ["docRemind"],
+    { docDates: IDS.map(date) }
+  ),
+  forYou(
+    "Ignoring a date",
+    () => L("ui.docs.docInbox.ignore"),
+    ["docDateDismiss"],
+    { docDates: IDS.map(date) }
+  ),
+  {
+    answer: () => L("ui.memory.keep"),
+    first: () => L("ui.memory.review"),
+    page: <MemoryPage />,
+    says: ["decideMemory", true],
+    waits: { memories: IDS.map((id) => memory(id)) },
+    what: "Keeping a memory",
+  },
+  {
+    answer: () => L("ui.memory.discard"),
+    first: () => L("ui.memory.review"),
+    page: <MemoryPage />,
+    says: ["decideMemory", false],
+    waits: { memories: IDS.map((id) => memory(id)) },
+    what: "Discarding a memory",
+  },
+  {
+    answer: () => L("ui.memory.stillTrue2"),
+    first: () => L("ui.memory.review"),
+    page: <MemoryPage />,
+    says: ["confirmMemory"],
+    waits: { memories: IDS.map((id) => memory(id, { state: "active" })) },
+    what: "Saying an old memory is still true",
+  },
+  {
+    answer: () => L("ui.memory.forget"),
+    first: () => L("ui.memory.review"),
+    page: <MemoryPage />,
+    says: ["forgetMemory"],
+    waits: { memories: IDS.map((id) => memory(id, { state: "active" })) },
+    what: "Forgetting an old memory",
+  },
+  {
+    answer: () => L("ui.memory.forget"),
+    page: <MemoryPage />,
+    says: ["forgetMemory"],
+    waits: {
+      memories: IDS.map((id) =>
+        memory(id, { confirmedAt: Date.now() + age(id), state: "active" })
+      ),
+    },
+    what: "Forgetting a memory",
+  },
+  {
+    answer: () => L("ui.conversation.keep"),
+    page: <MemoryNotes ids={[...IDS]} />,
+    says: ["decideMemory", true],
+    waits: { memories: IDS.map((id) => memory(id)) },
+    what: "Keeping a memory from a reply",
+  },
+  {
+    answer: () => L("ui.conversation.discard"),
+    page: <MemoryNotes ids={[...IDS]} />,
+    says: ["decideMemory", false],
+    waits: { memories: IDS.map((id) => memory(id)) },
+    what: "Discarding a memory from a reply",
+  },
+  {
+    answer: () => L("ui.skills.skillProposal.approve"),
+    first: () => L("ui.skills.review"),
+    page: <SkillsPage />,
+    says: ["decideSkill", true],
+    waits: { skills: IDS.map(skill) },
+    what: "Approving a skill",
+  },
+  {
+    answer: () => L("ui.skills.skillProposal.refuse"),
+    first: () => L("ui.skills.review"),
+    page: <SkillsPage />,
+    says: ["decideSkill", false],
+    waits: { skills: IDS.map(skill) },
+    what: "Refusing a skill",
+  },
+  {
+    answer: () => L("ui.wiki.approve"),
+    page: <WikiView />,
+    says: ["wikiApplyChange"],
+    view: { kind: "wiki", tab: "pending" },
+    waits: { changes: IDS.map(change) },
+    what: "Approving a change to the wiki",
+  },
+  {
+    answer: () => L("ui.wiki.reject"),
+    page: <WikiView />,
+    says: ["wikiRefuseChange"],
+    view: { kind: "wiki", tab: "pending" },
+    waits: { changes: IDS.map(change) },
+    what: "Rejecting a change to the wiki",
+  },
+  {
+    answer: () => L("ui.wiki.dismiss"),
+    page: <WikiView />,
+    says: ["wikiDismissFinding"],
+    view: { kind: "wiki", tab: "review" },
+    waits: { findings: IDS.map(finding) },
+    what: "Dismissing what the wiki's review found",
+  },
+  {
+    answer: () => L("ui.board.approve"),
+    page: <BoardPage />,
+    says: approved,
+    waits: { ...approvals(), messages: waitingReply("waiting_approval") },
+    what: "Approving on the board",
+  },
+  {
+    answer: () => L("ui.board.refuse"),
+    page: <BoardPage />,
+    says: refused,
+    waits: { ...approvals(), messages: waitingReply("waiting_approval") },
+    what: "Refusing on the board",
+  },
+  {
+    answer: () => L("ui.board.notNow"),
+    page: <BoardPage />,
+    says: refused,
+    waits: {
+      ...approvals({ account: "ana", tool: CONNECT_ACCOUNT }),
+      messages: waitingReply("waiting_approval"),
+    },
+    what: "Leaving an account for later on the board",
+  },
+  {
+    answer: () => L("ui.board.cancel"),
+    page: <BoardPage />,
+    says: ["cancelQuestion"],
+    waits: {
+      messages: waitingReply("waiting_input"),
+      questions: IDS.map((id) =>
+        question(id, { askedTo: "ana", confirm: "yes", decisions: DECISIONS })
+      ),
+    },
+    what: "Cancelling a question on the board",
+  },
+];
+
+beforeEach(() => {
+  setLang("pt");
+  told.mockClear();
+  root = createRoot(document.querySelector("#root")!);
+});
+afterEach(async () => {
+  await focus(undefined);
+  await act(async () => {
+    root.unmount();
+    await Promise.resolve();
+  });
+});
+
+describe.each([...leve, ...completo])("$what", (list) => {
+  it("answers one with a double click, and leaves the one that came up", async () => {
+    await show(list);
+    await click(button(list.answer()), 1);
+    expect(told.mock.calls).toStrictEqual(saidOf(list, ["one"]));
+    await click(button(list.answer()), 2);
+    expect(told.mock.calls).toStrictEqual(saidOf(list, ["one"]));
+    expect(button(list.answer())).toBeDefined();
+  });
+
+  it("answers both with a click of its own on each", async () => {
+    await show(list);
+    await click(button(list.answer()), 1);
+    await click(button(list.answer()), 1);
+    expect(told.mock.calls).toStrictEqual(saidOf(list, IDS));
+  });
+
+  it.each(["Enter", " "])("answers with the key %j", async (key) => {
+    await show(list);
+    await focus(button(list.answer()));
+    await press(key);
+    await focus(button(list.answer()));
+    await press(key);
+    expect(told.mock.calls).toStrictEqual(saidOf(list, IDS));
+  });
+});
