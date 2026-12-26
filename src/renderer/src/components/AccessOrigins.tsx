@@ -7,8 +7,11 @@ import type { Agent, Conversation } from '../../../shared/types'
 import { call } from '../rpc'
 import { serves } from '../served'
 import { useStore } from '../store'
+import { LoadFailed } from './agent-answer'
 import { Modal } from './Modal'
 import { found } from './teams-data'
+
+export { LoadFailed } from './agent-answer'
 
 // Lists longer than this get a search field.
 export const LONG_LIST = 8
@@ -20,31 +23,20 @@ export const channelNames = (list: Pick<Conversation, 'id' | 'name' | 'kind' | '
 function useEffectiveAccess(personId: string, on = true) {
   const people = useStore((s) => s.people)
   const [read, setRead] = useState<EffectiveAccess | null>(null)
-  const [failed, setFailed] = useState(false)
+  const [lost, setLost] = useState(0)
   const [tries, setTries] = useState(0)
   useEffect(() => {
     if (!on) return
     let live = true
     void call('effectiveAccess', { personId }).then(
-      (a) => live && (setRead(a), setFailed(false)),
-      () => live && (setRead(null), setFailed(true))
+      (a) => live && (setRead(a), setLost(0)),
+      () => live && (setRead(null), setLost((n) => n + 1))
     )
     return () => {
       live = false
     }
   }, [personId, people, tries, on])
-  return { read, failed, retry: () => setTries((n) => n + 1) }
-}
-
-export function LoadFailed({ retry }: { retry: () => void }): ReactNode {
-  return (
-    <p role="alert" className="note note--error">
-      {L('ui.peopleRoles.couldntLoad')}{' '}
-      <button className="text-btn" onClick={retry}>
-        {L('ui.peopleRoles.tryAgain')}
-      </button>
-    </p>
-  )
+  return { read, lost, retry: () => setTries((n) => n + 1) }
 }
 
 export function SearchField({ label, value, onChange, autoFocus }: { label: string; value: string; onChange: (q: string) => void; autoFocus?: boolean }): ReactNode {
@@ -83,18 +75,18 @@ function Grants({ title, grants, names, q }: { title: string; grants: AccessGran
 
 // `partial`: a manager reads only what the teams they manage give, and the window says so.
 function AccessOriginsDialog({ id, name, self, partial, onClose }: { id: string; name: string; self: boolean; partial: boolean; onClose: () => void }): ReactNode {
-  const { read, failed, retry } = useEffectiveAccess(id)
+  const { read, lost, retry } = useEffectiveAccess(id)
   const agents = useStore((s) => s.agents)
   const conversations = useStore((s) => s.conversations)
   const [q, setQ] = useState('')
   const all = [...(read?.agents ?? []), ...(read?.channels ?? [])]
   const why = all.flatMap((g) => g.origins).find((o) => o.from === 'role' || o.from === 'all')?.from
   const lead = partial ? L('ui.teams.partialAccess') : why === 'role' ? L('ui.teams.seesAllByRole') : why === 'all' ? L('ui.teams.seesAllUnlimited') : L('ui.teams.seesByOrigin')
+  const title = self ? L('ui.teams.whatYouSee') : L('ui.personAccess.whatNameSees', { name })
   return (
-    <Modal title={self ? L('ui.teams.whatYouSee') : L('ui.personAccess.whatNameSees', { name })} className="access-dialog" onClose={onClose}>
-      {failed ? (
-        <LoadFailed retry={retry} />
-      ) : !read ? (
+    <Modal title={title} className="access-dialog" onClose={onClose}>
+      <LoadFailed lost={lost} name={title} retry={retry} />
+      {lost ? null : !read ? (
         <p role="status" className="muted small">{L('ui.account.loading')}</p>
       ) : (
         <>
@@ -126,21 +118,24 @@ export function AccessOriginsButton({ person, self = false, partial = false, chi
 // Beside the selection being edited: what the person's teams give, which saving that selection doesn't touch.
 export function TeamAdds({ personId }: { personId: string }): ReactNode {
   const on = serves('effectiveAccess')
-  const { read, failed, retry } = useEffectiveAccess(personId, on)
+  const { read, lost, retry } = useEffectiveAccess(personId, on)
   const agents = useStore((s) => s.agents)
   const conversations = useStore((s) => s.conversations)
   if (!on) return null
-  if (failed) return <LoadFailed retry={retry} />
   const byTeam = (grants: AccessGrant[] = []): AccessGrant[] =>
     grants.map((g) => ({ ...g, origins: g.origins.filter((o) => o.from === 'team') })).filter((g) => g.origins.length)
   const [given, rooms] = [byTeam(read?.agents), byTeam(read?.channels)]
-  if (!given.length && !rooms.length) return null
   return (
-    <div className="teams__adds" role="group" aria-label={L('ui.teams.teamsAlsoGive')}>
-      <span className="field__label">{L('ui.teams.teamsAlsoGive')}</span>
-      <span className="hint">{L('ui.teams.savingKeepsTeams')}</span>
-      {rooms.length > 0 && <Grants title={L('ui.personAccess.channels')} grants={rooms} names={channelNames(conversations)} q="" />}
-      {given.length > 0 && <Grants title={L('ui.people.agents')} grants={given} names={agentNames(agents)} q="" />}
-    </div>
+    <>
+      <LoadFailed lost={lost} name={L('ui.teams.title')} retry={retry} />
+      {given.length + rooms.length > 0 && (
+        <div className="teams__adds" role="group" aria-label={L('ui.teams.teamsAlsoGive')}>
+          <span className="field__label">{L('ui.teams.teamsAlsoGive')}</span>
+          <span className="hint">{L('ui.teams.savingKeepsTeams')}</span>
+          {rooms.length > 0 && <Grants title={L('ui.personAccess.channels')} grants={rooms} names={channelNames(conversations)} q="" />}
+          {given.length > 0 && <Grants title={L('ui.people.agents')} grants={given} names={agentNames(agents)} q="" />}
+        </div>
+      )}
+    </>
   )
 }

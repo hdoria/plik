@@ -80,7 +80,13 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
         const at = all.findIndex((one) => one.isSameNode(document.activeElement))
         const inside = card.current.contains(document.activeElement)
         const next = e.shiftKey ? all.at(at <= 0 ? -1 : at - 1) : all[(at + 1) % all.length]
-        if (!next || (inside && (at === -1 || (card.current.contains(next) && all.indexOf(next) === at + (e.shiftKey ? -1 : 1))))) return
+        // On words left where a button was, which Tab doesn't stop at, the browser goes on from there while the window
+        // still has a stop that way. On what isn't known here, such as a fold's words, it always does.
+        const places = [...card.current.querySelectorAll<HTMLElement>(`${FOCUSABLE}, [tabindex="-1"]`)]
+        const here = places.findIndex((one) => one.isSameNode(document.activeElement))
+        const ahead = e.shiftKey ? places.slice(0, here) : places.slice(here + 1)
+        const goesOn = at === -1 && (here === -1 || ahead.some((one) => one.matches(FOCUSABLE)))
+        if (!next || (inside && (goesOn || (at !== -1 && card.current.contains(next) && all.indexOf(next) === at + (e.shiftKey ? -1 : 1))))) return
         e.preventDefault()
         next.focus()
       }
