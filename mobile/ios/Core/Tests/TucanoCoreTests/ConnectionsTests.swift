@@ -353,7 +353,7 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         let old = try #require(opening.ask())
         opening.leave()
         let now = try #require(opening.ask())
-        #expect(opening.answered(old, page, manages: true) == nil)
+        #expect(opening.answered(old, page, manages: true) == nil && !opening.failed(old))
         #expect(opening.ask() == nil) // the one of now is still on its way
         #expect(opening.answered(now, page, manages: false) == nil)
         // The Store lets go of what was asked in another session.

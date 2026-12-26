@@ -332,6 +332,7 @@ describe("opening the service's page", () => {
     opening.leave()
     const now = opening.ask()!
     expect(opening.answered(old, page, true)).toBeNull()
+    expect(opening.failed(old)).toBe(false)
     expect(opening.ask()).toBeNull() // the one of now is still on its way
     expect(opening.answered(now, page, false)).toBeNull()
     // The Store lets go of what was asked in another session.
