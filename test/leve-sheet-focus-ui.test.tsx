@@ -44,6 +44,12 @@ Object.assign(window.HTMLElement.prototype, {
   focus(this: HTMLElement) {
     focusOn(this);
   },
+  // Nor does it know whether the focus shows. From the keyboard, it does.
+  matches(this: Element, selector: string) {
+    return selector === ":focus-visible"
+      ? this === active()
+      : window.Element.prototype.matches.call(this, selector);
+  },
 });
 const active = (): Element =>
   focused?.isConnected === true && !focused.hasAttribute("disabled")

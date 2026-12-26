@@ -8,7 +8,7 @@ const TAKES =
   ":is(a[href], button, input, select, textarea, [tabindex]):not(:disabled)";
 
 type Held = Partial<
-  Record<"altKey" | "ctrlKey" | "metaKey" | "shiftKey", boolean>
+  Record<"altKey" | "ctrlKey" | "metaKey" | "repeat" | "shiftKey", boolean>
 >;
 
 export interface Keyboard {
