@@ -15,7 +15,7 @@ import type {
 import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
-import { serves } from "../served";
+import { onPostgres, serves } from "../served";
 import { agentById, navigate, personName, toast, useStore } from "../store";
 import { Answered, OneVoice, useAnswer } from "./agent-answer";
 import { message } from "./Invite";
@@ -599,7 +599,7 @@ export const MemoriesOfAgents = ({
       {L("ui.memory.noMemoryWith")} “{words}”.
     </p>
   );
-  if (!shown || !serves("agentMemories")) {
+  if (!shown || !onPostgres() || !serves("agentMemories")) {
     return nowhere;
   }
   return (
