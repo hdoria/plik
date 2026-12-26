@@ -1,4 +1,4 @@
-// The heads of plain http, as the way out reads them (way-out.ts). Only heads:
+// The heads of plain http, as the way out reads them (leading.ts). Only heads:
 // they are short, and what follows one goes by as it came. A parser of whole
 // messages makes several objects for each piece of a body, and the code in a box
 // and the sites choose how small the pieces are.

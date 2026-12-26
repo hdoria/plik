@@ -6,6 +6,7 @@
 import { boxesAt } from "./boxes.ts";
 import { checked } from "./closed.ts";
 import { rangesOf } from "./kept.ts";
+import { outsAt } from "./outs.ts";
 import { serve } from "./serve.ts";
 import { serverUrl } from "./wire.ts";
 
@@ -19,6 +20,13 @@ async function check(): Promise<boolean> {
   for (const [i, { kind, name }] of boxes.entries()) {
     say(`${kind} ${name}: ${found[i]?.says}`);
   }
+  await Promise.all(
+    outsAt("/outs").map(async (out) => {
+      if (await out.isThere()) {
+        say(`${out.kind} ${out.name}: has a way out`);
+      }
+    })
+  );
   if (boxes.length === 0) {
     say("There are no boxes");
   }
@@ -57,7 +65,15 @@ async function work(): Promise<boolean> {
       stop.abort();
     });
   }
-  await serve({ boxes, key, refused, say, signal: stop.signal, url });
+  await serve({
+    boxes,
+    key,
+    outs: outsAt("/outs"),
+    refused,
+    say,
+    signal: stop.signal,
+    url,
+  });
   return true;
 }
 

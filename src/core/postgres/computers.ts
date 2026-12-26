@@ -397,7 +397,7 @@ export class PostgresComputers {
   }
 
   // Whether an answer may have the internet on its own, asked the same way. Away:
-  // it could, but no computer is connected now.
+  // it could, but no computer connected now has a way out.
   async network(
     c: PoolClient,
     who: ComputerUser
@@ -405,12 +405,14 @@ export class PostgresComputers {
     if (this.o.network !== true || !(await mayCompute(c, who))) {
       return "no";
     }
-    return this.o.runners.has(CODE) ? "yes" : "away";
+    return this.o.runners.has(CODE, true) ? "yes" : "away";
   }
 
-  // Whether one would open now for an answer to this person.
+  // Whether one with the internet would open now for an answer to this person.
   isFree(personId: string): boolean {
-    return !this.holdsOne(personId) && this.o.runners.withRoom(CODE).length > 0;
+    return (
+      !this.holdsOne(personId) && this.o.runners.withRoom(CODE, true).length > 0
+    );
   }
 
   private holdsOne(personId: string): boolean {
@@ -477,20 +479,21 @@ export class PostgresComputers {
     }
   ): Promise<Computer> {
     const { runners } = this.o;
-    let last = new JobError(runners.without(CODE));
-    for (const [runner, line] of runners.withRoom(CODE)) {
+    const network = o.network === true;
+    let last = new JobError(runners.without(CODE, network));
+    for (const [runner, line] of runners.withRoom(CODE, network)) {
       const computer = this.on(
         runner,
         line,
         async (c) =>
           (await mayCompute(c, who)) && (await (o.permit?.(c) ?? true)),
-        { ...o, network: o.network === true ? networkFor(who) : undefined }
+        { ...o, network: network ? networkFor(who) : undefined }
       );
       try {
         // oxlint-disable-next-line no-await-in-loop -- the next one only if this one had no room
         await computer.start(LIFE_MS);
         // oxlint-disable-next-line no-await-in-loop -- as above
-        await this.used(who, runner, o.network === true);
+        await this.used(who, runner, network);
         return computer;
       } catch (error) {
         computer.close();

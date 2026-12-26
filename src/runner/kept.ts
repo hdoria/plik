@@ -2,18 +2,18 @@
 // ones that aren't of the internet.
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import type { BlockList } from "node:net";
 
-import { blocks, family } from "../shared/public-address.ts";
+import { family } from "../shared/public-address.ts";
 import { Names } from "./names.ts";
 import type { Address } from "./names.ts";
+import type { Range } from "./out-protocol.ts";
 
 const KEPT_MS = 30_000;
 
 // "203.0.113.7, 2001:db8::/32", as whoever runs the link writes them.
 // Undefined: one of them isn't an address.
-export function rangesOf(text: string): [string, number][] | undefined {
-  const ranges: [string, number][] = [];
+export function rangesOf(text: string): Range[] | undefined {
+  const ranges: Range[] = [];
   for (const one of text.split(/[\s,]+/u).filter(Boolean)) {
     const [net = "", bits, more] = one.split("/");
     const most = isIP(net) === 6 ? 128 : 32;
@@ -38,9 +38,9 @@ export const plainName = (name: string): string =>
   name.toLowerCase().replace(/\.$/u, "");
 
 export interface KeptFrom {
-  addresses: BlockList;
   // As plainName writes them.
   names: ReadonlySet<string>;
+  ranges: Range[];
 }
 
 // What a name leads to. system: undefined when nobody knows it.
@@ -62,7 +62,7 @@ export class Kept {
   private readonly o: {
     // By whom the link calls the server. Without its address nothing goes out.
     own: string;
-    ranges: [string, number][];
+    ranges: Range[];
     // For tests: who looks up, in each way.
     asSite?: ((host: string) => Promise<Address[] | "unable">) | undefined;
     lookup?: ((host: string) => Promise<Address[]>) | undefined;
@@ -88,13 +88,13 @@ export class Kept {
     }
     const all = found
       .flatMap(({ asSite, system: known = [] }) => [...known, ...asSite])
-      .map(({ address }): [string, number] => [
+      .map(({ address }): Range => [
         address,
         family(address) === "ipv6" ? 128 : 32,
       ]);
     return {
-      addresses: blocks([...ranges, ...all]),
       names: new Set(names.map(plainName)),
+      ranges: [...ranges, ...all],
     };
   }
 
