@@ -127,6 +127,22 @@ export const OneVoice = ({ children }: { children: ReactNode }): ReactNode => {
 
 const LostFocus = createContext<RefObject<boolean> | undefined>(undefined);
 
+// For what may leave the page with the focus on it, or in it: the place around it
+// (Place, WhatCame) has the focus then. React calls what this returns just before
+// it takes the element off the page, the last moment the browser still says where
+// the focus is.
+export const useLeaving = (): ((el: HTMLElement | null) => () => void) => {
+  const lost = useContext(LostFocus);
+  return useCallback(
+    (el: HTMLElement | null) => () => {
+      if (lost !== undefined && el?.contains(document.activeElement) === true) {
+        lost.current = true;
+      }
+    },
+    [lost]
+  );
+};
+
 // True for the moment "Try again" leaves the page with the focus, which would go
 // back to the top: it goes to `to` instead. Whoever had already gone elsewhere
 // stays there.
@@ -138,6 +154,8 @@ const useLostFocus = (
   useLayoutEffect(() => {
     if (lost.current) {
       lost.current = false;
+      // What left without a failure found no place for the focus yet.
+      to.current?.setAttribute("tabindex", "-1");
       to.current?.focus({ preventScroll: true });
     }
   });
@@ -190,7 +208,7 @@ export const NoAnswerCame = ({
   text = L("ui.agentPage.couldntLoad"),
   tryAgain = L("ui.peopleRoles.tryAgain"),
 }: Failure & Pick<Answer<unknown>, "lost" | "onRetry">): ReactNode => {
-  const lost = useContext(LostFocus);
+  const button = useLeaving();
   const asked = useRef(false);
   const [said, sayAgain] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
@@ -200,16 +218,6 @@ export const NoAnswerCame = ({
     }
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- it says that another one was lost
   }, [times]);
-  // React calls what this returns just before it takes the button off the page,
-  // the last moment the browser still says where the focus is.
-  const button = useCallback(
-    (el: HTMLButtonElement) => () => {
-      if (lost !== undefined && el === document.activeElement) {
-        lost.current = true;
-      }
-    },
-    [lost]
-  );
   return (
     <p className={className} role="alert">
       {/* The same words are only heard again when they are put there again. The button stays, with the focus. */}
