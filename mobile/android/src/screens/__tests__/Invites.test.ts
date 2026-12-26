@@ -103,10 +103,37 @@ describe('inviting someone', () => {
   beforeEach(() => {
     screen = h(InviteMaker, { onDismiss: () => (closed += 1) })
   })
-  const create = async () => {
-    only(await shown(), 'FormSheet').props.onConfirm!()
+  const email = (all: Piece[]): Piece | undefined => of(all, 'FormField').find((p) => p.props.placeholder === 'E-mail')
+  const filled = async (): Promise<Piece[]> => {
+    email(await shown())!.props.onValueChange!('lia@example.com')
     return shown()
   }
+  const create = async () => {
+    only(await filled(), 'FormSheet').props.onConfirm!()
+    return shown()
+  }
+
+  test('the address comes first and is required, and the server\'s no about it is said there', async () => {
+    let all = await shown()
+    expect(of(all, 'FormField')[0]).toBe(email(all))
+    expect(only(all, 'FormSheet').props.confirmEnabled).toBe(false)
+    answers.invitePerson = [no(false, 'email-taken'), no(false, 'limit')]
+    all = await create()
+    expect(only(all, 'FormError').props.text).toBe('Não pode')
+    expect((phone.store as { problem: unknown }).problem).toBeNull()
+    all = await filled()
+    expect(of(all, 'FormError')).toEqual([])
+    only(all, 'FormSheet').props.onConfirm!()
+    expect(of(await shown(), 'FormError')).toEqual([])
+    expect((phone.store as { problem: unknown }).problem).toBe('Não pode')
+  })
+
+  test('a server that sends no email asks for none', async () => {
+    change({ serves: (m: string) => m !== 'myEmail' })
+    const all = await shown()
+    expect(email(all)).toBeUndefined()
+    expect(only(all, 'FormSheet').props.confirmEnabled).toBe(true)
+  })
 
   test('the form waits for the live snapshot and for the rights the server says', async () => {
     change({ loaded: false })
@@ -136,7 +163,7 @@ describe('inviting someone', () => {
 
   test('two taps make one, whose link says what it gives and goes only where the person sends it', async () => {
     answers.openInvites = [row('h9', { name: 'Ana Prado', about: 'financeiro', teams: ['Comercial'] })]
-    const form = only(await shown(), 'FormSheet')
+    const form = only(await filled(), 'FormSheet')
     form.props.onConfirm!()
     form.props.onConfirm!() // before the next drawing
     const all = await shown()

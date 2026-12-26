@@ -301,7 +301,7 @@ function Access({ allowed }: { allowed: readonly string[] }): ReactNode {
 export function AgentComputersCard(): ReactNode {
   const rev = useStore((s) => s.computersRev);
   const [view, setView] = useState<ComputersView | null>(null);
-  const [unread, setUnread] = useState(false);
+  const [lost, setLost] = useState(0);
   const [tries, setTries] = useState(0);
   const [connecting, setConnecting] = useState(false);
   useEffect(() => {
@@ -311,11 +311,11 @@ export function AgentComputersCard(): ReactNode {
         const found = await call("agentComputers");
         if (live) {
           setView(found);
-          setUnread(false);
+          setLost(0);
         }
       } catch {
         if (live) {
-          setUnread(true);
+          setLost((n) => n + 1);
         }
       }
     };
@@ -347,14 +347,14 @@ export function AgentComputersCard(): ReactNode {
       )}
       title={L("ui.computers.title")}
     >
-      {unread && (
-        <LoadFailed
-          retry={() => {
-            setTries((n) => n + 1);
-          }}
-        />
-      )}
-      {view === null && !unread && (
+      <LoadFailed
+        lost={lost}
+        name={L("ui.computers.title")}
+        retry={() => {
+          setTries((n) => n + 1);
+        }}
+      />
+      {view === null && lost === 0 && (
         <p className="muted small" role="status">
           {L("ui.account.loading")}
         </p>

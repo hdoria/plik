@@ -414,7 +414,7 @@ test("tells which request the app had when it asks for another code, invite or n
   asks.mockResolvedValue(SENT);
   for (const flow of [SECRET, SECRET + BIAS.shown]) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
-    await app().ask("caio@example.com", "en", flow);
+    await app().ask("caio@example.com", "en", { flow });
     expect(asks.mock.lastCall?.[1]).toBe(SECRET);
   }
 });

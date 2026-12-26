@@ -174,7 +174,7 @@ Only `1` turns it on. Both Compose files pass it to the server: from `.env` besi
 - **Afterwards.** The [team's history](postgres-team-history.md) says who approved the internet for an answer of which agent, and which computer was used with it, never why. The reason stays with the request (`tool_approvals.args`) and goes when the conversation does. A later request to a connected service in that conversation says that something from outside may have been read before.
 - **On a phone** the card doesn't show yet. It waits, and is decided on the computer.
 
-Migration `0104_agent_asks_network.sql` keeps on the reply that it had the internet, which only an attempt that answers an approval can have, and adds the end `approval-late`.
+Migration `0105_agent_asks_network.sql` keeps on the reply that it had the internet, which only an attempt that answers an approval can have, and adds the end `approval-late`.
 
 ## In an answer
 

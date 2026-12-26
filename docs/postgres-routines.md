@@ -97,6 +97,15 @@ The phrase is recognized in Portuguese, English and Turkish, whatever the case, 
 - **It is the agent's word.** An agent that answers only the phrase all the same ends the run quietly, and the server can't tell. One that asks for a page or a search anyway gets `not_available`, which counts as a lookup it didn't get: that run is posted.
 - **The routine's page doesn't mention it.** The page lists only what a run can look up, and the web is never there, for any routine. A line about it would be on every routine of an agent with the web on, and most don't need it. The run says it where it matters.
 
+#### Before there is a routine
+
+An agent [proposes routines](postgres-agents.md#a-routine-in-the-persons-dm) in the DM of whoever asks. "Tell me every day if this page changed" would be approved there and never work. So an agent with its web on is told in that DM that routines don't use the web, and to say so instead of proposing one that needs it (`routineRule` in `src/core/postgres/web-use.ts`).
+
+- **In every round of the answer.** Once it opened the page it can't propose anything in that answer, and without the notice it told the person to ask for the routine again in another message.
+- **With a connected service that can get it,** the agent proposes the routine with the service. It does so before looking anything up, because an answer that looked something up proposes no routine. So it goes by the service's name, and the run finds out what the service does. Once it opened a page, the answer has no service any more. It is told their names, and asks the person to send the request again.
+- **Who isn't told:** an agent without the web, and one that can't propose a routine there: in a channel, in a routine's run and in another attempt at an answer.
+- **It is the agent's word** here too. The server doesn't read the request, and a person can still write such a routine in the editor.
+
 ### A source that went
 
 Someone takes the wiki or a connected service from the agent, or lets into the channel a person who can't read a folder. The runs that used it aren't offered it any more, and nobody tells the agent, so they would go on ending with nothing new.

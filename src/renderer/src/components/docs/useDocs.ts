@@ -32,6 +32,8 @@ export interface DocsState {
   tree: DocsTree | null // null until the first answer; kept while a newer one comes
   loading: boolean
   error: string | null
+  // How many times it failed, 0 once an answer comes.
+  lost: number
   retry: () => void
 }
 
@@ -39,6 +41,7 @@ export function useDocs(): DocsState {
   const rev = useStore((s) => s.docsRev)
   const [tree, setTree] = useState<DocsTree | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [fails, setFails] = useState(0)
   const [again, setAgain] = useState(0)
   useEffect(() => {
     let alive = true
@@ -49,13 +52,14 @@ export function useDocs(): DocsState {
         if (!alive) return
         if (onPostgres()) setTree(null)
         setError(message(e))
+        setFails((n) => n + 1)
       }
     )
     return () => {
       alive = false
     }
   }, [rev, again])
-  return { tree, loading: !tree && !error, error, retry: () => setAgain((n) => n + 1) }
+  return { tree, loading: !tree && !error, error, lost: error === null ? 0 : fails, retry: () => setAgain((n) => n + 1) }
 }
 
 // The artifacts kept as documents (artifact id → its document), for "Guardado em…" in the chat.

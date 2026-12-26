@@ -103,6 +103,7 @@
    {
     "about": "Email, drafts and labels",
     "app": "google",
+    "auth": "oauth",
     "category": "google",
     "fields": [],
     "id": "gmail",
@@ -111,6 +112,7 @@
    {
     "about": "Events, invites and free time",
     "app": "google",
+    "auth": "oauth",
     "category": "google",
     "fields": [],
     "id": "google-calendar",
@@ -119,6 +121,7 @@
    {
     "about": "Find, read and create files",
     "app": "google",
+    "auth": "oauth",
     "category": "google",
     "fields": [],
     "id": "google-drive",
@@ -127,6 +130,7 @@
    {
     "about": "Read, create and edit documents",
     "app": "google",
+    "auth": "oauth",
     "category": "google",
     "fields": [],
     "id": "google-docs",
@@ -135,6 +139,7 @@
    {
     "about": "Read, create and edit spreadsheets",
     "app": "google",
+    "auth": "oauth",
     "category": "google",
     "fields": [],
     "id": "google-sheets",
@@ -142,6 +147,7 @@
    },
    {
     "about": "Issues, projects and cycles",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "linear",
@@ -149,6 +155,7 @@
    },
    {
     "about": "Errors and crashes in production",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "sentry",
@@ -156,6 +163,7 @@
    },
    {
     "about": "Errors, logs, traces and product analytics",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "logbrew",
@@ -163,6 +171,7 @@
    },
    {
     "about": "Deploys, logs and projects",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "vercel",
@@ -170,6 +179,7 @@
    },
    {
     "about": "Workers, DNS and storage",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "cloudflare",
@@ -177,6 +187,7 @@
    },
    {
     "about": "Postgres databases, branches and migrations",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "neon",
@@ -184,6 +195,7 @@
    },
    {
     "about": "Postgres databases, tables, migrations and Edge Functions",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "supabase",
@@ -191,6 +203,7 @@
    },
    {
     "about": "Prisma Postgres databases",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "prisma",
@@ -198,6 +211,7 @@
    },
    {
     "about": "Sites, deploys and logs",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "netlify",
@@ -205,6 +219,7 @@
    },
    {
     "about": "Services, deploys and logs",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "railway",
@@ -212,6 +227,7 @@
    },
    {
     "about": "Bug reports with video and logs",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "jam",
@@ -219,6 +235,7 @@
    },
    {
     "about": "Known security vulnerabilities, by package and by CVE",
+    "auth": "none",
     "category": "dev",
     "fields": [],
     "id": "cve-now",
@@ -226,6 +243,7 @@
    },
    {
     "about": "Repositories, issues and pull requests",
+    "auth": "token",
     "category": "dev",
     "fields": [
      {
@@ -241,6 +259,7 @@
    },
    {
     "about": "Repositories, issues and merge requests",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "gitlab",
@@ -248,6 +267,7 @@
    },
    {
     "about": "Problems, logs and metrics in production",
+    "auth": "token",
     "category": "dev",
     "fields": [
      {
@@ -271,6 +291,7 @@
    {
     "about": "Messages, channels, canvases and lists",
     "app": "slack",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "slack",
@@ -278,6 +299,7 @@
    },
    {
     "about": "Pages, databases and docs",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "notion",
@@ -285,6 +307,7 @@
    },
    {
     "about": "Jira issues and Confluence pages",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "atlassian",
@@ -292,6 +315,7 @@
    },
    {
     "about": "Boards, lists and cards",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "trello",
@@ -299,6 +323,7 @@
    },
    {
     "about": "Boards, items and updates",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "monday",
@@ -306,6 +331,7 @@
    },
    {
     "about": "Tasks, docs and goals",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "clickup",
@@ -313,6 +339,7 @@
    },
    {
     "about": "Personal tasks and projects",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "todoist",
@@ -320,6 +347,7 @@
    },
    {
     "about": "Tasks, lists and habits",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "ticktick",
@@ -327,6 +355,7 @@
    },
    {
     "about": "Notes from your meetings",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "granola",
@@ -334,6 +363,7 @@
    },
    {
     "about": "Product analytics, flags and errors",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "posthog",
@@ -341,6 +371,7 @@
    },
    {
     "about": "Payments, customers and subscriptions",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "stripe",
@@ -348,6 +379,7 @@
    },
    {
     "about": "App subscriptions",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "revenuecat",
@@ -355,6 +387,7 @@
    },
    {
     "about": "Payments and invoices",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "paypal",
@@ -362,6 +395,7 @@
    },
    {
     "about": "Sales, payments and inventory",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "square",
@@ -369,6 +403,7 @@
    },
    {
     "about": "Support conversations and customers",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "intercom",
@@ -376,6 +411,7 @@
    },
    {
     "about": "Bases and tables",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "airtable",
@@ -383,6 +419,7 @@
    },
    {
     "about": "Queries and Cortex agents",
+    "auth": "token",
     "category": "business",
     "fields": [
      {
@@ -424,6 +461,7 @@
    },
    {
     "about": "Questions, dashboards and queries",
+    "auth": "oauth",
     "category": "business",
     "fields": [
      {
@@ -439,6 +477,7 @@
    },
    {
     "about": "Actions across thousands of apps",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "zapier",
@@ -446,6 +485,7 @@
    },
    {
     "about": "Your data goes through Composio · hundreds of apps with nothing to set up",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "composio",
@@ -454,6 +494,7 @@
    },
    {
     "about": "Designs, templates and exports",
+    "auth": "oauth",
     "category": "design",
     "fields": [],
     "id": "canva",
@@ -461,6 +502,7 @@
    },
    {
     "about": "Sites, pages and CMS",
+    "auth": "oauth",
     "category": "design",
     "fields": [],
     "id": "webflow",
@@ -468,6 +510,7 @@
    },
    {
     "about": "Files, frames, components and variables",
+    "auth": "oauth",
     "category": "design",
     "fields": [],
     "id": "figma",
@@ -476,6 +519,7 @@
    },
    {
     "about": "Sites and stores",
+    "auth": "oauth",
     "category": "design",
     "fields": [],
     "id": "wix",
@@ -483,6 +527,7 @@
    },
    {
     "about": "Up-to-date library docs",
+    "auth": "none",
     "category": "research",
     "fields": [],
     "id": "context7",
@@ -490,6 +535,7 @@
    },
    {
     "about": "Models, datasets and Spaces",
+    "auth": "none",
     "category": "research",
     "fields": [],
     "id": "huggingface",
@@ -497,6 +543,7 @@
    },
    {
     "about": "Web search",
+    "auth": "none",
     "category": "research",
     "fields": [],
     "id": "exa",
@@ -504,6 +551,7 @@
    },
    {
     "about": "Web search and pages as Markdown",
+    "auth": "none",
     "category": "research",
     "fields": [],
     "id": "keenable",
@@ -511,6 +559,7 @@
    },
    {
     "about": "Wallet and crypto",
+    "auth": "oauth",
     "category": "finance",
     "fields": [],
     "id": "coinbase",
@@ -518,6 +567,7 @@
    },
    {
     "about": "Stocks and investments",
+    "auth": "oauth",
     "category": "finance",
     "fields": [],
     "id": "robinhood",
@@ -525,6 +575,7 @@
    },
    {
     "about": "Aave protocol data",
+    "auth": "none",
     "category": "finance",
     "fields": [],
     "id": "aave",
@@ -532,6 +583,7 @@
    },
    {
     "about": "Accounts, cards and spending from your Brazilian banks, through Open Finance",
+    "auth": "oauth",
     "category": "finance",
     "fields": [],
     "id": "mofi",
@@ -643,6 +695,7 @@
    {
     "about": "E-mails, rascunhos e marcadores",
     "app": "google",
+    "auth": "oauth",
     "category": "google",
     "fields": [],
     "id": "gmail",
@@ -651,6 +704,7 @@
    {
     "about": "Eventos, convites e horários livres",
     "app": "google",
+    "auth": "oauth",
     "category": "google",
     "fields": [],
     "id": "google-calendar",
@@ -659,6 +713,7 @@
    {
     "about": "Buscar, ler e criar arquivos",
     "app": "google",
+    "auth": "oauth",
     "category": "google",
     "fields": [],
     "id": "google-drive",
@@ -667,6 +722,7 @@
    {
     "about": "Ler, criar e editar documentos",
     "app": "google",
+    "auth": "oauth",
     "category": "google",
     "fields": [],
     "id": "google-docs",
@@ -675,6 +731,7 @@
    {
     "about": "Ler, criar e editar planilhas",
     "app": "google",
+    "auth": "oauth",
     "category": "google",
     "fields": [],
     "id": "google-sheets",
@@ -682,6 +739,7 @@
    },
    {
     "about": "Issues, projetos e ciclos",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "linear",
@@ -689,6 +747,7 @@
    },
    {
     "about": "Erros e falhas em produção",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "sentry",
@@ -696,6 +755,7 @@
    },
    {
     "about": "Erros, logs, traces e analytics de produto",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "logbrew",
@@ -703,6 +763,7 @@
    },
    {
     "about": "Deploys, logs e projetos",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "vercel",
@@ -710,6 +771,7 @@
    },
    {
     "about": "Workers, DNS e armazenamento",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "cloudflare",
@@ -717,6 +779,7 @@
    },
    {
     "about": "Bancos Postgres, branches e migrações",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "neon",
@@ -724,6 +787,7 @@
    },
    {
     "about": "Bancos Postgres, tabelas, migrações e Edge Functions",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "supabase",
@@ -731,6 +795,7 @@
    },
    {
     "about": "Bancos Prisma Postgres",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "prisma",
@@ -738,6 +803,7 @@
    },
    {
     "about": "Sites, deploys e logs",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "netlify",
@@ -745,6 +811,7 @@
    },
    {
     "about": "Serviços, deploys e logs",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "railway",
@@ -752,6 +819,7 @@
    },
    {
     "about": "Relatos de bug com vídeo e logs",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "jam",
@@ -759,6 +827,7 @@
    },
    {
     "about": "Falhas de segurança conhecidas, por pacote e por CVE",
+    "auth": "none",
     "category": "dev",
     "fields": [],
     "id": "cve-now",
@@ -766,6 +835,7 @@
    },
    {
     "about": "Repositórios, issues e pull requests",
+    "auth": "token",
     "category": "dev",
     "fields": [
      {
@@ -781,6 +851,7 @@
    },
    {
     "about": "Repositórios, issues e merge requests",
+    "auth": "oauth",
     "category": "dev",
     "fields": [],
     "id": "gitlab",
@@ -788,6 +859,7 @@
    },
    {
     "about": "Problemas, logs e métricas em produção",
+    "auth": "token",
     "category": "dev",
     "fields": [
      {
@@ -811,6 +883,7 @@
    {
     "about": "Mensagens, canais, canvases e listas",
     "app": "slack",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "slack",
@@ -818,6 +891,7 @@
    },
    {
     "about": "Páginas, bancos e documentos",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "notion",
@@ -825,6 +899,7 @@
    },
    {
     "about": "Issues do Jira e páginas do Confluence",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "atlassian",
@@ -832,6 +907,7 @@
    },
    {
     "about": "Quadros, listas e cartões",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "trello",
@@ -839,6 +915,7 @@
    },
    {
     "about": "Quadros, itens e atualizações",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "monday",
@@ -846,6 +923,7 @@
    },
    {
     "about": "Tarefas, docs e metas",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "clickup",
@@ -853,6 +931,7 @@
    },
    {
     "about": "Tarefas e projetos pessoais",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "todoist",
@@ -860,6 +939,7 @@
    },
    {
     "about": "Tarefas, listas e hábitos",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "ticktick",
@@ -867,6 +947,7 @@
    },
    {
     "about": "Notas das suas reuniões",
+    "auth": "oauth",
     "category": "work",
     "fields": [],
     "id": "granola",
@@ -874,6 +955,7 @@
    },
    {
     "about": "Análise de produto, flags e erros",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "posthog",
@@ -881,6 +963,7 @@
    },
    {
     "about": "Pagamentos, clientes e assinaturas",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "stripe",
@@ -888,6 +971,7 @@
    },
    {
     "about": "Assinaturas de apps",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "revenuecat",
@@ -895,6 +979,7 @@
    },
    {
     "about": "Pagamentos e faturas",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "paypal",
@@ -902,6 +987,7 @@
    },
    {
     "about": "Vendas, pagamentos e estoque",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "square",
@@ -909,6 +995,7 @@
    },
    {
     "about": "Conversas de suporte e clientes",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "intercom",
@@ -916,6 +1003,7 @@
    },
    {
     "about": "Bases e tabelas",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "airtable",
@@ -923,6 +1011,7 @@
    },
    {
     "about": "Consultas e agentes do Cortex",
+    "auth": "token",
     "category": "business",
     "fields": [
      {
@@ -964,6 +1053,7 @@
    },
    {
     "about": "Perguntas, dashboards e consultas",
+    "auth": "oauth",
     "category": "business",
     "fields": [
      {
@@ -979,6 +1069,7 @@
    },
    {
     "about": "Ações em milhares de apps",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "zapier",
@@ -986,6 +1077,7 @@
    },
    {
     "about": "Seus dados passam pela Composio · centenas de apps sem configurar nada",
+    "auth": "oauth",
     "category": "business",
     "fields": [],
     "id": "composio",
@@ -994,6 +1086,7 @@
    },
    {
     "about": "Designs, modelos e exportações",
+    "auth": "oauth",
     "category": "design",
     "fields": [],
     "id": "canva",
@@ -1001,6 +1094,7 @@
    },
    {
     "about": "Sites, páginas e CMS",
+    "auth": "oauth",
     "category": "design",
     "fields": [],
     "id": "webflow",
@@ -1008,6 +1102,7 @@
    },
    {
     "about": "Arquivos, telas, componentes e variáveis",
+    "auth": "oauth",
     "category": "design",
     "fields": [],
     "id": "figma",
@@ -1016,6 +1111,7 @@
    },
    {
     "about": "Sites e lojas",
+    "auth": "oauth",
     "category": "design",
     "fields": [],
     "id": "wix",
@@ -1023,6 +1119,7 @@
    },
    {
     "about": "Documentação atual de bibliotecas",
+    "auth": "none",
     "category": "research",
     "fields": [],
     "id": "context7",
@@ -1030,6 +1127,7 @@
    },
    {
     "about": "Modelos, datasets e Spaces",
+    "auth": "none",
     "category": "research",
     "fields": [],
     "id": "huggingface",
@@ -1037,6 +1135,7 @@
    },
    {
     "about": "Busca na web",
+    "auth": "none",
     "category": "research",
     "fields": [],
     "id": "exa",
@@ -1044,6 +1143,7 @@
    },
    {
     "about": "Busca na web e páginas em Markdown",
+    "auth": "none",
     "category": "research",
     "fields": [],
     "id": "keenable",
@@ -1051,6 +1151,7 @@
    },
    {
     "about": "Carteira e cripto",
+    "auth": "oauth",
     "category": "finance",
     "fields": [],
     "id": "coinbase",
@@ -1058,6 +1159,7 @@
    },
    {
     "about": "Ações e investimentos",
+    "auth": "oauth",
     "category": "finance",
     "fields": [],
     "id": "robinhood",
@@ -1065,6 +1167,7 @@
    },
    {
     "about": "Dados do protocolo Aave",
+    "auth": "none",
     "category": "finance",
     "fields": [],
     "id": "aave",
@@ -1072,6 +1175,7 @@
    },
    {
     "about": "Contas, cartões e gastos dos seus bancos, pelo Open Finance",
+    "auth": "oauth",
     "category": "finance",
     "fields": [],
     "id": "mofi",

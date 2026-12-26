@@ -1,6 +1,6 @@
-// What a person picks in a channel's windows (components/Dialogs.tsx) and in a group's sheet (components/leve/team/
-// Group.tsx): its agents and who reads it. They keep only what the person turned, over what the channel has now: what
-// someone else changes while it is open shows there, and saving sends nothing of theirs.
+// What a person picks in a channel's windows (components/Dialogs.tsx) and in a group's sheets (components/leve/team/
+// Group.tsx): its agents, who reads it and who looks after it next. They keep only what the person turned or picked, over
+// what the channel has now: what someone else changes while it is open shows there, and saving sends nothing of theirs.
 import { useState } from "react";
 
 import type { Conversation } from "../../shared/types";
@@ -80,4 +80,22 @@ export const usePeopleChoice = (
     },
     turn,
   };
+};
+
+export interface NextKeeper {
+  // Someone who is in the channel now, or "" while its keeper is alone there.
+  next: string;
+  pick: (id: string) => void;
+}
+
+// Who looks after a closed channel once its keeper (`you`) leaves it or hands it on: whoever they picked, while in it,
+// or else whoever has been in it the longest.
+export const useNextKeeper = (
+  { people }: Pick<Conversation, "people">,
+  you: string
+): NextKeeper => {
+  const [picked, setPicked] = useState<string>();
+  const others = (people ?? []).filter((p) => p.id !== you);
+  const next = others.find((p) => p.id === picked) ?? others[0];
+  return { next: next?.id ?? "", pick: setPicked };
 };

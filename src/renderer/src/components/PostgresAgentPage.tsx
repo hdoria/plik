@@ -345,7 +345,7 @@ const SearchOfAgent = ({
   web: boolean;
 }): ReactNode => {
   const why = useId();
-  const { failed, onRetry, value } = useAnswer(
+  const { lost, onRetry, value } = useAnswer(
     readSearch,
     useStore((s) => s.connectionsRev)
   );
@@ -370,8 +370,8 @@ const SearchOfAgent = ({
       <Place name={L("ui.agentPage.searchWeb")}>
         {/* Apart from the place: its name would be read as what the switch does. */}
         <div className="agent-page__reads-why small" id={why}>
-          {web && failed ? (
-            <NoAnswerCame onRetry={onRetry} />
+          {web && lost > 0 ? (
+            <NoAnswerCame lost={lost} onRetry={onRetry} />
           ) : (
             trouble !== undefined && <p>{trouble}</p>
           )}
@@ -438,7 +438,7 @@ const DocumentsOfAgent = ({
   edits: AgentEdits;
 }): ReactNode => {
   const agents = useStore((s) => s.agents);
-  const { error, retry, tree } = useDocs();
+  const { lost, retry, tree } = useDocs();
   return (
     <Card
       action={
@@ -455,7 +455,7 @@ const DocumentsOfAgent = ({
       {serves("wiki") && <ReadsWiki agent={agent} edits={edits} />}
       <Answered
         answer={{
-          failed: error !== null,
+          lost,
           onRetry: retry,
           ...(tree === null ? {} : { value: tree }),
         }}

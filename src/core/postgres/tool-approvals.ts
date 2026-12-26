@@ -4,7 +4,7 @@
 // 0080), remember, a note the agent keeps of that conversation (agent-memories.ts, migration 0086), create_wiki_page and
 // edit_wiki_page, a page of the team's wiki (wiki-proposals.ts, migration 0093), create_document, a text file in a folder
 // of Documentos (document-proposals.ts, migration 0097), use_network, the same answer again on a computer that reaches
-// the internet (AgentReplies.online, migration 0104), and service_propose, one call that changes something in a
+// the internet (AgentReplies.online, migration 0105), and service_propose, one call that changes something in a
 // connected service (connector-use.ts, migration 0057).
 //
 // - Offered: a call to the AI service carries a tool only for whoever holds what running it takes now
@@ -119,9 +119,9 @@ export async function insertProposal(c: PoolClient, reply: { id: string; agentId
 const kept = sql`${toolApprovals.args} <> '{}'::jsonb`
 
 // The proposals on these replies, by reply, as whoever asked reads them.
-export async function proposalsOn(c: PoolClient, personId: string, conversationId: string, now: number): Promise<Map<string, ToolProposalView>> {
+export async function proposalsOn(c: PoolClient, personId: string, replyIds: readonly string[], now: number): Promise<Map<string, ToolProposalView>> {
   const rows = await drizzleOn(c).select().from(toolApprovals)
-    .where(and(eq(toolApprovals.requestedBy, personId), eq(toolApprovals.conversationId, conversationId), kept))
+    .where(and(eq(toolApprovals.requestedBy, personId), sql`${toolApprovals.replyId} = ANY (${sql.param(replyIds)}::text[])`, kept))
   const folders = await foldersOf(c, personId, rows)
   return new Map(rows.map((r) => [r.replyId, proposalOfRow(r, now, folders)]))
 }

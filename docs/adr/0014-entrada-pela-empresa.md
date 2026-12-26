@@ -44,7 +44,7 @@ Na volta, a pessoa lê quem a chamou e qual conta vai abrir a dela dali em diant
 
 O formulário do convite, só com o nome, segue como era. Até a instalação poder exigir a conta da empresa, quem tem o link de um convite com e-mail ainda entra por ele.
 
-O Microsoft Entra não costuma mandar `email_verified`. Nesse caso o convite com e-mail é recusado por este caminho, e o sem e-mail funciona.
+O Microsoft Entra não costuma mandar `email_verified`. Nesse caso o convite com e-mail é recusado por este caminho, e o sem e-mail funciona. Onde a instalação envia e-mail, todo convite de uma pessoa [leva o endereço dela](0013-entrada-por-e-mail.md#de-quem-é-cada-e-mail): ela entra com o código ou com o link e depois vincula a conta.
 
 ## O que a página diz
 

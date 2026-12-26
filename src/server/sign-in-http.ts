@@ -8,6 +8,7 @@
 // secret, and so does an address once proved: one planted before opens nothing.
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { hashSecret } from "../core/people-rules";
 import type { Wrong } from "../core/postgres/email-codes";
 import type { EmailSignIn, Flow } from "../core/postgres/email-sign-in";
 import { KNOWN_MS } from "../core/postgres/known-browsers";
@@ -27,6 +28,8 @@ import type { SignInStep } from "./sign-in-page";
 import { formText } from "./too-large";
 
 export interface SignInDoor {
+  // The link that opens this server's invite in the desktop app.
+  appLink?: ((code: string) => string | undefined) | undefined;
   // The folder this server answers in (src/shared/base-path.ts).
   base: string;
   brand: PageBrand;
@@ -42,6 +45,8 @@ export interface SignInDoor {
 export interface Visit {
   door: SignInDoor;
   ip: string;
+  // The code of the link for several people it is about (docs/adr/0020).
+  link?: string | undefined;
   req: IncomingMessage;
   res: ServerResponse;
 }
@@ -54,6 +59,7 @@ type Fields = Partial<
     | "do"
     | "email"
     | "flow"
+    | "invite"
     | "lang"
     | "name"
     | "person"
@@ -69,6 +75,7 @@ const FIELDS = [
   "do",
   "email",
   "flow",
+  "invite",
   "lang",
   "name",
   "person",
@@ -159,19 +166,43 @@ const wrongText = ({ left }: Wrong): string =>
 
 // ---------- the page ----------
 
+// Where someone at a link for several people starts, or that it stopped. The
+// same for every address, since it is read before anyone says theirs.
+async function linkStep(
+  emails: EmailSignIn,
+  link: string,
+  email?: string
+): Promise<SignInStep> {
+  const info = await emails.link(link);
+  return info?.role === undefined
+    ? { step: "dead" }
+    : { ...(email === undefined ? {} : { email }), info, step: "email" };
+}
+
 async function stepOf(
-  door: SignInDoor,
+  { door, link }: Visit,
   secret: string | undefined,
-  flow: Flow | undefined
+  asking: Flow | undefined
 ): Promise<SignInStep> {
   if (!door.emails) {
     return { step: "no-email" };
   }
-  if (!flow) {
-    return { step: "email" };
+  const start: SignInStep =
+    link === undefined ? { step: "email" } : await linkStep(door.emails, link);
+  // What this browser asked for by another way is not this link's.
+  const flow =
+    link === undefined || asking?.link === hashSecret(link)
+      ? asking
+      : undefined;
+  if (flow?.proven === true) {
+    const offer = await door.emails.invite(secret);
+    // An invite of their own may wait for them, even with the link stopped.
+    return link !== undefined && offer.info.role === undefined
+      ? start
+      : { ...offer, step: "join" };
   }
-  return flow.proven
-    ? { ...(await door.emails.invite(secret)), step: "join" }
+  return !flow || start.step === "dead"
+    ? start
     : { email: flow.email, resendIn: seconds(flow.resendAt), step: "code" };
 }
 
@@ -181,19 +212,29 @@ function show(
   step: SignInStep,
   o: { error?: string; forgets?: boolean; removed?: boolean; status: number }
 ): void {
+  // Of a link that stopped there is one thing to say, and not what was typed.
+  const dead = step.step === "dead";
   const html = inLang(lang, () =>
     signInPage(
       {
         brand: v.door.brand,
         company: v.door.company,
-        error: o.error,
+        error: dead ? undefined : o.error,
         lang,
+        link:
+          v.link === undefined
+            ? undefined
+            : { app: v.door.appLink?.(v.link), code: v.link },
         removed: o.removed,
       },
       step
     )
   );
-  (o.forgets === true ? forgettingPage : htmlPage)(v.res, html, o.status);
+  (o.forgets === true ? forgettingPage : htmlPage)(
+    v.res,
+    html,
+    dead ? 410 : o.status
+  );
 }
 
 // GET / with no one signed in, for a browser. It is refused all the same: what
@@ -210,8 +251,20 @@ export async function signInDoorPage(
   // Someone signed in gets this page too, when their address has wrong keys
   // waiting and a link adds one more (guard.ts). What they wrote stays.
   const forgets = (await v.door.me(v.req)) === undefined;
-  const step = await stepOf(v.door, secret, flow);
+  const step = await stepOf(v, secret, flow);
   show(v, lang, step, { forgets, removed, status: 401 });
+}
+
+// GET /?invite= with the code of the link for several people. Opening it spends
+// nothing, and every step of coming in by it stays at this address.
+export async function sharedInvitePage(
+  v: Visit & { link: string },
+  picked: string | null
+): Promise<void> {
+  const secret = cookie(v.req, "signin");
+  const flow = await v.door.emails?.flow(secret);
+  const step = await stepOf(v, secret, flow);
+  show(v, v.door.langOf(v.req, picked), step, { status: 200 });
 }
 
 // ---------- what was posted ----------
@@ -253,20 +306,36 @@ interface Posted extends Visit {
 
 // ---------- a browser's forms ----------
 
-function atEmail(p: Posted, email: string, error: string, status = 400): void {
-  show(p, p.lang, { email, step: "email" }, { error, status });
+const here = ({ lang, link }: Posted): string =>
+  `./?${link === undefined ? "" : `invite=${encodeURIComponent(link)}&`}lang=${lang}`;
+
+async function atEmail(
+  p: Posted,
+  email: string,
+  error: string,
+  status = 400
+): Promise<void> {
+  const step: SignInStep =
+    p.link === undefined
+      ? { email, step: "email" }
+      : await linkStep(p.emails, p.link, email);
+  show(p, p.lang, step, { error, status });
 }
+
+const atDeadLink = (p: Posted): void => {
+  show(p, p.lang, { step: "dead" }, { status: 410 });
+};
 
 async function atSameStep(p: Posted, error: string, status = 400) {
   const secret = cookie(p.req, "signin");
   const flow = await p.emails.flow(secret);
-  show(p, p.lang, await stepOf(p.door, secret, flow), { error, status });
+  show(p, p.lang, await stepOf(p, secret, flow), { error, status });
 }
 
 async function formAsk(p: Posted, typed: string): Promise<void> {
   const email = signInEmail(typed);
   if (email === undefined) {
-    atEmail(
+    await atEmail(
       p,
       typed,
       inLang(p.lang, () => L("shared.signIn.badEmail"))
@@ -281,21 +350,24 @@ async function formAsk(p: Posted, typed: string): Promise<void> {
       ip: p.ip,
       known: cookie(p.req, "known"),
       lang: p.lang,
+      link: p.link,
     },
     secret
   );
+  if (asked.status === "closed") {
+    atDeadLink(p);
+    return;
+  }
   if (asked.status === "limited") {
     const error = inLang(p.lang, () => limitedText(asked.retryAt));
-    if (p.fields.do === "resend") {
-      await atSameStep(p, error, 429);
-    } else {
-      atEmail(p, typed, error, 429);
-    }
+    await (p.fields.do === "resend"
+      ? atSameStep(p, error, 429)
+      : atEmail(p, typed, error, 429));
     return;
   }
   back(
     p.res,
-    `./?lang=${p.lang}`,
+    here(p),
     asked.status === "sent"
       ? [setCookie(p.req, "signin", asked.flow, FLOW_SECONDS)]
       : []
@@ -338,21 +410,21 @@ async function formCode(p: Posted): Promise<void> {
   } else if (used.status === "join") {
     back(
       p.res,
-      `./?lang=${p.lang}`,
+      here(p),
       used.flow === undefined
         ? []
         : [setCookie(p.req, "signin", used.flow, FLOW_SECONDS)]
     );
   } else if (used.status === "wrong") {
     const error = inLang(p.lang, () => wrongText(used));
-    if (used.left > 0) {
-      await atSameStep(p, error);
-    } else {
-      atEmail(p, flow?.email ?? "", error);
-    }
+    await (used.left > 0
+      ? atSameStep(p, error)
+      : atEmail(p, flow?.email ?? "", error));
+  } else if (used.status === "closed") {
+    atDeadLink(p);
   } else {
     const error = inLang(p.lang, () => L("shared.signIn.late"));
-    atEmail(p, "", error);
+    await atEmail(p, "", error);
   }
 }
 
@@ -379,7 +451,7 @@ async function formJoin(p: Posted): Promise<void> {
     return;
   }
   // As it is after the answer: one that was used, and refused now, is gone.
-  const step = await stepOf(p.door, secret, await p.emails.flow(secret));
+  const step = await stepOf(p, secret, await p.emails.flow(secret));
   show(
     p,
     p.lang,
@@ -397,7 +469,7 @@ async function formJoin(p: Posted): Promise<void> {
 
 async function formChange(p: Posted): Promise<void> {
   await p.emails.forget(cookie(p.req, "signin"));
-  back(p.res, `./?lang=${p.lang}`, [setCookie(p.req, "signin", "", 0)]);
+  back(p.res, here(p), [setCookie(p.req, "signin", "", 0)]);
 }
 
 async function formEmail(p: Posted): Promise<void> {
@@ -411,7 +483,7 @@ async function formResend(p: Posted): Promise<void> {
     return;
   }
   const error = inLang(p.lang, () => L("shared.signIn.late"));
-  atEmail(p, "", error);
+  await atEmail(p, "", error);
 }
 
 const FORMS = new Map<string | undefined, (p: Posted) => Promise<void>>([
@@ -457,9 +529,14 @@ async function jsonAsk(p: Posted): Promise<void> {
       email,
       ip: p.ip,
       lang: p.lang,
+      link: p.link,
     },
     heldBy(p.fields).secret
   );
+  if (asked.status === "closed") {
+    json(p.res, 410, { error: "invite" });
+    return;
+  }
   if (asked.status === "limited") {
     json(p.res, 429, { error: "limited", retryIn: seconds(asked.retryAt) });
     return;
@@ -488,6 +565,8 @@ async function jsonCode(p: Posted): Promise<void> {
     }
   } else if (used.status === "wrong") {
     json(p.res, 400, { error: "code", left: used.left });
+  } else if (used.status === "closed") {
+    json(p.res, 410, { error: "invite" });
   } else {
     json(p.res, 410, { error: "gone" });
   }
@@ -558,6 +637,8 @@ export async function signInPost(v: Visit): Promise<void> {
     return;
   }
   const lang = v.door.langOf(v.req, fields.lang);
+  const { invite = "" } = fields;
+  const link = invite === "" ? undefined : invite;
   const { emails } = v.door;
   if (!emails) {
     if (isForm) {
@@ -572,5 +653,5 @@ export async function signInPost(v: Visit): Promise<void> {
     empty(v.res, 400);
     return;
   }
-  await answer({ ...v, emails, fields, lang });
+  await answer({ ...v, emails, fields, lang, link });
 }

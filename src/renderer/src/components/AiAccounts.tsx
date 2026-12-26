@@ -448,7 +448,7 @@ export function AiAccountList({
 // does. Nothing where there is none.
 export function MyAiAccountsCard(): ReactNode {
   const rev = useStore((s) => s.aiRev);
-  const { found, over, retry, said } = useReadAgain(askMine, rev);
+  const { found, over, retry, times } = useReadAgain(askMine, rev);
   // Most people have none, and no card. Without the list nobody knows, so it is
   // said only once nothing else will ask for it: before that, the card would
   // come and go on the page of someone who has none.
@@ -460,7 +460,11 @@ export function MyAiAccountsCard(): ReactNode {
       lead={found && L("ui.aiAccounts.mineLead")}
       title={L("ui.aiAccounts.mineTitle")}
     >
-      {said && <LoadFailed retry={retry} />}
+      <LoadFailed
+        lost={times}
+        name={L("ui.aiAccounts.mineTitle")}
+        retry={retry}
+      />
       {found !== undefined && (
         <div className="table">
           {found.map((a) => (

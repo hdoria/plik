@@ -39,6 +39,13 @@ const APPROVED: Record<string, string> = {
   use_network: 'ui.teamHistory.approvedNetwork'
 }
 
+// Why the link for several people stopped, when nobody asked for that alone: what the person of the entry did.
+const SHARED_INVITE_CLOSED: Record<string, string> = {
+  maker: 'ui.teamHistory.sharedInviteStoppedMaker',
+  'person-gone': 'ui.teamHistory.sharedInviteStoppedPersonGone',
+  replaced: 'ui.teamHistory.sharedInviteReplaced'
+}
+
 // Its name and the agent's are kept with the entry: either may be gone since.
 function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: string; before: string; edited: string; level: string; name: string; outcome: string; routine: string; tool: string; was: string }): string {
   switch (kind) {
@@ -117,6 +124,9 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
   const aiProvider = isAiProvider(provider) ? AI_CATALOG[provider].name : ''
   switch (e.kind) {
     case 'person.joined':
+      if (role !== undefined && e.detail?.shared === true) {
+        return L('ui.teamHistory.joinedBySharedInvite', { role })
+      }
       return role ? L('ui.people.joinedAsRole', { role }) : L('ui.leve.team.sharedData.joinedTucano')
     case 'person.removed':
       return L('ui.people.removedNamed', { named: who })
@@ -165,6 +175,12 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return L('ui.people.revokedAnInvite')
     case 'invite.renewed':
       return L('ui.teamHistory.renewed')
+    case 'shared_invite.created': {
+      return L('ui.teamHistory.sharedInviteCreated')
+    }
+    case 'shared_invite.closed': {
+      return L(SHARED_INVITE_CLOSED[text('reason') ?? ''] ?? 'ui.teamHistory.sharedInviteClosed')
+    }
     case 'agent.created':
       return `${L('ui.people.created')} ${L('ui.people.agent')}`
     case 'agent.updated':

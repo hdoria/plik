@@ -604,7 +604,7 @@ export function Hello({ agent, conversationId }: { agent: Agent; conversationId:
   const haptic = useHapticFeedback();
   const [sending, setSending] = useState<string | null>(null); // the example on its way: one tap, one message
   const sendingNow = useRef<string | null>(null);
-  const examples = agent.kind === 'tuca' || store.pausedOver(conversationId, null) ? [] : Suggestions.examples(agent);
+  const examples = agent.kind === 'tuca' || store.offOver(conversationId, null) !== null ? [] : Suggestions.examples(agent);
   const hint = t('Envia esta mensagem');
   return (
     <View style={{ alignSelf: 'stretch', paddingHorizontal: 16, paddingTop: 10, gap: 10 }}>

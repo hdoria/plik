@@ -13,6 +13,7 @@ import { AGENT_EFFORTS } from '../../shared/effort'
 import { BROWSER_HANDS } from '../../shared/browser-sessions'
 import { CONNECTION_LEVELS } from '../../shared/connections'
 import { SERVICE_TOOL_NAMES } from '../../shared/agent-service-tools'
+import { SHARED_INVITE_ENDS } from '../../shared/shared-invite'
 import { PROPOSAL_STATUSES } from '../../shared/tool-approvals'
 import type { Proposal } from '../../shared/tool-approvals'
 import { AI_MODEL_CHECK, oneOfProviders } from './ai-schema'
@@ -166,6 +167,28 @@ export const invites = pgTable(
     index('invites_joined_by_creator').on(t.createdBy, t.usedAt).where(sql.raw('((used_at IS NOT NULL) AND (NOT joined_notice_seen))')),
     // 0005
     index('invites_pending_by_creator').on(t.createdBy).where(sql.raw('((used_at IS NULL) AND (revoked_at IS NULL))'))
+  ]
+)
+
+// 0103: one link for several people. Apart from invites, which let in one person each.
+export const sharedInvites = pgTable(
+  'shared_invites',
+  {
+    hash: text('hash').primaryKey(),
+    access: jsonb('access'),
+    createdBy: text('created_by').notNull().references(() => people.id),
+    createdAt: int8('created_at').notNull(),
+    expiresAt: int8('expires_at').notNull(),
+    joined: integer('joined').notNull().default(0),
+    closedAt: int8('closed_at'),
+    closedWhy: text('closed_why', { enum: SHARED_INVITE_ENDS })
+  },
+  () => [
+    check('shared_invites_check', sql.raw('(expires_at > created_at)')),
+    check('shared_invites_joined_check', sql.raw('((joined >= 0) AND (joined <= 100))')),
+    check('shared_invites_closed_why_check', sql.raw(`(closed_why = ANY (${textArray(SHARED_INVITE_ENDS)}))`)),
+    check('shared_invites_check1', sql.raw('((closed_at IS NULL) = (closed_why IS NULL))')),
+    uniqueIndex('shared_invites_one_open').on(sql.raw('(closed_at IS NULL)')).where(sql.raw('(closed_at IS NULL)'))
   ]
 )
 
@@ -518,7 +541,7 @@ export const agentReplies = pgTable(
     // 0100: whether the person asked for a search with it, and what went out (src/core/postgres/web-search.ts).
     searchesWeb: boolean('searches_web').notNull().default(false),
     webSearches: text('web_searches').array(),
-    // 0104: the attempt whose computer has a way out, once whoever asked approved it (docs/agent-computers.md).
+    // 0105: the attempt whose computer has a way out, once whoever asked approved it (docs/agent-computers.md).
     usesNetwork: boolean('uses_network').notNull().default(false),
     parentReplyId: text('parent_reply_id'),
     truncated: boolean('truncated').notNull().default(false),
@@ -680,7 +703,7 @@ export const messageReactions = pgTable(
 
 const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'use_network', 'service_propose'] as const
 
-// 0009, 0057, 0077, 0080, 0086, 0093, 0097, 0104: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057, 0077, 0080, 0086, 0093, 0097, 0105: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {
@@ -951,6 +974,10 @@ export const emailCodes = pgTable(
     personId: text('person_id').references(() => people.id),
     provenAt: int8('proven_at'),
     purpose: text('purpose', { enum: EMAIL_CODE_PURPOSES }).notNull(),
+    // 0103
+    sharedInvite: text('shared_invite').references(() => sharedInvites.hash, {
+      onDelete: 'cascade',
+    }),
     unsent: boolean('unsent').notNull().default(false),
   },
   (t) => [
@@ -1146,5 +1173,5 @@ export const callAsks = pgTable(
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
 export { teamCardComments, teamCards, teamColumns } from './team-board-schema'
-export { browserSessionTeams, inviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
+export { browserSessionTeams, inviteTeams, sharedInviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
 export { whatsappNumbers, whatsappChats, whatsappAccess, whatsappMessages, whatsappEvents } from './whatsapp-schema'

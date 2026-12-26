@@ -16352,7 +16352,7 @@
   },
   "src/renderer/src/components/AccessOrigins.tsx": {
     "curly": {
-      "count": 5
+      "count": 3
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -16361,9 +16361,6 @@
       "count": 4
     },
     "promise/prefer-catch": {
-      "count": 1
-    },
-    "react/button-has-type": {
       "count": 1
     },
     "react/exhaustive-effect-dependencies": {
@@ -17277,7 +17274,7 @@
       "count": 10
     },
     "typescript/strict-boolean-expressions": {
-      "count": 294
+      "count": 293
     },
     "typescript/strict-void-return": {
       "count": 3
@@ -53195,7 +53192,7 @@
       "count": 1
     },
     "prefer-template": {
-      "count": 4
+      "count": 2
     },
     "require-unicode-regexp": {
       "count": 1

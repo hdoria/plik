@@ -9,6 +9,7 @@ import { safeFetch } from "../src/core/safe-fetch";
 import { read } from "../src/server/read-document";
 import { readOne } from "../src/server/reader-process";
 import { ANY_DESTINATION } from "../src/shared/destinations";
+import { L } from "../src/shared/lang";
 
 vi.mock(import("../src/server/reader-process"), async (original) => {
   const real = await original();
@@ -123,5 +124,7 @@ test.each([
     destinations: ANY_DESTINATION,
     url: `http://${host}/`,
   });
-  await expect(asked).rejects.toThrow(/rede interna/u);
+  await expect(asked).rejects.toThrow(
+    L("core.safeFetch.thatLinkPointsIntoTheServers")
+  );
 });

@@ -19,7 +19,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Agent, Person } from '../core/Models';
-import { arrivalPeople, type OpeningStep, limited, openingGoes, openingSteps, teamSays } from '../core/Preferences';
+import { arrivalPeople, arrivalTeam, type OpeningStep, limited, openingGoes, openingSteps, teamSays } from '../core/Preferences';
 import { parseURI } from '../core/URI';
 import { Help } from '../app/Help';
 import { type Phase, useStore } from '../app/Store';
@@ -576,7 +576,7 @@ function TeamStep({ step, of, done }: { step: number; of: number; done: () => vo
   // As it was when it opened: writing to an agent from another device ends it, and this step stays.
   const kept = useRef(store.arrival);
   kept.current = store.arrival ?? kept.current;
-  const team = (kept.current?.agentIds ?? []).map((id) => store.agent(id)).filter((a) => a !== null).filter((a) => !a.archived);
+  const team = arrivalTeam(kept.current, store.agents, store.agentsOff);
   const { by, helps } = arrivalPeople(kept.current, store.people);
   const first = store.me?.firstName ?? '';
   const hello = first.length === 0 ? t('Esse é o seu time.') : t('Oi, %@!\nEsse é o seu time.', first);
@@ -584,7 +584,7 @@ function TeamStep({ step, of, done }: { step: number; of: number; done: () => vo
     meet: t('Cada agente faz uma coisa bem. Fale com eles como falaria com um colega.'),
     nobody: t('Ainda não há agente que responda a você.') + (helps === null ? '' : ' ' + t('Peça acesso a %@.', helps.firstName)),
     paused: t('Os agentes estão pausados agora.'),
-  }[teamSays(team.length, store.saysPaused)];
+  }[teamSays(team.length, store.agentsOff === 'paused')];
   const others = store.people.filter((it) => it.id !== store.you && it.name.length > 0);
   const [page, setPage] = useState(0);
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {

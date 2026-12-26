@@ -247,20 +247,24 @@ describe('brand.json', () => {
 describe('a server with BRAND_DIR', () => {
   it('without one, shows the product with its own icon and the native theme', () => {
     const b = loadServerBrand({ pageDir: pageDir() })
-    expect(b.public).toMatchObject({ name: 'PopOS', custom: false, theme: {}, legal: {}, support: {} })
+    expect(b.public).toMatchObject({ name: 'PopOS', custom: false, theme: {}, ownIcon: false, legal: {}, support: {} })
     expect(b.public.icon).toMatch(/^\/brand\/icon\.png\?v=/)
     expect(b.appCss).toBe('')
   })
 
   it('serves the company name, colors, icon, support and documents, and its web manifest', () => {
     const b = loadServerBrand({ brandDir: acmeDir(), pageDir: pageDir() })
-    expect(b.public).toMatchObject({ name: 'Acme Works', shortName: 'Acme', custom: true, support: { url: 'https://help.acme.example/', email: 'help@acme.example' }, legal: { terms: '/brand/legal/terms', privacy: '/brand/legal/privacy' } })
+    expect(b.public).toMatchObject({ name: 'Acme Works', shortName: 'Acme', custom: true, ownIcon: true, support: { url: 'https://help.acme.example/', email: 'help@acme.example' }, legal: { terms: '/brand/legal/terms', privacy: '/brand/legal/privacy' } })
     expect(b.public.product).toEqual({ name: 'PopOS', basedOn: PRODUCT.basedOn })
     const json = get(b, '/brand.json')
     expect(json.status).toBe(200)
     expect(JSON.parse(json.body).name).toBe('Acme Works')
     const icon = get(b, '/brand/icon.png')
     expect([icon.status, icon.headers['content-type']]).toEqual([200, 'image/png'])
+    // Kept for good only at the address of this very icon.
+    expect(get(b, b.public.icon!).headers['cache-control']).toBe('private, max-age=31536000, immutable')
+    expect(icon.headers['cache-control']).toBe('no-cache')
+    expect(get(b, '/brand/icon.png?v=another').headers['cache-control']).toBe('no-cache')
     const terms = get(b, '/brand/legal/terms')
     expect(terms.body).toContain('Acme terms')
     expect(terms.headers['content-type']).toBe('text/plain; charset=utf-8')

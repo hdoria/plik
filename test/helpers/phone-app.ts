@@ -261,6 +261,8 @@ export interface PhoneWikiDesk {
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
   agents: PhoneAgent[];
+  /** Why no agent answers now: what the routines, the arrival and the @ say. */
+  agentsOff: "paused" | "service" | null;
   allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
   arrival: { agentIds: string[]; byId: string | null } | null;
   /** The questions in Today that wait for this person. */
@@ -321,10 +323,14 @@ export interface PhoneStore {
   messages: ReadonlyMap<string, PhoneMessage>;
   notice: string | null;
   offline: { pending: PhoneSend[] };
+  /** Why no agent answers here, when it is said over the field. */
+  offOver: (
+    conversationId: string,
+    thread: string | null
+  ) => "paused" | "service" | null;
   /** This conversation came on screen. */
   opened: (conversationId: string) => void;
   paused: boolean;
-  pausedOver: (conversationId: string, thread: string | null) => boolean;
   phase: string;
   problem: string | null;
   proposals: (conversationId?: string) => PhoneReply[];
@@ -351,8 +357,6 @@ export interface PhoneStore {
   setMyName: (name: string) => Promise<void>;
   setMyPicture: (picture: string | null) => Promise<void>;
   setPaused: (paused: boolean) => Promise<void>;
-  /** The pause is why no agent answers: what the routines, the arrival and the @ say. */
-  saysPaused: boolean;
   servesSources: boolean;
   settings: { raw: Record<string, unknown> };
   skillDesk: (existing: PhoneSkill | null) => PhoneSkillDesk;

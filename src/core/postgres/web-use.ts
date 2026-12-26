@@ -239,6 +239,19 @@ const NO_SEARCH: Record<NoSearch, string> = {
 export const ROUTINE_WEB_RULE =
   "\nYou can't open a web page or search the web by yourself in a routine, not even at an address in the request. A connected service offered here still reads and searches as always: use it when it can get what the request needs. If the request needs a page or a search that nothing offered here gets, say that routines don't use the web and what you could not check, whatever else you found: a page you did not open is not nothing new. Don't guess what it says, and don't write an address that only your instructions have. If the request needs none, answer as if you had not been told this, and don't mention it.";
 
+// What an agent with the web on is told where it may propose a routine: its own DM, in every round of an answer to a
+// person. Untold, it proposes one that can't work, or offers it for another message once it opened the page. A lookup
+// takes the proposal out of the rest of the answer (heldAfter, tool-approvals.ts), so a service isn't tried first.
+const ROUTINE_PROPOSAL_RULE =
+  "\nRoutines never open a web page or search the web, even when you can in this answer. If the person wants something at a later time or again and again that needs a page or a search, don't propose it or offer it for another message: tell them that routines don't use the web. The exception is a connected service that seems able to get it: a routine still reads and searches there, so propose one that names the service in its request, before you look anything up, since an answer that looked something up can't propose a routine. A routine that needs none of the web works as always: propose it, and don't mention this.";
+
+// closed: the services this answer reads no more, because it opened a page (AgentReplies.dispatch). Without their names
+// it would say that no routine can get what one of them can.
+export const routineRule = (closed: readonly string[]): string =>
+  closed.length === 0
+    ? ROUTINE_PROPOSAL_RULE
+    : `${ROUTINE_PROPOSAL_RULE} A routine could still read in these connected services, though this answer can't any more: ${closed.map((name) => JSON.stringify(name)).join(", ")}. If one seems able to get what they want again and again, ask them to send the request once more, saying which service to use.`;
+
 // What the agent is told of the web, for a round that may use it or comes after one that did.
 export function webRule(o: {
   offered: readonly WebTool[];
