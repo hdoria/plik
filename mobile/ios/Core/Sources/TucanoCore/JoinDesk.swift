@@ -52,8 +52,8 @@ public final class JoinDesk: CustomReflectable {
     @ObservationIgnored private var flow: String?
     /// The server said which kind of link it is.
     @ObservationIgnored private var known = false
-    /// A yes went, and its answer never came.
-    @ObservationIgnored private var unsure = false
+    /// The address a yes went for, whose answer never came: it may have an account here by now.
+    @ObservationIgnored private var unsure: String?
     @ObservationIgnored private var closed = false
     @ObservationIgnored private let door: any JoinDoor
     @ObservationIgnored private let now: @MainActor () -> Date
@@ -136,7 +136,7 @@ public final class JoinDesk: CustomReflectable {
                 self.flow = next
                 invited = said
                 suggested = said.name
-                unsure = false
+                unsure = nil
                 step = .name
             case .wrong(let left) where left > 0: problem = .wrong(left: left)
             case .wrong: restart(.noTries)
@@ -159,15 +159,15 @@ public final class JoinDesk: CustomReflectable {
             case .changed(let next, let said):
                 self.flow = next
                 invited = said
-                unsure = false
+                unsure = nil
                 changed = true
             // The server takes the same yes again for a few seconds only (docs/adr/0013).
             // After that it refuses one that went through, and a new code opens the account.
-            case .refused where unsure: restart(.maybeIn)
+            case .refused where unsure != nil: restart(.maybeIn)
             case .refused(let why): problem = .said(why)
             case .tooMany: problem = .tooMany
             case .unreachable:
-                unsure = true
+                unsure = email.lowercased()
                 problem = .noAnswer
             }
             return nil
@@ -204,7 +204,12 @@ public final class JoinDesk: CustomReflectable {
     }
 
     private func send(_ to: String) async {
-        switch await door.ask(to, flow: flow) {
+        var asked = await door.ask(to, flow: flow)
+        if asked == .closed, to.lowercased() == unsure, !closed {
+            // The invite is over, but they may have joined by it before.
+            asked = await door.askMember(to, flow: flow)
+        }
+        switch asked {
         case .sent(let next, let resendIn):
             flow = next ?? flow
             email = to
@@ -222,7 +227,6 @@ public final class JoinDesk: CustomReflectable {
     /// From the email again: this request is over.
     private func restart(_ why: Problem) {
         flow = nil
-        unsure = false
         step = .email
         problem = why
     }

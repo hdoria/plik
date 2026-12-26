@@ -44,6 +44,8 @@ describe("what the app says at the door", () => {
     const { at, sent } = door(500, "");
     await at.ask("rui@example.com", null);
     await at.ask("rui@example.com", FLOW);
+    await at.askMember("rui@example.com", null);
+    await at.askMember("rui@example.com", FLOW);
     await at.use(FLOW, "123456");
     await at.join(FLOW, "Rui");
     const all = { lang: "en", platform: "android" };
@@ -51,6 +53,8 @@ describe("what the app says at the door", () => {
     expect(sent.map(bodyOf)).toStrictEqual([
       { ...all, ...email },
       { ...all, ...email, flow: FLOW },
+      { ...all, do: "email", email: "rui@example.com" },
+      { ...all, do: "email", email: "rui@example.com", flow: FLOW },
       { ...all, code: "123456", do: "code", flow: FLOW, name: "Pixel 8" },
       { ...all, do: "join", flow: FLOW, name: "Pixel 8", person: "Rui" },
     ]);

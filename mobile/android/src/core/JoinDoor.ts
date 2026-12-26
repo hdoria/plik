@@ -48,6 +48,8 @@ export type Joined =
 /** The server, as the desk of an invite asks it. */
 export interface JoinDoor {
   ask: (email: string, flow: string | null) => Promise<Asked>;
+  /** The same without the invite: a code only opens an account there is. */
+  askMember: (email: string, flow: string | null) => Promise<Asked>;
   join: (flow: string, name: string) => Promise<Joined>;
   /** An invite for one person: a name, and in. Throws a Pairing.RedeemError. */
   joinOne: (name: string) => Promise<string>;
@@ -106,29 +108,35 @@ export function serverJoinDoor(
       { ...step, lang: phone.lang(), platform: "android" },
       options
     );
+  const askWith = async (
+    by: Record<string, string>,
+    email: string,
+    flow: string | null
+  ): Promise<Asked> => {
+    const known: Record<string, string> = flow === null ? {} : { flow };
+    const answer = await say({ ...known, ...by, do: "email", email });
+    if (answer?.status === 200) {
+      const resendIn = numberOf(answer, "resendIn") ?? 0;
+      return { flow: flowOf(answer), resendIn, status: "sent" };
+    }
+    if (answer?.status === 429) {
+      const retryIn = numberOf(answer, "retryIn");
+      return retryIn === null
+        ? { status: "too-many" }
+        : { retryIn, status: "limited" };
+    }
+    const error = textOf(answer, "error");
+    if (error === "email") {
+      return { status: "bad-email" };
+    }
+    if (error === "invite") {
+      return { status: "closed" };
+    }
+    return { status: error === "no-email" ? "no-email" : "unreachable" };
+  };
   return {
-    ask: async (email, flow) => {
-      const known: Record<string, string> = flow === null ? {} : { flow };
-      const answer = await say({ ...known, do: "email", email, invite });
-      if (answer?.status === 200) {
-        const resendIn = numberOf(answer, "resendIn") ?? 0;
-        return { flow: flowOf(answer), resendIn, status: "sent" };
-      }
-      if (answer?.status === 429) {
-        const retryIn = numberOf(answer, "retryIn");
-        return retryIn === null
-          ? { status: "too-many" }
-          : { retryIn, status: "limited" };
-      }
-      const error = textOf(answer, "error");
-      if (error === "email") {
-        return { status: "bad-email" };
-      }
-      if (error === "invite") {
-        return { status: "closed" };
-      }
-      return { status: error === "no-email" ? "no-email" : "unreachable" };
-    },
+    ask: (email, flow) => askWith({ invite }, email, flow),
+    askMember: (email, flow) => askWith({}, email, flow),
     join: async (flow, name) => {
       const step = { do: "join", flow, name: phone.device, person: name };
       const answer = await say(step);

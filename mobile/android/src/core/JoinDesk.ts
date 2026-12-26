@@ -78,8 +78,8 @@ export class JoinDesk {
   #flow: string | null = null;
   /** The server said which kind of link it is. */
   #read = false;
-  /** A yes went, and its answer never came. */
-  #unsure = false;
+  /** The address a yes went for, whose answer never came: it may have an account here by now. */
+  #unsure: string | null = null;
   #closed = false;
 
   constructor(
@@ -176,7 +176,7 @@ export class JoinDesk {
         this.#flow = used.flow;
         this.invited = used.invited;
         this.suggested = used.invited.name;
-        this.#unsure = false;
+        this.#unsure = null;
         this.step = "name";
       } else if (used.status === "wrong" && used.left > 0) {
         this.problem = { kind: "wrong", left: used.left };
@@ -207,12 +207,14 @@ export class JoinDesk {
       if (joined.status === "changed") {
         this.#flow = joined.flow;
         this.invited = joined.invited;
-        this.#unsure = false;
+        this.#unsure = null;
         this.changed = true;
       } else if (joined.status !== "refused") {
-        this.#unsure ||= joined.status === "unreachable";
+        if (joined.status === "unreachable") {
+          this.#unsure = this.email.toLowerCase();
+        }
         this.#lost(joined.status);
-      } else if (this.#unsure) {
+      } else if (this.#unsure !== null) {
         // The server takes the same yes again for a few seconds only (docs/adr/0013).
         // After that it refuses one that went through, and a new code opens the account.
         this.#restart("maybe-in");
@@ -264,7 +266,12 @@ export class JoinDesk {
   }
 
   async #send(email: string): Promise<void> {
-    const asked = await this.#door.ask(email, this.#flow);
+    let asked = await this.#door.ask(email, this.#flow);
+    const maybeIn = email.toLowerCase() === this.#unsure;
+    if (asked.status === "closed" && maybeIn && !this.#closed) {
+      // The invite is over, but they may have joined by it before.
+      asked = await this.#door.askMember(email, this.#flow);
+    }
     if (asked.status === "sent") {
       this.#flow = asked.flow ?? this.#flow;
       this.email = email;
@@ -289,7 +296,6 @@ export class JoinDesk {
   /** From the email again: this request is over. */
   #restart(kind: "late" | "maybe-in" | "no-tries"): void {
     this.#flow = null;
-    this.#unsure = false;
     this.step = "email";
     this.problem = { kind };
   }

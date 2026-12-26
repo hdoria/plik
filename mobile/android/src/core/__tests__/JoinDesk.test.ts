@@ -32,6 +32,8 @@ class Door implements JoinDoor {
 
   ask = (email: string, flow: string | null) =>
     this.#call<Asked>("ask", email, flow);
+  askMember = (email: string, flow: string | null) =>
+    this.#call<Asked>("askMember", email, flow);
   join = (flow: string, name: string) => this.#call<Joined>("join", flow, name);
   joinOne = (name: string) => this.#call<string>("joinOne", name);
   read = () => this.#call<Pairing.InviteInfo | null>("read");
@@ -63,6 +65,12 @@ const start = () => {
   };
   return { after, clock, desk, door };
 };
+
+/** Until what was answered led to the next question. */
+const settled = () =>
+  new Promise((resolve) => {
+    setTimeout(resolve);
+  });
 
 const atEmail = async () => {
   const here = start();
@@ -261,6 +269,7 @@ describe("coming in by a link for several people", () => {
     const yes = desk.join("Rui");
     expect(door.asked.at(-1)).toStrictEqual(["join", OTHER, "Rui"]);
     await after(yes, { key: KEY, status: "in" });
+    expect(desk.changed).toBe(false);
   });
 });
 
@@ -293,6 +302,65 @@ describe("an answer that never came", () => {
       "rui@example.com",
       { kind: "maybe-in" },
     ]);
+  });
+
+  // They may have joined before the link stopped: then the invite is no longer needed.
+  it("asks for the code without the invite when the link stopped after a lost yes", async () => {
+    const { after, clock, desk, door } = await atName();
+    await after(desk.join("Rui"), { status: "unreachable" });
+    await after(desk.join("Rui"), { status: "refused", why: "It is over." });
+    const again = desk.sendCode("Rui@example.com");
+    door.answer({ status: "closed" });
+    await settled();
+    await after(again, sent(OTHER));
+    expect([desk.step, desk.problem]).toStrictEqual(["code", null]);
+    clock.now += 30_000;
+    const another = desk.resend();
+    door.answer({ status: "closed" });
+    await settled();
+    await after(another, sent(null));
+    // Another request that ended: the doubt is still there.
+    await after(desk.enter("111111"), { left: 0, status: "wrong" });
+    const last = desk.sendCode("rui@example.com");
+    door.answer({ status: "closed" });
+    await settled();
+    await after(last, sent(FIRST));
+    await expect(
+      after(desk.enter("123456"), { key: KEY, status: "in" })
+    ).resolves.toStrictEqual({ joined: false, key: KEY });
+    expect(door.asked.slice(5)).toStrictEqual([
+      ["ask", "Rui@example.com", null],
+      ["askMember", "Rui@example.com", null],
+      ["ask", "Rui@example.com", OTHER],
+      ["askMember", "Rui@example.com", OTHER],
+      ["use", OTHER, "111111"],
+      ["ask", "rui@example.com", null],
+      ["askMember", "rui@example.com", null],
+      ["use", FIRST, "123456"],
+    ]);
+  });
+
+  it("takes the link's no for an address that never said yes, or that the code showed to be new", async () => {
+    const other = await atName();
+    await other.after(other.desk.join("Rui"), { status: "unreachable" });
+    await other.after(other.desk.join("Rui"), { status: "refused", why: "" });
+    await other.after(other.desk.sendCode("a@b.co"), { status: "closed" });
+    const fresh = await atName();
+    await fresh.after(fresh.desk.join("Rui"), { status: "unreachable" });
+    await fresh.after(fresh.desk.join("Rui"), { status: "refused", why: "" });
+    await fresh.after(fresh.desk.sendCode("rui@example.com"), sent());
+    await fresh.after(fresh.desk.enter("123456"), proved);
+    await fresh.after(fresh.desk.join("Rui"), {
+      status: "refused",
+      why: "That name is taken.",
+    });
+    expect([other.desk.step, fresh.desk.step]).toStrictEqual([
+      "stopped",
+      "name",
+    ]);
+    expect(
+      [...other.door.asked, ...fresh.door.asked].map(([what]) => what)
+    ).not.toContain("askMember");
   });
 
   it("leaves the server's words to a no that is one", async () => {
@@ -383,6 +451,28 @@ describe("leaving", () => {
     );
     await desk.join("Rui");
     expect(door.asked).toHaveLength(4);
+  });
+
+  it("asks nothing more, not even what an answer would lead to", async () => {
+    const reading = start();
+    reading.desk.close();
+    await reading.desk.open();
+    const one = start();
+    await one.after(one.desk.open(), forOne);
+    one.desk.close();
+    await one.desk.joinOne("Júlia");
+    const email = await atEmail();
+    email.desk.close();
+    await email.desk.sendCode("rui@example.com");
+    const doubt = await atName();
+    await doubt.after(doubt.desk.join("Rui"), { status: "unreachable" });
+    await doubt.after(doubt.desk.join("Rui"), { status: "refused", why: "" });
+    const asking = doubt.desk.sendCode("rui@example.com");
+    doubt.desk.close();
+    await doubt.after(asking, { status: "closed" });
+    expect(
+      [reading, one, email, doubt].map(({ door }) => door.asked.length)
+    ).toStrictEqual([0, 1, 1, 6]);
   });
 
   it("has no secret of the request in what a log would write", async () => {

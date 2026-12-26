@@ -31,6 +31,8 @@ enum Joined: Equatable, Sendable {
     /// An invite for one person: a name, and in. Throws a Pairing.RedeemError.
     func joinOne(_ name: String) async throws -> String
     func ask(_ email: String, flow: String?) async -> Asked
+    /// The same without the invite: a code only opens an account there is.
+    func askMember(_ email: String, flow: String?) async -> Asked
     func use(flow: String, code: String) async -> Used
     func join(flow: String, name: String) async -> Joined
 }
@@ -55,8 +57,12 @@ enum Joined: Equatable, Sendable {
 
     func joinOne(_ name: String) async throws -> String { try await Pairing.join(origin: origin, invite: invite, name: name, session: session) }
 
-    func ask(_ email: String, flow: String?) async -> Asked {
-        var step = ["do": "email", "email": email, "invite": invite]
+    func ask(_ email: String, flow: String?) async -> Asked { await ask(email, flow: flow, by: invite) }
+    func askMember(_ email: String, flow: String?) async -> Asked { await ask(email, flow: flow, by: nil) }
+
+    private func ask(_ email: String, flow: String?, by invite: String?) async -> Asked {
+        var step = ["do": "email", "email": email]
+        step["invite"] = invite
         step["flow"] = flow
         guard let answer = await say(step) else { return .unreachable }
         if answer.status == 200 { return .sent(flow: Self.flow(in: answer), resendIn: Self.number("resendIn", in: answer) ?? 0) }
