@@ -174,7 +174,7 @@ struct ChatsScreen: View {
                         preview(last, author).font(.system(size: 15)).foregroundStyle(c.unread > 0 ? Theme.text : Theme.text2).lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    if store.muted.contains(c.id) {
+                    if store.silenced(c.id) {
                         Image(systemName: "bell.slash.fill").font(.caption).foregroundStyle(Theme.text2)
                             .accessibilityLabel("Conversa silenciada")
                     }
@@ -731,6 +731,7 @@ struct RoutinesScreen: View {
     @State private var adding = false
     var body: some View {
         List {
+            if let off = store.agentsOff { PausedNow(off: off).listRowBackground(Color.clear).listRowSeparator(.hidden) }
             ForEach(store.routines.sorted { $0.name < $1.name }) { r in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -761,7 +762,7 @@ struct RoutinesScreen: View {
                             let on = r.watchers.contains(you)
                             Button(on ? "Avisando você" : "Me avise", systemImage: on ? "bell.fill" : "bell") { Task { await store.watch(r, !on) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(on ? Theme.accent : Theme.text2)
                         }
-                        if store.canEdit(r) {
+                        if store.runs(r) {
                             Button("Rodar agora", systemImage: "play.fill") { Task { await store.run(r) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(Theme.accent)
                         }
                     }
@@ -776,6 +777,7 @@ struct RoutinesScreen: View {
             }
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
+        .announces(store.agentsOff?.words)
         .navigationTitle("Rotinas")
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("Nova", systemImage: "plus") { adding = true } } }
         .sheet(item: $editing) { OpenRoutine(routine: $0) }

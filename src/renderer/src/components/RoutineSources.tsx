@@ -13,7 +13,7 @@ import type {
 import { call } from "../rpc";
 import { onPostgres, serves } from "../served";
 import { useReadAgain } from "../use-read-again";
-import { Waiting } from "./agent-answer";
+import { NoAnswerCame, Place } from "./agent-answer";
 
 export const showsSources = (): boolean =>
   onPostgres() && serves("routineSources");
@@ -96,7 +96,7 @@ const Asked = ({
     [id]
   );
   // The store lists every routine anew when one changes, or when who reads or answers does.
-  const { found, retry, said } = useReadAgain(read, routine);
+  const { found, retry, said, times } = useReadAgain(read, routine);
   useLayoutEffect(() => {
     onSize?.();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the first two say what it shows is another
@@ -108,12 +108,12 @@ const Asked = ({
       <Told shared={scope === "channel"} sources={found} />
     );
   return (
-    <div className="rt-sources">
+    <Place className="rt-sources" name={L("ui.routineSources.title")}>
       {/* It stays from the wait to the answer, so a screen reader says the answer too. A failure is said apart, and
           empties it: a list from before says nothing of now once the server can't be asked. */}
       <div role="status">{!said && shown}</div>
-      {said && <Waiting answer={{ failed: true, onRetry: retry }} />}
-    </div>
+      {said && <NoAnswerCame lost={times} onRetry={retry} />}
+    </Place>
   );
 };
 

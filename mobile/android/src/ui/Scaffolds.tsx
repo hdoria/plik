@@ -165,6 +165,7 @@ const SCRIM = 'rgba(0,0,0,0.32)';
 export function Sheet({
   visible = true,
   onDismiss,
+  onClosing,
   title = '',
   cancel,
   onCancel,
@@ -178,6 +179,8 @@ export function Sheet({
 }: {
   visible?: boolean;
   onDismiss: () => void;
+  /** At the press that closes it, where `onDismiss` comes once it is out of sight. */
+  onClosing?: () => void;
   title?: string;
   /** "Cancelar" unless given; null for none. */
   cancel?: string | null;
@@ -202,8 +205,8 @@ export function Sheet({
   const closing = useRef(false);
 
   // The latest callbacks, for the gesture made once.
-  const latest = useRef({ dismissable, onDismiss, cancelNow, height });
-  latest.current = { dismissable, onDismiss, cancelNow, height };
+  const latest = useRef({ dismissable, onDismiss, onClosing, cancelNow, height });
+  latest.current = { dismissable, onDismiss, onClosing, cancelNow, height };
 
   useEffect(() => {
     if (!visible) return;
@@ -224,6 +227,7 @@ export function Sheet({
     if (!canGo) { settle(); ask(); return; }
     if (closing.current) return;
     closing.current = true;
+    latest.current.onClosing?.();
     Animated.parallel([
       Animated.timing(y, { toValue: h, duration: 220, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
       Animated.timing(scrim, { toValue: 0, duration: 220, useNativeDriver: true }),

@@ -8,13 +8,27 @@ import { setTimeout as wait } from "node:timers/promises";
 import { BoxError } from "./box-error.ts";
 import type { AnyBox } from "./boxes.ts";
 import { checked, openClosed } from "./closed.ts";
+import { Kept } from "./kept.ts";
+import type { Address } from "./names.ts";
 import type { BoxKind } from "./protocol.ts";
-import { JobError, nextOf, WIRE } from "./wire.ts";
-import type { BoxStanding, BoxState, Job, JobProblem, Next } from "./wire.ts";
+import { WayOut } from "./way-out.ts";
+import { bareName, JobError, nextOf, verdictOf, WIRE } from "./wire.ts";
+import type {
+  BoxStanding,
+  BoxState,
+  Job,
+  JobProblem,
+  Next,
+  RefusedFor,
+} from "./wire.ts";
 
 export interface ServeOptions {
   boxes: readonly AnyBox[];
   key: string;
+  // For tests: who looks up the server's own names.
+  lookup?: (host: string) => Promise<Address[]>;
+  // More addresses the code is kept from, such as this machine's own.
+  refused?: [string, number][];
   // One line for whoever runs it: never a key, a command or what one said.
   say: (line: string) => void;
   signal: AbortSignal;
@@ -32,6 +46,7 @@ export interface ServeOptions {
 const OPEN_MS = 25_000;
 const AGAIN_MS = 500;
 const CALL_MS = 60_000;
+const REACH_MS = 15_000;
 // For how long an answer is said again. Longer than the server may take to see
 // that the one before broke off (runner-door.ts).
 const ANSWER_MS = 90_000;
@@ -49,18 +64,33 @@ const problemOf = (error: unknown): JobProblem =>
 class Link {
   private readonly envs = new Map<string, AnyBox>();
   private readonly found = new Map<AnyBox, string>();
+  // The jobs of the last answer it heard, by id.
+  private got: string[] = [];
   // Between two tries, at first.
   private readonly firstMs: number;
   private hold = new Set<string>();
   private readonly id = randomUUID();
+  private readonly kept: Kept;
   private lastSaid = "";
   private lost: NodeJS.Timeout | undefined;
+  // How many questions it asked.
+  private nth = 0;
   private readonly o: ServeOptions;
+  // What people call the server, once it said.
+  private server: string | undefined;
   private readonly standings = new Map<AnyBox, BoxStanding>();
   private readonly using = new Set<AnyBox>();
+  // Of the environments that were given a network.
+  private readonly ways = new Map<string, WayOut>();
 
   constructor(o: ServeOptions) {
     this.o = o;
+    this.kept = new Kept({
+      asSite: o.lookup,
+      lookup: o.lookup,
+      own: bareName(o.url),
+      ranges: o.refused ?? [],
+    });
     this.firstMs = o.times?.firstMs ?? FIRST_WAIT_MS;
   }
 
@@ -121,9 +151,11 @@ class Link {
       name: box.name,
       standing: this.standings.get(box) ?? "silent",
     }));
+    this.nth += 1;
+    const got = { jobs: this.got, nth: this.nth };
     const res = await this.call(
       "runner/next",
-      JSON.stringify({ boxes, hold: [...this.hold] }),
+      JSON.stringify({ boxes, got, hold: [...this.hold] }),
       WIRE.waitMs + 10_000
     );
     const next = res.ok ? nextOf(await res.json()) : undefined;
@@ -156,6 +188,7 @@ class Link {
   // ---------- the jobs ----------
 
   private obey({ hold, jobs }: Next): void {
+    this.got = jobs.map(({ id }) => id);
     this.hold = new Set(hold);
     for (const env of this.envs.keys()) {
       if (!this.hold.has(env)) {
@@ -189,7 +222,8 @@ class Link {
     if (job.op === "run") {
       const { command, env, output, timeoutMs } = job;
       const ran = await box.run(env, { command, output, timeoutMs });
-      return JSON.stringify({ ok: true, ran });
+      const refused = this.ways.get(env)?.told() ?? [];
+      return JSON.stringify({ ok: true, ran, refused });
     }
     if (job.op === "get") {
       return await box.get(job.env, job.path, job.most);
@@ -235,6 +269,7 @@ class Link {
     env,
     kind,
     lifeMs,
+    network,
   }: Job & { op: "open" }): Promise<void> {
     const until = Date.now() + (this.o.times?.openMs ?? OPEN_MS);
     let refused = 0;
@@ -243,7 +278,11 @@ class Link {
       refused = 0;
       for (const box of free) {
         // oxlint-disable-next-line no-await-in-loop -- one box after the other
-        const got = await this.tried(box, env, lifeMs);
+        const got = await this.tried(box, {
+          env,
+          lifeMs,
+          network: network === true,
+        });
         if (got === "open") {
           return;
         }
@@ -272,16 +311,16 @@ class Link {
 
   private async tried(
     box: AnyBox,
-    env: string,
-    lifeMs: number
+    o: { env: string; lifeMs: number; network: boolean }
   ): Promise<"no" | "open" | "unsafe"> {
+    const { env, lifeMs, network } = o;
     // Another job took it while this one was at the box before.
     if (this.using.has(box)) {
       return "no";
     }
     this.using.add(box);
     try {
-      const opened = await openClosed(box, lifeMs, env);
+      const opened = await openClosed(box, lifeMs, env, network);
       const closed = !("open" in opened);
       this.standings.set(box, closed ? "closed" : "open");
       if (!closed) {
@@ -298,7 +337,37 @@ class Link {
       this.end(env);
       throw new JobError("not-open");
     }
+    // After the check, which finds the box as closed as any other.
+    if (network) {
+      this.ways.set(env, this.wayOut(box, env));
+    }
     return "open";
+  }
+
+  private wayOut(box: AnyBox, env: string): WayOut {
+    return new WayOut({
+      ask: async (host, port) => await this.reach(env, host, port),
+      call: async (signal) => await box.out(env, signal),
+      kept: async () => await this.kept.list(this.server),
+    });
+  }
+
+  private async reach(
+    env: string,
+    host: string,
+    port: number
+  ): Promise<RefusedFor | "yes"> {
+    const res = await this.call(
+      `runner/reach?env=${env}`,
+      JSON.stringify({ host, port }),
+      REACH_MS
+    );
+    const said = res.ok ? verdictOf(await res.json()) : undefined;
+    if (said === undefined) {
+      throw new Error("The server didn't say");
+    }
+    this.server = said.server;
+    return said.may;
   }
 
   private end(env: string): void {
@@ -307,6 +376,8 @@ class Link {
       return;
     }
     this.envs.delete(env);
+    this.ways.get(env)?.end();
+    this.ways.delete(env);
     this.using.delete(box);
     // It ends by itself at its time if it doesn't answer.
     box.close(env).catch(() => null);

@@ -18,6 +18,7 @@ import { call } from '../rpc'
 import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMySkin, setMyTheme, setMyTyping, toast, useStore, youPerson } from '../store'
 import { onPostgres, serves } from '../served'
 import { productName } from '../brand'
+import { radioKeys } from '../radio-keys'
 import { AccessOriginsButton, LoadFailed } from './AccessOrigins'
 import { AgentComputersCard } from './AgentComputers'
 import { MyAiAccountsCard } from './AiAccounts'
@@ -65,9 +66,9 @@ const permissionLabel = (p: Permission): string => PERMISSION_LABEL[p]()
 
 const failed = (e: unknown): void => toast(message(e))
 
-// The invites as last read, null until they come, and whether they could not be read.
-interface Invites { list: PendingInvite[] | null; unread: boolean }
-const NO_INVITES_YET: Invites = { list: null, unread: false }
+// The invites as last read, null until they come, and how many times they could not be read since.
+interface Invites { list: PendingInvite[] | null; lost: number }
+const NO_INVITES_YET: Invites = { list: null, lost: 0 }
 
 export function PeopleRolesPage(): ReactNode {
   // Both change with the events a committed change sends: this page reads its part again then.
@@ -113,11 +114,11 @@ export function PeopleRolesPage(): ReactNode {
   useEffect(() => {
     if (!mayInvite) return void setInvites(NO_INVITES_YET)
     return readAgain(async () => await call('openInvites'), (list) => {
-      setInvites({ list, unread: false })
-    }, (again, lost, reason) => {
+      setInvites({ list, lost: 0 })
+    }, (again, before, reason) => {
       // The first one lost is not worth a word: the next is on its way. The list that came before stays, unless the
       // server refused it: the reader may no longer invite.
-      setInvites((last) => ({ list: reason instanceof NoAnswer ? last.list : null, unread: last.unread || lost > 0 || !again }))
+      setInvites((last) => ({ list: reason instanceof NoAnswer ? last.list : null, lost: last.lost + (before > 0 || !again ? 1 : 0) }))
     })
   }, [mayInvite, invitesRev, people, invitesTries])
   useKeptInvite(invites.list)
@@ -215,7 +216,7 @@ function AppearanceCard(): ReactNode {
           <strong>{L('ui.pages.theme')}</strong>
           <p className="muted small">{L('ui.pages.systemFollowsTheComputers')}</p>
         </div>
-        <div className="segmented" role="radiogroup" aria-label={L('ui.pages.theme')}>
+        <div className="segmented" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.pages.theme')}>
           {(['system', 'light', 'dark'] as const).map((t) => (
             <button key={t} type="button" role="radio" aria-checked={theme === t} className={theme === t ? 'is-active' : ''} onClick={() => setMyTheme(t)}>
               {t === 'system' ? L('ui.pages.system') : t === 'light' ? L('ui.pages.light') : L('ui.pages.dark')}
@@ -426,7 +427,7 @@ const mailLine = ({ expired, mail }: PendingInvite, renews: boolean): string => 
   return mail === 'sent' ? L('ui.invite.mailSent') : L('ui.invite.mailWaiting')
 }
 
-function InvitesCard({ access, invites: { list: invites, unread }, retry, shared, people, canIssue, mayScope }: { access: AccessView; invites: Invites; retry: () => void; shared: SharedLink; people: PersonView[]; canIssue: boolean; mayScope: boolean }): ReactNode {
+function InvitesCard({ access, invites: { list: invites, lost }, retry, shared, people, canIssue, mayScope }: { access: AccessView; invites: Invites; retry: () => void; shared: SharedLink; people: PersonView[]; canIssue: boolean; mayScope: boolean }): ReactNode {
   // A permission check must never turn a scoped draft into an unrestricted invitation.
   const [making, setMaking] = useState<{ access: AccessView; many: boolean; mayScope: boolean } | null>(null)
   const canCreate = canIssue && serves('invitePerson')
@@ -444,9 +445,9 @@ function InvitesCard({ access, invites: { list: invites, unread }, retry, shared
       )}
     >
       <SharedInviteStatus shared={shared} names={new Map(people.map((p) => [p.id, p.name]))} canCreate={canCreate && serves('createSharedInvite')} onAnother={() => { setMaking({ access, many: true, mayScope }) }} />
-      {unread && <LoadFailed retry={retry} />}
-      {invites === null && !unread && <p role="status" className="muted small">{L('ui.account.loading')}</p>}
-      {invites?.length === 0 && !unread && <p className="muted small">{L('ui.peopleRoles.noPendingInvites')}</p>}
+      <LoadFailed lost={lost} name={L('ui.peopleRoles.invites')} retry={retry} />
+      {invites === null && !lost && <p role="status" className="muted small">{L('ui.account.loading')}</p>}
+      {invites?.length === 0 && !lost && <p className="muted small">{L('ui.peopleRoles.noPendingInvites')}</p>}
       {invites !== null && invites.length > 0 && (
         <div className="table">
           {invites.map((i) => {
@@ -595,7 +596,7 @@ function InviteDialog({ admins, mayScope, shared, starts, onClose }: { admins: b
             <span className="field__label" id="people-roles-invite-role">
               {L('ui.invite.role')}
             </span>
-            <div className={`choices ${roles.length > 1 ? 'invite-roles' : ''}`} role="radiogroup" aria-labelledby="people-roles-invite-role">
+            <div className={`choices ${roles.length > 1 ? 'invite-roles' : ''}`} role="radiogroup" {...radioKeys('picks')} aria-labelledby="people-roles-invite-role">
               {roles.map((r) => (
                 <button key={r} type="button" role="radio" aria-checked={role === r} className={`choice ${role === r ? 'is-on' : ''}`} disabled={busy} onClick={() => setRole(r)}>
                   <b>{roleLabel(r)}</b>

@@ -14,6 +14,7 @@ import {
   refreshPush,
 } from "../push";
 import type { PushPlace } from "../push";
+import { radioKeys } from "../radio-keys";
 import { toast, useStore } from "../store";
 import { LoadFailed } from "./AccessOrigins";
 import { Card } from "./Pages";
@@ -39,7 +40,7 @@ function Choice({
 }): ReactNode {
   const [level, setLevel] = useState<PushLevel>();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [lost, setLost] = useState(0);
   const [tries, setTries] = useState(0);
   const language = useStore((s) => s.settings.language);
 
@@ -53,7 +54,7 @@ function Choice({
         }
       } catch {
         if (live) {
-          setFailed(true);
+          setLost((n) => n + 1);
         }
       }
     };
@@ -84,17 +85,7 @@ function Choice({
     setBusy(false);
   };
 
-  if (failed) {
-    return (
-      <LoadFailed
-        retry={() => {
-          setFailed(false);
-          setTries((n) => n + 1);
-        }}
-      />
-    );
-  }
-  return (
+  const choices = (
     <div className="key-row people-roles__theme">
       <Icon name="bell" />
       <div className="grow">
@@ -106,6 +97,7 @@ function Choice({
         aria-label={L("ui.pushCard.title")}
         className="segmented"
         role="radiogroup"
+        {...radioKeys("moves")}
       >
         {PUSH_LEVELS.map((one) => (
           <button
@@ -124,6 +116,20 @@ function Choice({
         ))}
       </div>
     </div>
+  );
+  return (
+    <>
+      <LoadFailed
+        lost={lost}
+        name={L("ui.pushCard.title")}
+        retry={() => {
+          setLost(0);
+          setTries((n) => n + 1);
+        }}
+        waits={level === undefined}
+      />
+      {lost === 0 && choices}
+    </>
   );
 }
 

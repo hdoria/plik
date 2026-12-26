@@ -1,8 +1,8 @@
 import { createElement as h, type ReactElement } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { Agent } from '../../core/Models'
+import { Agent, Routine } from '../../core/Models'
 import { MemberPicker } from '../Channels'
-import { AgentScreen } from '../Team'
+import { AgentScreen, RoutinesScreen } from '../Team'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown> }))
@@ -51,7 +51,7 @@ beforeEach(() => {
   offer = null
   phone.store = {
     get agents() { return team }, get team() { return team }, agent: (id: string) => team.find((a) => a.id === id) ?? null,
-    offers: () => offer, serves: () => true, exportsAgents: false, isAdmin: false,
+    agentsOff: null, offers: () => offer, serves: () => true, exportsAgents: false, isAdmin: false,
     messages: new Map(), connectors: [], routines: [], computers: { read: () => {}, standing: () => null },
   }
 })
@@ -93,4 +93,35 @@ test('the agents of a channel are picked among those the team has: not one in te
   expect(said).toContain('Lia')
   expect(said).not.toContain('Bia')
   expect(said).not.toContain('Caio')
+})
+
+test.each([
+  ['paused', 'Os agentes estão pausados agora.'],
+  ['service', 'Agentes não respondem neste servidor agora.'],
+])('the routines say why no agent runs them, to everyone, while it lasts: %s', (why, now) => {
+  const said = (): unknown[] => words(onScreen(h(RoutinesScreen)))
+  expect(said()).not.toContain(now)
+  phone.store.agentsOff = why
+  expect(said()).toContain(now)
+  phone.store.agentsOff = null
+  expect(said()).not.toContain(now)
+})
+
+test('a routine is run now only where the Store says it runs, and the rest of its card stays', () => {
+  let runs = false
+  const ran: string[] = []
+  Object.assign(phone.store, {
+    you: 'me', isShared: true, conversation: () => null, name: () => 'Ana', canEdit: () => true, runs: () => runs,
+    routines: [Routine.decode({ id: 'r', name: 'Resumo', agentId: 'a', prompt: 'Resuma', scope: 'channel', enabled: true })],
+    launch: (work: () => unknown) => work(), run: (r: Routine) => ran.push(r.id),
+  })
+  const buttons = (): Piece[] => onScreen(h(RoutinesScreen)).filter(({ type }) => type === 'SmallButton' || type === 'TucanoSwitch')
+  const titles = (): unknown[] => buttons().map(({ type, props }) => props.title ?? type)
+  expect(titles()).toEqual(['TucanoSwitch', 'Me avise'])
+  runs = true
+  expect(titles()).toEqual(['TucanoSwitch', 'Me avise', 'Rodar agora'])
+  buttons().at(-1)?.props.onClick?.()
+  expect(ran).toEqual(['r'])
+  runs = false
+  expect(titles()).toEqual(['TucanoSwitch', 'Me avise'])
 })

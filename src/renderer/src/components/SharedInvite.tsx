@@ -12,11 +12,12 @@ import type {
   SharedInviteEnd,
   SharedInviteState,
 } from "../../../shared/shared-invite";
+import { radioKeys } from "../radio-keys";
 import { readAgain } from "../read-again";
 import { call } from "../rpc";
 import { NoAnswer } from "../rpc-errors";
 import { inviteLink, openDialog, toast, useStore } from "../store";
-import { LoadFailed } from "./AccessOrigins";
+import { LoadFailed } from "./agent-answer";
 import { confirmDialog } from "./Dialogs";
 import { message } from "./Invite";
 import { InviteTeamsField, useInviteTeams } from "./InviteTeams";
@@ -24,13 +25,19 @@ import { MemberAccessFields, useMemberAccess } from "./MemberAccess";
 import { inTeams } from "./ready-invite";
 
 export interface SharedLink {
+  // How many times it couldn't be read since it last was.
+  lost: number;
+  // Whether this person may know of it. Who can't is told nothing.
+  reads: boolean;
   reread: () => void;
   // Null until it is read, and once it can't be read any more.
   state: SharedInviteState | null;
-  unread: boolean;
 }
 
-const NOTHING_YET: Omit<SharedLink, "reread"> = { state: null, unread: false };
+const NOTHING_YET: Omit<SharedLink, "reads" | "reread"> = {
+  lost: 0,
+  state: null,
+};
 const noop = (): void => {
   // Nothing was asked.
 };
@@ -52,20 +59,20 @@ export function useSharedInvite(reads: boolean): SharedLink {
     return readAgain(
       async () => await call("sharedInvite"),
       (state) => {
-        setRead({ state, unread: false });
+        setRead({ lost: 0, state });
       },
-      (again, lost, reason) => {
+      (again, before, reason) => {
         // As the list of invites: the first one lost is not worth a word, and
         // what came before stays unless the server refused it.
         setRead((last) => ({
+          lost: last.lost + (before > 0 || !again ? 1 : 0),
           state: reason instanceof NoAnswer ? last.state : null,
-          unread: last.unread || lost > 0 || !again,
         }));
       }
     );
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each of these reads it again
   }, [reads, people, invitesRev, tries]);
-  return { ...(reads ? read : NOTHING_YET), reread };
+  return { ...(reads ? read : NOTHING_YET), reads, reread };
 }
 
 const day = (at: number): string =>
@@ -187,7 +194,7 @@ export function SharedInviteStatus({
   canCreate,
   names,
   onAnother,
-  shared: { reread, state, unread },
+  shared: { lost, reads, reread, state },
 }: {
   canCreate: boolean;
   // The people here, by id.
@@ -196,9 +203,12 @@ export function SharedInviteStatus({
   shared: SharedLink;
 }): ReactNode {
   const why = state?.ended && ENDED[state.ended.why];
+  if (!reads) {
+    return null;
+  }
   return (
     <>
-      {unread && <LoadFailed retry={reread} />}
+      <LoadFailed lost={lost} name={L("ui.sharedInvite.many")} retry={reread} />
       {state?.available === false && (
         <p className="muted small">{L("ui.sharedInvite.needsEmail")}</p>
       )}
@@ -252,6 +262,7 @@ export function InviteKind({
       <div
         className="choices invite-roles"
         role="radiogroup"
+        {...radioKeys("picks")}
         aria-labelledby="invite-kind"
       >
         {kinds.map(({ hint, label, picks }) => (

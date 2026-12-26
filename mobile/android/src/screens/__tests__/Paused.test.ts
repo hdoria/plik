@@ -2,7 +2,7 @@ import { createElement as h } from "react";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AgentsPaused, PausedMention, PausedOver } from "../Paused";
+import { AgentsPaused, PausedMention, PausedNow, PausedOver } from "../Paused";
 import { onScreen } from "./onScreen";
 
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown> }));
@@ -22,22 +22,23 @@ vi.mock("../../ui/Theme", () => ({
 }));
 
 const NOW = "Os agentes estão pausados agora.";
+const OUT = "Agentes não respondem neste servidor agora.";
 const said = (node: ReactElement): unknown[] =>
   onScreen(node)
     .filter((piece) => piece.type === "Text")
     .map((piece) => piece.props.children);
 
 describe("the pause, as each one sees it", () => {
-  let over: boolean;
+  let over: string | null;
   let asked: unknown[];
   let lacks: string | null;
   beforeEach(() => {
-    over = false;
+    over = null;
     lacks = null;
     asked = [];
     phone.store = {
       agent: (id: string) => (id === "a" ? { name: "Clara" } : null),
-      agentsAnswer: true,
+      agentsOff: "paused",
       conversation: (id: string) => ({
         isChannel: id === "c",
         name: id === "c" ? "team" : "a",
@@ -45,7 +46,7 @@ describe("the pause, as each one sees it", () => {
       isAdmin: false,
       launch: (work: () => unknown) => work(),
       paused: true,
-      pausedOver: () => over,
+      offOver: () => over,
       serves: (method: string) => method !== lacks,
       setPaused: (on: boolean) => asked.push(on),
     };
@@ -79,7 +80,7 @@ describe("the pause, as each one sees it", () => {
       said(h(PausedOver, channel)),
       said(h(PausedMention, channel)),
     ]).toStrictEqual([[], [NOW]]);
-    over = true;
+    over = "paused";
     expect([
       said(h(PausedOver, channel)),
       said(h(PausedMention, channel)),
@@ -89,10 +90,41 @@ describe("the pause, as each one sees it", () => {
     ]);
   });
 
-  it("isn't what stops them by the @ while there is no AI service", () => {
-    phone.store.agentsAnswer = false;
-    expect(
-      said(h(PausedMention, { conversationId: "c", threadRootId: null }))
-    ).toStrictEqual([]);
+  it("gives way to the AI service that is not here, and nothing is said once they answer", () => {
+    const direct = { conversationId: "d", threadRootId: null };
+    const channel = { conversationId: "c", threadRootId: null };
+    phone.store.agentsOff = "service";
+    expect([
+      said(h(PausedOver, channel)),
+      said(h(PausedMention, channel)),
+      said(h(PausedNow)),
+    ]).toStrictEqual([[], [OUT], [OUT]]);
+    over = "service";
+    expect([
+      said(h(PausedOver, direct)),
+      said(h(PausedMention, direct)),
+    ]).toStrictEqual([
+      [
+        "Agentes não respondem neste servidor agora. Suas mensagens para Clara ficam salvas, mas não vai ter resposta.",
+      ],
+      [],
+    ]);
+    phone.store.agentsOff = null;
+    over = null;
+    expect([
+      said(h(PausedOver, direct)),
+      said(h(PausedMention, channel)),
+      said(h(PausedNow)),
+    ]).toStrictEqual([[], [], []]);
+  });
+
+  it("is told by the reader of the screen where nothing is asked of them, and goes when it ends", () => {
+    const [notice] = onScreen(h(PausedNow));
+    expect(notice?.props).toMatchObject({
+      accessibilityLiveRegion: "polite",
+      children: NOW,
+    });
+    phone.store.agentsOff = null;
+    expect(said(h(PausedNow))).toStrictEqual([]);
   });
 });

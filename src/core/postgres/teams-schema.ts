@@ -51,7 +51,7 @@ export const inviteTeams = pgTable(
   (t) => [primaryKey({ columns: [t.invite, t.teamId] }), index('invite_teams_by_team').on(t.teamId)]
 )
 
-// 0101: the teams the link for several people puts whoever joins in.
+// 0103: the teams the link for several people puts whoever joins in.
 export const sharedInviteTeams = pgTable(
   'shared_invite_teams',
   {

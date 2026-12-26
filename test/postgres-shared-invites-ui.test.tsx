@@ -333,6 +333,22 @@ test("turning it off is asked first, sent once, and the page says what the serve
   expect(document.querySelector('[data-testid="shared-invite"]')).toBeNull();
 });
 
+test("a link that couldn't be read says so, and trying again says that it came", async () => {
+  answers.sharedInvite = () => {
+    throw new Refused("No", "not-allowed");
+  };
+  await show();
+  expect(page()).toContain(L("ui.peopleRoles.couldntLoad"));
+  state = { available: true, link: open() };
+  answers.sharedInvite = () => state;
+  await click(L("ui.peopleRoles.tryAgain"));
+  expect(page()).not.toContain(L("ui.peopleRoles.couldntLoad"));
+  expect(page()).toContain(
+    L("ui.agentPage.loaded", { names: L("ui.sharedInvite.many") })
+  );
+  expect(row()).toContain("3 of 100 joined");
+});
+
 test("without email there is no such choice, and the page says why", async () => {
   state = { available: false };
   await show();
