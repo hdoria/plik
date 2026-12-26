@@ -232,6 +232,45 @@ describe('changing who may use it', () => {
     expect(methods()).toEqual(['setComputerAccess', 'agentComputers'])
   })
 
+  test.each([['whose answer never came', silence], ['the server failed at', broken]])('a change %s is told by a new reading, and held until then', async (_what, why) => {
+    const done = book.allow('nico', true)
+    void book.allow('nico', false)
+    await failed(1, why)
+    expect([methods(), book.holds('nico'), book.allows('nico')]).toEqual([['setComputerAccess', 'agentComputers'], true, true])
+    await said(2, view(['vera', 'nico'], runner()))
+    expect((await done).kind).toBe('done')
+    expect([book.holds('nico'), book.allows('nico')]).toEqual([false, true])
+    // As it was, or with no way to read it, nobody knows; and it isn't asked for again.
+    const same = book.allow('vera', false)
+    await failed(3, why)
+    await said(4, view(['vera', 'nico'], runner()))
+    expect(await same).toEqual({ kind: 'failed', error: why })
+    const unread = book.allow('vera', false)
+    await failed(5, why)
+    await failed(6, silence)
+    expect(await unread).toEqual({ kind: 'failed', error: why })
+    expect([book.holds('vera'), book.allows('vera'), asked.length]).toEqual([false, true, 6])
+  })
+
+  test('a reading on its way since before a lost change does not tell how it ended', async () => {
+    book.news()
+    const change = book.allow('nico', true)
+    await failed(2, silence)
+    await said(1, view(['vera'], runner()))
+    expect(book.holds('nico')).toBe(true)
+    await said(3, view(['vera', 'nico'], runner()))
+    expect((await change).kind).toBe('done')
+  })
+
+  test('signing out while a lost change is looked for tells no one', async () => {
+    const change = book.allow('nico', true)
+    await failed(1, silence)
+    book.left()
+    await said(2, view(['vera', 'nico'], runner()))
+    expect((await change).kind).toBe('stale')
+    expect(book.view).toBeNull()
+  })
+
   test('a reading from before the change does not undo it', async () => {
     book.news()
     const change = book.allow('nico', true)
