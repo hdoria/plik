@@ -31,6 +31,9 @@ const arriving = async (
 const post = (...lines: string[]): string =>
   ["POST http://site.test/a HTTP/1.1", ...lines].join("\r\n");
 
+const old = (line: string): string =>
+  post(line).replace("HTTP/1.1", "HTTP/1.0");
+
 describe("a request's body", () => {
   it.each([
     ["is as long as it says", ["Content-Length: 5"], 5],
@@ -40,13 +43,21 @@ describe("a request's body", () => {
       ["Transfer-Encoding: chunked"],
       Infinity,
     ],
-    [
-      "goes on when it comes in pieces, whatever length it says",
-      ["Content-Length: 5", "Transfer-Encoding: chunked"],
-      Infinity,
-    ],
   ])("%s", (_what, lines, body) => {
     expect(requestOf(post(...lines))?.plain?.body).toBe(body);
+  });
+
+  it.each([
+    [["Content-Length: 5", "Transfer-Encoding: chunked"]],
+    [["transfer-encoding: chunked", "content-length: 5"]],
+    [["Transfer-Encoding: identity", "Content-Length: 0"]],
+  ])("ends in one place, and not as in %j", (lines) => {
+    expect(requestOf(post(...lines))).toBeUndefined();
+  });
+
+  it("comes in no pieces in a version that had none", () => {
+    expect(requestOf(old("Transfer-Encoding: chunked"))).toBeUndefined();
+    expect(requestOf(old("Content-Length: 5"))?.plain?.body).toBe(5);
   });
 });
 

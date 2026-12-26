@@ -477,6 +477,30 @@ describe("the way out of a box", () => {
     });
   });
 
+  it("refuses a request that has a length and comes in pieces", async () => {
+    open();
+    await expect(
+      says(
+        `POST http://site.test:${port}/ HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n`
+      )
+    ).resolves.toMatch(/^HTTP\/1\.1 400 /u);
+    expect(ask).not.toHaveBeenCalled();
+    expect(asked).toHaveLength(0);
+  });
+
+  it("waits only so long for the head of a request, and not for what follows", async () => {
+    open({ headMs: 200 });
+    const code = await calls();
+    code.write("GET http://site.test/ HTTP/1.1\r\nX: ");
+    await expect(text(code)).resolves.toBe("");
+    const other = await calls();
+    other.write(`CONNECT site.test:${port} HTTP/1.1\r\nHost: x\r\n\r\n`);
+    expect(String(await once(other, "data"))).toContain("200 OK");
+    await setTimeout(400);
+    other.write("GET /in HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    await expect(text(other)).resolves.toContain("200 OK");
+  });
+
   it("asks nothing for a call that is gone, and for few a second", async () => {
     const answers: (() => void)[] = [];
     ask.mockImplementation(
