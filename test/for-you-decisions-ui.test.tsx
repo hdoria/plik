@@ -162,7 +162,8 @@ const listed = (proposal: ToolProposalView, conversationId = "dm"): Listed => ({
 });
 const reply = (
   proposal: ToolProposalView,
-  conversationId = "dm"
+  conversationId = "dm",
+  more: Pick<AgentReplyView, "approvalUnavailable"> = {}
 ): AgentReplyView => ({
   agentId: "desk",
   conversationId,
@@ -171,6 +172,7 @@ const reply = (
   proposal,
   requestId: `m-${proposal.id}`,
   status: "done",
+  ...more,
 });
 
 let root: Root;
@@ -201,15 +203,24 @@ const go = async (page: React.ReactNode) => {
     root.render(page);
   });
 };
-// "For you" just opened, with these waiting.
-async function opened(...proposals: Listed[]) {
+// What waits on the server by now, for a page that asks.
+const keep = (...proposals: Listed[]) => {
   waiting = inboxOf(...proposals);
-  for (const { conversationId, proposal } of proposals) {
+  proposed.clear();
+  for (const { conversationId, proposal, approvalUnavailable } of proposals) {
     proposed.set(conversationId, [
-      reply(proposal, conversationId),
+      reply(
+        proposal,
+        conversationId,
+        approvalUnavailable ? { approvalUnavailable } : {}
+      ),
       ...(proposed.get(conversationId) ?? []),
     ]);
   }
+};
+// "For you" just opened, with these waiting.
+async function opened(...proposals: Listed[]) {
+  keep(...proposals);
   snapshot = {
     ...postgresSnapshot(
       {
@@ -469,6 +480,133 @@ describe("a proposal decided in For you", () => {
     expect(card("p1")?.querySelector(".approval__unconfirmed")).not.toBeNull();
     await hear("dm", [made("p1", 1)]);
     expect(outcome("p1")).toBe(doneWithLink("p1"));
+  });
+});
+
+// Whoever could approve it, could change its words first.
+const editable = () =>
+  listed(
+    channel("p1", 1, {
+      editable: { args: { name: "room-of-p1" }, tool: "create_channel" },
+    })
+  );
+const held = (): Listed => ({ ...editable(), approvalUnavailable: true });
+const offers = (id = "p1") =>
+  [
+    ...(card(id)?.querySelectorAll<HTMLElement>(".approval__actions button") ??
+      []),
+  ].map((button) => button.textContent);
+const why = (id = "p1") =>
+  card(id)?.querySelector(".approval__held")?.textContent;
+const all = () => [
+  L("ui.conversation.approve"),
+  L("ui.toolApprovals.edit"),
+  L("ui.conversation.refuse"),
+];
+const refusal = () => [L("ui.conversation.refuse")];
+const dm = () => store.getState().conversations.find((one) => one.id === "dm")!;
+
+describe("a proposal nobody could approve for now", () => {
+  const places = [
+    ["in For you", <InboxPage key="inbox" />],
+    ["over the field", <AgentReplyStatus conversationId="dm" key="dm" />],
+  ] as const;
+
+  it.each(places)(
+    "can only be refused %s, which says why",
+    async (_where, page) => {
+      const other = listed(channel("p2", 2));
+      await opened(held(), other);
+      await go(page);
+      expect(offers()).toStrictEqual(refusal());
+      expect(why()).toBe(L("ui.toolApprovals.cantApproveNow"));
+      // The one beside it can be approved.
+      expect(offers("p2")).toStrictEqual([
+        L("ui.conversation.approve"),
+        L("ui.conversation.refuse"),
+      ]);
+      expect(why("p2")).toBe("");
+      await decide("p1", "refused");
+    }
+  );
+
+  // What the server says when something that an approval takes changes. It says nothing of what waits.
+  const changes: [string, () => CoreEvent][] = [
+    [
+      "someone's role or access",
+      () => ({ people: store.getState().people, type: "people" }),
+    ],
+    ["the services", () => ({ type: "connections" })],
+    ["the computers", () => ({ type: "agent_computers" })],
+    [
+      "what the agent reads",
+      () => ({ agent: { ...desk, wiki: "none" }, type: "agent" }),
+    ],
+    [
+      "who is there",
+      () => ({
+        conversation: { ...dm(), members: ["desk", "other"] },
+        type: "conversation",
+      }),
+    ],
+    [
+      "who answers there",
+      () => ({
+        conversation: { ...dm(), answers: "mentions" },
+        type: "conversation",
+      }),
+    ],
+  ];
+  describe.each(places)("%s", (_where, page) => {
+    it.each(changes)(
+      "is offered again, or no more, once %s changed, without opening anything",
+      async (_what, change) => {
+        await opened(editable());
+        await go(page);
+        expect(offers()).toStrictEqual(all());
+        keep(held());
+        await news(change());
+        expect(offers()).toStrictEqual(refusal());
+        expect(why()).toBe(L("ui.toolApprovals.cantApproveNow"));
+        keep(editable());
+        await news({ type: "connections" });
+        expect(offers()).toStrictEqual(all());
+        expect(why()).toBe("");
+      }
+    );
+
+    it("waits for agents to work again while they are paused", async () => {
+      await opened(editable());
+      await go(page);
+      await news({ paused: true, type: "agents_paused" });
+      expect(offers()).toStrictEqual(refusal());
+      expect(why()).toBe(L("ui.toolApprovals.cantApprovePaused"));
+      await news({ paused: false, type: "agents_paused" });
+      expect(offers()).toStrictEqual(all());
+      expect(why()).toBe("");
+    });
+
+    it("says only how it ended once it did, whatever the server still says", async () => {
+      await opened(held());
+      await go(page);
+      await decide("p1", "refused");
+      await hear("dm", [refused("p1", 1)]);
+      expect(outcome("p1")).toBe(L("ui.toolApprovals.refused"));
+      expect(why()).toBe("");
+    });
+  });
+
+  it("asks nothing again for news that no approval takes", async () => {
+    await opened(editable());
+    replies.mockClear();
+    inbox.mockClear();
+    await news({ agent: { ...desk, name: "Front desk" }, type: "agent" });
+    await news({
+      conversation: { ...dm(), topic: "Pears" },
+      type: "conversation",
+    });
+    expect(replies).not.toHaveBeenCalled();
+    expect(inbox).not.toHaveBeenCalled();
   });
 });
 

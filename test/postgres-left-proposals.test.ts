@@ -1,7 +1,9 @@
 // What an agent proposed in a channel, once it is taken out of there or another answers in its place
 // (src/core/postgres/proposal-standing.ts): what nobody could approve any more ends with the change, as when the agent
-// is archived, and what still could goes on. Through signed-in pages; the AI service is the test's own: nothing
-// reaches the network. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
+// is archived, and what still could goes on. And what waits that nobody could approve for now, for whatever reason: its
+// card says so, by the rule of the approval itself (proposal-approval.ts), and offers it again once it can. Through
+// signed-in pages; the AI service is the test's own: nothing reaches the network. Real PostgreSQL in Docker: only with
+// POSTGRES_PROOF=1.
 
 /* oxlint-disable no-await-in-loop -- one installation is shared: its steps go in order */
 import { once } from "node:events";
@@ -12,9 +14,17 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { Pool } from "pg";
+import { Client, Pool } from "pg";
 import type { PoolClient } from "pg";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { CHANNEL_NAMES_LOCK } from "../src/core/postgres/channels";
 import { openAiService } from "../src/core/postgres/openai-responses";
@@ -26,7 +36,7 @@ import type { Permission } from "../src/shared/administration";
 import type { AgentReplyView } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
 import type { ToolProposalView } from "../src/shared/tool-approvals";
-import type { Agent, Conversation, Person } from "../src/shared/types";
+import type { Agent, Conversation, Inbox, Person } from "../src/shared/types";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
 import {
@@ -95,6 +105,40 @@ const card = async (
     conversationId,
   });
   return views.find((v) => v.proposal?.id === id)?.proposal;
+};
+// How that proposal's card stands, over the field and in "For you": whether each offers its approval.
+const HELD = ["held", "held"];
+const OFFERED = ["offered", "offered"];
+const stands = async (
+  page: Page,
+  conversationId: string,
+  id: string
+): Promise<string[]> => {
+  const views = await page.call<AgentReplyView[]>("agentReplies", {
+    conversationId,
+  });
+  const { toolProposals = [] } = await page.call<Inbox>("inbox", {});
+  const cards = [views, toolProposals].map((all) =>
+    all.find((one) => one.proposal?.id === id)
+  );
+  return cards.map((one) => {
+    if (one?.proposal?.status !== "pending") {
+      return "gone";
+    }
+    // Never inside the proposal: a phone app shows none with something it doesn't know in it.
+    expect(one.proposal).not.toHaveProperty("approvalUnavailable");
+    return one.approvalUnavailable === true ? "held" : "offered";
+  });
+};
+// How many it takes the database to answer this.
+const queries = async (read: () => Promise<unknown>): Promise<number> => {
+  const spy = vi.spyOn(Client.prototype, "query");
+  try {
+    await read();
+    return spy.mock.calls.length;
+  } finally {
+    spy.mockRestore();
+  }
 };
 const approve = async (page: Page, id: string): Promise<string> =>
   await refusal(page.call("decideApproval", { decision: "approved", id }));
@@ -643,6 +687,201 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         REVOKED,
         PENDING,
       ]);
+    });
+
+    // What takes the approval away and gives it back, from whoever asked in that channel.
+    interface Asking {
+      boss: Page;
+      gone: Agent;
+      id: string;
+    }
+    const takings: [
+      why: string,
+      o: {
+        back: (at: Asking) => Promise<unknown>;
+        // Alone in the installation, in a channel where nobody chose who answers.
+        solo?: true;
+        take: (at: Asking) => Promise<unknown>;
+      },
+    ][] = [
+      [
+        "their role calls no agent",
+        {
+          back: async () => {
+            await allowed(...MEMBER_DEFAULTS);
+          },
+          take: async () => {
+            await allowed("post", "create_channels");
+          },
+        },
+      ],
+      [
+        "their role makes no channel",
+        {
+          back: async () => {
+            await allowed(...MEMBER_DEFAULTS);
+          },
+          take: async () => {
+            await allowed("post", "talk_to_agents", "dm_agents");
+          },
+        },
+      ],
+      [
+        "they don't see the agent",
+        {
+          back: async () => {
+            await sql.query("UPDATE people SET access = NULL WHERE id = $1", [
+              member.id,
+            ]);
+          },
+          take: async ({ boss, id }) => {
+            await boss.call("setPersonAccess", {
+              access: {
+                agents: [],
+                channels: [id],
+                mode: "picked",
+                sectors: [],
+              },
+              id: member.id,
+            });
+          },
+        },
+      ],
+      [
+        "a second agent comes to where only one was",
+        {
+          back: async ({ boss, gone, id }) => {
+            await members(boss, id, gone);
+          },
+          solo: true,
+          take: async ({ boss, gone, id }) => {
+            await members(boss, id, gone, await make(boss));
+          },
+        },
+      ],
+      [
+        "someone comes to where they were alone",
+        {
+          back: async () => {
+            await alone(true);
+          },
+          solo: true,
+          take: async () => {
+            await alone(false);
+          },
+        },
+      ],
+    ];
+
+    it.each(takings)(
+      "offers no approval while %s, ends nothing by itself, and offers it again after",
+      async (_why, { back, solo, take }) => {
+        const boss = await pageOf(owner);
+        const gone = await make(boss);
+        await alone(solo === true);
+        const id = await room(boss, [gone], solo ? null : "lead");
+        const asks = async () => (solo ? boss : await pageOf(member));
+        const at = { boss, gone, id };
+        const one = await proposed(await asks(), id, "Abre um canal?");
+        const two = await proposed(await asks(), id, "E mais um?");
+        await expect(stands(await asks(), id, one)).resolves.toStrictEqual(
+          OFFERED
+        );
+
+        await take(at);
+        // Asked at once by a page that opens then: a change of what they see ends the one before.
+        const page = await asks();
+        await expect(stands(page, id, one)).resolves.toStrictEqual(HELD);
+        await expect(stands(page, id, two)).resolves.toStrictEqual(HELD);
+        await expect(stored(one)).resolves.toStrictEqual(PENDING);
+        // The approval would have said the same: nothing is made.
+        const before = await channels();
+        await expect(approve(page, two)).resolves.toBe("ok");
+        await expect(stored(two)).resolves.toMatchObject({
+          channel_id: null,
+          status: "revoked",
+        });
+        await expect(channels()).resolves.toBe(before);
+
+        await back(at);
+        const again = await asks();
+        await expect(stands(again, id, one)).resolves.toStrictEqual(OFFERED);
+        await approved(again, one);
+      }
+    );
+
+    it("lets them refuse what they can't approve", async () => {
+      const boss = await pageOf(owner);
+      const bia = await pageOf(member);
+      const id = await room(boss, [await make(boss)]);
+      const one = await proposed(bia, id, "Abre um canal?");
+      await allowed("post");
+      await expect(stands(bia, id, one)).resolves.toStrictEqual(HELD);
+      await bia.call("decideApproval", { decision: "refused", id: one });
+      await expect(stored(one)).resolves.toMatchObject({ status: "refused" });
+      await expect(stands(bia, id, one)).resolves.toStrictEqual([
+        "gone",
+        "gone",
+      ]);
+    });
+
+    // Trying an answer again takes more than approving what it proposed.
+    it("hides nothing that may be approved: asked before the channel's first invite, or by who left the lead's place", async () => {
+      const boss = await pageOf(owner);
+      const bia = await pageOf(member);
+      const lead = await make(boss);
+      const id = await room(boss, [lead]);
+      const early = await proposed(bia, id, "Abre um canal?");
+      const led = await proposed(bia, id, "E outro?");
+      await boss.call("invitePerson", { role: "member" });
+      await answers(boss, id, "auto");
+      for (const one of [early, led]) {
+        await expect(stands(bia, id, one)).resolves.toStrictEqual(OFFERED);
+        await approved(bia, one);
+      }
+      await sql.query("DELETE FROM invites");
+    });
+
+    it("leaves the pause to the pages, which hear of it by themselves", async () => {
+      const boss = await pageOf(owner);
+      const bia = await pageOf(member);
+      const id = await room(boss, [await make(boss)]);
+      const one = await proposed(bia, id, "Abre um canal?");
+      await boss.call("pauseAgents", { paused: true });
+      await expect(stands(bia, id, one)).resolves.toStrictEqual(OFFERED);
+      await expect(approve(bia, one)).resolves.toBe(
+        L("core.agentPause.paused")
+      );
+      await boss.call("pauseAgents", { paused: false });
+      await approved(bia, one);
+    });
+
+    it("asks the database as much for many that wait as for one", async () => {
+      const boss = await pageOf(owner);
+      const bia = await pageOf(member);
+      const agents = [await make(boss), await make(boss), await make(boss)];
+      const id = await room(boss, agents, "auto");
+      const [server] = running;
+      const both = async (): Promise<number[]> => [
+        await queries(
+          async () => await server?.pages.replies.replies(member.id, id)
+        ),
+        await queries(async () => await bia.call("inbox", {})),
+      ];
+      const ask = async ({ handle }: Agent): Promise<void> => {
+        line.choice = handle;
+        await proposed(bia, id, `Abre um canal, ${handle}?`);
+      };
+      await sql.query("DELETE FROM tool_approvals WHERE status = 'pending'");
+      for (const one of agents.slice(0, 1)) {
+        await ask(one);
+      }
+      const few = await both();
+      for (const one of [...agents, ...agents]) {
+        await ask(one);
+      }
+      await expect(both()).resolves.toStrictEqual(few);
+      expect(Math.min(...few)).toBeGreaterThan(0);
     });
   }
 );

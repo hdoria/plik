@@ -176,7 +176,7 @@ describe('a proposal over the field on PostgreSQL', () => {
       agentNews({ conversationId: 'dm', replies: [reply(call)], type: 'agent_replies' })
     })
     // Read out by a screen reader only if it was there, empty, before the words came.
-    const region = serviceCard()?.querySelector('[role="status"]')
+    const region = serviceCard()?.querySelector('.approval__decided[role="status"]')
     expect(region?.textContent).toBe('')
 
     const ends = [
@@ -196,7 +196,7 @@ describe('a proposal over the field on PostgreSQL', () => {
         agentNews({ type: 'agent_replies', conversationId: 'dm', replies: [reply({ ...call, state: 'approved', status })] })
       })
       expect(serviceCard()?.querySelector('.approval__decided')?.textContent).toBe(L(`ui.toolApprovals.${key}`))
-      expect(serviceCard()?.querySelector('[role="status"]')).toBe(region)
+      expect(serviceCard()?.querySelector('.approval__decided[role="status"]')).toBe(region)
       expect(serviceCard()?.querySelector('.approval__actions')).toBeNull()
       expect(serviceCard()?.querySelector('pre')?.textContent).toBe(call.arguments)
     }

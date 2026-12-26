@@ -234,6 +234,9 @@ export interface AgentReplyView {
   truncated?: boolean // the last text answer stopped at the token or character limit
   finishedAt?: number
   proposal?: ToolProposalView // the tool its answer proposed, for whoever asked to decide (src/shared/tool-approvals.ts)
+  // It waits, but approving it now would only end it: something it takes was taken away, and may be given back. Refusing
+  // it is still theirs. Never inside `proposal`: a phone app shows no proposal with something it doesn't know in it.
+  approvalUnavailable?: true
   question?: AgentQuestionView // the question its answer asked, for whoever asked to answer (src/shared/agent-questions.ts)
   // What it had searched the web for when it was stopped. An answer shows its own (Message.webSearches).
   webSearches?: string[]

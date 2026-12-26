@@ -119,9 +119,18 @@ const from = (
 };
 
 let root: Root;
-const show = async (proposal: ToolProposalView): Promise<void> => {
+const show = async (
+  proposal: ToolProposalView,
+  unavailable = false
+): Promise<void> => {
   await act(async () => {
-    root.render(<ToolProposalCard agentId="a1" proposal={proposal} />);
+    root.render(
+      <ToolProposalCard
+        agentId="a1"
+        proposal={proposal}
+        unavailable={unavailable}
+      />
+    );
     await Promise.resolve();
   });
 };
@@ -510,6 +519,30 @@ describe("the words of a proposal, changed on its card", () => {
     );
     expect(said()).toContain("What they approved");
     expect(said()).toContain(L("ui.toolApprovals.editedThen"));
+  });
+
+  it("stay while it can't be approved, in the fields and on the card, and go once it can", async () => {
+    await show(from(TASK));
+    await press("ui.toolApprovals.edit");
+    await typeIn(0, "Call Ana");
+    const why = L("ui.toolApprovals.cantApproveNow");
+    expect(said()).not.toContain(why);
+    await show(from(TASK), true);
+    expect(fields()).toHaveLength(2);
+    expect(said()).toContain(why);
+    await use();
+    expect(document.querySelector("strong")?.textContent).toBe("Call Ana");
+    expect(said()).toContain(why);
+    expect(button("ui.conversation.approve")).toBeUndefined();
+    expect(button("ui.toolApprovals.edit")).toBeUndefined();
+    expect(button("ui.conversation.refuse")).toBeDefined();
+
+    await show(from(TASK));
+    expect(said()).not.toContain(why);
+    await press("ui.conversation.approve");
+    expect(sent).toMatchObject([
+      { params: { decision: "approved", texts: { title: "Call Ana" } } },
+    ]);
   });
 
   it("aren't offered by a server that doesn't take them", async () => {

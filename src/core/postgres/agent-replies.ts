@@ -154,6 +154,7 @@ import type { ComputerFile } from './computer-use'
 import type { PostgresComputers } from './computers'
 import { DocumentProposals, namesLost, placesFor } from './document-proposals'
 import { drizzleOn } from './drizzle'
+import { offeredTools, stillOffered } from './offered-tools'
 import { everyReaderSees } from './message-readers'
 import { writerReads } from './routine-writer'
 import { keepSent, notesForReply, privateContext, type ReplyNotes } from './memories'
@@ -178,7 +179,7 @@ import { outOfReach } from './routine-reach'
 import { BY_ROUTINE } from './routine-runs'
 import { endQuietly } from './routine-silence'
 import { keepUsed, tellLost } from './routine-used-sources'
-import { heldAfter, insertProposal, offeredTools, proposalOutcomes, proposalsOn, stillOffered } from './tool-approvals'
+import { heldAfter, insertProposal, proposalOutcomes, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
 import type { Hit } from '../exa-search'
 import { still, transaction } from './transaction'
@@ -731,16 +732,12 @@ export class AgentReplies implements ChatAgents {
   }
 
   // Whoever asked approved the internet for an answer (ToolApprovals.decide, in its transaction): one new attempt at it,
-  // the only one that keeps the files agreed to with the message. `a`: as they are now. False: they, or the agent, may
-  // no longer have it. What only keeps it waiting refuses the approval, and the card stays.
-  async online(c: PoolClient, replyId: string, a: Asked, now: number): Promise<boolean> {
+  // the only one that keeps the files agreed to with the message. `a`: as they are now, when they and the agent may still
+  // have it (proposal-approval.ts). What only keeps it waiting refuses the approval, and the card stays.
+  async online(c: PoolClient, replyId: string, a: Asked, now: number): Promise<void> {
     const { computers } = this.options
-    const may = await computers?.network(c, { agentId: a.agent.id, personId: a.person.id }) ?? 'no'
     const { rows: [asked] } = await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = $1`, [replyId])
-    if (may === 'no' || !asked || !(await stillAsked(c, asked, 'attempt'))) {
-      return false
-    }
-    if (may === 'away') {
+    if (!asked || await computers?.network(c, { agentId: a.agent.id, personId: a.person.id }) !== 'yes') {
       throw new Refusal(L('core.computers.away'))
     }
     if (await tooLongForAgents(c, asked.request_id, this.limits.input)) {
@@ -763,7 +760,6 @@ export class AgentReplies implements ChatAgents {
        SELECT $2, agent_id, conversation_id, request_id, requested_by, thread_id, id, picked, shares_files, shares_any_file, true, $3 FROM agent_replies WHERE id = $1`,
       [asked.id, randomUUID(), now]
     )
-    return true
   }
 
   // Their yes to the internet lasts as long as they had to give it: one that waited out a stopped server opens nothing.
@@ -891,7 +887,7 @@ export class AgentReplies implements ChatAgents {
         // The agent a choice held says nothing, and they may not see it.
         const out = (failed?.rows ?? []).map((r): AgentReplyView => ({ ...toView(r), ...(left?.choosing === true ? { agentId: '' } : {}), leadOut: true }))
         if (!rows.length) return out
-        const proposals = await proposalsOn(c, person.id, rows.map(cardOf), now)
+        const proposals = await proposalsOn(c, person.id, rows.map(cardOf), now, this.options)
         const questions = await questionsOn(c, person.id, ids, now)
         const result: AgentReplyView[] = []
         for (const r of rows) {
@@ -911,7 +907,7 @@ export class AgentReplies implements ChatAgents {
             const held = await heldNow(c, r, 'offer')
             if (!held || !(await stillAsked(c, held, 'offer'))) view.attemptUnavailable = true
           }
-          result.push({ ...view, ...(step ? { step } : {}), ...written, ...(proposal ? { proposal } : {}), ...(question ? { question } : {}) })
+          result.push({ ...view, ...(step ? { step } : {}), ...written, ...proposal, ...(question ? { question } : {}) })
         }
         return [...result, ...out]
       },

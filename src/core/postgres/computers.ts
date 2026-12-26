@@ -70,16 +70,12 @@ export interface ComputerUser {
   personId: string;
 }
 
-// The agents this person may have use one: someone here who may, agents that
-// may, and agents at work.
-async function agentsFor(c: PoolClient, personId: string): Promise<string[]> {
+// The agents this person may have use one: someone here who may, and agents
+// that may.
+async function allowedFor(c: PoolClient, personId: string): Promise<string[]> {
   const person = await presentPerson(c, personId);
   const holds = await permissionsIn(c, personId);
-  if (
-    person === undefined ||
-    !holds.includes("use_computers") ||
-    (await agentsPaused(c))
-  ) {
+  if (person === undefined || !holds.includes("use_computers")) {
     return [];
   }
   const allowed = await drizzleOn(c)
@@ -89,6 +85,10 @@ async function agentsFor(c: PoolClient, personId: string): Promise<string[]> {
     .where(isNull(agents.archivedAt));
   return allowed.map((a) => a.id).filter((id) => seesAgent(person, [], id));
 }
+
+// Those of them at work.
+const agentsFor = async (c: PoolClient, personId: string): Promise<string[]> =>
+  (await agentsPaused(c)) ? [] : await allowedFor(c, personId);
 
 const mayCompute = async (
   c: PoolClient,
@@ -406,6 +406,12 @@ export class PostgresComputers {
       return "no";
     }
     return this.o.runners.has(CODE) ? "yes" : "away";
+  }
+
+  // The agents that may have it on theirs for this person, whatever keeps one
+  // from it for now: a pause, or no computer connected.
+  async onlineFor(c: PoolClient, personId: string): Promise<string[]> {
+    return this.o.network === true ? await allowedFor(c, personId) : [];
   }
 
   // Whether one would open now for an answer to this person.

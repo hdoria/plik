@@ -302,13 +302,29 @@ function Reading({ agent, asking, onUndo, own, proposal }: { agent?: string; ask
   )
 }
 
-function Decision({ asking, onDecide, onEdit, unconfirmed }: { asking: boolean; onDecide: (how: 'approved' | 'refused') => void; onEdit: (() => void) | undefined; unconfirmed: boolean }): ReactNode {
+// Why this can't be approved for now, in words that say nothing of what they may not see. The server tells what was taken
+// away (AgentReplyView.approvalUnavailable); that agents are paused, every page hears at once.
+function useHeld(waits: boolean, unavailable: boolean): string | undefined {
+  const paused = useStore((s) => s.settings.paused === true)
+  if (!waits) {
+    return undefined
+  }
+  if (unavailable) {
+    return 'ui.toolApprovals.cantApproveNow'
+  }
+  return paused ? 'ui.toolApprovals.cantApprovePaused' : undefined
+}
+
+// `held`: it can only be refused, so there is nothing to approve, nor words to change for it.
+function Decision({ asking, held, onDecide, onEdit, unconfirmed }: { asking: boolean; held: boolean; onDecide: (how: 'approved' | 'refused') => void; onEdit: (() => void) | undefined; unconfirmed: boolean }): ReactNode {
   return (
     <div className="approval__actions">
-      <button className="btn btn--primary approval__approve" disabled={asking} onClick={() => onDecide('approved')}>
-        {asking ? L('ui.conversation.submitting') : L('ui.conversation.approve')}
-      </button>
-      {onEdit && (
+      {!held && (
+        <button className="btn btn--primary approval__approve" disabled={asking} onClick={() => onDecide('approved')}>
+          {asking ? L('ui.conversation.submitting') : L('ui.conversation.approve')}
+        </button>
+      )}
+      {!held && onEdit && (
         <button type="button" className="btn approval__edit" disabled={asking} onClick={onEdit}>
           {L('ui.toolApprovals.edit')}
         </button>
@@ -410,7 +426,8 @@ function WhereItWent({ proposal }: { proposal: ToolProposalView }): ReactNode {
 // How many decisions were sent from this page: only the last one takes the keyboard along.
 let sent = 0
 
-export function ToolProposalCard({ agentId, onDecide, proposal }: { agentId: string; onDecide?: () => void; proposal: ToolProposalView }): ReactNode {
+// `unavailable`: approving it now would only end it (AgentReplyView.approvalUnavailable).
+export function ToolProposalCard({ agentId, onDecide, proposal, unavailable = false }: { agentId: string; onDecide?: () => void; proposal: ToolProposalView; unavailable?: boolean | undefined }): ReactNode {
   const agent = useStore((s) => agentById(s, agentId))
   const [asking, setAsking] = useState(false)
   const [unconfirmed, setUnconfirmed] = useState(false)
@@ -430,6 +447,7 @@ export function ToolProposalCard({ agentId, onDecide, proposal }: { agentId: str
     wasOpen.current = open
   }, [open])
   const ended = proposal.status === 'pending' ? undefined : proposal.status
+  const held = useHeld(ended === undefined, unavailable)
   // This card's, while its end is awaited.
   const mine = useRef<number>(undefined)
   // The buttons go once it is decided, and the keyboard's place with them: it goes on from the title. Whoever went on
@@ -485,31 +503,35 @@ export function ToolProposalCard({ agentId, onDecide, proposal }: { agentId: str
           }}
         />
       ) : (
-        <>
-          <Reading
-            agent={agent?.name}
-            asking={asking}
-            own={own}
-            proposal={proposal}
-            onUndo={() => {
-              keep({})
-              focusOn(card.current, TITLE)
-            }}
-          />
-          {!ended && (
-            <Decision
-              asking={asking}
-              unconfirmed={unconfirmed}
-              onDecide={decide}
-              onEdit={
-                editing &&
-                (() => {
-                  keep({ typed: editing.started, words })
-                })
-              }
-            />
-          )}
-        </>
+        <Reading
+          agent={agent?.name}
+          asking={asking}
+          own={own}
+          proposal={proposal}
+          onUndo={() => {
+            keep({})
+            focusOn(card.current, TITLE)
+          }}
+        />
+      )}
+      {/* Under the fields too: what they were writing stays, for when it can be approved again. Here from the start, as
+          the one below. */}
+      <div className="approval__held" role="status">
+        {held === undefined ? '' : L(held)}
+      </div>
+      {!ended && !open && (
+        <Decision
+          asking={asking}
+          held={held !== undefined}
+          unconfirmed={unconfirmed}
+          onDecide={decide}
+          onEdit={
+            editing &&
+            (() => {
+              keep({ typed: editing.started, words })
+            })
+          }
+        />
       )}
       {/* Here from the start: a screen reader says what changes in it. */}
       <div className="approval__decided" role="status">
@@ -591,10 +613,10 @@ function leaveBehind(replies: AgentReplyView[]): void {
 }
 
 // A card, with the button that closes it once it has ended.
-function ClosableCard({ agentId, onClose, onDecide, proposal }: { agentId: string; onClose: () => void; onDecide: () => void; proposal: ToolProposalView }): ReactNode {
+function ClosableCard({ agentId, onClose, onDecide, proposal, unavailable }: { agentId: string; onClose: () => void; onDecide: () => void; proposal: ToolProposalView; unavailable: boolean | undefined }): ReactNode {
   return (
     <>
-      <ToolProposalCard agentId={agentId} proposal={proposal} onDecide={onDecide} />
+      <ToolProposalCard agentId={agentId} proposal={proposal} unavailable={unavailable} onDecide={onDecide} />
       {hasEnded({ proposal }) && (
         <button type="button" className="icon-btn icon-btn--sm tool-proposals__close" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={onClose}>
           <Icon name="x" size={12} />
@@ -632,6 +654,7 @@ export function ToolProposals({ replies }: { replies: AgentReplyView[] }): React
           <ClosableCard
             agentId={r.agentId}
             proposal={r.proposal!}
+            unavailable={r.approvalUnavailable}
             onClose={() => {
               closeCard(r)
               drawAgain()
@@ -667,8 +690,8 @@ export function useProposalsForYou(waiting: readonly Waiting[]): { close: (item:
     }
   }, [unread])
   const told = readable.flatMap(({ agentId, conversationId, id }): Waiting[] => {
-    const proposal = said.get(id)
-    return proposal ? [{ agentId, conversationId, proposal }] : []
+    const { approvalUnavailable, proposal } = said.get(id) ?? {}
+    return proposal ? [{ agentId, conversationId, proposal, ...(approvalUnavailable ? { approvalUnavailable } : {}) }] : []
   })
   // The list may still bring one they closed as soon as it ended.
   const shown = [...waiting.filter((item) => !said.has(item.proposal.id) && !isPast(item)), ...told].toSorted(byAsked)
@@ -693,6 +716,7 @@ export function ProposalForYou({ item, onClose, onDecide }: { item: Waiting; onC
       <ClosableCard
         agentId={item.agentId}
         proposal={item.proposal}
+        unavailable={item.approvalUnavailable}
         onClose={() => {
           onClose(item)
         }}

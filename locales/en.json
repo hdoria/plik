@@ -9916,6 +9916,8 @@
   "ui.toolApprovals.cantUseText": "A text that has to be filled in is empty, or one is too long.",
   "ui.toolApprovals.cantUseName": "The channel's name needs at least one letter from A to Z, or a number.",
   "ui.toolApprovals.editedNow": "You changed the text. If you approve, it goes exactly as it reads here.",
+  "ui.toolApprovals.cantApproveNow": "You can't approve this for now: your access, or what the agent can do here, changed.",
+  "ui.toolApprovals.cantApprovePaused": "Agents are paused. You can approve this once they work again, if there's still time.",
   "ui.toolApprovals.undoEdit": "Undo my changes",
   "ui.toolApprovals.discard": "Discard",
   "ui.toolApprovals.discardTitle": "Discard what you wrote?",

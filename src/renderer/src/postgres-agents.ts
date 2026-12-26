@@ -5,7 +5,6 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react'
 import type { AgentReplyView, BoardReplyProgress } from '../../shared/agents'
 import type { AgentAccess, CoreEvent } from '../../shared/rpc'
-import type { ToolProposalView } from '../../shared/tool-approvals'
 import type { Agent, Message } from '../../shared/types'
 import { call } from './rpc'
 import { serves } from './served'
@@ -161,19 +160,26 @@ export function useAgentReplies(conversationId: string): AgentReplyView[] {
   return useSyncExternalStore(subscribe, read, read)
 }
 
+// A proposal as the server last said it, and whether it can't be approved for now.
+type ProposalSaid = Pick<AgentReplyView, 'approvalUnavailable' | 'proposal'>
+
 // What the server last said of these proposals, by id: nothing of one that left its conversation's replies, and none at
 // all of a conversation this page didn't read. The same map until one of them changes, whatever is being written there.
-export function useProposalsSaid(asked: readonly { conversationId: string; id: string }[]): ReadonlyMap<string, ToolProposalView | undefined> {
-  const last = useRef<ReadonlyMap<string, ToolProposalView | undefined>>(new Map())
-  const read = (): ReadonlyMap<string, ToolProposalView | undefined> => {
-    const now = new Map<string, ToolProposalView | undefined>()
+export function useProposalsSaid(asked: readonly { conversationId: string; id: string }[]): ReadonlyMap<string, ProposalSaid | undefined> {
+  const last = useRef<ReadonlyMap<string, ProposalSaid | undefined>>(new Map())
+  const read = (): ReadonlyMap<string, ProposalSaid | undefined> => {
+    const now = new Map<string, ProposalSaid | undefined>()
     for (const { conversationId, id } of asked) {
       const list = replies.get(conversationId)
       if (list) {
-        now.set(id, list.find((r) => r.proposal?.id === id)?.proposal)
+        now.set(id, list.find((r) => r.proposal?.id === id))
       }
     }
-    if (now.size !== last.current.size || [...now].some(([id, proposal]) => !last.current.has(id) || last.current.get(id) !== proposal)) {
+    const moved = ([id, one]: [string, ProposalSaid | undefined]): boolean => {
+      const before = last.current.get(id)
+      return !last.current.has(id) || before?.proposal !== one?.proposal || before?.approvalUnavailable !== one?.approvalUnavailable
+    }
+    if (now.size !== last.current.size || [...now].some(moved)) {
       last.current = now
     }
     return last.current
@@ -194,6 +200,15 @@ export function loadAgentReplies(conversationId: string): void {
     },
     () => undefined
   )
+}
+
+// Something that an approval may take changed: whether what waits can be approved is asked again, wherever this page shows it.
+export function recheckProposals(): void {
+  for (const [id, list] of replies) {
+    if (list.some((r) => r.proposal?.status === 'pending')) {
+      loadAgentReplies(id)
+    }
+  }
 }
 
 // An agent's message comes before the news that its reply ended: what it was doing goes at once, so the two never show

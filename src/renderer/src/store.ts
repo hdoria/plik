@@ -97,7 +97,7 @@ import { heardMessage, heardTyping } from './typists'
 import { heardCall, lostConversation, openedCalls } from './call-room'
 import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
-import { addProgress, agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
+import { addProgress, agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, recheckProposals, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { forgetConversation, openForNotice, openPlaces } from './reading-places'
 import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
@@ -1027,6 +1027,22 @@ function syncRoutines(e: CoreEvent): void {
   void call('listRoutines').then(accept, () => accept([]))
 }
 
+// Whether something that approving a proposal may take changed (src/core/postgres/proposal-approval.ts): what someone may
+// do and who is here, an agent, a service or a computer, or who answers in a channel. The server says nothing of what
+// waits then, so the page asks.
+function mayMoveApprovals(e: CoreEvent): boolean {
+  if (e.type === 'conversation') {
+    const was = state.conversations.find((c) => c.id === e.conversation.id)
+    return conversationAudienceChanged(e.conversation) || was?.answers !== e.conversation.answers || was?.lead !== e.conversation.lead
+  }
+  // A role change sends every visible agent again. Of an agent, only what it reads is in what it may propose.
+  if (e.type === 'agent') {
+    const was = agentById(state, e.agent.id)
+    return !was || was.wiki !== e.agent.wiki
+  }
+  return e.type === 'people' || e.type === 'connections' || e.type === 'agent_computers'
+}
+
 function apply(e: CoreEvent): void {
   // Streamed words and the browser's screen come many times a second: they wake only what shows them.
   if (e.type === 'delta') return stream(e.id, e.text)
@@ -1051,6 +1067,10 @@ function apply(e: CoreEvent): void {
   if (onPostgres() && e.type === 'agent' && agentById(state, e.agent.id)?.deleted && !e.agent.deleted) return
   syncSkills(e)
   if (e.type === 'skills_changed') return
+  const moved = onPostgres() && mayMoveApprovals(e)
+  if (moved) {
+    recheckProposals()
+  }
   syncRoutines(e)
   if (e.type === 'routines_changed') return
   if (e.type === 'agent_access' && !e.access.manage) {
@@ -1069,7 +1089,7 @@ function apply(e: CoreEvent): void {
     const lost = e.type === 'conversation_removed' || e.type === 'people' || e.type === 'agent_removed' || e.type === 'agent_access'
     if (lost) set((s) => ({ ...s, inbox: { approvals: [], questions: [] } }))
     if (lost || e.type === 'docs' || (e.type === 'agent_replies' && !onlyStepsMoved(e)) || (e.type === 'inbox' && !e.inbox)) refreshInbox()
-    if (e.type === 'conversation' && serves('readNotices') && cameBack(e.conversation)) {
+    if ((e.type === 'conversation' && serves('readNotices') && cameBack(e.conversation)) || (moved && !lost && state.inbox.toolProposals)) {
       refreshInbox('keep')
     }
     if (e.type === 'inbox' && e.inbox) {

@@ -6,40 +6,68 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { PoolClient } from "pg";
 
-import { stillAsked } from "./agent-access";
-import type { Asked } from "./agent-access";
+import { askedReads, stillAsked } from "./agent-access";
+import type { Asked, AskedReads } from "./agent-access";
 import { drizzleOn } from "./drizzle";
 import type { Ended } from "./message-edits";
 import { agentReplies, toolApprovals } from "./schema";
 
-type Proposed = Pick<
+export type Proposed = Pick<
   typeof toolApprovals.$inferSelect,
   "agentId" | "conversationId" | "id" | "replyId" | "requestedBy"
 >;
 
-// Whoever asked, where and the agent, as they are now, and whether that answer read what the agent knows of them in
-// private: while the proposal may still be approved.
+// The answer that proposed it, as stillAsked takes one.
+export const REPLY_ASKED = {
+  agent_id: agentReplies.agentId,
+  conversation_id: agentReplies.conversationId,
+  id: agentReplies.id,
+  parent_reply_id: agentReplies.parentReplyId,
+  personal: agentReplies.sharesPersonalDocs,
+  picked: agentReplies.picked,
+  request_id: agentReplies.requestId,
+  requested_by: agentReplies.requestedBy,
+};
+const replyAt = async (c: PoolClient, id: string) => {
+  const [reply] = await drizzleOn(c)
+    .select(REPLY_ASKED)
+    .from(agentReplies)
+    .where(eq(agentReplies.id, id));
+  return reply;
+};
+type AskedReply = NonNullable<Awaited<ReturnType<typeof replyAt>>>;
+
+export interface ProposedReads extends AskedReads {
+  reply: (id: string) => Promise<AskedReply | undefined>;
+}
+export const proposedReads = (c: PoolClient): ProposedReads => ({
+  ...askedReads(c, true),
+  reply: async (id) => await replyAt(c, id),
+});
+
+// Whoever asked, where and the agent, as they are now, with that answer and whether it read what the agent knows of
+// them in private: while the proposal may still be approved.
 export async function stillProposed(
   c: PoolClient,
-  row: Proposed
-): Promise<{ asked: Asked; personal: boolean } | undefined> {
-  const [reply] = await drizzleOn(c)
-    .select({
-      personal: agentReplies.sharesPersonalDocs,
-      requestId: agentReplies.requestId,
-    })
-    .from(agentReplies)
-    .where(eq(agentReplies.id, row.replyId));
+  row: Proposed,
+  at: ProposedReads = proposedReads(c)
+): Promise<{ asked: Asked; personal: boolean; reply: AskedReply } | undefined> {
+  const reply = await at.reply(row.replyId);
   if (reply === undefined) {
     return undefined;
   }
-  const asked = await stillAsked(c, {
-    agent_id: row.agentId,
-    conversation_id: row.conversationId,
-    request_id: reply.requestId,
-    requested_by: row.requestedBy,
-  });
-  return asked && { asked, personal: reply.personal };
+  const asked = await stillAsked(
+    c,
+    {
+      agent_id: row.agentId,
+      conversation_id: row.conversationId,
+      request_id: reply.request_id,
+      requested_by: row.requestedBy,
+    },
+    undefined,
+    at
+  );
+  return asked && { asked, personal: reply.personal, reply };
 }
 
 // The proposals waiting in that channel that may be approved now, held until the commit: those of these agents, or of
