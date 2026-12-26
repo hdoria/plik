@@ -101,7 +101,8 @@ import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
 import { addProgress, agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
-import { hashToThread, hashToView, viewToHash } from './address'
+import { forgetConversation, openForNotice, openPlaces } from './reading-places'
+import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
 
 import type { InboxNotice, MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
@@ -630,27 +631,27 @@ export const conversationRevision = (id: string): number => removedAt.get(id) ??
 export const openingRevision = (): number => historyOpening
 const withdrawn = (id: string): boolean => removedAt.has(id) && !state.conversations.some(c => c.id === id)
 
-// Older messages, a page at a time as the scroll gets there, or back to `through` (a message to show).
-const loadingOlder = new Map<string, Promise<void>>()
-export function loadOlder(conversationId: string, through?: string): Promise<void> {
+// Older messages, a page at a time as the scroll gets there, or back to `through` (a message to show). Whether they
+// came: with no answer, what is further back is not known.
+const loadingOlder = new Map<string, Promise<boolean>>()
+export function loadOlder(conversationId: string, through?: string): Promise<boolean> {
   const read = conversationRevision(conversationId)
   const busy = loadingOlder.get(conversationId)
-  if (busy) return through ? busy.then(() => {
-    if (read === conversationRevision(conversationId)) return loadOlder(conversationId, through)
-  }) : busy
+  if (busy) return through ? busy.then(() => read === conversationRevision(conversationId) && loadOlder(conversationId, through)) : busy
   const before = state.history[conversationId]
-  if (!before) return Promise.resolve()
+  if (!before) return Promise.resolve(true)
   const started = historyClock
   const p = call('olderMessages', { conversationId, before, ...(through ? { through } : {}) })
     .then(({ messages: page, since }) => {
-      if (read !== conversationRevision(conversationId)) return
+      if (read !== conversationRevision(conversationId)) return false
       const messages = asReacted(asChanged(page, started), started)
       set((s) => {
         const { [conversationId]: _was, ...history } = s.history
         return { ...s, messages: { ...s.messages, [conversationId]: mergeMessages(messagesIn(s, conversationId), messages.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, messages), history: since ? { ...history, [conversationId]: since } : history }
       })
+      return true
     })
-    .catch(() => {}) // the next scroll asks again
+    .catch(() => false) // the next scroll asks again
     .finally(() => {
       if (loadingOlder.get(conversationId) === p) loadingOlder.delete(conversationId)
     })
@@ -1090,6 +1091,7 @@ function apply(e: CoreEvent): void {
     if (openNext?.conversationId === e.id) openNext = null
     forgetAgentReplies(e.id)
     lostConversation(e.id)
+    forgetConversation(state.you, e.id)
   }
   if (onPostgres() && (
     ((e.type === 'message' || e.type === 'message_changed') && withdrawn(e.message.conversationId)) ||
@@ -1436,11 +1438,15 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
 }
 
 export async function start(): Promise<void> {
+  // The notice this page was opened by, or one touched before it knows whose it is (below).
+  let noticed = windowless() ? hashToNotice(location.hash) : undefined
   window.tucano.onNavigate((id, thread) => {
     // A notice can outlive what it was about: whoever left that conversation stays where they are.
     if (state.ready && !stillThere({ kind: 'conversation', id }, state)) {
       return
     }
+    noticed = { conversationId: id, threadId: thread }
+    openForNotice(state.you, noticed)
     navigate({ kind: 'conversation', id })
     if (thread) openThread(thread)
   })
@@ -1479,6 +1485,7 @@ export async function start(): Promise<void> {
       if (!state.ready) return
       const view = stillThere(hashToView(location.hash), state)
       const thread = hashToThread(location.hash)
+      openForNotice(state.you, hashToNotice(location.hash))
       if (view && viewToHash(view) !== (state.view && viewToHash(state.view))) navigate(view)
       else write()
       if (view && thread !== undefined) {
@@ -1500,6 +1507,8 @@ export async function start(): Promise<void> {
   setAgentAccess(snap.postgres?.agents, snap.postgres?.pendingDms, snap.postgres?.boardReplies)
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
+  openPlaces(snap.you, snap.conversations)
+  openForNotice(snap.you, noticed)
   const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
   let route = ''
   let thread = readSession('thread')

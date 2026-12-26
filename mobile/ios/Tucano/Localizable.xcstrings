@@ -5577,6 +5577,11 @@
       }
     },
     "Confira seu e-mail": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Check your email"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Confira seu e-mail"}}}},
+    "Confirme seu e-mail": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Confirm your email"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Confirme seu e-mail"}}}},
+    "Vamos enviar um código para %@ e confirmar que é você.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "We’ll send a code to %@ to confirm that it’s you."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Vamos enviar um código para %@ e confirmar que é você."}}}},
+    "Se esse endereço não for o seu, peça outro convite a quem te chamou.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "If that address isn’t yours, ask whoever invited you for another invite."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Se esse endereço não for o seu, peça outro convite a quem te chamou."}}}},
+    "Ele já foi usado, passou de 7 dias ou foi cancelado. Peça um link novo a quem te chamou.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It was already used, is more than 7 days old, or was cancelled. Ask whoever invited you for a new link."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Ele já foi usado, passou de 7 dias ou foi cancelado. Peça um link novo a quem te chamou."}}}},
+    "Pedir outro código": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Ask for another code"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Pedir outro código"}}}},
     "Conforme você conversa com o time, o que vale guardar vira página aqui.": {
       "localizations": {
         "en": {

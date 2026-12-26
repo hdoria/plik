@@ -32,8 +32,8 @@ import Testing
         guard case .one(let result) = await call("one \(name)") else { throw Pairing.RedeemError.unreachable }
         return try result.get()
     }
-    func ask(_ email: String, flow: String?) async -> Asked {
-        guard case .asked(let asked) = await call("ask \(email) \(flow ?? "-")") else { return .unreachable }
+    func ask(_ email: String?, flow: String?) async -> Asked {
+        guard case .asked(let asked) = await call("ask \(email ?? "theirs") \(flow ?? "-")") else { return .unreachable }
         return asked
     }
     func askMember(_ email: String, flow: String?) async -> Asked {
@@ -374,6 +374,146 @@ struct JoinDeskTests {
         await asking.value
         #expect(door.asked.count == 6)
     }
+
+    // An invite for one that asks for the code sent to them.
+
+    private let masked = "j•••@example.com"
+    private var toAddress: Pairing.InviteInfo { Pairing.InviteInfo(owner: "Ana", name: "Júlia", own: .init(codeTo: masked, invited: ana)) }
+    private func atConfirm() async throws { try await after(.read(.told(toAddress))) { await desk.open() } }
+    private func atTheirCode() async throws {
+        try await atConfirm()
+        try await after(.asked(.sent(flow: "first", resendIn: 30))) { await desk.confirm() }
+    }
+    private func atTheirName() async throws {
+        try await atTheirCode()
+        _ = try await after(.used(.join(flow: "proved", ana))) { await desk.enter("123456") }
+    }
+
+    @Test("an invite made for an address says where the code goes, and takes the code and the name") func own() async throws {
+        try await atConfirm()
+        #expect(desk.step == .confirm && desk.codeTo == masked && desk.invited == ana && desk.suggested == "Júlia")
+        try await after(.asked(.sent(flow: "first", resendIn: 30))) { await desk.confirm() }
+        #expect(desk.step == .code && desk.email == masked)
+        _ = try await after(.used(.join(flow: "proved", ana))) { await desk.enter("123456") }
+        #expect(desk.step == .name)
+        let came = try await after(.joined(.inside(key: key))) { await desk.join(" Júlia ") }
+        #expect(came == JoinDesk.CameIn(key: key, joined: true))
+        // The address is the server's to know: this phone never says one.
+        #expect(door.asked == ["read", "ask theirs -", "use first 123456", "join proved Júlia"])
+    }
+
+    @Test("it takes no address nor a name before the code") func ownFirst() async throws {
+        try await atConfirm()
+        await desk.sendCode("other@example.com")
+        #expect(await desk.joinOne("Júlia") == nil)
+        #expect(desk.step == .confirm && door.asked == ["read"])
+    }
+
+    @Test("its code opens the account of someone who has one") func ownAccount() async throws {
+        try await atTheirCode()
+        let came = try await after(.used(.inside(key: key))) { await desk.enter("123456") }
+        #expect(came == JoinDesk.CameIn(key: key, joined: false))
+    }
+
+    @Test("one of two quick taps sends its code, and another goes to the same address when the server lets it") func ownTwice() async throws {
+        try await atConfirm()
+        let first = Task { await desk.confirm() }
+        await Task.yield()
+        await desk.confirm()
+        try await door.answer(1, .asked(.sent(flow: "first", resendIn: 30)))
+        await first.value
+        await desk.confirm()
+        await desk.resend()
+        #expect(door.asked.count == 2)
+        clock.now += 30
+        try await after(.asked(.sent(flow: nil, resendIn: 30))) { await desk.resend() }
+        #expect(door.asked.last == "ask theirs first" && desk.step == .code && desk.email == masked)
+    }
+
+    @Test("why its code didn't go is said there", arguments: [
+        (Asked.noEmail, JoinDesk.Problem.noEmail), (.tooMany, .tooMany), (.unreachable, .noAnswer), (.limited(retryIn: 61), .limited(minutes: 2)),
+    ])
+    func ownUnsent(_ answer: Asked, _ problem: JoinDesk.Problem) async throws {
+        try await atConfirm()
+        try await after(.asked(answer)) { await desk.confirm() }
+        #expect(desk.step == .confirm && desk.problem == problem && !desk.busy)
+    }
+
+    @Test("with no tries left, or late, it starts again from where its code goes", arguments: [(Used.wrong(left: 0), JoinDesk.Problem.noTries), (.gone, .late)])
+    func ownAgain(_ used: Used, _ problem: JoinDesk.Problem) async throws {
+        try await atTheirCode()
+        _ = try await after(.used(used)) { await desk.enter("111111") }
+        #expect(desk.step == .confirm && desk.problem == problem)
+        try await after(.asked(.sent(flow: "other", resendIn: 30))) { await desk.confirm() }
+        #expect(door.asked.last == "ask theirs -")
+    }
+
+    @Test("from the name too, once the first is past its time") func ownLate() async throws {
+        try await atTheirName()
+        _ = try await after(.joined(.refused("It is over."))) { await desk.join("Júlia") }
+        #expect(desk.step == .name && desk.problem == .said("It is over."))
+        desk.change()
+        #expect(desk.step == .confirm && desk.problem == nil && desk.codeTo == masked)
+    }
+
+    @Test("it says that it stopped, at the code or before it", arguments: [true, false]) func ownStopped(_ coded: Bool) async throws {
+        if coded {
+            try await atTheirCode()
+            _ = try await after(.used(.closed)) { await desk.enter("123456") }
+        } else {
+            try await atConfirm()
+            try await after(.asked(.closed)) { await desk.confirm() }
+        }
+        #expect(desk.step == .stopped && desk.codeTo == masked && desk.invited == nil)
+    }
+
+    @Test("one that changed shows, and waits for another yes") func ownChanged() async throws {
+        try await atTheirName()
+        let first = try await after(.joined(.changed(flow: "other", rui))) { await desk.join("Júlia") }
+        #expect(first == nil && desk.changed && desk.invited == rui)
+        _ = try await after(.joined(.inside(key: key))) { await desk.join("Júlia") }
+        #expect(door.asked.last == "join other Júlia")
+    }
+
+    // The invite is spent by then, and only the whole address opens the account.
+    @Test("after a lost yes, it takes the email of who may be in") func ownMaybeIn() async throws {
+        try await atTheirName()
+        _ = try await after(.joined(.unreachable)) { await desk.join("Júlia") }
+        #expect(desk.step == .name && desk.problem == .noAnswer)
+        _ = try await after(.joined(.refused("It is over."))) { await desk.join("Júlia") }
+        #expect(desk.step == .confirm && desk.problem == .maybeIn)
+        try await after(.asked(.closed)) { await desk.confirm() }
+        #expect(desk.step == .email && desk.problem == .maybeIn && desk.codeTo == nil)
+        try await after(.asked(.sent(flow: "other", resendIn: 30))) { await desk.sendCode(" julia@example.com ") }
+        #expect(desk.step == .code && desk.email == "julia@example.com")
+        let came = try await after(.used(.inside(key: key))) { await desk.enter("123456") }
+        #expect(came == JoinDesk.CameIn(key: key, joined: false))
+        #expect(Array(door.asked.dropFirst(5)) == ["ask theirs -", "member julia@example.com -", "use other 123456"])
+    }
+
+    @Test("it goes on by the invite when the lost yes never got there") func ownNotIn() async throws {
+        try await atTheirName()
+        _ = try await after(.joined(.unreachable)) { await desk.join("Júlia") }
+        desk.change()
+        try await after(.asked(.sent(flow: "other", resendIn: 30))) { await desk.confirm() }
+        _ = try await after(.used(.join(flow: "proved", ana))) { await desk.enter("123456") }
+        _ = try await after(.joined(.refused("That name is taken."))) { await desk.join("Júlia") }
+        #expect(desk.step == .name && desk.problem == .said("That name is taken."))
+        #expect(!door.asked.contains { $0.hasPrefix("member") })
+    }
+
+    @Test("it is found out before a name goes, when the server hadn't said") func ownUnknown() async throws {
+        try await after(.read(.unreachable)) { await desk.open() }
+        let came = try await after(.read(.told(toAddress))) { await desk.joinOne("Júlia") }
+        #expect(came == nil && desk.step == .confirm && door.asked == ["read", "read"])
+    }
+
+    @Test("left, its code isn't asked for") func ownLeft() async throws {
+        try await atConfirm()
+        desk.close()
+        await desk.confirm()
+        #expect(door.asked == ["read"])
+    }
 }
 
 /// Answers of its own: the suites run at the same time.
@@ -425,13 +565,16 @@ struct JoinDoorTests {
         _ = await server(500, "").read()
         _ = await door.ask("a@b.co", flow: nil)
         _ = await door.ask("a@b.co", flow: flow)
+        _ = await door.ask(nil, flow: nil)
+        _ = await door.ask(nil, flow: flow)
         _ = await door.askMember("a@b.co", flow: nil)
         _ = await door.askMember("a@b.co", flow: flow)
         _ = await door.use(flow: flow, code: "123456")
         _ = await door.join(flow: flow, name: "Rui")
-        #expect(DoorProtocol.sent.map(\.url) == ["https://ana.example.com/?invite=\(link)&lang=en"] + Array(repeating: "https://ana.example.com/sign-in", count: 6))
+        #expect(DoorProtocol.sent.map(\.url) == ["https://ana.example.com/?invite=\(link)&lang=en"] + Array(repeating: "https://ana.example.com/sign-in", count: 8))
         let all = ["lang": "en", "platform": "ios"]
         let steps = [["do": "email", "email": "a@b.co", "invite": link], ["do": "email", "email": "a@b.co", "invite": link, "flow": flow],
+                     ["do": "email", "invite": link], ["do": "email", "invite": link, "flow": flow],
                      ["do": "email", "email": "a@b.co"], ["do": "email", "email": "a@b.co", "flow": flow],
                      ["do": "code", "flow": flow, "code": "123456", "name": "iPhone"], ["do": "join", "flow": flow, "person": "Rui", "name": "iPhone"]]
         #expect(DoorProtocol.sent.dropFirst().map(\.body) == steps.map { $0.merging(all) { $1 } })
@@ -441,6 +584,9 @@ struct JoinDoorTests {
         #expect(await server(200, #"{"owner":"Ana","shared":true,"by":"Ana","joinsAs":"You join as a Member.","role":"member"}"#).read() == .told(Pairing.InviteInfo(owner: "Ana", shared: .open(invited))))
         #expect(await server(200, #"{"owner":"Ana","shared":true}"#).read() == .told(Pairing.InviteInfo(owner: "Ana", shared: .stopped)))
         #expect(await server(200, #"{"owner":"Ana","role":"member","name":"Rui"}"#).read() == .told(Pairing.InviteInfo(owner: "Ana", name: "Rui")))
+        #expect(await server(200, #"{"owner":"Ana","by":"Ana","joinsAs":"You join as a Member.","role":"member","codeTo":"r•••@example.com"}"#).read()
+            == .told(Pairing.InviteInfo(owner: "Ana", own: .init(codeTo: "r•••@example.com", invited: invited))))
+        for none in [#""""#, "7", "null"] { #expect(await server(200, #"{"owner":"Ana","role":"member","codeTo":\#(none)}"#).read() == .told(Pairing.InviteInfo(owner: "Ana"))) }
         #expect(await server(200, "<html>").read() == .told(Pairing.InviteInfo(owner: "")))
         #expect(await server(200, nil).read() == .unreachable)
         #expect(await server(502, "").read() == .unreachable)

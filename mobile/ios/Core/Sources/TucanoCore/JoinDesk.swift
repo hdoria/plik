@@ -5,9 +5,10 @@ import Observation
 /// says. One thing is asked at a time, and a lost answer is never taken for a no.
 @MainActor @Observable
 public final class JoinDesk: CustomReflectable {
-    /// Where the person is. An invite for one asks only for a name (`one`). A link for several people asks for their
-    /// email, the code sent to it, and a name when they are new, or says that it lets no one in anymore (`stopped`).
-    public enum Step: Sendable { case reading, one, email, code, name, stopped }
+    /// Where the person is. A link for several people asks for their email, the code sent to it, and a name when they
+    /// are new. An invite made for an address says where the code goes instead of asking (`confirm`), and one that needs
+    /// no code asks only for a name (`one`). `stopped`: it lets no one in anymore.
+    public enum Step: Sendable { case reading, one, confirm, email, code, name, stopped }
 
     /// What went wrong, for the screen to say.
     public enum Problem: Equatable, Sendable {
@@ -39,8 +40,10 @@ public final class JoinDesk: CustomReflectable {
     public private(set) var changed = false
     /// Whose Tucano it is; nil until the server says.
     public private(set) var owner: String?
-    /// What the invite says, of a link for several people.
+    /// What the invite says, when it asks for a code.
     public private(set) var invited: Pairing.Invited?
+    /// The address an invite for one was made for, in part: the code goes only there.
+    public private(set) var codeTo: String?
     /// The name already filled in (someone invited back).
     public private(set) var suggested: String?
     /// The address the code went to.
@@ -56,6 +59,8 @@ public final class JoinDesk: CustomReflectable {
     @ObservationIgnored private var known = false
     /// The address a yes went for, whose answer never came: it may have an account here by now.
     @ObservationIgnored private var unsure: String?
+    /// The invite is spent, maybe by them: a code goes to the email they type, without it.
+    @ObservationIgnored private var member = false
     @ObservationIgnored private var closed = false
     @ObservationIgnored private let door: any JoinDoor
     @ObservationIgnored private let now: @MainActor () -> Date
@@ -110,6 +115,12 @@ public final class JoinDesk: CustomReflectable {
         }
     }
 
+    /// Sends the code to the address the invite was made for.
+    public func confirm() async {
+        guard step == .confirm, let codeTo else { return }
+        _ = await asking { await send(codeTo); return nil }
+    }
+
     /// Sends a code to this address.
     public func sendCode(_ typed: String) async {
         let email = typed.trimmed
@@ -125,7 +136,7 @@ public final class JoinDesk: CustomReflectable {
         _ = await asking { await send(email); return nil }
     }
 
-    /// Back to the email, to correct it or to confirm it again.
+    /// Back to where the code is asked for: to correct the email, or to confirm it again.
     public func change() {
         guard step == .code || step == .name, !busy else { return }
         changed = false
@@ -198,25 +209,38 @@ public final class JoinDesk: CustomReflectable {
         return await what()
     }
 
-    /// What the server said of the invite. Only here is it decided whether it asks for the email and a code: the rest goes by `step`.
+    /// What the server said of the invite. Only here is it decided whether it asks for a code: the rest goes by `step`.
     private func told(_ info: Pairing.InviteInfo?) {
         known = info != nil
         owner = info?.owner ?? ""
         suggested = info?.name
+        codeTo = info?.own?.codeTo
         switch info?.shared {
-        case .stopped: stop()
-        case .open(let said):
-            invited = said
-            link = said
-            step = .email
-        case nil: step = .one
+        case .stopped:
+            stop()
+            return
+        case .open(let said): invited = said
+        case nil: invited = info?.own?.invited
         }
+        link = invited
+        step = invited == nil ? .one : start
     }
 
+    /// Where the code is asked for.
+    private var start: Step { codeTo == nil ? .email : .confirm }
+
     private func send(_ to: String) async {
-        var asked = await door.ask(to, flow: flow)
+        let own = codeTo != nil
+        var asked = member ? await door.askMember(to, flow: flow) : await door.ask(own ? nil : to, flow: flow)
         if asked == .closed, to.lowercased() == unsure, !closed {
             // The invite is over, but they may have joined by it before.
+            if own {
+                // This phone knows only part of their address.
+                codeTo = nil
+                member = true
+                restart(.maybeIn)
+                return
+            }
             asked = await door.askMember(to, flow: flow)
         }
         switch asked {
@@ -234,11 +258,11 @@ public final class JoinDesk: CustomReflectable {
         }
     }
 
-    /// From the email again: this request is over.
+    /// From the start again: this request is over.
     private func restart(_ why: Problem?) {
         flow = nil
         invited = link
-        step = .email
+        step = start
         problem = why
     }
 

@@ -31,10 +31,11 @@ export type SharedRow = Pick<
   "access" | "created_at" | "created_by" | "expires_at" | "hash" | "scoped"
 > & { joined: number };
 
-// Someone who may come in: the address they proved, or say is theirs, and the
-// link for several people they came by, by its hash.
+// Someone who may come in: the address they proved, or say is theirs, and what
+// they came by, by its hash: one person's invite, or the link for several people.
 export interface Newcomer {
   email: string;
+  invite?: string | undefined;
   shared: string | null;
 }
 
@@ -123,14 +124,19 @@ export async function openSharedInvite(
   };
 }
 
-// What lets this person in: the invite made for their address, which says who
-// they are and may give another role, before the link anyone may hold.
+// What lets this person in. By an invite's own link, that invite and no other.
+// Otherwise the one made for their address, which says who they are and may give
+// another role, before the link anyone may hold.
 export async function invitationFor(
   c: PoolClient,
-  { email, shared }: Newcomer,
+  { email, invite, shared }: Newcomer,
   now: number,
   spend = false
 ): Promise<InviteRow | undefined> {
+  if (invite !== undefined) {
+    const opened = await openInviteById(c, invite, now, spend);
+    return opened?.email === email ? opened : undefined;
+  }
   const own = await openInviteFor(c, email, now, spend);
   return (
     own ??

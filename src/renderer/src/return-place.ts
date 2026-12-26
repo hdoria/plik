@@ -1,0 +1,197 @@
+// Where a conversation opens again: the row someone was reading when they left (reading-places.ts), and the nearest one still
+// there once that one is known to be gone. "Not in the list" alone doesn't say which: it can also be further back, on a
+// page still to come. Asked for the messages back to it (olderMessages), the core brings it if it exists, so an answer
+// without it settles the question. At most two are asked for: that row, and the one that was after it.
+import { useEffect, useState } from "react";
+import type { RefObject } from "react";
+
+import { NOTICED } from "./reading-places";
+import type { Position } from "./reading-places";
+import { idsOf, lineRun } from "./routine-runs";
+import type { Shown } from "./routine-runs";
+import { loadOlder, useStore } from "./store";
+
+// `end`: none of them is near, as in a conversation opened for the first time.
+export type Return = { id: string; offset: number } | "end";
+
+const keyOf = (row: Shown): string =>
+  row.kind === "message" ? row.message.id : row.key;
+
+// A line of runs lasts until its last one: what was among them is still in it.
+const lastAt = (row: Shown): number => {
+  if (row.kind === "message") {
+    return row.message.at;
+  }
+  const run = row.kind === "no-news" ? row.runs.at(-1) : undefined;
+  return run ? (run.reply ?? run.ask).at : 0;
+};
+
+// `cut`: there is more before the first row. `asks`: what is left to ask the core for. Undefined: not known until then.
+export function returnTo(
+  rows: Shown[],
+  saved: Position,
+  { asks, cut }: { asks: number; cut: boolean }
+): Return | undefined {
+  const { at, id, next, offset } = saved;
+  const holding = (named: string): number =>
+    rows.findIndex((row) => idsOf(row).includes(lineRun(named)));
+  const own = rows[holding(id)];
+  if (own) {
+    return { id: keyOf(own), offset: keyOf(own) === id ? offset : 0 };
+  }
+  if (asks === 2) {
+    return undefined;
+  }
+  const after = next === undefined ? -1 : holding(next);
+  const following = rows[after];
+  if (following) {
+    // A line that lost the run it was known by is still the row before it.
+    const line = rows[after - 1];
+    const still =
+      line?.kind === "no-news" && at !== undefined && lastAt(line) > at;
+    return { id: keyOf(still ? line : following), offset: 0 };
+  }
+  // Both gone: by when it was said, if what is here goes back that far.
+  if (at !== undefined) {
+    const later = rows.findIndex((row) => lastAt(row) >= at);
+    const row = rows.at(later);
+    if (row && (later !== 0 || !cut)) {
+      return { id: keyOf(row), offset: 0 };
+    }
+  }
+  return asks > 0 && next !== undefined ? undefined : "end";
+}
+
+// `older`: this screen reads further back. Once found, the place is that one: what comes or goes after doesn't move it.
+export function useReturn(
+  rows: Shown[],
+  saved: Position | undefined,
+  { conversationId, older }: { conversationId: string; older: boolean }
+): { nearest: string | undefined; place: Return | undefined } {
+  const cut = useStore((s) => Boolean(s.history[conversationId]));
+  const [asks, setAsks] = useState(2);
+  const [found, setFound] = useState<Return>();
+  const place =
+    found ?? (saved && returnTo(rows, saved, { asks: older ? asks : 0, cut }));
+  if (place !== found) {
+    setFound(place);
+  }
+  const waiting = older && saved !== undefined && place === undefined;
+  // Until then, the first of what was here, which is the nearest to it.
+  const [nearest, setNearest] = useState<string>();
+  const [first] = rows;
+  if (waiting && nearest === undefined && first) {
+    setNearest(keyOf(first));
+  }
+  const through = asks === 2 ? saved?.id : saved?.next;
+  useEffect(() => {
+    let here = true;
+    const ask = async (id: string): Promise<void> => {
+      const answered = await loadOlder(conversationId, lineRun(id));
+      if (here && answered) {
+        setAsks((left) => left - 1);
+      }
+    };
+    if (waiting && through !== undefined) {
+      void ask(through);
+    }
+    return () => {
+      here = false;
+    };
+  }, [conversationId, through, waiting]);
+  return { nearest, place };
+}
+
+const KEYS = new Set([
+  " ",
+  "ArrowDown",
+  "ArrowUp",
+  "End",
+  "Home",
+  "PageDown",
+  "PageUp",
+]);
+const writes = (target: EventTarget | null): boolean =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable ||
+    /^(?:INPUT|SELECT|TEXTAREA)$/u.test(target.tagName));
+
+// A person's hand on the list: with the mouse, a finger or the keyboard.
+export const onHand = (
+  el: HTMLElement,
+  signal: AbortSignal,
+  heard: () => void
+): void => {
+  for (const kind of ["pointerdown", "touchmove", "wheel"]) {
+    el.addEventListener(kind, heard, { passive: true, signal });
+  }
+  window.addEventListener(
+    "keydown",
+    ({ key, target }) => {
+      if (KEYS.has(key) && !writes(target)) {
+        heard();
+      }
+    },
+    { signal }
+  );
+};
+
+// Whether looking for the place is over before it is found. Someone who scrolls meanwhile has gone somewhere else: that is
+// where they are now, and what is found later doesn't take them from it. The list moves by itself too, so only a scroll
+// that follows a hand counts. So does a message they came for (`focus`), and a notice (reading-places.ts), which takes
+// the list to its end at any time (`toEnd`).
+export function useReturnOver(
+  list: RefObject<HTMLElement | null>,
+  {
+    focus,
+    looking,
+    name,
+    toEnd,
+  }: {
+    focus: string | undefined;
+    looking: boolean;
+    name: string;
+    toEnd: () => void;
+  }
+): boolean {
+  const [over, setOver] = useState(false);
+  if (looking && focus !== undefined && !over) {
+    setOver(true);
+  }
+  useEffect(() => {
+    const done = new AbortController();
+    const { signal } = done;
+    const el = looking && !over ? list.current : null;
+    let hand = false;
+    if (el) {
+      onHand(el, signal, () => {
+        hand = true;
+      });
+      el.addEventListener(
+        "scroll",
+        () => {
+          if (hand) {
+            setOver(true);
+          }
+        },
+        { signal }
+      );
+    }
+    return () => {
+      done.abort();
+    };
+  }, [over, list, looking]);
+  useEffect(() => {
+    const noticed = (event: Event): void => {
+      if (event instanceof CustomEvent && event.detail === name) {
+        setOver(true);
+        toEnd();
+      }
+    };
+    window.addEventListener(NOTICED, noticed);
+    return () => {
+      window.removeEventListener(NOTICED, noticed);
+    };
+  }, [name, toEnd]);
+  return over;
+}

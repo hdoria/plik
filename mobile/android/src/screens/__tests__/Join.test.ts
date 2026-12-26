@@ -476,6 +476,123 @@ describe("coming in by a link for several people", () => {
     expect([opened, left, phone.onboarding]).toStrictEqual([[], 0, []]);
   });
 
+  describe("by an invite for one person that asks for the code", () => {
+    const codeTo = "r•••@example.com";
+    const own = { ...by, codeTo, name: "Rui", owner: "Bia" };
+    const NOT_YOURS =
+      "Se esse endereço não for o seu, peça outro convite a quem te chamou.";
+
+    beforeEach(() => {
+      answers = [[200, own]];
+    });
+
+    it("says where the code goes, then takes it, the name, and in", async () => {
+      const first = await texts();
+      expect(first).toContain("%@ te chamou pro time|Ana");
+      expect(first).toContain("You join as a Member.");
+      expect(first).toContain("Confirme seu e-mail");
+      expect(first).toContain(
+        `Vamos enviar um código para %@ e confirmar que é você.|${codeTo} ${NOT_YOURS}`
+      );
+      await expect(piece("BigField")).resolves.toBeUndefined();
+      await expect(piece("BigButton")).resolves.toMatchObject({
+        enabled: true,
+        title: "Receber código",
+      });
+      answers = [
+        [200, { flow: FLOW, resendIn: 30 }],
+        [200, proved],
+        [200, { key: KEY }],
+      ];
+      await go();
+      expect(await texts()).toContain(
+        `Se %@ pode entrar aqui, um código de 6 dígitos está a caminho. Ele vale por 10 minutos.|${codeTo} ${NOT_YOURS}`
+      );
+      // To that address only, and not before the server lets another go.
+      const others = (await shown()).filter(
+        ({ type }) => type === "QuietButton"
+      );
+      expect(others.map(({ props }) => props.title)).toStrictEqual([
+        "Daqui a pouco dá para pedir outro",
+      ]);
+      await go("123456");
+      await expect(piece("BigField")).resolves.toMatchObject({ value: "Rui" });
+      await go();
+      expect(said()).toStrictEqual([
+        {
+          do: "email",
+          invite: "AbCdEfGhIjKlMnOpQrStUv",
+          lang: "en",
+          platform: "android",
+        },
+        expect.objectContaining({ code: "123456", do: "code", flow: FLOW }),
+        expect.objectContaining({ do: "join", person: "Rui" }),
+      ]);
+      expect([kept.length, opened.length, phone.onboarding.length]).toEqual([
+        1, 1, 1,
+      ]);
+    });
+
+    it("sends one code for two quick taps", async () => {
+      answers.push([200, { flow: FLOW, resendIn: 30 }]);
+      const button = await piece("BigButton");
+      button?.onClick?.();
+      button?.onClick?.();
+      await shown();
+      expect(said()).toHaveLength(1);
+    });
+
+    it("asks for another code from the name, and never for another email", async () => {
+      answers.push([200, { flow: FLOW, resendIn: 0 }], [200, proved]);
+      await shown();
+      await go();
+      await go("123456");
+      await expect(
+        piece("QuietButton", "Usar outro e-mail")
+      ).resolves.toBeUndefined();
+      (await piece("QuietButton", "Pedir outro código"))?.onClick?.();
+      expect(await texts()).toContain("Confirme seu e-mail");
+    });
+
+    it("says that it stopped in the words of an invite for one", async () => {
+      answers.push([410, { error: "invite" }]);
+      await shown();
+      await go();
+      const over = await texts();
+      expect(over).toContain("Este convite não vale mais");
+      expect(over).toContain(
+        "Ele já foi usado, passou de 7 dias ou foi cancelado. Peça um link novo a quem te chamou."
+      );
+    });
+
+    it("takes the whole email of who may be in, after an answer that was lost", async () => {
+      answers.push(
+        [200, { flow: FLOW, resendIn: 0 }],
+        [200, proved],
+        [500, {}],
+        [400, { error: "join", message: "It is over." }],
+        [410, { error: "invite" }],
+        [200, { flow: FLOW, resendIn: 0 }],
+        [200, { key: KEY }]
+      );
+      await shown();
+      await go();
+      await go("123456");
+      await go();
+      await go();
+      expect(await texts()).toContain("Confirme seu e-mail");
+      await go();
+      await expect(piece("BigField")).resolves.toMatchObject({
+        placeholder: "E-mail",
+        value: "",
+      });
+      await go("rui@example.com");
+      expect(said().at(-1)).not.toHaveProperty("invite");
+      await go("123456");
+      expect([kept.length, phone.onboarding]).toStrictEqual([1, []]);
+    });
+  });
+
   it("asks only for a name by an invite for one person", async () => {
     answers = [
       [200, { name: "Rui", owner: "Bia", role: "member" }],

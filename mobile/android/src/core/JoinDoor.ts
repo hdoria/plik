@@ -47,7 +47,8 @@ export type Joined =
 
 /** The server, as the desk of an invite asks it. */
 export interface JoinDoor {
-  ask: (email: string, flow: string | null) => Promise<Asked>;
+  /** Null: to the address the invite was made for, which only the server knows. */
+  ask: (email: string | null, flow: string | null) => Promise<Asked>;
   /** The same without the invite: a code only opens an account there is. */
   askMember: (email: string, flow: string | null) => Promise<Asked>;
   join: (flow: string, name: string) => Promise<Joined>;
@@ -110,11 +111,10 @@ export function serverJoinDoor(
     );
   const askWith = async (
     by: Record<string, string>,
-    email: string,
     flow: string | null
   ): Promise<Asked> => {
     const known: Record<string, string> = flow === null ? {} : { flow };
-    const answer = await say({ ...known, ...by, do: "email", email });
+    const answer = await say({ ...known, ...by, do: "email" });
     if (answer?.status === 200) {
       const resendIn = numberOf(answer, "resendIn") ?? 0;
       return { flow: flowOf(answer), resendIn, status: "sent" };
@@ -135,8 +135,9 @@ export function serverJoinDoor(
     return { status: error === "no-email" ? "no-email" : "unreachable" };
   };
   return {
-    ask: (email, flow) => askWith({ invite }, email, flow),
-    askMember: (email, flow) => askWith({}, email, flow),
+    ask: (email, flow) =>
+      askWith({ invite, ...(email === null ? {} : { email }) }, flow),
+    askMember: (email, flow) => askWith({ email }, flow),
     join: async (flow, name) => {
       const step = { do: "join", flow, name: phone.device, person: name };
       const answer = await say(step);

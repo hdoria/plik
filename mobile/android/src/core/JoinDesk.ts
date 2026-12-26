@@ -2,13 +2,15 @@ import type { JoinDoor } from "./JoinDoor";
 import { Pairing } from "./Pairing";
 
 /**
- * Where someone with an invite is. An invite for one person asks only for a
- * name (`one`). A link for several people asks for their email, the code sent
- * to it, and a name when they are new (`email`, `code`, `name`), or says that it
- * lets no one in anymore (`stopped`).
+ * Where someone with an invite is. A link for several people asks for their
+ * email, the code sent to it, and a name when they are new (`email`, `code`,
+ * `name`). An invite made for an address says where the code goes instead of
+ * asking (`confirm`), and one that needs no code asks only for a name (`one`).
+ * `stopped`: it lets no one in anymore.
  */
 export type JoinStep =
   | "code"
+  | "confirm"
   | "email"
   | "name"
   | "one"
@@ -62,8 +64,10 @@ export class JoinDesk {
   changed = false;
   /** Whose Tucano it is; null until the server says. */
   owner: string | null = null;
-  /** What the invite says, of a link for several people. */
+  /** What the invite says, when it asks for a code. */
   invited: Pairing.Invited | null = null;
+  /** The address an invite for one was made for, in part: the code goes only there. */
+  codeTo: string | null = null;
   /** The name already filled in (someone invited back). */
   suggested: string | null = null;
   /** The address the code went to. */
@@ -82,6 +86,8 @@ export class JoinDesk {
   #read = false;
   /** The address a yes went for, whose answer never came: it may have an account here by now. */
   #unsure: string | null = null;
+  /** The invite is spent, maybe by them: a code goes to the email they type, without it. */
+  #member = false;
   #closed = false;
 
   constructor(
@@ -132,6 +138,14 @@ export class JoinDesk {
     });
   }
 
+  /** Sends the code to the address the invite was made for. */
+  async confirm(): Promise<void> {
+    const to = this.codeTo;
+    if (this.step === "confirm" && to !== null) {
+      await this.#ask(() => this.#send(to));
+    }
+  }
+
   /** Sends a code to this address. */
   async sendCode(typed: string): Promise<void> {
     if (this.step === "email" && typed.trim() !== "") {
@@ -150,7 +164,7 @@ export class JoinDesk {
     }
   }
 
-  /** Back to the email, to correct it or to confirm it again. */
+  /** Back to where the code is asked for: to correct the email, or to confirm it again. */
   change(): void {
     const asked = this.step === "code" || this.step === "name";
     if (asked && !this.busy) {
@@ -255,26 +269,43 @@ export class JoinDesk {
     }
   }
 
-  /** What the server said of the invite. Only here is it decided whether it asks for the email and a code: the rest goes by `step`. */
+  /** What the server said of the invite. Only here is it decided whether it asks for a code: the rest goes by `step`. */
   #told(info: Pairing.InviteInfo | null): void {
     this.#read = info !== null;
     this.owner = info?.owner ?? "";
     this.suggested = info?.name ?? null;
     const shared = info?.shared ?? null;
+    const own = info?.own ?? null;
     if (shared === "stopped") {
       this.#stop();
-    } else {
-      this.invited = shared;
-      this.#link = shared;
-      this.step = shared === null ? "one" : "email";
+      return;
     }
+    this.codeTo = own?.codeTo ?? null;
+    this.invited = own?.invited ?? shared;
+    this.#link = this.invited;
+    this.step = this.invited === null ? "one" : this.#start;
+  }
+
+  /** Where the code is asked for. */
+  get #start(): "confirm" | "email" {
+    return this.codeTo === null ? "email" : "confirm";
   }
 
   async #send(email: string): Promise<void> {
-    let asked = await this.#door.ask(email, this.#flow);
+    const own = this.codeTo !== null;
+    let asked = this.#member
+      ? await this.#door.askMember(email, this.#flow)
+      : await this.#door.ask(own ? null : email, this.#flow);
     const maybeIn = email.toLowerCase() === this.#unsure;
     if (asked.status === "closed" && maybeIn && !this.#closed) {
       // The invite is over, but they may have joined by it before.
+      if (own) {
+        // This phone knows only part of their address.
+        this.codeTo = null;
+        this.#member = true;
+        this.#restart({ kind: "maybe-in" });
+        return;
+      }
       asked = await this.#door.askMember(email, this.#flow);
     }
     if (asked.status === "sent") {
@@ -298,11 +329,11 @@ export class JoinDesk {
     this.problem = { kind: status === "too-many" ? status : "no-answer" };
   }
 
-  /** From the email again: this request is over. */
+  /** From the start again: this request is over. */
   #restart(problem: JoinProblem | null): void {
     this.#flow = null;
     this.invited = this.#link;
-    this.step = "email";
+    this.step = this.#start;
     this.problem = problem;
   }
 

@@ -22,6 +22,8 @@ interface Lane {
 // signed in there before (known-browsers.ts).
 export interface Asker {
   browser?: string | undefined;
+  // One person's invite whose link they came by, by its hash.
+  invite?: string | undefined;
   ip: string;
   // The link for several people they came by, by its hash.
   link?: string | undefined;
@@ -49,8 +51,14 @@ export function networkOf(ip: string): string {
 // for a whole team in one office. The link counts too, since it is what lets
 // codes go to addresses nobody here wrote: little of what this server may send,
 // and more than one network can spend.
-function strangerLanes(email: string, { ip, link }: Asker): Lane[] {
+//
+// By one person's invite, a network counts within that invite and not with the
+// address, which the page says only in part. Only what an address gets in all
+// counts both ways.
+function strangerLanes(email: string, { invite, ip, link }: Asker): Lane[] {
   const network = networkOf(ip);
+  const [narrow, whose] =
+    invite === undefined ? ["email", email] : ["invite", invite];
   const wide: Lane[] =
     link === undefined
       ? [{ most: 40, of: ["network", network], window: 15 * MINUTE }]
@@ -65,10 +73,10 @@ function strangerLanes(email: string, { ip, link }: Asker): Lane[] {
           { most: 400, of: ["link today", link], window: LONGEST_WINDOW },
         ];
   return [
-    { most: 5, of: ["email and network", email, network], window: HOUR },
+    { most: 5, of: [`${narrow} and network`, whose, network], window: HOUR },
     {
       most: 10,
-      of: ["email and network today", email, network],
+      of: [`${narrow} and network today`, whose, network],
       window: LONGEST_WINDOW,
     },
     ...wide,

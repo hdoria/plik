@@ -30,7 +30,8 @@ enum Joined: Equatable, Sendable {
     func read() async -> Pairing.InviteRead
     /// An invite for one person: a name, and in. Throws a Pairing.RedeemError.
     func joinOne(_ name: String) async throws -> String
-    func ask(_ email: String, flow: String?) async -> Asked
+    /// nil: to the address the invite was made for, which only the server knows.
+    func ask(_ email: String?, flow: String?) async -> Asked
     /// The same without the invite: a code only opens an account there is.
     func askMember(_ email: String, flow: String?) async -> Asked
     func use(flow: String, code: String) async -> Used
@@ -57,11 +58,12 @@ enum Joined: Equatable, Sendable {
 
     func joinOne(_ name: String) async throws -> String { try await Pairing.join(origin: origin, invite: invite, name: name, session: session) }
 
-    func ask(_ email: String, flow: String?) async -> Asked { await ask(email, flow: flow, by: invite) }
+    func ask(_ email: String?, flow: String?) async -> Asked { await ask(email, flow: flow, by: invite) }
     func askMember(_ email: String, flow: String?) async -> Asked { await ask(email, flow: flow, by: nil) }
 
-    private func ask(_ email: String, flow: String?, by invite: String?) async -> Asked {
-        var step = ["do": "email", "email": email]
+    private func ask(_ email: String?, flow: String?, by invite: String?) async -> Asked {
+        var step = ["do": "email"]
+        step["email"] = email
         step["invite"] = invite
         step["flow"] = flow
         guard let answer = await say(step) else { return .unreachable }

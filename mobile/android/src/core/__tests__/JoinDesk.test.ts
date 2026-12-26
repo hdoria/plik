@@ -11,6 +11,11 @@ const ana = new Pairing.Invited("Ana", "You join as a Member.", null);
 const rui = new Pairing.Invited("Rui", "You join as an Admin.", null);
 const several = new Pairing.InviteInfo("Ana", null, ana);
 const forOne = new Pairing.InviteInfo("Ana", "Júlia");
+const MASKED = "j•••@example.com";
+const toAddress = new Pairing.InviteInfo("Ana", "Júlia", null, {
+  codeTo: MASKED,
+  invited: ana,
+});
 const sent = (flow: string | null = FIRST): Asked => ({
   flow,
   resendIn: 30,
@@ -30,7 +35,7 @@ class Door implements JoinDoor {
     }) as Promise<T>;
   }
 
-  ask = (email: string, flow: string | null) =>
+  ask = (email: string | null, flow: string | null) =>
     this.#call<Asked>("ask", email, flow);
   askMember = (email: string, flow: string | null) =>
     this.#call<Asked>("askMember", email, flow);
@@ -512,6 +517,216 @@ describe("an invite for one person", () => {
       { kind: "too-many" },
     ]);
     expect(door.asked).toStrictEqual([["read"], ["read"]]);
+  });
+});
+
+describe("an invite for one person that asks for the code sent to them", () => {
+  const atConfirm = async () => {
+    const here = start();
+    await here.after(here.desk.open(), toAddress);
+    return here;
+  };
+  const atTheirCode = async () => {
+    const here = await atConfirm();
+    await here.after(here.desk.confirm(), sent());
+    return here;
+  };
+  const atTheirName = async () => {
+    const here = await atTheirCode();
+    await here.after(here.desk.enter("123456"), proved);
+    return here;
+  };
+
+  it("says where the code goes, and takes the code and the name", async () => {
+    const { after, desk, door } = await atConfirm();
+    expect([
+      desk.step,
+      desk.codeTo,
+      desk.invited,
+      desk.suggested,
+    ]).toStrictEqual(["confirm", MASKED, ana, "Júlia"]);
+    await after(desk.confirm(), sent());
+    expect([desk.step, desk.email]).toStrictEqual(["code", MASKED]);
+    await after(desk.enter("123456"), proved);
+    expect(desk.step).toBe("name");
+    await expect(
+      after(desk.join(" Júlia "), { key: KEY, status: "in" })
+    ).resolves.toStrictEqual({ joined: true, key: KEY });
+    // The address is the server's to know: this phone never says one.
+    expect(door.asked).toStrictEqual([
+      ["read"],
+      ["ask", null, null],
+      ["use", FIRST, "123456"],
+      ["join", PROVED, "Júlia"],
+    ]);
+  });
+
+  it("takes no address nor a name before the code", async () => {
+    const { desk, door } = await atConfirm();
+    await desk.sendCode("other@example.com");
+    await expect(desk.joinOne("Júlia")).resolves.toBeNull();
+    expect([desk.step, door.asked]).toStrictEqual(["confirm", [["read"]]]);
+  });
+
+  it("opens the account of someone who has one", async () => {
+    const { after, desk } = await atTheirCode();
+    await expect(
+      after(desk.enter("123456"), { key: KEY, status: "in" })
+    ).resolves.toStrictEqual({ joined: false, key: KEY });
+  });
+
+  it("sends one of two quick taps", async () => {
+    const { after, desk, door } = await atConfirm();
+    const first = desk.confirm();
+    await desk.confirm();
+    await after(first, sent());
+    await desk.confirm();
+    expect(door.asked).toHaveLength(2);
+  });
+
+  it("sends another code to the same address, with the request there was", async () => {
+    const { after, clock, desk, door } = await atTheirCode();
+    await desk.resend();
+    expect(door.asked).toHaveLength(2);
+    clock.now += 30_000;
+    await after(desk.resend(), sent(null));
+    expect(door.asked.at(-1)).toStrictEqual(["ask", null, FIRST]);
+    expect([desk.step, desk.email]).toStrictEqual(["code", MASKED]);
+  });
+
+  it.each<[Asked, JoinDesk["problem"]]>([
+    [{ status: "no-email" }, { kind: "no-email" }],
+    [{ status: "too-many" }, { kind: "too-many" }],
+    [{ status: "unreachable" }, { kind: "no-answer" }],
+    [
+      { retryIn: 61, status: "limited" },
+      { kind: "limited", minutes: 2 },
+    ],
+  ])("says why no code went, and stays: %o", async (answer, problem) => {
+    const { after, desk } = await atConfirm();
+    await after(desk.confirm(), answer);
+    expect([desk.step, desk.problem, desk.busy]).toStrictEqual([
+      "confirm",
+      problem,
+      false,
+    ]);
+  });
+
+  it.each<[Used, string]>([
+    [{ left: 0, status: "wrong" }, "no-tries"],
+    [{ status: "gone" }, "late"],
+  ])("starts again from where the code goes: %o", async (used, kind) => {
+    const { after, desk, door } = await atTheirCode();
+    await after(desk.enter("111111"), used);
+    expect([desk.step, desk.problem]).toStrictEqual(["confirm", { kind }]);
+    await after(desk.confirm(), sent(OTHER));
+    expect(door.asked.at(-1)).toStrictEqual(["ask", null, null]);
+  });
+
+  it("asks for another code from the name too, once the first is past its time", async () => {
+    const { after, desk } = await atTheirName();
+    await after(desk.join("Júlia"), { status: "refused", why: "It is over." });
+    expect([desk.step, desk.problem]).toStrictEqual([
+      "name",
+      { kind: "said", why: "It is over." },
+    ]);
+    desk.change();
+    expect([desk.step, desk.problem, desk.codeTo]).toStrictEqual([
+      "confirm",
+      null,
+      MASKED,
+    ]);
+  });
+
+  it("says that it stopped, at the code or before it", async () => {
+    const before = await atConfirm();
+    await before.after(before.desk.confirm(), { status: "closed" });
+    const at = await atTheirCode();
+    await at.after(at.desk.enter("123456"), { status: "closed" });
+    for (const { desk } of [before, at]) {
+      expect([desk.step, desk.codeTo, desk.invited]).toStrictEqual([
+        "stopped",
+        MASKED,
+        null,
+      ]);
+    }
+  });
+
+  it("shows an invite that changed, and waits for another yes", async () => {
+    const { after, desk, door } = await atTheirName();
+    const answer: Joined = { flow: OTHER, invited: rui, status: "changed" };
+    await expect(after(desk.join("Júlia"), answer)).resolves.toBeNull();
+    expect([desk.changed, desk.invited]).toStrictEqual([true, rui]);
+    await after(desk.join("Júlia"), { key: KEY, status: "in" });
+    expect(door.asked.at(-1)).toStrictEqual(["join", OTHER, "Júlia"]);
+  });
+
+  // The invite is spent by then, and only the whole address opens the account.
+  it("after a lost yes, takes the email of who may be in", async () => {
+    const { after, desk, door } = await atTheirName();
+    await after(desk.join("Júlia"), { status: "unreachable" });
+    expect([desk.step, desk.problem]).toStrictEqual([
+      "name",
+      { kind: "no-answer" },
+    ]);
+    await after(desk.join("Júlia"), { status: "refused", why: "It is over." });
+    expect([desk.step, desk.problem]).toStrictEqual([
+      "confirm",
+      { kind: "maybe-in" },
+    ]);
+    await after(desk.confirm(), { status: "closed" });
+    expect([desk.step, desk.problem, desk.codeTo]).toStrictEqual([
+      "email",
+      { kind: "maybe-in" },
+      null,
+    ]);
+    await after(desk.sendCode(" julia@example.com "), sent(OTHER));
+    expect([desk.step, desk.email]).toStrictEqual([
+      "code",
+      "julia@example.com",
+    ]);
+    await expect(
+      after(desk.enter("123456"), { key: KEY, status: "in" })
+    ).resolves.toStrictEqual({ joined: false, key: KEY });
+    expect(door.asked.slice(5)).toStrictEqual([
+      ["ask", null, null],
+      ["askMember", "julia@example.com", null],
+      ["use", OTHER, "123456"],
+    ]);
+  });
+
+  it("goes on by the invite when the lost yes never got there", async () => {
+    const { after, desk, door } = await atTheirName();
+    await after(desk.join("Júlia"), { status: "unreachable" });
+    desk.change();
+    await after(desk.confirm(), sent(OTHER));
+    await after(desk.enter("123456"), proved);
+    await after(desk.join("Júlia"), {
+      status: "refused",
+      why: "That name is taken.",
+    });
+    expect([desk.step, desk.problem]).toStrictEqual([
+      "name",
+      { kind: "said", why: "That name is taken." },
+    ]);
+    expect(door.asked.map(([what]) => what)).not.toContain("askMember");
+  });
+
+  it("is found out before a name goes, when the server hadn't said", async () => {
+    const { after, desk, door } = start();
+    await after(desk.open(), null);
+    await expect(after(desk.joinOne("Júlia"), toAddress)).resolves.toBeNull();
+    expect([desk.step, door.asked]).toStrictEqual([
+      "confirm",
+      [["read"], ["read"]],
+    ]);
+  });
+
+  it("asks nothing more once they left", async () => {
+    const { desk, door } = await atConfirm();
+    desk.close();
+    await desk.confirm();
+    expect(door.asked).toHaveLength(1);
   });
 });
 

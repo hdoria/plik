@@ -1,6 +1,7 @@
 // The page to sign in, and the one of who was removed, drop what the app left in
-// the tab, written and not sent, and the address someone asked to sign in with,
-// which it left in the browser. The app does it when it hears that the device
+// the tab, written and not sent, and what it left in the browser: the address
+// someone asked to sign in with, and where they stopped reading. The app does it
+// when it hears that the device
 // was signed out (src/renderer/src/signed-out.ts), but one that was asleep or
 // offline may be reloaded before it hears, and then one of these takes its
 // place. An invite's page and a one-time link's don't: someone signed in may open
@@ -14,6 +15,7 @@ import { createHash } from "node:crypto";
 import type { ServerResponse } from "node:http";
 
 import { ASKED_EMAIL } from "../shared/asked-email";
+import { READING_PLACES } from "../shared/reading-places";
 import { TAB_TEXTS } from "../shared/tab-texts";
 import { htmlPage } from "./pair-http";
 
@@ -22,7 +24,7 @@ import { htmlPage } from "./pair-http";
 // src/server/web-shim.ts).
 export const FORGET_TEXTS =
   `for(const key of ${JSON.stringify(Object.values(TAB_TEXTS))})try{sessionStorage.removeItem(key)}catch{}` +
-  `try{for(const key of Object.keys(localStorage))if(key.startsWith("${ASKED_EMAIL.start}")&&key.endsWith("${ASKED_EMAIL.end}"))localStorage.removeItem(key)}catch{}`;
+  `try{for(const key of Object.keys(localStorage))if(${JSON.stringify([ASKED_EMAIL, READING_PLACES])}.some(({end,start})=>key.startsWith(start)&&key.endsWith(end)))localStorage.removeItem(key)}catch{}`;
 const HASH = createHash("sha256").update(FORGET_TEXTS).digest("base64");
 
 export const forgettingPage = (

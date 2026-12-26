@@ -236,6 +236,7 @@ test("whoever invites picks between one person and a link for several, and reads
   await click(L("ui.people.invite"));
   expect(choices()).toStrictEqual(["true", "false"]);
   expect(document.querySelector("#invite-email")).not.toBeNull();
+  expect(page()).toContain(L("ui.sharedInvite.oneHint"));
   await pickMany();
   expect(choices()).toStrictEqual(["false", "true"]);
   // Nothing about whoever will come in is asked of whoever makes it.
@@ -355,6 +356,7 @@ test("without email there is no such choice, and the page says why", async () =>
   expect(page()).toContain(L("ui.sharedInvite.needsEmail"));
   await click(L("ui.people.invite"));
   expect(choices()).toStrictEqual([]);
+  expect(page()).not.toContain(L("ui.sharedInvite.oneHint"));
 });
 
 test("a member who may invite is told nothing of it", async () => {

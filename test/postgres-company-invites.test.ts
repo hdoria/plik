@@ -218,6 +218,19 @@ const keysOf = async (person: string): Promise<unknown[]> =>
     person
   );
 
+function companyFor(who: PostgresPeople): PostgresCompanySignIn {
+  const internal = [provider.issuer];
+  return new PostgresCompanySignIn(pool, {
+    callback: "https://popos.example.com/sign-in/company/callback",
+    people: who,
+    providers: new OidcProviders({
+      fetch: remoteFetch({ internal, maxBytes: 100_000 }),
+      internal,
+    }),
+    sealer: seals,
+  });
+}
+
 describe.skipIf(!PROOF)("an invite and the company's account", () => {
   beforeAll(async () => {
     root = path.join(
@@ -235,16 +248,7 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
     admin = new PostgresAdministration(pool);
     provider = await FakeOidc.start();
     seals = sealer(randomBytes(32), alpha.identity.id, "company sign-in v1");
-    const internal = [provider.issuer];
-    company = new PostgresCompanySignIn(pool, {
-      callback: "https://popos.example.com/sign-in/company/callback",
-      people,
-      providers: new OidcProviders({
-        fetch: remoteFetch({ internal, maxBytes: 100_000 }),
-        internal,
-      }),
-      sealer: seals,
-    });
+    company = companyFor(people);
   }, 300_000);
 
   beforeEach(async () => {
@@ -265,6 +269,31 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
   }, 120_000);
 
   describe("coming in", () => {
+    it(
+      "is proof enough of the address where an invite asks for one",
+      async () => {
+        const asks = new PostgresPeople(pool, { emailCodes: true });
+        const before = company;
+        company = companyFor(asks);
+        try {
+          const account = someone();
+          const { code, id } = await inviteFor(account.email);
+          await expect(asks.inviteInfo(code)).resolves.toHaveProperty("codeTo");
+          const other = someone();
+          await expect(come(code)).resolves.toMatchObject(UNINVITED);
+          await expect(isOpen(id)).resolves.toBeTruthy();
+          expect(other.email).not.toBe(account.email);
+          const person = await comeIn(code, account);
+          await expect(emailOf(person)).resolves.toStrictEqual([
+            { email: account.email },
+          ]);
+        } finally {
+          company = before;
+        }
+      },
+      LATE
+    );
+
     it(
       "makes the person with their account linked, in the invite's teams",
       async () => {
