@@ -71,7 +71,8 @@ export class Out {
     });
   }
 
-  // It exits, with all it had open, and comes back as it was made.
+  // It exits, with all it had open, and comes back as it was made. One that was
+  // taken over may not: see docs/agent-computers.md.
   close(env: string): void {
     if (this.lease?.env === env) {
       this.lease.link.destroy();

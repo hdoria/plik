@@ -165,7 +165,8 @@ The programs in the box find the way out in their usual variables (`HTTPS_PROXY`
 | Connections at once | 32, with the ones that wait. Each carries one request of plain `http`, with up to 200 headers, and then it is closed |
 | New connections | About 20 a second, 2 questions to the server at once. One that is over sooner holds its place for a tenth of a second |
 | Time to connect | 10 seconds |
-| Time with nothing said, by the code or the site | 5 minutes, or 10 seconds once the site has said it all. Then the connection is closed. The program sees it close, and neither the agent nor the log is told why |
+| Time with nothing said, by the code or the site | 5 minutes. Then the connection is closed. The program sees it close, and neither the agent nor the log is told why |
+| Time after the site has said it all | With `https`, 10 seconds with nothing said by the code. With plain `http`, half a second, since the one request has its answer. Then the connection is closed in the same way |
 | Time to send the head of a request | 10 seconds. The answer has no other limit of its own |
 
 - **What isn't checked.** The way out knows the site's name and nothing of what goes over `https`. A site that serves others from the same address can take the code to one of those. Over port 443 any protocol passes, not only the web's, so someone outside can keep a live terminal in the box while a script runs.
