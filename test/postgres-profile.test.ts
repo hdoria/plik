@@ -133,6 +133,18 @@ describe.skipIf(!PROOF)('my own name and what I do on PostgreSQL', () => {
     ])
   }, 60_000)
 
+  it('keeps what someone does up to an emoji the cut falls in, in the invite, coming in and later', async () => {
+    const kept = 'x'.repeat(499)
+    const about = `${kept}😀`
+    const { code } = await admin.createInvite(FIXTURE.owner, { role: 'member', about })
+    await expect(people.inviteInfo(code)).resolves.toMatchObject({ about: kept })
+    const out = await people.join(code, 'Emoji Prado', Date.now(), { about })
+    const id = 'person' in out ? out.person.id : ''
+    await expect(row(id)).resolves.toMatchObject({ about: kept, prefs: { onboarding: { guest: { about: kept } } } })
+    await admin.renameSelf(id, { name: 'Emoji Prado', about: `y${about.slice(1)}` })
+    await expect(row(id)).resolves.toMatchObject({ about: `y${kept.slice(1)}` })
+  }, 60_000)
+
   it('the owner renaming themselves changes their name only, never the installation’s', async () => {
     const owner = (await people.person(FIXTURE.owner))!
     const others = await people.people()
