@@ -37,6 +37,7 @@ export interface PhoneConnections {
   callback: string;
   find: (id: string) => PhoneConnection | null;
   list: PhoneConnection[];
+  refused: string[];
   signedIn: string[];
 }
 
@@ -94,6 +95,11 @@ export interface PhoneReply {
   id: string;
   proposal: PhoneProposal | null;
   refusal: "access" | "routine" | "unknown" | null;
+}
+
+export interface PhoneQuestion {
+  id: string;
+  text: string;
 }
 
 export interface PhoneMessage {
@@ -165,6 +171,9 @@ export interface PhoneImport {
     agents: { instructions: string; name: string; was: string | null }[];
     left: string[];
   } | null;
+  /** Asked again, the same import makes nothing twice. */
+  repeats: boolean;
+  unsure: boolean;
 }
 
 export interface PhoneAgent {
@@ -254,6 +263,8 @@ export interface PhoneStore {
   agents: PhoneAgent[];
   allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
   arrival: { agentIds: string[]; byId: string | null } | null;
+  /** The questions in Today that wait for this person. */
+  asked: PhoneQuestion[];
   close: () => void;
   computers: {
     allows: (agentId: string) => boolean;
@@ -275,6 +286,7 @@ export interface PhoneStore {
     reply: PhoneReply,
     approve: boolean
   ) => Promise<PhoneProposal | "unconfirmed" | null>;
+  dismissQuestion: (question: PhoneQuestion) => Promise<void>;
   draft: (conversationId: string, thread: string | null) => string;
   endArrival: () => Promise<void>;
   enqueue: (
@@ -339,6 +351,8 @@ export interface PhoneStore {
   setMyName: (name: string) => Promise<void>;
   setMyPicture: (picture: string | null) => Promise<void>;
   setPaused: (paused: boolean) => Promise<void>;
+  /** The pause is why no agent answers: what the routines, the arrival and the @ say. */
+  saysPaused: boolean;
   servesSources: boolean;
   settings: { raw: Record<string, unknown> };
   skillDesk: (existing: PhoneSkill | null) => PhoneSkillDesk;
@@ -373,6 +387,35 @@ export interface PhoneSignInDesk {
   step: { kind: string; url?: string; why?: string };
 }
 
+/** An invite no one used yet, as the phone lists it. */
+export interface PhoneInvite {
+  id: string;
+  name: string | null;
+  teams: readonly string[];
+}
+
+/** The link of an invite, ready to send. */
+export interface PhoneMadeInvite {
+  link: string;
+  name: string;
+  summary: { teams: readonly string[] };
+}
+
+/** Where a phone makes and takes back invites. */
+export interface PhoneInviteDesk {
+  link: PhoneMadeInvite | null;
+  list: readonly PhoneInvite[] | null;
+  lost: boolean;
+  make: (
+    draft: object,
+    opened: object,
+    now: object,
+    here: { agents: never[]; channels: never[]; teams: readonly object[] }
+  ) => Promise<PhoneMadeInvite | null>;
+  read: () => Promise<void>;
+  revoke: (invite: PhoneInvite) => Promise<string | null>;
+}
+
 export interface PhoneApp {
   Agent: { decode: (json: unknown) => PhoneAgent };
   AgentReply: { list: (json: unknown) => PhoneReply[] };
@@ -389,7 +432,16 @@ export interface PhoneApp {
   Connections: PhoneDecoder<PhoneConnections>;
   ExportDesk: new (team: PhoneTeam, first: string) => PhoneExport;
   ImportDesk: new (team: PhoneTeam) => PhoneImport;
-  Inbox: PhoneDecoder<object> & (new () => object);
+  Inbox: {
+    decode: (json: unknown) => { serverNow: number | null };
+  } & (new () => object);
+  InviteDesk: new (
+    line: Pick<PhoneStore, "request">,
+    origin: string
+  ) => PhoneInviteDesk;
+  InviteDraft: new (fields: { name?: string; teams?: string[] }) => object;
+  InviteRights: { decode: (json: unknown) => object };
+  InviteTeam: { list: (json: unknown) => readonly object[] };
   Link: {
     Failure: { Refused: new (why: string) => Error };
     new (
@@ -465,6 +517,15 @@ export interface PhoneApp {
   ) => string[];
   /** What it keeps outside the files: the texts not sent yet. */
   storage: Map<string, string>;
+  signInWait: (
+    waited: { page: string; signIn: string; since: number },
+    now: {
+      now: number;
+      refused: null;
+      signedIn: string[];
+      turnedDown: string[];
+    }
+  ) => { kind: string };
   withWiki: (fields: PhoneAgentFields, on: boolean) => PhoneAgentFields;
 }
 
@@ -482,6 +543,8 @@ const FROM = {
   ],
   "core/AgentRelease.ts": ["AgentReleases"],
   "core/AiAccounts.ts": ["AiHere"],
+  "core/InviteDesk.ts": ["InviteDesk"],
+  "core/Invites.ts": ["InviteDraft", "InviteRights", "InviteTeam"],
   "core/SignInDesk.ts": ["SignInDesk"],
   "core/index.ts": [
     "Agent",
@@ -504,6 +567,7 @@ const FROM = {
     "connectOutcome",
     "connectParams",
     "fetchHttp",
+    "signInWait",
   ],
 };
 const NAMES = Object.values(FROM).flat();
