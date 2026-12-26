@@ -116,6 +116,26 @@ const writes = (target: EventTarget | null): boolean =>
   (target.isContentEditable ||
     /^(?:INPUT|SELECT|TEXTAREA)$/u.test(target.tagName));
 
+// A person's hand on the list: with the mouse, a finger or the keyboard.
+export const onHand = (
+  el: HTMLElement,
+  signal: AbortSignal,
+  heard: () => void
+): void => {
+  for (const kind of ["pointerdown", "touchmove", "wheel"]) {
+    el.addEventListener(kind, heard, { passive: true, signal });
+  }
+  window.addEventListener(
+    "keydown",
+    ({ key, target }) => {
+      if (KEYS.has(key) && !writes(target)) {
+        heard();
+      }
+    },
+    { signal }
+  );
+};
+
 // Whether looking for the place is over before it is found. Someone who scrolls meanwhile has gone somewhere else: that is
 // where they are now, and what is found later doesn't take them from it. The list moves by itself too, so only a scroll
 // that follows a hand counts. So does a message they came for (`focus`), and a notice (reading-places.ts), which takes
@@ -143,20 +163,10 @@ export function useReturnOver(
     const { signal } = done;
     const el = looking && !over ? list.current : null;
     let hand = false;
-    const touched = (): void => {
-      hand = true;
-    };
     if (el) {
-      for (const kind of ["pointerdown", "touchmove", "wheel"]) {
-        el.addEventListener(kind, touched, { passive: true, signal });
-      }
-      window.addEventListener(
-        "keydown",
-        ({ key, target }) => {
-          hand ||= KEYS.has(key) && !writes(target);
-        },
-        { signal }
-      );
+      onHand(el, signal, () => {
+        hand = true;
+      });
       el.addEventListener(
         "scroll",
         () => {

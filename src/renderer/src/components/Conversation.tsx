@@ -157,7 +157,7 @@ import { describeRoutine, when } from './Routines'
 import { Popover } from './Popover'
 import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reactions'
 import { useKeptLines } from '../routine-lines'
-import { useReturn, useReturnOver } from '../return-place'
+import { onHand, useReturn, useReturnOver } from '../return-place'
 import { foundNothing, idsOf, lineRun, runId, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { Proposals } from './Tuca'
 import { FoldToggle } from './Fold'
@@ -772,12 +772,11 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     }
     holding.current = requestAnimationFrame(hold)
     const cancel = (): void => cancelAnimationFrame(holding.current)
-    el.addEventListener('wheel', cancel, { once: true, passive: true })
-    el.addEventListener('pointerdown', cancel, { once: true })
+    const done = new AbortController()
+    onHand(el, done.signal, cancel)
     return () => {
       cancel()
-      el.removeEventListener('wheel', cancel)
-      el.removeEventListener('pointerdown', cancel)
+      done.abort()
     }
   }, [back, shown, focus])
 

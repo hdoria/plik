@@ -610,28 +610,40 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     });
 
     // The list is kept on the place for some frames, while the rows above it take their real height.
-    it("goes to the end for a notice that comes as soon as the place is found", async () => {
-      await visit("web", async (page) => {
-        await readUpTo(page, "long-200");
-        await open(page, "other");
-        await page.evaluate(async () => {
-          window.talk?.open("long");
-          await new Promise<void>((resolve) => {
-            const look = (): void => {
-              if (window.talk?.where().row === "long-200") {
-                resolve();
-              } else {
-                requestAnimationFrame(look);
-              }
-            };
-            look();
-          });
-          window.talk?.notice("long");
+    it.each(["a notice", "a key"])(
+      "goes to the end for %s that comes as soon as the place is found",
+      async (what) => {
+        await visit("web", async (page) => {
+          await readUpTo(page, "long-200");
+          await open(page, "other");
+          await page.evaluate(async (came) => {
+            window.talk?.open("long");
+            await new Promise<void>((resolve) => {
+              const look = (): void => {
+                if (window.talk?.where().row === "long-200") {
+                  resolve();
+                } else {
+                  requestAnimationFrame(look);
+                }
+              };
+              look();
+            });
+            if (came === "a notice") {
+              window.talk?.notice("long");
+              return;
+            }
+            // As the browser does for one: it says so, and then scrolls.
+            const list = document.querySelector(".messages");
+            list?.dispatchEvent(
+              new KeyboardEvent("keydown", { bubbles: true, key: "End" })
+            );
+            list?.scrollTo(0, list.scrollHeight);
+          }, what);
+          await page.waitForTimeout(500);
+          await expect(where(page)).resolves.toMatchObject({ end: 0 });
         });
-        await page.waitForTimeout(500);
-        await expect(where(page)).resolves.toMatchObject({ end: 0 });
-      });
-    });
+      }
+    );
 
     it("goes back in a thread too, and to its latest reply when the place is gone or a notice says so", async () => {
       await visit("web&replies=90", async (page) => {
