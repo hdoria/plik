@@ -45,7 +45,7 @@ async function lockedStore(c: PoolClient): Promise<WhatsAppStore> {
 async function need(store: WhatsAppStore, id: string, revision?: string): Promise<NumberRow> {
   const row = typeof id === 'string' && SLOT.test(id) && await store.lockNumber(id)
   if (!row) throw new Refusal(L('core.whatsapp.index.thatWhatsappNumberNoLonger'))
-  if (revision !== undefined && revision !== await store.revision(id)) throw new Refusal(L('shared.whatsapp.changed'))
+  if (revision !== undefined && revision !== await store.revision(id)) throw new Refusal(L('shared.whatsapp.changed'), 'changed')
   return row
 }
 
@@ -168,7 +168,7 @@ export class WhatsAppAdmin {
       const description = descriptionOf(input.description)
       const taken = new Set((await store.numbers()).map(n => n.id))
       const id = this.slots.find(slot => SLOT.test(slot) && !taken.has(slot))
-      if (!id) throw new Refusal(L('shared.whatsapp.noQrSlot'))
+      if (!id) throw new Refusal(L('shared.whatsapp.noQrSlot'), 'limit')
       const n: NumberRow = { id, name, description, kind: 'qr', settings: defaultSettings(), createdAt: Date.now() }
       await store.addNumber(n)
       return view(store, n)
