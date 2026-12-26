@@ -15,7 +15,6 @@ import { type Effects, PostgresAdministration } from '../core/postgres/administr
 import type { PostgresAiAccounts } from '../core/postgres/ai-accounts'
 import { endArrival } from '../core/postgres/arrival'
 import { firstSetup, putOffFirstSetup } from '../core/postgres/first-setup'
-import type { InviteEmails } from '../core/postgres/invite-email'
 import { Refusal } from '../core/postgres/refusal'
 import { PostgresTeams } from '../core/postgres/teams'
 import { type AccessView, AdministrationRefusal, type RefusalCode } from '../shared/administration'
@@ -27,6 +26,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { Method, Params, Result } from '../shared/rpc'
 import type { PairingLink } from '../shared/servers'
 import type { Person } from '../shared/types'
+import type { Emails } from './emails'
 import type { PostgresChatPages } from './postgres-chat'
 import { serveDevices } from './postgres-devices'
 
@@ -40,6 +40,7 @@ export const REFUSED: Record<RefusalCode, () => string> = {
   invalid: () => L('server.postgresPeople.thatRequestIsNotValid'),
   'name-taken': () => L('server.postgresPeople.thatNameIsTaken'),
   'name-long': () => L('server.postgresPeople.thatNameIsTooLong'),
+  'email-required': () => L('core.people.emailRequired'),
   'email-invalid': () => L('core.people.invalidEmail'),
   'email-taken': () => L('core.people.emailTaken'),
   limit: () => L('server.postgresPeople.thereAreTooManyAlready'),
@@ -53,15 +54,17 @@ type Answer<M extends Method> = (person: Person, params: Params<M>, now: number)
 
 // `pairing`: makes a one-time link that signs a device in as this person, good for so many minutes. Without it no
 // account can be opened again, so none is suspended. `subscriptions`: hear of every change to someone's access, with
-// the accounts that went with them (PostgresAiAccounts.follow). `emails`: sends an invite to the email it was made for.
+// the accounts that went with them (PostgresAiAccounts.follow). `sends`: this server sends email, so an
+// invite for one person says their address, and goes there too when the installation has a site to point to.
 export function servePeople(
   pages: PostgresChatPages,
   pool: Pool,
   pairing?: (personId: string, minutes: number, by: string) => PairingLink,
   subscriptions?: Pick<PostgresAiAccounts, 'follow'>,
-  emails?: InviteEmails
+  sends?: Pick<Emails, 'invites'>
 ): void {
-  const admin = new PostgresAdministration(pool, emails)
+  const emails = sends?.invites
+  const admin = new PostgresAdministration(pool, emails, { needsEmail: sends !== undefined })
   const teams = new PostgresTeams(pool)
   serveDevices(pages, pool)
 
@@ -75,6 +78,10 @@ export function servePeople(
         if (error instanceof AdministrationRefusal) {
           if (method === 'leave' && error.code === 'owner-target') throw new Refusal(L('core.people.ownerCantLeaveTheirOwnTucano'))
           if (method === 'purgePerson' && error.code === 'not-found') throw new Refusal(L('core.people.onlyARemovedPersonsDataCan'))
+          // An app from before the rule has no field to answer it with, so the way out is in the words.
+          if (method === 'renewInvite' && error.code === 'email-required') {
+            throw new Refusal(L('server.postgresPeople.oldInviteNeedsAnEmail'), error.code)
+          }
           throw new Refusal(REFUSED[error.code](), error.code)
         }
         throw error
@@ -114,7 +121,7 @@ export function servePeople(
   })
   on('revokeInvite', async (person, p, now) => after(await admin.revokeInvite(person.id, p.id, now), { invites: true }))
   on('renewInvite', async (person, p, now) => {
-    const { id, code, expiresAt, mail, ...effects } = await admin.renewInvite(person.id, p.id, now)
+    const { id, code, expiresAt, mail, ...effects } = await admin.renewInvite(person.id, p.id, now, p.email)
     after(effects, { invites: true })
     return { id, code, expiresAt, ...(mail ? { mail } : {}) }
   })

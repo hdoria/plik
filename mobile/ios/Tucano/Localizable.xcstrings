@@ -754,18 +754,18 @@
         }
       }
     },
-    "E-mail (opcional)": {
+    "E-mail": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Email (optional)"
+            "value": "Email"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "E-mail (opcional)"
+            "value": "E-mail"
           }
         }
       }

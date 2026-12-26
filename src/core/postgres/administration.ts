@@ -146,6 +146,7 @@ const MESSAGES: Record<RefusalCode, () => string> = {
   invalid: () => 'That request is not valid.',
   'name-taken': nameTakenError,
   'name-long': nameLongError,
+  'email-required': () => L('core.people.emailRequired'),
   'email-invalid': () => L('core.people.invalidEmail'),
   'email-taken': () => L('core.people.emailTaken'),
   limit: () => 'There are too many already.',
@@ -400,10 +401,13 @@ export async function permissionsOfEveryone(c: Db): Promise<Map<string, Permissi
 
 export class PostgresAdministration {
   // `emails`: sends an invite to whoever it is for. Whoever calls kicks the queue, after the commit.
+  // `needsEmail`: this server sends email, so an invite for one person says their address.
   private readonly emails: Pick<InviteEmails, 'queue'> | undefined
+  private readonly needsEmail: boolean
 
-  constructor(private readonly pool: Pool, emails?: Pick<InviteEmails, 'queue'>) {
+  constructor(private readonly pool: Pool, emails?: Pick<InviteEmails, 'queue'>, { needsEmail = false }: { needsEmail?: boolean } = {}) {
     this.emails = emails
+    this.needsEmail = needsEmail
   }
 
   // ---------- reading ----------
@@ -875,10 +879,7 @@ export class PostgresAdministration {
       const name = cleanName(typeof p.name === 'string' ? p.name : '')
       if (name.length > MAX_NAME) refuse('name-long')
       if (name && (await nameTaken(c, name))) refuse('name-taken')
-      const email = p.email === undefined || p.email === '' ? null : (signInEmail(p.email) ?? refuse('email-invalid'))
-      if (email !== null && (await emailTaken(c, email))) {
-        refuse('email-taken')
-      }
+      const email = await this.invitedEmail(c, p.email)
       await requireInviteSpace(c, now)
       const code = newInviteCode()
       const id = hashSecret(code)
@@ -911,8 +912,9 @@ export class PostgresAdministration {
   }
 
   // Another code for an invite no one used yet (lost, or past its week): the old code stops, the new one says the
-  // same for another week, made by whoever renewed it, who must be able to put someone in each of its teams.
-  renewInvite(actorId: string, inviteId: string, now = Date.now()): Promise<NewInvite & Effects> {
+  // same for another week, made by whoever renewed it, who must be able to put someone in each of its teams. One made
+  // without an email takes the one said now. One that has its email keeps it: another person gets another invite.
+  renewInvite(actorId: string, inviteId: string, now = Date.now(), said?: string): Promise<NewInvite & Effects> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
       need(actor, 'invite_members')
@@ -924,17 +926,33 @@ export class PostgresAdministration {
       if (typeof teams === 'string') {
         refuse(teams)
       }
+      if (old.email !== null && said !== undefined && signInEmail(said) !== old.email) {
+        refuse('invalid')
+      }
+      const email = old.email ?? (await this.invitedEmail(c, said))
       if (Number(old.expires_at) <= now) await requireInviteSpace(c, now)
       const code = newInviteCode()
       const id = hashSecret(code)
       const expiresAt = now + INVITE_DAYS * 86_400_000
       await c.query('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = $1', [inviteId, now])
       await dropInviteEmails(c, [inviteId])
-      await c.query('INSERT INTO invites (hash, role, name, about, access, created_by, created_at, expires_at, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', [id, old.role, old.name, old.about, access, actor.id, now, expiresAt, old.email])
+      await c.query('INSERT INTO invites (hash, role, name, about, access, created_by, created_at, expires_at, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', [id, old.role, old.name, old.about, access, actor.id, now, expiresAt, email])
       await keepTeams(c, id, teams)
       await audit(c, { actor: actor.id, kind: 'invite.renewed', target: id, detail: { from: inviteId, role: old.role, ...(teams.length > 0 ? { teams } : {}) }, at: now })
-      return { id, code, expiresAt, ...(await this.emailInvite(c, { email: old.email, id, maker: actor.id, now })), notices: [], invitesRevoked: [inviteId] }
+      return { id, code, expiresAt, ...(await this.emailInvite(c, { email, id, maker: actor.id, now })), notices: [], invitesRevoked: [inviteId] }
     })
+  }
+
+  // The address an invite for one person is made for: one people can sign in with, and nobody's here.
+  private async invitedEmail(c: PoolClient, said: string | undefined): Promise<string | null> {
+    if (said === undefined || said.trim() === '') {
+      return this.needsEmail ? refuse('email-required') : null
+    }
+    const email = signInEmail(said) ?? refuse('email-invalid')
+    if (await emailTaken(c, email)) {
+      refuse('email-taken')
+    }
+    return email
   }
 
   // The message that takes this invite to whoever it is for, in the installation's language: theirs isn't known yet.
