@@ -97,6 +97,12 @@ test.each([
     /name belongs/u,
   ],
   ["PopOS's executable", { executable: "popos" }, /executable belongs/u],
+  ["a name Windows keeps for a device", { name: "Nul" }, /name belongs/u],
+  [
+    "an executable Windows keeps",
+    { executable: "com1" },
+    /executable belongs/u,
+  ],
   ["a name that leaves its folder", { name: "../PopOS" }, /name must be/u],
   [
     "an executable with a space",
@@ -223,7 +229,14 @@ test("doesn't package one app's bundles as another", async () => {
   expect(() => {
     checkBundles(outDir, "com.acme.works.desktop");
   }).not.toThrow();
-  expect(() => {
-    checkBundles(outDir, "br.com.popcode.popos.desktop");
-  }).toThrow(/holds another app/u);
+  for (const other of [
+    "br.com.popcode.popos.desktop",
+    "com.acme.works",
+    "acme.works.desktop",
+    "com.acme.works.desktop.beta",
+  ]) {
+    expect(() => {
+      checkBundles(outDir, other);
+    }).toThrow(/holds another app/u);
+  }
 });

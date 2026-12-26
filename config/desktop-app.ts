@@ -16,6 +16,7 @@ interface DesktopApp {
 }
 
 // What the system tells apps apart by. An app that took PopOS's or Tucano's would open on that app's servers and keys.
+// Windows keeps a few names for its devices, and no file or folder can have them.
 const RULES = {
   appId: {
     pattern: /^[a-z][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*){2,}$/u,
@@ -25,12 +26,12 @@ const RULES = {
   executable: {
     pattern: /^[a-z][a-z0-9-]{1,29}$/u,
     shape: "2 to 30 lowercase letters, digits and -",
-    taken: /^(?:popos|tucano)$/u,
+    taken: /^(?:popos|tucano|con|prn|aux|nul|com\d|lpt\d)$/u,
   },
   name: {
     pattern: /^[A-Za-z0-9](?:[A-Za-z0-9 -]{0,38}[A-Za-z0-9])?$/u,
     shape: "up to 40 letters, digits, spaces and -, with no accents",
-    taken: /^(?:popos|tucano)(?: dev)?$/iu,
+    taken: /^(?:(?:popos|tucano)(?: dev)?|con|prn|aux|nul|com\d|lpt\d)$/iu,
   },
 };
 
@@ -109,7 +110,7 @@ function companyApp(folder: string): DesktopApp {
       return "";
     }
     if (rule.taken.test(value)) {
-      problems.push(`${field} belongs to PopOS or Tucano`);
+      problems.push(`${field} belongs to PopOS, Tucano or Windows`);
     }
     return value;
   };
@@ -176,11 +177,14 @@ export function desktopApp(env: NodeJS.ProcessEnv = process.env): DesktopApp {
 // The bundles and the packages are made by two commands. With POPOS_APP on one of them, or an out/ left from another
 // build, a company's package would open on PopOS's servers and keys, or the reverse.
 export function checkBundles(outDir: string, appId: string): void {
+  // The whole id: one company's may be the start of another's.
+  const whole = new RegExp(
+    `(?<![\\w.-])${appId.replaceAll(".", String.raw`\.`)}(?![\\w.-])`,
+    "u"
+  );
   const isBuiltAs = readdirSync(outDir, { recursive: true, encoding: "utf-8" })
     .filter((file) => file.endsWith(".js"))
-    .some((file) =>
-      readFileSync(path.join(outDir, file), "utf-8").includes(appId)
-    );
+    .some((file) => whole.test(readFileSync(path.join(outDir, file), "utf-8")));
   if (!isBuiltAs) {
     throw new Error(
       `${outDir} holds another app, not ${appId}: run npm run build with the same POPOS_APP as the package`

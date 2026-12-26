@@ -62,7 +62,8 @@ POPOS_APP/
 
 Every field is required. `displayName`, `shortName` and `server` are the ones of `config/product.json`. `appId`, `name`
 and `executable` are the ones of `config/identity.json`: choose them once, since an installed app loses its servers when
-they change. A wrong field, or an id or name of PopOS's or Tucano's, stops the build.
+they change. A wrong field, an id or name of PopOS's or Tucano's, or a name Windows keeps for itself (such as `CON`) stops the
+build.
 
 ```sh
 POPOS_APP=~/acme-app sh scripts/release.sh --no-publish   # A signed and notarized .dmg
