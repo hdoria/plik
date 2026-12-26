@@ -74,6 +74,8 @@ export class JoinDesk {
   readonly #door: JoinDoor;
   readonly #now: () => number;
   readonly #redraw: () => void;
+  /** What the link itself says: an address may have an invite of its own. */
+  #link: Pairing.Invited | null = null;
   /** The secret of this request. It goes back as it came, and nowhere else. */
   #flow: string | null = null;
   /** The server said which kind of link it is. */
@@ -147,11 +149,12 @@ export class JoinDesk {
     }
   }
 
-  /** Back to the email, to correct it. */
+  /** Back to the email, to correct it or to confirm it again. */
   change(): void {
-    if (this.step === "code" && !this.busy) {
-      this.step = "email";
-      this.problem = null;
+    const asked = this.step === "code" || this.step === "name";
+    if (asked && !this.busy) {
+      this.changed = false;
+      this.#restart(null);
       this.#redraw();
     }
   }
@@ -165,7 +168,7 @@ export class JoinDesk {
     }
     return await this.#ask(async () => {
       if (this.#flow === null) {
-        this.#restart("late");
+        this.#restart({ kind: "late" });
         return null;
       }
       const used = await this.#door.use(this.#flow, code);
@@ -181,9 +184,9 @@ export class JoinDesk {
       } else if (used.status === "wrong" && used.left > 0) {
         this.problem = { kind: "wrong", left: used.left };
       } else if (used.status === "wrong") {
-        this.#restart("no-tries");
+        this.#restart({ kind: "no-tries" });
       } else if (used.status === "gone") {
-        this.#restart("late");
+        this.#restart({ kind: "late" });
       } else if (used.status === "closed") {
         this.#stop();
       } else {
@@ -217,7 +220,7 @@ export class JoinDesk {
       } else if (this.#unsure !== null) {
         // The server takes the same yes again for a few seconds only (docs/adr/0013).
         // After that it refuses one that went through, and a new code opens the account.
-        this.#restart("maybe-in");
+        this.#restart({ kind: "maybe-in" });
       } else {
         this.problem = { kind: "said", why: joined.why };
       }
@@ -261,6 +264,7 @@ export class JoinDesk {
       this.#stop();
     } else {
       this.invited = shared;
+      this.#link = shared;
       this.step = shared === null ? "one" : "email";
     }
   }
@@ -294,10 +298,11 @@ export class JoinDesk {
   }
 
   /** From the email again: this request is over. */
-  #restart(kind: "late" | "maybe-in" | "no-tries"): void {
+  #restart(problem: JoinProblem | null): void {
     this.#flow = null;
+    this.invited = this.#link;
     this.step = "email";
-    this.problem = { kind };
+    this.problem = problem;
   }
 
   #stop(): void {

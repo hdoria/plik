@@ -233,7 +233,51 @@ describe("coming in by a link for several people", () => {
     await after(desk.sendCode("rua@example.com"), sent(OTHER));
     expect(desk.email).toBe("rua@example.com");
     await after(desk.enter("123456"), proved);
-    expect(door.asked.at(-1)).toStrictEqual(["use", OTHER, "123456"]);
+    expect(door.asked.slice(2)).toStrictEqual([
+      ["ask", "rua@example.com", null],
+      ["use", OTHER, "123456"],
+    ]);
+  });
+
+  // The address stays confirmed for 30 minutes only (docs/adr/0013).
+  it("goes back to the email from the name too, with nothing of the request there was", async () => {
+    const { after, desk, door } = await atCode();
+    await after(desk.enter("123456"), {
+      flow: PROVED,
+      invited: rui,
+      status: "join",
+    });
+    await after(desk.join("Rui"), {
+      flow: OTHER,
+      invited: rui,
+      status: "changed",
+    });
+    await after(desk.join("Rui"), { status: "refused", why: "It is over." });
+    const yes = desk.join("Rui");
+    desk.change();
+    expect(desk.step).toBe("name"); // not while the yes is on its way
+    await after(yes, { flow: OTHER, invited: rui, status: "changed" });
+    desk.change();
+    // What the link says, and not the invite of the address that is left behind.
+    expect([desk.step, desk.problem, desk.changed, desk.invited]).toStrictEqual(
+      ["email", null, false, ana]
+    );
+    await after(desk.sendCode("rui@example.com"), sent());
+    expect(door.asked.at(-1)).toStrictEqual(["ask", "rui@example.com", null]);
+  });
+
+  it("has no email to go back to before one was asked for", async () => {
+    const one = start();
+    await one.after(one.desk.open(), forOne);
+    const over = start();
+    await over.after(
+      over.desk.open(),
+      new Pairing.InviteInfo("Ana", null, "stopped")
+    );
+    for (const { desk } of [one, over]) {
+      desk.change();
+    }
+    expect([one.desk.step, over.desk.step]).toStrictEqual(["one", "stopped"]);
   });
 
   it("says so at any step when the link lets no one in anymore", async () => {
@@ -337,6 +381,20 @@ describe("an answer that never came", () => {
       ["ask", "rui@example.com", null],
       ["askMember", "rui@example.com", null],
       ["use", FIRST, "123456"],
+    ]);
+  });
+
+  it("keeps that in mind when the person goes back to the email by themselves", async () => {
+    const { after, desk, door } = await atName();
+    await after(desk.join("Rui"), { status: "unreachable" });
+    desk.change();
+    const asking = desk.sendCode("rui@example.com");
+    door.answer({ status: "closed" });
+    await settled();
+    await after(asking, sent(OTHER));
+    expect([desk.step, door.asked.at(-1)]).toStrictEqual([
+      "code",
+      ["askMember", "rui@example.com", null],
     ]);
   });
 

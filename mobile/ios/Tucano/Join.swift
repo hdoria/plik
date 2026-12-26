@@ -194,12 +194,16 @@ struct InviteSheet: View {
                     .buttonStyle(QuietButtonStyle(color: Theme.text))
                     .disabled(!may || desk.busy)
             }
-            Button("Usar outro e-mail") { desk.change() }
-                .buttonStyle(QuietButtonStyle(color: Theme.text))
-                .disabled(desk.busy)
+            anotherEmail
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 10)
+    }
+
+    private var anotherEmail: some View {
+        Button("Usar outro e-mail") { desk.change() }
+            .buttonStyle(QuietButtonStyle(color: Theme.text))
+            .disabled(desk.busy)
     }
 
     @ViewBuilder private var nameFields: some View {
@@ -230,6 +234,7 @@ struct InviteSheet: View {
                 .animation(.spring(duration: 0.25), value: other.isEmpty)
         }
         .padding(.top, 10)
+        if desk.step == .name { anotherEmail.frame(maxWidth: .infinity).padding(.top, 14) }
     }
 
     /// Who invited, to where, and what they come in as when the link says it: the dark card.

@@ -176,7 +176,32 @@ struct JoinDeskTests {
         desk.change()
         #expect(desk.step == .email)
         try await after(.asked(.sent(flow: "other", resendIn: 30))) { await desk.sendCode("rua@example.com") }
-        #expect(desk.step == .code && desk.email == "rua@example.com")
+        #expect(desk.step == .code && desk.email == "rua@example.com" && door.asked.last == "ask rua@example.com -")
+    }
+
+    // The address stays confirmed for 30 minutes only (docs/adr/0013).
+    @Test("it goes back to the email from the name too, with nothing of the request there was") func correctLate() async throws {
+        try await atCode()
+        _ = try await after(.used(.join(flow: "proved", rui))) { await desk.enter("123456") }
+        _ = try await after(.joined(.refused("It is over."))) { await desk.join("Rui") }
+        let yes = Task { await desk.join("Rui") }
+        await Task.yield()
+        desk.change()
+        #expect(desk.step == .name) // not while the yes is on its way
+        try await door.answer(4, .joined(.changed(flow: "other", rui)))
+        _ = await yes.value
+        #expect(desk.changed)
+        desk.change()
+        // What the link says, and not the invite of the address that is left behind.
+        #expect(desk.step == .email && desk.problem == nil && !desk.changed && desk.invited == ana)
+        try await after(.asked(.sent(flow: "first", resendIn: 30))) { await desk.sendCode("rui@example.com") }
+        #expect(door.asked.last == "ask rui@example.com -")
+    }
+
+    @Test("there is no email to go back to before one was asked for", arguments: [nil, .stopped] as [Pairing.InviteInfo.Shared?]) func noWayBack(_ shared: Pairing.InviteInfo.Shared?) async throws {
+        try await after(.read(Pairing.InviteInfo(owner: "Ana", shared: shared))) { await desk.open() }
+        desk.change()
+        #expect(desk.step == (shared == nil ? .one : .stopped))
     }
 
     @Test("a link that lets no one in anymore is said at any step", arguments: 0..<3) func stopped(_ at: Int) async throws {
@@ -242,6 +267,14 @@ struct JoinDeskTests {
         #expect(came == JoinDesk.CameIn(key: key, joined: false))
         #expect(Array(door.asked.dropFirst(5)) == ["ask Rui@example.com -", "member Rui@example.com -", "ask Rui@example.com other", "member Rui@example.com other",
                                                    "use other 111111", "ask rui@example.com -", "member rui@example.com -", "use last 123456"])
+    }
+
+    @Test("the doubt stays when they go back to the email by themselves") func maybeInLater() async throws {
+        try await atName()
+        _ = try await after(.joined(.unreachable)) { await desk.join("Rui") }
+        desk.change()
+        try await asMember(.sent(flow: "other", resendIn: 30)) { await desk.sendCode("rui@example.com") }
+        #expect(desk.step == .code && door.asked.last == "member rui@example.com -")
     }
 
     @Test("a link's no is one for an address that never said yes, or that the code showed to be new", arguments: [true, false]) func notIn(_ another: Bool) async throws {

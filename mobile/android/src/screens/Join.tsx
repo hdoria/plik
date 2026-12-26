@@ -104,6 +104,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
   }
   const problem = unkept ?? (desk.problem === null ? null : problemWords(desk.problem))
   const naming = step === 'one' || step === 'name'
+  const anotherEmail = <QuietButton title={t('Usar outro e-mail')} style={{ marginTop: step === 'name' ? 14 : 0 }} enabled={!busy} onClick={() => desk.change()} />
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -158,7 +159,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
                 onDone={act}
               />
               <QuietButton title={mayResend ? t('Enviar outro código') : t('Daqui a pouco dá para pedir outro')} enabled={mayResend && !busy} style={{ marginTop: 10 }} onClick={() => void desk.resend()} />
-              <QuietButton title={t('Usar outro e-mail')} enabled={!busy} onClick={() => desk.change()} />
+              {anotherEmail}
             </>
           ) : null}
           {naming ? <BigField placeholder={t('Seu nome')} value={name} onValueChange={setName} style={{ marginTop: 18 }} imeAction="go" onDone={act} /> : null}
@@ -215,6 +216,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
                   />
                 </Animated.View>
               </Flow>
+              {step === 'name' ? anotherEmail : null}
             </>
           ) : null}
 

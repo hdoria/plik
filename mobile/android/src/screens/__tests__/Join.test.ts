@@ -340,6 +340,24 @@ describe("coming in by a link for several people", () => {
     });
   });
 
+  it("goes back to the email from the name, and never from an invite for one", async () => {
+    answers.push([200, { flow: FLOW, resendIn: 0 }], [200, proved]);
+    await shown();
+    await go("rui@example.com");
+    await go("123456");
+    (await piece("QuietButton", "Usar outro e-mail"))?.onClick?.();
+    expect(await texts()).toContain("E-mail");
+    await expect(piece("BigField")).resolves.toMatchObject({
+      value: "rui@example.com",
+    });
+    clearScreen();
+    answers = [[200, { owner: "Bia", role: "member" }]];
+    expect(await texts()).toContain("Como te chamam?");
+    await expect(
+      piece("QuietButton", "Usar outro e-mail")
+    ).resolves.toBeUndefined();
+  });
+
   it("shows an invite that changed before another yes, with the name still there", async () => {
     const other = {
       by: "Caio",

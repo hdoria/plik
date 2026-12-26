@@ -18,6 +18,7 @@ import { phoneApp } from "./helpers/phone-app";
 import type {
   PhoneApp,
   PhoneJoinDesk,
+  PhoneJoinDoor,
   PhoneSharedInvite,
   PhoneSharedInviteDesk,
   PhoneStore,
@@ -92,11 +93,13 @@ describe.skipIf(!builtServerReady)("the link for several people", () => {
   };
 
   /** The last link, opened on someone's phone. */
-  const opened = async (): Promise<PhoneJoinDesk> => {
+  const opened = async (
+    through: (door: PhoneJoinDoor) => PhoneJoinDoor = (door) => door
+  ): Promise<PhoneJoinDesk> => {
     const pairing = app.Pairing.parse(links.at(-1) ?? "");
     const who = { device: "Pixel", lang: () => "pt" };
     const desk = new app.JoinDesk(
-      app.serverJoinDoor(server.url, pairing?.invite ?? "", who)
+      through(app.serverJoinDoor(server.url, pairing?.invite ?? "", who))
     );
     await desk.open();
     return desk;
@@ -271,6 +274,40 @@ describe.skipIf(!builtServerReady)("the link for several people", () => {
       await expect(people()).resolves.toHaveLength(3);
       const late = await opened();
       expect(late.step).toBe("stopped");
+    },
+    LATE
+  );
+
+  it(
+    "turned off after someone's last answer was lost, it doesn't keep them out",
+    async () => {
+      const desk = await deskOf();
+      await make(desk);
+      const joining = await opened((door) => ({
+        ...door,
+        join: async (...yes) => {
+          await door.join(...yes);
+          return { status: "unreachable" };
+        },
+      }));
+      const first = await codeFor(joining, "elis@example.com");
+      await joining.enter(first);
+      await expect(joining.join("Elis Nunes")).resolves.toBeNull();
+      expect([joining.step, joining.problem]).toStrictEqual([
+        "name",
+        { kind: "no-answer" },
+      ]);
+      await expect(people()).resolves.toHaveLength(4);
+      await desk.read();
+      await desk.turnOff(linkOf(desk));
+
+      joining.change();
+      const again = await codeFor(joining, "elis@example.com");
+      const came = await joining.enter(again);
+      expect(came?.joined).toBeFalsy();
+      const elis = await phone(came?.key ?? "");
+      expect(elis.me?.name).toBe("Elis Nunes");
+      await expect(people()).resolves.toHaveLength(4);
     },
     LATE
   );

@@ -48,6 +48,8 @@ public final class JoinDesk: CustomReflectable {
     /// When another code may be asked for, in this phone's time.
     public private(set) var resendAt = Date.distantPast
 
+    /// What the link itself says: an address may have an invite of its own.
+    @ObservationIgnored private var link: Pairing.Invited?
     /// The secret of this request. It goes back as it came, and nowhere else.
     @ObservationIgnored private var flow: String?
     /// The server said which kind of link it is.
@@ -116,11 +118,11 @@ public final class JoinDesk: CustomReflectable {
         _ = await asking { await send(email); return nil }
     }
 
-    /// Back to the email, to correct it.
+    /// Back to the email, to correct it or to confirm it again.
     public func change() {
-        guard step == .code, !busy else { return }
-        step = .email
-        problem = nil
+        guard step == .code || step == .name, !busy else { return }
+        changed = false
+        restart(nil)
     }
 
     /// The code. Someone who has an account here is in with it.
@@ -198,6 +200,7 @@ public final class JoinDesk: CustomReflectable {
         case .stopped: stop()
         case .open(let said):
             invited = said
+            link = said
             step = .email
         case nil: step = .one
         }
@@ -225,8 +228,9 @@ public final class JoinDesk: CustomReflectable {
     }
 
     /// From the email again: this request is over.
-    private func restart(_ why: Problem) {
+    private func restart(_ why: Problem?) {
         flow = nil
+        invited = link
         step = .email
         problem = why
     }

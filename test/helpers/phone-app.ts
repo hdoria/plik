@@ -451,12 +451,13 @@ export interface PhoneSharedInviteDesk {
 
 /** What the server says to someone coming in by an invite. */
 export type PhoneJoinDoor = Record<
-  "ask" | "join" | "joinOne" | "read" | "use",
+  "ask" | "askMember" | "join" | "joinOne" | "read" | "use",
   (...asked: never[]) => Promise<unknown>
 >;
 
 /** An invite's link opened on a phone. */
 export interface PhoneJoinDesk {
+  change: () => void;
   close: () => void;
   enter: (code: string) => Promise<{ joined: boolean; key: string } | null>;
   invited: { by: string | null; joinsAs: string | null } | null;
