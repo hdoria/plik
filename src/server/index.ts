@@ -87,7 +87,7 @@ import { serveWebSearch } from './postgres-web-search'
 import { CONNECTOR_CALLBACK, signInReturnLink } from '../shared/sign-in-return'
 import { PostgresComputers } from '../core/postgres/computers'
 import { Runners } from '../core/runners/runners.ts'
-import { serveComputers } from './postgres-computers'
+import { reachesInternet, serveComputers } from './postgres-computers'
 import { EarlyAnswers } from './early-answer'
 import { LastRequests } from './last-requests'
 import { formText } from './too-large'
@@ -1109,7 +1109,7 @@ try {
   // The key agents search the web with never goes to an origin of the company's own network: `internal` is for connectors.
   const search = new PostgresWebSearch(pool, { fetch: remoteFetch(), sealer: sealer(key, database.installation.id, 'web search v1') })
   const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
-  computers = new PostgresComputers(pool, { runners, server: publicUrl })
+  computers = new PostgresComputers(pool, { network: reachesInternet(process.env), runners, server: publicUrl })
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, agents: { service, connectors, computers, search } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)

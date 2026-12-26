@@ -2,7 +2,7 @@ import { createElement as h } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { InviteRights } from '../../core/Invites'
 import type { JSON as Json } from '../../core/Models'
-import { InviteMaker, InvitesCard } from '../Invites'
+import { InviteMaker, InvitesCard, SharedInviteCard } from '../Invites'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, copied: [] as string[], shared: [] as string[] }))
@@ -224,6 +224,194 @@ describe('inviting someone', () => {
     await shown()
     change({ phase: 'live', loaded: true })
     expect(of(await shown(), 'FormSheet')).toEqual([])
+  })
+})
+
+const shared = (id: string, more: Record<string, Json> = {}): Json => ({ id, createdBy: 'p1', createdAt: 1, expiresAt: 2, joined: 3, picked: true, status: 'open', teams: ['Vendas'], ...more })
+const has = (id: string, more: Record<string, Json> = {}): Json => ({ available: true, link: shared(id, more) })
+const asks = (method: string) => asked.filter((a) => a.method === method).map((a) => a.params)
+const kind = (all: Piece[], label: string): Piece | undefined =>
+  all.find((p) => (p.props as { accessibilityRole?: string }).accessibilityRole === 'radio' && all.some((x) => x.within.includes(p) && x.props.children === label))
+const MANY = 'Link para várias pessoas'
+const WARNING = 'Quem tiver este link entra no servidor. Mande só para quem deve estar aqui.'
+
+describe('a link for several people', () => {
+  beforeEach(() => {
+    screen = h(InviteMaker, { onDismiss: () => (closed += 1) })
+    answers.sharedInvite = { available: true }
+    answers.createSharedInvite = made('l2')
+    answers.teams = [[{ id: 't1', name: 'Vendas', right: 'edit' }]] as unknown as Answer[]
+    change({ people: [{ id: 'p1', name: 'Ana Prado' }] })
+  })
+  const many = async (): Promise<Piece[]> => {
+    kind(await shown(), MANY)!.props.onPress!()
+    return shown()
+  }
+
+  test('one asks whom to invite, says what the link does, and sends the same choices once', async () => {
+    let all = await many()
+    expect(texts(all)).toContain(WARNING)
+    // Each one says their own address and name.
+    expect(of(all, 'FormField')).toEqual([])
+    expect(kind(all, 'Admin')).toBeUndefined()
+    ;(only(all, 'FormToggle', 'Vendas').props as { onChange: () => void }).onChange()
+    all = await shown()
+    const form = only(all, 'FormSheet').props as { confirm: string; onConfirm: () => void }
+    expect(form.confirm).toBe('Criar link')
+    form.onConfirm()
+    form.onConfirm() // two taps
+    all = await shown()
+    expect(asks('createSharedInvite')).toEqual([{ access: { mode: 'picked', sectors: [], agents: [], channels: [] }, teams: ['t1'] }])
+    expect(asks('invitePerson')).toEqual([])
+    expect(texts(all)).toEqual(expect.arrayContaining(['Link pronto', WARNING, 'Vale 7 dias, para até 100 pessoas. Copie agora: ele não aparece de novo.', 'Membro · vê só o que você escolheu · Equipes: Vendas']))
+    expect([links(all), only(all, 'QRCode').props.value]).toEqual([3, LINK])
+    only(all, 'BigButton').props.onClick!()
+    expect(phone.shared).toEqual([`Entre no nosso Tucano por este link (vale por 7 dias)\n${LINK}`])
+  })
+
+  test('the one there is shows before, and only it is replaced', async () => {
+    answers.sharedInvite = has('l1')
+    const all = await many()
+    expect(texts(all)).toEqual(expect.arrayContaining([
+      'O link que está valendo para de funcionar assim que você criar este. Quem já entrou continua.',
+      expect.stringMatching(/^por Ana Prado · vale até .* · 3 de 100 entraram · vê só o que você escolheu · Equipes: Vendas$/),
+    ]))
+    answers.createSharedInvite = [no(false, 'changed'), made('l3')]
+    answers.sharedInvite = has('l2', { createdBy: 'p2', joined: 7 })
+    only(all, 'FormSheet').props.onConfirm!()
+    const now = await shown()
+    expect(phone.store.problem).toBe('Não pode')
+    expect(texts(now)).toContainEqual(expect.stringMatching(/^vale até .* · 7 de 100 entraram/))
+    only(now, 'FormSheet').props.onConfirm!()
+    expect(links(await shown())).toBe(3)
+    expect(asks('createSharedInvite')).toMatchObject([{ replaces: 'l1' }, { replaces: 'l2' }])
+  })
+
+  test('a lost answer is not told as a no, and another can be made', async () => {
+    answers.createSharedInvite = [no(true), made('l3')]
+    const all = await many()
+    answers.sharedInvite = has('l2')
+    only(all, 'FormSheet').props.onConfirm!()
+    const now = await shown()
+    expect(phone.store.problem).toBeNull()
+    const doubt = now.find((p) => String(p.props.children).startsWith('A resposta não chegou, e o link pode ter sido criado.'))
+    expect(doubt?.props.accessibilityLiveRegion).toBe('assertive')
+    expect(only(now, 'FormSheet').props.confirmEnabled).toBe(true)
+  })
+
+  test.each([
+    ['without email', () => { answers.sharedInvite = { available: false } }],
+    ['an older one', () => { change({ serves: (...m: string[]) => !m.some((x) => x.includes('haredInvite')) }) }],
+    ['one that gives no answer', () => { answers.sharedInvite = no(true) }],
+    ['to who is no administrator', () => { answers.myAccess = inviter; change({ me: { role: 'member', limited: false } }) }],
+  ])('a server %s offers no such link, and inviting one person goes on', async (name, now) => {
+    now()
+    const all = await shown()
+    expect(kind(all, MANY)).toBeUndefined()
+    expect(of(all, 'FormSheet')).toHaveLength(1)
+    if (name === 'an older one' || name === 'to who is no administrator') expect(methods()).not.toContain('sharedInvite')
+  })
+
+  test('signed out, the link goes from the screen', async () => {
+    only(await many(), 'FormSheet').props.onConfirm!()
+    expect(links(await shown())).toBe(3)
+    change({ phase: 'signedOut' })
+    expect(links(await shown())).toBe(0)
+  })
+})
+
+describe('the link for several people, in Pessoas', () => {
+  const card = (r = new InviteRights(owner)) => {
+    screen = h(SharedInviteCard, { rights: r })
+  }
+  const off = async () => {
+    only(await shown(), 'SoftButton', 'Desligar link').props.onClick!()
+    return only(await shown(), 'Confirm').props as { onConfirm: () => void; onDismiss: () => void }
+  }
+  beforeEach(() => {
+    card()
+    answers.sharedInvite = has('l1')
+    change({ people: [{ id: 'p1', name: 'Ana Prado' }] })
+  })
+
+  test('says who made it, until when and how many came in, and is read again at the news', async () => {
+    let all = await shown()
+    expect(texts(all)).toContainEqual(expect.stringMatching(/^por Ana Prado · vale até .* · 3 de 100 entraram/))
+    expect(only(all, 'Pill').props.text).toBe('Valendo')
+    for (const [status, says] of [['full', 'Completo'], ['expired', 'Vencido'], ['stale', 'Parado']]) {
+      answers.sharedInvite = has('l1', { status: status!, joined: 4 })
+      change({ invitesRevision: Math.random() })
+      all = await shown()
+      expect(only(all, 'Pill').props.text).toBe(says)
+    }
+    expect(texts(all)).toContain('Algo que este link liberava não existe mais, então ninguém entra por ele. Gere outro.')
+    answers.sharedInvite = has('l1', { status: 'expired' })
+    change({ people: [] })
+    expect(texts(await shown())).toContainEqual(expect.stringMatching(/^venceu em /))
+  })
+
+  test('turning it off asks first, and goes once', async () => {
+    const ask = await off()
+    expect(asks('closeSharedInvite')).toEqual([])
+    answers.sharedInvite = { available: true }
+    ask.onDismiss()
+    ask.onConfirm()
+    ask.onConfirm() // two taps
+    const all = await shown()
+    expect(asks('closeSharedInvite')).toEqual([{ id: 'l1' }])
+    expect([of(all, 'Confirm').length, of(all, 'SoftButton').length, phone.store.problem]).toEqual([0, 0, null])
+  })
+
+  test('another in its place takes the question away, and what the server says is said', async () => {
+    const ask = await off()
+    answers.sharedInvite = has('l2')
+    Object.assign(phone.store, { invitesRevision: 1 })
+    expect(of(await shown(), 'Confirm')).toEqual([])
+    answers.closeSharedInvite = no(false, 'not-found')
+    ask.onConfirm()
+    await shown()
+    expect(phone.store.problem).toBe('Não pode')
+  })
+
+  test.each([
+    ['maker', /quem o criou não pode mais convidar/],
+    ['person-gone', /alguém saiu, foi suspenso ou foi removido/],
+    ['restored', /o servidor voltou de uma cópia/],
+  ])('one that stopped by itself says why: %s', async (why, says) => {
+    answers.sharedInvite = { available: true, ended: { at: 1, why } }
+    const all = await shown()
+    expect(texts(all)).toContainEqual(expect.stringMatching(says))
+    expect(of(all, 'SoftButton')).toEqual([])
+  })
+
+  test('a server that sends no email says so, and offers none', async () => {
+    answers.sharedInvite = { available: false }
+    const all = await shown()
+    expect(texts(all)).toContainEqual(expect.stringMatching(/^Para criar um link para várias pessoas, este servidor precisa enviar e-mail/))
+    expect(of(all, 'SoftButton')).toEqual([])
+  })
+
+  test('another link opens the form on it', async () => {
+    only(await shown(), 'SoftButton', 'Gerar outro link').props.onClick!()
+    const form = only(await shown(), 'FormSheet').props as { confirm: string; confirmEnabled: boolean }
+    expect([form.confirm, form.confirmEnabled]).toEqual(['Criar link', true])
+  })
+
+  test('nothing to say takes no room, and only the owner and administrators are told', async () => {
+    answers.sharedInvite = { available: true }
+    expect(await shown()).toEqual([])
+    clearScreen()
+    answers.sharedInvite = has('l1')
+    card(new InviteRights(inviter))
+    expect(await shown()).toEqual([])
+    card(new InviteRights(owner).within(true))
+    expect(of(await shown(), 'SoftButton').map((p) => p.props.title)).toEqual(['Desligar link'])
+  })
+
+  test('signed out, nothing stays: not the link, not a question', async () => {
+    await off()
+    change({ phase: 'signedOut' })
+    expect(await shown()).toEqual([])
   })
 })
 

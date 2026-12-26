@@ -15,6 +15,7 @@ import { PostgresChat, type ChatDelivery } from '../src/core/postgres/chat'
 import { openingFor, unreadCounts, type Opening } from '../src/core/postgres/opening'
 import { Refusal } from '../src/core/postgres/refusal'
 import { PostgresRoutines } from '../src/core/postgres/routines'
+import { answerRpc } from '../src/core/postgres/server-messages'
 import { transaction } from '../src/core/postgres/transaction'
 import { lang, setLang } from '../src/shared/lang'
 import type { Message } from '../src/shared/types'
@@ -258,6 +259,22 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
         const opening = await open(3)
         expect(opening.messages).toStrictEqual([...all.slice(3), reply, other])
         expect(opening.since).toEqual({ general: all[3]!.at })
+      })
+
+      it('refuses, before the database reads it, a time that a page could not hold, and takes both ends of those it can', async () => {
+        const all = roots(2)
+        await open()
+        const { pool, record } = countingPool(app)
+        const counted = new PostgresChat(pool, { revocations: revocationsOf(alpha), deliver: () => {} })
+        const ask = async (at: number): Promise<unknown> => await answerRpc(counted, owner, 'olderMessages', { conversationId: 'general', before: at })
+        const most = Number.MAX_SAFE_INTEGER
+        // The phone apps send the last one, for a conversation they have nothing of yet.
+        await expect(ask(most)).resolves.toStrictEqual({ messages: all, since: 0 })
+        await expect(ask(-most)).resolves.toStrictEqual({ messages: [], since: 0 })
+        const odd = [0.5, FIRST_INVITE + 0.5, most + 1, -most - 1, 1e300, Infinity, Number.NaN]
+        const { out, sent } = await record(async () => await Promise.allSettled(odd.map(async (at) => await ask(at))))
+        expect(out.map((o) => o.status === 'rejected' && o.reason instanceof Refusal)).toStrictEqual(odd.map(() => true))
+        expect(sent).toStrictEqual([])
       })
 
       it('counts replies before grouping threads and keeps every reply of each selected root', async () => {

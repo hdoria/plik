@@ -88,6 +88,7 @@ ignored by the package; keep it out of version control if it names your hosts.
 | `config.TUCANO_CONNECTOR_INTERNAL_ORIGINS` | `TUCANO_CONNECTOR_INTERNAL_ORIGINS` | Servers inside your network that [connectors](../../docs/postgres-connectors.md#the-servers-network) may reach, separated by commas |
 | `config.TUCANO_AI_PROCESSES` | `TUCANO_AI_PROCESSES` | Calls to [subscriptions](../../docs/server.md#subscriptions) at once, 2 when empty. The nodes need Linux 6.2 or newer |
 | `config.TUCANO_AI_PROCESS_MEMORY` | `TUCANO_AI_PROCESS_MEMORY` | The memory each may use, in MB, 384 when empty |
+| `config.TUCANO_AGENT_NETWORK` | `TUCANO_AGENT_NETWORK` | `"1"` lets a person approve [the internet for one answer](../../docs/agent-computers.md#ask-for-the-internet) of an agent. Off when empty: leave it so for now |
 | `config.TZ` | `TZ` | |
 
 The chart sets the rest itself: `TUCANO_HOST=0.0.0.0`, `TUCANO_PORT=7337`,

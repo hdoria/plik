@@ -52,12 +52,43 @@ describe('a proposal waiting', () => {
     expect(b.proposed()).toEqual([])
   })
 
+  test('whose end the news brought before the answer to its decision keeps it', () => {
+    const b = book(proposing('p'))
+    b.heard('c', [AgentReply.decode(proposing('p', 'done'))])
+    b.decided('c', 'rp')
+    expect(b.proposal('c', 'p')?.status).toBe('done')
+  })
+
   test('the message it came with waits as long as its card does, and no other', () => {
     const b = book(proposing('p', 'pending', { answerId: 'm2' }), proposing('q', 'pending'))
     expect([b.waitsOver('m2'), b.waitsOver('m1'), b.waitsOver('rp')]).toEqual([true, false, false])
     for (const status of ['done', 'refused', 'expired']) expect(book(proposing('p', status, { answerId: 'm2' })).waitsOver('m2')).toBe(false)
     b.decided('c', 'rp')
     expect(b.waitsOver('m2')).toBe(false)
+  })
+
+  describe('decided and said to be running', () => {
+    const now = (b: ReplyBook, status: string) => b.heard('c', [AgentReply.decode(proposing('p', status))])
+
+    test('is told again once it ends, and one that had ended is not', () => {
+      const b = book(proposing('p'))
+      now(b, 'running')
+      expect(b.saying('c', b.proposal('c', 'p')!).status).toBe('running')
+      expect([b.doubtful, b.cleared()]).toEqual([['c'], []])
+      now(b, 'failed')
+      expect(b.cleared().map((p) => p.status)).toEqual(['failed'])
+      expect(b.saying('c', b.proposal('c', 'p')!).status).toBe('failed')
+      expect([b.doubtful, b.cleared()]).toEqual([[], []])
+    })
+
+    test('and that ended meanwhile is said as it ended, once', () => {
+      const b = book(proposing('p'))
+      now(b, 'running')
+      const running = b.proposal('c', 'p')!
+      now(b, 'failed')
+      expect(b.saying('c', running).status).toBe('failed')
+      expect(b.cleared()).toEqual([])
+    })
   })
 
   describe('decided without an answer', () => {

@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { createElement as h, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { JSON as Json } from '../../core/Models'
@@ -18,7 +16,7 @@ vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await
 vi.mock('react-native', () => ({
   Platform: { OS: 'android' }, ScrollView: 'ScrollView', Text: 'Text', View: 'View', useWindowDimensions: () => ({ height: 800 }),
 }))
-vi.mock('../../app/Store', () => ({ Refusal, useStore: () => phone.store }))
+vi.mock('../../app/Store', () => ({ Refusal, useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../ui/Components', () => ({ AgentFace: 'AgentFace' }))
 vi.mock('../../ui/Design', () => ({ QuietButton: 'QuietButton', SoftButton: 'SoftButton' }))
 vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'en' }, t: (x: string) => x }))
@@ -249,26 +247,14 @@ test('a decision with no answer is said as such', async () => {
   expect(phone.store.problem).toMatch(/^Sua decisão foi enviada, mas não consegui ver como terminou/)
 })
 
-// The page has the data below its sentence, and the card above it.
-describe('what was read before a call to a service is said as on the page', () => {
-  const root = join(__dirname, '../../../../..')
-  const from = (path: string) => readFileSync(join(root, path), 'utf8')
-  const page = (language: string, name: string): string =>
-    (JSON.parse(from(`locales/${language}.json`)) as Record<string, string>)[`ui.toolApprovals.${name}`]!.replace(/ (abaixo|below)\.$/, '.')
-
-  test.each([
-    ['serviceAfterCode', { ranCode: true }],
-    ['serviceAfterReading', { readOutside: true }],
-    ['serviceAfterBoth', { ranCode: true, readOutside: true }],
-  ])('%s', (name, before) => {
-    const words = page('pt', name)
-    waiting = [asking('service_propose', SHORT, before)]
-    const said = texts(onScreen(list()))
-    expect(said.at(-1)).toBe(words)
-    expect(said.filter((x) => typeof x === 'string' && x.startsWith('Um agente pode ter'))).toHaveLength(1)
-    // The iPhone's screens have no tests: its words by their source.
-    expect(from('mobile/ios/Tucano/Proposals.swift')).toContain(`case .${name}: String(localized: "${words}")`)
-    const catalog = JSON.parse(from('mobile/ios/Tucano/Localizable.xcstrings')) as { strings: Record<string, { localizations: Record<string, { stringUnit: { value: string } }> }> }
-    expect(catalog.strings[words]!.localizations.en!.stringUnit.value).toBe(page('en', name))
-  })
+// That the words are the page's is in test/mobile-service-notices.test.ts, which runs when only the page's change too.
+test.each([
+  ['code ran', { ranCode: true }, /^Um agente pode ter rodado código nesta conversa/],
+  ['something was read', { readOutside: true }, /^Um agente pode ter lido um arquivo/],
+  ['both', { ranCode: true, readOutside: true }, /^Um agente pode ter rodado código e lido arquivos/],
+])('a call to a service says once, below the rest, what came before it: %s', (_what, before, words) => {
+  waiting = [asking('service_propose', SHORT, before)]
+  const said = texts(onScreen(list()))
+  expect(said.at(-1)).toMatch(words)
+  expect(said.filter((x) => typeof x === 'string' && x.startsWith('Um agente pode ter'))).toHaveLength(1)
 })

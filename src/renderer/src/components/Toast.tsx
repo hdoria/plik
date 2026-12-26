@@ -12,6 +12,8 @@ export function Toasts(): ReactNode {
       className="toasts"
       role="status"
       aria-live="polite"
+      // Or each new note has the ones already said read again.
+      aria-atomic="false"
       onPointerEnter={() => holdToasts(true)}
       onPointerLeave={() => holdToasts(false)}
       onFocus={() => holdToasts(true)}

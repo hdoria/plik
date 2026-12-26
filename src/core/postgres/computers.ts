@@ -49,6 +49,9 @@ const CHECK_MS = 10_000;
 const BLOCKED_TOLD = 10;
 
 export interface ComputersOptions {
+  // Whether a person may let one reach the internet. The operator's to say, and
+  // off until then: no screen changes it.
+  network?: boolean;
   runners: Runners;
   // Where a runner finds this server.
   server: string;
@@ -239,7 +242,13 @@ export class PostgresComputers {
         });
         const { server } = this.o;
         const reaches = reachable(server);
-        return { agents: access.map((a) => a.id), reaches, runners, server };
+        return {
+          agents: access.map((a) => a.id),
+          ...(this.o.network === true ? { network: true } : {}),
+          reaches,
+          runners,
+          server,
+        };
       },
       SNAPSHOT
     );
@@ -387,6 +396,28 @@ export class PostgresComputers {
     return this.o.runners.has(CODE) && (await mayCompute(c, who));
   }
 
+  // Whether an answer may have the internet on its own, asked the same way. Away:
+  // it could, but no computer is connected now.
+  async network(
+    c: PoolClient,
+    who: ComputerUser
+  ): Promise<"away" | "no" | "yes"> {
+    if (this.o.network !== true || !(await mayCompute(c, who))) {
+      return "no";
+    }
+    return this.o.runners.has(CODE) ? "yes" : "away";
+  }
+
+  // Whether one would open now for an answer to this person.
+  isFree(personId: string): boolean {
+    return !this.holdsOne(personId) && this.o.runners.withRoom(CODE).length > 0;
+  }
+
+  private holdsOne(personId: string): boolean {
+    const theirs = this.theirs.get(personId);
+    return theirs === "opening" || theirs?.isOpen === true;
+  }
+
   // The same for a page: the agents that could use one for this person now.
   async usableBy(personId: string): Promise<string[]> {
     return this.o.runners.has(CODE)
@@ -405,8 +436,10 @@ export class PostgresComputers {
     who: ComputerUser,
     o: { network?: boolean; permit?: Permit; signal?: AbortSignal } = {}
   ): Promise<Computer> {
-    const theirs = this.theirs.get(who.personId);
-    if (theirs === "opening" || theirs?.isOpen === true) {
+    if (o.network === true && this.o.network !== true) {
+      refuse("not-allowed");
+    }
+    if (this.holdsOne(who.personId)) {
       throw new OneEachError();
     }
     this.theirs.set(who.personId, "opening");
@@ -457,7 +490,7 @@ export class PostgresComputers {
         // oxlint-disable-next-line no-await-in-loop -- the next one only if this one had no room
         await computer.start(LIFE_MS);
         // oxlint-disable-next-line no-await-in-loop -- as above
-        await this.used(who, runner);
+        await this.used(who, runner, o.network === true);
         return computer;
       } catch (error) {
         computer.close();
@@ -494,7 +527,8 @@ export class PostgresComputers {
 
   private async used(
     { agentId, personId }: ComputerUser,
-    runner: string
+    runner: string,
+    network: boolean
   ): Promise<void> {
     await transaction(this.pool, async (c) => {
       const { name } = await runnerNamed(drizzleOn(c), runner);
@@ -502,7 +536,11 @@ export class PostgresComputers {
       await audit(c, {
         actor: personId,
         at: Date.now(),
-        detail: { agent: agent?.name ?? "", name },
+        detail: {
+          agent: agent?.name ?? "",
+          name,
+          ...(network ? { network: "yes" } : {}),
+        },
         kind: "computer.used",
         target: agentId,
       });

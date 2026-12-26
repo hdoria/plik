@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { Block, Markdown } from '../Markdown'
-import { Approval, Author, at, parseJSON, plain } from '../Models'
+import { Author, parseJSON, plain } from '../Models'
 import { Incoming, SSEParser } from '../Wire'
 
 /** The server's stream. */
@@ -45,13 +45,8 @@ describe('WireTests', () => {
     expect(Incoming.parse('message', 'not json')).toBeNull()
   })
 
-  test("reads an approval's arguments as words", () => {
-    const a = Approval.decode(parseJSON('{"id":"p","tool":"mcp__gmail__sendEmail","args":{"to":"a@b.com","cc":["x","y"],"n":3,"draft":false},"highRisk":true,"state":"pending"}'))
-    expect(a.toolWords === 'send email' && a.highRisk && a.isPending).toBe(true)
-    // "Always allow" is offered unless the Tucano says it would be ignored; an older one says nothing.
-    expect(a.canAlways).toBe(true)
-    expect(Approval.decode(parseJSON('{"id":"p","tool":"browser_click","canAlways":false}')).canAlways).toBe(false)
-    expect(plain(at(a.args, 'cc')) === 'x, y' && plain(at(a.args, 'n')) === '3' && plain(at(a.args, 'draft')) === 'não').toBe(true)
+  test('reads any value as words', () => {
+    expect(['["x","y"]', '3', 'false'].map((json) => plain(parseJSON(json)))).toEqual(['x, y', '3', 'não'])
   })
 })
 

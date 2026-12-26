@@ -9415,9 +9415,6 @@
     "no-shadow": {
       "count": 1
     },
-    "no-unused-vars": {
-      "count": 1
-    },
     "prefer-destructuring": {
       "count": 8
     },

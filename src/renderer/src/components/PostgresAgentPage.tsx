@@ -28,7 +28,7 @@ import {
   useAgentEdits,
 } from "../agent-edits";
 import type { AgentEdits } from "../agent-edits";
-import { useAgentAccess } from "../postgres-agents";
+import { opensAgent, useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
 import { serves } from "../served";
 import { agentById, initials, navigate, useStore, youPerson } from "../store";
@@ -642,14 +642,11 @@ const Opened = ({ agent }: { agent: Agent }): ReactNode => {
 export const PostgresAgentPage = ({ id }: { id: string }): ReactNode => {
   const access = useAgentAccess();
   const agent = useStore((s) => agentById(s, id));
-  return access?.manage !== true ||
-    !serves("updateAgent") ||
-    agent === undefined ||
-    agent.deleted === true ? (
+  return opensAgent(access, agent) ? (
+    <Opened agent={agent} />
+  ) : (
     <Page title={L("ui.agentPage.gone")}>
       <p className="muted">{L("ui.agentPage.goneWhy")}</p>
     </Page>
-  ) : (
-    <Opened agent={agent} />
   );
 };
