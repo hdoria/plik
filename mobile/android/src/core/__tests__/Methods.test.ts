@@ -225,6 +225,41 @@ it("inviting, the iPhone's screens do what the core decides", () => {
   expect(screen).not.toMatch(/UIPasteboard\.general\.(?:url|string) = /)
 })
 
+/** What the iPhone's sheet asks of the core on the way to a service's page. Android's is run (ServiceSheet.test.ts). */
+const PAGE_OPENED: Record<string, RegExp> = {
+  'before the tap, it says where one signs in': /if target\.atItsPage\(service\.typed\) \{ Section \{ Text\("Você entra na página do serviço, que abre no navegador\. Use uma conta que tenha só o que os agentes precisam\."\) \} \}/,
+  'the tap asks once, before anything waits': /SavingButton\("Conectar", busy: busy\) \{ connect\(target\) \}[\s\S]*func connect\([^{]*\{\s+guard let turn = opening\.ask\(\) else \{ return \}\s+failed = nil\s+Task \{ await go\(target, turn\) \}\s+\}/,
+  'the answer opens only what the core says, and a failure is said only there':
+    /let out = try await store\.connect\(target, service\.typed\)\s+guard let answer = opening\.answered\(turn, out, manages: store\.managesConnections\) else \{ return \}\s+now = Date\(\)\s+service\.answered\(answer\.out, now: now\)\s+if answer\.out == \.connected \{ close\(\) \}[\s\S]*?guard let page = answer\.opens else \{ return \}\s+SignInsUnderWay\.here\.begin\([^\n]*\s+await show\(page\)\s+\} catch \{ if opening\.failed\(turn\) \{ failed = error\.localizedDescription \} \}/,
+  'it opens in the browser, and the form hears whether it did': /let opened = await UIApplication\.shared\.open\(page\.url\)\s+service\.shown\(page\.page, opened\)/,
+  'another service lets go of it': /func start\([^{]*\{\s+opening\.leave\(\)\s/,
+  'closing lets go of it, by each of its buttons': /Button\("Fechar"\) \{ close\(\) \}[\s\S]*Button\("Cancelar"\) \{ close\(\) \}[\s\S]*func close\(\) \{\s+opening\.leave\(\)\s+dismiss\(\)\s+\}/,
+  'and so does the sheet going by itself': /\n {8}\.onDisappear \{ opening\.leave\(\) \}\n/,
+  'out of the right or signed out, it closes': /\n {8}\.onChange\(of: store\.managesConnections\) \{ if !\$1 \{ close\(\) \} \}\n/,
+  'no browser is said, by VoiceOver too, beside the way to try again':
+    /\.announces\(service\.unopened \? SignInStep\.unopened : nil\)[\s\S]*else if let safe = SignInPage\(page\) \{[\s\S]*if unopened \{ Text\(Self\.unopened\)[^\n]*\s+Button\("Abrir a página de entrada", systemImage: "safari"\) \{ open\(safe\) \}/,
+  'how to come back is said while it waits': /Button\("Abrir a página de entrada"[\s\S]*footer: \{ Text\("A página não abriu\?[^"]*ela não volta ao app sozinha: toque em “Abrir no app” se ela mostrar, ou volte você ao app/,
+  'an address that is not safe has a reason and no button': /\} else \{\s+Section \{ Text\("O serviço deu uma página de entrada que não é um endereço https seguro, então o app não abre\. Nada foi conectado\."\)[^\n]*\n\s+\}/,
+}
+
+it.each(Object.entries(PAGE_OPENED))("on the way to a service's page, on the iPhone: %s", (_, how) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano/ServiceSheet.swift'), 'utf8')).toMatch(how)
+})
+
+it("on the iPhone a service's page opens from the tap's answer and from its button, and from nowhere else", () => {
+  const sheet = readFileSync(join(mobile, 'ios/Tucano/ServiceSheet.swift'), 'utf8')
+  const times = (what: RegExp): number => sheet.match(what)?.length ?? 0
+  expect([times(/\bshow\(/g), times(/\.shared\.open\(/g), times(/\bopenURL\(/g), times(/\bdismiss\(\)/g)]).toEqual([3, 1, 1, 1])
+})
+
+// The address of the page has a code that works once.
+it.each([
+  ['iPhone', ['ios/Tucano/ServiceSheet.swift', 'ios/Core/Sources/TucanoCore/Connections.swift'], /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(/],
+  ['Android', ['android/src/screens/Connectors.tsx', 'android/src/screens/YouForms.tsx', 'android/src/core/Connections.ts'], /\bconsole\s*\./],
+] as const)('connecting a service, in the %s app, writes to no log', (_, paths, log) => {
+  expect(paths.filter((path) => log.test(readFileSync(join(mobile, path), 'utf8')))).toEqual([])
+})
+
 // What a person types there gives access to their account at the provider.
 it.each([
   ['iPhone', ['ios/Tucano/AiAccountScreens.swift', 'ios/Core/Sources/TucanoCore/AiAccounts.swift', 'ios/Core/Sources/TucanoCore/SignInDesk.swift'], /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(|UserDefaults|AppStorage|SceneStorage/],
