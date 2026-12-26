@@ -916,6 +916,34 @@ describe.runIf(unix)("signing in", () => {
     ]);
   });
 
+  it("says whether the code of the page got here, and never the code", async () => {
+    host.signIn(of(ONE), taken());
+    expect(host.signInNow(ONE)).not.toHaveProperty("checking");
+    await vi.waitFor(
+      () => {
+        expect(host.signInNow(ONE)).toMatchObject({
+          checking: false,
+          state: "waiting",
+        });
+      },
+      { timeout: 10_000 }
+    );
+    const { attempt } = host.signInNow(ONE) ?? { attempt: "" };
+    // Not this attempt's: it changes nothing.
+    await expect(host.code(ONE, "other", `${GOOD}x`)).resolves.toBeUndefined();
+    expect(host.signInNow(ONE)).toMatchObject({ checking: false });
+    const first = host.code(ONE, attempt, `${GOOD}one`);
+    const now = host.signInNow(ONE);
+    expect(now).toMatchObject({ checking: true, state: "waiting" });
+    expect(JSON.stringify(now)).not.toContain(GOOD);
+    // A second one is refused, and the first goes on.
+    await expect(
+      host.code(ONE, attempt, `${GOOD}two`)
+    ).resolves.toBeUndefined();
+    expect(host.signInNow(ONE)).toMatchObject({ checking: true });
+    await expect(first).resolves.toStrictEqual({ plan: "max" });
+  });
+
   it("refuses a wrong code, one of another attempt, and more than a code", async () => {
     host.signIn(of(ONE), taken());
     await vi.waitFor(

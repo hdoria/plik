@@ -534,8 +534,16 @@ export class PlanAccounts {
     }
   }
 
+  // For whoever gave the page's code and heard nothing back: whether it got here.
   signInNow(account: string): AiSignIn | undefined {
-    return this.attempts.get(account)?.now;
+    const attempt = this.attempts.get(account);
+    if (
+      attempt?.now.state !== "waiting" ||
+      attempt.now.userCode !== undefined
+    ) {
+      return attempt?.now;
+    }
+    return { ...attempt.now, checking: attempt.given };
   }
 
   // What comes of a sign-in that is past giving up, if this account has one.
