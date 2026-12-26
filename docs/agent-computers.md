@@ -154,7 +154,7 @@ With this on, an agent that can't do what was asked without the internet may ask
 TUCANO_AGENT_NETWORK=1
 ```
 
-Only `1` turns it on. Both Compose files pass it to the server: from `.env` beside `docker-compose.yml`, and from the installation's `server.env` with `deploy/compose.yaml`. The Helm chart has no value for it.
+Only `1` turns it on. Both Compose files pass it to the server: from `.env` beside `docker-compose.yml`, and from the installation's `server.env` with `deploy/compose.yaml`. In the Helm chart it is `config.TUCANO_AGENT_NETWORK`.
 
 > Don't turn it on yet. The way out has to run apart from the runner's key first ([#529](https://github.com/hdoria/popos/issues/529)).
 
