@@ -163,7 +163,7 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
   const label = useText(conv?.label ?? '')
   const topic = useText(conv?.topic ?? '')
   const threads = useSwitch(!!conv?.threads)
-  const answersNow = useStore((s) => (conv?.kind === 'channel' && editable && serves('setChannelAnswers') ? answeringIn(s, conv) : undefined))
+  const answersNow = useStore((s) => (conv?.kind === 'channel' && editable && onPostgres() && serves('setChannelAnswers') ? answeringIn(s, conv) : undefined))
   const [answering, setAnswering] = useState<Answering>()
   const [error, setError] = useState<string | null>(null)
   // On PostgreSQL a new channel says who reads it as it is made, so a closed one is never anyone else's news.
