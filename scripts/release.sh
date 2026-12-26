@@ -5,12 +5,22 @@
 # opens with no warning. Notarization uses the credentials saved once with
 #   xcrun notarytool store-credentials popos --apple-id <email> --team-id <team>
 # (TUCANO_NOTARY_PROFILE names another profile). --no-publish builds and
-# stops, for testing.
+# stops, for testing. With POPOS_APP it builds a company's own app
+# (docs/desktop-client.md), which is never published here.
 set -e
 cd "$(dirname "$0")/.."
 VERSION=$(node -p "require('./package.json').version")
 TAG="v$VERSION"
 OUT="$HOME/Library/Caches/popos/release"
+APP_NAME=PopOS
+FILE=popos
+if [ -n "$POPOS_APP" ]; then
+  [ "$1" = "--no-publish" ] || { echo "POPOS_APP builds a company's own app, and the releases are PopOS's: add --no-publish." >&2; exit 1; }
+  field() { node -p 'JSON.parse(fs.readFileSync(process.argv[1], "utf8"))[process.argv[2]]' "$POPOS_APP/app.json" "$1"; }
+  APP_NAME=$(field name)
+  FILE=$(field executable)
+  OUT="$OUT-$FILE"
+fi
 
 # The release notes are this version's section of CHANGELOG.md, between a line on
 # what PopOS is and how to install it.
@@ -68,10 +78,10 @@ npx electron-builder --mac dmg zip --arm64 --publish never \
   --config.directories.output="$OUT" \
   --config.mac.identity="$IDENTITY" \
   --config.mac.notarize=true \
-  --config.artifactName='popos-mac-${arch}.${ext}'
+  --config.artifactName="$FILE"'-mac-${arch}.${ext}'
 
-APP="$OUT/mac-arm64/PopOS.app"
-DMG="$OUT/popos-mac-arm64.dmg"
+APP="$OUT/mac-arm64/$APP_NAME.app"
+DMG="$OUT/$FILE-mac-arm64.dmg"
 
 # app.asar must hold the dependencies' dependencies too, not only package.json's list.
 node --input-type=module -e '
@@ -106,7 +116,7 @@ codesign --verify --deep --strict "$APP"
 spctl --assess --type execute "$APP"
 spctl --assess --type open --context context:primary-signature "$DMG"
 echo "Signed and notarized. Files in $OUT:"
-ls -lh "$OUT"/popos-mac-*
+ls -lh "$OUT/$FILE"-mac-*
 
 [ "$1" = "--no-publish" ] && exit 0
 git push origin HEAD
