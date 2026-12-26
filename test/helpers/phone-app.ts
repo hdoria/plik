@@ -126,6 +126,8 @@ export interface PhoneShelf {
   edit: (memory: PhoneMemory, text: string) => Promise<boolean>;
   editing: PhoneMemory | null;
   failed: boolean;
+  /** Someone else deleted the one in `editing`. */
+  gone: boolean;
   list: { memories: PhoneMemory[] } | null;
   load: () => Promise<void>;
   remove: (memory: PhoneMemory) => Promise<boolean>;
@@ -276,6 +278,7 @@ export interface PhoneStore {
       runners: readonly { name: string; ready: number; standing: string }[];
     } | null;
   };
+  conversation: (id: string) => object | null;
   conversations: { id: string; isChannel: boolean; name: string }[];
   createAgent: (
     fields: Record<string, unknown>,
@@ -453,7 +456,7 @@ export interface PhoneApp {
     ): PhoneLink;
   };
   MemoryShelf: new (
-    server: Pick<PhoneStore, "request" | "you">,
+    server: Pick<PhoneStore, "agent" | "conversation" | "request" | "you">,
     agentId: string | null
   ) => PhoneShelf;
   Pairing: {
@@ -515,6 +518,8 @@ export interface PhoneApp {
     current: PhoneAgent,
     ...known: readonly PhoneAgentFields[]
   ) => string[];
+  /** Whether two texts of a memory differ only in what the server tidies. */
+  sameWords: (one: string, other: string) => boolean;
   /** What it keeps outside the files: the texts not sent yet. */
   storage: Map<string, string>;
   signInWait: (
@@ -567,6 +572,7 @@ const FROM = {
     "connectOutcome",
     "connectParams",
     "fetchHttp",
+    "sameWords",
     "signInWait",
   ],
 };

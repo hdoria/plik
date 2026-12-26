@@ -869,6 +869,7 @@
         }
       }
     },
+    "Esta memória foi apagada e não dá mais para mudá-la. O seu texto continua aqui para você copiar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This memory was deleted, so it can't be changed any more. Your text is still here for you to copy."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esta memória foi apagada e não dá mais para mudá-la. O seu texto continua aqui para você copiar."}}}},
     "Estado desconhecido": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Unknown state"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Estado desconhecido"}}}},
     "Esperando você entrar…": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Waiting for you to sign in…"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esperando você entrar…"}}}},
     "Esta instalação foi restaurada de um backup. Confira o conector e dê de novo o acesso aos agentes.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This installation was restored from a backup. Check the connector and give the agents their access again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esta instalação foi restaurada de um backup. Confira o conector e dê de novo o acesso aos agentes."}}}},

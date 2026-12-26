@@ -9,6 +9,7 @@ import {
   PanResponder,
   Platform,
   Pressable,
+  ScrollView,
   Text,
   View,
   useWindowDimensions,
@@ -296,23 +297,26 @@ export function Sheet({
  */
 export const SheetOverlay = createContext<ComponentType | null>(null);
 
-/** Material's AlertDialog: the panel, round corners, a title, a line, the buttons at the end. */
+/**
+ * Material's AlertDialog: the panel, round corners, a title, a line, the buttons at the end. What it says scrolls when it
+ * is taller than the screen, as with large letters, and the buttons stay below it.
+ */
 function Dialog({ visible, onDismiss, title, message, buttons }: { visible: boolean; onDismiss: () => void; title: string; message?: string | null; buttons: ReactNode }) {
   const T = useTheme();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
-      <Pressable onPress={onDismiss} accessible={false} style={{ flex: 1, backgroundColor: SCRIM, alignItems: 'center', justifyContent: 'center' }}>
-        <Pressable
-          onPress={() => {}}
-          accessible={false}
-          style={{ width: Math.min(560, Math.max(280, width - 48)), backgroundColor: T.panel, borderRadius: 28, padding: 24 }}
-        >
-          <Text accessibilityRole="header" style={[body(18, 'bold'), { color: T.text }]}>{title}</Text>
-          {message != null ? <Text style={[body(15), { color: T.text2, marginTop: 16 }]}>{message}</Text> : null}
+      <View style={{ flex: 1, backgroundColor: SCRIM, alignItems: 'center', justifyContent: 'center', paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }}>
+        <Pressable onPress={onDismiss} accessible={false} style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} />
+        <View style={{ width: Math.min(560, Math.max(280, width - 48)), flexShrink: 1, backgroundColor: T.panel, borderRadius: 28, padding: 24 }}>
+          <ScrollView bounces={false} persistentScrollbar style={{ flexGrow: 0, flexShrink: 1 }}>
+            <Text accessibilityRole="header" style={[body(18, 'bold'), { color: T.text }]}>{title}</Text>
+            {message != null ? <Text style={[body(15), { color: T.text2, marginTop: 16 }]}>{message}</Text> : null}
+          </ScrollView>
           <View style={{ flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, marginTop: 24 }}>{buttons}</View>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 }

@@ -72,6 +72,8 @@ export interface Props {
   onClick?: () => void
   onPress?: () => void
   disabled?: boolean
+  confirm?: string | null
+  footer?: string | null
   onConfirm?: () => void
   onCancel?: () => void
   back?: () => void

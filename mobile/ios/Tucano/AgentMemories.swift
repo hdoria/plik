@@ -142,6 +142,7 @@ private struct AgentMemoryEditor: View {
         let busy = shelf.busy(memory.id)
         NavigationStack {
             Form {
+                if shelf.gone { Section { Text(Self.gone).foregroundStyle(Theme.danger) } }
                 if let changed, let now = shelf.editing {
                     Section {
                         Text(changed).foregroundStyle(Theme.danger)
@@ -152,7 +153,7 @@ private struct AgentMemoryEditor: View {
                     TextField("Texto da memória", text: $text, axis: .vertical).lineLimit(3...10).disabled(busy)
                         .onChange(of: text) { while text.utf16.count > AgentMemory.limit { text.removeLast() } }
                 } footer: {
-                    if !memory.used { Text("Para usar de novo, edite e salve: quem lê a conversa agora poderá ler esta memória.") }
+                    if !memory.used, !shelf.gone { Text("Para usar de novo, edite e salve: quem lê a conversa agora poderá ler esta memória.") }
                 }
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
             }
@@ -160,8 +161,10 @@ private struct AgentMemoryEditor: View {
             .navigationTitle("Editar memória").navigationBarTitleDisplayMode(.inline)
             .discardGuard(dirty: text != memory.text, busy: busy)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    SavingButton("Salvar", busy: busy, disabled: trimmed.isEmpty) { Task { await save() } }
+                if !shelf.gone {
+                    ToolbarItem(placement: .confirmationAction) {
+                        SavingButton("Salvar", busy: busy, disabled: trimmed.isEmpty) { Task { await save() } }
+                    }
                 }
             }
         }
@@ -177,8 +180,10 @@ private struct AgentMemoryEditor: View {
         if shelf.changedByYou { return String(localized: "Uma mudança que você fez antes nesta memória foi salva. A de agora não foi, e o seu texto continua aqui. Salvar de novo troca o texto de agora pelo seu:") }
         return String(localized: "\(store.name(ofPerson: now.by)) mudou esta memória depois que você a abriu. Nada foi salvo, e o seu texto continua aqui. Salvar de novo troca o texto de agora pelo seu:")
     }
+    /// It can't be saved: what was typed stays, to be copied.
+    private static var gone: String { String(localized: "Esta memória foi apagada e não dá mais para mudá-la. O seu texto continua aqui para você copiar.") }
     /// …with the words it has now, for whoever hears the screen.
-    private var heard: String? { changed.flatMap { said in shelf.editing.map { "\(said) \($0.text)" } } }
+    private var heard: String? { shelf.gone ? Self.gone : changed.flatMap { said in shelf.editing.map { "\(said) \($0.text)" } } }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 

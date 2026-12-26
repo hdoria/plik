@@ -32,22 +32,38 @@ let shelf: MemoryShelf
 /** What someone else made of m3 while this person had it open. */
 let theirs: string | null
 let by: string
+/** Someone else deleted m3. */
+let deleted: boolean
+/** The list doesn't come. */
+let unread: boolean
+/** m3 is in use. */
+let used: boolean
+/** This person sees its agent. */
+let seen: boolean
 beforeEach(async () => {
   clearScreen()
   asked = []
   working = []
   theirs = null
   by = 'bia'
+  deleted = unread = false
+  used = seen = true
   phone.store = {
     agent: () => null, conversation: () => null, name: (id: string) => (id === 'me' ? 'Me' : 'Bia'), phase: 'live', serves: () => true,
     launch: (work: () => Promise<void>) => void working.push(work()),
   }
   shelf = new MemoryShelf({
     you: 'me',
+    agent: () => (seen ? {} : null),
+    conversation: () => ({}),
     request: async (method, params = {}) => {
-      const last = { ...memory('m3', theirs ?? 'Closed on Monday', true) as object, ...(theirs === null ? {} : { editedBy: by, editedAt: 2 }) }
-      if (method === 'agentMemories') return { memories: [memory('m1', 'We open\n at nine', true), memory('m2', 'Not mine', false), last], more: false }
+      const last = { ...memory('m3', theirs ?? 'Closed on Monday', true) as object, used, ...(theirs === null ? {} : { editedBy: by, editedAt: 2 }) }
+      if (method === 'agentMemories') {
+        if (unread) throw new Refusal('no answer', true)
+        return { memories: [memory('m1', 'We open\n at nine', true), memory('m2', 'Not mine', false), ...(deleted ? [] : [last])], more: false }
+      }
       asked.push([method, params])
+      if (deleted) throw new Refusal('not here', false, 'not-found')
       if (theirs !== null && params.was !== theirs) throw new Refusal('changed', false, 'changed')
       return null
     },
@@ -148,4 +164,41 @@ test('a change of this same person’s, whose answer was lost, is not said as so
   await vi.advanceTimersByTimeAsync(MemoryShelf.BEAT)
   await Promise.all(working)
   expect(screen().find((p) => p.type === 'Confirm')!.props.message).toMatch(/^Uma mudança que você fez antes.*Closed on Tuesday/)
+})
+
+test('deleted by someone else: the editor stays with what was typed, says so aloud and offers no save', async () => {
+  const sheet = () => screen().find((p) => p.type === 'FormSheet')
+  const said = () => screen().filter((p) => p.type === 'FormError').map((p) => [p.props.text, p.within.some((w) => w.props.accessibilityLiveRegion === 'polite')])
+  buttons('Editar')[1]!.props.onClick!()
+  screen().find((p) => p.type === 'FormField')!.props.onValueChange!('Closed on Friday')
+  expect([said(), sheet()!.props.confirm]).toEqual([[], 'Salvar'])
+  deleted = unread = true
+  sheet()!.props.onConfirm!()
+  await Promise.all(working)
+  expect(said()).toEqual([[expect.stringMatching(/^Esta memória foi apagada/), true]])
+  expect([sheet()!.props.confirm, sheet()!.props.busy, screen().find((p) => p.type === 'FormField')!.props.value]).toEqual([null, false, 'Closed on Friday'])
+  // Given up: off the list at once, though it couldn't be read again.
+  sheet()!.props.onDismiss!()
+  expect([sheet(), buttons('Editar').map((b) => b.props.label)]).toEqual([undefined, ['Editar. We open at nine']])
+})
+
+test('one out of use says how to use it again, and not once it was deleted', async () => {
+  const footer = () => screen().find((p) => p.type === 'FormSection')!.props.footer
+  used = false
+  await shelf.load()
+  buttons('Editar')[1]!.props.onClick!()
+  expect(footer()).toMatch(/^Para usar de novo/)
+  deleted = true
+  await shelf.load()
+  expect(footer()).toBeNull()
+})
+
+test('whoever sees the agent no more keeps nothing of what was open', async () => {
+  buttons('Editar')[1]!.props.onClick!()
+  deleted = true
+  await shelf.load()
+  expect(words()).toContain('Esta memória foi apagada')
+  seen = false
+  expect(screen().some((p) => p.type === 'FormSheet')).toBe(false)
+  expect(words()).not.toContain('Esta memória foi apagada')
 })
