@@ -152,9 +152,24 @@ const enter = async (held: Held = {}): Promise<boolean> => {
   }
   return true;
 };
+// An odd number of times: a window that closed and opened again would look as if
+// nothing had happened.
 const holdOn = async (): Promise<void> => {
   await enter({ repeat: true });
   await enter({ repeat: true });
+  await enter({ repeat: true });
+};
+const write = async (into: Element, text: string): Promise<void> => {
+  await doing(() => {
+    // linkedom gives a field without a type none, and React hears only a text one.
+    into.setAttribute("type", "text");
+    // Past what React keeps of the field, or it hears no change.
+    Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value"
+    )!.set!.call(into, text);
+    into.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
 };
 const letGo = async (): Promise<void> => {
   await hear(keyEvent("keyup", "Enter"));
@@ -358,6 +373,53 @@ describe("a question", () => {
     expect(said).toHaveBeenCalledExactlyOnceWith(false);
     await holdOn();
     expect(titles()).toStrictEqual([QUESTION.title]);
+    expect(said).toHaveBeenCalledOnce();
+  });
+
+  const TYPED = { ...QUESTION, danger: true, typeToConfirm: "Bia" };
+
+  it("isn't answered with the name typed in the same one before", async () => {
+    const askBoth = async (): Promise<void> => {
+      await confirmDialog(TYPED);
+      said(await confirmDialog(TYPED));
+    };
+    await show(
+      inApp(
+        <Page
+          onOpen={() => {
+            void askBoth();
+          }}
+        />
+      )
+    );
+    await pressOn("abre");
+    await letGo();
+    await write(field(), "bia");
+    await enter();
+    await holdOn();
+    expect(titles()).toStrictEqual([QUESTION.title]);
+    expect(field().getAttribute("value")).toBeFalsy();
+    await letGo();
+    await enter();
+    expect(said).not.toHaveBeenCalled();
+  });
+
+  it("isn't answered with the name typed in the one it replaces", async () => {
+    const askToDelete = async (): Promise<void> => {
+      said(await confirmDialog(TYPED));
+    };
+    const again = (): void => {
+      void askToDelete();
+    };
+    await show(inApp(<Page onOpen={again} />));
+    await pressOn("abre");
+    await letGo();
+    await write(field(), "bia");
+    expect(button("Mandar").hasAttribute("disabled")).toBeFalsy();
+    await doing(again);
+    expect(said).toHaveBeenCalledExactlyOnceWith(false);
+    expect(button("Mandar").hasAttribute("disabled")).toBeTruthy();
+    await enter();
     expect(said).toHaveBeenCalledOnce();
   });
 
@@ -614,6 +676,19 @@ describe("enter in a window", () => {
     await letGo();
     await expect(enter()).resolves.toBeTruthy();
     await expect(enter({ repeat: true })).resolves.toBeTruthy();
+  });
+
+  it("does nothing in a field, held down since another program", async () => {
+    await show(
+      <Modal title="Nome" onClose={stay}>
+        <input autoFocus />
+      </Modal>
+    );
+    await expect(enter()).resolves.toBeTruthy();
+    await letGo();
+    // Pressed there, it brought this one to the front, still held down.
+    await expect(enter({ repeat: true })).resolves.toBeFalsy();
+    await expect(enter()).resolves.toBeTruthy();
   });
 
   it.each([
