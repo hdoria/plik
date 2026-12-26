@@ -1,7 +1,8 @@
 // "Try again" on the cards and windows that read their part from the server: the
 // keyboard stays on it while no answer comes and goes on from there when one
 // does, and a screen reader hears both. The notices, the invites and a team's
-// board have their own tests: push-card-ui, postgres-teams-ui, team-board-ui.
+// board have their own tests: push-card-ui, postgres-teams-ui, team-board-ui. So
+// have the parts with words of their own: own-try-again-ui.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { ReactNode } from "react";
@@ -334,7 +335,6 @@ const PARTS: Part[] = [
     result: linked,
     seen: "ana@company.example",
     title: L("ui.companySignIn.mineTitle"),
-    under: true,
   },
   {
     name: "my email",

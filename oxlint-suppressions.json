@@ -19956,7 +19956,7 @@
       "count": 4
     },
     "react/button-has-type": {
-      "count": 16
+      "count": 15
     },
     "react/exhaustive-effect-dependencies": {
       "count": 3
@@ -19974,7 +19974,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 33
+      "count": 32
     },
     "typescript/no-meaningless-void-operator": {
       "count": 1
@@ -20271,14 +20271,11 @@
     "prefer-named-capture-group": {
       "count": 1
     },
-    "promise/prefer-catch": {
-      "count": 1
-    },
     "react-hooks/exhaustive-deps": {
       "count": 1
     },
     "react/button-has-type": {
-      "count": 7
+      "count": 6
     },
     "react/exhaustive-effect-dependencies": {
       "count": 2
@@ -20296,7 +20293,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 10
+      "count": 7
     },
     "typescript/no-non-null-assertion": {
       "count": 5
@@ -21155,7 +21152,7 @@
       "count": 1
     },
     "curly": {
-      "count": 5
+      "count": 4
     },
     "eqeqeq": {
       "count": 2
@@ -21165,9 +21162,6 @@
     },
     "no-eq-null": {
       "count": 2
-    },
-    "no-sequences": {
-      "count": 1
     },
     "no-use-before-define": {
       "count": 1
@@ -21179,7 +21173,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 5
+      "count": 4
     },
     "react/exhaustive-effect-dependencies": {
       "count": 2
@@ -21191,7 +21185,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 9
+      "count": 8
     },
     "typescript/no-unnecessary-type-assertion": {
       "count": 1
@@ -21214,7 +21208,7 @@
       "count": 3
     },
     "curly": {
-      "count": 27
+      "count": 26
     },
     "import/consistent-type-specifier-style": {
       "count": 5
@@ -21256,7 +21250,7 @@
       "count": 4
     },
     "react/button-has-type": {
-      "count": 17
+      "count": 15
     },
     "react/exhaustive-effect-dependencies": {
       "count": 6
@@ -21280,7 +21274,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 39
+      "count": 38
     },
     "typescript/no-non-null-assertion": {
       "count": 2

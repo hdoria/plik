@@ -421,7 +421,7 @@ function TeamSettings(): ReactNode {
   const services = useStore((s) => s.connectors.filter((c) => isPersonal(c) || c.status === 'connected').length)
   const [ask, setAsk] = useState(false)
   const [showDevices, setShowDevices] = useState(false)
-  const { devices, retry, disconnect } = useMyDevices(null)
+  const { devices, lost, retry, disconnect } = useMyDevices(null)
   // The logins kept: mine (each person's own) and the company's (no one's in particular). Names, never passwords.
   const [logins, setLogins] = useState<{ mine: number; company: number } | null>(null)
   useEffect(() => {
@@ -519,7 +519,7 @@ function TeamSettings(): ReactNode {
       </div>
 
       {ask && <FullSheet onClose={() => setAsk(false)} />}
-      {showDevices && <SharedDevicesSheet devices={devices} retry={retry} disconnect={disconnect} onClose={() => setShowDevices(false)} />}
+      {showDevices && <SharedDevicesSheet devices={devices} lost={lost} retry={retry} disconnect={disconnect} onClose={() => setShowDevices(false)} />}
     </div>
   )
 }
