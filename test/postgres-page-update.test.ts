@@ -1,0 +1,262 @@
+// What a page in a browser runs after the server moves to another version, in
+// Chromium: the bridge is the server's own (WEB in src/server/index.ts), and
+// only a real browser says when a line of events comes back by itself and when
+// it ends for good. A small app stands in for the built one, and says which
+// version it came from and which one its opening did. No database: it has this
+// name to run where Chromium is installed
+// (.github/workflows/postgres-proof.yml). A page whose files the new server no
+// longer has is in test/postgres-lost-app.test.ts.
+import { existsSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import path from "node:path";
+import { json } from "node:stream/consumers";
+
+import { chromium } from "playwright";
+import type { Browser, Page } from "playwright";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+
+import { ACCESS_SHIM, RELOAD_SHIM } from "../src/server/web-shim";
+
+const SOURCE = readFileSync(
+  path.join(import.meta.dirname, "../src/server/index.ts"),
+  "utf-8"
+);
+const OPENS = "const WEB = `";
+const FROM = SOURCE.indexOf(OPENS) + OPENS.length;
+const BRIDGE = String(
+  // oxlint-disable-next-line typescript/no-implied-eval, eslint/no-new-func, typescript/no-unsafe-call -- reads the template as the server does
+  new Function(
+    "INSECURE_CONTEXT_SHIM",
+    "ACCESS_SHIM",
+    "RELOAD_SHIM",
+    "version",
+    "BOOT_SLOW_MS",
+    `return \`${SOURCE.slice(FROM, SOURCE.indexOf("\n`\n", FROM))}\``
+  )("", ACCESS_SHIM, RELOAD_SHIM, "0.0.0", 8000)
+);
+
+// As src/renderer/src/rpc.ts does: it asks for the line once all its files are
+// here, and for the opening once the line is up.
+const appOf = (version: string): string => `
+  window.addEventListener("message", ({ data, ports }) => {
+    if (data !== "core:port") return;
+    const [port] = ports;
+    port.onmessage = ({ data: { result } }) => {
+      document.querySelector("#root").textContent = "page ${version}, opening " + result;
+    };
+    port.postMessage({ id: 1, method: "snapshot", params: {} });
+  });
+  window.tucano.connect();`;
+
+// What answers at the address, how many times it was asked for the line, and how
+// many times the page was loaded, whoever answered.
+let server: Server | undefined;
+let port = 0;
+let lines = 0;
+let loads = 0;
+
+const listen = async (
+  answer: (at: string, res: ServerResponse, req: IncomingMessage) => void
+): Promise<void> => {
+  const next = createServer((req, res) => {
+    const { pathname } = new URL(req.url ?? "/", "http://site");
+    if (req.method === "GET" && pathname === "/") {
+      loads += 1;
+    }
+    if (pathname === "/events") {
+      lines += 1;
+    }
+    answer(pathname, res, req);
+  });
+  await new Promise<void>((resolve, reject) => {
+    next.once("error", reject);
+    next.listen(port, "127.0.0.1", resolve);
+  });
+  lines = 0;
+  const at = next.address();
+  port = at === null || typeof at === "string" ? 0 : at.port;
+  server = next;
+};
+
+const stop = async (): Promise<void> => {
+  const last = server;
+  server = undefined;
+  if (last !== undefined) {
+    const closed = new Promise((resolve) => {
+      last.close(resolve);
+    });
+    last.closeAllConnections();
+    await closed;
+  }
+};
+
+// The server in a version. `stopping`: it still gives the page and its files,
+// and answers the line as it does from when it is told to stop
+// (src/server/postgres-chat.ts).
+const serve = async (version: string, stopping = false): Promise<void> => {
+  let line: ServerResponse | undefined;
+  const files = new Map([
+    [
+      "/",
+      `<!doctype html><script src="./tucano-web.js"></script><script type="module" src="./assets/index-${version}.js"></script><div id="root"></div>`,
+    ],
+    ["/tucano-web.js", BRIDGE],
+    [`/assets/index-${version}.js`, appOf(version)],
+  ]);
+  // Whatever the page asks, by the number it gave it.
+  const answer = async (
+    req: IncomingMessage,
+    res: ServerResponse
+  ): Promise<void> => {
+    const asked = await json(req);
+    res.writeHead(204).end();
+    if (typeof asked === "object" && asked !== null && "id" in asked) {
+      line?.write(
+        `data: ${JSON.stringify({ id: asked.id, result: version })}\n\n`
+      );
+    }
+  };
+  await listen((at, res, req) => {
+    if (at === "/events") {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      if (stopping) {
+        res.end("retry: 1000\n\n");
+        return;
+      }
+      line = res;
+      res.write("event: hello\ndata: line\n\n");
+      return;
+    }
+    if (at === "/rpc") {
+      void answer(req, res);
+      return;
+    }
+    const file = files.get(at);
+    // What the browser may keep, as the real server says it (appPage).
+    res
+      .writeHead(file === undefined ? 404 : 200, {
+        "cache-control": at.startsWith("/assets/")
+          ? "private, max-age=31536000, immutable"
+          : "no-cache",
+        "content-type": at === "/" ? "text/html" : "text/javascript",
+      })
+      .end(file);
+  });
+};
+
+// Long enough for the page to ask by itself, which vitest's own second isn't:
+// Chromium asks for a line again 3 s after it dropped.
+const SOON = { timeout: 30_000 };
+const isAsked = async (): Promise<void> => {
+  await expect.poll(() => lines, SOON).toBeGreaterThan(0);
+};
+
+// The server away until the page has asked for its line and heard that it is,
+// and then in another version.
+const update = async (
+  page: Page,
+  version: string,
+  behindProxy: boolean
+): Promise<void> => {
+  if (behindProxy) {
+    await stop();
+    await listen((_at, res) => {
+      res.writeHead(502).end();
+    });
+    await isAsked();
+  } else {
+    const refused = page.waitForEvent("requestfailed", (request) =>
+      Boolean(request.failure()?.errorText.includes("CONNECTION_REFUSED"))
+    );
+    await stop();
+    await refused;
+  }
+  await stop();
+  await serve(version);
+};
+
+const says = async (page: Page, words: string): Promise<void> => {
+  await page.locator("#root").getByText(words, { exact: true }).waitFor();
+};
+
+// Opening a browser can take longer than vitest's 5 s.
+const LATE = { timeout: 90_000 };
+
+describe.skipIf(!existsSync(chromium.executablePath()))(
+  "a page of the version before, once the server is in the next one",
+  LATE,
+  () => {
+    let browser: Browser;
+
+    beforeAll(async () => {
+      browser = await chromium.launch({ headless: true });
+    }, 60_000);
+
+    afterEach(async () => {
+      await Promise.all(
+        browser.contexts().map(async (context) => {
+          await context.close();
+        })
+      );
+      await stop();
+      port = 0;
+      loads = 0;
+    });
+
+    afterAll(async () => {
+      await browser.close();
+    });
+
+    const open = async (): Promise<Page> => {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(30_000);
+      await page.goto(`http://127.0.0.1:${port}`);
+      return page;
+    };
+
+    describe.each([
+      ["with nothing at the address meanwhile", false],
+      ["behind a proxy that answers 502 meanwhile", true],
+    ])("%s", (_name, behindProxy) => {
+      it("loads itself again when it was open", async () => {
+        await serve("old");
+        const page = await open();
+        await says(page, "page old, opening old");
+        await update(page, "new", behindProxy);
+        await says(page, "page new, opening new");
+        expect(loads).toBe(2);
+      });
+
+      // Its first line is the new server's, and to the page nothing dropped.
+      it("stays as it came when it had its files and not its line, until the line drops", async () => {
+        await serve("old", true);
+        const page = await open();
+        await isAsked();
+        await update(page, "new", behindProxy);
+        await says(page, "page old, opening new");
+        expect(loads).toBe(1);
+        await update(page, "new", behindProxy);
+        await says(page, "page new, opening new");
+        expect(loads).toBe(2);
+      });
+    });
+
+    // The browser has the page and its files, and asks the server only for the
+    // line: that one is the first too.
+    it("stays as it came when the browser brings it back, until someone reloads it", async () => {
+      await serve("old");
+      const page = await open();
+      await says(page, "page old, opening old");
+      await page.goto("about:blank");
+      await stop();
+      await serve("new");
+      await page.goBack();
+      await says(page, "page old, opening new");
+      expect(loads).toBe(1);
+      await page.reload();
+      await says(page, "page new, opening new");
+      expect(loads).toBe(2);
+    });
+  }
+);
