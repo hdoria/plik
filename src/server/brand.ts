@@ -162,6 +162,7 @@ export function loadServerBrand(o: { brandDir?: string | undefined; product?: Pr
     shortName: file.shortName ?? (file.name.length <= 12 ? file.name : product.shortName),
     custom: true,
     theme: file.theme ?? {},
+    ownIcon: file.icon !== undefined,
     support: { ...file.support },
     legal: Object.fromEntries([...legal.keys()].map((doc) => [doc, `/brand/legal/${doc}`]))
   }
@@ -246,8 +247,10 @@ export function serveBrand(b: ServerBrand, req: IncomingMessage, res: ServerResp
   else if (path === '/manifest.webmanifest') send('application/manifest+json; charset=utf-8', webManifest(b))
   else if (path === '/brand/icon.png' && b.icon) {
     const etag = `"${b.icon.etag}"`
-    if (req.headers['if-none-match'] === etag) res.writeHead(304, { ...BASE_HEADERS, etag, 'cache-control': 'no-cache' }).end()
-    else send('image/png', b.icon.body, { etag })
+    // Kept for good at the address that names what is in it, so the opening screen has it at once from the second time on.
+    const caching = url.searchParams.get('v') === b.icon.etag ? 'private, max-age=31536000, immutable' : 'no-cache'
+    if (req.headers['if-none-match'] === etag) res.writeHead(304, { ...BASE_HEADERS, etag, 'cache-control': caching }).end()
+    else send('image/png', b.icon.body, { etag, 'cache-control': caching })
   } else {
     const doc = LEGAL_PATH.exec(path)?.[1] as LegalDoc | undefined
     const text = doc ? b.legal.get(doc) : undefined
