@@ -116,7 +116,7 @@ export class JoinDesk {
           return null;
         }
         this.#told(info);
-        if (info.shared !== null) {
+        if (this.step !== "one") {
           return null;
         }
       }
@@ -249,6 +249,7 @@ export class JoinDesk {
     }
   }
 
+  /** What the server said of the invite. Only here is it decided whether it asks for the email and a code: the rest goes by `step`. */
   #told(info: Pairing.InviteInfo | null): void {
     this.#read = info !== null;
     this.owner = info?.owner ?? "";

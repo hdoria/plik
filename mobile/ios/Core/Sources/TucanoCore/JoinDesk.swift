@@ -86,7 +86,7 @@ public final class JoinDesk: CustomReflectable {
                 // A link for several people takes no name yet: which one is it?
                 guard let info = await door.read() else { problem = .noAnswer; return nil }
                 told(info)
-                guard info.shared == nil else { return nil }
+                guard step == .one else { return nil }
             }
             do {
                 return CameIn(key: try await door.joinOne(name), joined: true)
@@ -189,6 +189,7 @@ public final class JoinDesk: CustomReflectable {
         return await what()
     }
 
+    /// What the server said of the invite. Only here is it decided whether it asks for the email and a code: the rest goes by `step`.
     private func told(_ info: Pairing.InviteInfo?) {
         known = info != nil
         owner = info?.owner ?? ""
