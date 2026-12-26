@@ -26635,9 +26635,6 @@
     "no-inline-comments": {
       "count": 2
     },
-    "typescript/no-non-null-assertion": {
-      "count": 1
-    },
     "unicorn/prefer-query-selector": {
       "count": 1
     }
@@ -27651,7 +27648,7 @@
   },
   "src/server/index.ts": {
     "curly": {
-      "count": 36
+      "count": 35
     },
     "import/consistent-type-specifier-style": {
       "count": 6

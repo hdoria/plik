@@ -1,7 +1,8 @@
 // A page whose first state the server failed to read, on the built server with
 // a PostgreSQL of its own, in Chromium: it starts over by itself, waiting a
 // little longer each time, and opens once the database answers. And a page
-// whose line of events is refused: it asks for the line again. Needs
+// whose line of events is refused: it asks for the line again. And one whose
+// app is slow to come: it asks for its state meanwhile. Needs
 // `npm run build`, Chromium (Playwright) and Docker: runs only with
 // POSTGRES_PROOF=1.
 import { existsSync } from "node:fs";
@@ -13,6 +14,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { withoutFirstSetup } from "./helpers/first-setup";
+import { Gate } from "./helpers/gate";
 import { waitFor } from "./helpers/postgres-page";
 
 const LATE = 120_000;
@@ -71,6 +73,16 @@ async function ownerPage(): Promise<{ asked: number[]; page: Page }> {
 
 const tries = async (page: Page): Promise<string | null> =>
   await page.evaluate(() => sessionStorage.getItem("tucano:first-state-tries"));
+
+// The page's app is on its way until this opens.
+const holdsTheApp = async (page: Page): Promise<Gate> => {
+  const comes = new Gate();
+  await page.route(/\/assets\/[^/]+\.js$/u, async (route) => {
+    await comes.passed();
+    await route.continue();
+  });
+  return comes;
+};
 
 const ready = builtServerReady && existsSync(chromium.executablePath());
 
@@ -132,6 +144,61 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       expect(waits[1]).toBeGreaterThan(1800);
       expect(waits[2]).toBeGreaterThan(3600);
       await expect(tries(page)).resolves.toBeNull();
+      expect(problems).toStrictEqual([]);
+    },
+    LATE
+  );
+
+  it(
+    "asks for its state while the app is on its way, once, and opens with it",
+    async () => {
+      const { asked, page } = await ownerPage();
+      const comes = await holdsTheApp(page);
+      const taken = page.waitForResponse(
+        (answer) =>
+          /"method":"snapshot"/u.test(answer.request().postData() ?? "") &&
+          answer.status() === 204
+      );
+      await page.reload({ waitUntil: "commit" });
+      await taken;
+      await expect(page.locator(APP).count()).resolves.toBe(0);
+      comes.open();
+      await page.locator(APP).waitFor();
+      expect(asked).toHaveLength(1);
+      await expect(tries(page)).resolves.toBeNull();
+      expect(problems).toStrictEqual([]);
+    },
+    LATE
+  );
+
+  it(
+    "says that the device was signed out before the app is there, and the app doesn't start over it",
+    async () => {
+      const { page } = await ownerPage();
+      await page.evaluate(() => {
+        sessionStorage.setItem("tucano-drafts", "not sent yet");
+      });
+      const comes = await holdsTheApp(page);
+      // As the server answers once the device is disconnected.
+      await page.route("**/events", async (route) => {
+        await route.fulfill({ status: 401 });
+      });
+      await page.route(/\/tucano-web\.js/u, async (route) => {
+        await (route.request().method() === "HEAD"
+          ? route.fulfill({ status: 401 })
+          : route.continue());
+      });
+      await page.reload({ waitUntil: "commit" });
+      const said = page.getByRole("heading", { name: "desconectado" });
+      await said.waitFor();
+      await expect(
+        page.evaluate(() => sessionStorage.getItem("tucano-drafts"))
+      ).resolves.toBeNull();
+      const app = page.waitForEvent("load");
+      comes.open();
+      await app;
+      await said.waitFor();
+      await expect(page.locator("#root").count()).resolves.toBe(0);
       expect(problems).toStrictEqual([]);
     },
     LATE

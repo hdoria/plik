@@ -269,6 +269,26 @@ const cookiesOf = async (path: string, method = "GET"): Promise<number> => {
   return set.mock.calls.length;
 };
 
+describe("a browser that kept the bridge from before", () => {
+  it("has its key changed by the events, asked for again, and is never signed out", async () => {
+    const old = signIn("/");
+    // The page, and the events without the bridge: the new key.
+    await ask();
+    await ask();
+    const next = heldKey(browser.at("/os/"), "/os/");
+    expect(next).not.toBe(old);
+    expect([...people.keys()]).toStrictEqual([old, next]);
+    expect(closed).toStrictEqual([]);
+    // The line is of the old key, so the page's call on it is refused, and it asks for the events again.
+    await ask();
+    expect([...people.keys()]).toStrictEqual([next]);
+    expect(closed).toStrictEqual([`ana ${deviceIdOf(old)}`]);
+    expect(heldKey(browser.at("/os/"), "/os/")).toBe(next);
+    expect(browser.at("/").headers.cookie).toBeUndefined();
+    await expect(ask()).resolves.toStrictEqual([]);
+  });
+});
+
 describe("the requests that change a key", () => {
   it("are the page, its bridge and the events, when a browser opens them", async () => {
     signIn("/");
