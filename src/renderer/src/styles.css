@@ -2996,7 +2996,16 @@ p.group-start__title {
 .composer__consent > [data-hint] {
   margin: 8px 0 0;
 }
-.composer__bar:has(.composer__consent) {
+.composer__refusal {
+  order: -1;
+  flex-basis: 100%;
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--warn);
+}
+.composer__bar:has(.composer__consent),
+.composer__bar:has(.composer__refusal) {
   flex-wrap: wrap;
 }
 /* With its explanation, a line of its own over the buttons. */

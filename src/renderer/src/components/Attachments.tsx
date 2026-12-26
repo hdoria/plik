@@ -107,8 +107,9 @@ function appendAttachment(items: Attached[], item: Attached, limits?: typeof MES
 
 // A draft owns outstanding reads, uploads and the send acknowledgement. Keeping these together
 // lets a completion update its original conversation even after the field has been unmounted.
-type DraftState = { text: string; items: Attached[]; pending: number; note: string; sending: boolean }
-const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', sending: false })
+// `refusal`: why the server refused the choice of who gets these files, until the person chooses again or changes them.
+type DraftState = { text: string; items: Attached[]; pending: number; note: string; refusal: string; sending: boolean }
+const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', refusal: '', sending: false })
 // Remember a send across a reconnect without persisting the names or bytes of the files.
 // Reselecting the same files may produce new objects and blob URLs.
 // `personalDocs`: the attempt carried the person's leave to read their personal Documents, so the same request asked
@@ -148,8 +149,13 @@ export class MessageDraft {
     this.listeners.forEach((fn) => fn())
   }
   setText = (text: SetStateAction<string>): void => this.update({ text: typeof text === 'function' ? text(this.state.text) : text })
-  setItems = (items: SetStateAction<Attached[]>): void => this.update({ items: typeof items === 'function' ? items(this.state.items) : items })
+  setItems = (items: SetStateAction<Attached[]>): void => this.update({ items: typeof items === 'function' ? items(this.state.items) : items, refusal: '' })
   setNote = (note: string): void => this.update({ note })
+  // Whether a field shows this draft now, to say it there.
+  setRefusal = (refusal: string): boolean => {
+    this.update({ refusal })
+    return this.listeners.size > 0
+  }
 
   async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>, clientId: string) => Promise<boolean>, leave?: FilesLeave, personalDocs = false, searchWeb = false): Promise<boolean> {
     const { text, items, pending, sending } = this.state
@@ -168,6 +174,7 @@ export class MessageDraft {
       this.update({
         text: this.state.text === text ? '' : this.state.text,
         items: this.state.items.filter((a) => !items.includes(a)),
+        refusal: '',
         ...(this.state.pending ? {} : { note: '' })
       })
       return true
@@ -197,7 +204,7 @@ export class MessageDraft {
     const before = items.length
     const limits = onPostgres() ? MESSAGE_ATTACHMENTS : undefined
     const errors = images.map((image) => appendAttachment(items, image, limits)).filter(Boolean)
-    this.update({ items, note: [...new Set(errors)].join(' ') })
+    this.update({ items, note: [...new Set(errors)].join(' '), refusal: '' })
     return items.length - before
   }
 

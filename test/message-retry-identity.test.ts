@@ -27,7 +27,7 @@ const drafts = await import('../src/renderer/src/composer-drafts')
 const { sendMessage } = await import('../src/renderer/src/store')
 
 // The choice to send the files to one agent, made anew each time.
-const toLia = () => ({ any: false, refused: vi.fn<() => void>(), to: ['lia'] })
+const toLia = () => ({ any: false, refused: () => true, to: ['lia'] })
 const UUID = /^[0-9a-f-]{36}$/
 
 describe('the composer draft asking again for a send', () => {

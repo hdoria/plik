@@ -87,6 +87,7 @@ import { asReacted, forgetReactions, noteReactions, withReactions } from './reac
 import { asChanged, forgetChanged, noteChanged } from './changed-messages'
 import { FILES_OTHER_AGENTS } from '../../shared/agent-files'
 import type { FilesLeave } from './files-choice'
+import { newsOf } from './reread'
 import { call, connect, disconnect } from './rpc'
 import { Refused } from './rpc-errors'
 import { onPostgres, serves, setServed } from './served'
@@ -2222,6 +2223,19 @@ export const deleteConversation = (id: string): Promise<void> => fire(L('ui.stor
 // A conversation just left (or set aside) may still be on screen for a moment: nothing to mark then.
 export const markRead = (id: string): void => { void call('markRead', { conversationId: id }).catch(() => undefined) }
 
+// Who answers here, as the server has it now: what this page missed comes in as news. The answer keeps its place among
+// the events of the line, so nothing newer is undone. Not read, the page stays as it was.
+const readTeam = async (): Promise<void> => {
+  try {
+    const team = await call('snapshot')
+    for (const event of newsOf(state, team)) {
+      apply(event)
+    }
+  } catch {
+    // The next news, or the next time the page opens, brings it.
+  }
+}
+
 // A message sent outside threads, in a conversation that answers in them: its thread opens when it
 // comes back from the core (a while at most, so one that never does doesn't open a later one).
 let openNext: { conversationId: string; until: number } | null = null
@@ -2231,7 +2245,7 @@ let openNext: { conversationId: string; until: number } | null = null
 // each call is a new send with an id of its own. Nothing here asks again by itself. `leave`: on PostgreSQL, the
 // person chose to send this message's pictures and PDFs to these agents (src/shared/agent-files.ts), or any file, when all
 // of them have a computer; left out, they go to nobody. It hears when the server refuses because the message calls
-// another agent. `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
+// another agent, and who answers here is read again. `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
 // request alone; apart from `leave`, and left out when not given. `searchWeb`: on PostgreSQL, those of the agents it
 // calls that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md).
 export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), leave?: FilesLeave, sharePersonalDocs = false, searchWeb = false): Promise<boolean> => {
@@ -2250,7 +2264,12 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   } catch (e) {
     if (openNext === opening) openNext = null
     if (e instanceof Refused && e.code === FILES_OTHER_AGENTS) {
-      leave?.refused()
+      void readTeam()
+      // The server's words already say that it wasn't sent.
+      if (leave?.refused(e.message) !== true) {
+        toast(e.message)
+      }
+      return false
     }
     if (!state.coreDown) toast(`${L('ui.store.iCouldntSendTheMessage')} ${e instanceof Error ? e.message : L('ui.store.tryAgain')}`)
     return false

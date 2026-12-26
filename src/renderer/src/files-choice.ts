@@ -19,10 +19,11 @@ export const stands = (chosen: FilesOffer, now: FilesOffer): boolean =>
 
 // The choice as it goes with a message: the agents the option named, and any
 // file or not. The server refuses a message that calls any other agent
-// (`FILES_OTHER_AGENTS`), and `refused` hears of it.
+// (`FILES_OTHER_AGENTS`), and `refused` hears why. It answers whether the
+// message field is there to say so.
 export interface FilesLeave {
   any: boolean;
-  refused: () => void;
+  refused: (why: string) => boolean;
   to: readonly string[];
 }
 

@@ -150,6 +150,8 @@ const submitAnswered = async (): Promise<void> => {
     await expect.poll(() => draftFor('ch1').read().sending).toBeFalsy()
   })
 }
+// Why the message was refused, in the field where the option is.
+const refusedHere = (): string | undefined => document.querySelector('.composer__bar .composer__refusal')?.textContent ?? undefined
 // What the page last said in passing.
 const told = (): string => stateNow().toasts.map(({ text }) => text).join(' ')
 const shareOf = (): Parameters<typeof sendMessage>[8] => sent[0]?.[8]
@@ -278,14 +280,63 @@ describe('sending pictures and PDFs to an agent', () => {
     await submitAnswered()
     expect(choice()?.checked).toBeFalsy()
     expect(draftFor('ch1').read()).toMatchObject({ items: [picture], text: '@lia look' })
-    // The server's words, which invite to choose again.
-    expect(told()).toContain('It calls others. Choose again.')
+    // The server's words, which invite to choose again, are by the option they are about, and nothing covers it.
+    expect(refusedHere()).toBe('It calls others. Choose again.')
+    expect(spoken()?.textContent).toBe('It calls others. Choose again.')
+    expect(told()).not.toContain('It calls others. Choose again.')
     // Sent again as it is, the files go to nobody.
     server.says = { result: null }
     await submitAnswered()
     expect(sent).toHaveLength(2)
     expect(sent[1]?.[8]).toBeUndefined()
     expect(sent[1]?.[7]).not.toBe(sent[0]?.[7])
+    expect(refusedHere()).toBeUndefined()
+  })
+
+  it.each([
+    ['the option is ticked again', tick],
+    ['the files change', async (): Promise<void> => {
+      await attachTo('ch1', [picture, pdf])
+    }]
+  ])('says why it was refused until %s, also once who it calls was read again', async (_how, done) => {
+    server.says = { code: FILES_OTHER_AGENTS, error: 'It calls others.' }
+    await attachTo('ch1', [picture])
+    await render('ch1', [lia])
+    await type('@lia look')
+    await tick()
+    await submitAnswered()
+    await agentsNow([{ ...lia, handle: 'old' }, { ...rex, handle: 'lia' }])
+    await type('@lia look here')
+    expect(named()).toBe(L('ui.postgresAgents.shareFiles', { name: 'Rex' }))
+    expect(choice()?.checked).toBeFalsy()
+    expect(refusedHere()).toBe('It calls others.')
+    await done()
+    expect(refusedHere()).toBeUndefined()
+    expect(spoken()?.textContent).toBe('')
+  })
+
+  it('says it in passing when the person already left that conversation, and by the option when they are back', async () => {
+    server.says = { code: FILES_OTHER_AGENTS, error: 'Refused while away.' }
+    await attachTo('ch1', [picture])
+    await render('ch1', [lia])
+    await type('@lia look')
+    await tick()
+    const field = await onField()
+    await act(async () => {
+      enter(field)
+      await expect.poll(() => server.asked.length).toBe(1)
+    })
+    await showDm()
+    await act(async () => {
+      server.asked.shift()?.()
+      await expect.poll(() => draftFor('ch1').read().sending).toBeFalsy()
+    })
+    expect(refusedHere()).toBeUndefined()
+    // Once: the server's words already say that it wasn't sent.
+    expect(stateNow().toasts.at(-1)?.text).toBe('Refused while away.')
+    await render('ch1', [lia])
+    expect(refusedHere()).toBe('Refused while away.')
+    expect(choice()?.checked).toBeFalsy()
   })
 
   it.each([
