@@ -15,6 +15,7 @@ import type {
   Result,
   Snapshot,
 } from "../src/shared/rpc";
+import type { UpdateState } from "../src/shared/types";
 
 const noop = (): void => {};
 const { document, window } = parseHTML(
@@ -113,6 +114,8 @@ const asked = vi.fn<typeof fetch>();
 const SERVED: Method[] = ["setMySeenVersion", "setMyTheme"];
 
 let root: Root;
+// The app around the page tells its version: read once, whoever opens first.
+let updated: (state: UpdateState) => void = noop;
 const wait = async (ms: number): Promise<void> => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -184,7 +187,9 @@ beforeEach(() => {
   Object.assign(window, {
     tucano: {
       onNavigate() {},
-      onUpdate() {},
+      onUpdate(apply: typeof updated) {
+        updated = apply;
+      },
       serverVersion: "0.9.0",
       updateState: async () =>
         await Promise.resolve({ status: "off", version: "0.9.0" }),
@@ -197,6 +202,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await leave();
+  updated({ status: "off", version: "0.9.0" });
   setServed({});
   field.value = "";
   for (const other of document.querySelectorAll("body > .modal")) {
@@ -241,11 +247,11 @@ describe("the news after an update, on PostgreSQL", () => {
   );
 
   it("are the server's in a desktop app newer than it", async () => {
-    Object.assign(window.tucano, {
-      updateState: async () =>
-        await Promise.resolve({ status: "idle", version: "0.10.0" }),
-    });
     await open({ seenVersion: "0.8.0" });
+    await act(async () => {
+      updated({ status: "idle", version: "0.10.0" });
+      await Promise.resolve();
+    });
     await wait(1000);
     expect(news()?.textContent).toContain("Now. What this server brought.");
     await close();
