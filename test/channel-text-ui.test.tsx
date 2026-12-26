@@ -362,6 +362,7 @@ describe("a channel's settings in its window, on PostgreSQL", () => {
 
   beforeEach(async () => {
     await begin([
+      "createChannel",
       "renameChannel",
       "setChannelAnswers",
       "setThreads",
@@ -434,6 +435,50 @@ describe("a channel's settings in its window, on PostgreSQL", () => {
     await inWindow.save();
     expect(sent()).toStrictEqual([
       ["renameChannel", { id: "c", label: "team", name: "team" }],
+    ]);
+  });
+
+  it("make a channel with all the person picked", async () => {
+    rpc.mockImplementation(async (method) => {
+      await Promise.resolve();
+      return method === "createChannel" ? "new" : undefined;
+    });
+    await alone();
+    await settle(() => {
+      store.openDialog({ kind: "new-channel" });
+      root.render(<Dialogs />);
+    });
+    await type(fields()[0], "deals");
+    await type(fields()[1], " Our deals ");
+    await type(fields()[2], "This week");
+    await click(L("ui.dialogs.inThreadsOnePerMessage"));
+    await click(L("ui.dialogs.createChannel"));
+    expect(
+      rpc.mock.calls.filter(([method]) => method === "createChannel")
+    ).toStrictEqual([
+      [
+        "createChannel",
+        {
+          label: "Our deals",
+          name: "deals",
+          threads: true,
+          topic: "This week",
+        },
+      ],
+    ]);
+  });
+
+  it("send only where the agent answers in a conversation with it", async () => {
+    await someoneElse({ id: "d", kind: "dm", name: "lia", owner: "ana" });
+    await settle(() => {
+      store.openDialog({ id: "d", kind: "settings" });
+      root.render(<Dialogs />);
+    });
+    expect(fields()).toStrictEqual([]);
+    await click(L("ui.dialogs.inThreadsOnePerMessage"));
+    await inWindow.save();
+    expect(sent()).toStrictEqual([
+      ["setThreads", { conversationId: "d", on: true }],
     ]);
   });
 
