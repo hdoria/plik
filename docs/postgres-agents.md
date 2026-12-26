@@ -128,6 +128,8 @@ The top has the look, the name, the role, the `@handle` and the button to messag
 
 Nothing changes on the server before **Save**, which is there on every tab while something is not saved. It sends `updateAgent` only the fields that changed, so another manager's change to a different field stays, and then each channel and skill that was switched. What is not saved lasts when the person goes to another screen and through a reload of the same tab, for the account that typed it. It goes away with **Discard**, when the tab closes, when someone else signs in there, or when the page learns that the device was signed out. A tab reloaded before the page learns of it drops it too, as the page to sign in opens. A save the server refuses keeps what was typed and says why.
 
+Whoever goes to another screen before the answer is told there: a note at the bottom names the agent, says why and leads back to it. The page then shows the reason beside what is still to save, until that is changed, discarded or saved again. The reason goes with the account and with the agent. It doesn't last through a reload, unlike what is still to save. The app reloads by itself when its line to the server comes back, so a save whose answer was lost with that line has no note, and what it sent may still show as not saved. If the agent's page is closed to them by the time of the answer, the note doesn't name the agent and has no way back.
+
 The address of an archived agent shows it as it is, with the button to reactivate it.
 
 The page adds no server method. It asks what the other screens ask, so the server applies the same access rules:
@@ -147,7 +149,7 @@ A row has a switch only for whoever may change it on its own screen: a [channel]
 - **A switch turned back while its save is on its way stays unsaved**, and so does the page: it doesn't say it was saved, and the next save undoes the first. The same goes when no answer says whether that save got there. If it was refused, or someone else already undid it, nothing is left to save.
 - **One refusal doesn't hold the others.** The page names what was refused and why, and that one stays unsaved. If the network goes, it sends nothing more, and what has no answer stays unsaved too. The same goes for one that wasn't on the page when its turn came, as when the skills are being read again: the page doesn't say it was saved.
 
-The code is in `src/renderer/src/components/PostgresAgentPage.tsx`, `AgentProfile.tsx` and `AgentPicks.tsx`, with what is not saved in `src/renderer/src/agent-edits.ts` and the channels and skills in `agent-picks.ts`. `test/postgres-agent-page-ui.test.tsx`, `test/postgres-agent-picks-ui.test.tsx`, `test/postgres-agent-identity-ui.test.tsx` and `test/agent-edits.test.ts` cover them without a database, and `test/postgres-web-agents-ui.test.ts` in Chromium.
+The code is in `src/renderer/src/components/PostgresAgentPage.tsx`, `AgentProfile.tsx` and `AgentPicks.tsx`, with what is not saved in `src/renderer/src/agent-edits.ts` and the channels and skills in `agent-picks.ts`. `test/postgres-agent-page-ui.test.tsx`, `test/postgres-agent-picks-ui.test.tsx`, `test/postgres-agent-identity-ui.test.tsx`, `test/postgres-agent-refused-away-ui.test.tsx` and `test/agent-edits.test.ts` cover them without a database, and `test/postgres-web-agents-ui.test.ts` in Chromium.
 
 ## Archiving and restoring an agent
 
