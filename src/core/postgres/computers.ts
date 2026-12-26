@@ -70,16 +70,12 @@ export interface ComputerUser {
   personId: string;
 }
 
-// The agents this person may have use one: someone here who may, agents that
-// may, and agents at work.
-async function agentsFor(c: PoolClient, personId: string): Promise<string[]> {
+// The agents this person may have use one: someone here who may, and agents
+// that may.
+async function allowedFor(c: PoolClient, personId: string): Promise<string[]> {
   const person = await presentPerson(c, personId);
   const holds = await permissionsIn(c, personId);
-  if (
-    person === undefined ||
-    !holds.includes("use_computers") ||
-    (await agentsPaused(c))
-  ) {
+  if (person === undefined || !holds.includes("use_computers")) {
     return [];
   }
   const allowed = await drizzleOn(c)
@@ -89,6 +85,10 @@ async function agentsFor(c: PoolClient, personId: string): Promise<string[]> {
     .where(isNull(agents.archivedAt));
   return allowed.map((a) => a.id).filter((id) => seesAgent(person, [], id));
 }
+
+// Those of them at work.
+const agentsFor = async (c: PoolClient, personId: string): Promise<string[]> =>
+  (await agentsPaused(c)) ? [] : await allowedFor(c, personId);
 
 const mayCompute = async (
   c: PoolClient,
@@ -397,7 +397,7 @@ export class PostgresComputers {
   }
 
   // Whether an answer may have the internet on its own, asked the same way. Away:
-  // it could, but no computer is connected now.
+  // it could, but no computer connected now has a way out.
   async network(
     c: PoolClient,
     who: ComputerUser
@@ -405,12 +405,20 @@ export class PostgresComputers {
     if (this.o.network !== true || !(await mayCompute(c, who))) {
       return "no";
     }
-    return this.o.runners.has(CODE) ? "yes" : "away";
+    return this.o.runners.has(CODE, true) ? "yes" : "away";
   }
 
-  // Whether one would open now for an answer to this person.
+  // The agents that may have it on theirs for this person, whatever keeps one
+  // from it for now: a pause, or no computer connected.
+  async onlineFor(c: PoolClient, personId: string): Promise<string[]> {
+    return this.o.network === true ? await allowedFor(c, personId) : [];
+  }
+
+  // Whether one with the internet would open now for an answer to this person.
   isFree(personId: string): boolean {
-    return !this.holdsOne(personId) && this.o.runners.withRoom(CODE).length > 0;
+    return (
+      !this.holdsOne(personId) && this.o.runners.withRoom(CODE, true).length > 0
+    );
   }
 
   private holdsOne(personId: string): boolean {
@@ -477,20 +485,21 @@ export class PostgresComputers {
     }
   ): Promise<Computer> {
     const { runners } = this.o;
-    let last = new JobError(runners.without(CODE));
-    for (const [runner, line] of runners.withRoom(CODE)) {
+    const network = o.network === true;
+    let last = new JobError(runners.without(CODE, network));
+    for (const [runner, line] of runners.withRoom(CODE, network)) {
       const computer = this.on(
         runner,
         line,
         async (c) =>
           (await mayCompute(c, who)) && (await (o.permit?.(c) ?? true)),
-        { ...o, network: o.network === true ? networkFor(who) : undefined }
+        { ...o, network: network ? networkFor(who) : undefined }
       );
       try {
         // oxlint-disable-next-line no-await-in-loop -- the next one only if this one had no room
         await computer.start(LIFE_MS);
         // oxlint-disable-next-line no-await-in-loop -- as above
-        await this.used(who, runner, o.network === true);
+        await this.used(who, runner, network);
         return computer;
       } catch (error) {
         computer.close();

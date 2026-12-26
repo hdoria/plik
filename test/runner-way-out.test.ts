@@ -1,7 +1,8 @@
-// Where a box with a network may go (src/runner/way-out.ts), with sites of this
-// machine in place of the internet's: what is checked, and in what order. The
-// server's side is in runner-line.test.ts, and a real box in
-// runner-docker.test.ts.
+// Where a box with a network may go: the link's side (src/runner/way-out.ts)
+// with the one that connects (src/runner/leading.ts), and sites of this machine
+// in place of the internet's. What is checked, and in what order. The server's
+// side is in runner-line.test.ts, a way out that was taken over in
+// runner-outs.test.ts, and real containers in runner-docker.test.ts.
 import { once } from "node:events";
 import { createServer as createSite } from "node:http";
 import type { IncomingMessage, Server as Site } from "node:http";
@@ -12,9 +13,10 @@ import { setTimeout } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { LeadingOptions } from "../src/runner/leading.ts";
 import { WayOut } from "../src/runner/way-out.ts";
 import type { WayOutOptions } from "../src/runner/way-out.ts";
-import { blocks } from "../src/shared/public-address.ts";
+import { wayOutFor } from "./helpers/runner-way-out.ts";
 
 // This machine, standing for the internet and for the inside.
 const PUBLIC = "127.0.0.1";
@@ -80,6 +82,7 @@ describe("the way out of a box", () => {
   let takes: ((call: Socket) => void)[];
   // How many calls the link left waiting.
   let left: number;
+  let closes: (() => void)[];
 
   const lookup = vi.fn<
     (host: string) => Promise<{ address: string; family: number }[]>
@@ -94,7 +97,18 @@ describe("the way out of a box", () => {
   // The server is on another address of this machine's.
   const kept = vi.fn<WayOutOptions["kept"]>();
 
-  const open = (o: Partial<WayOutOptions> = {}): WayOut => {
+  const open = async (
+    o: Partial<Omit<LeadingOptions, "leave"> & WayOutOptions> = {}
+  ): Promise<WayOut> => {
+    const { connectMs = 10_000, dial = connect, isPublic, ...more } = o;
+    const { close, out } = await wayOutFor("1", {
+      connectMs,
+      dial,
+      isPublic: isPublic ?? ((ip) => ip.startsWith("127.")),
+      lookup,
+    });
+    closes.push(close);
+    await out.open("env");
     const way = new WayOut({
       ask,
       call: async (signal) => {
@@ -111,10 +125,10 @@ describe("the way out of a box", () => {
           });
         });
       },
-      isPublic: (ip) => ip.startsWith("127."),
-      lookup,
+      env: "env",
       kept,
-      ...o,
+      out,
+      ...more,
     });
     ways.push(way);
     return way;
@@ -143,10 +157,11 @@ describe("the way out of a box", () => {
 
   beforeEach(async () => {
     [asked, ways, sockets, made, takes, left] = [[], [], [], [], [], 0];
+    closes = [];
     ask.mockReset().mockResolvedValue("yes");
     kept.mockReset().mockResolvedValue({
-      addresses: blocks([["127.0.0.9", 32]]),
       names: new Set(["popos.test"]),
+      ranges: [["127.0.0.9", 32]],
     });
     lookup.mockClear();
     box = createServer(
@@ -198,6 +213,9 @@ describe("the way out of a box", () => {
     for (const way of ways) {
       way.end();
     }
+    for (const close of closes) {
+      close();
+    }
     for (const one of sockets) {
       one.destroy();
     }
@@ -207,7 +225,7 @@ describe("the way out of a box", () => {
   });
 
   it("is a line to the place that was asked for, by the address that was checked", async () => {
-    const way = open();
+    const way = await open();
     await expect(connects("site.test")).resolves.toBe("HTTP/1.1 200 OK");
     expect(asked.map(({ url }) => url)).toStrictEqual(["/in"]);
     expect(ask.mock.calls).toStrictEqual([["site.test", port]]);
@@ -217,7 +235,7 @@ describe("the way out of a box", () => {
   });
 
   it("passes on a plain request, with the name that was asked about", async () => {
-    open();
+    await open();
     const said = await says(
       `POST http://site.test:${port}/a?b=1 HTTP/1.1\r\nHost: inside.test\r\nProxy-Authorization: secret\r\nX-Mine: 1\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello`
     );
@@ -239,7 +257,7 @@ describe("the way out of a box", () => {
     ["GET", 0, ""],
     ["POST", 5, "hello"],
   ])("says so when the site hangs up: %s", async (method, size, body) => {
-    open();
+    await open();
     const said = await says(
       `${method} http://site.test:${port}/hangs-up HTTP/1.1\r\nHost: x\r\nContent-Length: ${size}\r\n\r\n${body}`
     );
@@ -247,7 +265,7 @@ describe("the way out of a box", () => {
   });
 
   it.each(Object.keys(ODD))("outlives a site that says %s", async (path) => {
-    open();
+    await open();
     const said = await says(
       `GET http://site.test:${port}${path} HTTP/1.1\r\nHost: x\r\n\r\n`
     );
@@ -266,7 +284,7 @@ describe("the way out of a box", () => {
     ],
   ])("gives up on a site that never takes %s", async (_what, words) => {
     const dialed: Socket[] = [];
-    open({
+    await open({
       connectMs: 50,
       dial: () => {
         const silent = new Socket();
@@ -279,7 +297,7 @@ describe("the way out of a box", () => {
   });
 
   it("takes one request for each call, and asks nobody about the next", async () => {
-    open();
+    await open();
     const one = `POST http://site.test:${port}/one HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello`;
     const said = await says(
       `${one}GET http://other.test:${port}/two HTTP/1.1\r\nCookie: secret\r\n\r\n`
@@ -292,7 +310,7 @@ describe("the way out of a box", () => {
   });
 
   it("passes on pieces as they came, both ways", async () => {
-    open();
+    await open();
     const pieces = `${"1\r\na\r\n".repeat(2000)}0\r\n\r\n`;
     const said = await says(
       `POST http://site.test:${port}/ HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n${pieces}`
@@ -305,7 +323,7 @@ describe("the way out of a box", () => {
     ["a plain request", "GET http://[2606:4700::1111]/ HTTP/1.1"],
     ["a line", "CONNECT [2606:4700::1111]:80 HTTP/1.1"],
   ])("takes an address of the newer kind, for %s", async (_what, line) => {
-    open({
+    await open({
       dial: () => connect({ allowHalfOpen: true, port }),
       isPublic: () => true,
     });
@@ -317,7 +335,7 @@ describe("the way out of a box", () => {
   });
 
   it("reads a request however it is broken up", async () => {
-    open();
+    await open();
     const code = await calls();
     code.setNoDelay(true);
     const words = `POST http://site.test:${port}/ HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nhi`;
@@ -330,7 +348,7 @@ describe("the way out of a box", () => {
   });
 
   it("tells who waits to send the rest that they may", async () => {
-    open();
+    await open();
     const code = await calls();
     code.write(
       `POST http://site.test:${port}/ HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n`
@@ -343,7 +361,7 @@ describe("the way out of a box", () => {
   });
 
   it("leaves out what a site says before its answer", async () => {
-    open();
+    await open();
     const said = await says(
       `GET http://site.test:${port}/early HTTP/1.1\r\nHost: x\r\n\r\n`
     );
@@ -364,7 +382,7 @@ describe("the way out of a box", () => {
       raw.listen(0, "127.0.0.1");
       await once(raw, "listening");
       const dialled: Socket[] = [];
-      open({
+      await open({
         dial: (to) => {
           const one = connect(to);
           dialled.push(one);
@@ -405,7 +423,7 @@ describe("the way out of a box", () => {
 
   it("keeps little of what a site says while nobody reads it", async () => {
     const dialled: Socket[] = [];
-    open({
+    await open({
       dial: (to) => {
         const one = connect(to);
         dialled.push(one);
@@ -420,7 +438,7 @@ describe("the way out of a box", () => {
   });
 
   it("lets go of a site when whoever called is gone", async () => {
-    open();
+    await open();
     const code = await calls();
     code.write(
       `GET http://site.test:${port}/silent HTTP/1.1\r\nHost: x\r\n\r\n`
@@ -434,11 +452,74 @@ describe("the way out of a box", () => {
     });
   });
 
+  it("takes what the code still says to a site that said it all", async () => {
+    let heard = "";
+    const brief = createServer({ allowHalfOpen: true }, (line) => {
+      sockets.push(line);
+      line.on("data", (part) => {
+        heard += String(part);
+      });
+      line.end("all of it");
+    });
+    brief.listen(0, "127.0.0.1");
+    await once(brief, "listening");
+    await open();
+    const code = await calls();
+    code.write(
+      `CONNECT site.test:${portOf(brief)} HTTP/1.1\r\nHost: x\r\n\r\n`
+    );
+    // Reading it to its end any other way would close both ways.
+    let said = "";
+    code.on("data", (part) => {
+      said += String(part);
+    });
+    await once(code, "end");
+    expect(said).toMatch(/all of it$/u);
+    for (const word of ["one ", "two ", "three"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await setTimeout(400);
+      code.write(word);
+    }
+    code.end();
+    await soon(() => {
+      expect(heard).toBe("one two three");
+    });
+    brief.close();
+  });
+
+  it("lets go of a site that never hangs up when whoever called is gone", async () => {
+    const lines: Socket[] = [];
+    const mute = createServer({ allowHalfOpen: true }, (line) => {
+      sockets.push(line);
+      line.on("error", () => {});
+      lines.push(line.resume());
+    });
+    mute.listen(0, "127.0.0.1");
+    await once(mute, "listening");
+    const dialled: Socket[] = [];
+    await open({
+      dial: (to) => {
+        const one = connect(to);
+        dialled.push(one);
+        return one;
+      },
+    });
+    const code = await calls();
+    code.write(`CONNECT site.test:${portOf(mute)} HTTP/1.1\r\nHost: x\r\n\r\n`);
+    await once(code, "data");
+    expect(lines).toHaveLength(1);
+    code.resetAndDestroy();
+    await soon(() => {
+      expect(dialled[0]?.destroyed).toBeTruthy();
+    });
+    mute.close();
+  });
+
   it("says nothing to whoever runs the link, however much goes through", async () => {
     const told = vi.fn<(warning: Error) => void>();
     process.on("warning", told);
     try {
-      open();
+      await open();
       await Promise.all(
         Array.from({ length: 12 }, async () => await connects("site.test"))
       );
@@ -450,7 +531,7 @@ describe("the way out of a box", () => {
   });
 
   it("gives the place of a call to the next only after a while", async () => {
-    open();
+    await open();
     const from = Date.now();
     for (let n = 0; n < 100; n += 1) {
       // oxlint-disable-next-line no-await-in-loop -- one after the other
@@ -465,7 +546,7 @@ describe("the way out of a box", () => {
   });
 
   it("lets go of a call that nobody ends", async () => {
-    open();
+    await open();
     const code = await calls();
     code.write("GET / HTTP/1.1\r\n\r\n");
     code.resume();
@@ -478,7 +559,7 @@ describe("the way out of a box", () => {
   });
 
   it("refuses a request that has a length and comes in pieces", async () => {
-    open();
+    await open();
     await expect(
       says(
         `POST http://site.test:${port}/ HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n`
@@ -489,7 +570,7 @@ describe("the way out of a box", () => {
   });
 
   it("waits only so long for the head of a request, and not for what follows", async () => {
-    open({ headMs: 200 });
+    await open({ headMs: 200 });
     const code = await calls();
     code.write("GET http://site.test/ HTTP/1.1\r\nX: ");
     await expect(text(code)).resolves.toBe("");
@@ -512,7 +593,7 @@ describe("the way out of a box", () => {
           });
         })
     );
-    open();
+    await open();
     const words = "GET http://site.test/ HTTP/1.1\r\nHost: x\r\n\r\n";
     const some = await Promise.all(Array.from({ length: 12 }, calls));
     for (const code of some) {
@@ -543,7 +624,7 @@ describe("the way out of a box", () => {
   it("lets only so many wait to ask, gone or not", async () => {
     // oxlint-disable-next-line promise/avoid-new -- never answered
     ask.mockImplementation(async () => await new Promise(() => {}));
-    open();
+    await open();
     for (let n = 0; n < 40; n += 1) {
       // oxlint-disable-next-line no-await-in-loop -- one after the other
       const code = await calls();
@@ -557,7 +638,7 @@ describe("the way out of a box", () => {
   });
 
   it("follows no redirect, and asks again when the code does", async () => {
-    open();
+    await open();
     const said = await says(
       `GET http://site.test:${port}/away HTTP/1.1\r\nHost: site.test\r\nConnection: close\r\n\r\n`
     );
@@ -576,7 +657,7 @@ describe("the way out of a box", () => {
     ["the server, by a name that leads elsewhere from here", "popos.test"],
     ["the server, by its name with a dot at the end", "POPOS.test."],
   ])("doesn't lead to %s", async (_what, host) => {
-    const way = open();
+    const way = await open();
     await expect(connects(host)).resolves.toBe("HTTP/1.1 403 Forbidden");
     expect(way.told()).toMatchObject([{ why: "inside" }]);
     expect(asked).toHaveLength(0);
@@ -585,7 +666,7 @@ describe("the way out of a box", () => {
   it.each(["list", "port"] as const)(
     "doesn't even look up what the server refuses for its %s",
     async (why) => {
-      const way = open();
+      const way = await open();
       ask.mockResolvedValue(why);
       await expect(connects("site.test")).resolves.toBe(
         "HTTP/1.1 403 Forbidden"
@@ -602,7 +683,7 @@ describe("the way out of a box", () => {
   );
 
   it("leads nowhere when the server doesn't say, or nobody knows the name", async () => {
-    const way = open();
+    const way = await open();
     await expect(connects("unknown.test")).resolves.toContain("502");
     await expect(connects("nowhere.test")).resolves.toContain("502");
     ask.mockRejectedValue(new Error("The server didn't say"));
@@ -612,7 +693,7 @@ describe("the way out of a box", () => {
   });
 
   it("leads nowhere when the server's own address can't be told", async () => {
-    open();
+    await open();
     kept.mockRejectedValue(new Error("EAI_AGAIN"));
     await expect(connects("site.test")).resolves.toContain("502");
     expect(asked).toHaveLength(0);
@@ -639,7 +720,7 @@ describe("the way out of a box", () => {
     ],
     ["a head too long", "GET http://site.test/", `X: ${"a".repeat(40_000)}`],
   ])("takes no request with %s", async (_what, line, header = "X: y") => {
-    open();
+    await open();
     await expect(
       says(`${line} HTTP/1.1\r\nHost: x\r\n${header}\r\n\r\n`)
     ).resolves.toMatch(/^(?:HTTP\/1\.1 (?:400|502).*)?$/su);
@@ -657,7 +738,7 @@ describe("the way out of a box", () => {
           });
         })
     );
-    open();
+    await open();
     const all = Promise.all(
       ["a", "b", "c", "d", "e"].map(
         async (name) => await connects(`${name}.test`)
@@ -679,7 +760,7 @@ describe("the way out of a box", () => {
   });
 
   it("goes on for one call after another, with few of them waiting", async () => {
-    open();
+    await open();
     await soon(() => {
       expect(left).toBe(4);
     });
@@ -693,7 +774,7 @@ describe("the way out of a box", () => {
   });
 
   it("holds only so many calls at once", async () => {
-    open();
+    await open();
     for (let n = 0; n < 40; n += 1) {
       // oxlint-disable-next-line no-await-in-loop -- in order
       await calls();
@@ -710,7 +791,7 @@ describe("the way out of a box", () => {
 
   it("asks for a call again when the box couldn't leave one", async () => {
     let tries = 0;
-    open({
+    await open({
       call: async () => {
         tries += 1;
         return await Promise.reject(new Error("busy"));
@@ -722,7 +803,7 @@ describe("the way out of a box", () => {
   });
 
   it("ends once more went through than an environment may have", async () => {
-    const way = open({ most: 1_000_000 });
+    const way = await open({ most: 1_000_000 });
     const code = await calls();
     code.write(
       `CONNECT site.test:${port} HTTP/1.1\r\nHost: x\r\n\r\nGET /much HTTP/1.1\r\nHost: x\r\n\r\n`
@@ -734,7 +815,7 @@ describe("the way out of a box", () => {
   });
 
   it("counts what a plain request brings too", async () => {
-    const way = open({ most: 1_000_000 });
+    const way = await open({ most: 1_000_000 });
     const much = `GET http://site.test:${port}/much HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`;
     await says(much).catch(() => "");
     await expect(connects("site.test")).resolves.toContain("403");
@@ -742,7 +823,7 @@ describe("the way out of a box", () => {
   });
 
   it("cuts what is under way when it ends, and takes nothing more", async () => {
-    const way = open();
+    const way = await open();
     const code = await calls();
     code.write(
       `CONNECT site.test:${port} HTTP/1.1\r\nHost: x\r\n\r\nGET /wait HTTP/1.1\r\nHost: x\r\n\r\n`

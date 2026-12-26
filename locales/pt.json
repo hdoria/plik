@@ -9916,6 +9916,8 @@
   "ui.toolApprovals.cantUseText": "Um texto obrigatório está vazio, ou algum passou do tamanho.",
   "ui.toolApprovals.cantUseName": "O nome do canal precisa de pelo menos uma letra de A a Z, ou um número.",
   "ui.toolApprovals.editedNow": "Você mudou o texto. Se aprovar, ele vai exatamente como está aqui.",
+  "ui.toolApprovals.cantApproveNow": "Por enquanto não dá para aprovar. Mudou algo de que isto depende, como o seu acesso ou o do agente. Se continuar assim, peça de novo ao agente.",
+  "ui.toolApprovals.cantApprovePaused": "Os agentes estão pausados. Dá para aprovar quando eles voltarem, se ainda houver prazo.",
   "ui.toolApprovals.undoEdit": "Desfazer minhas mudanças",
   "ui.toolApprovals.discard": "Descartar",
   "ui.toolApprovals.discardTitle": "Descartar o que você escreveu?",

@@ -55,6 +55,8 @@ export type BoxStanding = (typeof BOX_STANDINGS)[number];
 export interface BoxState {
   kind: BoxKind;
   name: string;
+  // It has a way out (out.ts). A link from before it said so has none.
+  network?: true;
   standing: BoxStanding;
 }
 
@@ -124,7 +126,7 @@ const stateOf = (v: unknown): BoxState | undefined => {
   const { kind, name } = v;
   const standing = BOX_STANDINGS.find((s) => s === v.standing);
   return isBoxKind(kind) && name.length <= WIRE.name && standing !== undefined
-    ? { kind, name, standing }
+    ? { kind, name, standing, ...(v.network === true ? { network: true } : {}) }
     : undefined;
 };
 

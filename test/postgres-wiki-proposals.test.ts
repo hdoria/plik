@@ -659,6 +659,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query("UPDATE agents SET wiki = 'none' WHERE id = $1", [
         d.agent.id,
       ]);
+      const views = await d.page.call<AgentReplyView[]>("agentReplies", {
+        conversationId: d.dm,
+      });
+      expect(views.find((v) => v.proposal?.id === card.id)).toMatchObject({
+        approvalUnavailable: true,
+        proposal: { status: "pending" },
+      });
       await decide(d.page, card.id);
       await expect(status(card.id)).resolves.toBe("revoked");
       await expect(pageAt(d.page, "Pears")).resolves.toBeNull();

@@ -84,7 +84,7 @@ export class FakeBox implements AnyBox {
   // How many times the link asked for a call of the code's.
   outs = 0;
   // The link's calls that wait for the code to say something.
-  private readonly lines: ((call: Socket) => void)[] = [];
+  private lines: ((call: Socket) => void)[] = [];
 
   async open(env: string, _lifeMs = 0, network = false): Promise<void> {
     if (this.env !== undefined) {
@@ -157,6 +157,7 @@ export class FakeBox implements AnyBox {
     return await new Promise((resolve, reject) => {
       this.lines.push(resolve);
       signal.addEventListener("abort", () => {
+        this.lines = this.lines.filter((one) => one !== resolve);
         reject(new BoxError("away"));
       });
     });

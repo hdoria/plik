@@ -3742,10 +3742,13 @@ p.group-start__title {
   line-height: 1.45;
   color: var(--text-3);
   opacity: 0;
-  transition: opacity var(--dur-slow) var(--ease-out);
+  /* See-through alone, a screen reader would read it from the start, and say nothing when it comes in. */
+  visibility: hidden;
+  transition: opacity var(--dur-slow) var(--ease-out), visibility var(--dur-slow) var(--ease-out);
 }
 .boot-wait.is-slow .boot-wait__slow {
   opacity: 1;
+  visibility: visible;
 }
 @keyframes boot-in {
   from {
@@ -18210,7 +18213,7 @@ button.agent-card__now:hover {
 .rt-bar .grow {
   flex: 1;
 }
-.rt-bar + .rt-older {
+.rt-bar ~ .rt-older {
   margin: 0 32px 12px;
 }
 .rt-bar__range {

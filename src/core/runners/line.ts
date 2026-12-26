@@ -102,13 +102,21 @@ export class RunnerLine {
     return this.held.has(env);
   }
 
-  // Boxes that could take one more environment, as far as is known here.
-  free(kind: BoxKind): number {
+  // Boxes that could take one more environment, as far as is known here. With a
+  // network, only one that has a way out may.
+  free(kind: BoxKind, network = false): number {
     const open = [...this.held.values()].filter((h) => h.kind === kind);
     const usable = this.boxes.filter(
       (b) => b.kind === kind && b.standing === "closed"
     );
-    return usable.length - open.length;
+    const all = usable.length - open.length;
+    return network
+      ? Math.min(
+          all,
+          usable.filter((b) => b.network === true).length -
+            open.filter((h) => h.reach !== undefined).length
+        )
+      : all;
   }
 
   // ---------- the link ----------
