@@ -26,6 +26,8 @@ export type JoinProblem =
         | "late"
         /** Nobody knows if they came in: another code tells. */
         | "maybe-in"
+        /** The link's address leads to another one, where the app doesn't go. */
+        | "moved"
         | "no-answer"
         | "no-email"
         | "no-tries"
@@ -60,6 +62,11 @@ export class JoinDesk {
   /** Something is on its way: nothing else goes. */
   busy = false;
   problem: JoinProblem | null = null;
+  /**
+   * The field to go to: what the person did led to its step. Null when they are
+   * already there, or when there is something to read first.
+   */
+  next: "code" | "email" | "name" | null = null;
   /** The invite is another one by now, and waits for another yes. */
   changed = false;
   /** Whose Tucano it is; null until the server says. */
@@ -82,8 +89,6 @@ export class JoinDesk {
   #link: Pairing.Invited | null = null;
   /** The secret of this request. It goes back as it came, and nowhere else. */
   #flow: string | null = null;
-  /** The server said which kind of link it is. */
-  #read = false;
   /** The address a yes went for, whose answer never came: it may have an account here by now. */
   #unsure: string | null = null;
   /** The invite is spent, maybe by them: a code goes to the email they type, without it. */
@@ -100,14 +105,18 @@ export class JoinDesk {
     this.#now = now;
   }
 
-  /** Reads the invite, which spends nothing. */
+  /** Reads the invite, which spends nothing. Until the server says what it is, nothing is asked, and it may be read again. */
   async open(): Promise<void> {
     if (this.step !== "reading" || this.busy) {
       return;
     }
     await this.#ask(async () => {
       const info = await this.#door.read();
-      this.#told(info === "too-many" ? null : info);
+      if (info === null || typeof info === "string") {
+        this.#lost(info ?? "unreachable");
+      } else {
+        this.#told(info);
+      }
     });
   }
 
@@ -117,18 +126,6 @@ export class JoinDesk {
       return null;
     }
     return await this.#ask(async () => {
-      if (!this.#read) {
-        // A link for several people takes no name yet: which one is it?
-        const info = await this.#door.read();
-        if (info === null || info === "too-many") {
-          this.#lost(info ?? "unreachable");
-          return null;
-        }
-        this.#told(info);
-        if (this.step !== "one") {
-          return null;
-        }
-      }
       try {
         return { joined: true, key: await this.#door.joinOne(name.trim()) };
       } catch (error) {
@@ -170,6 +167,7 @@ export class JoinDesk {
     if (asked && !this.busy) {
       this.changed = false;
       this.#restart(null);
+      this.next = this.step === "email" ? "email" : null;
       this.#redraw();
     }
   }
@@ -196,6 +194,7 @@ export class JoinDesk {
         this.suggested = used.invited.name;
         this.#unsure = null;
         this.step = "name";
+        this.next = "name";
       } else if (used.status === "wrong" && used.left > 0) {
         this.problem = { kind: "wrong", left: used.left };
       } else if (used.status === "wrong") {
@@ -228,7 +227,7 @@ export class JoinDesk {
         this.#unsure = null;
         this.changed = true;
       } else if (joined.status !== "refused") {
-        if (joined.status === "unreachable") {
+        if (joined.status !== "too-many") {
           this.#unsure = this.email.toLowerCase();
         }
         this.#lost(joined.status);
@@ -258,6 +257,7 @@ export class JoinDesk {
     this.busy = true;
     this.problem = null;
     this.changed = false;
+    this.next = null;
     this.#redraw();
     try {
       return await what();
@@ -270,12 +270,9 @@ export class JoinDesk {
   }
 
   /** What the server said of the invite. Only here is it decided whether it asks for a code: the rest goes by `step`. */
-  #told(info: Pairing.InviteInfo | null): void {
-    this.#read = info !== null;
-    this.owner = info?.owner ?? "";
-    this.suggested = info?.name ?? null;
-    const shared = info?.shared ?? null;
-    const own = info?.own ?? null;
+  #told({ name, own, owner, shared }: Pairing.InviteInfo): void {
+    this.owner = owner;
+    this.suggested = name;
     if (shared === "stopped") {
       this.#stop();
       return;
@@ -312,21 +309,22 @@ export class JoinDesk {
       this.#flow = asked.flow ?? this.#flow;
       this.email = email;
       this.resendAt = this.#now() + asked.resendIn * 1000;
+      this.next = this.step === "code" ? null : "code";
       this.step = "code";
     } else if (asked.status === "limited") {
       const minutes = Math.max(1, Math.ceil(asked.retryIn / 60));
       this.problem = { kind: "limited", minutes };
     } else if (asked.status === "closed") {
       this.#stop();
-    } else if (asked.status === "unreachable" || asked.status === "too-many") {
-      this.#lost(asked.status);
     } else {
-      this.problem = { kind: asked.status };
+      this.#lost(asked.status);
     }
   }
 
-  #lost(status: "too-many" | "unreachable"): void {
-    this.problem = { kind: status === "too-many" ? status : "no-answer" };
+  #lost(
+    status: "bad-email" | "moved" | "no-email" | "too-many" | "unreachable"
+  ): void {
+    this.problem = { kind: status === "unreachable" ? "no-answer" : status };
   }
 
   /** From the start again: this request is over. */

@@ -79,7 +79,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
     }
   }
   const go: Record<JoinStep, { title: string; ready: boolean; act: () => void }> = {
-    reading: { title: t('Entrar no time'), ready: false, act: () => {} },
+    reading: { title: desk.problem === null ? t('Entrar no time') : t('Tentar de novo'), ready: desk.problem !== null, act: () => void desk.open() },
     one: { title: t('Entrar no time'), ready: name.trim().length > 0, act: () => void enter(desk.joinOne(name)) },
     confirm: { title: t('Receber código'), ready: true, act: () => void desk.confirm() },
     email: { title: t('Receber código'), ready: email.trim().length > 0, act: () => void desk.sendCode(email) },
@@ -89,7 +89,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
   }
   const { title, ready, act } = go[step]
   const heading: Record<JoinStep, string> = {
-    reading: t('Carregando…'),
+    reading: desk.problem === null ? t('Carregando…') : t('Não deu pra conectar'),
     one: t('Como te chamam?'),
     confirm: t('Confirme seu e-mail'),
     email: t('E-mail'),
@@ -150,12 +150,14 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
             <Text accessibilityRole="header" style={[display(30, 'black'), { color: T.text }]}>{heading[step]}</Text>
             {text[step] !== null ? <Text style={[body(15), { color: T.text2, paddingTop: 8 }]}>{text[step]}</Text> : null}
           </View>
+          {/* A field is gone to only as it comes, so nobody who is typing is taken from theirs. */}
           {step === 'email' ? (
-            <BigField placeholder={t('E-mail')} value={email} onValueChange={setEmail} style={{ marginTop: 18 }} capitalization="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" editable={!busy} imeAction="go" onDone={act} />
+            <BigField autoFocus={desk.next === 'email'} placeholder={t('E-mail')} value={email} onValueChange={setEmail} style={{ marginTop: 18 }} capitalization="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" editable={!busy} imeAction="go" onDone={act} />
           ) : null}
           {step === 'code' ? (
             <>
               <BigField
+                autoFocus={desk.next === 'code'}
                 placeholder={t('Os 6 dígitos do e-mail')}
                 accessibilityLabel={t('Código')}
                 value={code}
@@ -173,7 +175,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
               {codeTo === null ? startAgain : null}
             </>
           ) : null}
-          {naming ? <BigField placeholder={t('Seu nome')} value={name} onValueChange={setName} style={{ marginTop: 18 }} imeAction="go" onDone={act} /> : null}
+          {naming ? <BigField autoFocus={desk.next === 'name'} placeholder={t('Seu nome')} value={name} onValueChange={setName} style={{ marginTop: 18 }} imeAction="go" onDone={act} /> : null}
 
           {naming ? (
             <>
@@ -267,6 +269,8 @@ function problemWords(p: JoinProblem): string {
       return t('Esse convite já foi usado ou passou do prazo. Peça um novo a quem te convidou.')
     case 'too-many':
       return t('Tentativas demais. Espere uns minutos e tente de novo.')
+    case 'moved':
+      return t('O endereço deste link leva a outro lugar, e o app não segue para lá. Peça um link com o endereço certo, ou tente em outra rede.')
     case 'no-answer':
       return t('Não consegui falar com o seu Tucano. Confira a internet e tente de novo.')
   }
@@ -275,7 +279,7 @@ function problemWords(p: JoinProblem): string {
 /** Who invited, to where, and what they come in as when the link says it: the dark card. */
 function Invitation({ pairing, desk, top }: { pairing: Pairing; desk: JoinDesk; top: number }) {
   const T = useTheme()
-  const { owner, invited, step } = desk
+  const { owner, invited, step, problem } = desk
   const by = step === 'stopped' ? null : invited !== null ? invited.by : owner
   const joinsAs = invited?.joinsAs ?? null
   const line = by != null && by.length > 0 ? t('%@ te chamou pro time', by) : owner == null || step === 'stopped' ? t('Convite pro time') : t('Você foi convidado pro time')
@@ -291,17 +295,14 @@ function Invitation({ pairing, desk, top }: { pairing: Pairing; desk: JoinDesk; 
           <Image source={toucan} contentFit="cover" style={{ width: 34, height: 34, borderRadius: 17 }} />
         )}
         {/* Still asking the server: a placeholder's look. */}
-        <Text style={[body(15), { color: alpha(T.onInk, owner == null ? 0.35 : 0.78), flexShrink: 1 }]}>{line}</Text>
+        <Text style={[body(15), { color: alpha(T.onInk, owner == null && problem === null ? 0.35 : 0.78), flexShrink: 1 }]}>{line}</Text>
       </View>
       <View style={{ gap: 4 }}>
-        <Text numberOfLines={2} ellipsizeMode="tail" style={[display(30, 'black'), { color: T.onInk }]}>
+        {/* The address is never cut: its end says whose server it is. */}
+        <Text {...(owner != null ? { numberOfLines: 2, ellipsizeMode: 'tail' } : {})} style={[display(30, 'black'), { color: T.onInk }]}>
           {title}
         </Text>
-        {owner != null ? (
-          <Text numberOfLines={1} ellipsizeMode="tail" style={[body(14), { color: alpha(T.onInk, 0.6) }]}>
-            {pairing.name}
-          </Text>
-        ) : null}
+        {owner != null ? <Text style={[body(14), { color: alpha(T.onInk, 0.6) }]}>{pairing.name}</Text> : null}
         {joinsAs !== null ? <Text style={[body(15), { color: alpha(T.onInk, 0.78), paddingTop: 6 }]}>{joinsAs}</Text> : null}
       </View>
     </View>

@@ -5,10 +5,11 @@
  * - `xhrHttp`: React Native. XMLHttpRequest for both: RN's fetch can't read a body as it comes,
  *   but its XHR grows `responseText` as the bytes arrive (onprogress / readyState 3), which is how
  *   a stream is read there. Certificate pinning is below it, in the native OkHttp (Pin).
+ * - `phoneHttp`: the app's: xhrHttp, and for a request that stays at its address the fetch that can (Expo's).
  * - `fetchHttp`: node (the tests): fetch, and the body's ReadableStream for the stream.
  *
  * `Http.default` is the one a Link or a Pairing uses when it isn't given one: the app sets it at
- * start (`Http.setDefault(xhrHttp)`); unset, it's xhrHttp where there is an XMLHttpRequest, else fetchHttp.
+ * start (`Http.setDefault(phoneHttp(fetch))`); unset, it's xhrHttp where there is an XMLHttpRequest, else fetchHttp.
  *
  * A request that gets no answer at all (no network, refused, timed out, aborted) rejects, with
  * whatever error the platform gave; any status is an answer.
@@ -27,6 +28,8 @@ export interface HttpRequest {
   signal?: AbortSignal
   /** How the answer's body is read: text (default) or bytes. */
   as?: 'text' | 'bytes'
+  /** `manual`: it stays at its address, and a redirect is the answer (its 3xx status). None: redirects are followed. */
+  redirect?: 'manual'
 }
 
 export interface HttpResponse {
@@ -166,9 +169,15 @@ function fetchBody(body: HttpBody | null | undefined): BodyInit | undefined {
   return body as BodyInit
 }
 
-/** Node (and any platform with a streaming fetch): fetch, and the body's reader for the stream. */
-export const fetchHttp: Http = {
-  async request(req) {
+/** As much of a fetch as a request takes. */
+export type Fetch = (
+  url: string,
+  init: { method: string; headers?: Record<string, string>; body?: BodyInit; signal: AbortSignal; redirect: 'follow' | 'manual' },
+) => Promise<Pick<Response, 'status' | 'text' | 'arrayBuffer'>>
+
+const requestBy =
+  (fetch: Fetch): Http['request'] =>
+  async (req) => {
     const controller = new AbortController()
     const onAbort = () => controller.abort()
     req.signal?.addEventListener('abort', onAbort, { once: true })
@@ -180,7 +189,7 @@ export const fetchHttp: Http = {
         headers: req.headers,
         body: fetchBody(req.body),
         signal: controller.signal,
-        redirect: 'follow',
+        redirect: req.redirect ?? 'follow',
       })
       if (req.as === 'bytes') return { status: r.status, text: '', bytes: new Uint8Array(await r.arrayBuffer()) }
       return { status: r.status, text: await r.text(), bytes: new Uint8Array(0) }
@@ -188,7 +197,11 @@ export const fetchHttp: Http = {
       if (timer !== null) clearTimeout(timer)
       req.signal?.removeEventListener('abort', onAbort)
     }
-  },
+  }
+
+/** Node (and any platform with a streaming fetch): fetch, and the body's reader for the stream. */
+export const fetchHttp: Http = {
+  request: requestBy((url, init) => fetch(url, init)),
 
   async stream(req) {
     const controller = new AbortController()
@@ -240,6 +253,8 @@ const STREAM_LIMIT = 8 * 1024 * 1024
  */
 export const xhrHttp: Http = {
   request(req) {
+    // RN's networking gives it no way to stop at a redirect (NetworkingModule.kt): it doesn't go at all.
+    if (req.redirect !== undefined) return Promise.reject(new HttpError('redirects are followed here'))
     return new Promise<HttpResponse>((resolve, reject) => {
       const x = new XMLHttpRequest()
       x.open(req.method ?? 'GET', req.url, true)
@@ -329,4 +344,20 @@ export const xhrHttp: Http = {
       x.send()
     })
   },
+}
+
+/**
+ * The app's: XMLHttpRequest for everything but what stays at its address, which goes by `fetch`. It has to be Expo's: its
+ * native side stops OkHttp at the redirect, on a client made as the others are, pins and all. RN's own fetch is
+ * XMLHttpRequest underneath, and lets the option pass unheard.
+ */
+export const phoneHttp = (fetch: Fetch): Http => {
+  const staying = requestBy(fetch)
+  return {
+    ...xhrHttp,
+    request(req) {
+      const by = req.redirect === undefined ? xhrHttp.request : staying
+      return by(req)
+    },
+  }
 }

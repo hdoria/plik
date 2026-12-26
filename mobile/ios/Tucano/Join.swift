@@ -92,8 +92,17 @@ struct InviteSheet: View {
         .task { await desk.open() }
         .onDisappear { desk.close() }
         .onChange(of: desk.suggested) { if name.isEmpty, let suggested = desk.suggested { name = suggested } }
-        .onChange(of: desk.step) { if desk.step != .code { code = "" } } // only while it is asked for
-        .announces(said)
+        .onChange(of: desk.step) {
+            if desk.step != .code { code = "" } // only while it is asked for
+            // The field of the step before is gone: nobody is typing.
+            switch desk.next {
+            case .email: focus = .email
+            case .code: focus = .code
+            case .name: focus = .name
+            case nil: break
+            }
+        }
+        .announces(said, first: true)
     }
 
     /// What a screen reader hears when it changes: what went wrong, an invite that changed, or the next step.
@@ -106,7 +115,7 @@ struct InviteSheet: View {
 
     private var heading: String {
         switch desk.step {
-        case .reading: String(localized: "Carregando…")
+        case .reading: desk.problem == nil ? String(localized: "Carregando…") : String(localized: "Não deu pra conectar")
         case .one, .name: String(localized: "Como te chamam?")
         case .confirm: String(localized: "Confirme seu e-mail")
         case .email: String(localized: "E-mail")
@@ -134,6 +143,7 @@ struct InviteSheet: View {
 
     private var button: String {
         switch desk.step {
+        case .reading where desk.problem != nil: String(localized: "Tentar de novo")
         case .reading, .one, .name: String(localized: "Entrar no time")
         case .confirm, .email: String(localized: "Receber código")
         case .code: String(localized: "Entrar")
@@ -143,7 +153,7 @@ struct InviteSheet: View {
 
     private var ready: Bool {
         switch desk.step {
-        case .reading: false
+        case .reading: desk.problem != nil
         case .one, .name: !filled(name).isEmpty
         case .email: !filled(email).isEmpty
         case .code: code.count == JoinDesk.codeLength
@@ -157,7 +167,7 @@ struct InviteSheet: View {
         guard ready else { return }
         focus = nil
         switch desk.step {
-        case .reading: break
+        case .reading: Task { await desk.open() }
         case .one: enter { await desk.joinOne(name) }
         case .confirm: Task { await desk.confirm() }
         case .email: Task { await desk.sendCode(email) }
@@ -260,15 +270,16 @@ struct InviteSheet: View {
                     Image("Toucan").resizable().scaledToFill().frame(width: 34, height: 34).clipShape(Circle()).accessibilityHidden(true)
                     Text(by == nil ? String(localized: "Convite pro time") : String(localized: "Você foi convidado pro time"))
                         .font(.system(size: 15)).foregroundStyle(Theme.onInk.opacity(0.78))
-                        .redacted(reason: owner == nil ? .placeholder : [])
+                        .redacted(reason: owner == nil && desk.problem == nil ? .placeholder : [])
                 }
             }
-            // The invite tells only who owns it: "Tucano de Eduardo", and where it runs, smaller.
+            // The invite tells only who owns it: "Tucano de Eduardo", and where it runs, smaller. The address
+            // is never cut: its end says whose server it is.
             VStack(alignment: .leading, spacing: 4) {
                 Text(owner.map { $0.isEmpty ? String(localized: "Um Tucano") : String(localized: "Tucano de \($0)") } ?? pairing.name)
                     .font(.display(30, .black)).foregroundStyle(Theme.onInk)
-                    .lineLimit(2).minimumScaleFactor(0.55)
-                if owner != nil { Text(pairing.name).font(.system(size: 14)).foregroundStyle(Theme.onInk.opacity(0.6)).lineLimit(1) }
+                    .lineLimit(owner == nil ? nil : 2).minimumScaleFactor(0.55)
+                if owner != nil { Text(pairing.name).font(.system(size: 14)).foregroundStyle(Theme.onInk.opacity(0.6)).fixedSize(horizontal: false, vertical: true) }
                 if let joinsAs = desk.invited?.joinsAs {
                     Text(verbatim: joinsAs).font(.system(size: 15)).foregroundStyle(Theme.onInk.opacity(0.78))
                         .fixedSize(horizontal: false, vertical: true).padding(.top, 6)

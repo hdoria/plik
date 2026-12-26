@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { View } from 'react-native'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
+import { fetch } from 'expo/fetch'
 import { StatusBar } from 'expo-status-bar'
-import { Http, xhrHttp } from './src/core/Http'
+import { Http, phoneHttp } from './src/core/Http'
 import { Links, useAppearance } from './src/app/Links'
 import { Notifications } from './src/app/Notifications'
 import { installPlatform } from './src/app/Platform'
@@ -15,7 +16,7 @@ import { ThemeProvider, useTheme, useTucanoFonts } from './src/ui/Theme'
 
 // What the core needs from the phone (MainActivity.onCreate): its HTTP, the pins of the computers
 // at home, its words in the app's language.
-Http.setDefault(xhrHttp)
+Http.setDefault(phoneHttp(fetch))
 installPlatform()
 installCoreTranslation()
 

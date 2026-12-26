@@ -13,6 +13,7 @@ public final class JoinDesk: CustomReflectable {
     /// What went wrong, for the screen to say.
     public enum Problem: Equatable, Sendable {
         case badEmail, noEmail, noAnswer, tooMany
+        case moved // the link's address leads to another one, where the app doesn't go
         case late // the code is past its time, or was used
         case noTries
         case maybeIn // nobody knows if they came in: another code tells
@@ -21,6 +22,9 @@ public final class JoinDesk: CustomReflectable {
         case wrong(left: Int)
         case said(String)
     }
+
+    /// A field of the screen.
+    public enum Field: Sendable { case email, code, name }
 
     /// They are in: the key of this phone's own. `joined`: they came in now, and not to an account they had.
     public struct CameIn: Equatable, Sendable {
@@ -36,6 +40,9 @@ public final class JoinDesk: CustomReflectable {
     /// Something is on its way: nothing else goes.
     public private(set) var busy = false
     public private(set) var problem: Problem?
+    /// The field to go to: what the person did led to its step. nil when they are already there, or when there is
+    /// something to read first.
+    public private(set) var next: Field?
     /// The invite is another one by now, and waits for another yes.
     public private(set) var changed = false
     /// Whose Tucano it is; nil until the server says.
@@ -55,8 +62,6 @@ public final class JoinDesk: CustomReflectable {
     @ObservationIgnored private var link: Pairing.Invited?
     /// The secret of this request. It goes back as it came, and nowhere else.
     @ObservationIgnored private var flow: String?
-    /// The server said which kind of link it is.
-    @ObservationIgnored private var known = false
     /// The address a yes went for, whose answer never came: it may have an account here by now.
     @ObservationIgnored private var unsure: String?
     /// The invite is spent, maybe by them: a code goes to the email they type, without it.
@@ -78,11 +83,16 @@ public final class JoinDesk: CustomReflectable {
     // The request's secret is in it: never in a log.
     public nonisolated var customMirror: Mirror { Mirror(self, children: [:]) }
 
-    /// Reads the invite, which spends nothing.
+    /// Reads the invite, which spends nothing. Until the server says what it is, nothing is asked, and it may be read again.
     public func open() async {
         guard step == .reading else { return }
         _ = await asking {
-            if case .told(let info) = await door.read() { told(info) } else { told(nil) }
+            switch await door.read() {
+            case .told(let info): told(info)
+            case .moved: problem = .moved
+            case .tooMany: problem = .tooMany
+            case .unreachable: problem = .noAnswer
+            }
             return nil
         }
     }
@@ -92,16 +102,6 @@ public final class JoinDesk: CustomReflectable {
         let name = name.trimmed
         guard step == .one, !name.isEmpty else { return nil }
         return await asking {
-            if !known {
-                // A link for several people takes no name yet: which one is it?
-                switch await door.read() {
-                case .told(let info): told(info)
-                case .tooMany: problem = .tooMany
-                case .unreachable: problem = .noAnswer
-                }
-                guard known else { return nil }
-                guard step == .one else { return nil }
-            }
             do {
                 return CameIn(key: try await door.joinOne(name), joined: true)
             } catch {
@@ -141,6 +141,7 @@ public final class JoinDesk: CustomReflectable {
         guard step == .code || step == .name, !busy else { return }
         changed = false
         restart(nil)
+        next = step == .email ? .email : nil
     }
 
     /// The code. Someone who has an account here is in with it.
@@ -158,10 +159,12 @@ public final class JoinDesk: CustomReflectable {
                 suggested = said.name
                 unsure = nil
                 step = .name
+                self.next = .name
             case .wrong(let left) where left > 0: problem = .wrong(left: left)
             case .wrong: restart(.noTries)
             case .gone: restart(.late)
             case .closed: stop()
+            case .moved: problem = .moved
             case .tooMany: problem = .tooMany
             case .unreachable: problem = .noAnswer
             }
@@ -186,6 +189,9 @@ public final class JoinDesk: CustomReflectable {
             case .refused where unsure != nil: restart(.maybeIn)
             case .refused(let why): problem = .said(why)
             case .tooMany: problem = .tooMany
+            case .moved:
+                unsure = email.lowercased()
+                problem = .moved
             case .unreachable:
                 unsure = email.lowercased()
                 problem = .noAnswer
@@ -205,22 +211,22 @@ public final class JoinDesk: CustomReflectable {
         busy = true
         problem = nil
         changed = false
+        next = nil
         defer { busy = false }
         return await what()
     }
 
     /// What the server said of the invite. Only here is it decided whether it asks for a code: the rest goes by `step`.
-    private func told(_ info: Pairing.InviteInfo?) {
-        known = info != nil
-        owner = info?.owner ?? ""
-        suggested = info?.name
-        codeTo = info?.own?.codeTo
-        switch info?.shared {
+    private func told(_ info: Pairing.InviteInfo) {
+        owner = info.owner
+        suggested = info.name
+        codeTo = info.own?.codeTo
+        switch info.shared {
         case .stopped:
             stop()
             return
         case .open(let said): invited = said
-        case nil: invited = info?.own?.invited
+        case nil: invited = info.own?.invited
         }
         link = invited
         step = invited == nil ? .one : start
@@ -248,10 +254,12 @@ public final class JoinDesk: CustomReflectable {
             flow = next ?? flow
             email = to
             resendAt = now().addingTimeInterval(resendIn)
+            self.next = step == .code ? nil : .code
             step = .code
         case .limited(let retryIn): problem = .limited(minutes: max(1, Int((retryIn / 60).rounded(.up))))
         case .closed: stop()
         case .badEmail: problem = .badEmail
+        case .moved: problem = .moved
         case .noEmail: problem = .noEmail
         case .tooMany: problem = .tooMany
         case .unreachable: problem = .noAnswer
@@ -288,6 +296,7 @@ public extension JoinDesk.Problem {
         case .maybeIn: String(localized: "Uma resposta se perdeu, e você pode já ter entrado. Peça outro código para o mesmo e-mail: se você já entrou, ele abre a sua conta.", bundle: bundle)
         case .used: String(localized: "Esse convite já foi usado ou passou do prazo. Peça um novo a quem te convidou.", bundle: bundle)
         case .tooMany: String(localized: "Tentativas demais. Espere uns minutos e tente de novo.", bundle: bundle)
+        case .moved: String(localized: "O endereço deste link leva a outro lugar, e o app não segue para lá. Peça um link com o endereço certo, ou tente em outra rede.", bundle: bundle)
         case .noAnswer: String(localized: "Não consegui falar com o seu Tucano. Confira a internet e tente de novo.", bundle: bundle)
         }
     }

@@ -10079,6 +10079,22 @@
         }
       }
     },
+    "O endereço deste link leva a outro lugar, e o app não segue para lá. Peça um link com o endereço certo, ou tente em outra rede.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This link's address leads somewhere else, and the app doesn't follow it there. Ask for a link with the right address, or try another network."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O endereço deste link leva a outro lugar, e o app não segue para lá. Peça um link com o endereço certo, ou tente em outra rede."
+          }
+        }
+      }
+    },
     "Não deu pra conectar": {
       "localizations": {
         "en": {
