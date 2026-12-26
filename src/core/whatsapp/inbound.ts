@@ -4,6 +4,7 @@
 // of messages is one wake, a conversation can wake agents only so often, and a chat that never pauses
 // still gets its answer. Only conversations with contacts count: anything from a group is dropped
 // before it is stored. The service in index.ts lends the host (store, numbers, screen refresh).
+import { cut } from '../../shared/cut'
 import { L } from '../../shared/lang'
 import { accessFor, answererOf, isGroupChat, MEDIA_IN_MAX, type WhatsAppAccess, type WhatsAppChat, type WhatsAppMessage } from '../../shared/whatsapp'
 import { MAX_AUDIO_BASE64 } from '../transcribe'
@@ -181,7 +182,7 @@ export class Arrivals {
       id: m.id,
       chat: m.chat,
       fromMe: m.fromMe,
-      text: m.text.slice(0, STORED_TEXT_MAX),
+      text: cut(m.text, STORED_TEXT_MAX).text,
       at: m.at,
       ...(m.media ? { media: m.media.kind, mime: m.media.mime, ...(m.media.fileName ? { fileName: m.media.fileName } : {}), ...(m.media.size !== undefined ? { size: m.media.size } : {}) } : {}),
       ...(m.quoted ? { quoted: m.quoted } : {})
@@ -305,7 +306,7 @@ export class Arrivals {
       if (!speak || media.kind !== 'audio') return undefined // no one reads it now: its words are made on demand (whatsapp_media)
       const said = await this.speech(await this.h.media.read(rel))
       if (!said) return undefined
-      const text = `${msg.text} "${said}"`.slice(0, STORED_TEXT_MAX)
+      const { text } = cut(`${msg.text} "${said}"`, STORED_TEXT_MAX)
       this.h.store().setText(numberId, msg.chat, msg.id, text, false)
       return text
     } catch (e) {
@@ -322,7 +323,7 @@ export class Arrivals {
       const wav = await toWav(data)
       if (!wav || Math.ceil(wav.length / 3) * 4 > MAX_AUDIO_BASE64) return undefined
       const said = (await this.h.transcribe(wav))?.replace(/\s+/g, ' ').trim()
-      return said ? said.slice(0, SAID_MAX) : undefined
+      return said ? cut(said, SAID_MAX).text : undefined
     } catch (e) {
       this.h.fail(e)
       return undefined
@@ -346,7 +347,7 @@ export class Arrivals {
       }
       if (c.kind === 'edit') {
         const text = (c.text ?? '').trim()
-        if (text) changed = store.setText(numberId, c.chat, c.target, text.slice(0, STORED_TEXT_MAX), true)
+        if (text) changed = store.setText(numberId, c.chat, c.target, cut(text, STORED_TEXT_MAX).text, true)
       } else if (c.kind === 'delete') {
         const gone = store.setDeleted(numberId, c.chat, c.target)
         changed = gone.found

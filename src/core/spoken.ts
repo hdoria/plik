@@ -2,6 +2,8 @@
 // only makes sense on a screen (tables, code, addresses, marks) goes, and a long
 // text stops at the end of a sentence.
 
+import { cut } from "../shared/cut";
+
 const SENTENCE = /[^.!?…]+(?:[.!?…]+|$)/gu;
 
 // A line as it is heard: a list's items and a title end like sentences.
@@ -49,7 +51,7 @@ export function firstSentences(
     }
     kept += sentence;
   }
-  return { cut: true, text: kept.trim() || text.slice(0, limit).trim() };
+  return { cut: true, text: kept.trim() || cut(text, limit).text.trim() };
 }
 
 // An answer that begins with the person's name and a colon, as lines do in a call

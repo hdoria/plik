@@ -46,6 +46,12 @@ describe("written words as a voice says them", () => {
       cut: true,
       text: "abcd",
     });
+    // An emoji the cut falls in is left out whole.
+    expect(
+      ["ab😀 cd", "abc😀 cd", "abcd😀"].map(
+        (said) => firstSentences(said, 4).text
+      )
+    ).toStrictEqual(["ab😀", "abc", "abcd"]);
   });
 
   it.each([

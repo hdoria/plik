@@ -181,6 +181,20 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp on PostgreSQL',
     for (const key of ['file', 'file_name', 'mime', 'size']) expect(rows[0]).not.toHaveProperty(key)
   })
 
+  it('quotes a long message with no half of an emoji where it is cut', async () => {
+    await run(async s => {
+      const quoted = async (n: number) => {
+        await s.addMessage(a, msg(`long-${n}`, { text: `${'x'.repeat(n)}😀 and more` }))
+        await s.addMessage(a, msg(`reply-${n}`, { quoted: { id: `long-${n}`, text: '' } }))
+        const answered = await s.message(a, chat, `reply-${n}`)
+        return answered?.quoted?.text
+      }
+      await expect(quoted(198)).resolves.toBe(`${'x'.repeat(198)}😀`)
+      await expect(quoted(199)).resolves.toBe('x'.repeat(199))
+      await expect(quoted(200)).resolves.toBe('x'.repeat(200))
+    })
+  })
+
   it('orders ties by arrival, resolves only unique short IDs, and erases revoked words and reactions', async () => {
     await run(async s => {
       const id = 'abc123-end456'

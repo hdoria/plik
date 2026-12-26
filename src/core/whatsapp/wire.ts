@@ -1,6 +1,7 @@
 // Reads what the link program (link.ts, native/whatsapp) says about ids, messages and contacts into
 // what the rest of the feature keeps. Nothing in this file talks to the program, so the rules of
 // reading are kept apart from the connection.
+import { cut } from '../../shared/cut'
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { MEDIA_IN_MAX, MEDIA_OUT_MAX } from '../../shared/whatsapp'
@@ -79,7 +80,7 @@ export function describe(content: LinkContent | undefined): string | undefined {
 // The message one answers: its id and what it said, in a few words.
 export function quotedOf(q: { id: string; content?: LinkContent } | undefined): { id: string; text: string } | undefined {
   if (!q?.id) return undefined
-  return { id: q.id, text: (describe(q.content) ?? '').replace(/\s+/g, ' ').trim().slice(0, 200) }
+  return { id: q.id, text: cut((describe(q.content) ?? '').replace(/\s+/g, ' ').trim(), 200).text }
 }
 
 // A contact as the store keeps it: the name saved on the phone (or a business's) wins; the one the

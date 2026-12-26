@@ -133,6 +133,18 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('personal notes, summarie
     }
   })
 
+  it('sums up a DM with no half of an emoji where a long message is cut', async () => {
+    const requests: ReplyRequest[] = []
+    const service: AgentService = { model: 'fake', reply: async (r) => { requests.push(r); return answer } }
+    const w = agentChat(pool, { revocations: revocationsOf(alpha), service, deliver: () => {} })
+    const agent = await w.agents.create(owner, { name: 'Emoji', handle: 'emoji' })
+    const dm = await w.agents.openDm(member, agent.id)
+    await pool.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
+      SELECT 'emoji-' || n, $1, 'person', $2, repeat('x', n) || '😀 and more', $3 FROM generate_series(3998, 4000) n`, [dm.id, member, Date.now()])
+    await new DmSummaries(pool, w.chat, service).generate(member, dm.id)
+    expect(requests[0]!.input.map(m => m.text)).toStrictEqual([`${'x'.repeat(3998)}😀`, 'x'.repeat(3999), 'x'.repeat(4000)])
+  })
+
   it('a fixed agent needs a mention in a team, and loses its implicit request when unpinned', async () => {
     const calls: ReplyRequest[] = []
     const gate = paused()

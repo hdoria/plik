@@ -5,6 +5,7 @@ import { AGENT_LIMITS } from '../../shared/agents'
 import type { DocAnswer } from '../../shared/docs'
 import { L } from '../../shared/lang'
 import type { Params } from '../../shared/rpc'
+import { cut as cutAt } from '../clip'
 import { permissionsIn, shareAdministration } from './administration'
 import { excerpts, stillReadable, type Excerpt } from './document-excerpts'
 import { shareDocsLock } from './documents'
@@ -53,7 +54,7 @@ export function answerFrom(reply: ReplyOutcome, used: Excerpt[]): DocAnswer {
   if (!cited.size) return failed()
   const sources = [...cited].sort((a, b) => a - b).map(n => {
     const { doc, text, snippet } = used[n - 1]!
-    return { n, doc, snippet: (snippet ?? text).replace(/\s+/g, ' ').trim().slice(0, 220) }
+    return { n, doc, snippet: cutAt((snippet ?? text).replace(/\s+/g, ' ').trim(), 220).text }
   })
   return { found: true, answer, sources }
 }

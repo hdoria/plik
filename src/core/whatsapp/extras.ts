@@ -5,6 +5,7 @@
 // anything else into a generic one.
 import { statSync } from 'node:fs'
 import { extname, resolve } from 'node:path'
+import { cut } from '../../shared/cut'
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { MAX_IMAGE_BYTES } from '../../shared/types'
@@ -163,8 +164,8 @@ export class Extras {
       } catch {
         return done(L('core.whatsapp.extras.iCouldntReadThisKindOfFile', { about }))
       }
-      const cut = text.length > DOCUMENT_CHARS
-      return done(L('core.whatsapp.extras.textOfTheAboutText', { about, hasCut: !!cut, documentChars: DOCUMENT_CHARS, text: text.slice(0, DOCUMENT_CHARS) }))
+      const kept = cut(text, DOCUMENT_CHARS)
+      return done(L('core.whatsapp.extras.textOfTheAboutText', { about, hasCut: kept.cut, documentChars: DOCUMENT_CHARS, text: kept.text }))
     }
     if (m.media === 'audio') {
       if (m.text.includes('"')) return done(m.text) // the words were written down when it arrived
@@ -172,7 +173,7 @@ export class Extras {
       const said = await this.h.speech(data)
       if (said) {
         try {
-          const text = `${m.text} "${said}"`.slice(0, 8_000)
+          const { text } = cut(`${m.text} "${said}"`, 8_000)
           this.h.store().setText(n.id, chat.id, m.id, text, false)
           return done(text)
         } catch (e) {

@@ -170,6 +170,15 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channel summaries on Pos
     expect(calls[1]!.input.map(m => m.text)).toEqual(['3', '4', '5'].map(x => x.repeat(4000)))
   })
 
+  it('sends no half of an emoji where a long message is cut', async () => {
+    const id = await create('emoji')
+    const { service, calls } = fake()
+    await pool.query(`INSERT INTO messages (id, conversation_id, author_kind, text, at)
+      SELECT 'emoji-' || n, $1, 'person', repeat('x', n) || '😀 and more', $2 FROM generate_series(3998, 4000) n`, [id, at])
+    await new ChannelSummaries(pool, service).generate(owner, id, null)
+    expect(calls[0]!.input.map(m => m.text)).toStrictEqual([`${'x'.repeat(3998)}😀`, 'x'.repeat(3999), 'x'.repeat(4000)])
+  })
+
   it('bounds reads by the earliest included sequence, lets a new keeper restart and respects re-entry', async () => {
     const id = await create('handover', [])
     const { service, calls } = fake()

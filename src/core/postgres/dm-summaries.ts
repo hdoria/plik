@@ -6,6 +6,7 @@ import { and, desc, eq, isNull, lte, ne, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { AGENT_LIMITS } from '../../shared/agents'
 import { L } from '../../shared/lang'
+import { cut } from '../clip'
 import { shareAdministration } from './administration'
 import { canInvoke } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
@@ -40,7 +41,7 @@ async function recent(c: PoolClient, id: string, through?: number): Promise<Read
   const input: ReplyTurn[] = []
   let room: number = AGENT_LIMITS.context
   for (const row of rows) {
-    const text = row.body.slice(0, AGENT_LIMITS.input)
+    const { text } = cut(row.body, AGENT_LIMITS.input)
     if (text.length > room) break
     input.unshift({ role: row.kind === 'agent' ? 'assistant' : 'user', text })
     room -= text.length
