@@ -187,14 +187,22 @@ export function useProposalsSaid(asked: readonly { conversationId: string; id: s
   return useSyncExternalStore(subscribe, read, read)
 }
 
+// How many reads of replies this page asked for, and the latest that was answered in each conversation.
+let reads = 0
+const lastRead = new Map<string, number>()
+
 // Reads the person's replies in a conversation once (opened, or came back): what is still waiting shows again.
 export function loadAgentReplies(conversationId: string): void {
   if (!access || !serves('agentReplies')) return
   const before = said.get(conversationId) ?? 0
   const opening = pendingAtOpen
+  reads += 1
+  const read = reads
   call('agentReplies', { conversationId }).then(
     (list) => {
-      if (opening !== pendingAtOpen || (said.get(conversationId) ?? 0) !== before) return
+      // What was asked later, and answered sooner, is newer.
+      if (opening !== pendingAtOpen || (said.get(conversationId) ?? 0) !== before || (lastRead.get(conversationId) ?? 0) > read) return
+      lastRead.set(conversationId, read)
       remember(conversationId, list)
       wake()
     },

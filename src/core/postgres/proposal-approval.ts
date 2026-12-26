@@ -5,9 +5,11 @@
 // A proposal that can't be approved now isn't over: a role, an agent or a service may be given back, and then it can.
 // Only the approval, or a change of the channel (proposal-standing.ts), ends it.
 //
-// Not told here, because nothing is lost by trying and the approval says which it is: that agents are paused, which
-// every page hears by itself, and for the internet that no computer is free, that the AI service is away, that there is
-// no room for one more answer or that the message is too long.
+// Not told here, because only saving tells: a name or a title taken meanwhile, a board, a list or a wiki that is full, a
+// day that passed, or a page that someone changed. Nor what is only to be waited for, where nothing is lost by trying and
+// the approval says which it is: that agents are paused, which every page hears by itself, and for the internet that no
+// computer is free, that the AI service is away, that there is no room for one more answer or that the message is too
+// long.
 import { inArray } from "drizzle-orm";
 import type { PoolClient } from "pg";
 
@@ -20,6 +22,8 @@ import { conversationsAt } from "./chat";
 import type { PostgresComputers } from "./computers";
 import { keptActReads, mayAct } from "./connector-use";
 import type { ActReads, ConnectorUse } from "./connector-use";
+import { openTo, stillPlaced } from "./document-proposals";
+import type { Open } from "./document-proposals";
 import { drizzleOn } from "./drizzle";
 import { toolsWith } from "./offered-tools";
 import { proposedReads, REPLY_ASKED, stillProposed } from "./proposal-standing";
@@ -40,6 +44,9 @@ export type Ruling =
 
 interface ApprovalReads extends ProposedReads {
   acts?: ActReads;
+  // The folders of a document. Unset: the approval looks at them as it saves, once it holds them, by the same rule
+  // (DocumentProposals.keep).
+  folders?: (a: Asked, personal: boolean) => Promise<Open | undefined>;
   // The agents that may have the internet on their computer for this person.
   online: (personId: string) => Promise<string[]>;
 }
@@ -72,11 +79,17 @@ async function toolStands(
       ? "yes"
       : "revoked";
   }
-  // A document's folder is looked at when it is saved, and the card then says that it changed.
-  return proposal.tool === "create_document" ||
-    toolsWith(await at.permissions(asked.person.id), asked, NO_PLACES).includes(
-      proposal.tool
-    )
+  if (proposal.tool === "create_document") {
+    return at.folders === undefined ||
+      stillPlaced(await at.folders(asked, still.personal), proposal.args)
+      ? "yes"
+      : "changed";
+  }
+  return toolsWith(
+    await at.permissions(asked.person.id),
+    asked,
+    NO_PLACES
+  ).includes(proposal.tool)
     ? "yes"
     : "revoked";
 }
@@ -121,7 +134,8 @@ const byId = <T extends { id: string }>(
 ): ReadonlyMap<string, T> => new Map(found.map((one) => [one.id, one]));
 
 // All that these proposals of one person take, read at once: as many queries for a hundred as for one, but for the
-// services that some of them call, read once for each agent and each service.
+// services that some of them call, read once for each agent and each service, and the folders of a document, once for
+// each agent in each conversation.
 async function readTogether(
   c: PoolClient,
   personId: string,
@@ -162,11 +176,18 @@ async function readTogether(
     ])
   );
   const live = askedReads(c, false);
+  const folders = new Map<string, Promise<Open | undefined>>();
   return {
     ...live,
     acts: keptActReads(c),
     agent: async (id) => await Promise.resolve(agents.get(id)),
     conversation: async (id) => await Promise.resolve(conversations.get(id)),
+    folders: async (a, personal) => {
+      const key = JSON.stringify([a.agent.id, a.conversation.id, personal]);
+      const open = folders.get(key) ?? openTo(c, a, personal);
+      folders.set(key, open);
+      return await open;
+    },
     historyLimit: once(live.historyLimit),
     message: async (_personId, id) => await Promise.resolve(messages.get(id)),
     online: onceEach(approvalReads(c, by).online),

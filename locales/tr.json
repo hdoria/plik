@@ -8816,7 +8816,7 @@
   "ui.toolApprovals.cantUseText": "Doldurulması gereken bir metin boş ya da bir metin çok uzun.",
   "ui.toolApprovals.cantUseName": "Kanalın adında A ile Z arasında en az bir harf ya da bir rakam olmalı.",
   "ui.toolApprovals.editedNow": "Metni değiştirdin. Onaylarsan tam olarak burada yazdığı gibi gider.",
-  "ui.toolApprovals.cantApproveNow": "Bunu şimdilik onaylayamazsın: senin erişimin ya da ajanın burada yapabildikleri değişti.",
+  "ui.toolApprovals.cantApproveNow": "Bunu şimdilik onaylayamazsın. Bağlı olduğu bir şey değişti, örneğin senin ya da ajanın erişimi. Böyle kalırsa ajandan yeniden iste.",
   "ui.toolApprovals.cantApprovePaused": "Ajanlar duraklatıldı. Yeniden çalıştıklarında, süresi dolmadıysa bunu onaylayabilirsin.",
   "ui.toolApprovals.undoEdit": "Değişikliklerimi geri al",
   "ui.toolApprovals.discard": "Sil",

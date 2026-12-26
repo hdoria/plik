@@ -1028,8 +1028,8 @@ function syncRoutines(e: CoreEvent): void {
 }
 
 // Whether something that approving a proposal may take changed (src/core/postgres/proposal-approval.ts): what someone may
-// do and who is here, an agent, a service or a computer, or who answers in a channel. The server says nothing of what
-// waits then, so the page asks.
+// do and who is here, an agent, a service, a computer or a folder, or who answers in a channel. The server says nothing
+// of what waits then, so the page asks.
 function mayMoveApprovals(e: CoreEvent): boolean {
   if (e.type === 'conversation') {
     const was = state.conversations.find((c) => c.id === e.conversation.id)
@@ -1040,7 +1040,7 @@ function mayMoveApprovals(e: CoreEvent): boolean {
     const was = agentById(state, e.agent.id)
     return !was || was.wiki !== e.agent.wiki
   }
-  return e.type === 'people' || e.type === 'connections' || e.type === 'agent_computers'
+  return e.type === 'people' || e.type === 'connections' || e.type === 'agent_computers' || e.type === 'docs'
 }
 
 function apply(e: CoreEvent): void {
@@ -1089,7 +1089,7 @@ function apply(e: CoreEvent): void {
     const lost = e.type === 'conversation_removed' || e.type === 'people' || e.type === 'agent_removed' || e.type === 'agent_access'
     if (lost) set((s) => ({ ...s, inbox: { approvals: [], questions: [] } }))
     if (lost || e.type === 'docs' || (e.type === 'agent_replies' && !onlyStepsMoved(e)) || (e.type === 'inbox' && !e.inbox)) refreshInbox()
-    if ((e.type === 'conversation' && serves('readNotices') && cameBack(e.conversation)) || (moved && !lost && state.inbox.toolProposals)) {
+    if ((e.type === 'conversation' && serves('readNotices') && cameBack(e.conversation)) || (moved && !lost && e.type !== 'docs' && state.inbox.toolProposals)) {
       refreshInbox('keep')
     }
     if (e.type === 'inbox' && e.inbox) {

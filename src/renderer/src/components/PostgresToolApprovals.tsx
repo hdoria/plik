@@ -448,6 +448,19 @@ export function ToolProposalCard({ agentId, onDecide, proposal, unavailable = fa
   }, [open])
   const ended = proposal.status === 'pending' ? undefined : proposal.status
   const held = useHeld(ended === undefined, unavailable)
+  // Two of its buttons go while it can't be approved. Whoever was on one of them goes on from the title.
+  const within = useRef(false)
+  const enters = (): void => {
+    within.current = true
+  }
+  const leaves = (): void => {
+    within.current = false
+  }
+  useEffect(() => {
+    if (held !== undefined && within.current && (document.activeElement ?? document.body) === document.body) {
+      focusOn(card.current, TITLE)
+    }
+  }, [held])
   // This card's, while its end is awaited.
   const mine = useRef<number>(undefined)
   // The buttons go once it is decided, and the keyboard's place with them: it goes on from the title. Whoever went on
@@ -477,7 +490,7 @@ export function ToolProposalCard({ agentId, onDecide, proposal, unavailable = fa
   }
   const status = STATUS_KEYS[proposal.status]
   return (
-    <div className={`approval approval--${proposal.state} ${status.tone === 'error' ? 'approval--error' : ''} ${proposal.result === 'not_run' ? 'approval--not-run' : ''}`} data-proposal={proposal.id} ref={card}>
+    <div className={`approval approval--${proposal.state} ${status.tone === 'error' ? 'approval--error' : ''} ${proposal.result === 'not_run' ? 'approval--not-run' : ''}`} data-proposal={proposal.id} ref={card} onBlur={leaves} onFocus={enters}>
       <div className="approval__head">
         <span className="approval__badge">
           <Icon name="shield" size={13} />

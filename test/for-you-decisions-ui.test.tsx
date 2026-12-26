@@ -538,6 +538,7 @@ describe("a proposal nobody could approve for now", () => {
     ],
     ["the services", () => ({ type: "connections" })],
     ["the computers", () => ({ type: "agent_computers" })],
+    ["a folder", () => ({ type: "docs" })],
     [
       "what the agent reads",
       () => ({ agent: { ...desk, wiki: "none" }, type: "agent" }),
@@ -565,7 +566,10 @@ describe("a proposal nobody could approve for now", () => {
         await go(page);
         expect(offers()).toStrictEqual(all());
         keep(held());
+        inbox.mockClear();
         await news(change());
+        // What waits is counted again too: some of it may be gone from there.
+        expect(inbox).toHaveBeenCalledOnce();
         expect(offers()).toStrictEqual(refusal());
         expect(why()).toBe(L("ui.toolApprovals.cantApproveNow"));
         keep(editable());
@@ -586,14 +590,64 @@ describe("a proposal nobody could approve for now", () => {
       expect(why()).toBe("");
     });
 
-    it("says only how it ended once it did, whatever the server still says", async () => {
-      await opened(held());
+    it("says only how it ended once it did, with agents paused", async () => {
+      await opened(editable());
       await go(page);
+      await news({ paused: true, type: "agents_paused" });
       await decide("p1", "refused");
       await hear("dm", [refused("p1", 1)]);
       expect(outcome("p1")).toBe(L("ui.toolApprovals.refused"));
       expect(why()).toBe("");
+      await news({ paused: false, type: "agents_paused" });
     });
+
+    it("takes the keyboard to its title when the button under it goes, and only then", async () => {
+      const on = async (type: "focusin" | "focusout") => {
+        await act(async () => {
+          card("p1")
+            ?.querySelector(".approval__actions button")
+            ?.dispatchEvent(new window.Event(type, { bubbles: true }));
+        });
+      };
+      await opened(editable());
+      await go(page);
+      const change = async (now: Listed) => {
+        focusing.mockClear();
+        keep(now);
+        await news({ type: "connections" });
+      };
+      await on("focusin");
+      await change(held());
+      expect(focusing.mock.contexts).toStrictEqual([
+        card("p1")?.querySelector(".approval__title"),
+      ]);
+      await change(editable());
+      await on("focusout");
+      await change(held());
+      expect(focusing).not.toHaveBeenCalled();
+    });
+  });
+
+  it("keeps what was asked last, whichever answer comes first", async () => {
+    await opened(editable());
+    const answered: ((list: AgentReplyView[]) => void)[] = [];
+    replies.mockImplementation(
+      async () =>
+        await new Promise((resolve) => {
+          answered.push(resolve);
+        })
+    );
+    await news({ type: "connections" });
+    await news({ type: "agent_computers" });
+    const { proposal } = editable();
+    const [older, newer] = answered;
+    await act(async () => {
+      newer?.([reply(proposal, "dm", { approvalUnavailable: true })]);
+    });
+    await act(async () => {
+      older?.([reply(proposal, "dm")]);
+    });
+    expect(offers()).toStrictEqual(refusal());
   });
 
   it("asks nothing again for news that no approval takes", async () => {

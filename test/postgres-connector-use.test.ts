@@ -1094,10 +1094,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     // What ends a request already left, or an answer already reading.
     type Desk = Awaited<ReturnType<typeof desk>>;
-    const losses: [string, (s: Server, d: Desk) => Promise<unknown>][] = [
+    const losses: [
+      loss: string,
+      lose: (s: Server, d: Desk) => Promise<unknown>,
+      // Whoever lost the agent, or their place here, reads nothing of it any more.
+      card?: "gone",
+    ][] = [
       [
         "the person is suspended",
         async (s, d) => await s.admin.suspendPerson(owner, d.actor),
+        "gone",
       ],
       [
         "the person may no longer talk to agents",
@@ -1112,6 +1118,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             mode: "picked",
             sectors: [],
           }),
+        "gone",
       ],
       [
         "the agent is archived",
@@ -1141,16 +1148,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it.each(losses)(
       "runs no request and publishes no answer once %s",
-      async (_name, lose) => {
+      async (loss, lose, card) => {
         const fake = await service();
         const s = await server();
         const waiting = await desk(s, { fake });
         const p = await waiting.proposal();
         expect(approvable(await waiting.reply())).toBeTruthy();
         await lose(s, waiting);
-        // Nobody is offered what the approval turns down. Whoever may read nothing any more isn't either.
-        const shown = await waiting.reply().catch(() => {});
-        expect(approvable(shown ?? undefined)).toBeFalsy();
+        const shown =
+          card === "gone"
+            ? await waiting.reply().catch(() => {})
+            : await waiting.reply();
         const decided = await refusal(waiting.approve(p.id));
         const { rows } = await sql.query<{ status: string }>(
           "SELECT status FROM tool_approvals WHERE id = $1",
@@ -1162,6 +1170,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(fake.calls).toStrictEqual([]);
         await s.admin.setMemberPermissions(owner, [...MEMBER_DEFAULTS]);
         await sql.query("DELETE FROM connectors");
+        // Nobody was offered what the approval turned down.
+        expect([loss, shown?.proposal === undefined]).toStrictEqual([
+          loss,
+          card === "gone",
+        ]);
+        expect(approvable(shown ?? undefined)).toBeFalsy();
 
         // The same loss while the service is being read.
         const d = await desk(s, { fake });
