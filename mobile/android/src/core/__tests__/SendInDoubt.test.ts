@@ -253,6 +253,31 @@ describe("a message looked for, once its answer said nothing sure", () => {
       expect([asked.mock.calls, shown]).toStrictEqual([[[]], [["m1"]]]);
     });
 
+    test("that it has isn't taken for the other one on this phone, when the whole state didn't come", async () => {
+      const end = await looked(
+        async () => {
+          history.heard(message("other", now, "Hi"));
+          return await Promise.resolve([]);
+        },
+        () => false
+      );
+      expect([end, asked.mock.calls]).toStrictEqual(["unsure", [[]]]);
+    });
+
+    test("that it has is sent once it gets to this phone, though the whole state didn't come", async () => {
+      setTimeout(() => {
+        history.heard(mine);
+      }, 5000);
+      const end = await looked(
+        async () => {
+          history.heard(message("other", now, "Hi"));
+          return await Promise.resolve([]);
+        },
+        () => false
+      );
+      expect([end, inPlace, asked.mock.calls]).toStrictEqual(["sent", true, [[]]]);
+    });
+
     test("isn't asked for when nothing like it was found, or was only found late", async () => {
       await expect(looked(async () => await Promise.resolve([]))).resolves.toBe("unsure");
       const late = async (): Promise<Message[]> =>

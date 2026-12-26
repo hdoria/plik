@@ -137,6 +137,16 @@ struct OutgoingTests {
         let unseen = try phone { true }
         end = await unseen.look({ [mine] }, reload: { false })
         #expect(end == .unsure && unseen.asked == 1 && unseen.shown == [["m1"]])
+        // Nor is the other one taken for it when that state didn't come: only one that gets here after.
+        let other = try message(said("other", "Hi", at: Date().timeIntervalSince1970 * 1000))
+        let hidden = try phone { true }
+        end = await hidden.look({ hidden.history.heard(other); return [] }, reload: { false })
+        #expect(end == .unsure && hidden.asked == 1)
+        let after = try phone { true }
+        var pauses = 0
+        after.pause = { pauses += 1; if pauses == 10 { after.history.heard(mine) } }
+        end = await after.look({ after.history.heard(other); return [] }, reload: { false })
+        #expect(end == .sent && pauses == 10 && after.asked == 1)
         let none = try phone { true }
         end = await none.look { [] }
         #expect(end == .unsure && none.asked == 0)

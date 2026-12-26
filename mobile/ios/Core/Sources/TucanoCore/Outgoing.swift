@@ -27,12 +27,13 @@ public struct Outgoing: Sendable {
             && message.at >= since && !previous.contains(message.id)
     }
 
-    @MainActor private func isAmong(_ messages: [Message], _ isMine: @MainActor (Author) -> Bool) -> Bool {
-        for m in messages where matches(m) && isMine(m.author) { return true }
+    @MainActor private func isAmong(_ messages: [Message], _ isMine: @MainActor (Author) -> Bool, but others: Set<String> = []) -> Bool {
+        for m in messages where matches(m) && isMine(m.author) && !others.contains(m.id) { return true }
         return false
     }
 
-    @MainActor private final class Found { var there = false, late = false }
+    /// `others`: once the server says that it has this one, those that were here with its words, which may be the others.
+    @MainActor private final class Found { var there = false, late = false, others: Set<String> = [] }
 
     /// Looks for it for ten seconds: on this phone (`here`), and once in the last messages the server has (`read`), which
     /// may have told no one of it. The same words may be another send's, and only its id tells them apart: once some are
@@ -49,14 +50,14 @@ public struct Outgoing: Sendable {
         let found = Found()
         Task { @MainActor in
             let last = await read()
-            found.there = isAmong(last, isMine)
+            found.there = isAmong(last, isMine, but: found.others)
             // The person was told, and may have changed it or thrown it away: it is only shown.
             if found.late, found.there, !left() { _ = await reload() }
         }
         defer { found.late = true }
         var known = again == nil
         for _ in 0..<20 {
-            if found.there || isAmong(here(), isMine) {
+            if found.there || isAmong(here(), isMine, but: found.others) {
                 if !known, let again {
                     // An app that slept through the search may wake up when the server knows its id no more.
                     if receiptStands(since: Date(timeIntervalSince1970: since / 1000)) { known = await again() }
@@ -65,13 +66,14 @@ public struct Outgoing: Sendable {
                         if found.there { Task { await reload() } }
                         return .unsure
                     }
-                    found.there = true // what is here may be the other one
+                    found.there = true
+                    found.others = Set(here().filter { matches($0) && isMine($0.author) }.map(\.id))
                 }
                 guard found.there else { return .sent }
                 found.there = false
                 let came = await reload()
                 if left() { return .unsure }
-                if came || isAmong(here(), isMine) { return .sent }
+                if came || isAmong(here(), isMine, but: found.others) { return .sent }
             }
             await pause()
             if left() { return .unsure }

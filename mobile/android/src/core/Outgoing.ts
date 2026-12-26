@@ -82,10 +82,10 @@ export class Outgoing {
    * it can be seen here: gone from the queue and nowhere else, it would be written again.
    */
   async lookedFor(phone: Looking): Promise<'sent' | 'unsure'> {
-    const has = (messages: Iterable<Message>): boolean => {
-      for (const m of messages) if (this.matches(m) && phone.isMine(m.author)) return true
-      return false
-    }
+    // Once the server says that it has this one, those that were here with its words may be the others.
+    const others = new Set<string>()
+    const like = (messages: Iterable<Message>): Message[] => [...messages].filter((m) => this.matches(m) && phone.isMine(m.author))
+    const has = (messages: Iterable<Message>): boolean => like(messages).some((m) => !others.has(m.id))
     const found = { there: false, late: false }
     void phone.read().then((last) => {
       found.there = has(last)
@@ -104,7 +104,8 @@ export class Outgoing {
             if (found.there) void phone.reload()
             break
           }
-          found.there = true // what is here may be the other one
+          found.there = true
+          for (const m of like(phone.here())) others.add(m.id)
         }
         if (!found.there) return 'sent'
         found.there = false
