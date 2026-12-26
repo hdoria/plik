@@ -11,6 +11,11 @@ private final class FakeServer: MemoryServer {
     let you: String? = "me"
     private(set) var calls: [(method: String, params: [String: JSON])] = []
     private var waiting: [Int: CheckedContinuation<JSON, Error>] = [:]
+    /// What this person sees no more: an agent, or a conversation.
+    var hidden: Set<String> = []
+    func agent(_ id: String?) -> Agent? { id.flatMap { hidden.contains($0) ? nil : made(#"{"id":"\#($0)"}"#) } }
+    func conversation(_ id: String) -> Conversation? { hidden.contains(id) ? nil : made(#"{"id":"\#(id)"}"#) }
+    private func made<T: Decodable>(_ json: String) -> T? { try? JSONDecoder().decode(T.self, from: Data(json.utf8)) }
 
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
         calls.append((method, params))
@@ -282,6 +287,8 @@ struct AgentMemoriesTests {
     private static let lost = FakeServer.No(offline: true, code: nil)
     private let theirs = #"{"id":"m1","agentId":"a","conversationId":"c","text":"theirs","keptBy":"ana","keptAt":1,"editedBy":"bia","editedAt":9,"canEdit":true}"#
 
+    private var mine: String { theirs.replacingOccurrences(of: "theirs", with: "mine").replacingOccurrences(of: "bia", with: "me") }
+
     /// Asks to save "mine" over m1, open to be changed. The answer is call 1, and the list read after it is call 2.
     private func saveMine() async throws -> (FakeServer, MemoryShelf, Task<Bool, any Error>) {
         let (server, shelf) = try await shelf(memory("m1"), memory("m2"))
@@ -403,15 +410,41 @@ struct AgentMemoriesTests {
     func landed() async throws {
         let (server, _, saving) = try await saveMine()
         try await server.lose(1)
-        try await server.answer(2, list(theirs.replacingOccurrences(of: "theirs", with: "mine")))
+        try await server.answer(2, list(mine))
         #expect(try await saving.value)
+    }
+
+    @Test("a lost answer whose words are there as the server tidies them was kept, and one of someone else with the same words was not")
+    func landedTidied() async throws {
+        func saved(_ text: String, _ by: String) async throws -> Bool {
+            let (server, shelf) = try await shelf(memory("m1"))
+            let m1 = try one(shelf, "m1")
+            let saving = Task { try await shelf.edit(m1, " One\r\n\t\u{200B}two\n\n\n\nthree ") }
+            try await server.lose(1)
+            try await server.answer(2, list(#"{"id":"m1","text":"\#(text)","editedBy":"\#(by)","editedAt":9}"#))
+            return try await saving.value
+        }
+        #expect(try await saved(#"One\n two\n\nthree"#, "me"))
+        await #expect(throws: Self.lost) { try await saved(#"One\n two\n\nthree"#, "bia") }
+        await #expect(throws: Self.lost) { try await saved(#"One\n two\nfour"#, "me") }
+    }
+
+    @Test("a lost answer is not taken for kept when only the space it puts right is still wrong, in words of this same person")
+    func onlyASpace() async throws {
+        let old = #"{"id":"m1","text":"On the7th","editedBy":"me","editedAt":5,"canEdit":true}"#
+        let (server, shelf) = try await shelf(old)
+        let m1 = try one(shelf, "m1")
+        let saving = Task { try await shelf.edit(m1, "On the 7th") }
+        try await server.lose(1)
+        try await server.answer(2, list(old))
+        await #expect(throws: Self.lost) { try await saving.value }
     }
 
     @Test("a server that failed midway may have done it: the list says so, as with a lost answer")
     func failedMidway() async throws {
         let (server, _, saving) = try await saveMine()
         try await server.no(1, "failed")
-        try await server.answer(2, list(theirs.replacingOccurrences(of: "theirs", with: "mine")))
+        try await server.answer(2, list(mine))
         #expect(try await saving.value)
         let (other, _, deleting) = try await deleteOne()
         try await other.no(1, "failed")
@@ -496,5 +529,147 @@ struct AgentMemoriesTests {
         shelf.forget()
         #expect(try await !deleting.value)
         #expect(shelf.removing == nil && !shelf.changedSince && shelf.list == nil)
+    }
+
+    @Test("the same words are told by what the server leaves alone", arguments: [
+        ("On  the 7th", "On the 7th"), ("One\r\ntwo\n\n\n\nthree ", "One\ntwo\n\nthree"), ("On\u{00A0}the\t7th", "On the 7th"),
+        ("👩\u{200D}👧 ❤\u{FE0F}\u{FE0F}\u{200D}\u{200D}🔥", "👩\u{200D}👧 ❤\u{FE0F}\u{200D}🔥"), ("On\u{200B} the\u{00AD} 7th", "On the 7th"), ("On\u{07}the 7th", "On the 7th"),
+        ("a" + String(repeating: "\u{F8FF}", count: 90) + "b", "a b"),
+    ])
+    func same(typed: String, kept: String) {
+        #expect(sameWords(typed, kept))
+        #expect(!sameWords(typed + "8", kept))
+    }
+
+    // MARK: one that someone else deleted while its words were being changed
+
+    /// The nth call is the read this asks for, and it ends as `json`, or never comes.
+    private func reread(_ server: FakeServer, _ shelf: MemoryShelf, _ n: Int, _ json: String?) async throws {
+        let reading = Task { await shelf.load() }
+        if let json { try await server.answer(n, json) } else { try await server.lose(n) }
+        await reading.value
+    }
+
+    @Test("stays open and says so once the list comes without it, and goes when the person gives up")
+    func deletedMeanwhile() async throws {
+        let (server, shelf) = try await shelf(memory("m1"), memory("m2"))
+        shelf.editing = try one(shelf, "m1")
+        #expect(!shelf.gone)
+        try await reread(server, shelf, 1, nil)
+        #expect(shelf.editing?.id == "m1" && !shelf.gone)
+        try await reread(server, shelf, 2, list(theirs, memory("m2")))
+        #expect(shelf.editing?.text == "words of m1" && !shelf.gone)
+        // Past the end of a list cut short, it may still be there.
+        try await reread(server, shelf, 3, #"{"memories":[\#(memory("m2"))],"more":true}"#)
+        #expect(shelf.editing?.id == "m1" && !shelf.gone)
+        try await reread(server, shelf, 4, list(memory("m2")))
+        #expect(shelf.editing?.id == "m1" && shelf.gone)
+        shelf.editing = nil
+        #expect(shelf.editing == nil && !shelf.gone)
+        #expect(ids(shelf) == ["m2"])
+    }
+
+    @Test("is said when it is saved, leaves the list at once, and nothing else does when the list cannot be read")
+    func deletedBeforeSaving() async throws {
+        let (server, shelf, saving) = try await saveMine()
+        try await server.no(1, "not-found")
+        await server.sent(2)
+        #expect(ids(shelf) == ["m2"])
+        try await server.lose(2)
+        #expect(try await !saving.value)
+        #expect(shelf.editing?.id == "m1" && shelf.gone && !shelf.changedSince && !shelf.busy("m1") && shelf.failed)
+        shelf.editing = nil
+        #expect(ids(shelf) == ["m2"])
+    }
+
+    @Test("is said when it is saved, even with a list cut short, and taken back when the list has it")
+    func deletedByTheList() async throws {
+        let (server, shelf, saving) = try await saveMine()
+        try await server.no(1, "not-found")
+        try await server.answer(2, #"{"memories":[],"more":true}"#)
+        #expect(try await !saving.value)
+        #expect(shelf.gone)
+        let (other, back, unsaved) = try await saveMine()
+        try await other.no(1, "not-found")
+        try await other.answer(2, list(memory("m1")))
+        await #expect(throws: FakeServer.No(offline: false, code: "not-found")) { try await unsaved.value }
+        #expect(back.editing?.id == "m1" && !back.gone)
+    }
+
+    @Test("is said in place of a lost answer, or of the change someone made before it")
+    func deletedAfterAll() async throws {
+        for code in [nil, "changed"] {
+            let (server, shelf, saving) = try await saveMine()
+            if let code { try await server.no(1, code) } else { try await server.lose(1) }
+            try await server.answer(2, list())
+            #expect(try await !saving.value)
+            #expect(shelf.gone && !shelf.changedSince)
+        }
+    }
+
+    @Test("is not said to whoever sees its agent or its conversation no more: everything goes", arguments: ["a", "c"])
+    func outOfSight(lost: String) async throws {
+        let (server, shelf) = try await shelf(memory("m1"))
+        shelf.editing = try one(shelf, "m1")
+        shelf.removing = try one(shelf, "m1")
+        server.hidden = [lost]
+        try await reread(server, shelf, 1, #"{"memories":[],"more":true}"#)
+        server.hidden = []
+        #expect(shelf.editing == nil && shelf.removing == nil && !shelf.gone)
+        // Heard only after the list came, or with a list that can't be read.
+        let (later, open) = try await self.shelf(memory("m1"))
+        open.editing = try one(open, "m1")
+        try await reread(later, open, 1, list())
+        #expect(open.gone)
+        later.hidden = [lost]
+        #expect(open.editing == nil && !open.gone)
+        let (last, saved, saving) = try await saveMine()
+        last.hidden = [lost]
+        try await last.no(1, "not-found")
+        try await last.lose(2)
+        #expect(try await !saving.value)
+        #expect(saved.editing == nil && ids(saved) == ["m2"])
+    }
+
+    @Test("leaves alone what else the person opened, and says nothing after signing out")
+    func deletedBehind() async throws {
+        let (server, shelf, saving) = try await saveMine()
+        shelf.editing = try one(shelf, "m2")
+        try await server.no(1, "not-found")
+        try await server.answer(2, list(memory("m2")))
+        await #expect(throws: FakeServer.No(offline: false, code: "not-found")) { try await saving.value }
+        #expect(shelf.editing?.id == "m2" && !shelf.gone)
+        let (other, out, unheard) = try await saveMine()
+        out.forget()
+        try await other.no(1, "not-found")
+        #expect(try await !unheard.value)
+        #expect(out.editing == nil && !out.gone && out.list == nil)
+    }
+
+    @Test("is said of no other one, whatever became of the list or of that other", arguments: [false, true])
+    func deletedOther(both: Bool) async throws {
+        let (server, shelf, saving) = try await saveMine()
+        let m2 = try one(shelf, "m2")
+        shelf.editing = m2
+        try await server.no(1, "not-found")
+        if both { try await server.answer(2, list()) } else { try await server.lose(2) }
+        await #expect(throws: FakeServer.No(offline: false, code: "not-found")) { try await saving.value }
+        #expect(shelf.editing?.id == "m2" && shelf.gone == both)
+        // Another one opened from there is not gone.
+        shelf.editing = m2
+        #expect(!shelf.gone)
+    }
+
+    @Test("a conversation left behind takes the one that was deleted there with it, for good")
+    func leftDeleted() async throws {
+        let (server, shelf) = try await shelf(memory("m1"))
+        shelf.editing = try one(shelf, "m1")
+        try await reread(server, shelf, 1, list())
+        server.hidden = ["c"]
+        let leaving = Task { await shelf.left("c") }
+        try await server.lose(2)
+        await leaving.value
+        server.hidden = []
+        #expect(shelf.editing == nil && !shelf.gone)
     }
 }

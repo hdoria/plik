@@ -15,6 +15,7 @@ import type { PostgresMethod } from "../src/server/postgres-chat";
 import { serveRoutines } from "../src/server/postgres-routines";
 import type { Method } from "../src/shared/rpc";
 import type { Message } from "../src/shared/types";
+import { countingPool } from "./helpers/postgres-opening";
 import {
   FIRST_INVITE,
   seedOpening,
@@ -36,6 +37,8 @@ const DAY = 24 * HOUR;
 // After the first invite: everyone reads the channels from there on.
 const START = FIRST_INVITE + DAY;
 const LAST_RUNS = 14;
+// After every run: an answer from here on has only the last runs of each routine.
+const LATE = START + 1000 * DAY;
 
 interface Runs {
   // Answered in the thread of the request, unless it found nothing new.
@@ -47,6 +50,39 @@ interface Runs {
   routine: string;
   where: string;
 }
+
+// A step of a query's plan, as EXPLAIN (ANALYZE, FORMAT JSON) says it.
+interface Step {
+  "Actual Loops": number;
+  "Actual Rows": number;
+  Alias?: string;
+  Plans?: Step[];
+  "Relation Name"?: string;
+  "Rows Removed by Filter"?: number;
+  "Rows Removed by Index Recheck"?: number;
+}
+
+// How many messages a plan went through, kept or not. Those that an index alone turned down aren't told.
+const messagesRead = (step: Step): number => {
+  const here =
+    step["Relation Name"] === "messages"
+      ? step["Actual Loops"] *
+        (step["Actual Rows"] +
+          (step["Rows Removed by Filter"] ?? 0) +
+          (step["Rows Removed by Index Recheck"] ?? 0))
+      : 0;
+  return (step.Plans ?? []).reduce(
+    (total, inner) => total + messagesRead(inner),
+    here
+  );
+};
+
+// How many times a plan looked for messages under this name.
+const searches = (step: Step, alias: string): number =>
+  (step.Plans ?? []).reduce(
+    (total, inner) => total + searches(inner, alias),
+    step.Alias === alias ? step["Actual Loops"] : 0
+  );
 
 const asked = (messages: Message[], routine?: string): string[] =>
   messages
@@ -361,6 +397,133 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         from: START + 126 * DAY,
       });
       expect(asked(next.messages)).toStrictEqual(names("weekly", 19, 20));
+    });
+
+    it("counts the last runs of a routine that moved over both places, the last written first within a millisecond", async () => {
+      await routine("moved", "general");
+      await ran({ answered: false, count: 10, routine: "moved", where: "ops" });
+      // Written after them, all in the millisecond of the first one.
+      await admin.query(
+        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
+         SELECT 'here-' || i, 'general', 'routine', 'moved', 'Look', $1 FROM generate_series(1, 20) i`,
+        [START]
+      );
+      const both = await routineRuns(app, "member", { from: LATE });
+      expect(asked(both.messages)).toStrictEqual([
+        ...names("here", 16, 20),
+        ...names("moved", 2, 10),
+      ]);
+      const one = await routineRuns(app, "peer", { from: LATE });
+      expect(asked(one.messages)).toStrictEqual(names("here", 7, 20));
+    });
+
+    it("brings as last runs only those each person reads, of the routines they see", async () => {
+      const early = FIRST_INVITE - 10 * HOUR;
+      const places = {
+        "dm-member": "in-dm",
+        general: "open",
+        ops: "in-ops",
+        "project-x": "in-project",
+      };
+      for (const [where, id] of Object.entries(places)) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one connection
+        await routine(id, where);
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one connection
+        await ran({ count: 20, from: early, routine: id, where });
+      }
+      await routine("personal", "general");
+      await admin.query(
+        "UPDATE routines SET scope = 'me' WHERE id = 'personal'"
+      );
+      await ran({ count: 3, routine: "personal", where: "general" });
+      await ran({ count: 3, routine: "deleted", where: "general" });
+      // Twenty runs where the owner and the peer don't read, and one since it moved.
+      await routine("came", "general");
+      await ran({ count: 20, routine: "came", where: "project-x" });
+      await admin.query(
+        "INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) VALUES ('came-21', 'general', 'routine', 'came', 'Look', $1)",
+        [START + DAY]
+      );
+      const last = (id: string): string[] => names(id, 7, 20);
+      const came = names("came", 8, 21);
+      const reads: Record<Who, string[]> = {
+        admin: [...recent("open"), ...recent("in-project"), ...came],
+        member: [
+          ...last("in-dm"),
+          ...recent("open"),
+          ...recent("in-ops"),
+          ...recent("in-project"),
+          ...came,
+        ],
+        owner: [
+          ...last("open"),
+          ...last("in-ops"),
+          ...names("personal", 1, 3),
+          "came-21",
+        ],
+        peer: [...recent("open"), "came-21"],
+      };
+      for (const who of VIEWERS) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one person after the other
+        const { messages } = await routineRuns(app, who, { from: LATE });
+        expect({ runs: asked(messages).toSorted(), who }).toStrictEqual({
+          runs: reads[who].toSorted(),
+          who,
+        });
+      }
+    });
+
+    it("finds the last runs without going through all the others", async () => {
+      await routine("hourly", "general");
+      await routine("rare", "general");
+      await routine("came", "general");
+      await routine("stopped", "general");
+      await ran({
+        answered: false,
+        count: 3000,
+        routine: "hourly",
+        where: "general",
+      });
+      await ran({
+        answered: false,
+        count: 2,
+        routine: "rare",
+        where: "general",
+      });
+      // The peer doesn't read there.
+      await ran({
+        answered: false,
+        count: 3000,
+        routine: "came",
+        where: "project-x",
+      });
+      // The peer reads #general, but not from before the first invite.
+      await ran({
+        answered: false,
+        count: 3000,
+        from: FIRST_INVITE - 3001 * HOUR,
+        routine: "stopped",
+        where: "general",
+      });
+      await admin.query("ANALYZE messages, routines");
+      const { pool, record } = countingPool(app);
+      const { out, sent } = await record(
+        async () => await routineRuns(pool, "peer", { from: LATE })
+      );
+      expect(asked(out.messages).toSorted()).toStrictEqual(
+        [...names("hourly", 2987, 3000), ...names("rare", 1, 2)].toSorted()
+      );
+      const search = sent.filter(({ sql }) => sql.includes("row_number()"));
+      expect(search).toHaveLength(1);
+      const { rows } = await app.query<{ "QUERY PLAN": [{ Plan: Step }] }>(
+        `EXPLAIN (ANALYZE, FORMAT JSON) ${search[0]?.sql ?? ""}`,
+        search[0]?.values
+      );
+      const plan = rows[0]?.["QUERY PLAN"][0].Plan;
+      // The 16 it brings, the places where the four ran and where each one's places end.
+      expect(plan && messagesRead(plan)).toBeLessThan(30);
+      // In #general for the three that ran there, and never in #project-x.
+      expect(plan && searches(plan, "a")).toBe(3);
     });
 
     it("gives each person only the runs they read: not another's channel or conversation, nor from before the first invite", async () => {

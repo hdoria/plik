@@ -9,7 +9,7 @@
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "electron-vite build && node scripts/check-runtime.mjs",
+    "build": "electron-vite build && node scripts/check-runtime.mjs && node scripts/standard/opening.ts",
     "start": "electron-vite preview",
     "server": "node out/main/server.js",
     "new-client": "npx -y tsx@4.23.16 ops/new-client.ts",
