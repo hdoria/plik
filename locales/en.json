@@ -8941,6 +8941,8 @@
   "ui.agentMemories.agentLead": "What it keeps of the conversations you read. Each memory is used only in the conversation it came from. Those of conversations you don't read aren't shown here.",
   "ui.agentMemories.changedEdit": "This memory changed after you opened it. Nothing was saved, and your text is still here. Saving again replaces what it says now:",
   "ui.agentMemories.changedRemove": "This memory changed after you opened it, and wasn't deleted. This is what it says now:",
+  "ui.agentMemories.ownEdit": "A change you made earlier to this memory was saved. This one wasn't, and your text is still here. Saving again replaces what it says now:",
+  "ui.agentMemories.ownRemove": "A change you made earlier to this memory was saved, and the memory wasn't deleted. This is what it says now:",
   "ui.agentMemories.editedBy": "changed by {who}",
   "ui.agentMemories.inChannel": "in #{name}",
   "ui.agentMemories.inDm": "in the private conversation with {agent}",

@@ -8941,6 +8941,8 @@
   "ui.agentMemories.agentLead": "O que ele guarda das conversas que você lê. Cada memória só vale na conversa em que nasceu. As de conversas que você não lê não aparecem aqui.",
   "ui.agentMemories.changedEdit": "Esta memória mudou depois que você a abriu. Nada foi salvo, e o seu texto continua aqui. Salvar de novo troca o que ela diz agora:",
   "ui.agentMemories.changedRemove": "Esta memória mudou depois que você a abriu, e não foi apagada. Agora ela diz:",
+  "ui.agentMemories.ownEdit": "Uma mudança que você fez antes nesta memória foi salva. A de agora não foi, e o seu texto continua aqui. Salvar de novo troca o que ela diz agora:",
+  "ui.agentMemories.ownRemove": "Uma mudança que você fez antes nesta memória foi salva, e ela não foi apagada. Agora ela diz:",
   "ui.agentMemories.editedBy": "mudada por {who}",
   "ui.agentMemories.inChannel": "em #{name}",
   "ui.agentMemories.inDm": "na conversa privada com {agent}",

@@ -28,6 +28,15 @@ Object.assign(globalThis, {
   window,
 });
 
+// linkedom keeps no focus: what was given it, and where the person went on to.
+const focusing = vi.fn<() => void>();
+window.HTMLElement.prototype.focus = focusing;
+let elsewhere: Element | null = null;
+Object.defineProperty(document, "activeElement", {
+  configurable: true,
+  get: () => elsewhere ?? document.body,
+});
+
 const calls: [Method, unknown][] = [];
 let answers: { [M in Method]?: () => Promise<Result<M>> | Result<M> } = {};
 async function fakeCall<M extends Method>(
@@ -60,6 +69,7 @@ const { MemoriesOfAgents } =
   await import("../src/renderer/src/components/AgentMemories");
 const { NoAnswer, Refused } = await import("../src/renderer/src/rpc-errors");
 const { setServed } = await import("../src/renderer/src/served");
+const { getState } = await import("../src/renderer/src/store");
 
 const memory = (
   id: string,
@@ -146,10 +156,14 @@ const save = async (): Promise<void> => {
   });
 };
 // The server's no, once `now` is what someone else made of it.
-const changedTo = (now: string) => (): never => {
-  kept = [memory("m1", now, { editedAt: 2, editedBy: "bia" })];
+const changedTo = (now: string, by: string) => (): never => {
+  kept = [memory("m1", now, { editedAt: 2, editedBy: by })];
   throw new Refused("Someone was first", "changed");
 };
+// What a screen reader is told of it as it comes.
+const heard = (): string =>
+  document.querySelector("blockquote")?.closest('[role="alert"]')
+    ?.textContent ?? "";
 const sent = (wanted: Method): unknown[] =>
   calls.filter(([method]) => method === wanted).map(([, p]) => p);
 const NOWHERE = L("ui.memory.noMemoryWith");
@@ -166,6 +180,12 @@ describe("what agents keep, on the Memory page", () => {
       },
     };
     setServed({ postgres: { methods: ["agentMemories"] } });
+    Object.assign(getState(), {
+      people: [{ id: "bia", name: "Bia" }],
+      you: "ana",
+    });
+    elsewhere = null;
+    focusing.mockClear();
     const place = document.querySelector("#root");
     if (place === null) {
       throw new Error("The page has no root");
@@ -234,7 +254,7 @@ describe("what agents keep, on the Memory page", () => {
     await show();
     await press(L("ui.memory.edit"));
     await write("On the 7th");
-    answers.editAgentMemory = changedTo("On the 6th");
+    answers.editAgentMemory = changedTo("On the 6th", "bia");
     await save();
     expect(text()).toContain(L("ui.agentMemories.changedEdit"));
     expect(document.querySelector("blockquote")?.textContent).toBe(
@@ -243,7 +263,7 @@ describe("what agents keep, on the Memory page", () => {
     expect(field().value).toBe("On the 7th");
 
     // Changed again meanwhile: told again, of the newer one.
-    answers.editAgentMemory = changedTo("On the 8th");
+    answers.editAgentMemory = changedTo("On the 8th", "bia");
     await save();
     expect(document.querySelector("blockquote")?.textContent).toBe(
       "On the 8th"
@@ -263,10 +283,57 @@ describe("what agents keep, on the Memory page", () => {
     expect(text()).toContain("On the 7th");
   });
 
+  it("says aloud who changed it and what it says now, and gives the keyboard its place back", async () => {
+    await show();
+    await press(L("ui.memory.edit"));
+    answers.editAgentMemory = changedTo("On the 6th", "bia");
+    await save();
+    expect(heard()).toContain(L("ui.agentMemories.changedEdit"));
+    expect(heard()).toContain("On the 6th");
+    expect(heard()).toContain(L("ui.agentMemories.editedBy", { who: "Bia" }));
+    expect(focusing.mock.contexts).toStrictEqual([field()]);
+
+    // Whoever went on to something else meanwhile stays there.
+    elsewhere = document.createElement("input");
+    answers.editAgentMemory = changedTo("On the 8th", "bia");
+    await save();
+    expect(focusing).toHaveBeenCalledOnce();
+
+    await press(L("ui.memory.cancel"));
+    elsewhere = null;
+    await press(L("ui.agentMemories.remove"));
+    answers.removeAgentMemory = changedTo("On the 9th", "bia");
+    await press(L("ui.agentMemories.removeNow"));
+    expect(heard()).toContain(L("ui.agentMemories.changedRemove"));
+    expect(heard()).toContain(L("ui.agentMemories.editedBy", { who: "Bia" }));
+    // Not on the button that deletes: its words were not read yet.
+    expect(focusing.mock.contexts).toHaveLength(2);
+    expect(focusing.mock.contexts[1]).toHaveProperty(
+      "textContent",
+      L("ui.memory.cancel")
+    );
+  });
+
+  it("tells a change of one's own, whose answer was lost, from someone else's", async () => {
+    await show();
+    await press(L("ui.memory.edit"));
+    answers.editAgentMemory = changedTo("On the 6th", getState().you);
+    await save();
+    expect(heard()).toContain(L("ui.agentMemories.ownEdit"));
+    expect(heard()).not.toContain(L("ui.agentMemories.changedEdit"));
+    await press(L("ui.memory.cancel"));
+
+    await press(L("ui.agentMemories.remove"));
+    answers.removeAgentMemory = changedTo("On the 8th", getState().you);
+    await press(L("ui.agentMemories.removeNow"));
+    expect(heard()).toContain(L("ui.agentMemories.ownRemove"));
+    expect(heard()).not.toContain(L("ui.agentMemories.changedRemove"));
+  });
+
   it("goes back to what the server has when the change is given up", async () => {
     await show();
     await press(L("ui.memory.edit"));
-    answers.editAgentMemory = changedTo("On the 6th");
+    answers.editAgentMemory = changedTo("On the 6th", "bia");
     await save();
     await press(L("ui.memory.cancel"));
     expect(text()).toContain("On the 6th");
@@ -291,7 +358,7 @@ describe("what agents keep, on the Memory page", () => {
     await show();
     await press(L("ui.memory.edit"));
     await write("On the 7th");
-    answers.editAgentMemory = changedTo("On the 6th");
+    answers.editAgentMemory = changedTo("On the 6th", "bia");
     answers.agentMemories = () => {
       throw new NoAnswer("No answer");
     };
@@ -311,7 +378,7 @@ describe("what agents keep, on the Memory page", () => {
     const removed = answers.removeAgentMemory;
     await show();
     await press(L("ui.agentMemories.remove"));
-    answers.removeAgentMemory = changedTo("On the 6th");
+    answers.removeAgentMemory = changedTo("On the 6th", "bia");
     await press(L("ui.agentMemories.removeNow"));
     expect(text()).toContain(L("ui.agentMemories.changedRemove"));
     expect(document.querySelector("blockquote")?.textContent).toBe(

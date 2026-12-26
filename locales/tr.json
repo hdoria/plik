@@ -6976,6 +6976,8 @@
   "ui.agentMemories.agentLead": "Okuduğun konuşmalardan sakladıkları. Her anı yalnızca çıktığı konuşmada kullanılır. Okumadığın konuşmaların anıları burada görünmez.",
   "ui.agentMemories.changedEdit": "Bu anı sen açtıktan sonra değişti. Hiçbir şey kaydedilmedi ve metnin hâlâ burada. Yeniden kaydedersen şu anki metnin yerini alır:",
   "ui.agentMemories.changedRemove": "Bu anı sen açtıktan sonra değişti ve silinmedi. Şu an şöyle diyor:",
+  "ui.agentMemories.ownEdit": "Bu anıda daha önce yaptığın bir değişiklik kaydedildi. Şimdiki kaydedilmedi ve metnin hâlâ burada. Yeniden kaydedersen şu anki metnin yerini alır:",
+  "ui.agentMemories.ownRemove": "Bu anıda daha önce yaptığın bir değişiklik kaydedildi ve anı silinmedi. Şu an şöyle diyor:",
   "ui.agentMemories.editedBy": "{who} değiştirdi",
   "ui.agentMemories.inChannel": "#{name} kanalında",
   "ui.agentMemories.inDm": "{agent} ile özel konuşmada",

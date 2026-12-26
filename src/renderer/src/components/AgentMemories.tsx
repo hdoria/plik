@@ -4,8 +4,8 @@
 // the conversation reads its memories: nothing an agent goes by there is
 // hidden from them. A change says which words it goes over: once someone else
 // changed those, this person sees the new ones before it is made.
-import { useCallback, useState } from "react";
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import { AGENT_MEMORY_LIMITS } from "../../../shared/agent-memories";
 import type { AgentMemoryView } from "../../../shared/agent-memories";
@@ -86,29 +86,62 @@ const Origin = ({
   );
 };
 
+// A button that had the keyboard's place loses it while a change goes. When the
+// change doesn't go through, `T` gets it, unless the person went on elsewhere.
+const usePlaceBack = <T extends HTMLElement>(
+  busy: boolean
+): RefObject<T | null> => {
+  const place = useRef<T>(null);
+  const was = useRef(busy);
+  useEffect(() => {
+    const at = document.activeElement ?? document.body;
+    if (was.current && !busy && at === document.body) {
+      place.current?.focus();
+    }
+    was.current = busy;
+  }, [busy]);
+  return place;
+};
+
 // A memory open to be changed or deleted, as this person read it: a list read
 // again behind it takes nothing from under them.
 interface Open {
-  // Someone else changed it since, and `memory` is how it is now.
+  // It was changed since, by someone else or in a change of this person's whose
+  // answer was lost, and `memory` is how it is now.
   changed: boolean;
   memory: AgentMemoryView;
 }
 
+const CHANGED = {
+  edit: {
+    other: "ui.agentMemories.changedEdit",
+    own: "ui.agentMemories.ownEdit",
+  },
+  remove: {
+    other: "ui.agentMemories.changedRemove",
+    own: "ui.agentMemories.ownRemove",
+  },
+} as const;
+
 const Changed = ({
-  children,
+  instead,
   memory,
 }: {
-  children: ReactNode;
+  // What this person was doing to it.
+  instead: keyof typeof CHANGED;
   memory: AgentMemoryView;
-}): ReactNode => (
-  <div className="note note--error agent-memory__changed" role="alert">
-    <p>{children}</p>
-    <blockquote>{memory.text}</blockquote>
-    <span className="small agent-memory__origin">
-      <LastHand memory={memory} />
-    </span>
-  </div>
-);
+}): ReactNode => {
+  const own = useStore((s) => s.you === memory.editedBy);
+  return (
+    <div className="note note--error agent-memory__changed" role="alert">
+      <p>{L(CHANGED[instead][own ? "own" : "other"])}</p>
+      <blockquote>{memory.text}</blockquote>
+      <span className="small agent-memory__origin">
+        <LastHand memory={memory} />
+      </span>
+    </div>
+  );
+};
 
 // How it is on the server now. Nothing: it couldn't be read, or isn't there.
 const readAgain = async ({
@@ -138,6 +171,7 @@ const EditMemory = ({
   open: Open;
 }): ReactNode => {
   const [text, setText] = useState(memory.text);
+  const field = usePlaceBack<HTMLTextAreaElement>(busy);
   return (
     <form
       onSubmit={(e) => {
@@ -147,9 +181,7 @@ const EditMemory = ({
         }
       }}
     >
-      {changed && (
-        <Changed memory={memory}>{L("ui.agentMemories.changedEdit")}</Changed>
-      )}
+      {changed && <Changed instead="edit" memory={memory} />}
       <textarea
         aria-label={L("ui.agentMemories.words")}
         disabled={busy}
@@ -162,6 +194,7 @@ const EditMemory = ({
             onCancel();
           }
         }}
+        ref={field}
         rows={3}
         value={text}
       />
@@ -202,6 +235,8 @@ const Actions = ({
   onEdit: () => void;
   onRemove: () => void;
 }): ReactNode => {
+  // Not the button that deletes: what the memory says now comes before it.
+  const cancel = usePlaceBack<HTMLButtonElement>(busy);
   if (asking) {
     return (
       <span className="agent-memory__actions" role="alert">
@@ -222,6 +257,7 @@ const Actions = ({
           onClick={() => {
             onAsk(false);
           }}
+          ref={cancel}
           type="button"
         >
           {L("ui.memory.cancel")}
@@ -333,9 +369,7 @@ const OneMemory = ({
   return (
     <li className="agent-memory">
       {removing?.changed === true ? (
-        <Changed memory={removing.memory}>
-          {L("ui.agentMemories.changedRemove")}
-        </Changed>
+        <Changed instead="remove" memory={removing.memory} />
       ) : (
         <p>{memory.text}</p>
       )}
