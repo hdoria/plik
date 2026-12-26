@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import {
-  type AskedOfConnections, type Connection, Connections, ConnectionTool, ConnectionWork, ServiceCatalog, ServiceForm, type ServiceTarget, SignInReturn, SignInsUnderWay,
-  askedToConnect, checks, connectionPlace, connectionStatus, connectOutcome, connectParams, howItWent, ownAppFields, reconnects, refusedSignIn, serviceFields, signInPage, signInWait, whereToFinish,
+  type AskedOfConnections, type Connection, Connections, ConnectionTool, ConnectionWork, PageOpening, ServiceCatalog, ServiceForm, type ServiceTarget, SignInReturn, SignInsUnderWay,
+  askedToConnect, atItsPage, checks, connectionPlace, connectionStatus, connectOutcome, connectParams, howItWent, ownAppFields, reconnects, refusedSignIn, serviceFields, signInPage, signInWait, whereToFinish,
 } from '../Connections'
 import { Link } from '../Link'
 import { DecodingError, type JSON as Json } from '../Models'
@@ -292,6 +292,79 @@ describe('what comes back from connecting', () => {
       'http://linear.app/oauth', 'https://linear.app@evil.example/', 'https://a:b@evil.example/', 'https://evil.example\\@linear.app/', 'javascript:alert(1)',
       'intent://x#Intent;end', 'https://', 'https:///x', 'https://linear.app /x', 'https://linear.app/\nx', '',
     ]) expect(signInPage(bad)).toBeNull()
+  })
+})
+
+describe("opening the service's page", () => {
+  const PAGE = 'https://linear.app/oauth?state=st-1'
+  const page = { kind: 'page', page: PAGE, signIn: 's9' } as const
+  const entry = (id: string) => ({ kind: 'service', entry: catalog.entry(id)! }) as const
+
+  test('is said before the tap only where that is how one signs in', () => {
+    expect(['linear', 'metabase', 'slack', 'github', 'context7'].map((id) => atItsPage(entry(id), {}))).toEqual([true, true, true, false, false])
+    expect(atItsPage({ kind: 'address' }, {})).toBe(true)
+    expect(['oauth', 'token', 'none'].map((auth) => atItsPage({ kind: 'address' }, { auth }))).toEqual([true, false, false])
+    const again = (auth: string) => atItsPage({ kind: 'again', connection: one({ auth }), entry: catalog.entry('linear') }, {})
+    expect(['oauth', 'token'].map(again)).toEqual([true, false])
+  })
+
+  test('is once for each ask, however many taps, until it starts over', () => {
+    const opening = new PageOpening()
+    const turn = opening.ask()!
+    expect(opening.ask()).toBeNull()
+    expect(opening.answered(turn, page, true)).toEqual({ out: page, opens: { url: PAGE, host: 'linear.app' } })
+    // Neither the same answer nor another tap opens it again.
+    expect(opening.answered(turn, page, true)).toBeNull()
+    expect(opening.ask()).toBeNull()
+    opening.leave()
+    const next = opening.ask()!
+    expect(opening.answered(turn, page, true)).toBeNull()
+    expect(opening.answered(next, page, true)?.opens?.url).toBe(PAGE)
+  })
+
+  test('is never for who left, picked another service, or lost the right meanwhile', () => {
+    const opening = new PageOpening()
+    const left = opening.ask()!
+    opening.leave()
+    expect(opening.answered(left, page, true)).toBeNull()
+    expect(opening.failed(left)).toBe(false)
+    const old = opening.ask()!
+    opening.leave()
+    const now = opening.ask()!
+    expect(opening.answered(old, page, true)).toBeNull()
+    expect(opening.ask()).toBeNull() // the one of now is still on its way
+    expect(opening.answered(now, page, false)).toBeNull()
+    // The Store lets go of what was asked in another session.
+    expect(opening.answered(opening.ask()!, null, true)).toBeNull()
+    expect(opening.ask()).not.toBeNull()
+  })
+
+  test('waits for another tap after a no, a doubt or a missing app, and opens nothing by itself', () => {
+    const opening = new PageOpening()
+    expect(opening.failed(opening.ask()!)).toBe(true)
+    expect(opening.answered(opening.ask()!, { kind: 'needsApp' }, true)).toEqual({ out: { kind: 'needsApp' }, opens: null })
+    expect(opening.answered(opening.ask()!, { kind: 'connected' }, true)).toEqual({ out: { kind: 'connected' }, opens: null })
+    expect(opening.ask()).toBeNull()
+  })
+
+  test('is only on https: any other is told to the form and opened by nothing', () => {
+    for (const bad of ['http://linear.app/oauth', 'javascript:alert(1)', 'https://linear.app@evil.example/', 'popos://connect', '']) {
+      const opening = new PageOpening()
+      const out = { ...page, page: bad }
+      expect(opening.answered(opening.ask()!, out, true)).toEqual({ out, opens: null })
+    }
+  })
+
+  test('that the phone could not do is said, of that page alone, until it can', () => {
+    const waiting = ServiceForm.answered(ServiceForm.open({ kind: 'address' }), page, 1)
+    expect(waiting.unopened).toBe(false)
+    const not = ServiceForm.shown(waiting, PAGE, false)
+    expect(not.unopened).toBe(true)
+    expect(ServiceForm.shown(not, PAGE, true).unopened).toBe(false)
+    expect(ServiceForm.shown(waiting, 'https://linear.app/other', false)).toBe(waiting)
+    const over = ServiceForm.open({ kind: 'address' })
+    expect(ServiceForm.shown(over, PAGE, false)).toBe(over)
+    expect(ServiceForm.answered(not, page, 2).unopened).toBe(false)
   })
 })
 

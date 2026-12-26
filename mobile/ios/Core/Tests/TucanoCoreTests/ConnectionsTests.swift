@@ -316,6 +316,97 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
     }
 }
 
+@MainActor @Suite struct PageOpeningTests {
+    private let address = "https://linear.app/oauth?state=st-1"
+    private var page: ConnectOutcome { .page(address, signIn: "s9") }
+
+    @Test func isSaidBeforeTheTapOnlyWhereThatIsHowOneSignsIn() throws {
+        let c = try catalog()
+        func says(_ id: String) throws -> Bool {
+            let entry = try #require(c.entry(id))
+            return ServiceTarget.service(entry).atItsPage([:])
+        }
+        #expect(try ["linear", "metabase", "slack", "github", "context7"].map(says) == [true, true, true, false, false])
+        #expect([[:], ["auth": "oauth"], ["auth": "token"], ["auth": "none"]].map(ServiceTarget.address.atItsPage) == [true, true, false, false])
+        #expect(try ["oauth", "token"].map { try ServiceTarget.again(one(["auth": .string($0)]), c.entry("linear")).atItsPage([:]) } == [true, false])
+    }
+
+    @Test func isOnceForEachAskHoweverManyTapsUntilItStartsOver() throws {
+        let opening = PageOpening()
+        let turn = try #require(opening.ask())
+        #expect(opening.ask() == nil)
+        let answer = try #require(opening.answered(turn, page, manages: true))
+        #expect(answer.out == page && answer.opens?.url.absoluteString == address && answer.opens?.host == "linear.app")
+        // Neither the same answer nor another tap opens it again.
+        #expect(opening.answered(turn, page, manages: true) == nil && opening.ask() == nil)
+        opening.leave()
+        let next = try #require(opening.ask())
+        #expect(opening.answered(turn, page, manages: true) == nil)
+        #expect(opening.answered(next, page, manages: true)?.opens != nil)
+    }
+
+    @Test func isNeverForWhoLeftPickedAnotherServiceOrLostTheRightMeanwhile() throws {
+        let opening = PageOpening()
+        let left = try #require(opening.ask())
+        opening.leave()
+        #expect(opening.answered(left, page, manages: true) == nil && !opening.failed(left))
+        let old = try #require(opening.ask())
+        opening.leave()
+        let now = try #require(opening.ask())
+        #expect(opening.answered(old, page, manages: true) == nil)
+        #expect(opening.ask() == nil) // the one of now is still on its way
+        #expect(opening.answered(now, page, manages: false) == nil)
+        // The Store lets go of what was asked in another session.
+        let gone = try #require(opening.ask())
+        #expect(opening.answered(gone, nil, manages: true) == nil && opening.ask() != nil)
+    }
+
+    @Test func waitsForAnotherTapAfterANoADoubtOrAMissingApp() throws {
+        let opening = PageOpening()
+        let refused = try #require(opening.ask())
+        #expect(opening.failed(refused))
+        let missing = try #require(opening.ask())
+        #expect(opening.answered(missing, .needsApp, manages: true) == PageOpening.Answer(out: .needsApp, opens: nil))
+        let done = try #require(opening.ask())
+        #expect(opening.answered(done, .connected, manages: true) == PageOpening.Answer(out: .connected, opens: nil))
+        #expect(opening.ask() == nil)
+    }
+
+    @Test func isOnlyOnHttpsAndAnyOtherIsToldToTheFormAndOpenedByNothing() throws {
+        for bad in ["http://linear.app/oauth", "javascript:alert(1)", "https://linear.app@evil.example/", "popos://connect", ""] {
+            let opening = PageOpening(), out = ConnectOutcome.page(bad, signIn: "s9")
+            let turn = try #require(opening.ask())
+            #expect(opening.answered(turn, out, manages: true) == PageOpening.Answer(out: out, opens: nil), "\(bad)")
+        }
+    }
+
+    @Test func thatThePhoneCouldNotDoIsSaidOfThatPageAloneUntilItCan() {
+        var form = ServiceForm(.address)
+        form.shown(address, false)
+        #expect(!form.unopened)
+        form.answered(page, now: Date())
+        form.shown("https://linear.app/other", false)
+        #expect(!form.unopened)
+        form.shown(address, false)
+        #expect(form.unopened)
+        form.shown(address, true)
+        #expect(!form.unopened)
+        form.shown(address, false)
+        form.answered(page, now: Date())
+        #expect(!form.unopened)
+    }
+
+    @Test func isTheSameForTheFormHoweverTheSystemWritesIt() throws {
+        let scopes = "https://linear.app/oauth?scope=read|write&state=st-1", opening = PageOpening()
+        let turn = try #require(opening.ask())
+        let answer = try #require(opening.answered(turn, .page(scopes, signIn: "s9"), manages: true))
+        var form = ServiceForm(.address)
+        form.answered(answer.out, now: Date())
+        form.shown(try #require(answer.opens).page, false)
+        #expect(form.unopened)
+    }
+}
+
 @Suite struct SignInReturnTests {
     private let good = "popos://sign-in-return?url=https%3A%2F%2Fana.example.com&code=c%2B1+2&state=s1&iss=https%3A%2F%2Flinear.app"
 
