@@ -151,7 +151,8 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     const keys = await c.query('DELETE FROM person_keys')
     // Taken back, not deleted: the first invite still sets the history limit.
     const invites = await c.query('UPDATE invites SET revoked_at = $1, email = NULL WHERE used_at IS NULL AND revoked_at IS NULL', [now])
-    return { reapplied, keysRevoked: keys.rowCount ?? 0, invitesRevoked: invites.rowCount ?? 0 }
+    const links = await c.query("UPDATE shared_invites SET closed_at = $1, closed_why = 'restored' WHERE closed_at IS NULL", [now])
+    return { reapplied, keysRevoked: keys.rowCount ?? 0, invitesRevoked: (invites.rowCount ?? 0) + (links.rowCount ?? 0) }
   })
 }
 

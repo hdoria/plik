@@ -1,13 +1,31 @@
 import { Pressable, Text, View } from "react-native";
 
 import { useStore } from "../app/Store";
+import type { AgentsOff } from "../core/AgentAccess";
 import { Icon, Icons } from "../ui/Design";
 import { t } from "../ui/L10n";
 import { body, useTheme } from "../ui/Theme";
 
 // That someone paused every agent, said to everyone and not only to who can resume them, where the page says it
 // (Paused.swift): on the tabs as over its list of conversations (Sidebar.tsx), over the field (PostgresAgents.tsx
-// ReplyLines), and by the agents that @ offers, over the routines and in the arrival (agents-off.ts).
+// ReplyLines), and by the agents that @ offers, over the routines and in the arrival (agents-off.ts). All but the tabs
+// say it too where no AI service is here to answer.
+
+const offWords = (off: AgentsOff): string =>
+  off === "paused"
+    ? t("Os agentes estão pausados agora.")
+    : t("Agentes não respondem neste servidor agora.");
+
+const offWordsTo = (off: AgentsOff, name: string): string =>
+  off === "paused"
+    ? t(
+        "Os agentes estão pausados. Suas mensagens para %@ ficam salvas, mas não vai ter resposta.",
+        name
+      )
+    : t(
+        "Agentes não respondem neste servidor agora. Suas mensagens para %@ ficam salvas, mas não vai ter resposta.",
+        name
+      );
 
 /** On a tab: everyone reads it, and an administrator lets them go on. */
 export function AgentsPaused() {
@@ -60,7 +78,8 @@ interface Place {
 export function PausedOver({ conversationId, threadRootId }: Place) {
   const store = useStore();
   const T = useTheme();
-  if (!store.pausedOver(conversationId, threadRootId)) {
+  const off = store.offOver(conversationId, threadRootId);
+  if (off === null) {
     return null;
   }
   const c = store.conversation(conversationId);
@@ -73,38 +92,32 @@ export function PausedOver({ conversationId, threadRootId }: Place) {
         { color: T.text2, paddingHorizontal: 16, paddingVertical: 8 },
       ]}
     >
-      {agent === null
-        ? t("Os agentes estão pausados agora.")
-        : t(
-            "Os agentes estão pausados. Suas mensagens para %@ ficam salvas, mas não vai ter resposta.",
-            agent.name
-          )}
+      {agent === null ? offWords(off) : offWordsTo(off, agent.name)}
     </Text>
   );
 }
 
-/** By the agents that @ offers, unless it is already said over the field, or it isn't the pause that stops them. */
+/** By the agents that @ offers, unless it is already said over the field. */
 export function PausedMention({ conversationId, threadRootId }: Place) {
   const store = useStore();
   const T = useTheme();
-  if (
-    !store.saysPaused ||
-    store.pausedOver(conversationId, threadRootId)
-  ) {
+  const off = store.agentsOff;
+  if (off === null || store.offOver(conversationId, threadRootId) !== null) {
     return null;
   }
   return (
     <Text style={[body(13), { color: T.text2, paddingHorizontal: 16 }]}>
-      {t("Os agentes estão pausados agora.")}
+      {offWords(off)}
     </Text>
   );
 }
 
-/** Over the routines: none of them runs until the pause ends. */
+/** Over the routines: none of them runs while this lasts. */
 export function PausedNow() {
   const store = useStore();
   const T = useTheme();
-  if (!store.saysPaused) {
+  const off = store.agentsOff;
+  if (off === null) {
     return null;
   }
   return (
@@ -112,7 +125,7 @@ export function PausedNow() {
       accessibilityLiveRegion="polite"
       style={[body(14), { color: T.text2 }]}
     >
-      {t("Os agentes estão pausados agora.")}
+      {offWords(off)}
     </Text>
   );
 }

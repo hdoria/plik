@@ -113,9 +113,9 @@ export async function insertProposal(c: PoolClient, reply: { id: string; agentId
 const kept = sql`${toolApprovals.args} <> '{}'::jsonb`
 
 // The proposals on these replies, by reply, as whoever asked reads them.
-export async function proposalsOn(c: PoolClient, personId: string, conversationId: string, now: number): Promise<Map<string, ToolProposalView>> {
+export async function proposalsOn(c: PoolClient, personId: string, replyIds: readonly string[], now: number): Promise<Map<string, ToolProposalView>> {
   const rows = await drizzleOn(c).select().from(toolApprovals)
-    .where(and(eq(toolApprovals.requestedBy, personId), eq(toolApprovals.conversationId, conversationId), kept))
+    .where(and(eq(toolApprovals.requestedBy, personId), sql`${toolApprovals.replyId} = ANY (${sql.param(replyIds)}::text[])`, kept))
   const folders = await foldersOf(c, personId, rows)
   return new Map(rows.map((r) => [r.replyId, proposalOfRow(r, now, folders)]))
 }

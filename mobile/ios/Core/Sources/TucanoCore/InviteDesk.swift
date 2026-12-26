@@ -18,6 +18,11 @@ func refused(_ e: any Error) -> Bool { (e as? any InviteFailure)?.offline == fal
 /// The server's no because the invite isn't open: used, cancelled, or with another link by now.
 private func notOpen(_ e: any Error) -> Bool { refused(e) && (e as? any CodedFailure)?.code == "not-found" }
 
+/// The server's no because of the address said, which goes beside it.
+public func aboutEmail(_ e: any Error) -> Bool {
+    refused(e) && ["email-required", "email-invalid", "email-taken"].contains((e as? any CodedFailure)?.code)
+}
+
 /// An invite just made or renewed, for the sheet that sends it. Its link lives only there.
 public struct MadeInvite: Identifiable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public let id = UUID() // two may wait to be sent
@@ -56,7 +61,7 @@ public struct MadeInvite: Identifiable, Sendable, CustomStringConvertible, Custo
 /// and when. The screens draw what it says.
 @MainActor @Observable
 public final class InviteDesk {
-    public enum Block: Sendable { case choices, rights }
+    public enum Block: Sendable { case choices, email, rights }
     /// How taking an invite back ended. `gone`: it was no longer open (used, cancelled, or with another link by now), and
     /// nothing was cancelled. `closed`: no longer open either, and it may have been this person who did it: they had asked
     /// before, and the answer never came.
@@ -129,10 +134,11 @@ public final class InviteDesk {
         return rights.keeps(s)
     }
 
-    /// Why this draft can't go: what was picked is gone, or the rights aren't the ones the form opened with.
+    /// Why this draft can't go: what was picked is gone, the rights aren't the ones the form opened with, or it doesn't say whom it is for.
     public func blocked(_ draft: InviteDraft, opened: InviteRights, now: InviteRights?, here: InviteChoices) -> Block? {
         guard let now, now.role == opened.role, now.issues else { return .rights }
-        return draft.asksAccess(opened) && draft.stale(here) ? .choices : nil
+        if draft.asksAccess(opened) && draft.stale(here) { return .choices }
+        return here.asksEmail && draft.email.trimmed.isEmpty ? .email : nil
     }
 
     /// The invite, now in `ready`, or nil when nothing was sent or no one knows if it was made (`unsure`). Throws the server's no.

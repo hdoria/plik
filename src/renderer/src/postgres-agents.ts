@@ -26,12 +26,17 @@ function remember(id: string, list: AgentReplyView[]): void {
   const heard = words.get(id)
   // One read without words may be from after this person lost them: it is taken as it came.
   replies.set(id, list.map((r) => (r.draft === undefined ? r : { ...r, draft: heard?.get(r.id) ?? r.draft })))
-  board = new Map(board).set(id, list.filter((r) => !r.leadOut).map((r) => ({
+  const came = list.filter((r) => !r.leadOut).map((r) => ({
     conversationId: id, requestId: r.requestId, agentId: r.agentId, status: r.status,
     answerId: r.answerId ?? null, picked: r.picked ?? null, finishedAt: r.finishedAt ?? null,
     threadId: r.threadId ?? null, questionUntil: r.question?.status === 'open' ? r.question.expiresAt : null,
     approvalUntil: r.proposal?.state === 'pending' ? r.proposal.expiresAt : null
-  })))
+  }))
+  // All that go on come, but only the latest of those that ended (docs/postgres-agents.md, "Which replies come"): how an
+  // older one ended stays as the opening or the older runs said it.
+  const asked = new Set(came.map((r) => r.requestId))
+  const older = (board.get(id) ?? []).filter((r) => r.status !== 'pending' && r.status !== 'running' && !asked.has(r.requestId))
+  board = new Map(board).set(id, [...came, ...older])
 }
 
 let pendingAtOpen = new Set<string>()

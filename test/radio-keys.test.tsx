@@ -364,6 +364,7 @@ test("the arrows pick in these groups, and in no other", () => {
     "Routines.tsx ui.routines.whenItRuns",
     "Routines.tsx ui.routines.repeat",
     "Routines.tsx ui.routines.whoseItIs",
+    "SharedInvite.tsx invite-kind",
     // As whoever shows the looks says: Settings saves one (they only move), the window that tries them on doesn't.
     "SkinPicker.tsx ui.skins.title arrows",
     "VoiceSetup.tsx ",

@@ -182,14 +182,17 @@ export interface InviteChoices {
   readonly agents: readonly Agent[]
   readonly channels: readonly Conversation[]
   readonly teams: readonly InviteTeam[]
+  /** The server sends email, so an invite says the address of whom it is for. */
+  readonly asksEmail?: boolean
 }
 
 /** What a member can be given one by one: released agents and channels open to the whole team; and the teams on offer. */
-export function pickable(agents: readonly Agent[], conversations: readonly Conversation[], teams: readonly InviteTeam[]): InviteChoices {
+export function pickable(agents: readonly Agent[], conversations: readonly Conversation[], teams: readonly InviteTeam[], asksEmail = false): InviteChoices {
   return {
     agents: agents.filter((a) => a.isTeam && a.raw.testing !== true),
     channels: conversations.filter((c) => c.isChannel && !c.closed && !c.pair && !c.archived),
     teams,
+    asksEmail,
   }
 }
 

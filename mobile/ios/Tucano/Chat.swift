@@ -226,7 +226,7 @@ struct Hello: View {
     @State private var sending: String? // the example on its way: one tap, one message
 
     var body: some View {
-        let examples = agent.kind == "tuca" || store.pausedOver(conversationId, thread: nil) ? [] : Suggestions.examples(for: agent)
+        let examples = agent.kind == "tuca" || store.offOver(conversationId, thread: nil) != nil ? [] : Suggestions.examples(for: agent)
         VStack(alignment: .leading, spacing: 10) {
             Text(Greeting.line(for: agent, you: store.me?.firstName))
                 .font(.system(size: 16)).lineSpacing(3).foregroundStyle(Theme.text)
@@ -668,7 +668,7 @@ struct Composer: View {
         .disabled(draft.posting)
         .onChange(of: offer?.leave) { draft.offered(offer?.leave) }
         .onChange(of: draft.text) { draft.offered(offer?.leave) }
-        .onChange(of: draft.leaveCleared) { if draft.leaveCleared { UIAccessibility.post(notification: .announcement, argument: Self.leaveCleared) } }
+        .announces(draft.leaveCleared ? Self.leaveCleared : nil)
         // Whether the agents have a computer to open any file on.
         .task(id: attached) { if attached { await store.computers.read() } }
         .onDisappear { dictation.stop(); draft.leave = nil }

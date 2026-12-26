@@ -250,6 +250,19 @@ const press = async (words: string): Promise<void> => {
   }
   await fire(button, "click");
 };
+// Asked again with the keyboard, and no answer again: said once more, and the
+// keyboard is still on the button.
+const failsAgain = async (where: string): Promise<void> => {
+  const button = find(`${where} [role="alert"] button`);
+  const words = button.parentElement?.firstChild;
+  button.focus();
+  await fire(button, "click");
+  expect(document.activeElement).toBe(button);
+  expect(words?.isConnected).toBeFalsy();
+  expect(button.parentElement?.textContent).toContain(
+    L("ui.peopleRoles.couldntLoad")
+  );
+};
 const notYours = (): never => {
   throw new Refused("Not yours", "not-allowed");
 };
@@ -440,9 +453,14 @@ describe("a team's board on the page", () => {
     expect(find('[role="alert"]').textContent).toContain(
       L("ui.peopleRoles.couldntLoad")
     );
+    await failsAgain(".bd-top");
     answers.teamBoard = teamBoard;
     await press(L("ui.peopleRoles.tryAgain"));
     expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.activeElement?.textContent).toBe(
+      L("ui.agentPage.loaded", { names: board.name })
+    );
+    expect(find(".bd-top").contains(document.activeElement)).toBeTruthy();
   });
 
   it("adds a card once, and keeps its words when the server refuses", async () => {
@@ -889,9 +907,16 @@ describe("a team's board on the page", () => {
     expect(find(".bd-side [role='alert']").textContent).toContain(
       L("ui.peopleRoles.couldntLoad")
     );
+    await failsAgain(".bd-side");
     answers.teamBoard = teamBoard;
     await fire(find(".bd-side [role='alert'] button"), "click");
     expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.activeElement?.textContent).toBe(
+      L("ui.agentPage.loaded", {
+        names: board.cards.find((c) => c.id === "quote")?.title,
+      })
+    );
+    expect(find(".bd-side").contains(document.activeElement)).toBeTruthy();
     expect(typed(".bd-side textarea")).toBe("By email");
   });
 

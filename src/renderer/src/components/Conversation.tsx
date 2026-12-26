@@ -182,6 +182,7 @@ import { firstSentence, plainText } from '../plain'
 import { toolName } from '../../../shared/tool-aliases'
 import type { ChannelSummaryView } from '../../../shared/rpc'
 import { call } from '../rpc'
+import { channelHandle } from '../channel-handle'
 import { onPostgres, serves } from '../served'
 import { openAgentSettings } from './AgentArchive'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
@@ -323,11 +324,12 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   const dmAgent = conv.kind === 'dm' ? members[0] : undefined
   const pgChannel = onPostgres() && conv.kind === 'channel'
   const label = pgChannel && !conv.pair ? conv.label : undefined
+  const handle = channelHandle(conv.name, label)
   const channelHeading = (
     <>
       <Icon name={conv.people ? 'lock' : 'hash'} />
       <h1 className={label ? 'channel-label' : undefined}>{label || title}</h1>
-      {label && <small className="channel-handle" title={`#${conv.name}`}>#{conv.name}</small>}
+      {handle !== undefined && <small className="channel-handle" title={handle}>{handle}</small>}
     </>
   )
   const membership = conv.people?.find((p) => p.id === viewer?.id)

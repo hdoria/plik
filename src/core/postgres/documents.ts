@@ -29,7 +29,7 @@ import type { Person, WikiSource } from '../../shared/types'
 import { effectiveAccess, seenByAll } from '../../shared/doc-access'
 import { addWikiFile, lockWiki, publishedSource } from './wiki-sources'
 import { NAME_LOCK } from './person-names'
-import { invites } from './schema'
+import { invites, sharedInvites } from './schema'
 import { recordActivity } from './activity'
 import { forgetWordsSavedAs } from './proposal-words'
 import { shareAdministration } from './administration'
@@ -1068,7 +1068,12 @@ export class PostgresDocuments {
 async function pendingMember(db: Tx, now: number): Promise<boolean> {
   const [row] = await db.select({ role: invites.role }).from(invites)
     .where(and(eq(invites.role, 'member'), isNull(invites.usedAt), isNull(invites.revokedAt), gt(invites.expiresAt, now))).limit(1)
-  return !!row
+  if (row) {
+    return true
+  }
+  const [link] = await db.select({ id: sharedInvites.hash }).from(sharedInvites)
+    .where(and(isNull(sharedInvites.closedAt), gt(sharedInvites.expiresAt, now))).limit(1)
+  return link !== undefined
 }
 
 // Resolve inheritance once per folder rather than scanning the full tree
