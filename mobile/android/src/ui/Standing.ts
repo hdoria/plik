@@ -13,6 +13,8 @@ export const followsFinger = {
   onTouchStartCapture: (e: { nativeEvent: { timestamp: number } }): void => finger.down(e.nativeEvent.timestamp),
   onTouchEnd: (): void => finger.up(),
   onTouchCancel: (): void => finger.up(),
+  // One that was on something that left the screen goes up unheard. A click comes with no finger, and by here first.
+  onClickCapture: (): void => finger.up(),
 };
 
 /**

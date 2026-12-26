@@ -189,14 +189,18 @@ describe('a tap the app gets to late', () => {
     expect([sent, told]).toEqual([['first'], []])
   })
 
-  test('counts from now when a screen reader gives it, with no finger down', async () => {
+  test.each([
+    ['went up', () => followsFinger.onTouchEnd()],
+    ['was taken by the list to scroll', () => followsFinger.onTouchCancel()],
+    ['was on something that left the screen, so nobody heard it go up', () => followsFinger.onClickCapture()],
+  ])('counts from now when a screen reader or a keyboard gives it, after the last finger %s', async (_what, before) => {
     waits.proposals = [proposal('first')]
     onScreen(today())
     now += 100
     touch()
-    followsFinger.onTouchEnd()
     now += 900
+    before()
     await tap(today, 'Aprovar')
-    expect(sent).toEqual(['first'])
+    expect([sent, told]).toEqual([['first'], []])
   })
 })
