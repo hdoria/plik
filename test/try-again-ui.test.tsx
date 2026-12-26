@@ -89,6 +89,7 @@ const { ConnectionsCard } =
   await import("../src/renderer/src/components/Connections");
 const { InviteTeamsField, useInviteTeams } =
   await import("../src/renderer/src/components/InviteTeams");
+const { Modal } = await import("../src/renderer/src/components/Modal");
 const { MyEmailRow } = await import("../src/renderer/src/components/MyEmail");
 const { MyDevices } = await import("../src/renderer/src/components/People");
 const { TeamsCard } = await import("../src/renderer/src/components/Teams");
@@ -519,10 +520,12 @@ const cameTo = async (name: string): Promise<void> => {
   expect(document.activeElement).toBe(voice());
 };
 
-describe("the keyboard in a window whose part just came", () => {
-  it("goes round when nothing else there takes it", async () => {
+describe("Tab in a window", () => {
+  it("goes round when nothing after it takes it, and back by itself", async () => {
     await cameTo("what a person sees");
     const close = document.querySelector('[role="dialog"] button');
+    expect(tab(true)).toBeFalsy();
+    expect(document.activeElement).toBe(voice());
     expect(tab()).toBeTruthy();
     expect(document.activeElement).toBe(close);
   });
@@ -532,5 +535,20 @@ describe("the keyboard in a window whose part just came", () => {
     expect(tab()).toBeFalsy();
     expect(tab(true)).toBeFalsy();
     expect(document.activeElement).toBe(voice());
+  });
+
+  it("is the browser's on a fold's words, both ways", async () => {
+    await draw(
+      <Modal onClose={vi.fn<() => void>()} title="Folds">
+        <details>
+          <summary>More</summary>
+        </details>
+      </Modal>
+    );
+    const fold = document.querySelector("summary");
+    fold?.focus();
+    expect(document.activeElement).toBe(fold);
+    expect(tab()).toBeFalsy();
+    expect(tab(true)).toBeFalsy();
   });
 });
