@@ -40,7 +40,7 @@ docker compose --file deploy/runner.yaml up --detach code-1 code-2
 docker compose --file deploy/runner.yaml run --rm link node link.ts check
 ```
 
-The last command says whether each box is closed, and exits with 1 if one isn't. A box that an agent is using says `in use`: it was checked when it was opened.
+The last command says whether each box is closed, and exits with 1 if one isn't. A box that an agent is using says `in use`: it was checked when it was opened. Once you have a [`runner.env`](#connect-it-to-a-server), add `--env-file runner.env` to the last one, or it says that the addresses for the network are missing.
 
 ```
 code 1: closed
@@ -54,7 +54,7 @@ A box that isn't closed is never used. While the link is connected to a server, 
 It needs a server [on PostgreSQL](server.md). The owner and administrators do this in **People and roles**, under **Agents' computer**:
 
 1. Choose **Connect a computer** and give it a name. The page shows the runner's key once. The server keeps only its hash.
-2. On the runner's machine, save the two lines the page shows in a file only you can read, such as `runner.env` with mode 600:
+2. On the runner's machine, save the lines the page shows in a file only you can read, such as `runner.env` with mode 600:
 
    ```sh
    POPOS_SERVER_URL=https://popos.example.com
@@ -116,15 +116,18 @@ The way out reads what anyone on the internet wrote, so it has neither the runne
 
 ### Start the ways out
 
-They are in the Compose profile `network`, which is off. Without it, the runner works as it always did and no agent can ask for the internet. To turn it on, add this line to `runner.env` and start the runner again:
+They are in the Compose profile `network`, which is off. Without it, the runner works as it always did and no agent can ask for the internet. To turn it on, add these lines to `runner.env`, with [your own addresses](#the-public-addresses-to-refuse), and start the runner again:
 
 ```sh
 COMPOSE_PROFILES=network
+POPOS_REFUSED_ADDRESSES=203.0.113.7, 2001:db8::/32
 ```
+
+Without the second one, or `none` written out, the ways out start and nothing uses them. The link's log says so: `Nothing runs with a network until POPOS_REFUSED_ADDRESSES has [...]`.
 
 The link's log says `code 1: has a way out` within a minute or two, and `lost its way out` when one stops answering. This only makes it possible: the server has [a setting of its own](#ask-for-the-internet).
 
-To turn it off, take the line out, remove the ways out, since Docker Compose leaves running what a profile started, and start the runner again:
+To turn it off, take out the line `COMPOSE_PROFILES=network`, remove the ways out, since Docker Compose leaves running what a profile started, and start the runner again:
 
 ```sh
 docker compose --env-file runner.env --profile network --file deploy/runner.yaml rm --stop --force out-1 out-2
@@ -154,7 +157,8 @@ docker compose --env-file runner.env --profile network --file deploy/runner.yaml
 | Another port | Refused, unless the list names it with the port |
 | A private address, another container, the database, Tailscale, the cloud's metadata | Refused, whatever the list says, by address or by a name that leads there |
 | The PopOS server, by the name the link calls and by the one people open | Refused, whatever the list says. So are the addresses those names lead to |
-| Another public address of the runner's machine or of your network | It goes as to any site, unless you [name it](#the-machines-own-public-addresses) |
+| The PopOS server by another address, as one behind a CDN has | It goes as to any site, unless you [name it](#the-public-addresses-to-refuse) |
+| Another public address of the runner's machine or of your network | The same |
 | A redirect | It is a new connection, so it is checked as one |
 
 The programs in the box find the way out in their usual variables (`HTTPS_PROXY` and the like). curl, pip, npm, Python and Node read them. A program that doesn't has no network. Only TCP goes out: no UDP, and no ping.
@@ -174,22 +178,24 @@ The programs in the box find the way out in their usual variables (`HTTPS_PROXY`
 - **When the list changes.** A connection already open goes on until the script ends or the environment does. The next one follows the new list.
 - **What stays.** Neither the link, the way out nor the server writes where the code went. The [team history](postgres-destinations.md#when-something-is-refused) has only what the installation's list refused: the site and never the path, each place once, and up to 10 for each environment.
 
-### The machine's own public addresses
+### The public addresses to refuse
 
-The runner can't see which public addresses are the machine's. A connection to one of them comes from Docker's private network, so it may get past a firewall, or a rule of a service that trusts the local network, that would stop someone on the internet. Name those addresses, and any other public one of yours that trusts this machine, in the environment of `docker compose`:
+The runner finds out by itself only where the server's names lead. The rest is yours to say, in `POPOS_REFUSED_ADDRESSES`:
 
-```sh
-POPOS_REFUSED_ADDRESSES=203.0.113.7, 2001:db8::/32
-```
+- **The server's own public addresses, IPv4 and IPv6.** Behind a CDN or a proxy that others share, its name leads to them and not to the server. The link then refuses the CDN's addresses, and with them any other site that answers there, but it doesn't know the server's.
+- **The ones its names don't always give.** Some name servers answer with a few addresses out of many, or with other ones for each place. An address the server left also stops being refused, so keep it here while something of yours still answers there.
+- **The runner's machine's.** The runner can't see which they are. A connection to one of them comes from Docker's private network, so it may get past a firewall, or a rule of a service that trusts the local network, that would stop someone on the internet.
+- **Any other of yours that trusts this machine.**
 
-It takes addresses and ranges, never names. The link doesn't start with one it can't read.
+It takes addresses and ranges, never names. When there are none, as with a server and a runner that only a private network reaches, write `none`. The link doesn't start with something it can't read.
 
 ### When nothing goes out
 
-The link keeps the code from every address of the server, so it has to know them all. It looks up the server's two names, the one it calls and the one people open, both as its own machine does and by asking the name servers for IPv4 and IPv6. It believes the answers for half a minute.
+The link keeps the code from every address that the server's names lead to. When a connection asks, it looks up the server's two names, the one it calls and the one people open, both as its own machine does and by asking the name servers for IPv4 and IPv6. It believes the answers, or that there was none, for a second, so an address the server moves to is refused as soon as the name servers say it.
 
-- **One of the two questions fails** (SERVFAIL, REFUSED or no answer in time). Every connection gets a 502, and the next one asks again. A domain whose name servers always fail for IPv6 has no network in its computers until that is fixed. Saying that there is no IPv6 address isn't a failure.
-- **The name servers can tell nothing of a name, and the link's machine knows it,** as with a name written only in its `/etc/hosts`. The network works. What the name servers said before, if anything, is still refused.
+- **One of the two questions fails** (SERVFAIL, REFUSED or no answer in time). Every connection gets a 502, and one a second later asks again. A domain whose name servers always fail for IPv6 has no network in its computers until that is fixed. Saying that there is no IPv6 address isn't a failure.
+- **The name servers say that there is no such name, and the link's machine knows it,** as with one written only in its `/etc/hosts`. The network works.
+- **The name servers fail for both IPv4 and IPv6, and the link's machine knows the name.** The network works when they said something of it before, which is still refused, or when `POPOS_REFUSED_ADDRESSES` has an address. Otherwise every connection gets a 502, since the machine's list may differ from what the internet knows. `none` isn't an address.
 
 ## Ask for the internet
 
