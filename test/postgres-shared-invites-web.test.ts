@@ -255,7 +255,7 @@ describe.skipIf(!builtServerReady)("the link for several people", () => {
       expect(old.status).toBe(400);
       await expect(old.json()).resolves.toStrictEqual({
         error:
-          "Este link confirma seu e-mail antes de você entrar. Abra-o no navegador ou atualize o aplicativo.",
+          "Este link confirma seu e-mail antes de você entrar. Abra-o no navegador ou no computador.",
       });
       const form = await fetch(`${server.url}/join`, {
         body: new URLSearchParams({ code, name: "Davi Melo" }),
