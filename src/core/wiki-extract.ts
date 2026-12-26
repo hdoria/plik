@@ -6,6 +6,7 @@ import type { Cell, CellValue } from 'exceljs'
 import { extname } from 'node:path'
 import { L, locale } from '../shared/lang'
 import { MAX_WIKI_FILE } from '../shared/rpc-shapes'
+import { cut } from './clip'
 import { safeFetch } from './safe-fetch'
 import { zipFromBuffer } from './zip'
 
@@ -17,9 +18,11 @@ const TEXT = new Set(['.txt', '.md', '.markdown', '.json', '.log', '.yml', '.yam
 export const ACCEPTS = ['.pdf', '.docx', '.xlsx', '.csv', ...TEXT]
 
 const tidy = (s: string): string => s.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+// What says a text was cut counts too: whoever keeps a file's text takes no more than MAX_TEXT of it.
 const clip = (s: string): string => {
-  const t = tidy(s)
-  return t.length > MAX_TEXT ? `${t.slice(0, MAX_TEXT)}\n\n${L('core.wikiExtract.restOfTheTextWasCut')}` : t
+  const text = tidy(s)
+  const rest = `\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`
+  return text.length <= MAX_TEXT ? text : `${cut(text, MAX_TEXT - rest.length).text}${rest}`
 }
 
 // A grid as a Markdown table; a long one keeps its first rows.
@@ -114,12 +117,16 @@ function whenText(at: Date, format: string, from: number): string {
     return ''
   }
   const seconds = Math.round((at.getTime() - from) / 1000)
+  const plain = bare(format)
+  // One before that first day has no hour to give, and a format with a day or a year is of a date.
+  const timeAlone = seconds >= 0 && !/[dy]/iu.test(plain)
   const clock = (hours: number): string => `${two(hours)}:${two(Math.floor(seconds / 60) % 60)}${seconds % 60 ? `:${two(seconds % 60)}` : ''}`
-  if (seconds >= 0 && /\[h+\]/iu.test(format)) {
+  if (timeAlone && /\[[hms]+\]/iu.test(format)) {
     return clock(Math.floor(seconds / 3600))
   }
-  const time = /[hs]/iu.test(bare(format)) ? clock(Math.floor(seconds / 3600) % 24) : ''
-  if (time && seconds >= 0 && seconds < DAY_MS / 1000) {
+  const time = seconds >= 0 && /[hs]/iu.test(plain) ? clock(Math.floor(seconds / 3600) % 24) : ''
+  // A sum of hours takes some days at most; a day of today whose format shows only the hour keeps its day here.
+  if (time && seconds < (timeAlone ? 366 : 1) * (DAY_MS / 1000)) {
     return time
   }
   const day = dayText(at)
@@ -136,15 +143,17 @@ function numberText(n: number, format: string): string {
   if (plain.includes('%')) {
     return amountText(n, { ...digits, style: 'percent' })
   }
-  // [$R$-416], "R$" or a bare sign; [$-416] is only a language.
-  const money = /\[\$(?<tagged>[^\]-]+)[^\]]*\]|"(?<quoted>[^"]*\p{Sc}[^"]*)"|(?<alone>\p{Sc})(?![^[]*\])/u.exec(format)
+  // [$R$-416], "R$", R$ or a bare sign; [$-416] is only a language.
+  const money = /\[\$(?<tagged>[^\]-]+)[^\]]*\]|"(?<quoted>[^"]*\p{Sc}[^"]*)"|(?<alone>(?:"\p{L}+"|\p{L})*\p{Sc})(?![^[]*\])/u.exec(format)
   const { tagged, quoted, alone } = money?.groups ?? {}
-  const sign = (tagged ?? quoted ?? alone ?? '').trim()
+  const sign = (tagged ?? quoted ?? alone?.replaceAll('"', '') ?? '').trim()
   if (!money || !sign) {
     return String(n)
   }
   const amount = amountText(n, digits)
-  return money.index < format.search(/[0#?]/u) ? `${sign} ${amount}` : `${amount} ${sign}`
+  // Where the number goes, past what only looks like it in quotes or brackets.
+  const at = format.replaceAll(/"[^"]*"|\[[^\]]*\]/gu, (words) => ' '.repeat(words.length)).search(/General|[0#?]/u)
+  return money.index < at ? `${sign} ${amount}` : `${amount} ${sign}`
 }
 
 // A spreadsheet's cell as it reads in the sheet. ExcelJS gives an object for formatted text, a link, an error and a
@@ -173,8 +182,20 @@ function cellText(v: CellValue, format: string, from: number): string {
 
 // A formula whose result isn't in the file: never calculated, or an empty text, which ExcelJS doesn't tell apart. In a
 // cell formatted as a date, an error or a text comes as a date that isn't one.
-const noResult = (v: CellValue): boolean =>
-  typeof v === 'object' && v !== null && ('formula' in v || 'sharedFormula' in v) && (v.result === undefined || (v.result instanceof Date && Number.isNaN(v.result.getTime())))
+const noResult = (v: CellValue): boolean => v === undefined || (v instanceof Date && Number.isNaN(v.getTime()))
+
+// ExcelJS drops the backslash that makes a letter or a percent sign of a format plain text, and 0.0\% then reads as 0.0%,
+// a hundred times more. In quotes it stays, so a book that has one is opened with them.
+async function withWordsQuoted(data: Buffer): Promise<Buffer> {
+  const { default: JSZip } = await import('jszip')
+  const zip = await JSZip.loadAsync(data)
+  const styles = (await zip.file('xl/styles.xml')?.async('string')) ?? ''
+  const quoted = styles.replaceAll(/formatCode="[^"]*"/gu, (code) =>
+    // What is in quotes already stays as it is.
+    code.replaceAll(/&quot;.*?&quot;|\\(?:&quot;|.)/gu, (part) => (/^\\[%dhmsy]$/iu.test(part) ? `&quot;${part.slice(1)}&quot;` : part))
+  )
+  return quoted === styles ? data : await zip.file('xl/styles.xml', quoted).generateAsync({ compression: 'DEFLATE', type: 'nodebuffer' })
+}
 
 // One page after the other, and none past what is kept: all of them at once, a long PDF took several times the memory.
 async function pdfPages(data: Buffer): Promise<string[]> {
@@ -214,7 +235,7 @@ export async function extractFile(name: string, data: Buffer): Promise<string> {
     checkZip(data)
     const { default: ExcelJS } = await import('exceljs')
     const book = new ExcelJS.Workbook()
-    await book.xlsx.load(data as unknown as ArrayBuffer)
+    await book.xlsx.load((await withWordsQuoted(data)) as unknown as ArrayBuffer)
     const parts: string[] = []
     const from = book.properties.date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30)
     book.eachSheet((sheet) => {
@@ -227,8 +248,11 @@ export async function extractFile(name: string, data: Buffer): Promise<string> {
           if (cell.isMerged && cell.master !== cell) {
             return
           }
-          cells[column - 1] = cellText(cell.value, formatOf(cell), from)
-          blank += noResult(cell.value) ? 1 : 0
+          // A formula's value leaves out a result of 0 or false, and its cell keeps it.
+          const isFormula = cell.type === ExcelJS.ValueType.Formula
+          const value: CellValue = isFormula ? cell.result : cell.value
+          cells[column - 1] = cellText(value, formatOf(cell), from)
+          blank += isFormula && noResult(value) ? 1 : 0
         })
         if (cells.length) {
           rows.push(cells)
@@ -280,7 +304,8 @@ export async function extractAttachment(name: string, data: Buffer): Promise<str
       if (IMAGES.has(ext)) return L('core.wikiExtract.zipSkipImage')
       if (e.size > MAX_FILE) return L('core.wikiExtract.fileIsOverMaxfileMb', { maxFile: MAX_FILE / 1024 / 1024 })
       if (read >= MAX_ZIP_READ) return L('core.wikiExtract.zipSkipCount', { max: MAX_ZIP_READ })
-      if (unzipped + e.size > MAX_UNZIPPED || chars >= MAX_TEXT) return L('core.wikiExtract.zipSkipTotal')
+      // One that was cut may have a character less than fits, so as not to end in half of one.
+      if (unzipped + e.size > MAX_UNZIPPED || chars >= MAX_TEXT - 1) return L('core.wikiExtract.zipSkipTotal')
       return undefined
     }
     let why = skip()

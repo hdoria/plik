@@ -37,15 +37,10 @@ struct WireTests {
         #expect(Incoming.parse(event: "message", data: "not json") == nil)
     }
 
-    @Test("reads an approval's arguments as words")
-    func approval() throws {
-        let a = try JSONDecoder().decode(Approval.self, from: Data(#"{"id":"p","tool":"mcp__gmail__sendEmail","args":{"to":"a@b.com","cc":["x","y"],"n":3,"draft":false},"highRisk":true,"state":"pending"}"#.utf8))
-        #expect(a.toolWords == "send email" && a.highRisk && a.isPending)
-        // "Always allow" is offered unless the Tucano says it would be ignored; an older one says nothing.
-        #expect(a.canAlways)
-        let click = try JSONDecoder().decode(Approval.self, from: Data(#"{"id":"p","tool":"browser_click","canAlways":false}"#.utf8))
-        #expect(!click.canAlways)
-        #expect(a.args["cc"]?.plain == "x, y" && a.args["n"]?.plain == "3" && a.args["draft"]?.plain == "não")
+    @Test("reads any value as words")
+    func plain() throws {
+        let words = try [#"["x","y"]"#, "3", "false"].map { try JSONDecoder().decode(JSON.self, from: Data($0.utf8)).plain }
+        #expect(words == ["x, y", "3", "não"])
     }
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { InviteDesk, refused } from '../InviteDesk'
+import { aboutEmail, InviteDesk, refused } from '../InviteDesk'
 import { InviteDraft, InviteRights, InviteTeam } from '../Invites'
 import { Link } from '../Link'
 import { Agent, type JSON } from '../Models'
@@ -91,6 +91,26 @@ describe('InviteDeskTests', () => {
     expect(await desk.make(new InviteDraft(), inviter, owner, here)).toBeNull()
     expect(await desk.make(gone, owner, owner, here)).toBeNull()
     expect(server.asked).toEqual([])
+  })
+
+  test('where the server sends email, nothing goes up without an address, and its no about one is known', async () => {
+    const server = new Server()
+    const desk = new InviteDesk(server, origin)
+    const asks = { ...here, asksEmail: true }
+    for (const email of ['', '  ']) {
+      const draft = new InviteDraft({ name: 'Lia', email })
+      expect(desk.blocked(draft, owner, owner, asks)).toBe('email')
+      expect(await desk.make(draft, owner, owner, asks)).toBeNull()
+    }
+    expect(server.asked).toEqual([])
+    const draft = new InviteDraft({ email: ' lia@example.com ' })
+    expect(desk.blocked(draft, owner, owner, asks)).toBeNull()
+    const making = desk.make(draft, owner, owner, asks)
+    expect(server.last('invitePerson').params).toMatchObject({ email: 'lia@example.com' })
+    const taken = no(false, 'email-taken')
+    server.last('invitePerson').fail(taken)
+    await expect(making).rejects.toThrow('não')
+    expect([aboutEmail(taken), aboutEmail(no(false, 'limit')), aboutEmail(no(true))]).toEqual([true, false, false])
   })
 
   test("the server's no lets the person try again", async () => {

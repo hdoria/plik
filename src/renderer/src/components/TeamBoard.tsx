@@ -60,21 +60,22 @@ const useTeamBoard = (
 ): {
   board: TeamBoard | null;
   change: ChangeBoard;
-  failed: boolean;
+  // How many reads of it failed since one came.
+  lost: number;
   read: () => Promise<void>;
 } => {
   const rev = useStore((s) => s.teamBoardRevs[id] ?? 0);
   const people = useStore((s) => s.people);
   const down = useStore((s) => s.coreDown);
   const [board, setBoard] = useState<TeamBoard | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [lost, setLost] = useState(0);
   // The read that counts: an older one, or one from before a change of mine,
   // says nothing.
   const latest = useRef(0);
   const saving = useRef(0);
   const alive = useRef(false);
   // The board stopped being mine to see, and the page said so.
-  const lost = useRef(false);
+  const gone = useRef(false);
   const showing = useRef(card);
   useLayoutEffect(() => {
     showing.current = card;
@@ -100,19 +101,19 @@ const useTeamBoard = (
       });
       if (mine === latest.current) {
         setBoard(found);
-        setFailed(false);
+        setLost(0);
       }
     } catch (error) {
       if (mine !== latest.current || !alive.current) {
         return;
       }
       if (error instanceof Refused) {
-        lost.current = true;
+        gone.current = true;
         toast(error.message);
         navigate({ kind: "board" });
         return;
       }
-      setFailed(true);
+      setLost((n) => n + 1);
     }
   }, [id]);
 
@@ -156,11 +157,11 @@ const useTeamBoard = (
       }
       saving.current -= 1;
       await read();
-      return saved.ok ? saved : { ...saved, told: lost.current };
+      return saved.ok ? saved : { ...saved, told: gone.current };
     },
     [read]
   );
-  return { board, change, failed, read };
+  return { board, change, lost, read };
 };
 
 const say = (saved: Saved<unknown>): void => {
@@ -547,7 +548,7 @@ const openedOf = (
 
 export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
   const [open, setOpen] = useState<string | null>(null);
-  const { board, change, failed, read } = useTeamBoard(id, open);
+  const { board, change, lost, read } = useTeamBoard(id, open);
   const names = useNames();
   const [editing, setEditing] = useState(false);
   const [unsent, setUnsent] = useState<Unsent>({});
@@ -610,13 +611,9 @@ export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
     );
   };
 
-  const again = (
-    <LoadFailed
-      retry={() => {
-        void read();
-      }}
-    />
-  );
+  const retry = (): void => {
+    void read();
+  };
   return (
     <>
       <div className="bd flat" ref={page}>
@@ -646,7 +643,11 @@ export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
               )}
             </div>
           </header>
-          {failed && again}
+          <LoadFailed
+            lost={lost}
+            name={board?.name ?? L("ui.board.board")}
+            retry={retry}
+          />
         </div>
         <div className="bd-wrap">
           {board !== null && (
@@ -687,9 +688,12 @@ export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
             }
             say={say}
           >
-            {opened === undefined ? (
-              failed && again
-            ) : (
+            <LoadFailed
+              lost={opened === undefined ? lost : 0}
+              name={card.title}
+              retry={retry}
+            />
+            {opened !== undefined && (
               <TeamCardComments
                 board={board}
                 change={change}

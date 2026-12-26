@@ -9,6 +9,7 @@ import {
   PanResponder,
   Platform,
   Pressable,
+  ScrollView,
   Text,
   View,
   useWindowDimensions,
@@ -165,6 +166,7 @@ const SCRIM = 'rgba(0,0,0,0.32)';
 export function Sheet({
   visible = true,
   onDismiss,
+  onClosing,
   title = '',
   cancel,
   onCancel,
@@ -178,6 +180,8 @@ export function Sheet({
 }: {
   visible?: boolean;
   onDismiss: () => void;
+  /** At the press that closes it, where `onDismiss` comes once it is out of sight. */
+  onClosing?: () => void;
   title?: string;
   /** "Cancelar" unless given; null for none. */
   cancel?: string | null;
@@ -202,8 +206,8 @@ export function Sheet({
   const closing = useRef(false);
 
   // The latest callbacks, for the gesture made once.
-  const latest = useRef({ dismissable, onDismiss, cancelNow, height });
-  latest.current = { dismissable, onDismiss, cancelNow, height };
+  const latest = useRef({ dismissable, onDismiss, onClosing, cancelNow, height });
+  latest.current = { dismissable, onDismiss, onClosing, cancelNow, height };
 
   useEffect(() => {
     if (!visible) return;
@@ -224,6 +228,7 @@ export function Sheet({
     if (!canGo) { settle(); ask(); return; }
     if (closing.current) return;
     closing.current = true;
+    latest.current.onClosing?.();
     Animated.parallel([
       Animated.timing(y, { toValue: h, duration: 220, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
       Animated.timing(scrim, { toValue: 0, duration: 220, useNativeDriver: true }),
@@ -296,23 +301,26 @@ export function Sheet({
  */
 export const SheetOverlay = createContext<ComponentType | null>(null);
 
-/** Material's AlertDialog: the panel, round corners, a title, a line, the buttons at the end. */
+/**
+ * Material's AlertDialog: the panel, round corners, a title, a line, the buttons at the end. What it says scrolls when it
+ * is taller than the screen, as with large letters, and the buttons stay below it.
+ */
 function Dialog({ visible, onDismiss, title, message, buttons }: { visible: boolean; onDismiss: () => void; title: string; message?: string | null; buttons: ReactNode }) {
   const T = useTheme();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
-      <Pressable onPress={onDismiss} accessible={false} style={{ flex: 1, backgroundColor: SCRIM, alignItems: 'center', justifyContent: 'center' }}>
-        <Pressable
-          onPress={() => {}}
-          accessible={false}
-          style={{ width: Math.min(560, Math.max(280, width - 48)), backgroundColor: T.panel, borderRadius: 28, padding: 24 }}
-        >
-          <Text accessibilityRole="header" style={[body(18, 'bold'), { color: T.text }]}>{title}</Text>
-          {message != null ? <Text style={[body(15), { color: T.text2, marginTop: 16 }]}>{message}</Text> : null}
+      <View style={{ flex: 1, backgroundColor: SCRIM, alignItems: 'center', justifyContent: 'center', paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }}>
+        <Pressable onPress={onDismiss} accessible={false} style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} />
+        <View style={{ width: Math.min(560, Math.max(280, width - 48)), flexShrink: 1, backgroundColor: T.panel, borderRadius: 28, padding: 24 }}>
+          <ScrollView bounces={false} persistentScrollbar style={{ flexGrow: 0, flexShrink: 1 }}>
+            <Text accessibilityRole="header" style={[body(18, 'bold'), { color: T.text }]}>{title}</Text>
+            {message != null ? <Text style={[body(15), { color: T.text2, marginTop: 16 }]}>{message}</Text> : null}
+          </ScrollView>
           <View style={{ flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, marginTop: 24 }}>{buttons}</View>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 }

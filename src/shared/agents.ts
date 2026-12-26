@@ -129,8 +129,10 @@ export type ReplyFailure =
   | 'spending-limit'
   // A wiki page it read was edited, and again when it started over, or with no room left to.
   | 'page-edited'
+  // The internet was approved for it, and it only came to start when that yes was too old.
+  | 'approval-late'
 
-export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited']
+export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited', 'approval-late']
 
 // Those that stay until someone sees to them: the same message sent again would end the same way.
 export const LASTING_FAILURES = ['not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit'] as const satisfies readonly ReplyFailure[]
@@ -156,7 +158,8 @@ const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'account-managed': 'core.agentNotes.accountManaged',
   'account-private': 'core.agentNotes.accountPrivate',
   'spending-limit': 'core.agentNotes.spendingLimit',
-  'page-edited': 'core.agentNotes.pageEdited'
+  'page-edited': 'core.agentNotes.pageEdited',
+  'approval-late': 'core.agentNotes.approvalLate'
 }
 const PLAN_LIMIT_UNTIL = 'core.agentNotes.planLimitUntil'
 // `until`: when the plan's limit renews. In UTC, since the note is everyone's and nobody's clock is the server's.

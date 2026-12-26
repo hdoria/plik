@@ -13,6 +13,7 @@ import { AGENT_EFFORTS } from '../../shared/effort'
 import { BROWSER_HANDS } from '../../shared/browser-sessions'
 import { CONNECTION_LEVELS } from '../../shared/connections'
 import { SERVICE_TOOL_NAMES } from '../../shared/agent-service-tools'
+import { SHARED_INVITE_ENDS } from '../../shared/shared-invite'
 import { PROPOSAL_STATUSES } from '../../shared/tool-approvals'
 import type { Proposal } from '../../shared/tool-approvals'
 import { AI_MODEL_CHECK, oneOfProviders } from './ai-schema'
@@ -169,6 +170,28 @@ export const invites = pgTable(
   ]
 )
 
+// 0103: one link for several people. Apart from invites, which let in one person each.
+export const sharedInvites = pgTable(
+  'shared_invites',
+  {
+    hash: text('hash').primaryKey(),
+    access: jsonb('access'),
+    createdBy: text('created_by').notNull().references(() => people.id),
+    createdAt: int8('created_at').notNull(),
+    expiresAt: int8('expires_at').notNull(),
+    joined: integer('joined').notNull().default(0),
+    closedAt: int8('closed_at'),
+    closedWhy: text('closed_why', { enum: SHARED_INVITE_ENDS })
+  },
+  () => [
+    check('shared_invites_check', sql.raw('(expires_at > created_at)')),
+    check('shared_invites_joined_check', sql.raw('((joined >= 0) AND (joined <= 100))')),
+    check('shared_invites_closed_why_check', sql.raw(`(closed_why = ANY (${textArray(SHARED_INVITE_ENDS)}))`)),
+    check('shared_invites_check1', sql.raw('((closed_at IS NULL) = (closed_why IS NULL))')),
+    uniqueIndex('shared_invites_one_open').on(sql.raw('(closed_at IS NULL)')).where(sql.raw('(closed_at IS NULL)'))
+  ]
+)
+
 export const activity = pgTable(
   'activity',
   {
@@ -287,7 +310,9 @@ export const messages = pgTable(
     index('messages_recent_replies').on(t.conversationId, t.at.desc(), t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
     index('messages_by_thread').on(t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
     index('messages_routine_asks').on(t.conversationId, t.at).where(sql.raw(`(author_kind = 'routine'::text)`)),
-    index('messages_by_person').on(t.authorId, t.conversationId, t.at).where(sql.raw(`(author_kind = 'person'::text)`))
+    index('messages_by_person').on(t.authorId, t.conversationId, t.at).where(sql.raw(`(author_kind = 'person'::text)`)),
+    // 0104: the last requests of each routine, wherever it ran.
+    index('messages_by_routine').on(t.authorId, t.conversationId, t.at, t.seq).where(sql.raw(`(author_kind = 'routine'::text)`))
   ]
 )
 
@@ -362,6 +387,22 @@ export const routineWatchers = pgTable(
     personId: text('person_id').notNull().references(() => people.id, { onDelete: 'cascade' })
   },
   (t) => [primaryKey({ columns: [t.routineId, t.personId] })]
+)
+
+// 0102: which sources its runs looked something up in, never what they read there (routine-used-sources.ts). The id of
+// a folder or of a connector, and '' for the wiki.
+export const routineUsedSources = pgTable(
+  'routine_used_sources',
+  {
+    routineId: text('routine_id').notNull().references(() => routines.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['folder', 'service', 'wiki'] }).notNull(),
+    sourceId: text('source_id').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.routineId, t.kind, t.sourceId] }),
+    check('routine_used_sources_kind_check', sql.raw(`(kind = ANY (ARRAY['folder'::text, 'service'::text, 'wiki'::text]))`)),
+    check('routine_used_sources_id_check', sql.raw(`((kind = 'wiki'::text) = (source_id = ''::text))`))
+  ]
 )
 
 // 0004: each change that took people out of a channel. No foreign key: a revocation of a conversation that is
@@ -479,7 +520,7 @@ export const agents = pgTable(
 )
 
 const REPLY_STATUSES = ['pending', 'running', 'done', 'failed', 'refused', 'cancelled'] as const
-const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited'] as const
+const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited', 'approval-late'] as const
 
 // 0006, 0034: one first reply per message and agent, then at most one successor per attempt.
 export const agentReplies = pgTable(
@@ -502,6 +543,8 @@ export const agentReplies = pgTable(
     // 0100: whether the person asked for a search with it, and what went out (src/core/postgres/web-search.ts).
     searchesWeb: boolean('searches_web').notNull().default(false),
     webSearches: text('web_searches').array(),
+    // 0105: the attempt whose computer has a way out, once whoever asked approved it (docs/agent-computers.md).
+    usesNetwork: boolean('uses_network').notNull().default(false),
     parentReplyId: text('parent_reply_id'),
     truncated: boolean('truncated').notNull().default(false),
     retryNote: text('retry_note'),
@@ -525,7 +568,8 @@ export const agentReplies = pgTable(
     check('agent_replies_parent_check', sql.raw('(parent_reply_id <> id)')),
     check('agent_replies_truncated_check', sql.raw(`((NOT truncated) OR (status = 'done'::text))`)),
     check('agent_replies_retry_note_check', sql.raw('((retry_note IS NULL) OR ((parent_reply_id IS NOT NULL) AND ((length(retry_note) >= 1) AND (length(retry_note) <= 1000))))')),
-    check('agent_replies_sharing_check', sql.raw('((parent_reply_id IS NULL) OR ((NOT shares_files) AND (NOT shares_personal_docs)))')),
+    check('agent_replies_sharing_check', sql.raw('((parent_reply_id IS NULL) OR ((uses_network OR (NOT shares_files)) AND (NOT shares_personal_docs)))')),
+    check('agent_replies_uses_network_check', sql.raw('((parent_reply_id IS NOT NULL) OR (NOT uses_network))')),
     check('agent_replies_any_file_check', sql.raw('(shares_files OR (NOT shares_any_file))')),
     check('agent_replies_searches_web_check', sql.raw('((parent_reply_id IS NULL) OR (NOT searches_web))')),
     check('agent_replies_web_searches_check', sql.raw('((web_searches IS NULL) OR (searches_web AND (cardinality(web_searches) >= 1) AND (cardinality(web_searches) <= 12)))')),
@@ -538,7 +582,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read', 'web_search', 'web_open'] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read', 'web_search', 'web_open', 'use_network'] as const
 // One tool a round asked for, by its name alone, and whether its arguments made sense.
 export interface ReceiptCall {
   tool: (typeof RECEIPT_TOOLS)[number]
@@ -659,9 +703,9 @@ export const messageReactions = pgTable(
   ]
 )
 
-const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'service_propose'] as const
+const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'use_network', 'service_propose'] as const
 
-// 0009, 0057, 0077, 0080, 0086, 0093, 0097: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057, 0077, 0080, 0086, 0093, 0097, 0105: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {
@@ -932,6 +976,10 @@ export const emailCodes = pgTable(
     personId: text('person_id').references(() => people.id),
     provenAt: int8('proven_at'),
     purpose: text('purpose', { enum: EMAIL_CODE_PURPOSES }).notNull(),
+    // 0103
+    sharedInvite: text('shared_invite').references(() => sharedInvites.hash, {
+      onDelete: 'cascade',
+    }),
     unsent: boolean('unsent').notNull().default(false),
   },
   (t) => [
@@ -1127,5 +1175,5 @@ export const callAsks = pgTable(
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
 export { teamCardComments, teamCards, teamColumns } from './team-board-schema'
-export { browserSessionTeams, inviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
+export { browserSessionTeams, inviteTeams, sharedInviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
 export { whatsappNumbers, whatsappChats, whatsappAccess, whatsappMessages, whatsappEvents } from './whatsapp-schema'

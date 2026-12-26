@@ -4,7 +4,7 @@ import { Agent, Person, type JSON as Json } from '../../core/Models';
 import { avatars } from '../../generated/avatar';
 import { body, display, useTheme } from '../Theme';
 import {
-  BigButton, BigField, Card, Chip, Flow, GroupLabel, Headline, HoldToApprove, Icon, Icons, IconTile, Pill, PillButton,
+  BigButton, BigField, Card, Chip, Flow, GroupLabel, Headline, Icon, Icons, IconTile, Pill, PillButton,
   QuietButton, SoftButton, StepDots, WorkingDots, WorkingRing, BubbleShape,
 } from '../Design';
 import { BarAction, Confirm, Empty, Notice, Screen, Sheet } from '../Scaffolds';
@@ -82,7 +82,6 @@ export function Gallery() {
           <WorkingRing size={40} />
         </View>
         {character != null ? <LiveAvatar definition={character} color="#e5557a" follow style={{ width: 120, height: 120 }} /> : null}
-        <HoldToApprove onApprove={() => setNotice(true)} />
         <Card>
           <Text style={[display(22, 'black'), { color: T.text }]}>{When.ago(Date.now() - 5 * 60_000)}</Text>
           <MarkdownView text={sample} />

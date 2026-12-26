@@ -33,6 +33,8 @@ Cada executor tem uma chave própria, mostrada uma vez, da qual o servidor guard
 
 **A resposta diz o que deve estar aberto, e o elo encerra o resto.** Se um pedido para fechar se perde, a próxima resposta já não traz aquele ambiente. Quando um dos lados passa 60 segundos sem ouvir o outro, cada um encerra o que tinha. **Nada é refeito sozinho**, porque um comando repetido pode gravar duas vezes.
 
+**A pergunta diz o que chegou.** O servidor não tem como saber se uma resposta foi lida: o que o sistema aceitou conta como enviado, mesmo que a conexão caia em seguida. Por isso o elo diz, em cada pergunta, quais tarefas vieram na última resposta que ouviu. As que faltam falham na hora e encerram o ambiente delas. Ele também numera as perguntas, porque uma que demorou no caminho pode ser lida depois de outra mais nova, e o que ela diz já não vale. O servidor só procura ali as tarefas que ele mesmo entregou àquele elo. Uma que ele não conhece não faz nada, e uma pergunta fora do formato é recusada. O elo de uma versão anterior não diz nada disso e continua atendido: o que se perde a caminho dele só falha quando o prazo acaba.
+
 O estado fica na memória do servidor. Um reinício encerra os ambientes, que já não teriam quem os esperasse.
 
 ## Quem pode usar
@@ -49,13 +51,33 @@ O agente escreve um script, que roda sem ninguém aprovar. Pedir aprovação par
 
 **Os arquivos só vão se quem escreveu marcar a opção naquela mensagem.** Com computador, ela vale para qualquer tipo de arquivo. O servidor os lê de novo do banco quando o computador abre, com as mesmas conferências.
 
-O computador abre no primeiro script e termina com a resposta. Rotina, nova tentativa e resposta que ninguém pediu não rodam código.
+O computador abre no primeiro script e termina com a resposta. Rotina, nova tentativa e resposta que ninguém pediu não rodam código. A exceção é a tentativa que a aprovação da rede cria.
 
 **Cada pessoa tem um computador aberto por vez.** Sem isso, duas respostas da mesma pessoa ocupariam as duas caixas da instalação padrão. Deixar sempre uma caixa livre para os outros daria no mesmo com duas caixas e, com mais, ainda deixaria uma pessoa ficar com quase todas. O agente que fica sem computador ouve só que ele está em uso, não que é o da mesma pessoa: num canal, a resposta contaria aos outros que ela tem outra conversa em andamento.
 
 **O arquivo feito ali sai com a resposta, pelo mesmo caminho de qualquer anexo.** O agente diz quais no próprio pedido de rodar o script, sem uma ferramenta nova nem outra rodada. O servidor os busca na caixa, guarda em memória e só grava junto com a mensagem. Quem mandou os arquivos pode ter escrito neles algo que mude o script, então o servidor só aceita o que a página mostra ou um programa de escritório abre, e confere pelos bytes. Página da web, programa e arquivo compactado ficam de fora. O conteúdo não é limpo: uma planilha feita ali pode ter fórmulas.
 
 O servidor não grava o script nem o que ele imprimiu. O que o agente copiar dali para a resposta, ou para os argumentos de um pedido a um serviço, fica guardado com eles.
+
+## A rede
+
+**Decisão de 25/12/2026.** A caixa continua sem rede. O ambiente que recebe uma saída ganha um endereço dentro da própria caixa, e o que o código manda para lá segue pelo socket até o elo. É o elo que abre a conexão, ou não. Quem dominar a caixa continua sem rota para lugar algum.
+
+**Vale qualquer destino público.** A ideia de início era abrir só para destinos permitidos. Uma lista obrigatória faria cada empresa descobrir, site a site, de onde vem um pacote do Python ou um dado público. Quem quer a lista já a tem: a dos [destinos permitidos](../postgres-destinations.md), que vale para tudo o que sai por um agente. Com ela ligada, a caixa a obedece.
+
+**O servidor decide em cada conexão**, na mesma transação que confere de novo a pessoa e o agente. Sem lista, só saem as portas 80 e 443. As outras são de outros programas, como banco e SSH, e só uma lista as nomeia.
+
+**O elo recusa a rede de dentro, qualquer que seja a lista.** Ele é quem procura o nome, e o servidor pode estar noutra máquina, com outra rede. O nome é procurado uma vez, todos os endereços que ele dá têm de ser da internet, e a conexão vai para um deles. Procurar de novo na hora de conectar deixaria um nome que muda de endereço levar para dentro. Um redirecionamento é outra conexão e passa por tudo outra vez. O servidor também é recusado, pelo nome que o elo usa e pelo que as pessoas abrem: os dois nomes em si, e os endereços a que eles levam, tanto pela busca do sistema quanto pela dos sites, que podem responder diferente.
+
+**Os outros endereços públicos da própria máquina, o elo não conhece.** A conexão até eles sai da rede privada do Docker, e pode passar por um firewall ou por um serviço que confia na rede local, o que alguém da internet não conseguiria. Por isso quem instala pode dizer quais são (`POPOS_REFUSED_ADDRESSES`), e o elo os recusa.
+
+**O elo atende todas as caixas, então uma não pode derrubá-lo.** O código e os sites escrevem HTTP para o mesmo processo que tem a chave do executor. Por isso o elo lê só os cabeçalhos, com tamanho limitado, e copia o resto como veio. Um leitor de mensagens inteiras faz vários objetos para cada pedaço de um corpo, e quem escreve escolhe pedaços de um byte: em segundos o elo ficava sem memória. Cada conexão leva um pedido só, as perguntas ao servidor têm fila e ritmo, e os nomes dos sites não ocupam as threads do programa. A prova de contêiner faz esses ataques com a memória e o processador que o elo tem em uso.
+
+**A saída vai para um processo à parte, sem a chave, antes de a rede ser ligada.** Os limites acima cobrem o que foi previsto. Uma falha nova ainda derrubaria os ambientes de todos, ou ficaria ao lado da chave ([#529](https://github.com/hdoria/popos/issues/529)).
+
+**Uma pessoa aprova uma vez por resposta**, e a aprovação abre a internet toda até a resposta terminar. Aprovar site a site faria a pessoa aprovar sem ler, porque instalar um pacote passa por vários. Ligar por agente, sem perguntar, deixaria um arquivo mal-intencionado mandar para fora o que veio na mensagem sem ninguém ver. O pedido encerra a resposta. Aprovado, ela recomeça do zero num computador vazio, com os arquivos daquela mensagem. Recomeçar evita que um script que rodou sem rede deixe algo pronto para sair quando ela abre. O sim vale por 24 horas: uma resposta que só começa depois disso, porque o servidor ficou parado, não abre a rede e diz isso. Essa resposta não recebe as notas da pessoa nem lê wiki, documentos ou serviços, porque o que ela lê pode sair. O pedido só existe se quem opera o servidor o ligar (`TUCANO_AGENT_NETWORK`), e vem desligado.
+
+**O que a aprovação não cobre.** Com rede, o script pode mandar para qualquer site o que está na caixa, e o elo não lê o que vai por HTTPS. Pela porta 443 passa qualquer protocolo, então alguém de fora pode manter um terminal aberto na caixa enquanto o script roda. A lista diminui isso, mas um site da lista pode hospedar coisas de outros.
 
 ## Dentro da caixa
 
@@ -77,7 +99,7 @@ A sonda pega erro de configuração, não uma falha nova do kernel.
 
 ## O que fica de risco
 
-Um contêiner divide o kernel com a máquina. Uma falha do kernel que o seccomp do Docker não barre pode deixar o código sair. O que diminui o risco: nenhuma rede, nenhuma capacidade, nenhum namespace novo e o kernel em dia. Quem não aceita esse risco põe o executor numa máquina só dele.
+Um contêiner divide o kernel com a máquina. Uma falha do kernel que o seccomp do Docker não barre pode deixar o código sair. O que diminui o risco: nenhuma rede própria, nenhuma capacidade, nenhum namespace novo e o kernel em dia. Quem não aceita esse risco põe o executor numa máquina só dele.
 
 Quem repete muito o ataque à memória faz o Docker demorar até um minuto para religar a caixa, porque ela morre sem esperar os 10 segundos. As caixas usam o mesmo usuário, então dividem alguns limites que o kernel conta por usuário, como os avisos de mudança em arquivo (inotify). As duas coisas atrasam ou atrapalham outros ambientes, mas não abrem nada.
 
@@ -87,9 +109,11 @@ A caixa também vê o que o kernel mostra a qualquer contêiner, como o modelo d
 
 - **Rodar o código no servidor, como outro usuário.** É o que o confinamento das [assinaturas](0012-assinaturas.md) faz com programas conhecidos. Código escrito por um modelo é outro caso, e ao lado estariam o banco e as chaves.
 - **Criar um contêiner por ambiente.** Pede o socket do Docker.
+- **Dar uma rede à caixa e barrar por firewall.** A regra pode faltar depois de um reinício, e o Docker escreve as suas por cima. Também não vê o nome do site, só o endereço.
 - **gVisor ou máquina virtual.** Isolam melhor, mas pedem instalação na máquina ou virtualização, que muitas VPS não têm. Podem entrar depois sem mudar o protocolo.
 
 ## O que ainda falta
 
 - Guardar a pasta de trabalho entre uma conversa e outra.
-- A rede para destinos permitidos. Até lá não existe jeito de ligar a rede de uma caixa.
+- Tirar a saída do processo que tem a chave ([#529](https://github.com/hdoria/popos/issues/529)). Até lá a rede continua desligada.
+- O cartão do pedido de rede nos aplicativos de celular. Hoje ele espera e é decidido no computador.

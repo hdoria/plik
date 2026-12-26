@@ -246,6 +246,18 @@ describe("the agents' computer", () => {
     expect(text()).toContain(L("ui.computers.access"));
   });
 
+  it.each([
+    ["it has no network", {}, "ui.computers.lead"],
+    [
+      "a person approves the internet",
+      { network: true },
+      "ui.computers.leadNetwork",
+    ],
+  ] as const)("says that %s", async (_what, more, key) => {
+    await show(more);
+    expect(text()).toContain(L(key));
+  });
+
   it("lets an agent use it, or stops it", async () => {
     const was = getState().agents;
     const agents = ["Ana", "Bia"].map((name) => ({

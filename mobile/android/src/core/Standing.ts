@@ -20,3 +20,25 @@ export class Standing {
     return this.among !== null && now - this.since >= SETTLING
   }
 }
+
+/**
+ * When the finger of a tap went down. The app may be busy and get to the tap much later, with the card already there
+ * long enough: what counts is what was on screen under the finger. The iPhone's app has none of this: it counts from when it
+ * handles the tap.
+ */
+export class Finger {
+  private since: number | null = null
+
+  down(at: number): void {
+    this.since = at
+  }
+
+  up(): void {
+    this.since = null
+  }
+
+  /** `now` with no finger down (a screen reader, a keyboard), or with a time that is not of this clock. */
+  tapped(now: number): number {
+    return this.since !== null && this.since <= now ? this.since : now
+  }
+}

@@ -21,6 +21,10 @@ public struct Served: Equatable, Sendable {
     /// Every one of them is answered.
     public func all(_ need: [String]) -> Bool { methods?.isSuperset(of: need) ?? Self.listedOnly.isDisjoint(with: need) }
 
+    /// The person silenced this conversation, and that does something here. Where the server takes no push, it sends no
+    /// notice to silence, and the way to undo it isn't there: nothing shows it. The choice is kept for one that does.
+    public func silences(_ conversationId: String, muted: [String]) -> Bool { all(["setPush"]) && muted.contains(conversationId) }
+
     /// The areas that go whole when the server lacks them, each by the method the web page asks about (stillThere, in store.ts).
     public enum Area: String, Sendable { case memory = "addMemory", routines = "listRoutines", skills = "saveSkill", wiki }
 
@@ -32,9 +36,9 @@ public struct Served: Equatable, Sendable {
     private static let listedOnly: Set<String> = [
         "addRunner", "agentComputers", "agentMemories", "agentReplies", "agentsWithComputer", "aiAccountSignIn",
         "aiOptions", "aiSettings", "arrival", "askMyEmail", "cancelAgentReply", "cancelAiAccount",
-        "channelSummary", "checkAiProvider", "checkConnection", "checkRunner", "companySignIn", "confirmMyEmail",
+        "channelSummary", "checkAiProvider", "checkConnection", "checkRunner", "closeSharedInvite", "companySignIn", "confirmMyEmail",
         "connectAiAccount", "connectAiProvider", "connectCompanySignIn", "connectService", "connectionTools",
-        "connections", "continueAgentReply", "createAgent", "declineCall", "deleteRole", "deleteTeam",
+        "connections", "continueAgentReply", "createAgent", "createSharedInvite", "declineCall", "deleteRole", "deleteTeam",
         "disconnectCompanySignIn", "docAddVersion", "draftAgent", "editAgentMemory", "effectiveAccess",
         "endArrival", "exportAgents", "finishAiAccount", "firstSetup", "importAgentFile", "invitePerson",
         "joinCall", "leaveCall", "linkCompanyAccount", "listRoutines", "listSkills", "moveTeamCard", "myAccess",
@@ -42,11 +46,12 @@ public struct Served: Equatable, Sendable {
         "previewAgentFile", "putOffFirstSetup", "react", "reactivatePerson", "readNotices", "reconnectService",
         "releaseAgent", "removeAgentMemory", "removeAiAccount", "removeAiProvider", "removeConnection",
         "removeRunner", "removeTeamCard", "removeTeamCardComment", "renameAiAccount", "renameConnection",
-        "retryAgentReply", "routineSources", "saveRole", "saveTeam", "saveTeamCard", "saveTeamCardComment",
+        "retryAgentReply", "routineRuns", "routineSources", "saveRole", "saveTeam", "saveTeamCard",
+        "saveTeamCardComment",
         "setAiAccountAudience", "setAiDefault", "setAiLimit", "setChannelAnswers", "setComputerAccess",
         "setConnectionAccess", "setDestinations", "setMemberPermissions", "setMyFold", "setMyLanguage",
         "setMySkin", "setMyTheme", "setMyTyping", "setPersonRoles", "setTeamColumns", "setTeamGrants",
-        "setTeamManagers", "setTeamPeople", "setWebPush", "setWorkspacePicture", "signInAiAccount", "startCall",
+        "setTeamManagers", "setTeamPeople", "setWebPush", "setWorkspacePicture", "sharedInvite", "signInAiAccount", "startCall",
         "suspendPerson", "teamBoard", "teamBoards", "teamLosses", "teams", "unlinkCompanyAccount", "updateAgent",
         "webPush",
     ]

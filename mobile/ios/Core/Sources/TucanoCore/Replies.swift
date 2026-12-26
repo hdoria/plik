@@ -305,14 +305,22 @@ public struct ReplyBook: Sendable {
     }
 
     /// The server took a decision, on this reply's proposal when it is given: a read already on its way is from before it.
+    /// One that waits no more stays: the news of how it ended came first.
     public mutating func decided(_ conversationId: String, reply: String?) {
         clock += 1
         told[conversationId] = clock
-        if let i = lists[conversationId]?.firstIndex(where: { $0.id == reply }) { lists[conversationId]?[i].proposal = nil }
+        if let i = lists[conversationId]?.firstIndex(where: { $0.id == reply && $0.proposal?.waits == true }) { lists[conversationId]?[i].proposal = nil }
     }
 
     /// A decision went up and how it ended couldn't be read: `cleared` says it once it is here.
     public mutating func doubt(_ conversationId: String, _ proposalId: String) { doubts[proposalId] = conversationId }
+
+    /// What to say of one that was decided: how it is by now. One a service still runs is told again once it ends (`cleared`).
+    public mutating func saying(_ conversationId: String, _ decided: ToolProposal) -> ToolProposal {
+        let p = proposal(conversationId, decided.id) ?? decided
+        if p.status == "running" { doubt(conversationId, p.id) }
+        return p
+    }
 
     /// Nobody has to be told how that one ended any more. False when it wasn't in doubt.
     public mutating func trust(_ proposalId: String) -> Bool { doubts.removeValue(forKey: proposalId) != nil }

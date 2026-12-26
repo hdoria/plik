@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { DEFAULT_SKIN, SKINS, type Skin } from '../../../shared/skins'
 import { updateSettings, useStore } from '../store'
+import { radioKeys } from '../radio-keys'
 import { Landscape } from './Landscape'
 import { Icon } from './ui'
 
@@ -31,10 +32,10 @@ export function SkinPicker({ onPick = (skin) => updateSettings({ skin }) }: { on
   )
 }
 
-export function SkinGrid({ value: on, onPick }: { value: Skin; onPick: (skin: Skin) => void }): ReactNode {
+export function SkinGrid({ arrows = 'moves', value: on, onPick }: { arrows?: Parameters<typeof radioKeys>[0]; value: Skin; onPick: (skin: Skin) => void }): ReactNode {
   const names = NAMES()
   return (
-    <div className="skins__grid" role="radiogroup" aria-label={L('ui.skins.title')}>
+    <div className="skins__grid" role="radiogroup" {...radioKeys(arrows)} aria-label={L('ui.skins.title')}>
       {SKINS.map((id) => (
         <button key={id} type="button" role="radio" aria-checked={on === id} className="skins__one" onClick={() => onPick(id)}>
           <span className="skin-tile" data-skin={id} aria-hidden>

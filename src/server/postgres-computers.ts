@@ -10,6 +10,11 @@ import { limitError, paramsError } from "../shared/rpc-shapes";
 import type { PostgresChatPages } from "./postgres-chat";
 import { REFUSED } from "./postgres-people";
 
+// Whether a person may let one reach the internet. Off until the operator says
+// 1 (docs/agent-computers.md, "Ask for the internet"): no screen turns it on.
+export const reachesInternet = (env: NodeJS.ProcessEnv): boolean =>
+  env.TUCANO_AGENT_NETWORK === "1";
+
 export function serveComputers(
   pages: Pick<PostgresChatPages, "computersChanged" | "register">,
   computers: PostgresComputers

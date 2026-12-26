@@ -18,6 +18,8 @@ export interface RunnerView {
 export interface ComputersView {
   // The ids of the agents that may use a computer.
   agents: string[];
+  // Whether the operator lets a person approve the internet for an answer.
+  network?: true;
   // Whether a runner in a container could use that address.
   reaches: boolean;
   runners: RunnerView[];

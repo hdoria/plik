@@ -239,13 +239,15 @@ function AddressForm({
 
 // Without `mine`, nobody knows yet whether there is one.
 function Address({
+  lost,
   mine,
   onChange,
   retry,
 }: {
+  lost: number;
   mine: MyEmail | undefined;
   onChange?: (() => void) | undefined;
-  retry: (() => void) | undefined;
+  retry: () => void;
 }): ReactNode {
   const { confirmedAt, email } = mine ?? {};
   const date = new Date(confirmedAt ?? 0).toLocaleDateString(locale());
@@ -261,7 +263,7 @@ function Address({
               : L("ui.myEmail.have", { date, email })}
           </p>
         )}
-        {retry !== undefined && <LoadFailed retry={retry} />}
+        <LoadFailed lost={lost} name={L("ui.myEmail.title")} retry={retry} />
       </div>
       {onChange && (
         <button type="button" className="btn btn--sm" onClick={onChange}>
@@ -358,19 +360,18 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
     readAfter,
     reading,
     retry,
-    said,
     shown,
+    times,
   } = useReadAgain(askMine, rev);
   const { closes, error, left, loses, say, setLeft, setWriting, writing } =
     useDone(mine, shown);
   const [busy, setBusy] = useState(false);
   // What is in the form, also while a code has its place.
   const [typed, setTyped] = useState("");
-  const failed = said ? retry : undefined;
   if (!mine) {
-    return failed === undefined ? null : (
+    return times === 0 ? null : (
       <div className="my-email" data-testid="my-email">
-        <Address mine={undefined} retry={failed} />
+        <Address lost={times} mine={undefined} retry={retry} />
       </div>
     );
   }
@@ -501,8 +502,9 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
   return (
     <div className="my-email" data-testid="my-email">
       <Address
+        lost={times}
         mine={confirmed}
-        retry={failed}
+        retry={retry}
         onChange={
           pending !== undefined || typesAddress
             ? undefined

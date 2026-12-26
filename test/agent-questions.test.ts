@@ -62,6 +62,13 @@ describe('an agent question', () => {
     expect(questionMessage(q, 'x'.repeat(100), 20)).toHaveLength(20)
   })
 
+  it('leaves out an emoji the cut falls in', () => {
+    const said = 'Ten words 😀 and more'
+    expect(questionMessage({ question: 'Go on?', choices: [] }, said, 12)).toBe('Ten words…')
+    // With decisions, what it said is cut to leave them room: 11 characters here.
+    expect(questionMessage({ question: 'Go on?', choices: [], decisions: [{ question: 'Go on?', kind: 'text' }] }, said, 19)).toBe('Ten words \n\nGo on?')
+  })
+
   it('reads as expired once past its time, whatever the row says', () => {
     const row = { id: 'q1', question: 'Go on?', choices: [], status: 'open' as const, messageId: 'm1', answerId: null, createdAt: 1, expiresAt: 10, closedAt: null }
     expect(questionView(row, 9)).toMatchObject({ status: 'open' })

@@ -36,6 +36,12 @@ export const refuse = (message: string): never => {
   throw new Refusal(message)
 }
 export const invalid = (): never => refuse(L('core.postgresTasks.invalid'))
+// Said to whoever still waited for something to be read when the server stopped (PostgresMethod's `stopped`).
+export function refuseIfStopped(stopped: AbortSignal | undefined, words: string): void {
+  if (stopped?.aborted === true) {
+    refuse(words)
+  }
+}
 export const docGone = (): never => refuse(L('core.docsCore.thatDocumentDoesntExistOr'))
 export const folderGone = (): never => refuse(L('core.docsCore.thatFolderDoesntExistOrYou'))
 export const unsupportedHere = (): never => refuse(L('core.postgresTasks.unsupported'))
@@ -159,18 +165,42 @@ const words = (h: string): string =>
     .replace(/\s+/g, ' ')
     .trim()
 
-// The text a file shows and is found by, cut to DOC_LIMITS.text: as written for text, Markdown and CSV, the words of a
+// Reads the words of a PDF, Word or Excel file (src/server/document-reader.ts). `stopped`: aborted when the server
+// stops, and then a file that waits or is being opened is let go of at once, with no words.
+export type Extract = (name: string, data: Buffer, stopped?: AbortSignal) => Promise<string>
+
+// A file's text as kept: all of it or, past DOC_LIMITS.text characters, its beginning and that the rest was cut, which
+// counts too. Nothing is said of a rest that is only blank.
+function textKept(text: string): string {
+  // A character takes two units at most, so this has all that may be kept, whatever the size of the text.
+  const start = text.slice(0, DOC_LIMITS.text * 2)
+  const most = cut(start, DOC_LIMITS.text)
+  if (text.slice(most.length).trim() === '') {
+    return most
+  }
+  const rest = `\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`
+  return `${cut(start, DOC_LIMITS.text - rest.length)}${rest}`
+}
+
+// The text a file shows and is found by, as textKept cuts it: as written for text, Markdown and CSV, the words of a
 // web page, and for PDF, Word and Excel what `extract` reads of them (null when it can't). Pictures have none.
-export async function bodyOf(kind: DocKind, name: string, data: Buffer, extract: (name: string, data: Buffer) => Promise<string>): Promise<string | null> {
+export async function bodyOf(kind: DocKind, name: string, data: Buffer, extract: Extract, stopped?: AbortSignal): Promise<string | null> {
   if (kind === 'image') return null
-  if (kind === 'text' || kind === 'markdown' || kind === 'csv') return cut(data.toString('utf8'), DOC_LIMITS.text)
-  if (kind === 'html') return cut(htmlText(data.toString('utf8')), DOC_LIMITS.text)
+  if (kind === 'text' || kind === 'markdown' || kind === 'csv') return textKept(data.toString('utf8'))
+  if (kind === 'html') return textKept(htmlText(data.toString('utf8')))
+  const cutShort = L('core.postgresDocuments.fileCutShort')
+  refuseIfStopped(stopped, cutShort)
+  let text = ''
   try {
-    return cut((await extract(name, data)).replace(/\u0000/g, ''), DOC_LIMITS.text) || null
+    text = textKept((await extract(name, data, stopped)).replace(/\u0000/g, ''))
   } catch (error) {
     if (error instanceof Refusal) throw error
-    return null
   }
+  // One that can't be read is kept without text. One the server's stop cut short is not kept, and one it had read is.
+  if (text === '') {
+    refuseIfStopped(stopped, cutShort)
+  }
+  return text || null
 }
 
 // The first words of a text, on one line, as a file's summary when no one wrote one.

@@ -238,6 +238,7 @@ const NOTHING: Readonly<Record<string, string>> = {
   create_wiki_page: "shared.toolApprovals.noPage",
   edit_wiki_page: "shared.toolApprovals.noPage",
   service_propose: "shared.toolApprovals.noServiceAction",
+  use_network: "shared.toolApprovals.noNetwork",
 };
 const WHY: Record<ProposalRefusal["why"], string> = {
   access: "shared.toolApprovals.notMadeHere",

@@ -6,6 +6,7 @@ import { useState, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import { draftAnswer, formatAnswers, isAnswered, type AnswerDraft, type Decision } from '../../../../../shared/questions'
 import { answerQuestion, navigate, personById, personName, toast, useStore, youPerson } from '../../../store'
+import { radioKeys } from '../../../radio-keys'
 import { message as errorText } from '../../Invite'
 import { Face } from '../Home'
 import { Back } from '../Leve'
@@ -63,9 +64,9 @@ export function QuestionPage({ id }: { id: string }): ReactNode {
   const draft = (i: number): AnswerDraft => drafts[i] ?? EMPTY
   const change = (i: number, patch: Partial<AnswerDraft>): void => setDrafts((all) => decisions.map((_, n) => (n === i ? { ...(all[n] ?? EMPTY), ...patch } : (all[n] ?? EMPTY))))
   const other = (i: number, on: boolean): void => setOtherOn((all) => decisions.map((_, n) => (n === i ? on : !!all[n])))
-  // A choice of one: picking it lets go of what was written; picking "Outra resposta" lets go of the choice.
+  // A choice of one: what was written goes only while "Outra resposta" is the one picked, and stays there for the way back.
   const pick = (i: number, d: Decision, n: number): void => {
-    if (d.kind === 'single') return other(i, false), change(i, { chosen: [n], other: '' })
+    if (d.kind === 'single') return other(i, false), change(i, { chosen: [n] })
     const has = draft(i).chosen.includes(n)
     change(i, { chosen: has ? draft(i).chosen.filter((x) => x !== n) : [...draft(i).chosen, n] })
   }
@@ -74,7 +75,7 @@ export function QuestionPage({ id }: { id: string }): ReactNode {
     if (otherOn[i]) change(i, { other: '' })
     other(i, !otherOn[i])
   }
-  const answers = decisions.map((d, i) => draftAnswer(d, draft(i)))
+  const answers = decisions.map((d, i) => draftAnswer(d, d.kind === 'single' && otherOn[i] !== true ? { ...draft(i), other: '' } : draft(i)))
   const say = decisions.length ? (answers.every((a) => isAnswered(a)) ? formatAnswers(decisions, answers) : '') : text.trim()
   const send = (): void => {
     if (!say || busy) return
@@ -150,7 +151,7 @@ export function QuestionPage({ id }: { id: string }): ReactNode {
                 ) : (
                   <>
                     {d.kind === 'multiple' && <p className="lvt-h-question__hint">{L('ui.leve.team.question.youCanMarkMoreThanOne')}</p>}
-                    <div className="lvt-h-options" role={d.kind === 'single' ? 'radiogroup' : 'group'} aria-labelledby={`lvt-h-q${i}`}>
+                    <div className="lvt-h-options" role={d.kind === 'single' ? 'radiogroup' : 'group'} {...radioKeys('picks')} aria-labelledby={`lvt-h-q${i}`}>
                       {(d.options ?? []).map((o, n) => {
                         const on = draft(i).chosen.includes(n) && !(d.kind === 'single' && otherOn[i])
                         return (

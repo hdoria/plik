@@ -6,7 +6,7 @@ import { useCallback, useRef, useSyncExternalStore } from 'react'
 import type { AgentReplyView, BoardReplyProgress } from '../../shared/agents'
 import type { AgentAccess, CoreEvent } from '../../shared/rpc'
 import type { ToolProposalView } from '../../shared/tool-approvals'
-import type { Message } from '../../shared/types'
+import type { Agent, Message } from '../../shared/types'
 import { call } from './rpc'
 import { serves } from './served'
 
@@ -26,12 +26,17 @@ function remember(id: string, list: AgentReplyView[]): void {
   const heard = words.get(id)
   // One read without words may be from after this person lost them: it is taken as it came.
   replies.set(id, list.map((r) => (r.draft === undefined ? r : { ...r, draft: heard?.get(r.id) ?? r.draft })))
-  board = new Map(board).set(id, list.filter((r) => !r.leadOut).map((r) => ({
+  const came = list.filter((r) => !r.leadOut).map((r) => ({
     conversationId: id, requestId: r.requestId, agentId: r.agentId, status: r.status,
     answerId: r.answerId ?? null, picked: r.picked ?? null, finishedAt: r.finishedAt ?? null,
     threadId: r.threadId ?? null, questionUntil: r.question?.status === 'open' ? r.question.expiresAt : null,
     approvalUntil: r.proposal?.state === 'pending' ? r.proposal.expiresAt : null
-  })))
+  }))
+  // All that go on come, but only the latest of those that ended (docs/postgres-agents.md, "Which replies come"): how an
+  // older one ended stays as the opening or the older runs said it.
+  const asked = new Set(came.map((r) => r.requestId))
+  const older = (board.get(id) ?? []).filter((r) => r.status !== 'pending' && r.status !== 'running' && !asked.has(r.requestId))
+  board = new Map(board).set(id, [...came, ...older])
 }
 
 let pendingAtOpen = new Set<string>()
@@ -74,6 +79,19 @@ export function setAgentAccess(a: AgentAccess | undefined, pendingDms: string[] 
   news.clear()
   words.clear()
   said.clear()
+  wake()
+}
+
+// How older runs of routines went (loadRuns in store.ts). What is known of a request since then is newer.
+export function addProgress(progress: BoardReplyProgress[]): void {
+  const next = new Map(board)
+  for (const r of progress) {
+    const list = next.get(r.conversationId) ?? []
+    if (!list.some((had) => had.requestId === r.requestId && had.agentId === r.agentId)) {
+      next.set(r.conversationId, [...list, r])
+    }
+  }
+  board = next
   wake()
 }
 
@@ -122,9 +140,12 @@ export function draftNews({ conversationId, draft, replyId }: Extract<CoreEvent,
 const settled = new Set<string>()
 export const wasDraft = (messageId: string): boolean => settled.has(messageId)
 
-const readAccess = (): AgentAccess | null => access
+export const readAccess = (): AgentAccess | null => access
 export const agentsCanAnswer = (): boolean => access?.service === 'available'
 export const useAgentAccess = (): AgentAccess | null => useSyncExternalStore(subscribe, readAccess, readAccess)
+// Whether an agent's page opens to this person (components/PostgresAgentPage.tsx).
+export const opensAgent = (a: AgentAccess | null, agent: Agent | undefined): agent is Agent =>
+  a?.manage === true && serves('updateAgent') && agent !== undefined && agent.deleted !== true
 
 // May this person make and edit agents here: on PostgreSQL, as the server said; elsewhere, an admin's.
 export const managesAgents = (admin: boolean): boolean => (access ? access.manage && serves('createAgent', 'updateAgent') : admin)

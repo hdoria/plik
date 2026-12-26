@@ -35,7 +35,15 @@ const APPROVED: Record<string, string> = {
   create_document: 'ui.teamHistory.approvedDocument',
   create_wiki_page: 'ui.teamHistory.approvedPage',
   edit_wiki_page: 'ui.teamHistory.approvedPageEdit',
-  remember: 'ui.teamHistory.approvedMemory'
+  remember: 'ui.teamHistory.approvedMemory',
+  use_network: 'ui.teamHistory.approvedNetwork'
+}
+
+// Why the link for several people stopped, when nobody asked for that alone: what the person of the entry did.
+const SHARED_INVITE_CLOSED: Record<string, string> = {
+  maker: 'ui.teamHistory.sharedInviteStoppedMaker',
+  'person-gone': 'ui.teamHistory.sharedInviteStoppedPersonGone',
+  replaced: 'ui.teamHistory.sharedInviteReplaced'
 }
 
 // Its name and the agent's are kept with the entry: either may be gone since.
@@ -92,7 +100,7 @@ function browserChange(kind: `browser.${string}`, { agent, name, self }: { agent
 }
 
 // Undefined when the entry lacks a name it is about.
-function computerChange(kind: string, { agent, level, name }: { agent: string | undefined; level: string | undefined; name: string | undefined }): string | undefined {
+function computerChange(kind: string, { agent, level, name, network }: { agent: string | undefined; level: string | undefined; name: string | undefined; network: string | undefined }): string | undefined {
   if (kind === 'computer.access') {
     return agent === undefined ? undefined : L('ui.teamHistory.computerAccess', { agent, level: level ?? '' })
   }
@@ -100,7 +108,7 @@ function computerChange(kind: string, { agent, level, name }: { agent: string | 
     return undefined
   }
   if (kind === 'computer.used') {
-    return agent === undefined ? undefined : L('ui.teamHistory.usedComputer', { agent, name })
+    return agent === undefined ? undefined : L(network === undefined ? 'ui.teamHistory.usedComputer' : 'ui.teamHistory.usedComputerOnline', { agent, name })
   }
   return kind === 'computer.connected' ? L('ui.teamHistory.connectedComputer', { name }) : L('ui.teamHistory.removedComputer', { name })
 }
@@ -116,6 +124,9 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
   const aiProvider = isAiProvider(provider) ? AI_CATALOG[provider].name : ''
   switch (e.kind) {
     case 'person.joined':
+      if (role !== undefined && e.detail?.shared === true) {
+        return L('ui.teamHistory.joinedBySharedInvite', { role })
+      }
       return role ? L('ui.people.joinedAsRole', { role }) : L('ui.leve.team.sharedData.joinedTucano')
     case 'person.removed':
       return L('ui.people.removedNamed', { named: who })
@@ -164,6 +175,12 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return L('ui.people.revokedAnInvite')
     case 'invite.renewed':
       return L('ui.teamHistory.renewed')
+    case 'shared_invite.created': {
+      return L('ui.teamHistory.sharedInviteCreated')
+    }
+    case 'shared_invite.closed': {
+      return L(SHARED_INVITE_CLOSED[text('reason') ?? ''] ?? 'ui.teamHistory.sharedInviteClosed')
+    }
     case 'agent.created':
       return `${L('ui.people.created')} ${L('ui.people.agent')}`
     case 'agent.updated':
@@ -269,7 +286,7 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'computer.removed':
     case 'computer.access':
     case 'computer.used': {
-      return computerChange(e.kind, { agent: text('agent'), level: text('level'), name }) ?? L('ui.teamHistory.updated')
+      return computerChange(e.kind, { agent: text('agent'), level: text('level'), name, network: text('network') }) ?? L('ui.teamHistory.updated')
     }
     case 'destination.changed': {
       const [mode, added, removed] = [text('mode'), text('added'), text('removed')]

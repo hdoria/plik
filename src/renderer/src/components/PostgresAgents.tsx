@@ -46,7 +46,8 @@ const FAILURE_KEYS: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'account-managed': 'ui.postgresAgents.failManaged',
   'account-private': 'ui.postgresAgents.failPrivate',
   'spending-limit': 'ui.postgresAgents.failSpendingLimit',
-  'page-edited': 'ui.postgresAgents.failPageEdited'
+  'page-edited': 'ui.postgresAgents.failPageEdited',
+  'approval-late': 'ui.postgresAgents.failApprovalLate'
 }
 
 function canAttempt(r: AgentReplyView): boolean {

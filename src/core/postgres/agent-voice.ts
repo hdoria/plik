@@ -20,6 +20,7 @@ import type { Conversation, Message, Person } from "../../shared/types";
 import { askAloud } from "../ai/call-time";
 import type { Listening } from "../ai/call-time";
 import type { AgentService, ReplyOutcome, ReplyTurn } from "../ai/service";
+import { cut as cutAt } from "../clip";
 import { withoutGoal } from "../job-goal";
 import { replyThread } from "../message-routing";
 import type { NewMessage } from "../message-routing";
@@ -569,7 +570,7 @@ export class AgentVoice {
   ): Promise<{ events: ChatDelivery[]; message: Message } | undefined> {
     const { agent, at, callId, conversation, person } = on;
     const byAgent = line.speaker === AGENT + agent.id;
-    const text = withoutGoal(line.text.trim()).slice(0, LONGEST);
+    const { text } = cutAt(withoutGoal(line.text.trim()), LONGEST);
     if (text === "" || (!byAgent && line.speaker !== PERSON + person.id)) {
       return undefined;
     }
@@ -654,7 +655,7 @@ export class AgentVoice {
     on: OnCall,
     text: string
   ): Promise<{ events: ChatDelivery[]; message: Message }> {
-    const words = withoutGoal(text.trim()).slice(0, LONGEST);
+    const words = cutAt(withoutGoal(text.trim()), LONGEST).text;
     const { rows } = await c.query<{ at: string; id: string }>(
       `WITH last AS (
          SELECT m.id, m.at FROM spoken_lines s JOIN messages m ON m.id = s.message_id

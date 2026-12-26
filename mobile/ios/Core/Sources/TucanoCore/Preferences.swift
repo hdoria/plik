@@ -226,7 +226,7 @@ extension PreferenceKeeper {
         }
     }
 
-    /// A change of the profile. Without an answer it may have been saved: the whole state, read again,
+    /// A change of the profile, or a step left of the first opening. Without an answer it may have been saved: the whole state, read again,
     /// says so (`has`), and else nobody knows.
     public func change(_ write: @MainActor () async throws -> Void, has: @MainActor () -> Bool) async -> ProfileWrite {
         let access = preferences.access
@@ -234,7 +234,7 @@ extension PreferenceKeeper {
             try await write()
             return .saved
         } catch {
-            if case Link.Failure.refused(let why, _) = error, refused(error) { return .refused(why) }
+            if case Link.Failure.refused(let why, _) = error, refused(error) { return access == preferences.access ? .refused(why) : .left }
         }
         guard access == preferences.access else { return .left }
         let read = await reload()
@@ -258,7 +258,7 @@ extension PreferenceKeeper {
     }
 }
 
-/// How a change of the profile ended. `left`: the access it was asked under ended before it.
+/// How such a change ended. `left`: the access it was asked under ended before it.
 public enum ProfileWrite: Equatable, Sendable { case saved, refused(String), unsure, left }
 
 /// What a person changes of their own profile: only what is sent.
@@ -344,10 +344,23 @@ public struct Arrival: Equatable, Sendable {
     public let agentIds: [String]
     public let byId: String?
 
-    init?(_ postgres: JSON?) {
-        guard let arrival = postgres?["arrival"], case .array(let ids)? = arrival["agentIds"] else { return nil }
+    init?(_ postgres: JSON?) { self.init(answer: postgres?["arrival"]) }
+
+    private init?(answer: JSON?) {
+        guard case .array(let ids)? = answer?["agentIds"] else { return nil }
         agentIds = ids.compactMap(\.words)
-        byId = arrival["byId"]?.words
+        byId = answer?["byId"]?.words
+    }
+
+    /// The server asked again (`arrival`): nil once it is over. An answer that can't be read leaves it as it `was`.
+    public static func after(_ answer: JSON?, was: Arrival) -> Arrival? {
+        guard let answer, answer != .null else { return nil }
+        return Arrival(answer: answer) ?? was
+    }
+
+    /// The agents it introduces, among the ones here now: none without an AI service, as on the page (ArrivalCard.tsx).
+    public func team(among agents: [Agent], off: AgentAccess.Off?) -> [Agent] {
+        off == .service ? [] : agentIds.compactMap { id in agents.first { $0.id == id && !$0.archived } }
     }
 
     /// Who invited them, while still among the ones here now.
@@ -357,6 +370,13 @@ public struct Arrival: Equatable, Sendable {
     public func helps(in people: [Person]) -> Person? {
         if let by = by(in: people), by.role != "member" { return by }
         return people.first { $0.role == "owner" }
+    }
+
+    /// What it says of the agents that answer this person: the pause stops them, but doesn't take them away.
+    public enum Team: Equatable, Sendable {
+        case meet, nobody, paused
+
+        public init(agents: Int, paused: Bool) { self = agents == 0 ? .nobody : paused ? .paused : .meet }
     }
 }
 
@@ -385,7 +405,17 @@ public enum OpeningStep: Hashable, Sendable {
         return steps.indices.contains(to) ? to : nil
     }
 
-    public enum Tells: Sendable { case endArrival, putOffFirstSetup }
+    public enum Tells: Sendable {
+        case endArrival, putOffFirstSetup
+
+        /// The whole state, read again after an answer that never came, has what the server was told, or nothing is left to tell.
+        public func kept(setup: FirstSetup?, arrival: Arrival?) -> Bool {
+            switch self {
+            case .endArrival: arrival == nil
+            case .putOffFirstSetup: setup.map { $0.later || $0.agentId != nil } ?? true
+            }
+        }
+    }
 
     /// What the server has to know of a step left: `later` is the first agent's "Depois".
     public func leaves(later: Bool, lacksAgent: Bool) -> Tells? {

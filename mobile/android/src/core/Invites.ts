@@ -48,6 +48,11 @@ export class InviteRights {
     return this.role === 'owner' || this.role === 'admin'
   }
 
+  /** Knows of the link that lets several people in, and turns it off (the server's `sharedInvite`): the owner and administrators. */
+  get shares(): boolean {
+    return this.reads && this.scopes
+  }
+
   /** The roles they may invite to: an administrator's is the owner's alone. */
   get roles(): readonly InviteRole[] {
     return this.role === 'owner' ? ['member', 'admin'] : ['member']
@@ -182,14 +187,17 @@ export interface InviteChoices {
   readonly agents: readonly Agent[]
   readonly channels: readonly Conversation[]
   readonly teams: readonly InviteTeam[]
+  /** The server sends email, so an invite says the address of whom it is for. */
+  readonly asksEmail?: boolean
 }
 
 /** What a member can be given one by one: released agents and channels open to the whole team; and the teams on offer. */
-export function pickable(agents: readonly Agent[], conversations: readonly Conversation[], teams: readonly InviteTeam[]): InviteChoices {
+export function pickable(agents: readonly Agent[], conversations: readonly Conversation[], teams: readonly InviteTeam[], asksEmail = false): InviteChoices {
   return {
     agents: agents.filter((a) => a.isTeam && a.raw.testing !== true),
     channels: conversations.filter((c) => c.isChannel && !c.closed && !c.pair && !c.archived),
     teams,
+    asksEmail,
   }
 }
 
@@ -229,6 +237,11 @@ export class InviteDraft implements DraftFields {
 
   copy(p: Partial<DraftFields>): InviteDraft {
     return new InviteDraft({ ...this, ...p })
+  }
+
+  /** The same choices for a link that lets several people in: members, and nothing of who they are. */
+  get forSeveral(): InviteDraft {
+    return this.copy({ role: 'member', name: '', about: '', email: '' })
   }
 
   flip(kind: 'agents' | 'channels' | 'teams', id: string): InviteDraft {

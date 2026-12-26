@@ -79,6 +79,7 @@ const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
 const { InviteDialogs } =
   await import("../src/renderer/src/components/InviteFlow");
 const { setServed } = await import("../src/renderer/src/served");
+const { Refused } = await import("../src/renderer/src/rpc-errors");
 const store = await import("../src/renderer/src/store");
 
 const METHODS: Method[] = [
@@ -276,6 +277,101 @@ test("it says nothing of an email on a server that sent none", async () => {
   expect(note()).toBeNull();
 });
 
+const emailField = (): Element | null =>
+  document.querySelector('[role="dialog"] input[type="email"]');
+const emailNote = (): string =>
+  document.querySelector("#invite-email-note.field__error")?.textContent ?? "";
+const asked = (method: Method): number =>
+  calls.filter(([called]) => called === method).length;
+
+// Two quick clicks on the button of the window on top.
+const press = async (): Promise<void> => {
+  const make = [
+    ...document.querySelectorAll('[role="dialog"] .btn--primary'),
+  ].at(-1);
+  await act(async () => {
+    make?.dispatchEvent(new window.Event("click", { bubbles: true }));
+    make?.dispatchEvent(new window.Event("click", { bubbles: true }));
+    await Promise.resolve();
+  });
+};
+
+test("whoever invites says the email first, and nothing is asked of the server without a good one", async () => {
+  await show();
+  await click(L("ui.people.invite"));
+  const [first] = document.querySelectorAll('[role="dialog"] input');
+  expect(first).toBe(emailField());
+  await click(L("ui.invite.createInvite"));
+  expect(emailNote()).toBe(L("ui.invite.emailRequired"));
+  await typeEmail("lia@");
+  expect(emailNote()).toBe("");
+  await click(L("ui.invite.createInvite"));
+  expect(emailNote()).toBe(L("ui.account.invalidEmail"));
+  expect(emailField()?.getAttribute("aria-invalid")).toBe("true");
+  expect(asked("invitePerson")).toBe(0);
+});
+
+test("what the server refuses of the email is said beside it, and any other refusal below", async () => {
+  await show();
+  await click(L("ui.people.invite"));
+  await typeEmail(EMAIL);
+  const taken = L("core.people.emailTaken");
+  answers.invitePerson = () => {
+    throw new Refused(taken, "email-taken");
+  };
+  await click(L("ui.invite.createInvite"));
+  expect(emailNote()).toBe(taken);
+  expect(document.querySelector(".note--error")).toBeNull();
+  answers.invitePerson = () => {
+    throw new Refused("Too many", "limit");
+  };
+  await click(L("ui.invite.createInvite"));
+  expect(emailNote()).toBe("");
+  expect(document.querySelector(".note--error")?.textContent).toBe("Too many");
+});
+
+test("two quick clicks make one invite", async () => {
+  await show();
+  await click(L("ui.people.invite"));
+  await typeEmail(EMAIL);
+  await press();
+  expect(asked("invitePerson")).toBe(1);
+});
+
+test("a server that sends no email asks for none", async () => {
+  await show();
+  await act(async () => {
+    setServed({
+      postgres: { methods: METHODS.filter((m) => m !== "myEmail") },
+    });
+    await Promise.resolve();
+  });
+  await click(L("ui.people.invite"));
+  expect(emailField()).toBeNull();
+  await click(L("ui.invite.createInvite"));
+  expect(calls).toContainEqual(["invitePerson", { role: "member" }]);
+});
+
+test("another link for an invite made without an email asks for it, once", async () => {
+  const { email: _, ...old } = pending({ name: "Rui" });
+  await show(old);
+  await click(L("ui.invite.makeAnotherLink"));
+  expect(asked("renewInvite")).toBe(0);
+  await press();
+  expect(emailNote()).toBe(L("ui.invite.emailRequired"));
+  expect(asked("renewInvite")).toBe(0);
+  await typeEmail(` ${EMAIL} `);
+  mail = "waiting";
+  await press();
+  expect(calls.filter(([method]) => method === "renewInvite")).toStrictEqual([
+    ["renewInvite", { email: EMAIL, id: "one" }],
+  ]);
+  expect(emailField()).toBeNull();
+  expect(note()?.textContent).toBe(
+    L("ui.invite.emailWaiting", { email: EMAIL })
+  );
+});
+
 const SALES: TeamView = {
   agents: [],
   channels: [],
@@ -293,6 +389,7 @@ const inviteLia = async (): Promise<void> => {
   });
   await show();
   await click(L("ui.people.invite"));
+  await typeEmail(EMAIL);
   await type('[role="dialog"] .grid2 input', "  Lia   Costa ");
   await act(async () => {
     [...document.querySelectorAll<HTMLElement>('[role="dialog"] label.check')]

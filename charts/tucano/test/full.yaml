@@ -21,6 +21,7 @@ config:
   TUCANO_CONNECTOR_INTERNAL_ORIGINS: https://mcp.example.internal:8443
   TUCANO_AI_PROCESSES: "4"
   TUCANO_AI_PROCESS_MEMORY: "512"
+  TUCANO_AGENT_NETWORK: "1"
 gateway:
   enabled: true
   parentRefs:

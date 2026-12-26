@@ -29,13 +29,14 @@ import type { DestinationRules } from "../../shared/destinations";
 import { L } from "../../shared/lang";
 import { SEARCH_SERVICE } from "../../shared/web-search";
 import type { WebSearchSettings } from "../../shared/web-search";
+import { cut } from "../clip";
 import { checkExa, SEARCH_AT, searchExa } from "../exa-search";
 import type { Found, Hit, SearchProblem } from "../exa-search";
 import type { RemoteFetch } from "../remote-mcp/reach";
 import { audit, lockAdministration, refuse } from "./administration";
 import type { Asked } from "./agent-access";
 import { administrator } from "./ai-administration";
-import { cut, failure } from "./connector-use";
+import { failure } from "./connector-use";
 import type { Permit } from "./connector-use";
 import {
   blockedPlace,

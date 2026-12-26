@@ -4,19 +4,23 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { cleanName as asServerKeeps } from "../../../../../src/shared/names";
-import { Settings } from "../Models";
+import { type JSON, Settings } from "../Models";
 import {
   Picks,
   appLanguage,
+  arrivalAfter,
   arrivalOf,
   arrivalPeople,
+  arrivalTeam,
   firstSetupOf,
   limited,
   lookOf,
   openingGoes,
+  openingKept,
   openingLeaves,
   openingSteps,
   profileHas,
+  teamSays,
 } from "../Preferences";
 
 describe("preferences picked here", () => {
@@ -306,6 +310,22 @@ describe("the first opening", () => {
     expect(leaves("deal", false, true)).toBeNull();
   });
 
+  it("knows a step left was kept by what the server says next", () => {
+    const setup = (later: boolean, agentId: string | null = null) => ({
+      arrival: null,
+      setup: { agentId, later },
+    });
+    expect(openingKept("putOffFirstSetup", setup(true))).toBe(true);
+    expect(openingKept("putOffFirstSetup", setup(false))).toBe(false);
+    // Made on another device meanwhile, or nothing is missing any more: there is nothing to put off.
+    expect(openingKept("putOffFirstSetup", setup(false, "a"))).toBe(true);
+    const over = { arrival: null, setup: null };
+    expect(openingKept("putOffFirstSetup", over)).toBe(true);
+    expect(openingKept("endArrival", over)).toBe(true);
+    const arrival = { agentIds: [], byId: null };
+    expect(openingKept("endArrival", { arrival, setup: null })).toBe(false);
+  });
+
   it("shows who an invite brought the agents that answer them, or that none does", () => {
     const arrival = { agentIds: ["b", 1, "a"], byId: "p" };
     expect(arrivalOf({ arrival })).toStrictEqual({
@@ -335,4 +355,43 @@ describe("the first opening", () => {
     expect(by(null)).toStrictEqual({ by: null, helps: owner });
     expect(arrivalPeople(null, [])).toStrictEqual({ by: null, helps: null });
   });
+});
+
+it("meets the team in the arrival, unless it is paused or there is no one to meet", () => {
+  expect([
+    teamSays(2, false),
+    teamSays(2, true),
+    teamSays(0, true),
+    teamSays(0, false),
+  ]).toStrictEqual(["meet", "paused", "nobody", "nobody"]);
+});
+
+it("introduces in the arrival the agents that answer and are still here, and no one without an AI service", () => {
+  const arrival = { agentIds: ["b", "gone", "old", "a"], byId: null };
+  const here = ["a", "b", "old", "other"].map((id) => ({
+    archived: id === "old",
+    id,
+  }));
+  const met = (off: "paused" | "service" | null): string[] =>
+    arrivalTeam(arrival, here, off).map(({ id }) => id);
+  expect([met(null), met("paused"), met("service")]).toStrictEqual([
+    ["b", "a"],
+    ["b", "a"],
+    [],
+  ]);
+  expect(arrivalTeam(null, here, null)).toStrictEqual([]);
+});
+
+it("reads the arrival again as the server says it now, and keeps it when the answer can't be read", () => {
+  const was = { agentIds: [], byId: "p" };
+  expect(arrivalAfter({ agentIds: ["a"], byId: "p" }, was)).toStrictEqual({
+    agentIds: ["a"],
+    byId: "p",
+  });
+  // They wrote something, or closed it on another device.
+  expect(arrivalAfter(null, was)).toBeNull();
+  const unreadable: JSON[] = [{}, 3, [], { agentIds: "a" }];
+  for (const odd of unreadable) {
+    expect(arrivalAfter(odd, was)).toBe(was);
+  }
 });
