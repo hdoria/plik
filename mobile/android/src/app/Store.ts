@@ -9,7 +9,6 @@ import { pushHandle } from '../core/Push'
 import { Outgoing } from '../core/Outgoing'
 import {
   Agent,
-  Approval,
   WaitingDocument,
   Artifact,
   Author,
@@ -39,7 +38,7 @@ import {
   str,
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
-import type { OwnTexts, ToolProposal } from '../core/Proposals'
+import { saidAway, type OwnTexts, type ToolProposal } from '../core/Proposals'
 import { type Reading, Told, readBack } from '../core/Decision'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, arrivalAfter, lacksFirstAgent, lookOf, openingKept, openingLeaves, partsOf, profileHas } from '../core/Preferences'
@@ -182,7 +181,6 @@ export class Store {
     arrival: null as Arrival | null, // what receives who an invite just brought
     agents: [] as Agent[],
     conversations: [] as Conversation[],
-    approvals: [] as Approval[],
     routines: [] as Routine[],
     memories: [] as Memory[],
     connectors: [] as Connector[],
@@ -239,7 +237,6 @@ export class Store {
       this.s.agentAccess = new AgentAccess()
       this.lostCreation = null
       this.agentReleases.forget()
-      this.s.approvals = []
       this.s.agents = []
       this.s.conversations = []
       this.s.routines = []
@@ -281,8 +278,6 @@ export class Store {
   set agents(v: Agent[]) { this.set('agents', v) }
   get conversations(): Conversation[] { return this.s.conversations }
   set conversations(v: Conversation[]) { this.set('conversations', v) }
-  get approvals(): Approval[] { return this.s.approvals }
-  set approvals(v: Approval[]) { this.set('approvals', v) }
   get routines(): Routine[] { return this.s.routines }
   set routines(v: Routine[]) { this.set('routines', v) }
   get memories(): Memory[] { return this.s.memories }
@@ -641,7 +636,6 @@ export class Store {
       this.s.agents = snap.agents
       const before = this.conversations
       this.s.conversations = snap.conversations.filter((c) => !this.history.gone(c.id))
-      this.s.approvals = snap.approvals
       this.s.memories = snap.memories
       this.s.connectors = snap.connectors
       this.skillBook.opened(snap.skills)
@@ -766,7 +760,6 @@ export class Store {
         this.history.removed(e.ids)
         this.bump()
         break
-      case 'approval': this.approvals = upsert(this.approvals, e.approval, (x) => x.id); break
       case 'routine': this.routines = upsert(this.routines, e.routine, (x) => x.id); break
       case 'routineRemoved': this.routines = this.routines.filter((r) => r.id !== e.id); break
       case 'routinesChanged':
@@ -992,19 +985,6 @@ export class Store {
     return [...this.conversations].sort((a, b) => this.index.lastAt(b.id) - this.index.lastAt(a.id))
   }
 
-  /** The approvals this person can decide now. */
-  get pendingApprovals(): Approval[] {
-    return (this.inbox?.approvals ?? this.approvals).filter((a) => a.isPending).sort((a, b) => b.createdAt - a.createdAt)
-  }
-
-  /**
-   * Whether this person may decide it (the buttons on its card), as the core does: on a lent
-   * computer only its person; elsewhere, what's in their inbox (see Approval.decidable).
-   */
-  canDecide(a: Approval): boolean {
-    return a.decidable(this.you, this.inbox)
-  }
-
   /** Questions agents asked this person. */
   get asked(): Question[] {
     return (this.inbox?.questions ?? []).filter((q) => q.state === 'open').sort((a, b) => b.createdAt - a.createdAt)
@@ -1016,7 +996,7 @@ export class Store {
   }
 
   /** Everything that waits on this person. */
-  get waitingCount(): number { return this.pendingApprovals.length + this.asked.length + this.waitingDocuments.length + this.proposals().length }
+  get waitingCount(): number { return this.asked.length + this.waitingDocuments.length + this.proposals().length }
 
   /** Who is at work on what this person asked. Without the line, nobody knows. */
   get working(): AtWork[] {
@@ -1152,12 +1132,14 @@ export class Store {
     this.changed()
   }
 
-  /** Decisions whose answer was lost: how they ended, now that it is here. */
+  /** Decisions whose answer was lost, or that a service was still running: how they ended, now that it is here. */
   private tellCleared(): void {
     const ended = this.replyBook.cleared()
     for (const p of ended) this.ownWords.delete(p.id)
-    const endings = [...new Set(ended.map((p) => p.ending ?? 'unseen'))]
-    const [well, badly] = [true, false].map((asAsked) => endings.filter((e) => endsWell(e) === asAsked).map(endingWords).join(' '))
+    const [well, badly] = [true, false].map((asAsked) => {
+      const these = ended.filter((p) => endsWell(p.ending ?? 'unseen') === asAsked)
+      return [...new Set(these.map((p) => saidAway(p, endingWords(p.ending ?? 'unseen'))))].join(' ')
+    })
     if (well) this.tell(well, true, true)
     if (badly) this.tell(badly, false, true)
   }
@@ -1406,7 +1388,7 @@ export class Store {
         // The answer to this one was lost, or to one before it: it may have been decided, and how it is now says so.
         if (now?.waits === false && (failed === null || lost || doubted)) {
           this.ownWords.delete(p.id)
-          return now
+          return this.replyBook.saying(reply.conversationId, now)
         }
         if (failed === null || lost || doubted) this.replyBook.doubt(reply.conversationId, p.id)
         if (failed !== null && (!lost || (known && now?.waits === true))) throw failed
@@ -1416,13 +1398,6 @@ export class Store {
     } finally {
       this.changed()
     }
-  }
-
-  async decide(a: Approval, approve: boolean, reason: string | null = null, always = false): Promise<void> {
-    const p: Record<string, JSON> = { id: a.id, decision: approve ? 'approved' : 'refused' }
-    if (always) p.always = true
-    if (reason) p.reason = reason
-    await this.request('decideApproval', p)
   }
 
   /**

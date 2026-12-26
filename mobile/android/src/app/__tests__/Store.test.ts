@@ -12,6 +12,7 @@ import { SignInDesk } from '../../core/SignInDesk'
 import { askedState } from '../../core/Questions'
 import type { Look } from '../../core/Preferences'
 import { ImportDesk } from '../../core/AgentTransfer'
+import { endingWords } from '../../ui/ProposalEnding'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 
@@ -1219,22 +1220,15 @@ describe('what goes up', () => {
     ])
   })
 
-  test('an approval, with a reason or for always, and a document at the version that was seen', async () => {
+  test('a document, at the version that was seen', async () => {
     server.inbox = {
-      approvals: [{ id: 'ap', agentId: 'a', conversationId: 'c', messageId: 'm1', state: 'pending' }], questions: [],
+      questions: [],
       documents: [{ doc: { id: 'd1', name: 'Plan', kind: 'markdown', version: 4 }, folderPath: ['Team'] }],
     }
     await store.reload()
     server.calls = []
-    const approval = store.pendingApprovals[0]!
-    await store.decide(approval, true, null, true)
-    await store.decide(approval, false, 'Not today')
     await store.decideDocument(store.waitingDocuments[0]!, false, 'Shorter')
-    expect(sent()).toEqual([
-      ['decideApproval', { id: 'ap', decision: 'approved', always: true }],
-      ['decideApproval', { id: 'ap', decision: 'refused', reason: 'Not today' }],
-      ['docDecide', { id: 'd1', ok: false, version: 4, note: 'Shorter' }],
-    ])
+    expect(sent()).toEqual([['docDecide', { id: 'd1', ok: false, version: 4, note: 'Shorter' }]])
   })
 
   test("a page of the wiki goes with the hash it was read at, and a change is decided by its id", async () => {
@@ -2011,6 +2005,74 @@ describe('what an agent proposes', () => {
     }
     expect(await store.decideProposal(p1!, true)).toBe('unconfirmed')
     expect(waits()).toEqual(['p2'])
+  })
+
+  test("whose end the news brought first says it when it can't be read again", async () => {
+    const [p1] = store.proposals()
+    const others = line.call
+    line.call = (method, params) => {
+      if (method === 'agentReplies') throw new Refused('not now')
+      return others(method, params)
+    }
+    decide = async () => {
+      await news({ type: 'agent_replies', conversationId: 'c', replies: [proposing('p2'), proposing('p1', 'done')] })
+      return null
+    }
+    expect(await store.decideProposal(p1!, true)).toMatchObject({ id: 'p1', status: 'done' })
+    expect([store.notice, store.problem]).toEqual([null, null])
+  })
+
+  describe('that a service was still running', () => {
+    const nowIs = (status: string): Json[] => [
+      proposing('p2'),
+      reply('rp1', 'done', { proposal: { id: 'p1', tool: 'service_propose', status, service: 'Mail', call: 'send_message', arguments: '{}', createdAt: 1, expiresAt: 9 } }),
+    ]
+    beforeEach(async () => {
+      await news({ type: 'agent_replies', conversationId: 'c', replies: nowIs('pending') })
+      decide = () => {
+        server.replies = nowIs('running')
+        return null
+      }
+      const running = await store.decideProposal(store.proposals().find((r) => r.proposal?.id === 'p1')!, true)
+      expect(running).toMatchObject({ status: 'running' })
+    })
+
+    test('and failed later is told then, wherever this person is, and only once', async () => {
+      expect([store.notice, store.problem]).toEqual([null, null])
+      await news({ type: 'agent_replies', conversationId: 'c', replies: nowIs('failed') })
+      expect(store.problem).toBe(`Mail, send_message: ${endingWords('serviceFailed')}`)
+      store.problem = null
+      await news({ type: 'agent_replies', conversationId: 'c', replies: nowIs('failed') })
+      expect(store.problem).toBeNull()
+    })
+
+    test('and ended with the line down is told once it is back', async () => {
+      server.replies = nowIs('unknown')
+      await line.hear({ kind: 'down' })
+      await line.hear({ kind: 'hello', client: 'y' })
+      await settled()
+      expect(store.problem).toBe(`Mail, send_message: ${endingWords('serviceUnknown')}`)
+    })
+
+    test('and ended as another did tells both, each by its service', async () => {
+      const both = (status: string): Json[] => ['p1', 'p2'].map((id, i) =>
+        reply(`r${id}`, 'done', { proposal: { id, tool: 'service_propose', status, service: ['Mail', 'Agenda'][i]!, call: 'send', arguments: '{}', createdAt: 1, expiresAt: 9 } }))
+      await news({ type: 'agent_replies', conversationId: 'c', replies: [nowIs('running')[1]!, both('pending')[1]!] })
+      decide = () => {
+        server.replies = both('running')
+        return null
+      }
+      await store.decideProposal(store.proposals().find((r) => r.proposal?.id === 'p2')!, true)
+      await news({ type: 'agent_replies', conversationId: 'c', replies: both('done') })
+      expect(store.notice).toBe(`Mail, send: ${endingWords('serviceDone')} Agenda, send: ${endingWords('serviceDone')}`)
+    })
+
+    test('is told to nobody else', async () => {
+      store.phase = 'signedOut'
+      await live()
+      await news({ type: 'agent_replies', conversationId: 'c', replies: nowIs('failed') })
+      expect(store.problem).toBeNull()
+    })
   })
 
   test('two quick taps decide it once, and one refused lets go only of its own', async () => {

@@ -1,4 +1,4 @@
-import type { Agent, Approval, Question } from '../core/Models';
+import type { Agent, Question } from '../core/Models';
 import type { AtWork } from '../core/Replies';
 import type { Store } from '../app/Store';
 import { Theme, type Color } from './Theme';
@@ -39,12 +39,9 @@ export const Activity = {
   },
 };
 
-/** Something of this agent's waits on this person: an approval, a question. (Kotlin's `store.waitsOnMe(id)`) */
+/** Something of this agent's waits on this person: a question. (Kotlin's `store.waitsOnMe(id)`) */
 export function waitsOnMe(store: Store, agentId: string): boolean {
-  return (
-    store.pendingApprovals.some((a: Approval) => a.agentId === agentId) ||
-    store.asked.some((q: Question) => q.agentId === agentId)
-  );
+  return store.asked.some((q: Question) => q.agentId === agentId);
 }
 
 /** Kotlin's `store.presence(id)`. */
