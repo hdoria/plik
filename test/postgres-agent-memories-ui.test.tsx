@@ -29,7 +29,7 @@ Object.assign(globalThis, {
 });
 
 const calls: [Method, unknown][] = [];
-let answers: { [M in Method]?: () => Result<M> } = {};
+let answers: { [M in Method]?: () => Promise<Result<M>> | Result<M> } = {};
 async function fakeCall<M extends Method>(
   method: M,
   ...[p]: Params<M> extends undefined ? [] : [Params<M>]
@@ -58,6 +58,7 @@ vi.mock(import("open-bot-avatar/dom"), () => ({
 const { createRoot } = await import("react-dom/client");
 const { MemoriesOfAgents } =
   await import("../src/renderer/src/components/AgentMemories");
+const { NoAnswer, Refused } = await import("../src/renderer/src/rpc-errors");
 const { setServed } = await import("../src/renderer/src/served");
 
 const memory = (
@@ -111,6 +112,46 @@ const press = async (label: string): Promise<void> => {
     button.dispatchEvent(new window.Event("click", { bubbles: true }));
   });
 };
+const field = (): HTMLTextAreaElement => {
+  const found = document.querySelector("textarea");
+  if (found === null) {
+    throw new Error("Nothing is being changed");
+  }
+  return found;
+};
+const isField = (v: unknown): v is { onChange: (e: unknown) => void } =>
+  typeof v === "object" &&
+  v !== null &&
+  "onChange" in v &&
+  typeof v.onChange === "function";
+// The test's own document tells React of no typing: what the field does with it is called instead.
+const write = async (words: string): Promise<void> => {
+  const at = field();
+  const key = Object.keys(at).find((k) => k.startsWith("__reactProps"));
+  const props: unknown = Reflect.get(at, key ?? "");
+  if (!isField(props)) {
+    throw new Error("The field takes no words");
+  }
+  await settle(() => {
+    props.onChange({ target: { value: words } });
+  });
+};
+const save = async (): Promise<void> => {
+  await settle(() => {
+    document
+      .querySelector("form")
+      ?.dispatchEvent(
+        new window.Event("submit", { bubbles: true, cancelable: true })
+      );
+  });
+};
+// The server's no, once `now` is what someone else made of it.
+const changedTo = (now: string) => (): never => {
+  kept = [memory("m1", now, { editedAt: 2, editedBy: "bia" })];
+  throw new Refused("Someone was first", "changed");
+};
+const sent = (wanted: Method): unknown[] =>
+  calls.filter(([method]) => method === wanted).map(([, p]) => p);
 const NOWHERE = L("ui.memory.noMemoryWith");
 const TITLE = L("ui.agentMemories.title");
 
@@ -172,7 +213,10 @@ describe("what agents keep, on the Memory page", () => {
     await press(L("ui.agentMemories.remove"));
     expect(calls.map(([method]) => method)).not.toContain("removeAgentMemory");
     await press(L("ui.agentMemories.removeNow"));
-    expect(calls).toContainEqual(["removeAgentMemory", { id: "m1" }]);
+    expect(calls).toContainEqual([
+      "removeAgentMemory",
+      { id: "m1", was: "Invoices leave on the 5th" },
+    ]);
     expect(text()).not.toContain("Invoices");
 
     kept = [memory("m2", "Colors are set", { canEdit: false, used: false })];
@@ -184,5 +228,112 @@ describe("what agents keep, on the Memory page", () => {
     expect(text()).toContain(L("ui.agentMemories.unused"));
     expect(text()).not.toContain(L("ui.agentMemories.unusedEdit"));
     expect(text()).not.toContain(L("ui.agentMemories.remove"));
+  });
+
+  it("shows what someone else changed, keeps what was written, and saves over it only then", async () => {
+    await show();
+    await press(L("ui.memory.edit"));
+    await write("On the 7th");
+    answers.editAgentMemory = changedTo("On the 6th");
+    await save();
+    expect(text()).toContain(L("ui.agentMemories.changedEdit"));
+    expect(document.querySelector("blockquote")?.textContent).toBe(
+      "On the 6th"
+    );
+    expect(field().value).toBe("On the 7th");
+
+    // Changed again meanwhile: told again, of the newer one.
+    answers.editAgentMemory = changedTo("On the 8th");
+    await save();
+    expect(document.querySelector("blockquote")?.textContent).toBe(
+      "On the 8th"
+    );
+    answers.editAgentMemory = () => {
+      kept = [memory("m1", "On the 7th")];
+    };
+    await save();
+    expect(sent("editAgentMemory")).toStrictEqual(
+      ["Invoices leave on the 5th", "On the 6th", "On the 8th"].map((was) => ({
+        id: "m1",
+        text: "On the 7th",
+        was,
+      }))
+    );
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(text()).toContain("On the 7th");
+  });
+
+  it("goes back to what the server has when the change is given up", async () => {
+    await show();
+    await press(L("ui.memory.edit"));
+    answers.editAgentMemory = changedTo("On the 6th");
+    await save();
+    await press(L("ui.memory.cancel"));
+    expect(text()).toContain("On the 6th");
+    expect(text()).not.toContain("Invoices");
+  });
+
+  it("calls a lost answer neither a no nor someone else's change", async () => {
+    await show();
+    await press(L("ui.memory.edit"));
+    await write("On the 7th");
+    answers.editAgentMemory = () => {
+      kept = [memory("m1", "On the 6th", { editedAt: 2, editedBy: "bia" })];
+      throw new NoAnswer("No answer");
+    };
+    await save();
+    expect(document.querySelector("blockquote")).toBeNull();
+    expect(field().value).toBe("On the 7th");
+    expect(sent("agentMemories")).toHaveLength(1);
+  });
+
+  it("goes over nothing when the new words couldn't be read", async () => {
+    await show();
+    await press(L("ui.memory.edit"));
+    await write("On the 7th");
+    answers.editAgentMemory = changedTo("On the 6th");
+    answers.agentMemories = () => {
+      throw new NoAnswer("No answer");
+    };
+    await save();
+    await save();
+    expect(field().value).toBe("On the 7th");
+    expect(sent("editAgentMemory")).toStrictEqual(
+      [1, 2].map(() => ({
+        id: "m1",
+        text: "On the 7th",
+        was: "Invoices leave on the 5th",
+      }))
+    );
+  });
+
+  it("asks again before it deletes one that someone else changed", async () => {
+    const removed = answers.removeAgentMemory;
+    await show();
+    await press(L("ui.agentMemories.remove"));
+    answers.removeAgentMemory = changedTo("On the 6th");
+    await press(L("ui.agentMemories.removeNow"));
+    expect(text()).toContain(L("ui.agentMemories.changedRemove"));
+    expect(document.querySelector("blockquote")?.textContent).toBe(
+      "On the 6th"
+    );
+    answers.removeAgentMemory = removed;
+    await press(L("ui.agentMemories.removeNow"));
+    expect(sent("removeAgentMemory")).toStrictEqual([
+      { id: "m1", was: "Invoices leave on the 5th" },
+      { id: "m1", was: "On the 6th" },
+    ]);
+    expect(text()).toContain(L("ui.agentMemories.none"));
+  });
+
+  it("takes one that was already deleted as deleted", async () => {
+    await show();
+    await press(L("ui.agentMemories.remove"));
+    answers.removeAgentMemory = () => {
+      kept = [];
+      throw new Refused("No longer available", "not-found");
+    };
+    await press(L("ui.agentMemories.removeNow"));
+    expect(text()).toContain(L("ui.agentMemories.none"));
   });
 });

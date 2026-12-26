@@ -2,7 +2,8 @@
 // (src/core/postgres/agent-memories.ts), on the Memory page and on an agent's
 // own. The server says which ones and who may change each. Everyone who reads
 // the conversation reads its memories: nothing an agent goes by there is
-// hidden from them.
+// hidden from them. A change says which words it goes over: once someone else
+// changed those, this person sees the new ones before it is made.
 import { useCallback, useState } from "react";
 import type { ReactNode } from "react";
 
@@ -10,6 +11,7 @@ import { AGENT_MEMORY_LIMITS } from "../../../shared/agent-memories";
 import type { AgentMemoryView } from "../../../shared/agent-memories";
 import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
+import { Refused } from "../rpc-errors";
 import { serves } from "../served";
 import { agentById, navigate, personName, toast, useStore } from "../store";
 import { useAnswer, Waiting } from "./agent-answer";
@@ -43,20 +45,12 @@ const Where = ({ memory }: { memory: AgentMemoryView }): ReactNode => {
   );
 };
 
-const Origin = ({
-  memory,
-  named,
-}: {
-  memory: AgentMemoryView;
-  named: boolean;
-}): ReactNode => {
-  const agent = useStore((s) => agentById(s, memory.agentId)?.name);
+// Who changed it last, or approved it, and when.
+const LastHand = ({ memory }: { memory: AgentMemoryView }): ReactNode => {
   const who = useStore((s) => personName(s, memory.editedBy ?? memory.keptBy));
   const at = memory.editedAt ?? memory.keptAt;
   return (
-    <span className="muted small agent-memory__origin">
-      {named && agent !== undefined && <strong>{agent}</strong>}
-      <Where memory={memory} />
+    <>
       <span>
         {L(
           memory.editedBy === undefined
@@ -71,20 +65,77 @@ const Origin = ({
       >
         {ago(at)}
       </time>
+    </>
+  );
+};
+
+const Origin = ({
+  memory,
+  named,
+}: {
+  memory: AgentMemoryView;
+  named: boolean;
+}): ReactNode => {
+  const agent = useStore((s) => agentById(s, memory.agentId)?.name);
+  return (
+    <span className="muted small agent-memory__origin">
+      {named && agent !== undefined && <strong>{agent}</strong>}
+      <Where memory={memory} />
+      <LastHand memory={memory} />
     </span>
   );
 };
 
+// A memory open to be changed or deleted, as this person read it: a list read
+// again behind it takes nothing from under them.
+interface Open {
+  // Someone else changed it since, and `memory` is how it is now.
+  changed: boolean;
+  memory: AgentMemoryView;
+}
+
+const Changed = ({
+  children,
+  memory,
+}: {
+  children: ReactNode;
+  memory: AgentMemoryView;
+}): ReactNode => (
+  <div className="note note--error agent-memory__changed" role="alert">
+    <p>{children}</p>
+    <blockquote>{memory.text}</blockquote>
+    <span className="small agent-memory__origin">
+      <LastHand memory={memory} />
+    </span>
+  </div>
+);
+
+// How it is on the server now. Nothing: it couldn't be read, or isn't there.
+const readAgain = async ({
+  agentId,
+  id,
+}: AgentMemoryView): Promise<AgentMemoryView | undefined> => {
+  try {
+    const { memories } = await call("agentMemories", { agentId });
+    return memories.find((m) => m.id === id);
+  } catch {
+    return undefined;
+  }
+};
+
+const refusedAs = (error: unknown, code: string): boolean =>
+  error instanceof Refused && error.code === code;
+
 const EditMemory = ({
   busy,
-  memory,
   onCancel,
   onSave,
+  open: { changed, memory },
 }: {
   busy: boolean;
-  memory: AgentMemoryView;
   onCancel: () => void;
   onSave: (text: string) => void;
+  open: Open;
 }): ReactNode => {
   const [text, setText] = useState(memory.text);
   return (
@@ -96,6 +147,9 @@ const EditMemory = ({
         }
       }}
     >
+      {changed && (
+        <Changed memory={memory}>{L("ui.agentMemories.changedEdit")}</Changed>
+      )}
       <textarea
         aria-label={L("ui.agentMemories.words")}
         disabled={busy}
@@ -104,7 +158,7 @@ const EditMemory = ({
           setText(e.target.value);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Escape") {
+          if (e.key === "Escape" && !busy) {
             onCancel();
           }
         }}
@@ -135,16 +189,20 @@ const EditMemory = ({
 };
 
 const Actions = ({
+  asking,
   busy,
+  onAsk,
   onEdit,
   onRemove,
 }: {
+  // Whether it should go for good.
+  asking: boolean;
   busy: boolean;
+  onAsk: (asking: boolean) => void;
   onEdit: () => void;
   onRemove: () => void;
 }): ReactNode => {
-  const [sure, setSure] = useState(false);
-  if (sure) {
+  if (asking) {
     return (
       <span className="agent-memory__actions" role="alert">
         <span className="small">{L("ui.agentMemories.removeSure")}</span>
@@ -162,7 +220,7 @@ const Actions = ({
           className="text-btn"
           disabled={busy}
           onClick={() => {
-            setSure(false);
+            onAsk(false);
           }}
           type="button"
         >
@@ -185,7 +243,7 @@ const Actions = ({
       <button
         className="text-btn"
         onClick={() => {
-          setSure(true);
+          onAsk(true);
         }}
         type="button"
       >
@@ -204,41 +262,83 @@ const OneMemory = ({
   named: boolean;
   onChanged: () => void;
 }): ReactNode => {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<Open>();
+  const [removing, setRemoving] = useState<Open>();
   const [busy, setBusy] = useState(false);
   const { id } = memory;
-  const change = async (ask: () => Promise<void>): Promise<void> => {
+  const close = (): void => {
+    setEditing(undefined);
+    setRemoving(undefined);
+  };
+  const leave = (open: Open | undefined): void => {
+    close();
+    if (open?.changed === true) {
+      onChanged();
+    }
+  };
+  // `show`: how it is now, to whom someone else got ahead of.
+  const change = async (
+    ask: () => Promise<void>,
+    show: (open: Open) => void
+  ): Promise<void> => {
     setBusy(true);
     try {
       await ask();
-      setEditing(false);
+      close();
       onChanged();
     } catch (error) {
-      toast(message(error));
+      const now = refusedAs(error, "changed")
+        ? await readAgain(memory)
+        : undefined;
+      if (now === undefined) {
+        toast(message(error));
+      } else {
+        show({ changed: true, memory: now });
+      }
     }
     setBusy(false);
   };
-  if (editing) {
+  const remove = async (was: string): Promise<void> => {
+    try {
+      await call("removeAgentMemory", { id, was });
+    } catch (error) {
+      // Someone else deleted it first: what was asked for is so.
+      if (!refusedAs(error, "not-found")) {
+        throw error;
+      }
+    }
+  };
+  if (editing !== undefined) {
     return (
       <li className="agent-memory">
         <EditMemory
           busy={busy}
-          memory={memory}
           onCancel={() => {
-            setEditing(false);
+            leave(editing);
           }}
           onSave={(text) => {
             void change(async () => {
-              await call("editAgentMemory", { id, text });
-            });
+              await call("editAgentMemory", {
+                id,
+                text,
+                was: editing.memory.text,
+              });
+            }, setEditing);
           }}
+          open={editing}
         />
       </li>
     );
   }
   return (
     <li className="agent-memory">
-      <p>{memory.text}</p>
+      {removing?.changed === true ? (
+        <Changed memory={removing.memory}>
+          {L("ui.agentMemories.changedRemove")}
+        </Changed>
+      ) : (
+        <p>{memory.text}</p>
+      )}
       {!memory.used && (
         <p className="muted small">
           {L("ui.agentMemories.unused")}
@@ -248,14 +348,22 @@ const OneMemory = ({
       <Origin memory={memory} named={named} />
       {memory.canEdit && (
         <Actions
+          asking={removing !== undefined}
           busy={busy}
+          onAsk={(asking) => {
+            if (asking) {
+              setRemoving({ changed: false, memory });
+            } else {
+              leave(removing);
+            }
+          }}
           onEdit={() => {
-            setEditing(true);
+            setEditing({ changed: false, memory });
           }}
           onRemove={() => {
             void change(async () => {
-              await call("removeAgentMemory", { id });
-            });
+              await remove((removing?.memory ?? memory).text);
+            }, setRemoving);
           }}
         />
       )}

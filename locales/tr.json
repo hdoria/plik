@@ -6974,6 +6974,8 @@
   "ui.agentPage.searchNeedsKey": "Burada henüz bir arama anahtarı yok. {place} bölümünden ekle.",
   "ui.agentPage.searchKeyStopped": "Arama anahtarının ilgiye ihtiyacı var, bu yüzden şimdilik hiçbir ajan arama yapmıyor. {place} bölümünden çöz.",
   "ui.agentMemories.agentLead": "Okuduğun konuşmalardan sakladıkları. Her anı yalnızca çıktığı konuşmada kullanılır. Okumadığın konuşmaların anıları burada görünmez.",
+  "ui.agentMemories.changedEdit": "Bu anı sen açtıktan sonra değişti. Hiçbir şey kaydedilmedi ve metnin hâlâ burada. Yeniden kaydedersen şu anki metnin yerini alır:",
+  "ui.agentMemories.changedRemove": "Bu anı sen açtıktan sonra değişti ve silinmedi. Şu an şöyle diyor:",
   "ui.agentMemories.editedBy": "{who} değiştirdi",
   "ui.agentMemories.inChannel": "#{name} kanalında",
   "ui.agentMemories.inDm": "{agent} ile özel konuşmada",
