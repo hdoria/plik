@@ -41,7 +41,8 @@ class Door implements JoinDoor {
     this.#call<Asked>("askMember", email, flow);
   join = (flow: string, name: string) => this.#call<Joined>("join", flow, name);
   joinOne = (name: string) => this.#call<string>("joinOne", name);
-  read = () => this.#call<Pairing.InviteInfo | "too-many" | null>("read");
+  read = () =>
+    this.#call<Pairing.InviteInfo | "moved" | "too-many" | null>("read");
   use = (flow: string, code: string) => this.#call<Used>("use", flow, code);
 
   answer(
@@ -166,6 +167,7 @@ describe("coming in by a link for several people", () => {
     [{ status: "no-email" }, { kind: "no-email" }],
     [{ status: "too-many" }, { kind: "too-many" }],
     [{ status: "unreachable" }, { kind: "no-answer" }],
+    [{ status: "moved" }, { kind: "moved" }],
     [
       { retryIn: 61, status: "limited" },
       { kind: "limited", minutes: 2 },
@@ -349,6 +351,26 @@ describe("an answer that never came", () => {
     expect([desk.step, desk.email, desk.problem]).toStrictEqual([
       "email",
       "rui@example.com",
+      { kind: "maybe-in" },
+    ]);
+  });
+
+  it("is not told as the internet's when the address leads somewhere else, and is still no refusal", async () => {
+    const code = await atCode();
+    await code.after(code.desk.enter("123456"), { status: "moved" });
+    expect([code.desk.step, code.desk.problem]).toStrictEqual([
+      "code",
+      { kind: "moved" },
+    ]);
+    const { after, desk } = await atName();
+    await after(desk.join("Rui"), { status: "moved" });
+    expect([desk.step, desk.problem]).toStrictEqual([
+      "name",
+      { kind: "moved" },
+    ]);
+    await after(desk.join("Rui"), { status: "refused", why: "It is over." });
+    expect([desk.step, desk.problem]).toStrictEqual([
+      "email",
       { kind: "maybe-in" },
     ]);
   });
@@ -598,6 +620,7 @@ describe("an invite for one person that asks for the code sent to them", () => {
     [{ status: "no-email" }, { kind: "no-email" }],
     [{ status: "too-many" }, { kind: "too-many" }],
     [{ status: "unreachable" }, { kind: "no-answer" }],
+    [{ status: "moved" }, { kind: "moved" }],
     [
       { retryIn: 61, status: "limited" },
       { kind: "limited", minutes: 2 },

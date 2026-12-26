@@ -13,6 +13,7 @@ public final class JoinDesk: CustomReflectable {
     /// What went wrong, for the screen to say.
     public enum Problem: Equatable, Sendable {
         case badEmail, noEmail, noAnswer, tooMany
+        case moved // the link's address leads to another one, where the app doesn't go
         case late // the code is past its time, or was used
         case noTries
         case maybeIn // nobody knows if they came in: another code tells
@@ -96,6 +97,7 @@ public final class JoinDesk: CustomReflectable {
                 // A link for several people takes no name yet: which one is it?
                 switch await door.read() {
                 case .told(let info): told(info)
+                case .moved: problem = .moved
                 case .tooMany: problem = .tooMany
                 case .unreachable: problem = .noAnswer
                 }
@@ -162,6 +164,7 @@ public final class JoinDesk: CustomReflectable {
             case .wrong: restart(.noTries)
             case .gone: restart(.late)
             case .closed: stop()
+            case .moved: problem = .moved
             case .tooMany: problem = .tooMany
             case .unreachable: problem = .noAnswer
             }
@@ -186,6 +189,9 @@ public final class JoinDesk: CustomReflectable {
             case .refused where unsure != nil: restart(.maybeIn)
             case .refused(let why): problem = .said(why)
             case .tooMany: problem = .tooMany
+            case .moved:
+                unsure = email.lowercased()
+                problem = .moved
             case .unreachable:
                 unsure = email.lowercased()
                 problem = .noAnswer
@@ -252,6 +258,7 @@ public final class JoinDesk: CustomReflectable {
         case .limited(let retryIn): problem = .limited(minutes: max(1, Int((retryIn / 60).rounded(.up))))
         case .closed: stop()
         case .badEmail: problem = .badEmail
+        case .moved: problem = .moved
         case .noEmail: problem = .noEmail
         case .tooMany: problem = .tooMany
         case .unreachable: problem = .noAnswer
@@ -288,6 +295,7 @@ public extension JoinDesk.Problem {
         case .maybeIn: String(localized: "Uma resposta se perdeu, e você pode já ter entrado. Peça outro código para o mesmo e-mail: se você já entrou, ele abre a sua conta.", bundle: bundle)
         case .used: String(localized: "Esse convite já foi usado ou passou do prazo. Peça um novo a quem te convidou.", bundle: bundle)
         case .tooMany: String(localized: "Tentativas demais. Espere uns minutos e tente de novo.", bundle: bundle)
+        case .moved: String(localized: "O endereço deste link leva a outro lugar, e o app não segue para lá. Peça um link com o endereço certo, ou tente em outra rede.", bundle: bundle)
         case .noAnswer: String(localized: "Não consegui falar com o seu Tucano. Confira a internet e tente de novo.", bundle: bundle)
         }
     }

@@ -170,16 +170,24 @@ public struct Pairing: Equatable, Sendable {
     }
 
     /// What reading an invite came to. `tooMany`: the server stopped answering this phone for a while.
-    /// `unreachable`: no one knows, it didn't say.
-    public enum InviteRead: Equatable, Sendable { case told(InviteInfo), tooMany, unreachable }
+    /// `moved`: the address leads to another one. `unreachable`: no one knows, it didn't say.
+    public enum InviteRead: Equatable, Sendable { case told(InviteInfo), moved, tooMany, unreachable }
 
     /// A status, and the body as a JSON object (nil when it isn't one).
     typealias Answer = (status: Int, body: [String: Any]?)
 
-    /// What the server answered, or nil when nothing came.
+    /// The address leads to another one, where the app doesn't go: what is said here lets someone in.
+    static func moved(_ answer: Answer) -> Bool { (300..<400).contains(answer.status) }
+    private static var elsewhere: RedeemError {
+        .said(String(localized: "O endereço deste link leva a outro lugar, e o app não segue para lá. Peça um link com o endereço certo, ou tente em outra rede.", bundle: Words.bundle))
+    }
+
+    /// What the server answered, or nil when nothing came. It stays at the link's address, as the desktop app does
+    /// (src/main/server-door.ts), and nothing a redirect says is read.
     private static func send(_ req: URLRequest, _ session: URLSession?) async -> Answer? {
         let session = session ?? URLSession(configuration: .ephemeral)
-        guard let (data, response) = try? await session.data(for: req), let http = response as? HTTPURLResponse else { return nil }
+        guard let (data, response) = try? await session.data(for: req, delegate: StaysPut()), let http = response as? HTTPURLResponse else { return nil }
+        if moved((http.statusCode, nil)) { return (http.statusCode, nil) }
         return (http.statusCode, (try? JSONSerialization.jsonObject(with: data)) as? [String: Any])
     }
 
@@ -192,6 +200,7 @@ public struct Pairing: Equatable, Sendable {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.timeoutInterval = 15
         guard let answer = await send(req, session), answer.status < 500 else { return .unreachable }
+        if moved(answer) { return .moved }
         if answer.status == 429 { return .tooMany }
         guard answer.status == 200, let o = answer.body else { return .told(InviteInfo(owner: "")) } // it answered, and says nothing of invites
         let invited = Invited(o)
@@ -214,17 +223,15 @@ public struct Pairing: Equatable, Sendable {
 
     /// The invite and a name, traded at the server for a key of this person's own (POST /join, as JSON).
     public static func join(origin: URL, invite: String, name: String, session: URLSession? = nil) async throws -> String {
-        let session = session ?? URLSession(configuration: .ephemeral)
         var req = URLRequest(url: origin.appendingPathComponent("join"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["code": invite, "name": name])
         req.timeoutInterval = 20
-        let (data, response): (Data, URLResponse)
-        do { (data, response) = try await session.data(for: req) } catch { throw RedeemError.unreachable }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard let answer = await send(req, session) else { throw RedeemError.unreachable }
+        if moved(answer) { throw elsewhere }
+        let (status, o) = answer
         if status == 200, let key = o?["key"] as? String, isKey(key) { return key }
         if let why = o?["error"] as? String, !why.isEmpty { throw RedeemError.said(why) }
         if status == 429 { throw RedeemError.said(String(localized: "Tentativas demais. Espere uns minutos e tente de novo.", bundle: Words.bundle)) }
@@ -239,20 +246,18 @@ public struct Pairing: Equatable, Sendable {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["code": code, "name": name, "platform": platform])
         req.timeoutInterval = 20
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await session.data(for: req)
-        } catch {
-            throw RedeemError.unreachable
-        }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard let answer = await send(req, session) else { throw RedeemError.unreachable }
+        if moved(answer) { throw elsewhere }
+        let (status, o) = answer
         if status == 401 || status == 410 { throw RedeemError.refused }
         // Too many wrong or late codes from here: the server stops answering them for ten minutes.
         if status == 429 { throw RedeemError.said(String(localized: "Tentativas demais. Espere uns minutos e tente de novo.", bundle: Words.bundle)) }
-        guard status == 200,
-              let key = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["key"] as? String,
-              isKey(key)
-        else { throw RedeemError.unreachable }
+        guard status == 200, let key = o?["key"] as? String, isKey(key) else { throw RedeemError.unreachable }
         return key
     }
+}
+
+/// A server that sends the app somewhere else isn't followed there: its redirect is the answer.
+private final class StaysPut: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? { nil }
 }

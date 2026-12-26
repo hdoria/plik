@@ -267,6 +267,8 @@ function problemWords(p: JoinProblem): string {
       return t('Esse convite já foi usado ou passou do prazo. Peça um novo a quem te convidou.')
     case 'too-many':
       return t('Tentativas demais. Espere uns minutos e tente de novo.')
+    case 'moved':
+      return t('O endereço deste link leva a outro lugar, e o app não segue para lá. Peça um link com o endereço certo, ou tente em outra rede.')
     case 'no-answer':
       return t('Não consegui falar com o seu Tucano. Confira a internet e tente de novo.')
   }

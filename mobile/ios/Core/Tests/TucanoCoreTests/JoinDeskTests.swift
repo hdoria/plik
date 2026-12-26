@@ -136,7 +136,7 @@ struct JoinDeskTests {
     }
 
     @Test("each no about the email is said there", arguments: [
-        (Asked.badEmail, JoinDesk.Problem.badEmail), (.noEmail, .noEmail), (.tooMany, .tooMany), (.unreachable, .noAnswer),
+        (Asked.badEmail, JoinDesk.Problem.badEmail), (.noEmail, .noEmail), (.tooMany, .tooMany), (.unreachable, .noAnswer), (.moved, .moved),
         (.limited(retryIn: 61), .limited(minutes: 2)), (.limited(retryIn: 0), .limited(minutes: 1)),
     ])
     func email(_ answer: Asked, _ problem: JoinDesk.Problem) async throws {
@@ -240,6 +240,17 @@ struct JoinDeskTests {
         _ = try await after(.joined(.refused("It is over."))) { await desk.join("Rui") }
         #expect(door.asked.last == "join proved Rui")
         #expect(desk.step == .email && desk.email == "rui@example.com" && desk.problem == .maybeIn)
+    }
+
+    @Test("an address that leads somewhere else is not told as the internet's, and is still no refusal") func moved() async throws {
+        try await atCode()
+        _ = try await after(.used(.moved)) { await desk.enter("123456") }
+        #expect(desk.step == .code && desk.problem == .moved)
+        _ = try await after(.used(.join(flow: "proved", ana))) { await desk.enter("123456") }
+        _ = try await after(.joined(.moved)) { await desk.join("Rui") }
+        #expect(desk.step == .name && desk.problem == .moved)
+        _ = try await after(.joined(.refused("It is over."))) { await desk.join("Rui") }
+        #expect(desk.step == .email && desk.problem == .maybeIn)
     }
 
     /// The link stopped, and the code is asked for without the invite.
@@ -431,7 +442,7 @@ struct JoinDeskTests {
     }
 
     @Test("why its code didn't go is said there", arguments: [
-        (Asked.noEmail, JoinDesk.Problem.noEmail), (.tooMany, .tooMany), (.unreachable, .noAnswer), (.limited(retryIn: 61), .limited(minutes: 2)),
+        (Asked.noEmail, JoinDesk.Problem.noEmail), (.tooMany, .tooMany), (.unreachable, .noAnswer), (.moved, .moved), (.limited(retryIn: 61), .limited(minutes: 2)),
     ])
     func ownUnsent(_ answer: Asked, _ problem: JoinDesk.Problem) async throws {
         try await atConfirm()

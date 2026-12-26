@@ -333,6 +333,20 @@ describe("coming in by a link for several people", () => {
     await expect(piece("BigField")).resolves.toMatchObject({ value: "" });
   });
 
+  it("doesn't blame the internet when the address leads somewhere else", async () => {
+    answers.push([302, {}]);
+    await shown();
+    await go("rui@example.com");
+    const problem = (await shown()).find(
+      ({ props }) => props.accessibilityLiveRegion === "assertive"
+    )?.props.children;
+    expect(problem).toMatchObject({
+      props: {
+        text: "O endereço deste link leva a outro lugar, e o app não segue para lá. Peça um link com o endereço certo, ou tente em outra rede.",
+      },
+    });
+  });
+
   it("asks for another code, or for another email", async () => {
     answers.push(
       [200, { flow: FLOW, resendIn: 0 }],

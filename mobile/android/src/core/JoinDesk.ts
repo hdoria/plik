@@ -26,6 +26,8 @@ export type JoinProblem =
         | "late"
         /** Nobody knows if they came in: another code tells. */
         | "maybe-in"
+        /** The link's address leads to another one, where the app doesn't go. */
+        | "moved"
         | "no-answer"
         | "no-email"
         | "no-tries"
@@ -107,7 +109,7 @@ export class JoinDesk {
     }
     await this.#ask(async () => {
       const info = await this.#door.read();
-      this.#told(info === "too-many" ? null : info);
+      this.#told(typeof info === "string" ? null : info);
     });
   }
 
@@ -120,7 +122,7 @@ export class JoinDesk {
       if (!this.#read) {
         // A link for several people takes no name yet: which one is it?
         const info = await this.#door.read();
-        if (info === null || info === "too-many") {
+        if (info === null || typeof info === "string") {
           this.#lost(info ?? "unreachable");
           return null;
         }
@@ -228,7 +230,7 @@ export class JoinDesk {
         this.#unsure = null;
         this.changed = true;
       } else if (joined.status !== "refused") {
-        if (joined.status === "unreachable") {
+        if (joined.status !== "too-many") {
           this.#unsure = this.email.toLowerCase();
         }
         this.#lost(joined.status);
@@ -318,15 +320,15 @@ export class JoinDesk {
       this.problem = { kind: "limited", minutes };
     } else if (asked.status === "closed") {
       this.#stop();
-    } else if (asked.status === "unreachable" || asked.status === "too-many") {
-      this.#lost(asked.status);
     } else {
-      this.problem = { kind: asked.status };
+      this.#lost(asked.status);
     }
   }
 
-  #lost(status: "too-many" | "unreachable"): void {
-    this.problem = { kind: status === "too-many" ? status : "no-answer" };
+  #lost(
+    status: "bad-email" | "moved" | "no-email" | "too-many" | "unreachable"
+  ): void {
+    this.problem = { kind: status === "unreachable" ? "no-answer" : status };
   }
 
   /** From the start again: this request is over. */
