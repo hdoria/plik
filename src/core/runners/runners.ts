@@ -28,24 +28,27 @@ export class Runners {
     return line;
   }
 
-  // Connected ones, the one with the most room first.
-  withRoom(kind: BoxKind): [string, RunnerLine][] {
+  // Connected ones, the one with the most room first. network: for an
+  // environment that takes one.
+  withRoom(kind: BoxKind, network = false): [string, RunnerLine][] {
     return [...this.lines]
-      .filter(([, line]) => line.connected && line.free(kind) > 0)
-      .toSorted(([, a], [, b]) => b.free(kind) - a.free(kind));
+      .filter(([, line]) => line.connected && line.free(kind, network) > 0)
+      .toSorted(
+        ([, a], [, b]) => b.free(kind, network) - a.free(kind, network)
+      );
   }
 
   // Whether there is one that may be used, busy or not.
-  has(kind: BoxKind): boolean {
-    return this.standings(kind).has("closed");
+  has(kind: BoxKind, network = false): boolean {
+    return this.standings(kind, network).has("closed");
   }
 
   // Why none of them has room.
-  without(kind: BoxKind): JobProblem {
-    if (this.has(kind)) {
+  without(kind: BoxKind, network = false): JobProblem {
+    if (this.has(kind, network)) {
       return "taken";
     }
-    return this.standings(kind).has("open") ? "unsafe" : "away";
+    return this.standings(kind, network).has("open") ? "unsafe" : "away";
   }
 
   // Its key opens nothing any more: whatever was open there ends.
@@ -69,11 +72,13 @@ export class Runners {
     this.soon = undefined;
   }
 
-  private standings(kind: BoxKind): Set<BoxStanding> {
+  private standings(kind: BoxKind, network: boolean): Set<BoxStanding> {
     return new Set(
       [...this.lines.values()]
         .flatMap(({ boxes }) => boxes)
-        .filter((box) => box.kind === kind)
+        .filter(
+          (box) => box.kind === kind && (!network || box.network === true)
+        )
         .map((box) => box.standing)
     );
   }

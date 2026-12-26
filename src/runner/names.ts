@@ -1,4 +1,4 @@
-// The names of sites, which the code in a box chooses (way-out.ts).
+// The names of sites, which the code in a box chooses (leading.ts).
 import { Resolver } from "node:dns/promises";
 import { isIP } from "node:net";
 

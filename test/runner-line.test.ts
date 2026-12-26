@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RunnerLine } from "../src/core/runners/line.ts";
 import type { Reach } from "../src/core/runners/line.ts";
 import { Runners } from "../src/core/runners/runners.ts";
+import type { Out } from "../src/runner/outs.ts";
 import { serve } from "../src/runner/serve.ts";
 import type { ServeOptions } from "../src/runner/serve.ts";
 import type { Got, JobRequest, Question } from "../src/runner/wire.ts";
@@ -26,6 +27,7 @@ import {
 } from "../src/runner/wire.ts";
 import { answerRunner } from "../src/server/runner-door.ts";
 import { FakeBox } from "./helpers/fake-box";
+import { wayOutFor } from "./helpers/runner-way-out.ts";
 
 const keyOf = (letter: string): string => `popos-runner-${letter.repeat(43)}`;
 const KEY = keyOf("a");
@@ -91,6 +93,7 @@ describe("a runner connected to a server", () => {
   // How many answers of the link the server is not there to take.
   let missed: number;
   const stops: { done: Promise<void>; stop: AbortController }[] = [];
+  const closes: (() => void)[] = [];
 
   const post = async (
     path: string,
@@ -145,11 +148,18 @@ describe("a runner connected to a server", () => {
     });
     return line;
   };
+  const ways = async (): Promise<Out[]> => {
+    const made = await Promise.all(
+      boxes.map(async ({ name }) => await wayOutFor(name))
+    );
+    closes.push(...made.map(({ close }) => close));
+    return made.map(({ out }) => out);
+  };
   const reaching = async (
     reach: Reach,
     o?: Partial<ServeOptions>
   ): Promise<{ box: FakeBox; line: RunnerLine }> => {
-    start(boxes, KEY, o);
+    start(boxes, KEY, { outs: await ways(), ...o });
     const line = await connected();
     const request = { ...open("one"), network: true } as const;
     await line.ask(request, "code", { ms: 5000, reach });
@@ -212,6 +222,9 @@ describe("a runner connected to a server", () => {
         await done;
       })
     );
+    for (const close of closes.splice(0)) {
+      close();
+    }
     runners.stop();
     server.closeAllConnections();
     server.close();
@@ -569,7 +582,7 @@ describe("a runner connected to a server", () => {
 
   // Something on the way that can take the whole answer to a question, so the
   // server sent it, and then hang up on the link.
-  const losing = async () => {
+  const losing = async (outs: Out[] = []) => {
     // How long the one it lost was. -1: none yet.
     const way = { lose: false, lost: -1 };
     const between = createServer((req, res) => {
@@ -601,6 +614,7 @@ describe("a runner connected to a server", () => {
     const at = between.address();
     const port = typeof at === "object" ? at?.port : undefined;
     const stop = start(boxes, KEY, {
+      outs,
       times: { firstMs: 10 },
       url: new URL(`http://127.0.0.1:${port}/`),
     });
@@ -790,7 +804,7 @@ describe("a runner connected to a server", () => {
     });
 
     it("closes for good with an environment whose work was lost on its way", async () => {
-      const { line, over, way } = await losing();
+      const { line, over, way } = await losing(await ways());
       const request = { ...open("one"), network: true } as const;
       const reach = vi.fn<Reach>(async () => await Promise.resolve("yes"));
       await line.ask(request, "code", { ms: 5000, reach });
@@ -826,7 +840,7 @@ describe("a runner connected to a server", () => {
           }
         });
       }
-      start();
+      start(boxes, KEY, { outs: await ways() });
       const line = await connected();
       const request = { ...open("one"), network: true } as const;
       const opened = problem(ask(line, request));
@@ -857,11 +871,173 @@ describe("a runner connected to a server", () => {
     });
 
     it("is not looked after when it has none", async () => {
-      start();
+      start(boxes, KEY, { outs: await ways() });
       const line = await connected();
       await ask(line, open("one"));
       await ask(line, run("one", "hello"));
       expect(boxes.map(({ outs }) => outs)).toStrictEqual([0, 0]);
+    });
+
+    // A runner started without its ways out, and one from before there were any
+    // says as much: nothing at all.
+    it("is refused by a runner that has no way out, which goes on as before", async () => {
+      start();
+      const line = await connected();
+      expect(line.boxes).toStrictEqual([
+        { kind: "code", name: "1", standing: "closed" },
+        { kind: "code", name: "2", standing: "closed" },
+      ]);
+      expect(line.free("code", true)).toBe(0);
+      expect(runners.has("code", true)).toBeFalsy();
+      expect(runners.withRoom("code", true)).toStrictEqual([]);
+      expect(runners.without("code", true)).toBe("away");
+      expect(runners.has("code")).toBeTruthy();
+      const request = { ...open("one"), network: true } as const;
+      await expect(problem(ask(line, request))).resolves.toBe("away");
+      expect(openIn(boxes)).toStrictEqual([]);
+      await expect(problem(ask(line, open("two")))).resolves.toBe("none");
+      expect(said).not.toContain("code 1: has a way out");
+    });
+
+    it("takes the box that has a way out, and leaves it free otherwise", async () => {
+      const outs = await ways();
+      start(boxes, KEY, { outs: outs.slice(0, 1) });
+      const line = await connected();
+      expect(line.boxes.map(({ network }) => network)).toStrictEqual([
+        true,
+        undefined,
+      ]);
+      expect([line.free("code"), line.free("code", true)]).toStrictEqual([
+        2, 1,
+      ]);
+      await ask(line, open("plain"));
+      expect(boxes.map(({ env }) => env)).toStrictEqual([undefined, "plain"]);
+      expect(line.free("code", true)).toBe(1);
+      const request = { ...open("one"), network: true } as const;
+      await line.ask(request, "code", { ms: 5000, reach: async () => "yes" });
+      expect(boxes.map(({ env }) => env)).toStrictEqual(["one", "plain"]);
+      expect(line.free("code", true)).toBe(0);
+      // And lets it go with the environment.
+      line.close("one");
+      const again = { ...request, env: "two" };
+      await line.ask(again, "code", { ms: 5000, reach: async () => "port" });
+      await expect(boxes[0]?.wants("example.com:22")).resolves.toBe("403");
+    });
+
+    it("goes with the way out of one environment, and not of the other", async () => {
+      const outs = await ways();
+      start(boxes, KEY, { outs, times: { lookMs: 50, openMs: 400 } });
+      const line = await connected();
+      const reach = vi.fn<Reach>(async () => await Promise.resolve("port"));
+      for (const env of ["one", "two"]) {
+        const request = { ...open(env), network: true } as const;
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await line.ask(request, "code", { ms: 5000, reach });
+      }
+      const [first, second] = ["one", "two"].map((env) =>
+        boxes.find((box) => box.env === env)
+      );
+      const at = boxes.findIndex(({ name }) => name === first?.name);
+      closes[at]?.();
+      await expect(first?.wants("example.com:22")).resolves.toBe("502");
+      await expect(second?.wants("example.com:22")).resolves.toBe("403");
+      await soon(() => {
+        expect(said).toContain(`code ${first?.name}: lost its way out`);
+      });
+      const { ran } = await ask(line, run("one", "still here"));
+      expect(ran?.stdout).toBe("still here");
+      await soon(() => {
+        expect(line.boxes[at]?.network).toBeUndefined();
+      });
+      // The rest is as it was.
+      line.close("one");
+      const request = { ...open("three"), network: true } as const;
+      await expect(problem(ask(line, request))).resolves.toBe("taken");
+      await ask(line, open("four"));
+      expect(new Set(openIn(boxes))).toStrictEqual(new Set(["two", "four"]));
+    });
+
+    it("never opens a box without a way out for it", async () => {
+      const outs = await ways();
+      start(boxes, KEY, { outs: outs.slice(1) });
+      const line = await connected();
+      const request = { ...open("one"), network: true } as const;
+      await line.ask(request, "code", { ms: 5000, reach: async () => "yes" });
+      expect(boxes[0]?.opened).not.toContain("one");
+      expect(boxes[1]?.env).toBe("one");
+    });
+
+    it("leaves time for the other's, when one doesn't come back", async () => {
+      const outs = await ways();
+      const [first, second] = outs;
+      if (first === undefined || second === undefined) {
+        throw new Error("No way out");
+      }
+      const opens = second.open.bind(second);
+      const tried = vi
+        .spyOn(first, "open")
+        .mockRejectedValue(new Error("away"));
+      vi.spyOn(second, "open")
+        .mockRejectedValueOnce(new Error("away"))
+        .mockImplementation(opens);
+      start(boxes, KEY, { outs, times: { openMs: 2500 } });
+      const line = await connected();
+      const request = { ...open("one"), network: true } as const;
+      await line.ask(request, "code", { ms: 5000, reach: async () => "yes" });
+      expect(tried).toHaveBeenCalledWith("one");
+      expect(boxes[1]?.env).toBe("one");
+    });
+
+    it("lets go of a way out that came once the environment was over", async () => {
+      const [out] = await ways();
+      if (out === undefined) {
+        throw new Error("No way out");
+      }
+      const opens = out.open.bind(out);
+      const held = new AbortController();
+      const came = vi
+        .spyOn(out, "open")
+        .mockImplementationOnce(async (env) => {
+          await once(held.signal, "abort");
+          await opens(env);
+        })
+        .mockImplementation(opens);
+      start(boxes, KEY, { outs: [out] });
+      const line = await connected();
+      const request = { ...open("one"), network: true } as const;
+      const opened = problem(
+        line.ask(request, "code", { ms: 5000, reach: async () => "yes" })
+      );
+      await soon(() => {
+        expect(came).toHaveBeenCalledOnce();
+      });
+      line.close("one");
+      await expect(opened).resolves.toBe("not-open");
+      await soon(() => {
+        expect(openIn(boxes)).toStrictEqual([]);
+      });
+      held.abort();
+      await came.mock.results[0]?.value;
+      await soon(async () => {
+        await opens("two");
+      });
+    });
+
+    it("waits for a way out that is coming back", async () => {
+      const outs = await ways();
+      for (const out of outs) {
+        const opens = out.open.bind(out);
+        vi.spyOn(out, "open")
+          .mockRejectedValueOnce(new Error("away"))
+          .mockImplementation(opens);
+      }
+      start(boxes, KEY, { outs });
+      const line = await connected();
+      const request = { ...open("one"), network: true } as const;
+      await line.ask(request, "code", { ms: 5000, reach: async () => "port" });
+      const box = boxes.find(({ env }) => env === "one");
+      await expect(box?.wants("example.com:22")).resolves.toBe("403");
+      expect(boxes.flatMap(({ opened }) => opened)).toHaveLength(3);
     });
 
     it("goes nowhere while the server doesn't say", async () => {

@@ -10,6 +10,8 @@ import type { AnyBox } from "./boxes.ts";
 import { checked, openClosed } from "./closed.ts";
 import { Kept } from "./kept.ts";
 import type { Address } from "./names.ts";
+import type { Range } from "./out-protocol.ts";
+import type { AnyOut } from "./outs.ts";
 import type { BoxKind } from "./protocol.ts";
 import { WayOut } from "./way-out.ts";
 import { bareName, JobError, nextOf, verdictOf, WIRE } from "./wire.ts";
@@ -27,8 +29,11 @@ export interface ServeOptions {
   key: string;
   // For tests: who looks up the server's own names.
   lookup?: (host: string) => Promise<Address[]>;
+  // The ways out there may be, each of the box with its kind and name. One that
+  // doesn't answer leaves its box without a network, and nothing else.
+  outs?: readonly AnyOut[];
   // More addresses the code is kept from, such as this machine's own.
-  refused?: [string, number][];
+  refused?: Range[];
   // One line for whoever runs it: never a key, a command or what one said.
   say: (line: string) => void;
   signal: AbortSignal;
@@ -61,6 +66,15 @@ const problemOf = (error: unknown): JobProblem =>
     ? error.code
     : "broken";
 
+const letsOut = async (out: AnyOut, env: string): Promise<boolean> => {
+  try {
+    await out.open(env);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 class Link {
   private readonly envs = new Map<string, AnyBox>();
   private readonly found = new Map<AnyBox, string>();
@@ -69,6 +83,8 @@ class Link {
   // Between two tries, at first.
   private readonly firstMs: number;
   private hold = new Set<string>();
+  // The ways out that answered when they were last asked.
+  private readonly leading = new Set<AnyOut>();
   private readonly id = randomUUID();
   private readonly kept: Kept;
   private lastSaid = "";
@@ -150,6 +166,7 @@ class Link {
       kind: box.kind,
       name: box.name,
       standing: this.standings.get(box) ?? "silent",
+      ...(this.outOf(box) === undefined ? {} : { network: true }),
     }));
     this.nth += 1;
     const got = { jobs: this.got, nth: this.nth };
@@ -272,9 +289,12 @@ class Link {
     network,
   }: Job & { op: "open" }): Promise<void> {
     const until = Date.now() + (this.o.times?.openMs ?? OPEN_MS);
+    if (network === true && !this.hasOut(kind)) {
+      throw new JobError("away");
+    }
     let refused = 0;
     do {
-      const free = this.free(kind);
+      const free = this.free(kind, network === true);
       refused = 0;
       for (const box of free) {
         // oxlint-disable-next-line no-await-in-loop -- one box after the other
@@ -282,6 +302,7 @@ class Link {
           env,
           lifeMs,
           network: network === true,
+          until,
         });
         if (got === "open") {
           return;
@@ -298,22 +319,40 @@ class Link {
     throw new JobError(busy ? "taken" : "away");
   }
 
-  // The ones that passed their last check first.
-  private free(kind: BoxKind): AnyBox[] {
+  // The ones that passed their last check first, and of those the ones without
+  // a way out, unless it takes one.
+  private free(kind: BoxKind, network: boolean): AnyBox[] {
+    const cost = (box: AnyBox): number =>
+      (this.standings.get(box) === "closed" ? 0 : 2) +
+      (this.outOf(box) === undefined ? 0 : 1);
     return this.o.boxes
-      .filter((box) => box.kind === kind && !this.using.has(box))
-      .toSorted(
-        (a, b) =>
-          Number(this.standings.get(b) === "closed") -
-          Number(this.standings.get(a) === "closed")
-      );
+      .filter(
+        (box) =>
+          box.kind === kind &&
+          !this.using.has(box) &&
+          (!network || this.outOf(box) !== undefined)
+      )
+      .toSorted((a, b) => cost(a) - cost(b));
+  }
+
+  // The way out of a box, once it is there.
+  private outOf(box: AnyBox): AnyOut | undefined {
+    return [...this.leading].find(
+      ({ kind, name }) => kind === box.kind && name === box.name
+    );
+  }
+
+  private hasOut(kind: BoxKind): boolean {
+    return this.o.boxes.some(
+      (box) => box.kind === kind && this.outOf(box) !== undefined
+    );
   }
 
   private async tried(
     box: AnyBox,
-    o: { env: string; lifeMs: number; network: boolean }
+    o: { env: string; lifeMs: number; network: boolean; until: number }
   ): Promise<"no" | "open" | "unsafe"> {
-    const { env, lifeMs, network } = o;
+    const { env, lifeMs, network, until } = o;
     // Another job took it while this one was at the box before.
     if (this.using.has(box)) {
       return "no";
@@ -338,17 +377,53 @@ class Link {
       throw new JobError("not-open");
     }
     // After the check, which finds the box as closed as any other.
-    if (network) {
-      this.ways.set(env, this.wayOut(box, env));
+    if (network && !(await this.letOut(box, env, until))) {
+      this.end(env);
+      return "no";
     }
     return "open";
   }
 
-  private wayOut(box: AnyBox, env: string): WayOut {
+  // As the box, the way out takes some seconds to come back. One that doesn't in
+  // half the time there is leaves the rest of it to another box's.
+  private async letOut(
+    box: AnyBox,
+    env: string,
+    until: number
+  ): Promise<boolean> {
+    const out = this.outOf(box);
+    if (out === undefined) {
+      return false;
+    }
+    const last = Date.now() + (until - Date.now()) / 2;
+    for (;;) {
+      // oxlint-disable-next-line no-await-in-loop -- one try after the other
+      const there = await letsOut(out, env);
+      // The environment ended meanwhile.
+      if (this.envs.get(env) !== box) {
+        out.close(env);
+        throw new JobError("not-open");
+      }
+      if (there) {
+        this.ways.set(env, this.wayOut(box, out, env));
+        return true;
+      }
+      if (Date.now() >= last) {
+        this.leads(out, false);
+        return false;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await this.rest(AGAIN_MS);
+    }
+  }
+
+  private wayOut(box: AnyBox, out: AnyOut, env: string): WayOut {
     return new WayOut({
       ask: async (host, port) => await this.reach(env, host, port),
       call: async (signal) => await box.out(env, signal),
+      env,
       kept: async () => await this.kept.list(this.server),
+      out,
     });
   }
 
@@ -378,6 +453,10 @@ class Link {
     this.envs.delete(env);
     this.ways.get(env)?.end();
     this.ways.delete(env);
+    // Also one that stopped answering meanwhile.
+    for (const out of this.o.outs ?? []) {
+      out.close(env);
+    }
     this.using.delete(box);
     // It ends by itself at its time if it doesn't answer.
     box.close(env).catch(() => null);
@@ -397,8 +476,11 @@ class Link {
     const left = this.o.boxes.filter(
       (box) => !this.using.has(box) && this.standings.get(box) !== "closed"
     );
-    await Promise.all(
-      left.map(async (box) => {
+    await Promise.all([
+      ...(this.o.outs ?? []).map(async (out) => {
+        await this.lookOut(out);
+      }),
+      ...left.map(async (box) => {
         this.using.add(box);
         const { says, standing } = await checked(box);
         this.using.delete(box);
@@ -409,8 +491,33 @@ class Link {
           this.found.set(box, says);
           this.o.say(`${box.kind} ${box.name}: ${says}`);
         }
-      })
-    );
+      }),
+    ]);
+  }
+
+  // Each one, in use or not. One that was there may only be coming back.
+  private async lookOut(out: AnyOut): Promise<void> {
+    const was = this.leading.has(out);
+    const until = was
+      ? Date.now() + (this.o.times?.openMs ?? OPEN_MS)
+      : Date.now();
+    let is = await out.isThere();
+    while (!is && Date.now() < until && !this.o.signal.aborted) {
+      // oxlint-disable-next-line no-await-in-loop -- one try after the other
+      await this.rest(AGAIN_MS);
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      is = await out.isThere();
+    }
+    this.leads(out, is);
+  }
+
+  private leads(out: AnyOut, is: boolean): void {
+    if (this.leading.has(out) !== is) {
+      this.leading[is ? "add" : "delete"](out);
+      this.o.say(
+        `${out.kind} ${out.name}: ${is ? "has a" : "lost its"} way out`
+      );
+    }
   }
 
   private async keepLooking(): Promise<void> {

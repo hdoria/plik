@@ -13,7 +13,8 @@ COPY src/shared/net.ts src/shared/public-address.ts shared/
 # Outside the repository nothing else says these are modules.
 RUN echo '{"type":"module"}' > package.json && chmod -R a+rX .
 
-# Talks to the server and to the boxes. It never runs an agent's code.
+# Talks to the server and to the boxes, and never runs an agent's code. The ways out (out.ts) are made from it too, as
+# another user and without its key.
 FROM base AS link
 RUN groupadd -g 10001 link && useradd -u 10001 -g link -M link
 COPY --from=runner /program /opt
