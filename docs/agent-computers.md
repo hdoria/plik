@@ -154,23 +154,27 @@ With this on, an agent that can't do what was asked without the internet may ask
 TUCANO_AGENT_NETWORK=1
 ```
 
+Only `1` turns it on. Both Compose files pass it to the server: from `.env` beside `docker-compose.yml`, and from the installation's `server.env` with `deploy/compose.yaml`. The Helm chart has no value for it.
+
 > Don't turn it on yet. The way out has to run apart from the runner's key first ([#529](https://github.com/hdoria/popos/issues/529)).
 
 1. The agent calls `use_network` with its reason, up to 300 characters. Its answer ends there, with a fixed sentence and the card, and without the files a script made. In a channel, only the person who asked sees the reason.
 2. The person approves. The answer starts again from the beginning, on an empty computer with the internet and the files of that message. The card goes with it.
 3. The answer ends, and the internet with it. The next message has none.
 
-- **One yes for the whole answer.** It opens any public site, within [the rules above](#the-network), and not one site at a time. The card says so, and that what is on the computer and in the conversation can be sent out.
-- **What can go out.** The files of the message, what was said in the conversation that the agent reads, and the agent's own instructions. The answer with the internet doesn't get the person's notes, what the agent remembers there, or what became of what it proposed. It reads no wiki, document, recipe, earlier thread, connected service or web page, and it proposes nothing.
-- **When it may ask.** While it may run code, before it reads anything else. After a script it may ask too, and the card then says that code ran before. After the wiki or a document it can't, so what is written there doesn't choose to open the internet.
+- **One yes for the whole answer.** It opens any public site, within [the rules above](#the-network), and not one site at a time. The card says so, and what can be sent out.
+- **What can go out.** The files of the message, what was said in the conversation that the agent reads, in a channel by other people too, and the agent's own instructions. The answer with the internet doesn't get the person's notes, what the agent remembers there, or what became of what it proposed. It reads no wiki, document, recipe, earlier thread, connected service or web page, and it proposes nothing.
+- **When it may ask.** While it may run code, before it reads anything else. After a script it may ask too. After the wiki, a document or a service it can't, so what is written there doesn't choose to open the internet.
+- **What the card says came before.** That code may have run in the conversation, or that an agent may have read a file, a document, the wiki, a web page or a service there, for this answer or an earlier one. What was written there can shape the request, and what an answer quoted from it is in the conversation, so it can be sent out. The wiki counts here and [not on the card of a service](postgres-connectors.md#approve-a-change). The notice doesn't tell of what an earlier answer took from the person's notes or from another thread.
 - **Who decides.** Only the person who asked, within 24 hours. Someone who may no longer use a computer, or an agent that may not, ends the request as `revoked`. So does turning the setting off. With no computer connected, none free, or no room for one more answer, the approval is refused and the card waits. So it is while the person has another computer open, or another answer with the internet.
+- **How long the approval lasts.** 24 hours. An answer that only comes to start after that, because the server was stopped for instance, opens nothing. It ends as `approval-late`, and the agent says to send the message again.
 - **During the answer** the server checks the person, the agent and the setting again before each round, and on each connection.
 - **Another attempt** at that answer has no internet and runs nothing. To try again, send the message again.
 - **What the agent hears.** When a script couldn't reach a place, the agent gets the place and why, and can say it.
-- **Afterwards.** The [team's history](postgres-team-history.md) says who approved the internet for an answer of which agent, never why. The reason stays with the request (`tool_approvals.args`) and goes when the conversation does. A later request to a connected service in that conversation says that something from outside may have been read before.
+- **Afterwards.** The [team's history](postgres-team-history.md) says who approved the internet for an answer of which agent, and which computer was used with it, never why. The reason stays with the request (`tool_approvals.args`) and goes when the conversation does. A later request to a connected service in that conversation says that something from outside may have been read before.
 - **On a phone** the card doesn't show yet. It waits, and is decided on the computer.
 
-Migration `0104_agent_asks_network.sql` keeps on the reply that it had the internet, and only an attempt that answers an approval can have it.
+Migration `0104_agent_asks_network.sql` keeps on the reply that it had the internet, which only an attempt that answers an approval can have, and adds the end `approval-late`.
 
 ## In an answer
 

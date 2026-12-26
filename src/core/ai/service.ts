@@ -79,6 +79,7 @@ export type ServiceFailure = Exclude<
   | "provider-unavailable"
   | "files-unsupported"
   | "page-edited"
+  | "approval-late"
 >;
 
 // An answer, `cut` when the provider stopped it at the token limit, with the

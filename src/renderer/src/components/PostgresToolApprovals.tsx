@@ -144,7 +144,7 @@ function ProposedRoutine({ agent, proposal }: { agent?: string; proposal: Extrac
   )
 }
 
-// What was read before a service's call, or before the agent asked for the internet, that may have shaped it, in one sentence, whatever it was: while it waits, with
+// What was read before a service's call that may have shaped it, in one sentence, whatever it was: while it waits, with
 // what to check, and once decided, as what happened.
 function cameBefore({ ranCode, readOutside, status }: { ranCode?: true; readOutside?: true; status: ToolProposalView['status'] }): string | undefined {
   const waits = status === 'pending'
@@ -158,6 +158,16 @@ function cameBefore({ ranCode, readOutside, status }: { ranCode?: true; readOuts
     return waits ? 'ui.toolApprovals.serviceAfterReading' : 'ui.toolApprovals.serviceCameAfterReading'
   }
   return undefined
+}
+
+// The same before the agent asked for the internet, and that what it quoted goes with the rest while that can still go.
+function readBefore({ ranCode, readOutside, status }: { ranCode?: true; readOutside?: true; status: ToolProposalView['status'] }): string | undefined {
+  if (!ranCode && !readOutside) {
+    return undefined
+  }
+  const ran = readOutside ? 'ui.toolApprovals.networkAfterBoth' : 'ui.toolApprovals.networkAfterCode'
+  const what = L(ranCode ? ran : 'ui.toolApprovals.networkAfterReading')
+  return status === 'pending' ? `${what} ${L('ui.toolApprovals.networkQuoted')}` : what
 }
 
 // What it would do. A service's call shows whole, exactly as it goes: the person approves these words and no others.
@@ -177,14 +187,14 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
     )
   }
   if (proposal.tool === 'use_network') {
-    const before = cameBefore(proposal)
+    const before = readBefore(proposal)
     return (
       <>
         <h3 className="approval__title" tabIndex={-1}>
           {L('ui.toolApprovals.networkTitle', { agent: agent ?? L('ui.pages.agent') })}
         </h3>
         {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.networkWhat')}</p>}
-        {before !== undefined && <p className="approval__why">{L(before)}</p>}
+        {before !== undefined && <p className="approval__why">{before}</p>}
         <p className="approval__why">{L('ui.toolApprovals.networkWhy', { reason: proposal.reason })}</p>
       </>
     )

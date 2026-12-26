@@ -41,7 +41,7 @@ const proposed = (p: ToolProposalView): string => {
     return p.text
   }
   if (p.tool === 'use_network') {
-    return p.reason
+    return L('ui.notices.asksForInternet', { reason: p.reason })
   }
   return p.tool === 'create_routine' || p.tool === 'create_document' ? p.name : p.title
 }

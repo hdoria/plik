@@ -215,8 +215,14 @@ describe('a proposal over the field on PostgreSQL', () => {
     expect(networkCard()?.textContent).toContain(L('ui.toolApprovals.networkTitle', { agent: 'Desk' }))
     expect(why()).toStrictEqual([L('ui.toolApprovals.networkWhat'), reason])
     expect(networkCard()?.querySelectorAll('button')).toHaveLength(2)
-    hear('dm', reply({ ...asks, ranCode: true }))
-    expect(why()).toHaveLength(3)
+    const quoted = L('ui.toolApprovals.networkQuoted')
+    for (const [before, key] of [[{ ranCode: true }, 'networkAfterCode'], [{ readOutside: true }, 'networkAfterReading'], [{ ranCode: true, readOutside: true }, 'networkAfterBoth']] as const) {
+      const said = L(`ui.toolApprovals.${key}`)
+      hear('dm', reply({ ...asks, ...before }))
+      expect(why()).toStrictEqual([L('ui.toolApprovals.networkWhat'), `${said} ${quoted}`, reason])
+      hear('dm', reply({ ...asks, ...before, state: 'refused', status: 'refused' }))
+      expect(why()).toStrictEqual([said, reason])
+    }
     for (const [status, key] of [['done', 'networkDone'], ['refused', 'networkRefused'], ['expired', 'networkExpired'], ['revoked', 'networkRevoked']] as const) {
       hear('dm', reply({ ...asks, state: status === 'done' ? 'approved' : 'refused', status }))
       expect(networkCard()?.querySelector('.approval__decided')?.textContent).toBe(L(`ui.toolApprovals.${key}`))

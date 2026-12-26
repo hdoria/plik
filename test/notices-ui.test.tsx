@@ -225,7 +225,7 @@ describe('the bell', () => {
     ]
     const toolProposals = proposals.map((proposal) => ({ agentId: 'nina', conversationId: 'checkout', proposal }))
     const s = state({ conversations: [room('checkout')], inbox: { approvals: [], questions: [], toolProposals } })
-    expect(waitingRows(s).map((r) => [r.text, r.at])).toStrictEqual([['#vendas', NOW - H], ['Ligar para a Silva', NOW - 2 * H], ['save_issue (Linear)', NOW - 3 * H], ['Prefere de manhã', NOW - 4 * H], ['Resumo', NOW - 5 * H], ['Instalar um pacote', NOW - 6 * H]])
+    expect(waitingRows(s).map((r) => [r.text, r.at])).toStrictEqual([['#vendas', NOW - H], ['Ligar para a Silva', NOW - 2 * H], ['save_issue (Linear)', NOW - 3 * H], ['Prefere de manhã', NOW - 4 * H], ['Resumo', NOW - 5 * H], ['Pede internet para uma resposta: “Instalar um pacote”', NOW - 6 * H]])
     await draw(s)
     expect(bell().querySelector('i')).not.toBeNull()
     expect(bell().querySelector('.rail__label')!.textContent).toBe('Notificações, 6 esperando você')

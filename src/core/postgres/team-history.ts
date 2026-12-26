@@ -57,7 +57,7 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'computer.connected': ['name'],
   'computer.removed': ['name'],
   'computer.access': ['agent', 'level'],
-  'computer.used': ['agent', 'name'],
+  'computer.used': ['agent', 'name', 'network'],
   'company.connected': ['issuer']
 }
 

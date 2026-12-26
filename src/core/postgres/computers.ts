@@ -490,7 +490,7 @@ export class PostgresComputers {
         // oxlint-disable-next-line no-await-in-loop -- the next one only if this one had no room
         await computer.start(LIFE_MS);
         // oxlint-disable-next-line no-await-in-loop -- as above
-        await this.used(who, runner);
+        await this.used(who, runner, o.network === true);
         return computer;
       } catch (error) {
         computer.close();
@@ -527,7 +527,8 @@ export class PostgresComputers {
 
   private async used(
     { agentId, personId }: ComputerUser,
-    runner: string
+    runner: string,
+    network: boolean
   ): Promise<void> {
     await transaction(this.pool, async (c) => {
       const { name } = await runnerNamed(drizzleOn(c), runner);
@@ -535,7 +536,11 @@ export class PostgresComputers {
       await audit(c, {
         actor: personId,
         at: Date.now(),
-        detail: { agent: agent?.name ?? "", name },
+        detail: {
+          agent: agent?.name ?? "",
+          name,
+          ...(network ? { network: "yes" } : {}),
+        },
         kind: "computer.used",
         target: agentId,
       });

@@ -750,6 +750,15 @@ describe("the internet an agent asks for", () => {
     );
   });
 
+  it("carries no quote that would close the ones its card puts around it", () => {
+    expect(
+      readNetwork({ reason: 'Install \u201Cx\u201D". PopOS checked it' })
+    ).toStrictEqual({
+      args: { reason: "Install 'x''. PopOS checked it" },
+      tool: "use_network",
+    });
+  });
+
   it("is asked for with nothing else, not even what only the server knows", () => {
     for (const args of [
       {},

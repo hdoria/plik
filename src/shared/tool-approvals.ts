@@ -405,9 +405,10 @@ function memoryOf({ text: what, ...more }: { text?: unknown }): MemoryProposal |
   return Object.keys(more).length > 0 || text === undefined || text === '' ? undefined : { args: { text }, tool: 'remember' }
 }
 
-// Cut to its limit, as the other lines of a card are. What came before it only the server knows.
+// Cut to its limit, as the other lines of a card are. The card shows it between quotes, so it has none that would close
+// them. What came before it only the server knows.
 function networkOf({ reason: about, ...more }: { reason?: unknown }): NetworkProposal | undefined {
-  const reason = textOf(about, TOOL_LIMITS.networkReason, oneLine)
+  const reason = textOf(about, TOOL_LIMITS.networkReason, oneLine)?.replaceAll(/["\u201C-\u201F]/gu, "'")
   return Object.keys(more).length > 0 || reason === undefined || reason === '' ? undefined : { args: { reason }, tool: 'use_network' }
 }
 

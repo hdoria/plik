@@ -23,3 +23,11 @@ ALTER TABLE reply_receipts ADD CONSTRAINT reply_receipts_tool_check CHECK (tool 
   'read_skill', 'search_memories', 'search_threads', 'read_thread', 'service_tools', 'service_read', 'service_propose',
   'make_file', 'run_code', 'web_read', 'web_search', 'web_open', 'use_network'
 ));
+
+-- One approved that only came to start a day later, after a stopped server, opens nothing and says so.
+ALTER TABLE agent_replies DROP CONSTRAINT agent_replies_reason_check;
+ALTER TABLE agent_replies ADD CONSTRAINT agent_replies_reason_check CHECK (reason IN (
+  'not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network',
+  'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing',
+  'account-managed', 'account-private', 'spending-limit', 'page-edited', 'approval-late'
+));

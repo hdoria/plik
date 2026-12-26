@@ -759,6 +759,11 @@ export class AgentReplies implements ChatAgents {
     return true
   }
 
+  // Their yes to the internet lasts as long as they had to give it: one that waited out a stopped server opens nothing.
+  private approvedLongAgo(row: ReplyRow, now = Date.now()): boolean {
+    return row.uses_network && now >= Number(row.created_at) + this.toolLimits.ttlMs
+  }
+
   // With no computer connected for now, too: what they approved can wait for one.
   private async mayGoOnline(c: PoolClient, a: Asked): Promise<boolean> {
     return (await this.options.computers?.network(c, { agentId: a.agent.id, personId: a.person.id }) ?? 'no') !== 'no'
@@ -1638,12 +1643,13 @@ export class AgentReplies implements ChatAgents {
   // document, a service or a web page, searched for some or had a computer on the internet. What this one ran or read of
   // a service or of Documents it knows by itself, and it read no page: after one an answer asks for nothing
   // (docs/adr/0018-paginas-da-web.md). The receipts tell of what was asked even once the document is gone, or the page's
-  // address with the words it was in (message-edits.ts).
-  private async cameBefore(row: ReplyRow, { computer, results, uses }: Reading): Promise<{ ranCode?: true; readOutside?: true }> {
+  // address with the words it was in (message-edits.ts). `also`: what else counts once another looked it up. The wiki does
+  // for the internet, since what an answer quoted from it is in what may be sent out.
+  private async cameBefore(row: ReplyRow, { computer, results, uses }: Reading, also: ReceiptCall['tool'][] = []): Promise<{ ranCode?: true; readOutside?: true }> {
     const { rows } = await this.pool.query<{ ran: boolean; read: boolean }>(
       // Sent along with any other file, there may have been none of them. With the message deleted, nobody can tell.
       `SELECT ${askedElsewhere('run_code')} AS ran,
-              ${askedElsewhere(...READS_DOCUMENTS, 'service_read', 'web_read', 'web_search')}
+              ${askedElsewhere(...READS_DOCUMENTS, ...also, 'service_read', 'web_read', 'web_search')}
                 OR EXISTS (SELECT 1 FROM agent_replies r WHERE r.conversation_id = $1 AND r.id <> $2 AND r.uses_network)
                 OR EXISTS (SELECT 1 FROM agent_replies r
                 WHERE r.conversation_id = $1 AND (r.id = $2 OR r.status = 'done') AND ${FILES_WENT}
@@ -1761,6 +1767,10 @@ export class AgentReplies implements ChatAgents {
   }
 
   private async run(claimed: ReplyRow, call: AbortController): Promise<void> {
+    if (this.approvedLongAgo(claimed)) {
+      await this.fail(claimed, 'approval-late')
+      return
+    }
     const row = claimed.picked === 'choosing' ? await this.choose(claimed, call) : claimed
     if (!row) {
       return
@@ -1946,7 +1956,7 @@ export class AgentReplies implements ChatAgents {
       if (proposal) {
         const note = proposalNote(proposal, dispatched.dm)
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        const said: Proposal = proposal.tool === 'use_network' ? { args: { ...proposal.args, ...(await this.cameBefore(row, state)) }, tool: proposal.tool } : proposal
+        const said: Proposal = proposal.tool === 'use_network' ? { args: { ...proposal.args, ...(await this.cameBefore(row, state, WIKI)) }, tool: proposal.tool } : proposal
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
         await this.answer(row, proposal.tool === 'remember' ? answerWithNote(outcome.text, missed === '' ? note : `${missed}\n\n${note}`, this.limits.answer) : note, 'done', undefined, Date.now(), { proposal: said, reads: state.results, recalled, state })
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other

@@ -93,7 +93,7 @@ function browserChange(kind: `browser.${string}`, { agent, name, self }: { agent
 }
 
 // Undefined when the entry lacks a name it is about.
-function computerChange(kind: string, { agent, level, name }: { agent: string | undefined; level: string | undefined; name: string | undefined }): string | undefined {
+function computerChange(kind: string, { agent, level, name, network }: { agent: string | undefined; level: string | undefined; name: string | undefined; network: string | undefined }): string | undefined {
   if (kind === 'computer.access') {
     return agent === undefined ? undefined : L('ui.teamHistory.computerAccess', { agent, level: level ?? '' })
   }
@@ -101,7 +101,7 @@ function computerChange(kind: string, { agent, level, name }: { agent: string | 
     return undefined
   }
   if (kind === 'computer.used') {
-    return agent === undefined ? undefined : L('ui.teamHistory.usedComputer', { agent, name })
+    return agent === undefined ? undefined : L(network === undefined ? 'ui.teamHistory.usedComputer' : 'ui.teamHistory.usedComputerOnline', { agent, name })
   }
   return kind === 'computer.connected' ? L('ui.teamHistory.connectedComputer', { name }) : L('ui.teamHistory.removedComputer', { name })
 }
@@ -270,7 +270,7 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'computer.removed':
     case 'computer.access':
     case 'computer.used': {
-      return computerChange(e.kind, { agent: text('agent'), level: text('level'), name }) ?? L('ui.teamHistory.updated')
+      return computerChange(e.kind, { agent: text('agent'), level: text('level'), name, network: text('network') }) ?? L('ui.teamHistory.updated')
     }
     case 'destination.changed': {
       const [mode, added, removed] = [text('mode'), text('added'), text('removed')]

@@ -285,6 +285,7 @@ test('says what happened to connectors, browsers, computers, subscriptions and w
     ['computer.access', { agent: 'Clio', level: 'on' }, L('ui.teamHistory.computerAccess', { agent: 'Clio', level: 'on' })],
     ['computer.access', { agent: 'Clio', level: 'off' }, L('ui.teamHistory.computerAccess', { agent: 'Clio', level: 'off' })],
     ['computer.used', { agent: 'Clio', name: 'Main' }, L('ui.teamHistory.usedComputer', { agent: 'Clio', name: 'Main' })],
+    ['computer.used', { agent: 'Clio', name: 'Main', network: 'yes' }, L('ui.teamHistory.usedComputerOnline', { agent: 'Clio', name: 'Main' })],
     ['ai.account_connected', { name: 'Claude Ira' }, L('ui.teamHistory.connectedAiAccount', { name: 'Claude Ira' })],
     ['ai.account_signed_in', { name: 'Claude Ira' }, L('ui.teamHistory.signedInAiAccount', { name: 'Claude Ira' })],
     ['ai.account_sign_in_undone', { name: 'Claude Ira' }, L('ui.teamHistory.undoneAiAccount', { name: 'Claude Ira' })],
