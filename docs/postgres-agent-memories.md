@@ -50,6 +50,8 @@ The page of the agent lists what it keeps of the conversations the person reads.
 
 In a channel two people may change the same memory. `was` holds the words as the person read them, and the server compares them with the ones there now and writes in one transaction. When they differ, it changes and deletes nothing and refuses with the code `changed`, without the words: the page reads the list again, which has only what the person may read. Saving the same words a second time is not refused, for whoever never got the first answer. A memory that is gone, or that the person may not see, is refused with `not-found` either way. A call without `was`, from a page or an app from before this, goes over whatever is there.
 
+When the memory being edited is deleted meanwhile, the page keeps what was typed, says that the memory is gone and offers no way to save it. Someone who no longer sees its agent or its conversation keeps nothing of it on screen. The server refuses both with `not-found`, so the page tells them apart by the agents and conversations it has.
+
 A memory goes by itself with:
 
 - the message it came from, when that is [deleted](postgres-message-edits.md), even if the memory was changed since. Editing that message changes nothing in the memory;

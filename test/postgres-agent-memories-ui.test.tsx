@@ -167,6 +167,19 @@ const wait = async (): Promise<void> => {
 };
 const sent = (wanted: Method): unknown[] =>
   calls.filter(([method]) => method === wanted).map(([, p]) => p);
+// m1 open with "On the 7th" written, m2 deleted here, and the list read after it.
+const readAgain = async (): Promise<void> => {
+  kept = ["m1", "m2", "m3"].map((id) => memory(id, `words of ${id}`));
+  await show();
+  await press(L("ui.memory.edit"));
+  await write("On the 7th");
+  await press(L("ui.agentMemories.remove"));
+  await press(L("ui.agentMemories.removeNow"));
+};
+const alerts = (): string[] =>
+  [...document.querySelectorAll('[role="alert"]')].map((el) => el.textContent);
+const buttons = (): string[] =>
+  [...document.querySelectorAll("form button")].map((b) => b.textContent);
 const NOWHERE = L("ui.memory.noMemoryWith");
 const TITLE = L("ui.agentMemories.title");
 
@@ -182,6 +195,8 @@ describe("what agents keep, on the Memory page", () => {
     };
     setServed({ postgres: { methods: ["agentMemories"] } });
     Object.assign(getState(), {
+      agents: [{ id: "lia", name: "Lia" }],
+      conversations: [{ id: "dm", kind: "dm", members: [], name: "lia" }],
       people: [{ id: "bia", name: "Bia" }],
       you: "ana",
     });
@@ -496,6 +511,133 @@ describe("what agents keep, on the Memory page", () => {
       { id: "m1", was: "On the 6th" },
     ]);
     expect(text()).toContain(L("ui.agentMemories.none"));
+  });
+
+  it("keeps what is being written when someone else deletes the memory, and says so", async () => {
+    answers.removeAgentMemory = () => {
+      kept = [memory("m3", "words of m3")];
+    };
+    await readAgain();
+    expect(field().value).toBe("On the 7th");
+    expect(alerts()).toStrictEqual([L("ui.agentMemories.goneEdit")]);
+    // There is nothing to save it over, by the button or by the keyboard.
+    expect(buttons()).toStrictEqual([L("ui.memory.cancel")]);
+    await save();
+    expect(sent("editAgentMemory")).toStrictEqual([]);
+    // It stays where it was.
+    expect(
+      [...document.querySelectorAll(".agent-memory")].map(
+        (li) => li.querySelector("textarea") !== null
+      )
+    ).toStrictEqual([true, false]);
+
+    await press(L("ui.memory.cancel"));
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(text()).not.toContain("words of m1");
+    expect(text()).toContain("words of m3");
+  });
+
+  it("keeps it too when the last one goes, and with words searched for that nothing has", async () => {
+    await show("Invoices");
+    await press(L("ui.memory.edit"));
+    await write("On the 7th");
+    await show("colors");
+    expect(field().value).toBe("On the 7th");
+    answers.editAgentMemory = () => {
+      kept = [];
+      throw new Refused("No longer available", "not-found");
+    };
+    await save();
+    expect(field().value).toBe("On the 7th");
+    expect(alerts()).toStrictEqual([L("ui.agentMemories.goneEdit")]);
+    await press(L("ui.memory.cancel"));
+    expect(text()).toBe(`${NOWHERE} “colors”.`);
+  });
+
+  it.each([{ agents: [] }, { conversations: [] }])(
+    "takes everything from whoever sees the agent or the conversation no more: %o",
+    async (lost) => {
+      answers.removeAgentMemory = () => {
+        kept = [];
+        Object.assign(getState(), lost);
+      };
+      await readAgain();
+      expect(document.querySelector("textarea")).toBeNull();
+      expect(text()).not.toContain(L("ui.agentMemories.goneEdit"));
+      expect(text()).toContain(L("ui.agentMemories.none"));
+    }
+  );
+
+  it("takes it all the same when that comes after the list", async () => {
+    answers.removeAgentMemory = () => {
+      kept = [];
+    };
+    await readAgain();
+    expect(field().value).toBe("On the 7th");
+    const had = getState().agents;
+    Object.assign(getState(), { agents: [] });
+    await show();
+    expect(document.querySelector("textarea")).toBeNull();
+    // Nor does it come back with the agent.
+    Object.assign(getState(), { agents: had });
+    await show();
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(text()).toContain(L("ui.agentMemories.none"));
+  });
+
+  it("says nothing of one that may only be past the end of the list", async () => {
+    const { agentMemories } = answers;
+    answers.removeAgentMemory = () => {
+      kept = [memory("m3", "words of m3")];
+      answers.agentMemories = () => ({ memories: kept, more: true });
+    };
+    await readAgain();
+    expect(field().value).toBe("On the 7th");
+    expect(alerts()).toStrictEqual([]);
+    expect(buttons()).toContain(L("ui.memory.save"));
+
+    // Back in the list, it is one of it again.
+    if (agentMemories !== undefined) {
+      answers.agentMemories = agentMemories;
+    }
+    answers.removeAgentMemory = () => {
+      kept = [memory("m1", "words of m1")];
+    };
+    await press(L("ui.agentMemories.remove"));
+    await press(L("ui.agentMemories.removeNow"));
+    expect(document.querySelectorAll(".agent-memory")).toHaveLength(1);
+    expect(field().value).toBe("On the 7th");
+  });
+
+  it("takes one that was deleted off the list at once, and no other, when the list can't be read", async () => {
+    kept = ["m1", "m2"].map((id) => memory(id, `words of ${id}`));
+    const { agentMemories } = answers;
+    await show();
+    await press(L("ui.memory.edit"));
+    await write("On the 7th");
+    answers.editAgentMemory = () => {
+      throw new Refused("No longer available", "not-found");
+    };
+    answers.agentMemories = () => {
+      throw new NoAnswer("No answer");
+    };
+    await save();
+    expect(alerts()).toContain(L("ui.agentMemories.goneEdit"));
+    expect(field().value).toBe("On the 7th");
+    await press(L("ui.memory.cancel"));
+    expect(text()).not.toContain("words of m1");
+    expect(text()).toContain("words of m2");
+    await press(L("ui.memory.edit"));
+    await save();
+    await press(L("ui.memory.cancel"));
+    expect(document.querySelectorAll(".agent-memory")).toHaveLength(0);
+
+    // What the server says after that stands, even of that one.
+    if (agentMemories !== undefined) {
+      answers.agentMemories = agentMemories;
+    }
+    await press(L("ui.peopleRoles.tryAgain"));
+    expect(text()).toContain("words of m1");
   });
 
   it("takes one that was already deleted as deleted", async () => {

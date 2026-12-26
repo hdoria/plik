@@ -9049,6 +9049,7 @@
   "ui.agentMemories.ownEdit": "Uma mudança que você fez antes nesta memória foi salva. A de agora não foi, e o seu texto continua aqui. Salvar de novo troca o que ela diz agora:",
   "ui.agentMemories.ownRemove": "Uma mudança que você fez antes nesta memória foi salva, e ela não foi apagada. Agora ela diz:",
   "ui.agentMemories.editedBy": "mudada por {who}",
+  "ui.agentMemories.goneEdit": "Esta memória foi apagada e não dá mais para mudá-la. O seu texto continua aqui para você copiar.",
   "ui.agentMemories.inChannel": "em #{name}",
   "ui.agentMemories.inDm": "na conversa privada com {agent}",
   "ui.agentMemories.keptBy": "aprovada por {who}",
