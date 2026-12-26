@@ -10069,6 +10069,7 @@
   "ui.workspaces.youAreHere": "Buradasın",
   "core.context.doneInAnotherVersion": "Gerçekten yapılmış olanlar: {me} bu konuşmadaki bir mesajı düzenledi ya da başka bir sürümüne döndü; ayrılan sürümde söylenenler artık geçerli değil. Ama aşağıdakiler gerçekten oldu. Yeniden yapma; artık yanlışsa düzelt ya da düzeltme öner ve bunu tek cümleyle söyle.",
   "core.engines.pi.piNoLongerHasThisConversation": "Pi'de bu konuşma artık yok; bir sonraki yanıtta baştan başlar.",
+  "core.postgresAgentFiles.otherAgents": "Bu mesaj artık seçmediğiniz ajanları çağırıyor ve gönderilmedi. Dosyaları alıp almayacaklarını yeniden seçin.",
   "core.postgresChannels.chooseALead": "Bu kanala liderlik etmesi için kanalın ajanlarından birini seçin.",
   "core.postgresTeamBoard.changed": "Siz düzenlerken başka biri bunu değiştirdi. Kaydetmeden önce kapatıp yeniden bakın.",
   "core.postgresTeamBoard.columnGone": "Bu sütun artık yok.",

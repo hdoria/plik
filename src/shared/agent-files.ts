@@ -1,7 +1,7 @@
 // A person's pictures and PDFs sent to an agent on PostgreSQL (docs/postgres-agents.md), with no database: what a
 // message may send, and why one that asks to is refused. Nothing goes unless the person asks for it on that message
-// (sendMessage's `shareFiles`), off by default. Only to the agents that message calls, in a DM or a channel, only the
-// files of that message, only pictures and PDFs, within AGENT_FILES. Its other files stay in the chat.
+// (sendMessage's `shareFiles`), off by default. Only to the agents that message calls, in a DM or a channel, and only
+// while they are all among those the person saw when they chose (`shareFilesWith`), only the files of that message, only pictures and PDFs, within AGENT_FILES. Its other files stay in the chat.
 // The person may agree to more, `shareAnyFile`: an agent with a computer (docs/agent-computers.md) then gets all of them
 // there, of any kind and size a message takes.
 // The store (src/core/postgres/agent-replies.ts) checks this when the message is written and again before anything
@@ -17,8 +17,13 @@ export const AGENT_FILES = {
 export type AgentFileKind = 'image' | 'pdf'
 export const isAgentFileKind = (kind: string): kind is AgentFileKind => kind === 'image' || kind === 'pdf'
 
+// The code of a refusal for calling an agent outside those the person allowed (sendMessage's `shareFilesWith`). A page
+// and the apps know it apart from the others: nothing was written, and the person chooses again.
+export const FILES_OTHER_AGENTS = 'files-other-agents'
+
 export type AgentFilesRefusal =
   | 'not-called' // the message calls no agent
+  | typeof FILES_OTHER_AGENTS
   | 'needs-text' // nothing written to ask the agent
   | 'nothing' // no picture or PDF among the attachments
   | 'too-many' // more than AGENT_FILES.count

@@ -4525,7 +4525,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const [active, setActive] = useState(0)
   const ref = useRef<HTMLTextAreaElement>(null)
   const focusField = useCallback((): void => void (touchScreen() || ref.current?.focus()), [])
-  const { text, setText, items: images, setItems: setImages, note, setNote, add: attach, uploading } = useAttachments(focusField, draft)
+  const { text, setText, items: images, setItems: setImages, note, setNote, refusal, add: attach, uploading } = useAttachments(focusField, draft)
   // Dropped, pasted or picked. While a conversation is being made from this view (openMade, PostgreSQL), nothing is
   // typed, sent or taken here.
   const leaving = useStore(leavingView)
@@ -4702,7 +4702,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const onComputers = allOn(computing)
   const shareable = agentsOff === undefined && callees.length > 0 && images.some((a) => onComputers || !isFile(a) || /\.pdf$/i.test(a.name))
   const offered = { any: onComputers, items: images, to: calleeIds }
-  const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared } = useFilesChoice({ draft, text }, shareable, offered)
+  const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared, refused: filesRefused } = useFilesChoice({ draft, text }, shareable, offered)
   const words = filesWords(onComputers, callees.length)
   // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts).
   const searchers = callees.filter(searchesWeb)
@@ -4763,11 +4763,11 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     const now = draft.read()
     // What was chosen on the screen, if what would go now is still the same.
     const agreed = shareFiles && stands(offered, { any: allOn(computingNow()), items: now.items, to: callsWith(now.text).map((a) => a.id).join(' ') })
-    const share = agreed && offered.any ? 'any' : agreed
+    const leave = agreed ? { any: offered.any, refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
     // Agreed for who gets it now, and never beside files.
-    const searchWeb = searches && share === false && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
-    void searchSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, share, docs, searchWeb), share, docs, searchWeb))
+    const searchWeb = searches && leave === undefined && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
+    void searchSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, leave, docs, searchWeb), leave, docs, searchWeb))
     setMention(null)
   }
 
@@ -4909,18 +4909,20 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           <VoiceButton controls={voiceControls} state={voice} />
           {/* Pictures and files need the server's uploads, which PostgreSQL doesn't take yet. */}
           <AttachButton add={(files) => void addFiles(files)} />
+          {/* By the option it is about, where nothing covers it. The status below says it aloud. */}
+          {refusal !== '' && <p aria-hidden="true" className="composer__refusal">{refusal}</p>}
           {shareable && (
             <ComposerConsent
               checked={shareFiles}
               hint={L(words.hint)}
               label={L(words.label, { name: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name)) })}
               name="shareFiles"
-              onChange={chooseFiles}
+              onChange={(on) => { draft.setRefusal(''); chooseFiles(on) }}
               what="files"
             />
           )}
           {/* There before it speaks, also once the option is gone, or a screen reader says nothing. */}
-          {onPostgres() && images.length > 0 && <span className="sr-only" role="status">{filesCleared && L('ui.postgresAgents.shareFilesCleared')}</span>}
+          {onPostgres() && images.length > 0 && <span className="sr-only" role="status">{refusal === '' ? filesCleared && L('ui.postgresAgents.shareFilesCleared') : refusal}</span>}
           {docsOffered && (
             <ComposerConsent checked={sharePersonalDocs} hint={L('ui.agentKnowledge.personalHint')} label={L('ui.agentKnowledge.sharePersonal')} name="sharePersonalDocs" onChange={chooseDocs} what="personal-docs" />
           )}

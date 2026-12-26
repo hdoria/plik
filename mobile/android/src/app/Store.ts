@@ -55,7 +55,7 @@ import { ChannelSummary, OpenSummary } from '../core/Summaries'
 import { Turns } from '../core/Turns'
 import { WikiDesk } from '../core/WikiDesk'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
-import { type AttachedFile, type FileLeave, type FileOffer, calledBy, fileOffer, leaveParams, sameAgents } from '../core/AgentFiles'
+import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
 import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, mayBeMade, unseen } from '../core/AgentForm'
 import { AgentReleases } from '../core/AgentRelease'
@@ -1037,7 +1037,8 @@ export class Store {
       return true
     } catch (e) {
       if (e instanceof Link.Failure.Refused) {
-        this.problem = t('Não consegui enviar a mensagem.') + ' ' + e.why
+        this.problem = notSent(e.why, e.code)
+        if (behind(e.code)) void this.reload()
         return false
       }
       if (more.shareFiles === true && e instanceof Link.Failure.Gone) return null

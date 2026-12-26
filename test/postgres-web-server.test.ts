@@ -473,13 +473,40 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     const app = await fetch(at(server, '/'), { headers: withKey(browser) })
     expect(app.status).toBe(200)
     const page = await app.text()
-    // The bridge the page runs on, by its content and never kept: a page on an older one loses what the app added.
+    // The bridge the page runs on, by its content: the browser keeps it for good, and a page never gets an older one,
+    // which would lose what the app added.
     const bridge = /<script src="\.(?<path>\/tucano-web\.js\?v=[0-9a-f]{16})"><\/script>/u.exec(page)?.groups?.path
     expect(bridge).toBeDefined()
-    const served = await fetch(at(server, bridge!), { headers: withKey(browser) })
+    const served = await fetch(at(server, bridge!), { headers: { ...withKey(browser), 'accept-encoding': 'br' } })
     expect(served.status).toBe(200)
-    expect(served.headers.get('cache-control')).toBe('private, no-cache')
-    expect(bridge).toContain(createHash('sha256').update(await served.text()).digest('hex').slice(0, 16))
+    expect(served.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
+    expect(served.headers.get('content-encoding')).toBe('br')
+    expect(Number(served.headers.get('content-length'))).toBeLessThan(15_000)
+    const script = await served.text()
+    expect(bridge).toContain(createHash('sha256').update(script).digest('hex').slice(0, 16))
+    // Kept, it answers for whoever opens this browser next: it is the same for everyone, and has nothing of who asks.
+    const theirs = `p_${randomBytes(32).toString('base64url')}`
+    const people = new Pool(connection(alpha, 'admin'))
+    await people.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(theirs), FIXTURE.member, 'test', Date.now()])
+    await people.end()
+    const other = await fetch(at(server, bridge!), { headers: { ...withKey(theirs), 'accept-language': 'tr', 'user-agent': 'Another' } })
+    expect(other.headers.get('set-cookie')).toBeNull()
+    await expect(other.text()).resolves.toBe(script)
+    for (const said of [browser, theirs, FIXTURE.owner, FIXTURE.member]) {
+      expect(script).not.toContain(said)
+    }
+    // Another version's address, or none, isn't an address of this content.
+    const [bare, older, still, nobody] = await Promise.all([
+      fetch(at(server, '/tucano-web.js'), { headers: withKey(browser) }),
+      fetch(at(server, '/tucano-web.js?v=0123456789abcdef'), { headers: withKey(browser) }),
+      // Whether someone still gets in is asked here too, and nobody hears more than a no.
+      fetch(at(server, '/tucano-web.js'), { method: 'HEAD', headers: withKey(browser) }),
+      fetch(at(server, bridge!))
+    ])
+    expect([bare.headers.get('cache-control'), older.headers.get('cache-control')]).toStrictEqual(['private, no-cache', 'private, no-cache'])
+    expect([still.status, nobody.status]).toStrictEqual([200, 401])
+    await expect(nobody.text()).resolves.not.toContain('__TUCANO_WEB__')
+    expect(app.headers.get('cache-control')).toBe('no-cache')
     expect(page).toContain('<title>Acme Works</title>')
     expect(page).toContain('id="brand-data"')
     expect(page).toContain('"name":"Acme Works"')
@@ -488,6 +515,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     const events = await fetch(at(server, '/events'), { headers: withKey(browser), signal: line.signal })
     expect(events.status).toBe(200)
     expect(events.headers.get('content-type')).toBe('text/event-stream')
+    expect(events.headers.get('cache-control')).toBe('no-store')
     expect(events.headers.get('connection')).toBe('close')
     line.abort()
     // File routes require a session and reveal nothing about an unknown id.
@@ -712,13 +740,34 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     expect(page.headers.get('cache-control')).toBe('no-store')
     expect(page.headers.getSetCookie()).toStrictEqual([`tucano-moving=${old}; HttpOnly; SameSite=Lax; Path=/os/; Max-Age=31536000; Secure`, noRootCookie('/os/')])
 
-    // It still comes under the root's name, so it is there: the browser gets a new one, and both open for now.
+    // A browser that kept the bridge asks for the events next, and they give it the new key. What the page asks then
+    // comes with that key on a line of the old one, which isn't its own: it asks for the events again, as below.
+    const kept = new AbortController()
+    const straight = await fetch(at(server, '/events'), { headers: { cookie: `tucano-moving=${old}; tucano=${old}`, 'x-forwarded-proto': 'https' }, signal: kept.signal })
+    expect(straight.status).toBe(200)
+    expect(straight.headers.get('cache-control')).toBe('no-store')
+    const [, first = ''] = straight.headers.getSetCookie()
+    const { value: hello } = await straight.body!.getReader().read()
+    const lineId = /^data: (?<id>\S+)$/mu.exec(new TextDecoder().decode(hello))?.groups?.id ?? ''
+    expect(lineId).not.toBe('')
+    const asks = async (cookie: string): Promise<number> => {
+      const { status } = await fetch(at(server, `/rpc?c=${lineId}`), { method: 'POST', headers: { cookie, 'content-type': 'application/json', 'x-forwarded-proto': 'https' }, body: JSON.stringify({ id: 0, method: 'snapshot' }) })
+      return status
+    }
+    await expect(asks(`${first.split(';')[0]}; tucano=${old}`)).resolves.toBe(410)
+    await expect(asks(`tucano=${old}`)).resolves.toBe(204)
+    kept.abort()
+
+    // It still comes under the root's name, so it is there: the browser gets a new one, and both open for now. The same
+    // one, whichever asked first.
     const bridge = await open(server, '/tucano-web.js', `tucano-moving=${old}; tucano=${old}`)
     expect(bridge.status).toBe(200)
     const [passed, given = ''] = bridge.headers.getSetCookie()
     expect(passed).toBe('tucano-moving=; HttpOnly; SameSite=Lax; Path=/os/; Max-Age=0; Secure')
     const [key = ''] = KEY.exec(given) ?? []
     expect(given).toBe(inFolderCookie(key))
+    expect(first).toBe(given)
+    expect(bridge.headers.get('cache-control')).toBe('no-store')
     expect(key).not.toBe(old)
     const inFolder = `tucano-folder=${key}`
     await expect(opens(server, `tucano=${old}`)).resolves.toBe(200)
