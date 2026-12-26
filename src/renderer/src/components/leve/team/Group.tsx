@@ -5,7 +5,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { L, tagOf } from '../../../../../shared/lang'
 import { onPostgres, serves } from '../../../served'
-import { useChoice, usePeopleChoice } from '../../../channel-choice'
+import { useChoice, useNextKeeper, usePeopleChoice } from '../../../channel-choice'
 import { isTeam, type Agent, type Conversation } from '../../../../../shared/types'
 import {
   canEditChannel,
@@ -44,7 +44,7 @@ import { Toggle } from '../../Pages'
 import { Back } from '../Leve'
 import { Choice, Pick, PersonFace, Sheet, firstName, othersOf, personLine } from './bits'
 import { NewGroup } from './Talks'
-import { groupPeople, longestIn } from './talk-data'
+import { groupPeople } from './talk-data'
 
 type SheetKind = 'settings' | 'people' | 'leave' | 'pass' | 'group' | null
 
@@ -537,7 +537,7 @@ function LeaveGroup({ conv, onClose, pass }: { conv: Conversation; onClose: () =
   const state = useStore((s) => s)
   const keeper = keepsChannel(state, conv)
   const others = (conv.people ?? []).filter((p) => p.id !== state.you)
-  const [to, setTo] = useState(longestIn(conv, state.you) ?? '')
+  const { next: to, pick } = useNextKeeper(conv, state.you)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const name = channelTitle(conv)
@@ -608,7 +608,7 @@ function LeaveGroup({ conv, onClose, pass }: { conv: Conversation; onClose: () =
         {others.map((p, i) => {
           const person = state.people.find((x) => x.id === p.id)
           return (
-            <button key={p.id} type="button" role="radio" aria-checked={to === p.id} className={`lvt-choice lvt-choice--person ${to === p.id ? 'is-on' : ''}`} onClick={() => setTo(p.id)}>
+            <button key={p.id} type="button" role="radio" aria-checked={to === p.id} className={`lvt-choice lvt-choice--person ${to === p.id ? 'is-on' : ''}`} onClick={() => pick(p.id)}>
               <span className="lvt-choice__dot" aria-hidden>
                 <span />
               </span>
