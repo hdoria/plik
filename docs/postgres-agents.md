@@ -582,7 +582,7 @@ With its web on, an agent opens a public page or PDF and answers with its text. 
 - **A source of its own.** Once a page was read, the answer opens only other pages of that message, runs no code and proposes nothing. The person's notes, the conversation's summary and the paths of the folders [a document may go in](#a-document) are out from the first call that may open a page: the answer to a message with an address doesn't have them. Once it read anything else or ran code, it opens no page.
 - **Up to 12,000 characters** of each page go to the model, marked as untrusted. Each page counts as a lookup.
 - **The addresses it read** go with the message (`messages.web_pages`, `Message.webPages`), put there by the server. One that was refused or did not open isn't among them. They go when the message that had them is deleted, and one an edit takes out of it goes too.
-- **Not in a routine**, in another attempt, or in an answer nobody asked for.
+- **Not in a routine**, in another attempt, or in an answer nobody asked for. A routine's run [is told so](postgres-routines.md#a-request-that-needs-the-web).
 
 Access, the switch and the pause are checked before each page, before each call to the model and before the answer is published. With the web turned off meanwhile, an answer that read a page ends as `revoked`. The [team history](postgres-team-history.md) gets `web.read` with who asked, the agent and the domain, and the receipt only the tool's name.
 

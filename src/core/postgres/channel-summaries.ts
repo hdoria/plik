@@ -146,7 +146,8 @@ export class ChannelSummaries {
     return this.save(actorId, id, text, expectedAt)
   }
 
-  async generate(actorId: string, id: string, expectedAt: number | null): Promise<ChannelSummaryView> {
+  // `stopped`: aborted when the server stops, which lets go of the question.
+  async generate(actorId: string, id: string, expectedAt: number | null, stopped?: AbortSignal): Promise<ChannelSummaryView> {
     validateVersion(expectedAt)
     const askedAt = Date.now()
     if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
@@ -175,12 +176,12 @@ export class ChannelSummaries {
             const now = await reach(again, actorId, id, { expectedAt, generate: true }, askedAt)
             return isDeepStrictEqual(draft, await context(again, now, draft.lines.at(-1)?.seq))
           })
-        })
+        }, stopped)
           .catch(() => undefined)
         return { draft, response }
       })
       const result = await job.response
-      refuseUnanswered(result)
+      refuseUnanswered(result, stopped)
       if (!result?.ok || result.cut || result.calls?.length || !result.text.trim()) throw new Refusal(L('core.dmSummary.failed'))
       return await this.save(actorId, id, result.text, expectedAt, { ...job, askedAt })
     } finally {

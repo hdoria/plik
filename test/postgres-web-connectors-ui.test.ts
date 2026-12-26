@@ -268,15 +268,17 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
 
     // The network drops the first times the list is read, as Chromium does when
     // it changes. Enough of them bring the button, and the list still comes.
+    // The route stays on and passes the rest to the context's route: taking it
+    // off makes Playwright let go of a request on its way, which then fails in
+    // the context's route with "Route is already handled!".
     let drops = 2;
-    const rpc = /\/rpc\?/u;
-    await owner.route(rpc, async (route) => {
+    await owner.route(/\/rpc\?/u, async (route) => {
       const asks = route.request().postData()?.includes('"connections"');
       if (asks === true && drops > 0) {
         drops -= 1;
         await route.abort("failed");
       } else {
-        await route.continue();
+        await route.fallback();
       }
     });
     await openPeople(owner);
@@ -287,7 +289,6 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await shot(owner, "again-1280");
     await card(owner).getByText("Nenhum serviço está conectado").waitFor();
     expect(drops).toBe(0);
-    await owner.unroute(rpc);
     const connectService = card(owner).getByRole("button", {
       name: "Conectar serviço",
     });
@@ -314,7 +315,14 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     // What the one click will do is said before it.
     await dialog.locator('[data-service="sentry"]').getByRole("button").click();
     await dialog.getByText("Você entra na página do serviço").waitFor();
+    await dialog.getByText("Erros, logs, traces").waitFor();
+    await dialog.getByText("espera a aprovação").waitFor();
+    await expect(fits(owner)).resolves.toBeTruthy();
     await shot(owner, "sentry-1280");
+    await owner.setViewportSize({ height: 860, width: 390 });
+    await expect(fits(owner)).resolves.toBeTruthy();
+    await shot(owner, "sentry-390");
+    await owner.setViewportSize({ height: 860, width: 1280 });
     await dialog.getByRole("button", { name: "Voltar" }).click();
 
     // An address inside the network the operator did not name is refused.

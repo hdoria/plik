@@ -91,7 +91,7 @@ const tokenField = (placeholder: string, hint: () => string, label = (): string 
 })
 
 // Google's own MCP servers. The scopes are what their tools need, short of the full ones: Gmail
-// drafts but never sends nor deletes for good, Drive reads all and writes only what it made or opened.
+// sends but never deletes for good, Drive reads all and writes only what it made or opened.
 const DRIVE = ['drive.readonly', 'drive.file']
 const g = (id: string, name: string, host: string, about: string, scopes: string[]): CatalogEntry =>
   e(id, name, `https://${host}.googleapis.com/mcp/v1`, 'google', about, 'oauth', { app: { provider: 'google', scopes: scopes.map((s) => `https://www.googleapis.com/auth/${s}`) }, scope: 'person' })

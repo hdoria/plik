@@ -1,4 +1,5 @@
 // The contract between the renderer and the core, carried over a MessagePort.
+import type { RoutineRuns } from './routine-runs'
 import type { TeamBoard, TeamCard, TeamCardComment, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
 import type { AgentDraft } from './agent-draft'
@@ -198,10 +199,10 @@ export interface Api {
   // What agents keep of the conversations this person reads, or one agent, the newest first (src/shared/agent-memories.ts).
   agentMemories: (p: { agentId?: string }) => AgentMemoryList
   // Its new words, for whoever reads that conversation from now on. The person of the DM; in a channel, whoever manages
-  // agents or approved it.
-  editAgentMemory: (p: { id: string; text: string }) => void
-  // The same people. Gone for good.
-  removeAgentMemory: (p: { id: string }) => void
+  // agents or approved it. `was`: the words as they read them. Refused ('changed') once someone else changed those.
+  editAgentMemory: (p: { id: string; text: string; was?: string }) => void
+  // The same people, and `was` the same. Gone for good. 'not-found': it already was, or isn't theirs to see.
+  removeAgentMemory: (p: { id: string; was?: string }) => void
   tasks(): Task[] // my to-dos on the board (Quadro), in order
   saveTask(p: { task: TaskInput }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
   removeTask(p: { id: string }): void
@@ -319,6 +320,9 @@ export interface Api {
   listRoutines(): Routine[]
   // What one can look up by itself, asked when it opens.
   routineSources: (p: { id: string }) => RoutineSources
+  // Runs from `from` until `before`, newest first when they don't all fit. `since`: from when they are whole. Without
+  // `before`, each routine's last ones come too, however old.
+  routineRuns: (p: { from: number; before?: number }) => RoutineRuns
   listSkills(): Skill[]
   saveRoutine(p: { routine: RoutineInput }): Routine // throws a message for the form
   setJevKey(p: { key: string | null }): Promise<void> // checks the key with TypeSafe; throws why it's refused
