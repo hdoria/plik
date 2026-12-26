@@ -33,8 +33,38 @@ interface Ran {
 }
 
 // The requests this person ($4) reads: $1 the conversations, $2 those of them cut at the history limit, $3.
-const READ = `a.author_kind = 'routine' AND a.conversation_id = ANY($1) AND NOT (a.conversation_id = ANY($2) AND a.at < $3)
-  AND EXISTS (SELECT 1 FROM routines x WHERE x.id = a.author_id AND x.conversation_id = ANY($1) AND (x.scope = 'channel' OR x.owner = $4))`;
+const READ = `a.author_kind = 'routine' AND a.conversation_id = ANY($1) AND NOT (a.conversation_id = ANY($2) AND a.at < $3)`;
+// The routines they see, the only ones whose requests come.
+const SEEN = `x.conversation_id = ANY($1) AND (x.scope = 'channel' OR x.owner = $4)`;
+
+// The last $5 requests of each routine. A routine may have run in more than one conversation, so it goes to each one
+// where it did, from one to the next in messages_by_routine, and takes the last ones of those this person reads. What
+// it reads doesn't grow with how many times the routines ran, not even where this person can't read them or before their
+// history limit, where the search ends.
+//
+// The pairs are compared as a whole, never each column with "=", because only that index has them in order. With "=",
+// where there are few routines, the planner can take messages_routine_asks instead, which has the conversation without
+// the routine, and go through every run of an hourly routine to find the few of a monthly one.
+const LAST = `WITH RECURSIVE place AS (
+    SELECT x.id AS routine_id, '' AS conversation_id FROM routines x WHERE ${SEEN}
+    UNION ALL
+    SELECT place.routine_id, further.conversation_id FROM place CROSS JOIN LATERAL (
+      SELECT m.author_id, m.conversation_id FROM messages m
+       WHERE m.author_kind = 'routine' AND (m.author_id, m.conversation_id) > (place.routine_id, place.conversation_id)
+       ORDER BY m.author_id, m.conversation_id LIMIT 1
+    ) further WHERE further.author_id = place.routine_id
+  )
+  SELECT id, conversation_id, at FROM (
+    SELECT ran.*, row_number() OVER (PARTITION BY place.routine_id ORDER BY ran.at DESC, ran.seq DESC) AS nth
+      FROM place CROSS JOIN LATERAL (
+        SELECT a.id, a.conversation_id, a.at, a.seq FROM messages a
+         WHERE (a.author_id, a.conversation_id, a.at) >= (place.routine_id, place.conversation_id,
+                 CASE WHEN place.conversation_id = ANY($2) THEN $3::bigint ELSE ${Number.MIN_SAFE_INTEGER} END)
+           AND (a.author_id, a.conversation_id) <= (place.routine_id, place.conversation_id) AND ${READ}
+         ORDER BY a.author_id DESC, a.conversation_id DESC, a.at DESC, a.seq DESC LIMIT $5
+      ) ran
+     WHERE place.conversation_id = ANY($1)
+  ) last WHERE nth <= $5`;
 
 const runsOf = async (
   c: PoolClient,
@@ -57,19 +87,14 @@ const runsOf = async (
   ];
   const { rows: stretch } = await c.query<Ran>(
     `SELECT a.id, a.conversation_id, a.at FROM messages a WHERE ${READ} AND a.at >= $5 AND a.at < $6
+        AND EXISTS (SELECT 1 FROM routines x WHERE x.id = a.author_id AND ${SEEN})
       ORDER BY a.at DESC FETCH FIRST $7 ROWS WITH TIES`,
     [...reach, from, before ?? Number.MAX_SAFE_INTEGER, most]
   );
   const oldest = stretch.length < most ? undefined : stretch.at(-1)?.at;
   const last =
     before === undefined
-      ? await c.query<Ran>(
-          `SELECT id, conversation_id, at FROM (
-             SELECT a.id, a.conversation_id, a.at, row_number() OVER (PARTITION BY a.author_id ORDER BY a.at DESC, a.seq DESC) AS nth
-               FROM messages a WHERE ${READ}
-           ) ran WHERE nth <= $5`,
-          [...reach, LAST_RUNS]
-        )
+      ? await c.query<Ran>(LAST, [...reach, LAST_RUNS])
       : { rows: [] };
   const ran = new Map(
     [...stretch, ...last.rows].map((r) => [r.id, r.conversation_id])

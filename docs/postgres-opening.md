@@ -55,6 +55,8 @@ A routine that runs every hour asks 8,760 times a year, and each run brings its 
 
 One answer brings the runs from `from` until `before`, each with its whole thread, and how each one went for whoever it ran for. When there are more than 500, it brings the newest 500, plus any others of the oldest one's millisecond, and `since` says where to go on from. The first answer, without `before`, also brings the last 14 runs of each routine, which its card draws, however old. The card says those are its last runs, and not how many there were: a page has only part of them.
 
+The last runs come routine by routine, from the index `messages_by_routine` ([migration 0103](../db/migrations/0103_messages_by_routine.sql)), in each conversation where the routine ran and the person reads. So finding them takes as long after 100,000 runs as after 10,000, with a routine that runs once a month next to one that runs every hour, or one that ran for a year where the person can't read, or before their history limit.
+
 `from` and `before` are whole numbers of milliseconds that a page can hold exactly. Anything else is refused before the database reads it.
 
 It gives out what `olderMessages` would: only runs in conversations the person reads, and from the history limit on, with nothing that says there were others. And only of the routines they see, the ones the page draws. Runs of a deleted routine, or of someone else's personal one, come only with the conversation's pages, so nothing here tells one from the other. A routine that starts to be shown to someone while their page is open has its older runs there at the next opening.
