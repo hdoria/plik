@@ -5,7 +5,7 @@
 // own access is unrestricted. Every change is decided again by the server, and
 // every page it touches reads its part again when the people or the invites change (the 'people' and 'invites'
 // events), without reloading.
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { accessSummary, restricted, withTeams } from '../../../shared/access'
 import { L } from '../../../shared/lang'
 import { type AccessView, MAX_ROLE_NAME, PERMISSIONS, type PendingInvite, type Permission, type RoleView, SENSITIVE } from '../../../shared/administration'
@@ -26,6 +26,7 @@ import { CompanySignInCard, MyCompanyAccountRow } from './CompanySignIn'
 import { ConnectionsCard } from './Connections'
 import { confirmDialog } from './Dialogs'
 import { message } from './Invite'
+import { aboutEmail, emailTrouble, InviteEmailDialog, InviteEmailField } from './InviteEmail'
 import { inviteDates } from './InviteFlow'
 import { InviteTeamsField, useInviteTeams } from './InviteTeams'
 import { inTeams, readyInvite, useKeptInvite } from './ready-invite'
@@ -480,12 +481,18 @@ function InviteActions({ invite, canRenew }: { invite: PendingInvite; canRenew: 
     setBusy(false)
     failed(e)
   }
+  // One made before a server that sends email asked for the address says it now.
+  const [asking, setAsking] = useState(false)
+  const shown = (r: { id: string; code: string; mail?: PendingInvite['mail'] }, to = ''): void => {
+    openDialog(readyInvite({ link: inviteLink(r.code), invite: { id: r.id }, ...emailed(to, r.mail) }, invite))
+  }
   const renew = (): void => {
+    if (invite.email === undefined && serves('myEmail')) {
+      setAsking(true)
+      return
+    }
     setBusy(true)
-    void call('renewInvite', { id: invite.id }).then(
-      (r) => openDialog(readyInvite({ link: inviteLink(r.code), invite: { id: r.id }, ...emailed(invite.email ?? '', r.mail) }, invite)),
-      retry
-    )
+    void call('renewInvite', { id: invite.id }).then((r) => shown(r, invite.email), retry)
   }
   const revoke = (): void => {
     const who = invite.name?.trim() || invite.about.trim()
@@ -507,17 +514,31 @@ function InviteActions({ invite, canRenew }: { invite: PendingInvite; canRenew: 
           {L('ui.invite.cancelInvite')}
         </button>
       )}
+      {asking && (
+        <InviteEmailDialog
+          onClose={() => {
+            setAsking(false)
+          }}
+          renew={async (email) => {
+            shown(await call('renewInvite', { id: invite.id, email }), email)
+            setBusy(true)
+            setAsking(false)
+          }}
+        />
+      )}
     </>
   )
 }
 
 // A new invite: whom for, what they do, and their role (an admin's only for the owner). Made, it shows its link
-// once, ready to copy or send.
+// once, ready to copy or send. A server that sends email asks for the person's address, before anything else.
 function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope: boolean; onClose: () => void }): ReactNode {
   const team = useStore((s) => s.settings.workspaceLabel?.trim() ?? '')
   const [name, setName] = useState('')
   const [about, setAbout] = useState('')
+  const asksEmail = serves('myEmail')
   const [email, setEmail] = useState('')
+  const [emailError, setEmailError] = useState('')
   const [role, setRole] = useState<'member' | 'admin'>('member')
   const scope = useMemberAccess()
   const scoped = mayScope && role === 'member'
@@ -526,24 +547,33 @@ function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const disabled = busy || (scoped && scope.stale)
+  // The second of two quick clicks comes before the button is drawn disabled.
+  const sent = useRef(false)
   const make = (): void => {
-    if (disabled) return
-    setBusy(true)
+    if (disabled || sent.current) return
+    const trouble = asksEmail ? emailTrouble(email) : ''
+    setEmailError(trouble)
     setError('')
+    if (trouble) {
+      return
+    }
+    sent.current = true
+    setBusy(true)
     const grants = scoped ? scope.access : undefined
     const label = grants && (grants.mode === 'picked' ? L('ui.invite.seesWhatYouPicked') : L('ui.peopleRoles.allOpen'))
     void call('invitePerson', { role, ...(grants ? { access: grants } : {}), ...(name.trim() ? { name: name.trim() } : {}), ...(about.trim() ? { about: about.trim() } : {}), ...(email.trim() === '' ? {} : { email: email.trim() }), ...(joins.length > 0 ? { teams: joins.map((t) => t.id) } : {}) }).then(
       (r) => (onClose(), openDialog(readyInvite({ link: inviteLink(r.code), invite: { id: r.id, ...(label ? { scope: label } : {}) }, ...emailed(email.trim(), r.mail) }, { role, name: cleanName(name), about, teams: joins.map((t) => t.name) }))),
-      (e: unknown) => (setError(message(e)), setBusy(false))
+      (e: unknown) => ((asksEmail && aboutEmail(e) ? setEmailError : setError)(message(e)), (sent.current = false), setBusy(false))
     )
   }
   const roles = admins ? (['member', 'admin'] as const) : (['member'] as const)
   return (
     <Modal title={L('ui.invite.inviteTo', { team, hasTeam: !!team })} onClose={onClose} className="invite-dialog">
+      {asksEmail && <InviteEmailField value={email} error={emailError} onEnter={make} onChange={(typed) => { setEmail(typed); setEmailError('') }} />}
       <div className="grid2">
         <label className="field">
           <span className="field__label">{L('ui.invite.name')}</span>
-          <input autoFocus value={name} maxLength={60} placeholder={L('ui.invite.eGJulia')} onChange={(e) => (setName(e.target.value), setError(''))} />
+          <input autoFocus={!asksEmail} value={name} maxLength={60} placeholder={L('ui.invite.eGJulia')} onChange={(e) => (setName(e.target.value), setError(''))} />
           <span className="hint">{L('ui.invite.theyConfirmItWhenTheyJoin')}</span>
         </label>
         <label className="field">
@@ -551,13 +581,6 @@ function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope
           <input value={about} maxLength={200} placeholder={L('ui.invite.eGHandlesFinance')} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && make()} />
         </label>
       </div>
-      {serves('myEmail') && (
-        <label className="field">
-          <span className="field__label">{L('ui.invite.emailOptional')}</span>
-          <input type="email" value={email} maxLength={254} autoCapitalize="none" spellCheck={false} onChange={(e) => { setEmail(e.target.value); setError('') }} />
-          <span className="hint">{L('ui.invite.emailHint')}</span>
-        </label>
-      )}
       <div className="field">
         <span className="field__label" id="people-roles-invite-role">
           {L('ui.invite.role')}

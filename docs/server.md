@@ -168,7 +168,7 @@ Leave out the security and the port: the defaults are `starttls` on 587, one of 
 
 ### Who has an address
 
-Each person puts their own address on their account, in **Pessoas e papéis** (People and roles), and confirms it with a code. An administrator can't do it for them. An invite can carry the address of whoever it is for: that person signs in with it, says their name and is in.
+Each person puts their own address on their account, in **Pessoas e papéis** (People and roles), and confirms it with a code. An administrator can't do it for them. An invite for one person carries their address, which is required here: that person signs in with it, says their name and is in. An invite made without one before this rule works until it expires, and making another link for it asks for the address.
 
 With `TUCANO_URL` set to the address people open, that invite also goes by email. An address that only the server itself answers doesn't count: `http://127.0.0.1:7337`, which `docker-compose.yml` fills in when you leave it out, or `localhost`. The message says where to go and that a code will come, without the invite's link, who made it or anything they typed. The list of invites says whether it is being sent, was sent or couldn't be confirmed as sent, and **Make another link** sends it again and cancels the link before it. One address gets at most 3 of them an hour and 6 a day, and one person sends at most 30 an hour and 100 a day. Past that, or without such a `TUCANO_URL`, whoever made the invite sends its link. "Sent" means that the mail server took the message.
 
@@ -217,7 +217,7 @@ The owner can connect the company's identity provider, any that speaks OpenID Co
 | Okta | `https://<your org>.okta.com` |
 
 - **An invite made for an email** takes only an account whose email the provider says it checked (the `email_verified` claim), and that email becomes the person's here. They can start from the invite's link or from the sign-in page. An invite without an email takes any account of whoever has its link, unless the provider says it checked an email that is already someone's here. The invite's own form, with only a name, still works.
-- Microsoft Entra ID usually doesn't send `email_verified`. Make those invites without an email and send their link, or let people link the account after they are in.
+- Microsoft Entra ID usually doesn't send `email_verified`. Where the server sends no email, make those invites without an address and send their link. Where it does, every invite has an address, so people come in with the code or the link and link the account after they are in.
 - **Turning someone off in the provider doesn't take them out of here.** Their devices stay signed in. [Suspend](postgres-suspension.md) or remove them here too.
 - Whoever runs the provider can sign in as anyone who linked an account.
 - Changing the provider's address or the client's id undoes every link, and each person links theirs again. A new secret for the same client keeps them.

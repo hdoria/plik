@@ -3750,7 +3750,6 @@
   "ui.invite.eGJulia": "Örn. Julia",
   "ui.invite.email": "E-posta",
   "ui.invite.emailHint": "Bununla kişi, bu e-postaya gönderilen kodla da girebilir.",
-  "ui.invite.emailOptional": "E-posta (isteğe bağlı)",
   "ui.invite.everythingAllAgentsAndChannels": "Her şey: tüm ajanlar ve kanallar",
   "ui.invite.iCouldntCopySelectTheLink": "Kopyalayamadım. Bağlantıyı seçip kopyala.",
   "ui.invite.invite": "Davet et",
