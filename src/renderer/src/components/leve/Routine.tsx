@@ -4,6 +4,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../../shared/lang'
 import { noNewsPhrase } from '../../../../shared/routine-news'
+import { isRepeat } from '../../repeat-click'
 import { amAdmin, loadOlder, messagesIn, navigate, removeRoutine, runRoutine, saveRoutine, toast, useStore } from '../../store'
 import { RoutineOutside } from '../RoutineOutside'
 import { RoutinePrompt } from '../RoutinePrompt'
@@ -114,10 +115,25 @@ export function RoutinePage({ id }: { id: string }): ReactNode {
               <button className="lv-link lv-routine__delete" onClick={() => setSure(true)}>
                 {L('ui.leve.routine.delete')}
               </button>
-              <button className="lv-btn" onClick={turn}>
+              {/* These two come where No was: the second click of a double click there lands on one of them. */}
+              <button
+                className="lv-btn"
+                onClick={(e) => {
+                  if (!isRepeat(e)) {
+                    turn()
+                  }
+                }}
+              >
                 {off ? L('ui.leve.routine.resume') : L('ui.leve.routine.pause')}
               </button>
-              <button className="lv-btn lv-btn--go" onClick={() => runRoutine(r.id)}>
+              <button
+                className="lv-btn lv-btn--go"
+                onClick={(e) => {
+                  if (!isRepeat(e)) {
+                    runRoutine(r.id)
+                  }
+                }}
+              >
                 {L('ui.leve.routine.doItNow')}
               </button>
             </>

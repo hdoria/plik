@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Reach, RunnerLine } from "../src/core/runners/line.ts";
 import { Runners } from "../src/core/runners/runners.ts";
 import { BOX_LIMITS } from "../src/runner/protocol.ts";
+import { UNNAMED } from "../src/runner/serve.ts";
 import { answerRunner } from "../src/server/runner-door.ts";
 import { pathsFor, RUN_LIMITS } from "../src/shared/agent-computer-tools";
 
@@ -393,7 +394,8 @@ const outOf = (box: string | undefined): string => `${PROJECT}-out-${box}-1`;
 // network, its ways out are up as well, and beside the site.
 const served = async (
   work: (line: RunnerLine) => Promise<void>,
-  network = false
+  network = false,
+  refused = NAMED
 ): Promise<void> => {
   const key = `popos-runner-${"a".repeat(43)}`;
   const runners = new Runners();
@@ -408,7 +410,7 @@ const served = async (
   const at = server.address();
   const port = typeof at === "object" ? at?.port : undefined;
   const env = {
-    POPOS_REFUSED_ADDRESSES: NAMED,
+    POPOS_REFUSED_ADDRESSES: refused,
     POPOS_RUNNER_KEY: key,
     POPOS_SERVER_URL: `http://host.docker.internal:${port}`,
   };
@@ -432,7 +434,7 @@ const served = async (
           "closed",
           "closed",
         ]);
-        expect(line.free("code", true)).toBe(network ? 2 : 0);
+        expect(line.free("code", true)).toBe(network && refused !== "" ? 2 : 0);
       },
       { interval: 200, timeout: 100_000 }
     );
@@ -1154,6 +1156,23 @@ EOF`;
       expect(running).not.toContain("out-1");
       line.close("plain");
     });
+  }, 180_000);
+
+  it("use no way out until someone says which addresses to keep them from", async () => {
+    await served(
+      async (line) => {
+        await vi.waitFor(() => {
+          expect(must(compose(["logs", "link"]))).toContain(UNNAMED);
+        }, 90_000);
+        expect(compose(["run", ...CHECK]).stdout).toContain(UNNAMED);
+        const net = { env: "net", lifeMs: 60_000, network: true } as const;
+        await expect(
+          line.ask({ ...net, op: "open" }, "code", { ms: 60_000 })
+        ).rejects.toMatchObject({ code: "away" });
+      },
+      true,
+      ""
+    );
   }, 180_000);
 
   it("have a way out with no key, which sees neither the other nor anything beside it", async () => {

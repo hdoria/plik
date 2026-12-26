@@ -8,13 +8,27 @@ import { Names } from "./names.ts";
 import type { Address } from "./names.ts";
 import type { Range } from "./out-protocol.ts";
 
-const KEPT_MS = 30_000;
+// For how long what was found is used again. The server may move at any time, and
+// a script that connects as fast as it can would otherwise ask the name servers
+// hundreds of times a second, which some answer by refusing to.
+const AGAIN_MS = 1000;
 
-// "203.0.113.7, 2001:db8::/32", as whoever runs the link writes them.
-// Undefined: one of them isn't an address.
+// How whoever runs the link says that there are none. Written out, so that
+// nobody leaves them out without a thought.
+const NONE = "none";
+
+// "203.0.113.7, 2001:db8::/32", as whoever runs the link writes them, or
+// "none". Undefined: nothing is there, or one of them isn't an address.
 export function rangesOf(text: string): Range[] | undefined {
+  const written = text.split(/[\s,]+/u).filter(Boolean);
+  if (written.length === 0) {
+    return undefined;
+  }
+  if (written.length === 1 && written[0] === NONE) {
+    return [];
+  }
   const ranges: Range[] = [];
-  for (const one of text.split(/[\s,]+/u).filter(Boolean)) {
+  for (const one of written) {
     const [net = "", bits, more] = one.split("/");
     const most = isIP(net) === 6 ? 128 : 32;
     const size = bits === undefined ? most : Number(bits);
@@ -55,10 +69,7 @@ interface Found {
 // the server, and as it does for a site. The two may differ, since only the
 // first reads the machine's own list of names (/etc/hosts).
 export class Kept {
-  private readonly found = new Map<
-    string,
-    { at: number; is: Promise<Found> }
-  >();
+  private readonly found = new Map<string, Promise<Found>>();
   private readonly o: {
     // By whom the link calls the server. Without its address nothing goes out.
     own: string;
@@ -113,24 +124,34 @@ export class Kept {
     const own = known.status === "fulfilled" ? known.value : undefined;
     if (found.value !== "unable") {
       this.last.set(name, found.value);
-    } else if (own === undefined) {
+    }
+    // The machine's own list may give another address than the internet knows,
+    // so without a word of the name servers it takes the ones that were named.
+    const asSiteToo =
+      this.last.get(name) ?? (this.o.ranges.length > 0 ? [] : undefined);
+    if (
+      asSiteToo === undefined ||
+      (found.value === "unable" && own === undefined)
+    ) {
       throw new Error("Nobody can tell where the server's name leads");
     }
-    return { asSite: this.last.get(name) ?? [], system: own };
+    return { asSite: asSiteToo, system: own };
   }
 
   private async of(name: string): Promise<Found> {
     const before = this.found.get(name);
-    if (before !== undefined && Date.now() - before.at < KEPT_MS) {
-      return await before.is;
+    if (before !== undefined) {
+      return await before;
     }
-    const is = this.look(name);
-    this.found.set(name, { at: Date.now(), is });
+    const now = this.look(name);
+    this.found.set(name, now);
     try {
-      return await is;
-    } catch (error) {
-      this.found.delete(name);
-      throw error;
+      return await now;
+    } finally {
+      const again = setTimeout(() => {
+        this.found.delete(name);
+      }, AGAIN_MS);
+      again.unref();
     }
   }
 }
