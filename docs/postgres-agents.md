@@ -640,7 +640,7 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | `webSearch({})`, `setWebSearchKey({ key })`, `checkWebSearchKey({})`, `removeWebSearchKey({})` | Reads, puts, checks and takes away the key agents [search the web](#searching-the-web) with | Owner or administrator |
 | `archiveAgent({ id, archived })` | Archives a visible agent with `true`, restores it with `false` | `manage_agents` |
 | `deleteAgent({ id })` | Permanently deletes an archived agent, keeping its authorship | Owner or administrator |
-| `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, each with the tool its answer proposed and the question it asked | anyone who reads it |
+| `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, [the latest and all that still matter](#which-replies-come), each with the tool its answer proposed and the question it asked | anyone who reads it |
 | `cancelAgentReply({ id })` | Stops one of this person's waiting or running replies, as described in [Stopping a reply](#stopping-a-reply) | the person who asked |
 | `pauseAgents({ paused })` | Stops every agent, or lets them work again, as described in [Pausing every agent](#pausing-every-agent) | Owner or administrator |
 | `retryAgentReply({ id, note? })` | Retry a failed or cancelled reply | the requester |
@@ -655,6 +655,19 @@ The opening tells each page whether agents answer on this server and whether its
 Each change to a reply reaches its person's pages as an `agent_replies` event, after the commit: waiting, being written, answered, failed or cancelled. The page shows that at the end of the conversation, or of the thread, where the answer will be: the agent's face and name, what it is doing, for how long, and Stop (`ReplyRows.tsx`). While the AI chooses who answers, it says only that, with no face or name. The message takes its place. While its thread isn't open, it shows at the end of the channel, with a way to the thread. Over the field stays what is left to do about a reply: what ended without an answer, an answer that was cut off, a proposal or a question. While an answer is being written, the reply also carries a `step` with what the agent went to read last, and a change of step sends the event again: the wiki, documents, skills, memories, threads, a web page, a web search, a connected service by the name the team gave it, or that it runs code. It never carries what was searched or run, a title or a result, and only whoever asked gets it. The step is kept in memory with the call in progress (`reply-steps.ts`). A server that stops ends the reply as `interrupted`, so there is no step to restore. The [words so far](#an-answer-while-it-is-written) come whole each time in an `agent_draft` event of their own, and in the `draft` of the reply when a page reads it. Without an AI service the page says agents don't answer, people keep talking, and nothing is queued.
 
 The server reads its settings and whether any provider is connected at start, and calls `start()` before it listens. Errors from the provider never reach a page or the log.
+
+### Which replies come
+
+`agentReplies` and the `agent_replies` event bring the same list, the newest first, and never the whole history: a routine that runs every hour leaves 8,760 replies a year. The code is in `src/core/postgres/replies-shown.ts`. What comes:
+
+- The latest 100, as many as the messages outside threads that an opening brings of a conversation.
+- All that wait or are being written, however old, and up to 100 that ended in the last day, so whoever was following one hears how it ended.
+- All with a question or a proposal that still waits, and those whose question or proposal ran out of time, or would have, less than a day ago. An answer or a decision always comes before that, so how it ended is there too.
+- The latest 100 that proposed something. The card of the last one stays over the field until the person closes it, and the phone apps list how each one ended.
+
+Each message comes with the replies of every agent it called, since the page offers to try each one of the latest message again. The count is only of what the person may see. A reply of an agent they no longer see takes no place in it, so nothing tells that there was one.
+
+Going back in a conversation asks for no more of them: past its message, neither the page nor the phone apps show anything of a reply that ended long ago. How the older runs of a routine went comes [with the runs](postgres-opening.md#older-runs), and the page keeps it when a list comes without them. The list has the shape it always had, so a phone app from before this reads it.
 
 ## Tests
 
@@ -676,7 +689,7 @@ With Node.js 24, Docker and a disposable installation, run the following from th
 
 ```sh
 npm ci
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-attempts.test.ts test/postgres-reply-schema.test.ts test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-agent-files.test.ts test/postgres-tool-approvals.test.ts test/postgres-left-proposals.test.ts test/postgres-task-proposals.test.ts test/postgres-wiki-proposals.test.ts test/postgres-document-proposals.test.ts test/postgres-agent-memories.test.ts test/postgres-web-tool-approvals.test.ts test/postgres-agent-cancel.test.ts test/postgres-agent-pause.test.ts test/postgres-agent-questions.test.ts test/postgres-channel-routing.test.ts test/postgres-reply-drafts.test.ts --maxWorkers=1
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-attempts.test.ts test/postgres-reply-schema.test.ts test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-agent-replies-shown.test.ts test/postgres-agent-files.test.ts test/postgres-tool-approvals.test.ts test/postgres-left-proposals.test.ts test/postgres-task-proposals.test.ts test/postgres-wiki-proposals.test.ts test/postgres-document-proposals.test.ts test/postgres-agent-memories.test.ts test/postgres-web-tool-approvals.test.ts test/postgres-agent-cancel.test.ts test/postgres-agent-pause.test.ts test/postgres-agent-questions.test.ts test/postgres-channel-routing.test.ts test/postgres-reply-drafts.test.ts --maxWorkers=1
 npx vitest run test/reply-drafts.test.ts test/postgres-reply-drafts-ui.test.tsx test/channel-answers-ui.test.tsx test/postgres-agent-attempts-ui.test.tsx test/postgres-tool-approvals-ui.test.tsx test/wiki-proposals.test.ts test/document-proposals.test.ts test/proposal-edits.test.ts test/postgres-proposal-editor-ui.test.tsx test/agent-files.test.ts test/postgres-agent-files-ui.test.tsx test/postgres-agent-cancel-ui.test.tsx test/postgres-agent-pause-ui.test.tsx test/agent-questions.test.ts test/postgres-agent-questions-ui.test.tsx
 ```
 

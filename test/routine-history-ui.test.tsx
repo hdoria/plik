@@ -116,6 +116,10 @@ const answers = {
     await Promise.resolve();
     return [];
   },
+  olderMessages: async () => {
+    await Promise.resolve();
+    return { messages: [run(NOW - 2 * DAY)], since: 0 };
+  },
   routineRuns: older,
   snapshot: async () => {
     await Promise.resolve();
@@ -182,6 +186,7 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
 const { createRoot } = await import("react-dom/client");
 const { NoAnswer } = await import("../src/renderer/src/rpc-errors");
 const store = await import("../src/renderer/src/store");
+const { useBoardReplies } = await import("../src/renderer/src/postgres-agents");
 const { RoutinesPage } =
   await import("../src/renderer/src/components/Routines");
 
@@ -219,6 +224,7 @@ const alert = (): string | undefined =>
 const spans = (): Span[] => older.mock.calls.map(([span]) => span);
 const drawn = (): number =>
   document.querySelectorAll(".cal__ev.is-past").length;
+const bad = (): number => document.querySelectorAll(".cal__mark.is-bad").length;
 const kept = (): number[] =>
   (store.getState().messages[garden.id] ?? []).map((m) => m.at);
 // The squares of the card, oldest first, "!" for one that failed, and what it says beside them.
@@ -360,6 +366,23 @@ describe("the runs from before what the app opened with", () => {
     expect(older).toHaveBeenCalledOnce();
   });
 
+  it("still asks once a conversation was read back to its start, whose runs came without how they went", async () => {
+    older.mockImplementationOnce(async ({ from }) => {
+      await Promise.resolve();
+      return {
+        messages: [run(NOW - 2 * DAY)],
+        replies: [failed(NOW - 2 * DAY)],
+        since: from,
+      };
+    });
+    await store.loadOlder(garden.id);
+    expect(store.getState().history).toStrictEqual({});
+    expect(kept()).toStrictEqual([NOW - 2 * DAY, NOW - DAY]);
+    await show(<RoutinesPage />);
+    expect(older).toHaveBeenCalledOnce();
+    expect(bad()).toBe(1);
+  });
+
   it("asks again by itself when the app opens again after they didn't come", async () => {
     older.mockRejectedValueOnce(new Error("Refused"));
     await show(<RoutinesPage />);
@@ -467,6 +490,60 @@ describe("the runs from before what the app opened with", () => {
     expect(kept().length).toBeGreaterThan(14);
     expect(kept().length).toBeLessThan(all.length);
     expect(card()).toStrictEqual(["!............!", "last runs"]);
+  });
+
+  it("keeps how an older run went when the conversation's replies come without it, but for one that was still going", async () => {
+    const going = { ...failed(NOW - 3 * DAY), finishedAt: null };
+    older.mockImplementationOnce(async ({ from }) => {
+      await Promise.resolve();
+      return {
+        messages: [run(NOW - 2 * DAY), run(NOW - 3 * DAY)],
+        replies: [failed(NOW - 2 * DAY), { ...going, status: "running" }],
+        since: from,
+      };
+    });
+    let known: string[] = [];
+    const Known = (): ReactNode => {
+      known = (useBoardReplies().get(garden.id) ?? []).map(
+        ({ requestId, status }) => `${requestId} ${status}`
+      );
+      return <RoutinesPage />;
+    };
+    await show(<Known />);
+    expect(bad()).toBe(1);
+    expect(known).toHaveLength(2);
+    // The latest ones, as the server sends them (docs/postgres-agents.md, "Which replies come").
+    const latest = async (status: "done" | "failed"): Promise<void> => {
+      await act(async () => {
+        emit({
+          conversationId: garden.id,
+          replies: [
+            {
+              agentId: "cedar",
+              conversationId: garden.id,
+              createdAt: NOW - DAY,
+              id: "latest",
+              requestId: `run-${NOW - DAY}`,
+              status,
+            },
+          ],
+          type: "agent_replies",
+        });
+        await Promise.resolve();
+      });
+    };
+    await latest("failed");
+    expect(known).toStrictEqual([
+      `run-${NOW - DAY} failed`,
+      `run-${NOW - 2 * DAY} failed`,
+    ]);
+    expect(bad()).toBe(2);
+    await latest("done");
+    expect(known).toStrictEqual([
+      `run-${NOW - DAY} done`,
+      `run-${NOW - 2 * DAY} failed`,
+    ]);
+    expect(bad()).toBe(1);
   });
 
   it("draws the last ones of a routine that moved, not the last of where it was", async () => {
