@@ -1,5 +1,5 @@
 import { createElement as h } from 'react'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { AGENT_MEMORY_LIMIT, MemoryShelf } from '../../core/AgentMemories'
 import type { JSON as Json } from '../../core/Models'
 import { AgentMemories } from '../AgentMemories'
@@ -7,8 +7,8 @@ import { clearScreen, onScreen, type Piece } from './onScreen'
 
 const { phone, Refusal } = vi.hoisted(() => ({
   phone: { store: {} as Record<string, unknown> },
-  Refusal: class {
-    constructor(readonly why: string) {}
+  Refusal: class extends Error {
+    constructor(readonly why: string, readonly offline = false, readonly code: string | null = null) { super(why) }
   },
 }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
@@ -16,7 +16,7 @@ vi.mock('react-native', () => ({ ActivityIndicator: 'ActivityIndicator', Pressab
 vi.mock('../../app/Nav', () => ({ Route: { Chat: (id: string) => id }, useTabShown: () => true }))
 vi.mock('../../app/Store', () => ({ Refusal, useStore: () => phone.store }))
 vi.mock('../../ui/Design', () => ({ GroupLabel: 'GroupLabel' }))
-vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
+vi.mock('../../ui/L10n', () => ({ t: (x: string, ...a: string[]) => a.reduce((said, v) => said.replace('%@', v), x) }))
 vi.mock('../../ui/Scaffolds', () => ({ Confirm: 'Confirm' }))
 vi.mock('../../ui/Theme', () => ({ body: () => ({}), useTheme: () => ({}) }))
 vi.mock('../../ui/When', () => ({ When: { ago: () => 'now' } }))
@@ -29,19 +29,24 @@ const memory = (id: string, text: string, canEdit: boolean): Json => ({ id, agen
 let asked: [string, Json][]
 let working: Promise<void>[]
 let shelf: MemoryShelf
+/** What someone else made of m3 while this person had it open. */
+let theirs: string | null
 beforeEach(async () => {
   clearScreen()
   asked = []
   working = []
+  theirs = null
   phone.store = {
-    agent: () => null, conversation: () => null, name: () => 'Me', phase: 'live', serves: () => true,
+    agent: () => null, conversation: () => null, name: (id: string) => (id === 'me' ? 'Me' : 'Bia'), phase: 'live', serves: () => true,
     launch: (work: () => Promise<void>) => void working.push(work()),
   }
   shelf = new MemoryShelf({
     you: 'me',
     request: async (method, params = {}) => {
-      if (method === 'agentMemories') return { memories: [memory('m1', 'We open\n at nine', true), memory('m2', 'Not mine', false), memory('m3', 'Closed on Monday', true)], more: false }
+      const last = { ...memory('m3', theirs ?? 'Closed on Monday', true) as object, ...(theirs === null ? {} : { editedBy: 'bia', editedAt: 2 }) }
+      if (method === 'agentMemories') return { memories: [memory('m1', 'We open\n at nine', true), memory('m2', 'Not mine', false), last], more: false }
       asked.push([method, params])
+      if (theirs !== null && params.was !== theirs) throw new Refusal('changed', false, 'changed')
       return null
     },
   })
@@ -65,7 +70,7 @@ test('one is deleted only after the person says yes', async () => {
   buttons('Apagar')[1]!.props.onClick!()
   screen().find((p) => p.type === 'Confirm')!.props.onConfirm!()
   await Promise.all(working)
-  expect(asked).toEqual([['removeAgentMemory', { id: 'm3' }]])
+  expect(asked).toEqual([['removeAgentMemory', { id: 'm3', was: 'Closed on Monday' }]])
 })
 
 test('the editor takes as much as the server does, and changes the one it was opened for', async () => {
@@ -75,5 +80,43 @@ test('the editor takes as much as the server does, and changes the one it was op
   field.onValueChange!(' Closed on Friday ')
   screen().find((p) => p.type === 'FormSheet')!.props.onConfirm!()
   await Promise.all(working)
-  expect(asked).toEqual([['editAgentMemory', { id: 'm3', text: 'Closed on Friday' }]])
+  expect(asked).toEqual([['editAgentMemory', { id: 'm3', text: 'Closed on Friday', was: 'Closed on Monday' }]])
+})
+
+afterEach(() => { vi.useRealTimers() })
+const words = (): string => JSON.stringify(screen().map((p) => p.props.text ?? p.props.children ?? null))
+
+test('someone else first: the editor stays with what was typed, says who and what, and saves over that', async () => {
+  vi.useFakeTimers()
+  buttons('Editar')[1]!.props.onClick!()
+  screen().find((p) => p.type === 'FormField')!.props.onValueChange!('Closed on Friday')
+  theirs = 'Closed on Sunday'
+  screen().find((p) => p.type === 'FormSheet')!.props.onConfirm!()
+  await vi.advanceTimersByTimeAsync(MemoryShelf.BEAT)
+  await Promise.all(working)
+  expect(words()).toContain('Bia mudou esta memória')
+  expect(words()).toContain('Closed on Sunday')
+  expect(screen().find((p) => p.type === 'FormField')!.props.value).toBe('Closed on Friday')
+  screen().find((p) => p.type === 'FormSheet')!.props.onConfirm!()
+  await Promise.all(working)
+  expect(asked.map(([, p]) => (p as { was: string }).was)).toEqual(['Closed on Monday', 'Closed on Sunday'])
+  expect(screen().some((p) => p.type === 'FormSheet')).toBe(false)
+})
+
+test('someone else first: the question comes back with the new words before anything goes', async () => {
+  vi.useFakeTimers()
+  const question = () => screen().find((p) => p.type === 'Confirm')
+  buttons('Apagar')[1]!.props.onClick!()
+  theirs = 'Closed on Sunday'
+  const { onDismiss, onConfirm } = question()!.props
+  onDismiss!()
+  onConfirm!()
+  expect(question()).toBeUndefined()
+  await vi.advanceTimersByTimeAsync(MemoryShelf.BEAT)
+  await Promise.all(working)
+  expect(question()!.props.message).toContain('Bia mudou esta memória')
+  expect(question()!.props.message).toContain('Closed on Sunday')
+  question()!.props.onConfirm!()
+  await Promise.all(working)
+  expect(asked.map(([method, p]) => [method, (p as { was: string }).was])).toEqual([['removeAgentMemory', 'Closed on Monday'], ['removeAgentMemory', 'Closed on Sunday']])
 })

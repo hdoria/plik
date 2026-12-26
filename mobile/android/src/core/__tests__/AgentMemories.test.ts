@@ -1,8 +1,13 @@
-import { describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { MemoryShelf } from '../AgentMemories'
 import type { JSON } from '../Models'
 
-type Call = { method: string; params: Record<string, JSON>; answer: (json?: JSON) => void; refuse: (why: string) => void }
+type Call = { method: string; params: Record<string, JSON>; answer: (json?: JSON) => void; refuse: (why: string) => void; no: (code: string | null) => void; lose: () => void }
+
+/** What the Store throws: the server's no with its code, or no answer at all. */
+class No extends Error {
+  constructor(why: string, readonly offline: boolean, readonly code: string | null) { super(why) }
+}
 
 /** The server, answering each call only when the test says so. */
 class Server {
@@ -10,7 +15,7 @@ class Server {
   readonly calls: Call[] = []
   request(method: string, params: Record<string, JSON> = {}): Promise<JSON | null> {
     return new Promise((resolve, reject) => {
-      this.calls.push({ method, params, answer: (json = null) => resolve(json), refuse: (why) => reject(new Error(why)) })
+      this.calls.push({ method, params, answer: (json = null) => resolve(json), refuse: (why) => reject(new Error(why)), no: (code) => reject(new No(`no: ${code}`, false, code)), lose: () => reject(new No('no answer', true, null)) })
     })
   }
   get names(): string[] {
@@ -103,7 +108,7 @@ describe('what agents keep of the conversations', () => {
   test('deleting asks by the id and reads the list again', async () => {
     const { server, shelf, one } = await shelfWith(memory('m1'), memory('m2'))
     const removing = shelf.remove(one('m1'))
-    expect(server.calls.map((c) => [c.method, c.params])).toEqual([['removeAgentMemory', { id: 'm1' }]])
+    expect(server.calls.map((c) => [c.method, c.params])).toEqual([['removeAgentMemory', { id: 'm1', was: 'words of m1' }]])
     server.calls[0].answer()
     await settle()
     expect(ids(shelf)).toEqual(['m2'])
@@ -130,7 +135,7 @@ describe('what agents keep of the conversations', () => {
   test('new words go to the server, and show even when the list cannot be read again', async () => {
     const { server, shelf, one } = await shelfWith(memory('m1', { used: false }))
     const editing = shelf.edit(one('m1'), 'other words')
-    expect([server.calls[0].method, server.calls[0].params]).toEqual(['editAgentMemory', { id: 'm1', text: 'other words' }])
+    expect([server.calls[0].method, server.calls[0].params]).toEqual(['editAgentMemory', { id: 'm1', text: 'other words', was: 'words of m1' }])
     server.calls[0].answer()
     await settle()
     server.calls[1].refuse('offline')
@@ -219,5 +224,144 @@ describe('what agents keep of the conversations', () => {
     await removing
     expect(seen.at(-1)).toBe(false)
     stop()
+  })
+})
+
+describe('one that someone else changed meanwhile', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+  const beat = async () => { await settle(); await vi.advanceTimersByTimeAsync(MemoryShelf.BEAT); await settle() }
+  const theirs = (id: string, text = 'theirs') => memory(id, { text, editedBy: 'bia', editedAt: 9 })
+
+  /** Edits m1 as `text` over what is open, and `answer` is how the server ends it before the list is read again. */
+  async function editing(answer: (call: Call) => void, then: (read: Call) => void) {
+    const made = await shelfWith(memory('m1'), memory('m2'))
+    made.shelf.editing = made.one('m1')
+    const end = made.shelf.edit(made.shelf.editing!, 'mine').then((v) => v, (e: Error) => e.message)
+    answer(made.server.calls[0])
+    await settle()
+    then(made.server.calls[1])
+    return { ...made, end }
+  }
+
+  test('is shown as it is now, with nothing saved, and the next save goes over those words', async () => {
+    const { server, shelf, end } = await editing((c) => c.no('changed'), (read) => read.answer(list(theirs('m1'), memory('m2'))))
+    await beat()
+    expect(await end).toBe(false)
+    expect([shelf.changedSince, shelf.editing?.text, shelf.editing?.by, shelf.busy('m1')]).toEqual([true, 'theirs', 'bia', false])
+    const again = shelf.edit(shelf.editing!, 'mine')
+    expect(server.calls[2].params).toEqual({ id: 'm1', text: 'mine', was: 'theirs' })
+    server.calls[2].answer()
+    await settle()
+    server.calls[3].answer(list(memory('m1', { text: 'mine' })))
+    expect(await again).toBe(true)
+  })
+
+  test('takes no tap meant for the save before it: the form is held until its words had time to show', async () => {
+    const { server, shelf, end } = await editing((c) => c.no('changed'), (read) => read.answer(list(theirs('m1'))))
+    await settle()
+    expect([shelf.busy('m1'), shelf.changedSince]).toEqual([true, false])
+    expect(await shelf.edit(shelf.editing!, 'mine')).toBe(false)
+    await beat()
+    await end
+    expect(server.names).toEqual(['editAgentMemory', 'agentMemories'])
+  })
+
+  test('is not gone over when its new words could not be read', async () => {
+    const { server, shelf, end } = await editing((c) => c.no('changed'), (read) => read.lose())
+    expect(await end).toBe('no: changed')
+    expect([shelf.changedSince, shelf.editing?.text]).toEqual([false, 'words of m1'])
+    void shelf.edit(shelf.editing!, 'mine')
+    expect(server.calls[2].params).toEqual({ id: 'm1', text: 'mine', was: 'words of m1' })
+  })
+
+  test('an empty text is sent as what was read, never left out', async () => {
+    const { server, shelf, one } = await shelfWith(memory('m1', { text: '' }))
+    void shelf.edit(one('m1'), 'mine')
+    expect(server.calls[0].params).toEqual({ id: 'm1', text: 'mine', was: '' })
+  })
+
+  test('a lost answer is neither a no nor a change of someone else, whatever the list says', async () => {
+    const { shelf, end } = await editing((c) => c.lose(), (read) => read.answer(list(theirs('m1'))))
+    await beat()
+    expect(await end).toBe('no answer')
+    expect([shelf.changedSince, shelf.editing?.text]).toEqual([false, 'words of m1'])
+  })
+
+  test('a lost answer whose words are there was kept', async () => {
+    const { end } = await editing((c) => c.lose(), (read) => read.answer(list(memory('m1', { text: 'mine', editedBy: 'me', editedAt: 9 }))))
+    expect(await end).toBe(true)
+  })
+
+  test('a lost answer with the list lost too says nothing was heard', async () => {
+    const { end } = await editing((c) => c.lose(), (read) => read.lose())
+    expect(await end).toBe('no answer')
+  })
+
+  /** Deletes m1, as the question does: it closes, and then asks the server. */
+  async function removing(answer: (call: Call) => void) {
+    const made = await shelfWith(memory('m1'), memory('m2'))
+    const end = made.shelf.remove(made.one('m1')).then((v) => v, (e: Error) => e.message)
+    answer(made.server.calls[0])
+    await settle()
+    return { ...made, end }
+  }
+
+  test('is asked about again before it is deleted, over the words there now', async () => {
+    const { server, shelf, end } = await removing((c) => c.no('changed'))
+    server.calls[1].answer(list(theirs('m1'), memory('m2')))
+    await beat()
+    expect(await end).toBe(false)
+    expect([shelf.changedSince, shelf.removing?.text]).toEqual([true, 'theirs'])
+    const { removing: now } = shelf
+    shelf.removing = null
+    expect(shelf.changedSince).toBe(false)
+    void shelf.remove(now!)
+    expect(server.calls[2].params).toEqual({ id: 'm1', was: 'theirs' })
+  })
+
+  test('does not take the place of what the person opened since', async () => {
+    const { server, shelf, one, end } = await removing((c) => c.no('changed'))
+    shelf.editing = one('m2')
+    server.calls[1].answer(list(theirs('m1'), memory('m2')))
+    await beat()
+    expect(await end).toBe('no: changed')
+    expect([shelf.editing?.id, shelf.removing, shelf.changedSince]).toEqual(['m2', null, false])
+  })
+
+  test('already deleted by someone else, it is deleted', async () => {
+    const { server, shelf, end } = await removing((c) => c.no('not-found'))
+    server.calls[1].lose()
+    expect(await end).toBe(true)
+    expect(ids(shelf)).toEqual(['m2'])
+  })
+
+  test('a deletion whose answer was lost is told by the whole list, and by nothing less', async () => {
+    const gone = await removing((c) => c.lose())
+    gone.server.calls[1].answer(list(memory('m2')))
+    expect(await gone.end).toBe(true)
+    const part = await removing((c) => c.lose())
+    part.server.calls[1].answer({ memories: [memory('m2')], more: true })
+    expect(await part.end).toBe('no answer')
+  })
+
+  test('changed while this person was being taken out of the conversation, its words do not come', async () => {
+    const { server, shelf, end } = await removing((c) => c.no('changed'))
+    server.calls[1].answer(list(theirs('m1'), memory('m2')))
+    await settle()
+    void shelf.left('c')
+    await beat()
+    expect(await end).toBe('no: changed')
+    expect([shelf.removing, shelf.changedSince]).toEqual([null, false])
+  })
+
+  test('signed out before it is told, it says nothing to whoever comes after', async () => {
+    const { server, shelf, end } = await removing((c) => c.no('changed'))
+    server.calls[1].answer(list(theirs('m1')))
+    await settle()
+    shelf.forget()
+    await beat()
+    expect(await end).toBe(false)
+    expect([shelf.removing, shelf.changedSince, shelf.list]).toEqual([null, false, null])
   })
 })

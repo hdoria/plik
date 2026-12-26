@@ -64,7 +64,7 @@ What an agent already said, or the AI service already received, stays as it is. 
 
 ```sh
 npx vitest run test/tool-proposals.test.ts test/postgres-tool-approvals-ui.test.tsx
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-memories.test.ts test/postgres-agent-memory-changes.test.ts --maxWorkers=1
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-memories.test.ts test/postgres-agent-memory-changes.test.ts test/postgres-phone-memories.test.ts --maxWorkers=1
 ```
 
 The second one needs Docker. The AI service in it is simulated.
