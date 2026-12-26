@@ -6,16 +6,24 @@ import { once } from "node:events";
 import { createServer, IncomingMessage, request as requestTo } from "node:http";
 import type { ClientRequest, Server } from "node:http";
 import type { Socket } from "node:net";
-import { json } from "node:stream/consumers";
+import { json, text } from "node:stream/consumers";
+import { setTimeout as pause } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RunnerLine } from "../src/core/runners/line.ts";
+import type { Reach } from "../src/core/runners/line.ts";
 import { Runners } from "../src/core/runners/runners.ts";
 import { serve } from "../src/runner/serve.ts";
 import type { ServeOptions } from "../src/runner/serve.ts";
-import type { JobRequest } from "../src/runner/wire.ts";
-import { JobError, nextOf, serverUrl, WIRE } from "../src/runner/wire.ts";
+import type { Got, JobRequest, Question } from "../src/runner/wire.ts";
+import {
+  JobError,
+  nextOf,
+  questionOf,
+  serverUrl,
+  WIRE,
+} from "../src/runner/wire.ts";
 import { answerRunner } from "../src/server/runner-door.ts";
 import { FakeBox } from "./helpers/fake-box";
 
@@ -41,8 +49,9 @@ const run = (env: string, command: string): JobRequest => ({
   timeoutMs: 5000,
 });
 
+// For longer than any test: nothing ends here because its time ran out.
 const ask = async (line: RunnerLine, request: JobRequest, data?: Uint8Array) =>
-  await line.ask(request, "code", { data, ms: 5000 });
+  await line.ask(request, "code", { data, ms: LIFE });
 
 // On a busy machine too.
 const soon = async (seen: () => Promise<void> | void): Promise<void> => {
@@ -136,6 +145,21 @@ describe("a runner connected to a server", () => {
     });
     return line;
   };
+  const reaching = async (
+    reach: Reach,
+    o?: Partial<ServeOptions>
+  ): Promise<{ box: FakeBox; line: RunnerLine }> => {
+    start(boxes, KEY, o);
+    const line = await connected();
+    const request = { ...open("one"), network: true } as const;
+    await line.ask(request, "code", { ms: 5000, reach });
+    const box = boxes.find(({ env }) => env === "one");
+    if (box === undefined) {
+      throw new Error("No box");
+    }
+    return { box, line };
+  };
+
   beforeEach(async () => {
     runners = new Runners();
     boxes = [new FakeBox("1"), new FakeBox("2")];
@@ -146,6 +170,7 @@ describe("a runner connected to a server", () => {
     gate = Promise.resolve();
     hungUp = 0;
     const door = {
+      server: "https://popos.example/team",
       bodyMs: 1000,
       runnerOf: async (key: string) => {
         looked += 1;
@@ -164,7 +189,10 @@ describe("a runner connected to a server", () => {
         res.writeHead(503).end();
         return;
       }
-      void answerRunner(door, req, res, at);
+      // As the installation's server does.
+      answerRunner(door, req, res, at).catch(() => {
+        res.writeHead(503).end();
+      });
     });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -394,6 +422,12 @@ describe("a runner connected to a server", () => {
       400,
       '{"boxes":[]}',
     ],
+    [
+      "something else than what it got",
+      { authorization: `Bearer ${KEY}`, [WIRE.who]: "me" },
+      400,
+      '{"boxes":[],"got":{"jobs":["a"]},"hold":[]}',
+    ],
   ])(
     "turns away a request with %s",
     async (_what, headers, status, body = '{"boxes":"all","hold":[]}') => {
@@ -533,22 +567,24 @@ describe("a runner connected to a server", () => {
     expect(runners.stopped).toBeTruthy();
   });
 
-  it("ends an environment when the answer that said so is lost on its way", async () => {
-    let lose = false;
+  // Something on the way that can take the whole answer to a question, so the
+  // server sent it, and then hang up on the link.
+  const losing = async () => {
+    // How long the one it lost was. -1: none yet.
+    const way = { lose: false, lost: -1 };
     const between = createServer((req, res) => {
       const { headers, method } = req;
       const on = requestTo(
         new URL(req.url ?? "/", url),
         { headers, method },
         (answer) => {
-          answer.once("end", () => {
-            if (lose && req.url === "/runner/next") {
-              lose = false;
+          if (way.lose && req.url === "/runner/next") {
+            way.lose = false;
+            void (async () => {
+              const whole = await text(answer);
+              way.lost = whole.length;
               res.destroy();
-            }
-          });
-          if (lose && req.url === "/runner/next") {
-            answer.resume();
+            })();
             return;
           }
           res.writeHead(answer.statusCode ?? 502, answer.headers);
@@ -565,20 +601,101 @@ describe("a runner connected to a server", () => {
     const at = between.address();
     const port = typeof at === "object" ? at?.port : undefined;
     const stop = start(boxes, KEY, {
+      times: { firstMs: 10 },
       url: new URL(`http://127.0.0.1:${port}/`),
     });
-    const line = await connected();
+    const over = (): void => {
+      stop.abort();
+      between.closeAllConnections();
+      between.close();
+    };
+    // It heard the first answer, so the next one is what a test asks for.
+    await soon(() => {
+      expect(said).toContain("Connected to the server");
+    });
+    return { line: await connected(), over, way };
+  };
+
+  it("ends an environment when the answer that said so is lost on its way", async () => {
+    const { line, over, way } = await losing();
     await ask(line, open("one"));
     expect(openIn(boxes)).toStrictEqual(["one"]);
-    lose = true;
+    way.lose = true;
     line.close("one");
     await soon(() => {
       expect(openIn(boxes)).toStrictEqual([]);
     });
-    expect(lose).toBeFalsy();
-    stop.abort();
-    between.closeAllConnections();
-    between.close();
+    expect(way.lose).toBeFalsy();
+    over();
+  });
+
+  // The server's system takes the shorter ones whole on every platform, and any
+  // of them on Windows, so nothing there breaks off.
+  it.each([
+    ["300 bytes", 300],
+    ["100 kB", 100_000],
+    ["1 MB", 1_000_000],
+  ])(
+    "fails at once what was lost on its way in an answer of %s",
+    async (_long, size) => {
+      const { line, over, way } = await losing();
+      await ask(line, open("one"));
+      way.lose = true;
+      const each = Math.min(size, 50_000);
+      const went = await Promise.all(
+        Array.from(
+          { length: size / each },
+          async () => await problem(ask(line, run("one", "x".repeat(each))))
+        )
+      );
+      expect(new Set(went)).toStrictEqual(new Set(["not-open"]));
+      expect(way.lost).toBeGreaterThan(size);
+      await soon(() => {
+        expect(openIn(boxes)).toStrictEqual([]);
+      });
+      // It was not sent again, and the link goes on with the next.
+      await ask(line, open("two"));
+      await ask(line, run("two", "hello"));
+      expect(boxes.flatMap(({ ran }) => ran)).toStrictEqual(["hello"]);
+      over();
+    }
+  );
+
+  it("fails at once the opening of an environment that was lost on its way", async () => {
+    const { line, over, way } = await losing();
+    way.lose = true;
+    await expect(problem(ask(line, open("one")))).resolves.toBe("not-open");
+    expect(boxes.flatMap(({ opened }) => opened)).not.toContain("one");
+    over();
+  });
+
+  it("goes on with what arrived, once, while other questions come and go", async () => {
+    const { line, over, way } = await losing();
+    await ask(line, open("one"));
+    const long = hears(problem(ask(line, run("one", "wait"))));
+    await soon(() => {
+      expect(boxes.some(({ busy }) => busy)).toBeTruthy();
+    });
+    await ask(line, open("two"));
+    await ask(line, run("two", "hello"));
+    // One of another environment is lost, and only that one ends.
+    way.lose = true;
+    await expect(problem(ask(line, run("two", "lost")))).resolves.toBe(
+      "not-open"
+    );
+    await soon(() => {
+      expect(openIn(boxes)).toStrictEqual(["one"]);
+    });
+    expect(long).not.toHaveBeenCalled();
+    expect(boxes.flatMap(({ ran }) => ran).toSorted()).toStrictEqual([
+      "hello",
+      "wait",
+    ]);
+    line.close("one");
+    await soon(() => {
+      expect(long).toHaveBeenCalledWith("not-open");
+    });
+    over();
   });
 
   it("takes its key nowhere the server sends it", async () => {
@@ -611,14 +728,173 @@ describe("a runner connected to a server", () => {
   });
 
   // A link that keeps to no rule but its key.
+  describe("with a network", () => {
+    it("asks the server about each place, and tells what was refused", async () => {
+      const reach = vi.fn<Reach>(async ({ port }) =>
+        port === "22" ? "port" : "yes"
+      );
+      const { box, line } = await reaching(reach, {
+        lookup: async () =>
+          await Promise.resolve([{ address: "93.184.216.34", family: 4 }]),
+      });
+      expect(box.network).toBeTruthy();
+      await expect(box.wants("example.com:22")).resolves.toBe("403");
+      // A yes of the server's opens nothing of the runner's own network.
+      await expect(box.wants("10.0.0.7:443")).resolves.toBe("403");
+      await expect(box.wants("169.254.169.254:80")).resolves.toBe("403");
+      expect(reach.mock.calls.map(([{ href }]) => href)).toStrictEqual([
+        "https://example.com:22/",
+        "https://10.0.0.7/",
+        "http://169.254.169.254/",
+      ]);
+      const done = await ask(line, run("one", "hello"));
+      expect(done.refused).toStrictEqual([
+        { place: "example.com:22", why: "port" },
+        { place: "10.0.0.7", why: "inside" },
+        { place: "169.254.169.254", why: "inside" },
+      ]);
+      // Told once.
+      const again = await ask(line, run("one", "hello"));
+      expect(again.refused).toStrictEqual([]);
+    });
+
+    it("keeps the code from the server, by either name, and from what was named", async () => {
+      const asked: string[] = [];
+      const { box, line } = await reaching(async () => "yes", {
+        lookup: async (host) => {
+          asked.push(host);
+          const own = host === "127.0.0.1" ? "93.184.216.34" : "93.184.216.35";
+          return await Promise.resolve([{ address: own, family: 4 }]);
+        },
+        refused: [["93.184.217.0", 24]],
+      });
+      const places = ["93.184.216.34", "93.184.216.35", "93.184.217.9"];
+      for (const place of places) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await expect(box.wants(`${place}:443`)).resolves.toBe("403");
+      }
+      const { refused } = await ask(line, run("one", "hello"));
+      expect(refused).toStrictEqual(
+        places.map((place) => ({ place, why: "inside" }))
+      );
+      expect(new Set(asked)).toStrictEqual(
+        new Set(["127.0.0.1", "popos.example"])
+      );
+    });
+
+    it("has no way out left when it ends", async () => {
+      const { box, line } = await reaching(async () => "yes");
+      const code = await box.calls();
+      line.close("one");
+      await expect(text(code)).resolves.toBe("");
+    });
+
+    it("closes for good with an environment whose work was lost on its way", async () => {
+      const { line, over, way } = await losing();
+      const request = { ...open("one"), network: true } as const;
+      const reach = vi.fn<Reach>(async () => await Promise.resolve("yes"));
+      await line.ask(request, "code", { ms: 5000, reach });
+      const box = boxes.find(({ env }) => env === "one");
+      if (box === undefined) {
+        throw new Error("No box");
+      }
+      const code = await box.calls();
+      way.lose = true;
+      await expect(problem(ask(line, run("one", "x")))).resolves.toBe(
+        "not-open"
+      );
+      await expect(text(code)).resolves.toBe("");
+      await soon(() => {
+        expect(openIn(boxes)).toStrictEqual([]);
+      });
+      const { outs } = box;
+      // Longer than the link waits before it asks for a call again.
+      await pause(700);
+      expect(box.outs).toBe(outs);
+      expect(boxes.flatMap(({ ran }) => ran)).toStrictEqual([]);
+      over();
+    });
+
+    it("never opens for an environment given up on while it opened", async () => {
+      const held = new AbortController();
+      for (const box of boxes) {
+        const opens = box.open.bind(box);
+        vi.spyOn(box, "open").mockImplementation(async (env, ...o) => {
+          await opens(env, ...o);
+          if (env === "one") {
+            await once(held.signal, "abort");
+          }
+        });
+      }
+      start();
+      const line = await connected();
+      const request = { ...open("one"), network: true } as const;
+      const opened = problem(ask(line, request));
+      await soon(() => {
+        expect(openIn(boxes)).toStrictEqual(["one"]);
+      });
+      line.close("one");
+      await expect(opened).resolves.toBe("not-open");
+      // By now the link has heard.
+      await ask(line, open("two"));
+      held.abort();
+      await soon(() => {
+        expect(openIn(boxes)).toStrictEqual(["two"]);
+      });
+      expect(boxes.map(({ outs }) => outs)).toStrictEqual([0, 0]);
+    });
+
+    it("tells once what was refused, however often it has to say it", async () => {
+      const { box, line } = await reaching(async () => "port");
+      await expect(box.wants("example.com:22")).resolves.toBe("403");
+      missed = 1;
+      const { refused } = await ask(line, run("one", "hello"));
+      expect(missed).toBe(0);
+      expect(refused).toStrictEqual([{ place: "example.com:22", why: "port" }]);
+      const again = await ask(line, run("one", "hello"));
+      expect(again.refused).toStrictEqual([]);
+      expect(box.ran).toStrictEqual(["hello", "hello"]);
+    });
+
+    it("is not looked after when it has none", async () => {
+      start();
+      const line = await connected();
+      await ask(line, open("one"));
+      await ask(line, run("one", "hello"));
+      expect(boxes.map(({ outs }) => outs)).toStrictEqual([0, 0]);
+    });
+
+    it("goes nowhere while the server doesn't say", async () => {
+      const { box } = await reaching(async () => {
+        await Promise.resolve();
+        throw new Error("The database is away");
+      });
+      await expect(box.wants("example.com:443")).resolves.toBe("502");
+    });
+  });
+
   describe("facing a link of someone else's making", () => {
     const state = [{ kind: "code", name: "1", standing: "closed" }];
-    const question = async () => {
+    // Without got, as a link from before it said so.
+    const question = async (got?: Got) => {
       const res = await post(
         "runner/next",
-        JSON.stringify({ boxes: state, hold: [] })
+        JSON.stringify({ boxes: state, got, hold: [] })
       );
       return nextOf(await res.json());
+    };
+    const opens = async (line: RunnerLine, reach?: Reach): Promise<void> => {
+      const opened = problem(
+        line.ask(
+          open("one"),
+          "code",
+          reach ? { ms: 5000, reach } : { ms: 5000 }
+        )
+      );
+      const first = await question();
+      const answer = `runner/answer?job=${first?.jobs[0]?.id}`;
+      await expect(statusOf(answer, '{"ok":true}')).resolves.toBe(204);
+      await expect(opened).resolves.toBe("none");
     };
     // An environment open on it, and the next job it was given.
     const given = async (
@@ -627,16 +903,91 @@ describe("a runner connected to a server", () => {
     ): Promise<{ id: string; line: RunnerLine; went: Promise<string> }> => {
       await question();
       const line = runners.line("runner");
-      const opened = problem(ask(line, open("one")));
-      const first = await question();
-      const answer = `runner/answer?job=${first?.jobs[0]?.id}`;
-      await expect(statusOf(answer, '{"ok":true}')).resolves.toBe(204);
-      await expect(opened).resolves.toBe("none");
+      await opens(line);
       const went = problem(ask(line, job, data));
       const second = await question();
       return { id: second?.jobs[0]?.id ?? "", line, went };
     };
     const get: JobRequest = { env: "one", most: 10, op: "get", path: "f" };
+
+    it("says where an environment may go only to the link that has it", async () => {
+      const place = JSON.stringify({ host: "example.com", port: 443 });
+      await question();
+      await opens(runners.line("runner"), async ({ hostname }) =>
+        hostname === "example.com" ? "yes" : "list"
+      );
+      const res = await post("runner/reach?env=one", place);
+      await expect(res.json()).resolves.toStrictEqual({
+        may: "yes",
+        server: "popos.example",
+      });
+      const path = "runner/reach?env=one";
+      await expect(statusOf("runner/reach?env=two", place)).resolves.toBe(404);
+      await expect(statusOf("runner/reach", place)).resolves.toBe(404);
+      const other = await fetch(new URL(path, url), {
+        body: place,
+        headers: { ...headersOf(), [WIRE.who]: "another" },
+        method: "POST",
+      });
+      expect(other.status).toBe(404);
+      for (const bad of [
+        "",
+        "[]",
+        '{"host":"example.com"}',
+        '{"host":"example.com","port":"443"}',
+        '{"host":"example.com/a","port":443}',
+        JSON.stringify({ host: "x".repeat(3000), port: 443 }),
+      ]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await expect(statusOf(path, bad)).resolves.toBe(400);
+      }
+    });
+
+    it("says nothing of a place once the environment ended", async () => {
+      const held = new AbortController();
+      const line = runners.line("runner");
+      await question();
+      const reach = vi.fn<Reach>(async () => {
+        await once(held.signal, "abort");
+        return "yes";
+      });
+      await opens(line, reach);
+      const place = JSON.stringify({ host: "example.com", port: 443 });
+      const status = statusOf("runner/reach?env=one", place);
+      await soon(() => {
+        expect(reach).toHaveBeenCalledOnce();
+      });
+      line.close("one");
+      held.abort();
+      await expect(status).resolves.toBe(404);
+    });
+
+    it("goes on saying where code may go after a question that came late", async () => {
+      const line = runners.line("runner");
+      await question();
+      await opens(line, async () => await Promise.resolve("yes"));
+      const went = hears(problem(ask(line, run("one", "wait"))));
+      const next = await question({ jobs: [], nth: 5 });
+      expect(next?.jobs).toHaveLength(1);
+      // The one before it, and the same one again: neither knows of that job.
+      for (const nth of [4, 5]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await expect(question({ jobs: [], nth })).resolves.toStrictEqual({
+          hold: ["one"],
+          jobs: [],
+        });
+      }
+      expect(went).not.toHaveBeenCalled();
+      const place = JSON.stringify({ host: "example.com", port: 443 });
+      await expect(statusOf("runner/reach?env=one", place)).resolves.toBe(200);
+    });
+
+    it("lets one with no network go nowhere", async () => {
+      await question();
+      await opens(runners.line("runner"));
+      const place = JSON.stringify({ host: "example.com", port: 443 });
+      await expect(statusOf("runner/reach?env=one", place)).resolves.toBe(404);
+    });
 
     it("reads one answer to a job at a time, and another when that one broke off", async () => {
       const { id, line, went } = await given(get);
@@ -730,17 +1081,27 @@ describe("a runner connected to a server", () => {
     it("ends what it was asked when the question broke off on the way back", async () => {
       const { asking, jobs } = await flooded();
       asking.destroy();
+      await expect(question({ jobs: [], nth: 1 })).resolves.toStrictEqual({
+        hold: [],
+        jobs: [],
+      });
       const went = await Promise.all(jobs);
       expect(new Set(went)).toStrictEqual(new Set(["not-open"]));
     });
 
-    // As before Node 24.20 and 26.7, whichever runs this. Windows takes a whole
-    // answer at once, however long, so there it is never cut off midway.
-    it.skipIf(process.platform === "win32")(
-      "ends it too where an answer cut off midway counts as written",
-      async () => {
+    // Before the link asks again. Counted as written: as before Node 24.20 and
+    // 26.7, whichever runs this. Windows takes a whole answer at once, however
+    // long, so there it is never cut off midway.
+    it.skipIf(process.platform === "win32").each([
+      ["", false],
+      [" and counted as written", true],
+    ])(
+      "ends it by itself when the answer was cut off midway%s",
+      async (_how, written) => {
         server.prependListener("request", (_req, res) => {
-          Object.defineProperty(res, "writableFinished", { value: true });
+          if (written) {
+            Object.defineProperty(res, "writableFinished", { value: true });
+          }
         });
         const { asking, jobs } = await flooded();
         asking.destroy();
@@ -1114,6 +1475,123 @@ describe("the server's side of a line", () => {
     expect(after).toStrictEqual({ hold: [], jobs: [] });
   });
 
+  const got = (nth: number, ...jobs: string[]) => ({
+    ...says("one"),
+    got: { jobs, nth },
+  });
+  // An environment open on it, by a link that says what it got.
+  const opened = async (): Promise<RunnerLine> => {
+    const line = new RunnerLine(vi.fn<() => void>());
+    await line.next("me", { ...says(), got: { jobs: [], nth: 1 } }, never);
+    const asked = ask(line, open("one"));
+    const next = await line.next("me", got(2), never);
+    line.answered(next?.jobs[0]?.id ?? "", {});
+    await asked;
+    return line;
+  };
+  // The next job it is given, and how it goes, once it does.
+  const handed = async (line: RunnerLine, question: Question) => {
+    const went = hears(problem(ask(line, run("one", "x"))));
+    const { jobs } = (await line.next("me", question, never)) ?? {};
+    expect(jobs).toHaveLength(1);
+    return { id: jobs?.[0]?.id ?? "", went };
+  };
+
+  it("fails what a link says it did not get, and nothing else", async () => {
+    const line = await opened();
+    // It was already answered, so the environment is there all the same.
+    const { id, went } = await handed(line, got(3));
+    // Another question got lost, and this one says the same of the last answer.
+    void line.next("me", got(5, id), never);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(went).not.toHaveBeenCalled();
+    // Said once: it is never asked about again.
+    const lost = await handed(line, got(6));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(went).not.toHaveBeenCalled();
+    await expect(
+      line.next("me", got(7, id, "someone-else"), never)
+    ).resolves.toStrictEqual({ hold: [], jobs: [] });
+    expect(lost.went).toHaveBeenCalledWith("not-open");
+  });
+
+  it("believes nothing a question says that is read after a later one", async () => {
+    const line = await opened();
+    const { id, went } = await handed(line, got(5));
+    const waiting = hears(line.next("me", got(6, id), never));
+    // Both the one asked before it and the same one a second time.
+    await expect(
+      Promise.all([4, 6].map(async (n) => await line.next("me", got(n), never)))
+    ).resolves.toStrictEqual([
+      { hold: ["one"], jobs: [] },
+      { hold: ["one"], jobs: [] },
+    ]);
+    expect(went).not.toHaveBeenCalled();
+    // The one still being asked keeps its turn.
+    expect(waiting).not.toHaveBeenCalled();
+    void problem(ask(line, run("one", "y")));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(waiting).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jobs: [expect.objectContaining({ command: "y" })],
+      })
+    );
+    // Read late now, after a job it can't know of.
+    await line.next("me", got(5, id), never);
+    expect(line.holds("one")).toBeTruthy();
+  });
+
+  it("waits for the time of a job when its link doesn't say what it got", async () => {
+    const line = await up();
+    const asked = hears(problem(line.ask(open("one"), "code", { ms: 10_000 })));
+    await line.next("me", says(), never);
+    void line.next("me", says("one"), never);
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(asked).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(asked).toHaveBeenCalledWith("timeout");
+  });
+
+  it("lets a link say nothing of what another runner was given", async () => {
+    const [mine, other] = [await opened(), await opened()];
+    const kept = await handed(other, got(3));
+    const lost = await handed(mine, got(3));
+    await mine.next("me", got(4, kept.id), never);
+    void other.next("me", got(4, kept.id), never);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(lost.went).toHaveBeenCalledWith("not-open");
+    expect(kept.went).not.toHaveBeenCalled();
+    expect(other.holds("one")).toBeTruthy();
+  });
+
+  it("starts over with a link that comes after", async () => {
+    const line = await opened();
+    const { went } = await handed(line, got(9));
+    line.end();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(went).toHaveBeenCalledWith("away");
+    // Counting from the start, with ids nobody here knows.
+    await line.next("back", { ...says(), got: { jobs: ["x"], nth: 1 } }, never);
+    const asked = hears(problem(ask(line, open("two"))));
+    const { jobs } = (await line.next("back", got(2), never)) ?? {};
+    expect(jobs).toHaveLength(1);
+    void line.next("back", got(3, jobs?.[0]?.id ?? ""), never);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("gives no more in one answer than a link may say it got", async () => {
+    const line = await opened();
+    const all = Array.from({ length: WIRE.jobs + 1 }, (_, i) => i);
+    const went = all.map((i) => hears(problem(ask(line, run("one", `${i}`)))));
+    const first = await line.next("me", got(3), never);
+    expect(first?.jobs).toHaveLength(WIRE.jobs);
+    const ids = first?.jobs.map(({ id }) => id) ?? [];
+    const rest = await line.next("me", got(4, ...ids), never);
+    expect(rest?.jobs).toMatchObject([{ command: `${WIRE.jobs}` }]);
+    expect(went.every((one) => one.mock.calls.length === 0)).toBeTruthy();
+  });
+
   it("answers at once a link that holds something else", async () => {
     const line = await up();
     void problem(line.ask(open("one"), "code", { ms: 1000 }));
@@ -1175,6 +1653,41 @@ describe("the server's side of a line", () => {
   });
 });
 
+const jobIds = (length: number): string[] =>
+  Array.from({ length }, (_, i) => `job-${i}`);
+
+describe("what a server takes from a link", () => {
+  it.each([
+    ["nothing, as a link from before it said so", undefined],
+    ["none", { jobs: [], nth: 1 }],
+    ["as many as an answer brings", { jobs: jobIds(WIRE.jobs), nth: 7 }],
+  ])("what it got: %s", (_what, got) => {
+    const said = { boxes: [], got, hold: [] };
+    expect(questionOf(said)).toStrictEqual(said);
+  });
+
+  it.each([
+    ["null", null],
+    ["a list", []],
+    ["no count of its questions", { jobs: [] }],
+    ["a count from before the first", { jobs: [], nth: 0 }],
+    ["part of a question", { jobs: [], nth: 1.5 }],
+    ["a count in words", { jobs: [], nth: "1" }],
+    ["a count too long to be exact", { jobs: [], nth: 2 ** 53 }],
+    ["no jobs", { nth: 1 }],
+    ["jobs that are not a list", { jobs: "job-1", nth: 1 }],
+    ["a job that is not an id", { jobs: [7], nth: 1 }],
+    ["an id with something else in it", { jobs: ["../a"], nth: 1 }],
+    ["an id too long", { jobs: ["a".repeat(65)], nth: 1 }],
+    [
+      "more jobs than an answer brings",
+      { jobs: jobIds(WIRE.jobs + 1), nth: 1 },
+    ],
+  ])("no question that says it got %s", (_what, got) => {
+    expect(questionOf({ boxes: [], got, hold: [] })).toBeUndefined();
+  });
+});
+
 describe("what a link takes from a server", () => {
   it.each([
     ["https://popos.example", "https://popos.example/"],
@@ -1212,6 +1725,7 @@ describe("what a link takes from a server", () => {
       { ...known, id: "b", kind: "other" },
       known,
       { env: "one", id: "c", kind: "code", op: "close" },
+      { env: "one", id: "d", kind: "code", op: "out" },
     ];
     expect(nextOf({ hold: ["one"], jobs })).toStrictEqual({
       hold: ["one"],

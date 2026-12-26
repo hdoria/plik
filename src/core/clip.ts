@@ -1,3 +1,5 @@
+export { cut } from '../shared/cut'
+
 export const NAME_CHARACTERS = 120
 export const NAME_BYTES = 200
 

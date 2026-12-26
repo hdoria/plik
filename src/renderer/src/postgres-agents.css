@@ -541,6 +541,20 @@
   width: 100%;
   resize: vertical;
 }
+/* Someone else changed it first: what it says now. */
+.agent-memory__changed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.agent-memory__changed blockquote {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--border-strong);
+  color: var(--text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .agent-memory__origin,
 .agent-memory__actions {
   display: flex;

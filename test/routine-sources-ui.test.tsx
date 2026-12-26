@@ -15,10 +15,12 @@ import type {
   Routine,
   RoutineSources,
 } from "../src/shared/types";
+import { keepFocus } from "./helpers/keep-focus";
 
 const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
+keepFocus(window);
 Object.assign(globalThis, {
   HTMLElement: window.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,
@@ -378,6 +380,34 @@ describe("what a routine can look up, on its page", () => {
       } finally {
         stop();
       }
+    }
+  );
+
+  it.each(PAGES)(
+    "keeps the keyboard at the answer that came in place of the button, on $name",
+    async ({ open }) => {
+      await open(weekly);
+      await settle(() => {
+        last().lose(new Refused("no", "not-found"));
+      });
+      const again = document.querySelector<HTMLElement>(".rt-sources button");
+      again?.focus();
+      await click(again);
+      expect(document.activeElement).toBe(again);
+      // No answer again: the same words, put there again to be heard.
+      const alert = again?.parentElement;
+      const words = alert?.firstChild;
+      await settle(() => {
+        last().lose(new Refused("no", "not-found"));
+      });
+      expect(words?.isConnected).toBeFalsy();
+      expect(alert?.textContent).toBe(failed);
+      expect(document.activeElement).toBe(again);
+      await click(again);
+      await answered({ kinds: ["wiki"] });
+      const place = document.activeElement;
+      expect(place?.getAttribute("aria-label")).toBe(word("title"));
+      expect(place?.textContent).toBe(said(word("wiki")).join(""));
     }
   );
 

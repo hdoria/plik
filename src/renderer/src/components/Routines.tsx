@@ -52,6 +52,8 @@ import {
 import { useAgentsOff } from '../agents-off'
 import { useAgentAccess, useBoardReplies } from '../postgres-agents'
 import { onPostgres, serves, serverTimeZone } from '../served'
+import { radioKeys } from '../radio-keys'
+import { useWayBack } from '../way-back'
 import { AdminOnly } from './People'
 import { applySource, OutsideSetup, RoutineOutside, sourceHint, sourceOf, SourcePicker, type Source } from './RoutineOutside'
 import { Field, Sheet, Toggle, MoreBox } from './Pages'
@@ -62,6 +64,7 @@ import { Select } from './Select'
 import { calledWords, canTurnOn, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, quietWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
 import { RoutinePrompt } from './RoutinePrompt'
 import { RoutineSources } from './RoutineSources'
+import { OlderRuns } from './OlderRuns'
 
 // Sunday first, seven separated by commas in each catalog.
 const DAYS = (): string[] => L('ui.routines.dayInitials').split(',')
@@ -125,6 +128,10 @@ export function describeRoutine(r: Pick<Routine, 'schedule' | 'trigger'>, connec
   if (t.kind === 'quiet') return capital(quietWords(t.minutes))
   return L('ui.routines.everyEveryminutesMinWhen', { everyMinutes: t.everyMinutes, connectorName, hasConnectorName: connectorName != null, tool: t.tool })
 }
+
+// How far before a week's first day its runs are read. The week is on the server's clock, up to 26 hours from this
+// page's, and the list also tells what failed in the day before now.
+const RUNS_BEFORE_WEEK = 3 * 86_400_000
 
 // The shared calendar functions read local dates. Project instants onto the server's wall clock for display,
 // keeping schedules (already in that zone) unchanged. Never send a projected timestamp back to the server.
@@ -340,7 +347,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
       }
     >
       <div className="rt-bar">
-        <div className="segmented rt-bar__views" role="radiogroup" aria-label={L('ui.routines.howToSeeThem')}>
+        <div className="segmented rt-bar__views" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.routines.howToSeeThem')}>
           {(
             [
               ['week', L('ui.routines.week')],
@@ -392,6 +399,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
           </div>
         )}
       </div>
+      <OlderRuns from={Math.min(week, startOfWeek(now)) - RUNS_BEFORE_WEEK} />
 
       {view === 'week' ? (
         <>
@@ -770,6 +778,9 @@ function Examples({ onExample }: { onExample: (ex: Example) => void }): ReactNod
 // ---------- the list ----------
 
 // What a row opens the card on: its last run, or the next one, or the routine itself.
+// One routine's runs, oldest first. They come conversation by conversation, and a routine may have moved.
+const ranOf = (runs: Occ[], id: string): Occ[] => runs.filter((o) => o.routine?.id === id).toSorted((a, b) => a.at - b.at)
+
 const occOf = (r: Routine, last: Occ | undefined, next: number | undefined): Occ =>
   last ?? { key: next ? `${r.id}-${next}` : `routine-${r.id}`, routine: r, name: r.name, agentId: r.agentId, at: next ?? 0, conversationId: r.conversationId, upcoming: !!next }
 
@@ -891,7 +902,7 @@ function RoutineList({
             {showOff &&
               off.map((r) => (
                 <div key={r.id} className="rt-row is-off">
-                  <button className="rt-row__open rt-open" onClick={(e) => onPick(occOf(r, runs.filter((o) => o.routine?.id === r.id).at(-1), undefined), nameRect(e))}>
+                  <button className="rt-row__open rt-open" onClick={(e) => onPick(occOf(r, ranOf(runs, r.id).at(-1), undefined), nameRect(e))}>
                     {who(r)}
                     <span className="rt-row__last" />
                   </button>
@@ -981,7 +992,12 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
   const r = useStore((s) => (occ.routine ? s.routines.find((x) => x.id === occ.routine!.id) : undefined))
   const agent = useStore((s) => agentById(s, occ.agentId))
   const conv = useStore((s) => s.conversations.find((c) => c.id === (r?.conversationId ?? occ.conversationId)))
-  const history = r ? runs.filter((o) => o.routine?.id === r.id) : []
+  const history = r ? ranOf(runs, r.id) : []
+  const last = history.slice(-14)
+  // On PostgreSQL the page has only some of the runs (docs/postgres-opening.md, "Older runs"): their count isn't how
+  // many times it ran.
+  const counted = history.length === 1 ? L('ui.routines.ranOnce') : L('ui.routines.ranHistorycountTimes', { historyCount: history.length })
+  const ran = access.pg ? L('ui.routines.lastRuns', { shown: last.length }) : counted
   const connector = useStore((s) => (r?.trigger?.kind === 'poll' ? s.connectors.find((c) => c.id === (r.trigger as { connectorId: string }).connectorId) : undefined))
   const [confirm, setConfirm] = useState(false)
   const mayChange = !!r && access.mayChange(r)
@@ -1065,7 +1081,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
       )}
       {history.length > 0 && (
         <div className="cal-pop__runs">
-          {history.slice(-14).map((h) => (
+          {last.map((h) => (
             <button
               key={h.key}
               className={h.status === 'working' ? 'is-live' : h.status && WAITS.has(h.status) ? 'is-wait' : h.status && OK_STATUSES.has(h.status) ? 'is-ok' : h.status ? 'is-bad' : ''}
@@ -1073,7 +1089,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
               onClick={() => go(h)}
             />
           ))}
-          <span>{history.length === 1 ? L('ui.routines.ranOnce') : L('ui.routines.ranHistorycountTimes', { historyCount: history.length })}</span>
+          <span>{ran}</span>
         </div>
       )}
       <div className="cal-pop__acts">
@@ -1149,26 +1165,39 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
   const place = room ? L('ui.routines.inRoom', { name: room.name }) : team && scope === 'channel' ? L('ui.routines.pickAChannel') : L('ui.routines.inTheDm', { name: agent?.name, hasName: agent?.name != null })
   const postsLine = team ? `${scope === 'channel' ? L('ui.routines.channels') : saved?.owner && saved.owner !== you && ownerName ? L('ui.routines.onlyForOwnername', { ownerName }) : L('ui.routines.justForMe')} · ${place}` : place
   const set = (patch: Partial<Draft>): void => onChange({ ...draft, ...patch })
+  // Another agent, or another audience, posts somewhere else; back to the one before, where it did.
+  const hadPlace = useWayBack<string>()
+  const move = (to: Pick<Partial<Draft>, 'agentId' | 'scope'>, otherwise: string): void => {
+    const had = hadPlace(`${draft.agentId} ${scope}`, draft.conversationId, `${to.agentId ?? draft.agentId} ${to.scope ?? scope}`)
+    set({ ...to, conversationId: had ?? otherwise })
+  }
   const days = draft.schedule.days
   // How a routine at a time repeats: the days of each week, once, on a date, or a day of every month.
   const mode: Repeat = draft.schedule.date !== undefined ? 'date' : draft.schedule.monthDay !== undefined ? 'month' : draft.schedule.once ? 'once' : 'week'
   // Several times a day go with a week's days and a day of the month; once and a date run at one.
   const several = mode === 'week' || mode === 'month'
   const times = several ? timesOf(draft.schedule) : [draft.schedule.time]
+  const hadSchedule = useWayBack<Schedule>()
+  const hadTimes = useRef(draft.schedule.times)
   const repeat = (m: Repeat): void => {
     const time = draft.schedule.time
     const now = calendarNow()
     const tomorrow = dayAt(now, 1)
-    const many = (m === 'week' || m === 'month') && draft.schedule.times ? { times: draft.schedule.times } : {}
-    const schedule: Schedule =
+    // The list of times, which once and a date have no place for, comes along until its first one is changed.
+    if (several) {
+      hadTimes.current = draft.schedule.times
+    }
+    const many = (m === 'week' || m === 'month') && hadTimes.current?.[0] === time ? hadTimes.current : undefined
+    const had = hadSchedule(mode, draft.schedule, m)
+    const fresh: Schedule =
       m === 'date'
         ? { days: [new Date(tomorrow).getDay()], time, once: true, date: isoDay(tomorrow) }
         : m === 'month'
-          ? { days: EVERY_DAY, time, ...many, monthDay: new Date(now).getDate() }
+          ? { days: EVERY_DAY, time, monthDay: new Date(now).getDate() }
           : m === 'once'
             ? { days: EVERY_DAY, time, once: true }
-            : { days: mode === 'week' ? days : WEEKDAYS, time, ...many }
-    set({ schedule })
+            : { days: WEEKDAYS, time }
+    set({ schedule: had?.time === time && had.times === many ? had : { ...(had ?? fresh), time, times: many } })
   }
   // The list as it's typed (put in order once a field is left); the first is also `time`.
   const setTimes = (list: string[]): void => set({ schedule: { ...draft.schedule, time: list[0] ?? '', times: list.length > 1 ? list : undefined } })
@@ -1214,6 +1243,16 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
     const prev = t?.kind === 'poll' ? t : undefined
     const tool = tools.some((x) => x.name === (patch.tool ?? prev?.tool)) ? (patch.tool ?? prev!.tool) : (tools.find((x) => /list|search/.test(x.name))?.name ?? tools[0]?.name ?? '')
     return { kind: 'poll', connectorId: c?.id ?? '', tool, args: prev?.args ?? {}, everyMinutes: prev?.everyMinutes ?? 5, ...patch, ...(patch.connectorId ? { tool } : {}) }
+  }
+  const hadTrigger = useWayBack<Trigger | undefined>()
+  const startOn = (k: 'clock' | Trigger['kind']): Trigger | undefined => {
+    const had = hadTrigger(t?.kind ?? 'clock', t, k)
+    // Left before there was a connector to read, it had nothing: there may be one by now.
+    const empty = had?.kind === 'poll' && had.connectorId === ''
+    if (k === 'clock' || (had && !empty)) {
+      return had
+    }
+    return k === 'poll' ? pollTrigger() : k === 'quiet' ? { kind: 'quiet', minutes: 30 } : { kind: 'webhook', token: '' }
   }
   let argsError = ''
   try {
@@ -1284,7 +1323,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
         <input className="form-title" autoFocus aria-label={L('ui.routines.name')} value={draft.name} placeholder={L('ui.routines.nameTheRoutine')} onChange={(e) => set({ name: e.target.value })} />
         <Field group={agents.length <= FACES} label={L('ui.routines.whoDoesIt')}>
           {agents.length <= FACES ? (
-            <AgentFaces label={L('ui.routines.whoDoesIt')} agents={agents} value={draft.agentId} onPick={(id) => set({ agentId: id, conversationId: '' })} />
+            <AgentFaces label={L('ui.routines.whoDoesIt')} agents={agents} value={draft.agentId} onPick={(id) => move({ agentId: id }, '')} />
           ) : (
             <Select
               aria-label={L('ui.routines.agent')}
@@ -1299,7 +1338,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
           <textarea rows={4} value={draft.prompt} placeholder={pg ? L('ui.routines.sumUpWhatWeDidThisWeekIn') : L('ui.routines.eGGiveMeASummaryOfWhatsOpen')} onChange={(e) => set({ prompt: e.target.value })} />
         </Field>
         {!pg && <Field group label={L('ui.routines.whenItRuns')}>
-          <div className="segmented segmented--wide" role="radiogroup" aria-label={L('ui.routines.whenItRuns')}>
+          <div className="segmented segmented--wide" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.routines.whenItRuns')}>
             {(
               [
                 ['clock', L('ui.routines.atATime')],
@@ -1314,7 +1353,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
                 role="radio"
                 aria-checked={(t?.kind ?? 'clock') === k}
                 className={(t?.kind ?? 'clock') === k ? 'is-active' : ''}
-                onClick={() => (setPreview(null), set({ trigger: k === 'clock' ? undefined : k === 'poll' ? pollTrigger() : k === 'quiet' ? { kind: 'quiet', minutes: t?.kind === 'quiet' ? t.minutes : 30 } : { kind: 'webhook', token: '' } }))}
+                onClick={() => (setPreview(null), set({ trigger: startOn(k) }))}
               >
                 {label}
               </button>
@@ -1395,7 +1434,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
           <div className="routine-when">
             <div className="routine-when__row">
               <span className="routine-when__k">{L('ui.routines.repeats')}</span>
-              <div className="segmented" role="radiogroup" aria-label={L('ui.routines.repeat')}>
+              <div className="segmented" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.routines.repeat')}>
                 {(
                   [
                     ['week', L('ui.routines.everyWeek')],
@@ -1504,11 +1543,11 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
         <MoreBox fields title={team ? L('ui.routines.whoSeesItAndWhere') : L('ui.routines.whereToPost')} sub={postsLine} startOpen={pg || (team && scope === 'channel' && !target)}>
         {showScope && (
           <Field group label={L('ui.routines.whoseItIs')} hint={scope === 'channel' ? L('ui.routines.teamsItPostsInTheChannel') : pg ? undefined : L('ui.routines.yoursItRunsOnYourBehalfAnd', { hasOwner: !!(saved?.owner && saved.owner !== you && ownerName), ownerName })}>
-            <div className="segmented segmented--wide" role="radiogroup" aria-label={L('ui.routines.whoseItIs')}>
-              <button type="button" role="radio" aria-checked={scope === 'me'} className={scope === 'me' ? 'is-active' : ''} disabled={locked} onClick={() => set({ scope: 'me' })}>
+            <div className="segmented segmented--wide" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.routines.whoseItIs')}>
+              <button type="button" role="radio" aria-checked={scope === 'me'} className={scope === 'me' ? 'is-active' : ''} disabled={locked} onClick={() => move({ scope: 'me' }, draft.conversationId)}>
                 {saved?.owner && saved.owner !== you && ownerName ? L('ui.routines.onlyForOwnername', { ownerName }) : L('ui.routines.justForMe')}
               </button>
-              <button type="button" role="radio" aria-checked={scope === 'channel'} className={scope === 'channel' ? 'is-active' : ''} disabled={!admin || locked || (pg && !channels.length)} onClick={() => set({ scope: 'channel', conversationId: target || channels[0]?.id || '' })}>
+              <button type="button" role="radio" aria-checked={scope === 'channel'} className={scope === 'channel' ? 'is-active' : ''} disabled={!admin || locked || (pg && !channels.length)} onClick={() => move({ scope: 'channel' }, target || channels[0]?.id || '')}>
                 {L('ui.routines.channels')}
               </button>
             </div>

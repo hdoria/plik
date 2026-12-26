@@ -1,3 +1,4 @@
+import type { AgentsOff } from "./AgentAccess";
 import { clip } from "./AgentForm";
 import { type JSON, deepEqual, obj } from "./Models";
 import { asServerKeeps } from "./Names";
@@ -265,8 +266,8 @@ export interface Arrival {
   readonly byId: string | null;
 }
 
-export const arrivalOf = (postgres: JSON | undefined): Arrival | null => {
-  const arrival = obj(obj(postgres)?.arrival);
+const readArrival = (answer: JSON | undefined): Arrival | null => {
+  const arrival = obj(answer);
   const agentIds = arrival?.agentIds;
   return Array.isArray(agentIds)
     ? {
@@ -275,6 +276,27 @@ export const arrivalOf = (postgres: JSON | undefined): Arrival | null => {
       }
     : null;
 };
+
+export const arrivalOf = (postgres: JSON | undefined): Arrival | null =>
+  readArrival(obj(postgres)?.arrival);
+
+/** The server asked again (`arrival`): null once it is over. An answer that can't be read leaves it as it `was`. */
+export const arrivalAfter = (answer: JSON, was: Arrival): Arrival | null =>
+  answer === null ? null : (readArrival(answer) ?? was);
+
+/** The agents it introduces, among the ones here now: none without an AI service, as on the page (ArrivalCard.tsx). */
+export const arrivalTeam = <
+  A extends { readonly id: string; readonly archived: boolean },
+>(
+  arrival: Arrival | null,
+  agents: readonly A[],
+  off: AgentsOff | null
+): A[] =>
+  off === "service"
+    ? []
+    : (arrival?.agentIds ?? []).flatMap(
+        (id) => agents.find((agent) => agent.id === id && !agent.archived) ?? []
+      );
 
 /**
  * Who invited them, while still here, and whom to ask when no agent answers: a member who invited
@@ -294,6 +316,17 @@ export const arrivalPeople = <
         ? by
         : (people.find((person) => person.role === "owner") ?? null),
   };
+};
+
+/** What the arrival says of the agents that answer this person: the pause stops them, but doesn't take them away. */
+export const teamSays = (
+  agents: number,
+  paused: boolean
+): "meet" | "nobody" | "paused" => {
+  if (agents === 0) {
+    return "nobody";
+  }
+  return paused ? "paused" : "meet";
 };
 
 export type OpeningStep = "found" | "deal" | "you" | "firstAgent" | "team";
@@ -346,3 +379,12 @@ export const openingLeaves = (
     ? "putOffFirstSetup"
     : null;
 };
+
+/** The whole state, read again after an answer that never came, has what the server was told of a step left, or nothing is left to tell. */
+export const openingKept = (
+  told: "endArrival" | "putOffFirstSetup",
+  now: { readonly arrival: Arrival | null; readonly setup: FirstSetup | null }
+): boolean =>
+  told === "endArrival"
+    ? now.arrival === null
+    : now.setup === null || now.setup.later || now.setup.agentId !== null;

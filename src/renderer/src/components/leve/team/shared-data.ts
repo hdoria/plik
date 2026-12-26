@@ -172,6 +172,26 @@ export function pickAccess(access: FolderAccess, pick: AccessPick): FolderAccess
   return { ...next, sectors: put(next.sectors, pick.id, COLLEAGUE[pick.step]) }
 }
 
+// Of the marks of one list, the rules by name. Someone marked with no more than the row above gives (`above`) isn't named
+// for it, unless the folder already named them (`had`): they stay, at the least of what they had and what is marked.
+function rulesByName<T extends DocLevel | AgentLevel>(marked: Record<string, T>, had: Record<string, T>, above: T | undefined): Record<string, T> {
+  const rules = Object.entries(marked).flatMap(([id, level]): [string, T][] => {
+    const before = had[id]
+    if (stepOf(level) > stepOf(above)) {
+      return [[id, level]]
+    }
+    return before ? [[id, stepOf(before) < stepOf(level) ? before : level]] : []
+  })
+  return Object.fromEntries(rules)
+}
+
+// What the marks of the sheet (`draft`) are saved as, for a folder that began as `from`. The rows show the same with it
+// as with the draft. Without it, marking someone and going back would leave them named: a folder that follows the one
+// above would have its own rule, and stay open to them after the one above closes.
+export function accessToSave(draft: FolderAccess, from: FolderAccess): FolderAccess {
+  return { ...draft, people: rulesByName(draft.people, from.people, draft.everyone), sectors: rulesByName(draft.sectors, from.sectors, draft.allAgents) }
+}
+
 // The same access, however its keys were written: for "did anything change?".
 export function sameAccess(a: FolderAccess | null, b: FolderAccess | null): boolean {
   const norm = (x: FolderAccess | null): string => {

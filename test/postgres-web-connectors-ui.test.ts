@@ -268,15 +268,17 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
 
     // The network drops the first times the list is read, as Chromium does when
     // it changes. Enough of them bring the button, and the list still comes.
+    // The route stays on and passes the rest to the context's route: taking it
+    // off makes Playwright let go of a request on its way, which then fails in
+    // the context's route with "Route is already handled!".
     let drops = 2;
-    const rpc = /\/rpc\?/u;
-    await owner.route(rpc, async (route) => {
+    await owner.route(/\/rpc\?/u, async (route) => {
       const asks = route.request().postData()?.includes('"connections"');
       if (asks === true && drops > 0) {
         drops -= 1;
         await route.abort("failed");
       } else {
-        await route.continue();
+        await route.fallback();
       }
     });
     await openPeople(owner);
@@ -287,7 +289,6 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await shot(owner, "again-1280");
     await card(owner).getByText("Nenhum serviço está conectado").waitFor();
     expect(drops).toBe(0);
-    await owner.unroute(rpc);
     const connectService = card(owner).getByRole("button", {
       name: "Conectar serviço",
     });
@@ -311,6 +312,18 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     );
     await shot(owner, "own-app-1280");
     await dialog.getByRole("button", { name: "Voltar" }).click();
+    // What the one click will do is said before it.
+    await dialog.locator('[data-service="sentry"]').getByRole("button").click();
+    await dialog.getByText("Você entra na página do serviço").waitFor();
+    await dialog.getByText("Erros, logs, traces").waitFor();
+    await dialog.getByText("espera a aprovação").waitFor();
+    await expect(fits(owner)).resolves.toBeTruthy();
+    await shot(owner, "sentry-1280");
+    await owner.setViewportSize({ height: 860, width: 390 });
+    await expect(fits(owner)).resolves.toBeTruthy();
+    await shot(owner, "sentry-390");
+    await owner.setViewportSize({ height: 860, width: 1280 });
+    await dialog.getByRole("button", { name: "Voltar" }).click();
 
     // An address inside the network the operator did not name is refused.
     await dialog
@@ -325,13 +338,11 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     // The service's own page signs in, in a tab of its own, and comes back.
     await address.fill(service.url);
     await dialog.getByLabel("Nome aqui").fill("Tarefas");
-    await owner.keyboard.press("Enter");
-    const page = dialog.getByRole("link");
-    await page.waitFor();
-    await shot(owner, "sign-in-1280");
+    await dialog.getByText("Você entra na página do serviço").waitFor();
+    await shot(owner, "before-sign-in-1280");
     const [tab] = await Promise.all([
       owner.context().waitForEvent("page"),
-      page.click(),
+      owner.keyboard.press("Enter"),
     ]);
     await tab.getByRole("heading", { name: "está conectado" }).waitFor();
     await shot(tab, "signed-in-1280");
@@ -445,8 +456,17 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     service.auth = "oauth";
     await manage(owner, "Tarefas");
     await dialog.getByRole("button", { name: "Conectar de novo" }).click();
-    await dialog.getByRole("button", { name: "Continuar" }).click();
+    // A browser that opens no tab by itself leaves the link to the page.
+    await owner.evaluate(() => {
+      window.open = () => null;
+    });
+    await dialog.getByRole("button", { name: "Conectar" }).click();
+    const page = dialog.getByRole("link");
     await page.waitFor();
+    await expect(
+      page.evaluate((el) => el === document.activeElement)
+    ).resolves.toBeTruthy();
+    await shot(owner, "sign-in-1280");
     // Another connector changing leaves this sign-in's window open.
     const second = await owner.context().newPage();
     await second.goto(url());

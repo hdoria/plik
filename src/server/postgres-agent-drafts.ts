@@ -15,7 +15,7 @@ export function serveAgentDrafts(
   service?: AiSource
 ): void {
   const drafts = new AgentDrafts(pool, service);
-  pages.register("draftAgent", async ({ params, person }) => {
+  pages.register("draftAgent", async ({ params, person, stopped }) => {
     const wrong =
       paramsError("draftAgent", params) ?? limitError("draftAgent", params);
     if (wrong !== undefined) {
@@ -23,6 +23,6 @@ export function serveAgentDrafts(
     }
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- its shape was just checked
     const checked = params as Params<"draftAgent">;
-    return await drafts.draft(person.id, checked);
+    return await drafts.draft(person.id, checked, stopped);
   });
 }

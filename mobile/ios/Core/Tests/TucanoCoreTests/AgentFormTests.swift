@@ -15,9 +15,7 @@ struct AgentFormTests {
     private func channel(_ id: String, _ members: [String], _ more: String = "") throws -> Conversation {
         try read(#"{"id":"\#(id)","kind":"channel","name":"\#(id)","members":[\#(members.map { "\"\($0)\"" }.joined(separator: ","))]\#(more)}"#)
     }
-    private func opened() throws -> AgentFields {
-        AgentFields(try lia(), in: [try channel("geral", ["a1", "a2"]), try channel("vendas", ["a2"]), try read(#"{"id":"dm","kind":"dm","name":"a1","members":["a1"]}"#)])
-    }
+    private func opened() throws -> AgentFields { AgentFields(try lia()) }
     private let controller = JSON.object(["id": .string("controller")])
 
     @Test func anAgentOpensAsItIs() throws {
@@ -26,9 +24,9 @@ struct AgentFormTests {
         #expect(f.web)
         #expect(f.look == AgentLook(color: "teal", customColor: "#112233", avatar: controller, avatarFinish: "felt"))
         #expect(f.ai == AiChoice(provider: "openai", model: "gpt-6-luna", account: "c1"))
-        #expect(f.channels == ["geral"])
+        #expect(f.channels == Choice())
         #expect([f.wiki, "\(f.testing)"] == ["none", "false"])
-        let trial = AgentFields(try read(#"{"id":"a","testing":true,"wiki":"read"}"#), in: [])
+        let trial = AgentFields(try read(#"{"id":"a","testing":true,"wiki":"read"}"#))
         #expect(trial.testing)
         #expect(trial.readsWiki)
     }
@@ -49,7 +47,7 @@ struct AgentFormTests {
     }
 
     @Test func whatAnAgentReadsOfTheWikiChangesOnlyWhenThePersonChangesIt() throws {
-        func reading(_ wiki: String) throws -> AgentFields { AgentFields(try read(#"{"id":"a","wiki":"\#(wiki)"}"#), in: []) }
+        func reading(_ wiki: String) throws -> AgentFields { AgentFields(try read(#"{"id":"a","wiki":"\#(wiki)"}"#)) }
         let none = try reading("none"), reads = try reading("read"), newer = try reading("write")
         #expect([none, reads, newer].map(\.readsWiki) == [false, true, false])
         #expect([none, reads, newer].map(\.wikiKnown) == [true, true, false])
@@ -66,7 +64,7 @@ struct AgentFormTests {
     }
 
     @Test func fromAWikiChoiceTheAppDoesNotKnowNotReadingIsOneChoiceAwayAndSoIsLeavingIt() throws {
-        func opened(_ wiki: String) throws -> AgentFields { AgentFields(try read(#"{"id":"a","wiki":"\#(wiki)"}"#), in: []) }
+        func opened(_ wiki: String) throws -> AgentFields { AgentFields(try read(#"{"id":"a","wiki":"\#(wiki)"}"#)) }
         let newer = try opened("write")
         #expect(newer.wikiChoices == ["write", "none", "read"])
         let sent = newer.wikiChoices.map { choice in var f = newer; f.wiki = choice; return f.changes("a", since: newer) }
@@ -133,16 +131,18 @@ struct AgentFormTests {
         ])
     }
 
-    @Test func aChannelKeepsItsOtherAgentsThoseThatCameInMeanwhileToo() throws {
+    @Test func aChannelIsToldOnlyThatThisAgentComesInOrGoesOut() throws {
         let was = try opened()
         var now = was
-        now.channels = ["vendas"]
-        #expect(now.channelChanges("a1", since: was, in: [try channel("geral", ["a1", "a2", "a3"]), try channel("vendas", ["a2", "a4"])])
-            == [ChannelChange(id: "geral", agentIds: ["a2", "a3"]), ChannelChange(id: "vendas", agentIds: ["a2", "a4", "a1"])])
+        now.channels = Choice(add: ["vendas"], remove: ["geral"])
+        let comes = Choice(add: ["a1"]), goes = Choice(remove: ["a1"])
+        let dm: Conversation = try read(#"{"id":"vendas","kind":"dm","name":"a2","members":["a2"]}"#)
+        #expect(now.channelChanges("a1", in: [try channel("geral", ["a1", "a2"]), try channel("vendas", ["a2", "a4"]), dm])
+            == [ChannelChange(id: "geral", choice: goes), ChannelChange(id: "vendas", choice: comes)])
         // Asked again after half of it went through: only what is missing.
-        #expect(now.channelChanges("a1", since: was, in: [try channel("geral", ["a2"]), try channel("vendas", ["a2"])]) == [ChannelChange(id: "vendas", agentIds: ["a2", "a1"])])
+        #expect(now.channelChanges("a1", in: [try channel("geral", ["a2"]), try channel("vendas", ["a2"])]) == [ChannelChange(id: "vendas", choice: comes)])
         // What the person didn't touch isn't theirs to put back.
-        #expect(was.channelChanges("a1", since: was, in: [try channel("geral", ["a2"])]).isEmpty)
+        #expect(was.channelChanges("a1", in: [try channel("geral", ["a2"]), try channel("vendas", ["a1"])]).isEmpty)
     }
 
     @Test func aChannelIsChangedByItsMakerAndByAnAdministratorWhenOpenToEveryone() throws {
@@ -309,7 +309,7 @@ struct AgentFormTests {
         // Not when only one of the two changed it, nor when both did the same.
         #expect(mine.overwritten(try lia(), since: was) == [])
         #expect(was.overwritten(other, since: was) == [])
-        #expect(AgentFields(other, in: []).overwritten(other, since: was) == [])
+        #expect(AgentFields(other).overwritten(other, since: was) == [])
     }
 
     @Test func allThatWouldBeLostIsToldAtOnceAndWhatEachOneChangedApartIsNot() throws {
@@ -354,7 +354,7 @@ struct AgentFormTests {
 
     @Test func whatThePersonChoseToReplaceIsAskedNoMoreAndWhatChangedAfterTheyChoseIs() throws {
         let was = try opened(), mine = try now { $0.role = "Meu"; $0.instructions = "As minhas." }
-        let seen = try theirs(["role": .string("Dela")]), known = [AgentFields.Known(AgentFields(seen, in: []), only: [.role])]
+        let seen = try theirs(["role": .string("Dela")]), known = [AgentFields.Known(AgentFields(seen), only: [.role])]
         #expect(mine.overwritten(seen, since: was, known: known) == [])
         #expect(mine.overwritten(try theirs(["role": .string("Dela"), "instructions": .string("As dela.")]), since: was, known: known) == [.instructions])
         #expect(mine.overwritten(try theirs(["role": .string("Outra vez")]), since: was, known: known) == [.role])
@@ -366,7 +366,7 @@ struct AgentFormTests {
         let shown = mine.overwritten(other, since: was)
         #expect(shown == [.instructions])
         // Saving failed, and then the role is changed too.
-        let known = [AgentFields.Known(AgentFields(other, in: []), only: shown), .init(mine)]
+        let known = [AgentFields.Known(AgentFields(other), only: shown), .init(mine)]
         mine.role = "Meu"
         #expect(mine.overwritten(other, since: was, known: known) == [.role])
     }
@@ -388,7 +388,7 @@ struct AgentFormTests {
         var f = AgentFields()
         #expect(f.unseen(read: true) == .noAccess)
         #expect(f.unseen(read: false) == .notRead)
-        f.channels = ["c"]
+        f.channels = Choice(add: ["c"])
         #expect(f.unseen(read: false) == .notReadNorPlaced)
         // In test, it would go into no channel.
         f.testing = true

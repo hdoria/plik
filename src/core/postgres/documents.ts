@@ -27,9 +27,10 @@ import { L } from '../../shared/lang'
 import type { Params } from '../../shared/rpc'
 import type { Person, WikiSource } from '../../shared/types'
 import { effectiveAccess, seenByAll } from '../../shared/doc-access'
+import { cut } from '../clip'
 import { addWikiFile, lockWiki, publishedSource } from './wiki-sources'
 import { NAME_LOCK } from './person-names'
-import { invites } from './schema'
+import { invites, sharedInvites } from './schema'
 import { recordActivity } from './activity'
 import { forgetWordsSavedAs } from './proposal-words'
 import { shareAdministration } from './administration'
@@ -46,6 +47,7 @@ import { catalogueMaterial, decideDate, keepProposal, personalRoot, startCatalog
 import { documentArrivals, documentAttachments, documentEvents, documentFolderAccess, documentFolderAgentAccess, documentFolders, documents } from './documents-schema'
 import { documentContains, documentSnippet } from './document-search'
 import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, notAKind, notAllowed, notShared, onlyAdmin, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere } from './documents-rules'
+import type { Extract } from './documents-rules'
 import { drizzleOn, type Tx } from './drizzle'
 import { archiveCurrent, archivedContent, checkFormat, checkRevision, archivedBytes, validVersion, versionHistory, versionUpload } from './document-versions'
 import { transaction } from './transaction'
@@ -149,7 +151,7 @@ export interface DocumentsOptions {
   service?: AiSource
   limits?: Partial<Limits>
   // The text of a PDF, Word or Excel file (src/core/wiki-extract.ts extractFile); a failure keeps the file without text.
-  extract?: (name: string, data: Buffer) => Promise<string>
+  extract?: Extract
   // After a write commits: the people whose view of Documentos changed (the ids, never what changed).
   told?: (personIds: string[]) => void
   // The same: whose card of a proposal went with its document, and where.
@@ -205,7 +207,7 @@ export class PostgresDocuments {
   private readonly cataloguing = new Set<string>()
   private readonly services: AiServices
   private readonly limits: Limits
-  private readonly extract: (name: string, data: Buffer) => Promise<string>
+  private readonly extract: Extract
   private readonly told: (personIds: string[]) => void
   private readonly cardGone: DocumentsOptions['cardGone'] | undefined
 
@@ -419,8 +421,9 @@ export class PostgresDocuments {
 
   // A file kept in a folder this person may change, under its own name cleaned (or the next free one there). What it
   // is comes from its name and must agree with its bytes; its text is read here, before anything is locked. In a team
-  // folder it is the team's from the start; in a personal one, its person's.
-  async add(actorId: string, input: unknown, now = Date.now()): Promise<Doc> {
+  // folder it is the team's from the start; in a personal one, its person's. `stopped`, here and below: aborted when
+  // the server stops. A file whose text is not read yet is let go of there, and one already read is saved.
+  async add(actorId: string, input: unknown, now = Date.now(), stopped?: AbortSignal): Promise<Doc> {
     if (!input || typeof input !== 'object' || Array.isArray(input)) invalid()
     const p = input as Record<string, unknown>
     const folderId = idOf(p['folderId']) ?? folderGone()
@@ -428,12 +431,13 @@ export class PostgresDocuments {
     if (p['summary'] !== undefined && typeof p['summary'] !== 'string') invalid()
     const name = cleanFileName(p['name'] as string) || notAKind()
     const data = decodeUpload(p['data'])
-    return this.addFile(actorId, folderId, { name, data, summary: p['summary'] as string | undefined }, now)
+    return this.addFile(actorId, folderId, { name, data, summary: p['summary'] as string | undefined }, now, stopped)
   }
 
   // Store privately first. A declined, unavailable or failed suggestion leaves
-  // the file where it is. No suggestion can publish it to a shared folder.
-  async arrive(actor: string, p: Params<'docInboxAdd'>, now = Date.now()): Promise<Doc> {
+  // the file where it is, and so does one the server's stop cut short. No
+  // suggestion can publish it to a shared folder.
+  async arrive(actor: string, p: Params<'docInboxAdd'>, now = Date.now(), stopped?: AbortSignal): Promise<Doc> {
     const askedAt = Date.now()
     const name = cleanFileName(p.name) || notAKind()
     const data = decodeUpload(p.data)
@@ -443,10 +447,11 @@ export class PostgresDocuments {
       this.cataloguing.add(actor)
     }
     const abort = new AbortController()
+    const signal = stopped === undefined ? abort.signal : AbortSignal.any([abort.signal, stopped])
     try {
       await this.ensureRoot(actor, now)
       const folderId = await this.read(actor, async ({ w }) => personalRoot(w))
-      const doc = await this.addFile(actor, folderId, { name, data, arrival: true }, now)
+      const doc = await this.addFile(actor, folderId, { name, data, arrival: true }, now, stopped)
       if (!catalogued) return doc
       const still = async (sent: unknown): Promise<boolean> => {
         try {
@@ -457,7 +462,7 @@ export class PostgresDocuments {
         }
       }
       const started = await this.write(actor, async ({ c, db, w }) =>
-        same(await startCatalogue(c, db, w, doc, { services: this.services, signal: abort.signal, now, still })), undefined, askedAt)
+        same(await startCatalogue(c, db, w, doc, { services: this.services, signal, now, still })), undefined, askedAt)
       const proposal = await started.value?.response
       if (!proposal) return doc
       const kept = await this.write(actor, async ({ c, db, w }) =>
@@ -502,7 +507,7 @@ export class PostgresDocuments {
   }
 
   // A retry can return a visible document without fetching or extracting any bytes.
-  async saveFromArtifact(actorId: string, p: Params<'docSaveArtifact'>, now = Date.now()): Promise<Doc> {
+  async saveFromArtifact(actorId: string, p: Params<'docSaveArtifact'>, now = Date.now(), stopped?: AbortSignal): Promise<Doc> {
     if (p?.consent !== true) return refuse(L('core.miniApps.needsConfirmation'))
     const artifactId = idOf(p.artifactId) ?? attachmentGone()
     if (artifactId.includes('\0')) return attachmentGone()
@@ -517,7 +522,7 @@ export class PostgresDocuments {
       const data = (await attachmentData(c, artifactId)) ?? attachmentGone()
       return { upload: { name, data, source: { ...source, audience } } }
     })
-    return result.kept ?? this.addFile(actorId, folderId, result.upload, now)
+    return result.kept ?? this.addFile(actorId, folderId, result.upload, now, stopped)
   }
 
   private async keptDocument(db: Tx, w: World, attachmentId: string, folderId: string): Promise<Doc | undefined> {
@@ -525,17 +530,17 @@ export class PostgresDocuments {
     return link && docFromRow(await this.doc(db, w, link.docId, 'view'))
   }
 
-  private async addFile(actorId: string, folderId: string, upload: Upload, now: number): Promise<Doc> {
+  private async addFile(actorId: string, folderId: string, upload: Upload, now: number, stopped?: AbortSignal): Promise<Doc> {
     const askedAt = Date.now()
-    const content = await this.readUpload(upload)
+    const content = await this.readUpload(upload, stopped)
     return (await this.write(actorId, async (x) => await this.keepFile(x, folderId, upload, content, now), upload.source, askedAt)).value
   }
 
-  protected async readUpload(upload: Upload): Promise<UploadRead> {
+  protected async readUpload(upload: Upload, stopped?: AbortSignal): Promise<UploadRead> {
     const { name, data } = upload
     if (data.length > this.limits.bytes) refuse(L('core.docsCore.fileIsOverMaxdocbytesMb', { maxDocBytes: Math.floor(this.limits.bytes / 1024 / 1024) }))
     const { kind, mime } = fileKind(name, data)
-    const body = await bodyOf(kind, name, data, this.extract)
+    const body = await bodyOf(kind, name, data, this.extract, stopped)
     const hash = sha256(data)
     const summary = cleanText(upload.summary ?? '', this.limits.summary) || summaryOf(body ?? '')
     return { body, hash, kind, mime, summary }
@@ -573,10 +578,10 @@ export class PostgresDocuments {
     return await uniqueName(name, this.nameTaken(db, folderId))
   }
 
-  async addVersion(actorId: string, input: Params<'docAddVersion'>, now = Date.now()): Promise<Doc> {
+  async addVersion(actorId: string, input: Params<'docAddVersion'>, now = Date.now(), stopped?: AbortSignal): Promise<Doc> {
     const id = idOf(input.id) ?? docGone()
     const askedAt = Date.now()
-    const upload = await versionUpload(input, this.extract)
+    const upload = await versionUpload(input, this.extract, stopped)
     return this.revise(actorId, id, now, input, { upload }, askedAt)
   }
 
@@ -647,7 +652,7 @@ export class PostgresDocuments {
         .where(and(eq(documents.id, d.id), eq(documents.version, d.version), eq(documents.status, 'review')))
         .returning(META)
       if (!row) return refuse(L('core.docsStatus.newVersionOfThisFileArrived'))
-      await db.insert(documentEvents).values({ documentId: d.id, at: now, byPerson: me, action: input.ok ? 'approved' : 'changes-asked', detail: input.ok ? String(d.version) : note.slice(0, EVENT_NOTE_MAX) })
+      await db.insert(documentEvents).values({ documentId: d.id, at: now, byPerson: me, action: input.ok ? 'approved' : 'changes-asked', detail: input.ok ? String(d.version) : cut(note, EVENT_NOTE_MAX).text })
       return { value: docFromRow(row), touched: [d.folderId] }
     })).value
   }
@@ -1064,7 +1069,12 @@ export class PostgresDocuments {
 async function pendingMember(db: Tx, now: number): Promise<boolean> {
   const [row] = await db.select({ role: invites.role }).from(invites)
     .where(and(eq(invites.role, 'member'), isNull(invites.usedAt), isNull(invites.revokedAt), gt(invites.expiresAt, now))).limit(1)
-  return !!row
+  if (row) {
+    return true
+  }
+  const [link] = await db.select({ id: sharedInvites.hash }).from(sharedInvites)
+    .where(and(isNull(sharedInvites.closedAt), gt(sharedInvites.expiresAt, now))).limit(1)
+  return link !== undefined
 }
 
 // Resolve inheritance once per folder rather than scanning the full tree

@@ -33,6 +33,14 @@ export interface DoorView {
 // their email proved.
 export type JoinProof = { code: string } | { flow: string };
 
+// The link for several people they opened: who made it, and what it lets them
+// come in as. It goes with them until they enter or look for another server.
+export interface SharedLink {
+  by?: string;
+  code: string;
+  joinsAs?: string;
+}
+
 interface AddressStep {
   address: string;
   at: "address";
@@ -87,12 +95,27 @@ const addressView = ({ address }: AddressStep): DoorView => ({
   title: L("shared.signIn.title", { product: PRODUCT.displayName }),
 });
 
-const emailView = ({ email }: EmailStep, product: string): DoorView => ({
+const invitedBy = (by: string | undefined, product: string): string =>
+  by === undefined
+    ? L("shared.invite.youWereInvited", { product })
+    : L("shared.invite.byInvitedYou", { by });
+
+const emailView = (
+  { email }: EmailStep,
+  product: string,
+  link: SharedLink | undefined
+): DoorView => ({
   fields: [{ label: L("shared.signIn.email"), name: "email", value: email }],
   go: { do: "email", label: L("shared.signIn.sendCode") },
   links: [elsewhere()],
-  text: L("shared.signIn.emailText"),
-  title: L("shared.signIn.title", { product }),
+  text:
+    link === undefined
+      ? L("shared.signIn.emailText")
+      : [link.joinsAs ?? "", L("shared.invite.sharedEmail")].join(" ").trim(),
+  title:
+    link === undefined
+      ? L("shared.signIn.title", { product })
+      : invitedBy(link.by, product),
 });
 
 const noEmailView = (product: string): DoorView => ({
@@ -127,10 +150,7 @@ function codeView({ email, resendAt }: CodeStep): DoorView {
 }
 
 const invitedText = ({ by, joinsAs }: JoinStep, product: string): string => {
-  const who =
-    by === undefined
-      ? L("shared.invite.youWereInvited", { product })
-      : L("shared.invite.byInvitedYou", { by });
+  const who = invitedBy(by, product);
   return joinsAs === undefined ? who : `${who}. ${joinsAs}`;
 };
 
@@ -158,13 +178,14 @@ const joinView = (step: JoinStep, product: string): DoorView => ({
 // `name`: the server's own, once it said it.
 export function stepView(
   step: Step,
-  product: string = PRODUCT.displayName
+  product: string = PRODUCT.displayName,
+  link?: SharedLink
 ): DoorView {
   if (step.at === "address") {
     return addressView(step);
   }
   if (step.at === "email") {
-    return emailView(step, product);
+    return emailView(step, product, link);
   }
   if (step.at === "code") {
     return codeView(step);

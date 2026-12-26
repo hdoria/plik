@@ -11,10 +11,13 @@ import {
   type OwnAppGuide,
   type CatalogService,
   type ServiceTarget,
+  type SignInPage,
   type SignInWait,
   type Typed,
+  PageOpening,
   ServiceCatalog,
   ServiceForm,
+  atItsPage,
   checks,
   connectionStatus,
   ownAppFields,
@@ -381,18 +384,19 @@ const targetTitle = (target: ServiceTarget | null): string => {
  */
 export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismiss: () => void }) {
   const store = useStore();
+  const T = useTheme();
   const [form, setForm] = useState(() => ServiceForm.open(again === undefined ? null : { kind: 'again', connection: again, entry: catalog().entry(again.catalog) }));
   const { target, typed, waited } = form;
   const app = target?.kind === 'service' ? target.entry.app : target?.kind === 'again' ? (target.entry?.app ?? null) : null;
   const [failed, setFailed] = useState<string | null>(null);
   const error = failed ?? (form.missingApp ? t('Preencha o Client ID do aplicativo para continuar.') : null);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
+  const [opening] = useState(() => new PageOpening());
+  // From the press that closes it, or from losing the screen it is on.
+  useEffect(() => () => opening.leave(), [opening]);
+  const dismiss = () => {
+    opening.leave();
+    onDismiss();
+  };
 
   // By the clock and not by a timer of ten minutes: the phone sleeps while the person is in the browser.
   const [now, setNow] = useState(Date.now);
@@ -411,44 +415,57 @@ export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismi
   }, [ended]);
 
   const start = (to: ServiceTarget | null) => {
+    opening.leave();
     setForm(ServiceForm.open(to));
     setFailed(null);
   };
   const busy = store.changingConnection(again?.id ?? '');
-  const go = async () => {
-    if (target === null) return;
-    setFailed(null);
+  const show = async (page: SignInPage) => {
+    setForm((was) => ServiceForm.shown(was, page.url, true)); // so that failing again is said again
+    const opened = await youOpenOutside(page.url);
+    setForm((was) => ServiceForm.shown(was, page.url, opened));
+  };
+  const go = async (to: ServiceTarget, turn: number) => {
     try {
-      const out = await store.connect(target, typed);
-      if (out === null || !live.current) return;
+      const answer = opening.answered(turn, await store.connect(to, typed), store.managesConnections);
+      if (answer === null) return;
       setNow(Date.now());
-      setForm((asked) => ServiceForm.answered(asked, out, Date.now()));
-      if (out.kind === 'page') Links.signInBegun(store.server.id);
-      if (out.kind === 'connected') onDismiss();
+      setForm((asked) => ServiceForm.answered(asked, answer.out, Date.now()));
+      if (answer.out.kind === 'connected') dismiss();
+      if (answer.opens === null) return;
+      Links.signInBegun(store.server.id);
+      await show(answer.opens);
     } catch (e) {
-      if (live.current) setFailed(youWords(e));
+      if (opening.failed(turn)) setFailed(youWords(e));
     }
+  };
+  const connect = () => {
+    const turn = target === null ? null : opening.ask();
+    if (target === null || turn === null) return;
+    setFailed(null);
+    store.launch(() => go(target, turn));
   };
   const set = (id: string) => (v: string) => setForm((was) => ServiceForm.typing(was, id, v));
 
   const back = waited === null && again === undefined && target !== null;
   return (
     <Sheet
-      onDismiss={onDismiss}
+      onDismiss={dismiss}
+      onClosing={() => opening.leave()}
       title={targetTitle(target)}
       cancel={waited !== null ? t('Fechar') : back ? t('Voltar') : undefined}
       onCancel={back ? () => { if (!busy) start(null); } : undefined}
-      confirm={target !== null && waited === null ? t('Continuar') : null}
+      confirm={target !== null && waited === null ? t('Conectar') : null}
       confirmEnabled={!busy}
       busy={busy}
-      onConfirm={() => store.launch(go)}
+      onConfirm={connect}
     >
       {target === null ? (
         <Catalog onPick={start} />
       ) : (
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
           {waited !== null && wait !== null ? (
-            <SignInStep page={waited.page} wait={wait} onAgain={() => start(target)} />
+            <SignInStep page={waited.page} wait={wait} unopened={form.unopened} onOpen={(page) => void show(page)} onAgain={() => start(target)} />
           ) : (
             <>
               <About entry={target.kind === 'address' ? null : target.entry} />
@@ -462,6 +479,11 @@ export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismi
               {error !== null ? (
                 <YouSection>
                   <YouErrorLine text={error} />
+                </YouSection>
+              ) : null}
+              {atItsPage(target, typed) ? (
+                <YouSection>
+                  <YouText text={t('Você entra na página do serviço, que abre no navegador. Use uma conta que tenha só o que os agentes precisam.')} color={T.text} />
                 </YouSection>
               ) : null}
               <YouSection>
@@ -559,8 +581,11 @@ function OwnApp({ guide, callback, typed, set, busy }: { guide: OwnAppGuide | nu
   );
 }
 
-/** The service's own page, in the phone's browser. Only on https: with any other there is no button, and why is said. */
-function SignInStep({ page, wait, onAgain }: { page: string; wait: SignInWait; onAgain: () => void }) {
+/**
+ * Waiting for the sign-in at the service's own page, with the way to open it again. Being drawn opens nothing, so
+ * coming back to the app doesn't either. Only on https: with any other there is no button, and why is said.
+ */
+function SignInStep({ page, wait, unopened, onOpen, onAgain }: { page: string; wait: SignInWait; unopened: boolean; onOpen: (page: SignInPage) => void; onAgain: () => void }) {
   const T = useTheme();
   if (wait.kind === 'over' || wait.kind === 'refused') {
     const why = wait.kind === 'refused' ? t('A entrada foi recusada. Nada foi conectado.') : (wait.why ?? t('O prazo de 10 minutos para entrar passou.'));
@@ -581,10 +606,13 @@ function SignInStep({ page, wait, onAgain }: { page: string; wait: SignInWait; o
     );
   }
   return (
-    <YouSection footer={t('Abre no navegador do celular. Se a página do servidor pedir, no fim, toque em “Abrir no app”. Quando a entrada terminar, esta tela fecha sozinha. O link vale por 10 minutos. Se o serviço recusar, feche e comece de novo.')}>
-      <YouText text={t('O serviço pede que você entre na página dele, em %@. Use uma conta que tenha só o que os agentes precisam.', safe.host)} color={T.text} />
+    <YouSection footer={t('A página não abriu? Use o botão acima. No fim, ela não volta ao app sozinha: toque em “Abrir no app” se ela mostrar, ou volte você ao app se ela disser que o serviço está conectado. Aí esta tela fecha. O link vale por 10 minutos. Se o serviço recusar, feche e comece de novo.')}>
+      <YouText text={t('Termine de entrar em %@, na página que abre no navegador.', safe.host)} color={T.text} />
+      <View accessibilityLiveRegion="assertive">
+        {unopened ? <YouErrorLine text={t('Não consegui abrir o navegador do celular. Toque em “Abrir a página de entrada” para tentar de novo.')} /> : null}
+      </View>
       <YouDivider />
-      <YouAction title={t('Abrir a página de entrada')} icon={Icons.OpenInNew} onClick={() => youOpenOutside(safe.url)} />
+      <YouAction title={t('Abrir a página de entrada')} icon={Icons.OpenInNew} onClick={() => onOpen(safe)} />
       <YouRow>
         <YouSpinner size={18} />
         <Text style={[body(13), { color: T.text3, flex: 1 }]}>{t('Esperando você entrar…')}</Text>

@@ -86,13 +86,14 @@ import { requesterDecides } from '../../shared/actions'
 import { asReacted, forgetReactions, noteReactions, withReactions } from './reacted-messages'
 import { asChanged, forgetChanged, noteChanged } from './changed-messages'
 import { call, connect, disconnect } from './rpc'
+import type { PeopleChange } from './channel-choice'
 import { onPostgres, serves, setServed } from './served'
 import { refreshPush } from './push'
 import { heardMessage, heardTyping } from './typists'
 import { heardCall, lostConversation, openedCalls } from './call-room'
 import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
-import { agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
+import { addProgress, agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToThread, hashToView, viewToHash } from './address'
 
@@ -176,6 +177,9 @@ export interface State {
   summaryFloor?: number // channel roots before the installation's first invitation
   messages: Record<string, Message[]> // per conversation, oldest first; read through messagesIn and the indexes below
   history: Record<string, number> // per conversation with older messages still in the core: from when it's here whole
+  // PostgreSQL: from when every run of a routine is here, wherever it ran (loadRuns). None was read since the opening:
+  // null, or 0 when it brought every conversation whole.
+  runsFrom?: number | null
   approvals: Approval[]
   memories: Memory[]
   artifacts: Artifact[]
@@ -232,7 +236,7 @@ export interface Toast {
 // link to send, shown once (`summary`: its role, what they do and what they see; `email`: whom this server is
 // emailing it to, or couldn't; `invite`: which one of the open invites it is, and what its member sees, in words);
 // 'person-access': what a member sees, by their id.
-export type Dialog = { kind: 'members' | 'settings' | 'channel-people' | 'call'; id: string } | { kind: 'new-agent' } | { kind: 'agent-archive'; agentId: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string }; invite?: { id: string; scope?: string } } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
+export type Dialog = { kind: 'members' | 'settings' | 'channel-people' | 'call'; id: string } | { kind: 'new-agent' } | { kind: 'agent-archive'; agentId: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string }; invite?: { id: string; scope?: string } } | { kind: 'shared-invite-ready'; link: string } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
 
 // `thread`: the replies to a message (its id), next to the conversation.
 export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string; focus?: string; token?: number }
@@ -614,6 +618,8 @@ let historyClock = 0
 let historyOpening = 0
 const removedAt = new Map<string, number>()
 export const conversationRevision = (id: string): number => removedAt.get(id) ?? historyOpening
+// Another number with each opening, for what a screen read of the one before.
+export const openingRevision = (): number => historyOpening
 const withdrawn = (id: string): boolean => removedAt.has(id) && !state.conversations.some(c => c.id === id)
 
 // Older messages, a page at a time as the scroll gets there, or back to `through` (a message to show). Whether they
@@ -661,6 +667,49 @@ export async function loadThread(rootId: string): Promise<void> {
   const id = list[0]?.conversationId
   if (!id || read < conversationRevision(id) || !state.conversations.some(c => c.id === id)) return
   set((s) => ({ ...s, messages: { ...s.messages, [id]: mergeMessages(messagesIn(s, id), list.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, list) }))
+}
+
+// Whether runs of routines from `from` on aren't here, by what the opening brought: one that a conversation's older
+// pages bring since then comes without how it went.
+const runsMissing = (from: number): boolean =>
+  onPostgres() && serves('routineRuns') && from < (state.runsFrom ?? Infinity)
+
+async function readRuns(from: number): Promise<void> {
+  const started = historyClock
+  const before = state.runsFrom ?? undefined
+  const { messages, replies, since } = await call('routineRuns', { from, ...(before === undefined ? {} : { before }) })
+  // It was asked in the opening before this one.
+  if (started < historyOpening) {
+    return
+  }
+  const reads = (id: string): boolean => started >= conversationRevision(id) && state.conversations.some((c) => c.id === id)
+  const read = asReacted(asChanged(messages, started), started).filter((m) => reads(m.conversationId))
+  set((s) => ({
+    ...s,
+    messages: { ...s.messages, ...Object.fromEntries(Object.entries(byConversation(read)).map(([id, list]) => [id, mergeMessages(messagesIn(s, id), list.map((m) => visibleSummary(s, m)))])) },
+    artifacts: withAttached(s.artifacts, read),
+    runsFrom: since
+  }))
+  addProgress(replies.filter((r) => reads(r.conversationId)))
+}
+
+// What routines ran before what the opening brought, back to `from`, for the page that draws runs by day. One read at
+// a time, each going on from the last: a new opening starts over. Rejects when the server can't be asked.
+let runsRead: Promise<void> = Promise.resolve()
+export async function loadRuns(from: number): Promise<void> {
+  const last = runsRead
+  const read = async (): Promise<void> => {
+    await last
+    while (runsMissing(from)) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each stretch starts where the last one ended
+      await readRuns(from)
+    }
+  }
+  const reading = read()
+  runsRead = reading.catch(() => {
+    // Whoever asked says it: the next one still reads.
+  })
+  await reading
 }
 
 // A finished reply arrives with its steps in brief (labels only). The whole steps, when a list of them opens.
@@ -1483,6 +1532,7 @@ export async function start(): Promise<void> {
       summaryFloor: snap.postgres?.summaryFloor,
       messages: byConversation(snap.messages),
       history: snap.since ?? {},
+      runsFrom: Object.keys(snap.since ?? {}).length > 0 ? null : 0,
       connectors: snap.connectors,
       approvals: snap.approvals,
       memories: snap.memories,
@@ -2176,7 +2226,8 @@ export function saveChannel(c: Pick<Conversation, 'id' | 'name' | 'label' | 'top
 }
 // A group, as Leve makes one: its name as typed, what it is about, who reads it (none: everyone) and its agents.
 export const createGroup = (p: { label: string; topic?: string; people?: string[]; agentIds?: string[] }): Promise<string> => call('createChannel', { name: '', ...p })
-export const setChannelPeople = (id: string, people: string[] | null): Promise<void> => call('setChannelPeople', { id, people })
+// Opened, closed, or only who comes in and who goes out (channel-choice.ts), so whoever left meanwhile stays out.
+export const setChannelPeople = (id: string, change: PeopleChange): Promise<void> => call('setChannelPeople', { id, ...change })
 export const leaveChannel = (id: string, to?: string): Promise<void> => call('leaveChannel', { id, ...(to ? { to } : {}) })
 export const passChannel = (id: string, to: string): Promise<void> => call('passChannel', { id, to })
 export const restoreChannel = (id: string): Promise<void> => call('restoreChannel', { id })

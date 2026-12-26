@@ -567,7 +567,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { ...at, detail: { ...about, tool: READ.name } },
       ]);
       await expect(history("connector.action")).resolves.toStrictEqual([
-        { ...at, detail: { ...about, outcome: "done", tool: WRITE.name } },
+        // What came before it, without which service it was.
+        {
+          ...at,
+          detail: {
+            ...about,
+            before: "reading",
+            outcome: "done",
+            tool: WRITE.name,
+          },
+        },
       ]);
       const told = JSON.stringify(
         await new PostgresTeamHistory(s.pool).activity(owner, {
@@ -1534,6 +1543,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[1]).toContain('"web_read"');
       expect(offered(s.sent[1])).toStrictEqual([]);
       expect(fake.calls).toStrictEqual([]);
+      // A routine could still read there: it is told so, or it would say that none can be made.
+      const later =
+        "A routine could still read in these connected services, though this answer can't any more:";
+      expect(s.sent[0]).not.toContain(later);
+      expect(s.sent[1]).toContain(`${later} \\"Tracker\\".`);
       // After the service, no page.
       s.sent.length = 0;
       await d.ask([read(), opens], `Read ${page}`);
@@ -1541,6 +1555,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(offered(s.sent[1])).toContain("service_read");
       expect(s.sent[0]).toContain(JSON.stringify(WEB_SPEC.description));
       expect(s.sent[1]).not.toContain(JSON.stringify(WEB_SPEC.description));
+      expect(s.sent[1]).not.toContain(later);
       expect(opened).toHaveLength(1);
     }, 60_000);
 

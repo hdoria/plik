@@ -304,6 +304,12 @@ h3 {
   overflow: hidden;
   clip: rect(0 0 0 0);
 }
+/* Keeps the keyboard's place once "Try again" is gone (components/agent-answer.tsx), and is not something to press: no
+   ring, not even the one the Leve gives to whatever has a tabindex. */
+.answer-place,
+.lv .answer-place[tabindex]:focus-visible {
+  outline: none;
+}
 .muted {
   color: var(--text-2);
 }
@@ -3683,11 +3689,20 @@ p.group-start__title {
 .boot-wait--now {
   animation: none;
 }
-.boot-wait__bird {
+.boot-wait__bird,
+.boot-wait__icon {
   margin-bottom: 4px;
   /* A hairline too: on the light theme his cream is the page's own. */
   box-shadow: 0 0 0 1px var(--border), 0 10px 28px rgba(0, 0, 0, 0.14);
   animation: boot-bob 2.6s var(--ease-in-out) infinite;
+}
+/* A company's own icon in his place, on the light plate of the invite's page (src/server/brand.ts): a dark logo shows
+   in the dark too. Its address comes in the markup. */
+.boot-wait__icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 28%;
+  background: #fff center / 52px no-repeat;
 }
 .boot-wait__title {
   margin: 0;
@@ -6336,6 +6351,24 @@ table.csv th {
 }
 .routine-when__pick {
   width: 150px;
+}
+/* On a phone each way to repeat is as tall as a finger needs, and they go two by two before they'd be wider than the form. */
+@media (max-width: 760px) {
+  .routine-when .segmented button {
+    min-height: 44px;
+  }
+}
+@media (max-width: 560px) {
+  .routine-when .segmented {
+    display: grid;
+    grid-template-columns: auto auto;
+    width: 100%;
+  }
+  .routine-when .segmented button {
+    padding: 4px;
+    text-align: center;
+    white-space: normal;
+  }
 }
 .routine-when__sum {
   margin: 0;
@@ -13266,36 +13299,7 @@ button.agent-card__now:hover {
 .server-bar__name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .workspace-picker__head--servers { margin-top: 6px; border-top: 1px solid var(--border); padding-top: 8px; }
 
-/* ---------- Tucano with a team: who I am, people, activity ---------- */
-.me-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 10px 8px;
-  padding: 5px 8px;
-  border-radius: 8px;
-  text-align: left;
-  color: var(--text);
-}
-.me-row:hover {
-  background: var(--hover);
-}
-.me-row__who {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  line-height: 1.2;
-}
-.me-row__who strong {
-  font-size: 12.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.me-row__who span {
-  font-size: 11px;
-  color: var(--text-3);
-}
+/* ---------- Tucano with a team: people, activity ---------- */
 .row--end {
   justify-content: flex-end;
 }
@@ -18185,6 +18189,9 @@ button.agent-card__now:hover {
 }
 .rt-bar .grow {
   flex: 1;
+}
+.rt-bar + .rt-older {
+  margin: 0 32px 12px;
 }
 .rt-bar__range {
   margin-left: 6px;

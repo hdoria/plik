@@ -1,8 +1,8 @@
 import { createElement as h, type ReactElement } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { Agent } from '../../core/Models'
-import { MemberPicker } from '../Channels'
-import { AgentScreen } from '../Team'
+import { Agent, Conversation, Routine } from '../../core/Models'
+import { ChannelSettings, MemberPicker, NewChannelSheet } from '../Channels'
+import { AgentScreen, RoutinesScreen } from '../Team'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown> }))
@@ -39,7 +39,7 @@ vi.mock('../OpenRoutine', () => ({ ...named('OpenRoutine'), opens: () => false }
 vi.mock('../RoutineEditor', () => named('RoutineEditor'))
 vi.mock('../TeamKit', () => ({
   ...named('DropdownMenu', 'FormButton', 'FormColumn', 'FormError', 'FormField', 'FormSection', 'MenuChoice', 'Refreshable', 'RoundInkButton', 'SegmentedTrack', 'SmallButton', 'TucanoSwitch'),
-  rememberHaptics: () => ({ selection: () => {} }),
+  rememberHaptics: () => ({ selection: () => {}, success: () => {} }),
 }))
 vi.mock('../TeamPending', () => named('TeamMeeting', 'TeamWikiAdd', 'TeamWikiPart'))
 
@@ -51,7 +51,7 @@ beforeEach(() => {
   offer = null
   phone.store = {
     get agents() { return team }, get team() { return team }, agent: (id: string) => team.find((a) => a.id === id) ?? null,
-    offers: () => offer, serves: () => true, exportsAgents: false, isAdmin: false,
+    agentsOff: null, offers: () => offer, serves: () => true, exportsAgents: false, isAdmin: false,
     messages: new Map(), connectors: [], routines: [], computers: { read: () => {}, standing: () => null },
   }
 })
@@ -89,8 +89,84 @@ describe('the page of an agent', () => {
 
 test('the agents of a channel are picked among those the team has: not one in test, nor in the archive', () => {
   team = [agent(), agent({ id: 'b', name: 'Bia', testing: true }), agent({ id: 'c', name: 'Caio', archived: true })]
-  const said = words(onScreen(h(MemberPicker, { selected: new Set<string>(), onChange: () => {} })))
+  const said = words(onScreen(h(MemberPicker, { has: () => false, onTurn: () => {} })))
   expect(said).toContain('Lia')
   expect(said).not.toContain('Bia')
   expect(said).not.toContain('Caio')
+})
+
+describe('who is in a channel', () => {
+  const box = (all: Piece[], name: string): Piece | undefined => all.find((p) => p.type === 'Pressable' && words(all.filter((x) => x.within.includes(p))).includes(name))
+  const on = (all: Piece[]): string[] => team.map((a) => a.name).filter((name) => (box(all, name)?.props as { accessibilityState?: { checked: boolean } }).accessibilityState?.checked === true)
+  const tap = (all: Piece[], name: string): void => box(all, name)!.props.onPress!()
+  const save = (all: Piece[]): void => all.find((p) => p.type === 'Sheet')!.props.onConfirm!()
+  let asked: unknown[][]
+  let working: Promise<unknown>[]
+  beforeEach(() => {
+    asked = []
+    working = []
+    const ask = (name: string, answer: unknown = null) => async (...args: unknown[]) => { asked.push([name, ...args]); return answer }
+    team = ['Ana', 'Bia', 'Caio', 'Davi'].map((name) => agent({ id: name.toLowerCase(), name }))
+    Object.assign(phone.store, {
+      launch: (work: () => Promise<unknown>) => void working.push(work()),
+      renameChannel: ask('rename'), setTopic: ask('topic'), setMembers: ask('list'), changeAgents: ask('change'), createChannel: ask('create', 'new'),
+    })
+  })
+
+  test('its settings show who someone else puts in or takes out, and save only what the person turned', async () => {
+    const holds = (...members: string[]): void => { phone.store.conversation = () => new Conversation({ id: 'c', name: 'team', members }) }
+    const settings = (): Piece[] => onScreen(h(ChannelSettings, { id: 'c', onDismiss: () => {} }))
+    holds('ana', 'bia')
+    expect(on(settings())).toEqual(['Ana', 'Bia'])
+    tap(settings(), 'Caio')
+    tap(settings(), 'Ana')
+    expect(on(settings())).toEqual(['Bia', 'Caio'])
+    // Someone else puts Davi in and takes Bia out.
+    holds('ana', 'davi')
+    expect(on(settings())).toEqual(['Caio', 'Davi'])
+    save(settings())
+    await Promise.all(working)
+    expect(asked).toEqual([['change', 'c', { add: ['caio'], remove: ['ana'] }]])
+  })
+
+  test('a new one gets the whole list', async () => {
+    const making = (): Piece[] => onScreen(h(NewChannelSheet, { created: () => {}, onDismiss: () => {} }))
+    making().find((p) => p.type === 'FormField')!.props.onValueChange!('sales')
+    for (const name of ['Ana', 'Bia', 'Ana', 'Davi']) tap(making(), name)
+    expect(on(making())).toEqual(['Bia', 'Davi'])
+    save(making())
+    await Promise.all(working)
+    expect(asked).toEqual([['create', 'sales'], ['list', 'new', ['bia', 'davi']]])
+  })
+})
+
+test.each([
+  ['paused', 'Os agentes estão pausados agora.'],
+  ['service', 'Agentes não respondem neste servidor agora.'],
+])('the routines say why no agent runs them, to everyone, while it lasts: %s', (why, now) => {
+  const said = (): unknown[] => words(onScreen(h(RoutinesScreen)))
+  expect(said()).not.toContain(now)
+  phone.store.agentsOff = why
+  expect(said()).toContain(now)
+  phone.store.agentsOff = null
+  expect(said()).not.toContain(now)
+})
+
+test('a routine is run now only where the Store says it runs, and the rest of its card stays', () => {
+  let runs = false
+  const ran: string[] = []
+  Object.assign(phone.store, {
+    you: 'me', isShared: true, conversation: () => null, name: () => 'Ana', canEdit: () => true, runs: () => runs,
+    routines: [Routine.decode({ id: 'r', name: 'Resumo', agentId: 'a', prompt: 'Resuma', scope: 'channel', enabled: true })],
+    launch: (work: () => unknown) => work(), run: (r: Routine) => ran.push(r.id),
+  })
+  const buttons = (): Piece[] => onScreen(h(RoutinesScreen)).filter(({ type }) => type === 'SmallButton' || type === 'TucanoSwitch')
+  const titles = (): unknown[] => buttons().map(({ type, props }) => props.title ?? type)
+  expect(titles()).toEqual(['TucanoSwitch', 'Me avise'])
+  runs = true
+  expect(titles()).toEqual(['TucanoSwitch', 'Me avise', 'Rodar agora'])
+  buttons().at(-1)?.props.onClick?.()
+  expect(ran).toEqual(['r'])
+  runs = false
+  expect(titles()).toEqual(['TucanoSwitch', 'Me avise'])
 })

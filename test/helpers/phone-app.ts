@@ -97,6 +97,11 @@ export interface PhoneReply {
   refusal: "access" | "routine" | "unknown" | null;
 }
 
+export interface PhoneQuestion {
+  id: string;
+  text: string;
+}
+
 export interface PhoneMessage {
   at: number;
   author: { kind: string };
@@ -107,10 +112,26 @@ export interface PhoneMessage {
   text: string;
 }
 
+/** A memory of an agent, as the app read it. */
+export interface PhoneMemory {
+  by: string;
+  edited: boolean;
+  id: string;
+  text: string;
+}
+
 export interface PhoneShelf {
+  /** Someone else got there first: `editing` or `removing` is how it is now. */
+  changedSince: boolean;
+  edit: (memory: PhoneMemory, text: string) => Promise<boolean>;
+  editing: PhoneMemory | null;
   failed: boolean;
-  list: { memories: { text: string }[] } | null;
+  /** Someone else deleted the one in `editing`. */
+  gone: boolean;
+  list: { memories: PhoneMemory[] } | null;
   load: () => Promise<void>;
+  remove: (memory: PhoneMemory) => Promise<boolean>;
+  removing: PhoneMemory | null;
 }
 
 /** What a routine on the phone's screen can look up. */
@@ -120,8 +141,15 @@ export interface PhoneSourcesShelf {
   sources: { kinds: string[]; review: boolean } | null;
 }
 
+/** What a person turned on and off in a list others change too. */
+export interface PhoneChoice {
+  readonly add: readonly string[];
+  readonly remove: readonly string[];
+}
+
 /** What the form of an agent keeps, of what the tests choose. */
 export interface PhoneAgentFields {
+  readonly channels: PhoneChoice;
   readonly instructions: string;
   readonly name: string;
   readonly role: string;
@@ -152,6 +180,9 @@ export interface PhoneImport {
     agents: { instructions: string; name: string; was: string | null }[];
     left: string[];
   } | null;
+  /** Asked again, the same import makes nothing twice. */
+  repeats: boolean;
+  unsure: boolean;
 }
 
 export interface PhoneAgent {
@@ -239,8 +270,14 @@ export interface PhoneWikiDesk {
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
   agents: PhoneAgent[];
+  /** Why no agent answers now: what the routines, the arrival and the @ say. */
+  agentsOff: "paused" | "service" | null;
   allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
   arrival: { agentIds: string[]; byId: string | null } | null;
+  /** The questions in Today that wait for this person. */
+  asked: PhoneQuestion[];
+  /** Puts agents in a channel and takes others out of it. */
+  changeAgents: (id: string, choice: PhoneChoice) => Promise<void>;
   close: () => void;
   computers: {
     allows: (agentId: string) => boolean;
@@ -252,7 +289,13 @@ export interface PhoneStore {
       runners: readonly { name: string; ready: number; standing: string }[];
     } | null;
   };
-  conversations: { id: string; isChannel: boolean; name: string }[];
+  conversation: (id: string) => object | null;
+  conversations: {
+    id: string;
+    isChannel: boolean;
+    members: string[];
+    name: string;
+  }[];
   createAgent: (
     fields: Record<string, unknown>,
     handleTyped: boolean,
@@ -262,6 +305,7 @@ export interface PhoneStore {
     reply: PhoneReply,
     approve: boolean
   ) => Promise<PhoneProposal | "unconfirmed" | null>;
+  dismissQuestion: (question: PhoneQuestion) => Promise<void>;
   draft: (conversationId: string, thread: string | null) => string;
   endArrival: () => Promise<void>;
   enqueue: (
@@ -296,10 +340,14 @@ export interface PhoneStore {
   messages: ReadonlyMap<string, PhoneMessage>;
   notice: string | null;
   offline: { pending: PhoneSend[] };
+  /** Why no agent answers here, when it is said over the field. */
+  offOver: (
+    conversationId: string,
+    thread: string | null
+  ) => "paused" | "service" | null;
   /** This conversation came on screen. */
   opened: (conversationId: string) => void;
   paused: boolean;
-  pausedOver: (conversationId: string, thread: string | null) => boolean;
   phase: string;
   problem: string | null;
   proposals: (conversationId?: string) => PhoneReply[];
@@ -342,6 +390,8 @@ export interface PhoneStore {
     was: PhoneAgentFields,
     now: PhoneAgentFields
   ) => Promise<void>;
+  /** The person this phone is. */
+  you: string | null;
 }
 
 /** The AI accounts connected, as one of the two readings brings them. */
@@ -403,7 +453,9 @@ export interface PhoneApp {
   Connections: PhoneDecoder<PhoneConnections>;
   ExportDesk: new (team: PhoneTeam, first: string) => PhoneExport;
   ImportDesk: new (team: PhoneTeam) => PhoneImport;
-  Inbox: PhoneDecoder<object> & (new () => object);
+  Inbox: {
+    decode: (json: unknown) => { serverNow: number | null };
+  } & (new () => object);
   InviteDesk: new (
     line: Pick<PhoneStore, "request">,
     origin: string
@@ -422,7 +474,7 @@ export interface PhoneApp {
     ): PhoneLink;
   };
   MemoryShelf: new (
-    server: { request: PhoneLink["call"]; you: string },
+    server: Pick<PhoneStore, "agent" | "conversation" | "request" | "you">,
     agentId: string | null
   ) => PhoneShelf;
   Pairing: {
@@ -451,10 +503,7 @@ export interface PhoneApp {
     server: { id: string; origin: string; pin: null },
     token: string
   ) => PhoneStore;
-  agentFields: (
-    agent: PhoneAgent,
-    conversations: readonly never[]
-  ) => PhoneAgentFields;
+  agentFields: (agent: PhoneAgent) => PhoneAgentFields;
   changes: (
     id: string,
     was: PhoneAgentFields,
@@ -484,6 +533,8 @@ export interface PhoneApp {
     current: PhoneAgent,
     ...known: readonly PhoneAgentFields[]
   ) => string[];
+  /** Whether two texts of a memory differ only in what the server tidies. */
+  sameWords: (one: string, other: string) => boolean;
   /** What it keeps outside the files: the texts not sent yet. */
   storage: Map<string, string>;
   signInWait: (
@@ -536,6 +587,7 @@ const FROM = {
     "connectOutcome",
     "connectParams",
     "fetchHttp",
+    "sameWords",
     "signInWait",
   ],
 };

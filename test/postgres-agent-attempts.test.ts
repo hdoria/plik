@@ -184,6 +184,15 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('trying another agent rep
       .toEqual([{ text: 'First part' }, { text: 'Second part…' }, { text: 'Last part' }])
   }, 60_000)
 
+  it('ends an answer cut in the middle of an emoji before it', async () => {
+    const s = await server([answer('Ten words 😀 and more')], { answer: 12 })
+    const conversationId = await s.dm('emoji-writer')
+    await s.chat.sendMessage(member, { conversationId, text: 'Write ten words' })
+    await s.settle()
+    const said = await messages(conversationId)
+    expect(said.at(-1)).toStrictEqual({ author_kind: 'agent', text: 'Ten words…' })
+  }, 60_000)
+
   it('retries a failed continuation from its last published fragment, without any fresh tools', async () => {
     const s = await server([answer('Start of the story', 'incomplete'), failed, answer('The end')])
     const conversationId = await s.dm('storyteller')

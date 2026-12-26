@@ -2,10 +2,11 @@
 // picked from the catalog or typed in by its address, then what it asks for, or
 // its own page to sign in at. The same window signs in again to one there
 // already. What is typed here goes to the server and never comes back.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type {
   Dispatch,
   ReactNode,
+  RefObject,
   SetStateAction,
   SyntheticEvent,
 } from "react";
@@ -17,6 +18,7 @@ import type {
   ConnectionView,
   ConnectOutcome,
 } from "../../../shared/connections";
+import { abilitiesOf } from "../../../shared/connector-abilities";
 import {
   CATALOG,
   CATEGORIES,
@@ -93,6 +95,34 @@ async function send(target: Target, values: Values): Promise<ConnectOutcome> {
     values: Object.fromEntries(fields.map((f) => [f.id, values[f.id] ?? ""])),
   });
 }
+
+// Whether connecting is expected to go through the service's own page.
+const atItsPage = (target: Target, values: Values): boolean => {
+  if (target === "address") {
+    return (values.auth ?? "oauth") === "oauth";
+  }
+  return ("again" in target ? target.again : target.entry).auth === "oauth";
+};
+
+// A browser takes a tab for a pop-up unless it opens right at the click, and
+// the server needs a moment to learn the page's address. So the tab opens empty
+// and is sent there after. The desktop app opens no empty one (null).
+const emptyTab = (): Window | null => {
+  const tab = window.open("", "_blank");
+  if (tab !== null) {
+    tab.document.body.textContent = L("ui.connections.connecting");
+  }
+  return tab;
+};
+
+const showPage = (tab: Window | null, page: string): void => {
+  if (tab === null) {
+    window.open(page, "_blank", "noopener,noreferrer");
+    return;
+  }
+  tab.opener = null;
+  tab.location.replace(page);
+};
 
 function Field({
   autoFocus = false,
@@ -325,17 +355,49 @@ function About({ entry }: { entry: CatalogEntry | undefined }): ReactNode {
   );
 }
 
+// What the service lets agents do, by the two levels of access each may get.
+function Abilities({ entry }: { entry: CatalogEntry }): ReactNode {
+  const can = abilitiesOf(entry.id);
+  if (can === undefined) {
+    return null;
+  }
+  return (
+    <section className="connect-service__can">
+      <h3>{L("ui.connections.can")}</h3>
+      <dl>
+        <dt>{L("ui.connections.levelRead")}</dt>
+        <dd>{can.reads}</dd>
+        {can.writes !== undefined && (
+          <>
+            <dt>{L("ui.connections.canWrite")}</dt>
+            <dd>
+              {can.writes}
+              <span className="muted small">
+                {L("ui.connections.canWriteAsks")}
+              </span>
+            </dd>
+          </>
+        )}
+      </dl>
+      <p className="muted small">{L("ui.connections.canWho")}</p>
+    </section>
+  );
+}
+
 // A sign-in under way: the service's page, and its name on the server.
 type SignIn = Extract<ConnectOutcome, { page: string }>;
 
 function ServiceForm({
   callback,
+  left,
   onBack,
   onDone,
   onPage,
   target,
 }: {
   callback: string;
+  // Closed before the service answered: its page doesn't open any more.
+  left: RefObject<boolean>;
   // Unset: there is nothing before this step.
   onBack?: () => void;
   onDone: () => void;
@@ -350,6 +412,7 @@ function ServiceForm({
   const [asksApp, setAsksApp] = useState(own !== undefined && !again);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const itsPage = atItsPage(target, values);
   const submit = async (e: SyntheticEvent): Promise<void> => {
     e.preventDefault();
     if (busy) {
@@ -357,19 +420,28 @@ function ServiceForm({
     }
     setBusy(true);
     setError(null);
+    const appMissing = asksApp && appOf(values) === undefined;
+    const tab = itsPage && !appMissing ? emptyTab() : null;
     try {
       const outcome = await send(target, values);
-      if ("id" in outcome) {
-        onDone();
+      if (left.current) {
+        tab?.close();
         return;
       }
       if ("page" in outcome) {
+        showPage(tab, outcome.page);
         onPage(outcome);
+        return;
+      }
+      tab?.close();
+      if ("id" in outcome) {
+        onDone();
         return;
       }
       setError(asksApp ? L("ui.connections.appMissing") : null);
       setAsksApp(true);
     } catch (error_) {
+      tab?.close();
       setError(message(error_));
     }
     setBusy(false);
@@ -381,6 +453,7 @@ function ServiceForm({
       }}
     >
       <About entry={entry} />
+      {entry !== undefined && !again && <Abilities entry={entry} />}
       <TargetFields set={setValues} target={target} values={values} />
       {asksApp && (
         <OwnApp
@@ -390,6 +463,7 @@ function ServiceForm({
           values={values}
         />
       )}
+      {itsPage && <p className="small">{L("ui.connections.signInAhead")}</p>}
       <p className="muted small">
         <Icon name="shield" size={12} /> {L("ui.connections.account")}
       </p>
@@ -507,8 +581,8 @@ function Catalog({ onPick }: { onPick: (target: Target) => void }): ReactNode {
   );
 }
 
-// The service's page opens from a click of the person's, so no browser takes it
-// for a pop-up. The server saying this sign-in ended closes it.
+// Waiting for the sign-in at the service's page, with a link to it for a browser
+// that didn't open it. The server saying this sign-in ended closes it.
 function SignInStep({
   onClose,
   page,
@@ -516,6 +590,10 @@ function SignInStep({
   onClose: () => void;
   page: string;
 }): ReactNode {
+  const link = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    link.current?.focus();
+  }, []);
   return (
     <>
       <p>{L("ui.connections.signInLead", { host: new URL(page).host })}</p>
@@ -530,9 +608,9 @@ function SignInStep({
           {L("ui.dialogs.cancel")}
         </button>
         <a
-          autoFocus
-          className="btn btn--primary btn--sm"
+          className="btn btn--sm"
           href={page}
+          ref={link}
           rel="noreferrer"
           target="_blank"
         >
@@ -576,6 +654,14 @@ export function ConnectServiceDialog({
     return { again, ...(entry === undefined ? {} : { entry }) };
   });
   const [signIn, setSignIn] = useState<SignIn | null>(null);
+  // From the press that closes it, or from losing the page it is on.
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
   const back = signIn !== null && signedIn.includes(signIn.signIn);
   useEffect(() => {
     if (back) {
@@ -586,12 +672,16 @@ export function ConnectServiceDialog({
     <Modal
       className="connect-service"
       onClose={onClose}
+      onClosing={() => {
+        left.current = true;
+      }}
       title={titleOf(target)}
     >
       {target === null && <Catalog onPick={setTarget} />}
       {target !== null && signIn === null && (
         <ServiceForm
           callback={callback}
+          left={left}
           onBack={
             again === undefined
               ? () => {
