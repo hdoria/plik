@@ -48,6 +48,7 @@ import {
 } from '../store'
 import { addGroup, arrange, moveChannel, nudgeChannel, removeGroup, renameGroup, type ChannelLayout } from '../../../shared/channel-layout'
 import { moveBefore, nudge, ordered } from '../../../shared/list-order'
+import { channelHandle } from '../channel-handle'
 import { sortClass, useHoldReorder, type HoldReorder } from '../reorder'
 import { call } from '../rpc'
 import { SurveyLine } from './Feedback'
@@ -797,10 +798,11 @@ function InviteItem({ invite, mine, onMenu }: { invite: Invite; mine: boolean; o
 
 function ChannelName({ name, label }: { name: string; label?: string }): ReactNode {
   if (!label || !onPostgres()) return <span className="nav-item__label">{name}</span>
+  const handle = channelHandle(name, label)
   return (
     <>
-      <span className="nav-item__label" title={label}>{label}</span>
-      <small className="channel-handle" title={`#${name}`}>#{name}</small>
+      <span className="nav-item__label" title={handle === undefined ? `${label} · #${name}` : label}>{label}</span>
+      {handle !== undefined && <small className="channel-handle" title={handle}>{handle}</small>}
     </>
   )
 }
