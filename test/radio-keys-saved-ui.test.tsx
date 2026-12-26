@@ -615,10 +615,7 @@ describe("in a form", () => {
     expect(asked.mock.calls).toStrictEqual([
       [
         "docFolderSave",
-        expect.objectContaining({
-          access: { ...above.access, people: { bia: "edit" } },
-          id: "f2",
-        }),
+        { accessChange: { people: { bia: "edit" } }, id: "f2" },
       ],
     ]);
   });

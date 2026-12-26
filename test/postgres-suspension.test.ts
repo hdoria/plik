@@ -968,7 +968,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     await s.admin.removePerson(owner, left)
     const page = await s.enter(await s.keyOf(reader))
     await expect(isNamed(s, reader, left)).resolves.toBeFalsy()
-    await boss.call('docFolderSave', { id: folder.id, parentId: null, name: folder.name, rule: '', access: { people: {}, everyone: 'view', agents: {} } })
+    await boss.call('docFolderSave', { id: folder.id, accessChange: { everyone: 'view' } })
     await waitFor('the open page to hear their name', () => page.events().some((e) => e.type === 'people' && (e.former ?? []).some((p) => p.id === left)))
   }, 60_000)
 

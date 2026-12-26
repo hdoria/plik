@@ -8,8 +8,9 @@
 import { mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { agentFolderIds, cleanFolderAccess, effectiveAccess, personMay, seenByAll, visibleFolderIds, type Requester } from '../shared/doc-access'
-import { actorOfAgent, actorOfPerson, docKind, displayKey, documentDisplayPaths, folderDisplayPath, folderPath, resolveDocFolder, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocOrigin, type DocsTree, type DocVersion, type FolderAccess } from '../shared/docs'
+import { actorOfAgent, actorOfPerson, docKind, displayKey, documentDisplayPaths, folderDisplayPath, folderPath, noAccess, resolveDocFolder, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocOrigin, type DocsTree, type DocVersion, type FolderAccess } from '../shared/docs'
 import { UserError } from '../shared/errors'
+import { accessAfter, cleanFolderChange, sameAccess } from '../shared/folder-change'
 import { L } from '../shared/lang'
 import type { FolderAccessInput, Params } from '../shared/rpc'
 import type { Agent, Person } from '../shared/types'
@@ -106,8 +107,9 @@ export class Docs extends DocsStatus {
     return { folders: mine, docs, dates: this.index.liveDates().filter((d) => live.has(d.docId)), can, forAll: mine.filter((f) => seenByAll(people, folders, f.id)).map((f) => f.id) }
   }
 
-  // Makes a folder (no `id`) or changes one. `access`: left out keeps it; null makes it follow its parent. Only an owner or
-  // an admin makes a folder at the top, or changes who sees one; a personal folder is never shared.
+  // Makes a folder (no `id`) or changes one: what is left out stays. `access`: null makes it follow its parent.
+  // `accessChange`: only the rows it names change, over what the folder says now. Only an owner or an admin makes a folder
+  // at the top, or changes who sees one; a personal folder is never shared.
   saveFolder(person: Person, p: Params<'docFolderSave'>): DocFolder {
     this.need()
     const folders = this.index.folders()
@@ -118,35 +120,47 @@ export class Docs extends DocsStatus {
       if (under && this.privateOf(folders, under)) throw new UserError(L('core.docs.personalFolderCannotBeShared'))
     }
     if (!p.id) {
-      if (p.parentId === null) {
+      const { parentId, name, rule } = p
+      if (parentId === undefined || name === undefined || rule === undefined || p.accessChange) {
+        throw new UserError(L('shared.rpcShapes.invalidRequestField', { field: 'docFolderSave' }))
+      }
+      if (parentId === null) {
         if (!isAdmin(person)) throw onlyAdmin()
-      } else this.folderFor(person, p.parentId, 'edit')
-      if (p.access) sharing(p.parentId)
-      if (p.needsApproval) sharing(p.parentId)
-      const f = this.createFolder({ parentId: p.parentId, name: p.name, rule: p.rule, access: p.access ? clean(p.access) : null, needsApproval: !!p.needsApproval, by: actorOfPerson(person.id) })
+      } else this.folderFor(person, parentId, 'edit')
+      if (p.access) sharing(parentId)
+      if (p.needsApproval) sharing(parentId)
+      const f = this.createFolder({ parentId, name, rule, access: p.access ? clean(p.access) : null, needsApproval: !!p.needsApproval, by: actorOfPerson(person.id) })
       this.deps.emit()
       return f
     }
     const f = this.folderFor(person, p.id, 'edit')
     const personal = !!f.privateTo && !f.parentId
     // A folder shown at the top because its parent is out of sight (see tree) stays where it is.
-    const moving = !personal && p.parentId !== f.parentId && !(p.parentId === null && f.parentId && !personMay(person, folders, f.parentId, 'view'))
+    const to = p.parentId === undefined || personal || (p.parentId === null && f.parentId && !personMay(person, folders, f.parentId, 'view')) ? f.parentId : p.parentId
+    const moving = to !== f.parentId
     // Moving a folder changes who sees everything inside it: as much as changing its access, so an owner or an admin only.
     if (moving) {
       if (!isAdmin(person)) throw onlyAdmin()
-      if (p.parentId === null) {
+      if (to === null) {
         if (!isAdmin(person)) throw onlyAdmin()
-      } else this.folderFor(person, p.parentId, 'edit')
+      } else this.folderFor(person, to, 'edit')
     }
-    // Only a real change of who sees the folder needs an admin (a page may send the access back as it was).
-    const cleaned = p.access ? clean(p.access) : p.access
-    const sameAccess = p.access === undefined || JSON.stringify(cleaned ?? null) === JSON.stringify(f.access ? clean(f.access) : null)
-    if (!sameAccess) sharing(p.id)
+    const own = f.access ? clean(f.access) : null
+    let access = p.access ? clean(p.access) : p.access
+    if (p.accessChange) {
+      sharing(p.id)
+      const above = to === null ? noAccess() : clean(effectiveAccess(folders, to).access)
+      access = accessAfter(own, above, cleanFolderChange(p.accessChange, this.deps.people().map((x) => x.id), this.deps.agents().map((x) => x.id)))
+    }
+    // Only a real change of who sees the folder needs an admin (it may be sent back as it was).
+    const accessChanged = access !== undefined && !sameAccess(access, own)
+    if (accessChanged) sharing(p.id)
     // Asking for approval is the owner's or an admin's too, and never for a personal folder.
     const approval = p.needsApproval !== undefined && p.needsApproval !== f.needsApproval ? p.needsApproval : undefined
     if (approval !== undefined) sharing(p.id)
-    let next = personal ? f : this.changeFolder(f.id, { name: p.name, ...(moving ? { parentId: p.parentId } : {}) })
-    next = this.setFolderInfo(f.id, { rule: p.rule, ...(!sameAccess ? { access: cleaned ?? null } : {}), ...(approval !== undefined ? { needsApproval: approval } : {}) })
+    const { name = f.name, rule = f.rule } = p
+    let next = personal ? f : this.changeFolder(f.id, { name, ...(moving ? { parentId: to } : {}) })
+    next = this.setFolderInfo(f.id, { rule, ...(accessChanged ? { access } : {}), ...(approval !== undefined ? { needsApproval: approval } : {}) })
     if (approval === false) this.clearApprovalUnder(f.id) // what waited or was approved there is a normal document again
     this.deps.emit()
     return next

@@ -9,6 +9,7 @@ import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-provider
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
+import type { FolderAccessChange } from './folder-change'
 import type { Call, CallEnd, EnteredCall } from './calls'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { DestinationRules } from './destinations'
@@ -432,7 +433,9 @@ export interface Api {
   wikiOpenOriginal(p: { id: string }): { name: string; data: string } | null // on a server: the file itself (base64), to download
   // Documentos: files in folders that say who sees them. Access is checked inside the core (core/docs.ts), per person.
   docs(): DocsTree // what I see: folders, documents (the trashed too), and what I may do in each folder
-  docFolderSave(p: { id?: string; parentId: string | null; name: string; rule: string; access?: FolderAccessInput | null; needsApproval?: boolean }): DocFolder // no id: makes one; access left out keeps it, null follows the parent; needsApproval left out keeps it (access and approval: owner and admins only)
+  // No id: makes one, with its parentId, name and rule, and maybe who gets in (access). With an id: what is left out stays as
+  // it is, and who gets in changes row by row (accessChange). Access and approval: owner and admins only.
+  docFolderSave(p: { id?: string; parentId?: string | null; name?: string; rule?: string; access?: FolderAccessInput | null; accessChange?: FolderAccessChange; needsApproval?: boolean }): DocFolder
   docFolderRemove(p: { id: string }): void // an empty one
   docAdd(p: { folderId: string; name: string; data: string; summary?: string }): Promise<Doc> // data: base64
   docSaveArtifact(p: { artifactId: string; folderId: string; consent?: boolean; audience?: string }): Promise<Doc> // keeps a file from chat, or returns a visible copy

@@ -1,36 +1,35 @@
 // "Quem entra em <pasta>": who sees and who changes what is in a folder, people and agents, with the
-// result said in plain words as it is picked. Only an owner or an admin gets here; the core checks again.
+// result said in plain words as it is picked. It shows the folder as it is now, with what was picked here on it, and
+// saves only that. Only an owner or an admin gets here; the core checks again.
 // On PostgreSQL agents only read a team folder, every agent or one by one, and nothing is said for a sector.
 import { useMemo, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { accessInWords, effectiveAccess } from '../../../../shared/doc-access'
-import { noAccess, type AgentLevel, type DocFolder, type DocLevel, type DocsTree, type FolderAccess } from '../../../../shared/docs'
+import { noAccess, type DocFolder, type DocsTree, type FolderAccess } from '../../../../shared/docs'
+import { changeBetween } from '../../../../shared/folder-change'
 import { headsOf, reportsOf, sectorName } from '../../../../shared/org'
+import { useFolderMarks } from '../../folder-marks'
 import { call } from '../../rpc'
 import { onPostgres } from '../../served'
 import { initials, isTeam, toast, useStore, type Agent } from '../../store'
 import { message } from '../Invite'
+import { stepOf, type AccessPick, type Step } from '../leve/team/shared-data'
 import { Modal } from '../Modal'
 import { AgentAvatar, Icon, MeAvatar } from '../ui'
 import { AccessPill, type PillTone } from '../AccessPill'
 
 // A choice of three (or two: no or read), the first one being "no": the level as a pill, the choices in its menu.
 const TONES: PillTone[] = ['off', 'read', 'write']
-function Seg({ labels, value, onChange, floor = 0, label }: { labels: string[]; value: number; onChange: (n: number) => void; floor?: number; label: string }): ReactNode {
-  return <AccessPill value={String(value)} label={label} options={labels.map((l, i) => ({ value: String(i), label: l, tone: TONES[i]!, disabled: i < floor }))} onChange={(v) => onChange(Number(v))} />
+const STEPS: Step[] = [0, 1, 2]
+function Seg({ labels, value, onChange, floor = 0, label }: { labels: string[]; value: number; onChange: (step: Step) => void; floor?: number; label: string }): ReactNode {
+  return <AccessPill value={String(value)} label={label} options={labels.map((l, i) => ({ value: String(i), label: l, tone: TONES[i]!, disabled: i < floor }))} onChange={(v) => onChange(STEPS.find((step) => String(step) === v) ?? 0)} />
 }
 
 const PEOPLE = (): [string, string, string] => [L('ui.docs.docAccess.cantSee'), L('ui.docs.docAccess.sees'), L('ui.docs.docAccess.edits')]
 const AGENTS = (): string[] => (onPostgres() ? [L('ui.docs.docAccess.cantRead'), L('ui.docs.docAccess.reads')] : [L('ui.docs.docAccess.cantRead'), L('ui.docs.docAccess.reads'), L('ui.docs.docAccess.readsAndSaves')])
-const PL: (DocLevel | undefined)[] = [undefined, 'view', 'edit']
-const AL: (AgentLevel | undefined)[] = [undefined, 'read', 'write']
-const num = (l: DocLevel | AgentLevel | undefined): number => (l === 'view' || l === 'read' ? 1 : l === 'edit' || l === 'write' ? 2 : 0)
 
-function put<T extends string>(rec: Record<string, T>, id: string, level: T | undefined): Record<string, T> {
-  const rest = { ...rec }
-  delete rest[id]
-  return level ? { ...rest, [id]: level } : rest
-}
+// What a folder gives an agent, its own row and the ones it comes under counted.
+const agentIn = (access: FolderAccess, head: Agent | undefined, a: Agent): number => Math.max(a.testing ? 0 : stepOf(access.allAgents), stepOf(access.agents[a.id]), head ? stepOf(access.sectors[head.id]) : 0)
 
 export function DocAccessDialog({ folder, tree, onClose }: { folder: DocFolder; tree: DocsTree; onClose: () => void }): ReactNode {
   const people = useStore((s) => s.people)
@@ -38,12 +37,23 @@ export function DocAccessDialog({ folder, tree, onClose }: { folder: DocFolder; 
   const agents = useStore((s) => s.agents.filter(isTeam))
   const here = useMemo(() => effectiveAccess(tree.folders, folder.id), [tree, folder.id])
   const up = useMemo(() => (folder.parentId ? effectiveAccess(tree.folders, folder.parentId).access : noAccess()), [tree, folder.parentId])
-  const [inherit, setInherit] = useState(folder.access === null && !!folder.parentId)
-  const [draft, setDraft] = useState<FolderAccess>(() => ({ ...here.access, people: { ...here.access.people }, sectors: { ...here.access.sectors }, agents: { ...here.access.agents } }))
+  const follows = folder.access === null && !!folder.parentId
+  const { draft, mark, clear } = useFolderMarks(here.access)
+  const rows = changeBetween(here.access, draft)
+  // What was picked for "the same access as the folder above", while it isn't what the folder does. Someone picked here
+  // keeps the list open even if the folder starts to follow the one above meanwhile.
+  const [asked, setAsked] = useState<boolean>()
+  const inherit = asked ?? (follows && !rows)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const edit = (next: Partial<FolderAccess>): void => (setDraft((d) => ({ ...d, ...next })), setError(''))
+  const inheritIs = (on: boolean): void => {
+    if (on && follows) {
+      clear()
+    }
+    setAsked(on === follows ? undefined : on)
+  }
+  const pick = (p: AccessPick, had?: number): void => (mark(p, had), setError(''))
 
   // A personal folder is never shared.
   if (here.privateTo)
@@ -67,22 +77,24 @@ export function DocAccessDialog({ folder, tree, onClose }: { folder: DocFolder; 
 
   const members = people.filter((p) => p.role === 'member')
   const staff = people.filter((p) => p.role !== 'member')
-  const everyone = num(draft.everyone)
-  const level = (id: string): number => Math.max(everyone, num(draft.people[id]))
-  const allAgents = num(draft.allAgents)
-  const agentLevel = (head: Agent | undefined, a: Agent): number => Math.max(a.testing ? 0 : allAgents, num(draft.agents[a.id]), head ? num(draft.sectors[head.id]) : 0)
+  const everyone = stepOf(draft.everyone)
+  const level = (id: string): number => Math.max(everyone, stepOf(draft.people[id]))
+  const allAgents = stepOf(draft.allAgents)
+  const agentLevel = (head: Agent | undefined, a: Agent): number => agentIn(draft, head, a)
+  // What the folder gives now, without what was picked here.
+  const now = here.access
 
   const shown = inherit ? up : draft
   const words = accessInWords(shown, { people, agents: agents.map((a) => ({ id: a.id, name: a.name, sectorName: heads.some((h) => h.id === a.id) ? a.sectorName : undefined })), me: you })
-  // What is stored; a top folder with nothing set is the same as no one picked yet.
-  const stored = folder.access ?? (folder.parentId ? null : here.access)
-  const changed = inherit ? folder.access !== null : JSON.stringify(draft) !== JSON.stringify(stored)
+  // What Save sends: only the rows picked here. A folder that stops following the one above says its own from then on.
+  const accessChange = inherit ? (follows ? undefined : { follows: true }) : follows ? { ...rows, follows: false } : rows
 
   const save = (): void => {
+    if (!accessChange) {
+      return
+    }
     setBusy(true)
-    // PostgreSQL keeps an omitted grant. Send null to revoke reading for all agents.
-    const access = inherit ? null : onPostgres() ? { ...draft, allAgents: draft.allAgents ?? null, sectors: {} } : draft
-    call('docFolderSave', { id: folder.id, parentId: folder.parentId, name: folder.name, rule: folder.rule, access }).then(
+    call('docFolderSave', { id: folder.id, accessChange }).then(
       () => (toast(L('ui.docs.docAccess.accessSaved')), onClose()),
       (e: unknown) => (setError(message(e)), setBusy(false))
     )
@@ -99,7 +111,7 @@ export function DocAccessDialog({ folder, tree, onClose }: { folder: DocFolder; 
             {sectorName(head, L('ui.docs.docAccess.sectorOf'))}
             <span>{names.length ? L('ui.docs.docAccess.nameAndNamescountMore', { name: head.name, namesCount: names.length, names: (names.length === 1) ? names[0] : undefined }) : head.name}</span>
           </span>
-          <Seg label={sectorName(head, L('ui.docs.docAccess.sectorOf'))} labels={AGENTS()} value={Math.max(allAgents, num(draft.sectors[head.id]))} floor={allAgents} onChange={(n) => edit({ sectors: put(draft.sectors, head.id, AL[n]) })} />
+          <Seg label={sectorName(head, L('ui.docs.docAccess.sectorOf'))} labels={AGENTS()} value={Math.max(allAgents, stepOf(draft.sectors[head.id]))} floor={allAgents} onChange={(step) => pick({ row: 'area', id: head.id, step }, Math.max(stepOf(now.allAgents), stepOf(now.sectors[head.id])))} />
         </div>
         {list.length > 1 && (
           <button type="button" className="text-btn dc-acc__more" aria-expanded={isOpen} onClick={() => setOpen({ ...open, [head.id]: !isOpen })}>
@@ -117,7 +129,7 @@ export function DocAccessDialog({ folder, tree, onClose }: { folder: DocFolder; 
         {a.name}
         {a.testing && agentLevel(head, a) < allAgents && <span className="dc-acc__why">{L('ui.docs.docAccess.inTest')}</span>}
       </span>
-      <Seg label={a.name} labels={AGENTS()} value={agentLevel(head, a)} floor={head ? num(draft.sectors[head.id]) : 0} onChange={(n) => edit({ agents: put(draft.agents, a.id, AL[n]) })} />
+      <Seg label={a.name} labels={AGENTS()} value={agentLevel(head, a)} floor={head ? stepOf(draft.sectors[head.id]) : 0} onChange={(step) => pick({ row: 'agent', id: a.id, step }, agentIn(now, head, a))} />
     </div>
   )
 
@@ -127,7 +139,7 @@ export function DocAccessDialog({ folder, tree, onClose }: { folder: DocFolder; 
 
       {folder.parentId && (
         <label className="dc-inherit">
-          <input type="checkbox" checked={inherit} onChange={(e) => setInherit(e.target.checked)} />
+          <input type="checkbox" checked={inherit} onChange={(e) => inheritIs(e.target.checked)} />
           <span>
             <strong>{L('ui.docs.docAccess.useTheSameAccessAsTheFolder')}</strong>
             <span>{L('ui.docs.docAccess.ifTheOneAboveChangesThis')}</span>
@@ -156,13 +168,13 @@ export function DocAccessDialog({ folder, tree, onClose }: { folder: DocFolder; 
               {L('ui.docs.docAccess.wholeTeam')}
               <span>{L('ui.docs.docAccess.everyPersonAtOnce')}</span>
             </span>
-            <Seg label={L('ui.docs.docAccess.wholeTeam')} labels={PEOPLE()} value={everyone} onChange={(n) => edit({ everyone: PL[n] })} />
+            <Seg label={L('ui.docs.docAccess.wholeTeam')} labels={PEOPLE()} value={everyone} onChange={(step) => pick({ row: 'everyone', step })} />
           </div>
           {members.map((p) => (
             <div key={p.id} className="dc-acc">
               <MeAvatar initials={initials(p.name)} picture={p.picture} size={26} />
               <span className="dc-acc__who">{p.id === you ? L('ui.docs.docAccess.nameYou', { name: p.name }) : p.name}</span>
-              <Seg label={p.name} labels={PEOPLE()} value={level(p.id)} floor={everyone} onChange={(n) => edit({ people: put(draft.people, p.id, PL[n]) })} />
+              <Seg label={p.name} labels={PEOPLE()} value={level(p.id)} floor={everyone} onChange={(step) => pick({ row: 'person', id: p.id, step }, Math.max(stepOf(now.everyone), stepOf(now.people[p.id])))} />
             </div>
           ))}
 
@@ -176,7 +188,7 @@ export function DocAccessDialog({ folder, tree, onClose }: { folder: DocFolder; 
                 {L('ui.docs.docAccess.allAgents')}
                 <span>{L('ui.docs.docAccess.alsoAppliesToAgentsCreated')}</span>
               </span>
-              <Seg label={L('ui.docs.docAccess.allAgents')} labels={AGENTS()} value={allAgents} onChange={(n) => edit({ allAgents: AL[n] })} />
+              <Seg label={L('ui.docs.docAccess.allAgents')} labels={AGENTS()} value={allAgents} onChange={(step) => pick({ row: 'allAgents', step })} />
             </div>
             {sectors.length === 0 && loose.length === 0 && <p className="muted small">{L('ui.docs.docAccess.thereAreNoAgentsYetTheyShow')}</p>}
             {sectors.map(({ head, members: list }) => sectorRow(head, list))}
@@ -207,7 +219,7 @@ export function DocAccessDialog({ folder, tree, onClose }: { folder: DocFolder; 
         <button className="btn btn--ghost btn--sm" onClick={onClose}>
           {L('ui.docs.docAccess.cancel')}
         </button>
-        <button className="btn btn--primary btn--sm" disabled={busy || !changed} onClick={save}>
+        <button className="btn btn--primary btn--sm" disabled={busy || !accessChange} onClick={save}>
           {busy ? L('ui.docs.docAccess.saving') : L('ui.docs.docAccess.save')}
         </button>
       </footer>
