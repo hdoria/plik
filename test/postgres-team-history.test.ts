@@ -66,6 +66,23 @@ describe('team history for a signed-in page', () => {
     ])
   })
 
+  it('says why the link for several people stopped and who joined by it, and nothing else of it', async () => {
+    const { call } = scripted([['owner']], [
+      ['5', '5', 'a', 'person.joined', 'a', '{"role":"member","invitedBy":"b","shared":true}'],
+      ['4', '4', 'a', 'person.joined', 'a', '{"role":"member","shared":"private text"}'],
+      ['3', '3', 'a', 'shared_invite.closed', 'hash', '{"reason":"person-gone","name":"secret"}'],
+      ['2', '2', 'a', 'shared_invite.closed', 'hash', '{"by":"private text"}'],
+      ['1', '1', 'a', 'shared_invite.created', 'hash', '{"teams":["id"]}']
+    ])
+    await expect(call('activity')).resolves.toStrictEqual([
+      { id: '5', at: 5, personId: 'a', kind: 'person.joined', target: 'a', detail: { role: 'member', shared: true } },
+      { id: '4', at: 4, personId: 'a', kind: 'person.joined', target: 'a', detail: { role: 'member' } },
+      { id: '3', at: 3, personId: 'a', kind: 'shared_invite.closed', detail: { reason: 'person-gone' } },
+      { id: '2', at: 2, personId: 'a', kind: 'shared_invite.closed', detail: {} },
+      { id: '1', at: 1, personId: 'a', kind: 'shared_invite.created' }
+    ])
+  })
+
   it('shows only whose a routine is, and never which', async () => {
     const { call } = scripted([['owner']], [
       ['4', '4', 'a', 'routine.created', null, '{"scope":"me","name":"secret"}'],
@@ -159,6 +176,14 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('team history on PostgreS
     expect(await call('activity', { kind: 'person.secret' })).toEqual([])
     expect(await call('activity', { kind: '%' })).toEqual([])
     expect(await page(other)('activity')).toEqual([])
+  })
+
+  it('counts the link for several people among the invites, for whoever filters by them', async () => {
+    await pool.query(`INSERT INTO activity (id, at, person_id, kind, target) VALUES
+      ('invited', $1, $3, 'invite.created', 'hash'), ('linked', $2, $3, 'shared_invite.created', 'hash')`,
+      [now + 2, now + 3, owner.id])
+    const found = await page(pool)('activity', { kind: 'invite' })
+    expect(found.map((e) => e.id)).toStrictEqual(['linked', 'invited'])
   })
 
   it('requires an active admin or owner even when a custom role can manage members', async () => {
