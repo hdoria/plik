@@ -310,7 +310,9 @@ export const messages = pgTable(
     index('messages_recent_replies').on(t.conversationId, t.at.desc(), t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
     index('messages_by_thread').on(t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
     index('messages_routine_asks').on(t.conversationId, t.at).where(sql.raw(`(author_kind = 'routine'::text)`)),
-    index('messages_by_person').on(t.authorId, t.conversationId, t.at).where(sql.raw(`(author_kind = 'person'::text)`))
+    index('messages_by_person').on(t.authorId, t.conversationId, t.at).where(sql.raw(`(author_kind = 'person'::text)`)),
+    // 0104: the last requests of each routine, wherever it ran.
+    index('messages_by_routine').on(t.authorId, t.conversationId, t.at, t.seq).where(sql.raw(`(author_kind = 'routine'::text)`))
   ]
 )
 

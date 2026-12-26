@@ -7084,6 +7084,7 @@
   "ui.agentMemories.ownEdit": "Bu anıda daha önce yaptığın bir değişiklik kaydedildi. Şimdiki kaydedilmedi ve metnin hâlâ burada. Yeniden kaydedersen şu anki metnin yerini alır:",
   "ui.agentMemories.ownRemove": "Bu anıda daha önce yaptığın bir değişiklik kaydedildi ve anı silinmedi. Şu an şöyle diyor:",
   "ui.agentMemories.editedBy": "{who} değiştirdi",
+  "ui.agentMemories.goneEdit": "Bu anı silindi, artık değiştirilemez. Metnin kopyalaman için hâlâ burada.",
   "ui.agentMemories.inChannel": "#{name} kanalında",
   "ui.agentMemories.inDm": "{agent} ile özel konuşmada",
   "ui.agentMemories.keptBy": "{who} onayladı",

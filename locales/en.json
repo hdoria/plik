@@ -9087,6 +9087,7 @@
   "ui.agentMemories.ownEdit": "A change you made earlier to this memory was saved. This one wasn't, and your text is still here. Saving again replaces what it says now:",
   "ui.agentMemories.ownRemove": "A change you made earlier to this memory was saved, and the memory wasn't deleted. This is what it says now:",
   "ui.agentMemories.editedBy": "changed by {who}",
+  "ui.agentMemories.goneEdit": "This memory was deleted, so it can't be changed any more. Your text is still here for you to copy.",
   "ui.agentMemories.inChannel": "in #{name}",
   "ui.agentMemories.inDm": "in the private conversation with {agent}",
   "ui.agentMemories.keptBy": "approved by {who}",

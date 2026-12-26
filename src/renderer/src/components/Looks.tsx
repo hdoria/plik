@@ -1,7 +1,7 @@
 // Shown once to whoever had Tucano before it had looks: this Tucano, small, with its own channels and agents,
 // and the eight looks beside it. A click tries one on, the whole app behind included, and only "keep" saves it.
 // Then the way back to it in Settings, for whenever they want another.
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { productName } from '../brand'
 import { L } from '../../../shared/lang'
 import { NEW_INSTALL_SKIN, type Skin } from '../../../shared/skins'
@@ -51,6 +51,7 @@ export function LooksWindow(): ReactNode {
 function Looks(): ReactNode {
   const [skin, setSkin] = useState<Skin>(NEW_INSTALL_SKIN)
   const [kept, setKept] = useState(false)
+  const tried = useRef(false)
   const dark = useDark()
   // The app wears the one being tried for as long as this window is open.
   useEffect(() => trySkin(skin), [skin])
@@ -60,6 +61,14 @@ function Looks(): ReactNode {
     used('look_later')
     seen()
     toast(L('ui.looks.theyAreInSettings'), { label: L('ui.looks.open'), run: openAppearance })
+  }
+  // Counted once for the window: the arrows try on every look they go through.
+  const tryOn = (s: Skin): void => {
+    if (!tried.current) {
+      used('look_try')
+    }
+    tried.current = true
+    setSkin(s)
   }
   const keep = (): void => {
     used('look_keep')
@@ -106,7 +115,7 @@ function Looks(): ReactNode {
         <div className="looks__side">
           <h2>{title}</h2>
           <p>{L('ui.looks.clickOneAndWatch')}</p>
-          <SkinGrid arrows="picks" value={skin} onPick={(s) => (used('look_try'), setSkin(s))} />
+          <SkinGrid arrows="picks" value={skin} onPick={tryOn} />
           <div className="looks__light" role="group" aria-label={L('ui.pages.theme')}>
             {[false, true].map((d) => (
               <button key={String(d)} type="button" aria-pressed={dark === d} onClick={() => updateSettings({ theme: d ? 'dark' : 'light' })}>

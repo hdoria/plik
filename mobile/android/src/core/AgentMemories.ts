@@ -7,6 +7,14 @@ import { Turns } from './Turns'
 /** What the server takes of a memory's words (src/shared/agent-memories.ts AGENT_MEMORY_LIMITS.text). */
 export const AGENT_MEMORY_LIMIT = 500
 
+/** All that the server may change in a memory's words: spaces, breaks and what nobody sees. */
+const TIDIED = /[\s\p{C}\p{Default_Ignorable_Code_Point}\u2800\uFFFC\u{1D159}]/gu
+
+/** Whether these are the same words, whatever the server tidied in them: test/mobile-memory-text.test.ts, at the root, holds it to that. */
+export function sameWords(one: string, other: string): boolean {
+  return one.replace(TIDIED, '') === other.replace(TIDIED, '')
+}
+
 /** What an agent keeps of a conversation this person reads (src/shared/agent-memories.ts AgentMemoryView). */
 export class AgentMemory {
   private constructor(
@@ -68,6 +76,8 @@ export interface MemoryServer {
   /** The person this phone is. */
   readonly you: string | null
   request(method: string, params?: Record<string, JSON>): Promise<JSON | null>
+  agent(id: string): unknown
+  conversation(id: string): unknown
 }
 
 /** Which refusal of the server's it is, by its code: its words change with the language. */
@@ -95,7 +105,7 @@ export class MemoryShelf {
   failed = false
   private readonly turns = new Turns()
   private reads = new Reread()
-  private open: { readonly editing?: AgentMemory; readonly removing?: AgentMemory; readonly changed?: true } = {}
+  private open: { readonly editing?: AgentMemory; readonly removing?: AgentMemory; readonly changed?: true; readonly gone?: true } = {}
   private reading = Promise.resolve()
   private version = 0
   private readonly listeners = new Set<() => void>()
@@ -118,7 +128,10 @@ export class MemoryShelf {
   }
 
   /** The one whose words are being changed. */
-  get editing(): AgentMemory | null { return this.open.editing ?? null }
+  get editing(): AgentMemory | null {
+    const { editing, gone } = this.open
+    return editing === undefined || (gone && !this.sees(editing)) ? null : editing
+  }
   set editing(memory: AgentMemory | null) {
     this.open = memory === null ? {} : { editing: memory }
     this.changed()
@@ -138,6 +151,15 @@ export class MemoryShelf {
   get changedSince(): boolean { return this.open.changed === true }
   /** …by this same person: here, in a change whose answer was lost, or on another device. */
   get changedByYou(): boolean { return this.changedSince && (this.editing ?? this.removing)?.by === this.server.you }
+
+  /**
+   * The one being changed was deleted: what was typed is only there to be copied. The server says the same of what this
+   * person may not see any more, so it stays open only while they see its agent and its conversation.
+   */
+  get gone(): boolean { return this.editing !== null && this.open.gone === true }
+  private sees(m: AgentMemory): boolean {
+    return this.server.agent(m.agentId) !== null && this.server.conversation(m.conversationId) !== null
+  }
 
   /** This phone was signed out: nothing read stays, nor comes in with an answer still on its way. */
   forget(): void {
@@ -174,10 +196,31 @@ export class MemoryShelf {
     }
     if (reads !== this.reads) return
     const { keep, again } = reads.ended()
-    if (keep && list !== null) this.list = list
+    if (keep && list !== null) {
+      this.list = list
+      this.compare(list)
+    }
     if (!again) this.failed = list === null
     this.changed()
     if (again && reads.ask()) await this.read()
+  }
+
+  /** Whether the one open is still in the list just read. Past the end of a list cut short, it may be. */
+  private compare(list: AgentMemoryList): void {
+    const { editing, removing, gone } = this.open
+    const open = editing ?? removing
+    if (open === undefined) return
+    if (this.now(open) !== undefined) {
+      if (gone) this.open = { editing }
+    } else if (!this.sees(open)) this.open = {}
+    else if (editing !== undefined && !list.more) this.open = { editing, gone: true }
+  }
+
+  /** The server has it no more, nor does the list, even if it can't be read again. */
+  private lose(id: string): void {
+    if (this.list !== null) this.list = { ...this.list, memories: this.list.memories.filter((m) => m.id !== id) }
+    const { editing } = this.open
+    if (editing?.id === id) this.open = { editing, gone: true }
   }
 
   /** New words for it: from then on it is for whoever reads the conversation now. */
@@ -186,7 +229,8 @@ export class MemoryShelf {
       open: 'editing',
       ask: () => this.server.request('editAgentMemory', { id: memory.id, text, was: memory.text }),
       done: (all) => all.map((m) => (m.id === memory.id ? m.saved(text, this.server.you) : m)),
-      landed: (now) => now?.text === text && now.used,
+      // Someone else's change is never this one, even with the same words, nor is what was there before: only a space may differ.
+      landed: (now) => now !== undefined && now.at !== memory.at && sameWords(now.text, text) && now.by === this.server.you && now.used,
     })
   }
 
@@ -204,8 +248,8 @@ export class MemoryShelf {
 
   /**
    * True once it is so. False when that one has a change on its way already, or when someone else changed it first
-   * (`changedSince`). What the server refused, or a lost answer, is thrown. Whatever came of it, the list is read again
-   * before it lets go.
+   * (`changedSince`) or deleted the one being edited (`gone`). What the server refused, or a lost answer, is thrown.
+   * Whatever came of it, the list is read again before it lets go.
    */
   private async change(memory: AgentMemory, change: Change): Promise<boolean> {
     try {
@@ -221,6 +265,7 @@ export class MemoryShelf {
         }
         if (reads === this.reads) {
           reads.told()
+          if (refusedAs(failed?.why, 'not-found')) this.lose(memory.id)
           await this.load()
         }
         return failed === null || (await this.ended(memory, change, failed.why, reads))
@@ -235,6 +280,7 @@ export class MemoryShelf {
   private async ended(memory: AgentMemory, { open, landed }: Change, why: unknown, reads: Reread): Promise<boolean> {
     // Signed out meanwhile: whoever comes after hears nothing of it.
     if (reads !== this.reads) return false
+    if (open === 'editing' && this.open.gone && this.open.editing?.id === memory.id) return false
     if (this.failed || this.list === null) throw why
     // No answer, or a server that failed midway: it may have been done, and the list says so.
     if (!refused(why) || refusedAs(why, 'failed')) {
