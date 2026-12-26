@@ -21515,7 +21515,7 @@
   },
   "src/renderer/src/components/Update.tsx": {
     "curly": {
-      "count": 7
+      "count": 6
     },
     "import/consistent-type-specifier-style": {
       "count": 2
@@ -21535,11 +21535,8 @@
     "typescript/no-confusing-void-expression": {
       "count": 8
     },
-    "typescript/no-non-null-assertion": {
-      "count": 1
-    },
     "typescript/strict-boolean-expressions": {
-      "count": 9
+      "count": 8
     },
     "typescript/strict-void-return": {
       "count": 1
