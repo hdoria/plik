@@ -222,7 +222,7 @@ describe('the bridge script the server sends', () => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     const start = server.indexOf('    es.onerror =')
     const handler = server.slice(start, server.indexOf('    es.onmessage =', start))
-    const connect = new Function('es', 'access', 'loaded', 'restart', 'startOver', 'const opened = true, restarting = false, stream = es;' + handler)
+    const connect = new Function('es', 'access', 'loaded', 'restart', 'startOver', 'const opened = true, restarting = false, stream = es, appAsk = 1; let down = false, kept = [];' + handler)
     for (const loaded of [true, false]) {
       for (const gone of [true, false]) {
         const es = { readyState: 0, close: vi.fn(), onerror: () => {} }
@@ -251,7 +251,7 @@ describe('the bridge script the server sends', () => {
     const delays: number[] = []
     const reload = vi.fn()
     const schedule = (_fn: () => void, delay: number) => delays.push(delay)
-    new Function('es', 'access', 'restart', 'startOver', 'setTimeout', 'Math', 'const loaded = false, opened = false, restarting = false, stream = es, retry = () => {}; let refusals = 0, waitingRetry = null;' + handler)(
+    new Function('es', 'access', 'restart', 'startOver', 'setTimeout', 'Math', 'const loaded = false, opened = false, restarting = false, stream = es, appAsk = null, retry = () => {}; let refusals = 0, waitingRetry = null, down = false, kept = [];' + handler)(
       es, { check: async () => false }, reload, reload, schedule, { min: Math.min, random: () => 1 }
     )
     for (let attempt = 0; attempt < 8; attempt++) {

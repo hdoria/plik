@@ -777,8 +777,11 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   const ch = new MessageChannel()
   let wanted = false
   let given = false
+  // The line broke and hasn't said hello again. It may be that the person signed out in another tab, and the browser
+  // only finds out when it tries again, seconds later: until then, nothing that waits here is for the app.
+  let down = false
   const give = () => {
-    if (!wanted || given || client === null || startingOver !== null || access.gone) return
+    if (!wanted || given || down || client === null || startingOver !== null || access.gone) return
     given = true
     window.postMessage('core:port', '*', [ch.port1])
   }
@@ -858,6 +861,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       if (opened && given) return restart() // a new connection after a drop: start fresh
       if (opened) fresh()
       opened = true
+      down = false
       client = e.data
       give()
       ask({ id: EARLY, method: 'snapshot' })
@@ -866,6 +870,10 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     // A proxy can permanently close EventSource during a restart. Check
     // access first, then use the existing backoff until the server answers.
     es.onerror = () => {
+      if (es === stream) {
+        down = true
+        if (appAsk === null) kept = []
+      }
       if (es.readyState !== 2 || restarting) return
       void access.check().then((gone) => {
         if (gone) es.close()

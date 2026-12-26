@@ -59,6 +59,17 @@ class Line {
     this.readyState = 2;
   }
 
+  // Broken on the way: the browser tries again by itself, some seconds later.
+  dropped(): void {
+    this.readyState = 0;
+    this.onerror?.();
+  }
+
+  // The browser's own try got through.
+  back(): void {
+    this.readyState = 1;
+  }
+
   // Answered with anything but a line: the browser closes it for good.
   refused(): void {
     this.close();
@@ -687,6 +698,85 @@ describe("a page whose app is still being read", () => {
     expect(page.document.body.textContent).toContain("signed out");
     expect(page.app()).toBe("waiting");
     expect(page.heard).toStrictEqual([]);
+  });
+
+  // The browser tries the line again some 3 s after it broke, and only then
+  // hears that the device was signed out, in another tab.
+  it("gives the app nothing of what came on a line that broke, and says that the device was signed out once the browser hears it", async () => {
+    writes();
+    const page = await reading();
+    await page.hello();
+    await page.stateComes();
+    page.signOut();
+    page.lines[0]?.dropped();
+    await page.read();
+    expect(page.connected()).toBeFalsy();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(page.heard).toStrictEqual([]);
+    page.lines[0]?.refused();
+    await settle();
+    await expect(later(page)).resolves.toStrictEqual(OVER);
+  });
+
+  it("gives the app nothing either when the line breaks with its request on its way", async () => {
+    const page = await reading();
+    const request = new Gate();
+    onItsWay = request.passed();
+    await page.hello();
+    await page.stateComes();
+    await page.read();
+    expect(page.connected()).toBeTruthy();
+    page.lines[0]?.dropped();
+    onItsWay = undefined;
+    request.open();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(page.heard).toStrictEqual([]);
+    expect(page.app()).toBe("waiting");
+  });
+
+  it("opens once the line that broke is back, with the state asked for on it, and loads nothing again", async () => {
+    const page = await reading();
+    await page.hello("line-1");
+    await page.stateComes({ you: "before" });
+    page.lines[0]?.dropped();
+    await page.read();
+    page.lines[0]?.back();
+    await page.hello("line-2");
+    expect(page.asked).toStrictEqual(["snapshot", "snapshot"]);
+    await page.stateComes();
+    expect(page.heard).toStrictEqual([STATE]);
+    expect(page.lines).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it("opens on a line that broke before its first word and got through after", async () => {
+    const page = await reading();
+    page.lines[0]?.dropped();
+    await page.read();
+    page.lines[0]?.back();
+    await page.hello();
+    await page.stateComes();
+    expect(page.app()).toStrictEqual(STATE);
+    expect(page.lines).toHaveLength(1);
+  });
+
+  it("tells the app nothing of a request that fails on the line after the one whose state came", async () => {
+    const page = await reading();
+    await page.hello("line-1");
+    await page.stateComes({ you: "before" });
+    page.takes(502);
+    page.lines[0]?.says("reopen");
+    await page.hello("line-2");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(page.lines).toHaveLength(3);
+    page.takes(204);
+    await page.hello("line-3");
+    await page.stateComes();
+    await page.read();
+    expect(page.heard).toStrictEqual([STATE]);
+    expect(page.app()).toStrictEqual(STATE);
+    expect(page.reloads()).toBe(0);
   });
 
   it("asks again on the line that the browser brings back, and the app gets only that state", async () => {

@@ -44,7 +44,7 @@ function Root(): ReactNode {
 
 // Signed out before the app was read, the page says so already and has no place for it (src/server/web-shim.ts).
 const place = document.getElementById('root')
-if (place) {
+if (place !== null) {
   const root = createRoot(place, { onCaughtError: tellCaughtError })
   closeWithAccess(root)
   root.render(
@@ -52,4 +52,6 @@ if (place) {
       <Root />
     </StrictMode>
   )
+} else if (!('__TUCANO_SIGNED_OUT__' in window)) {
+  throw new Error('This page has no place for the app: #root is missing.')
 }

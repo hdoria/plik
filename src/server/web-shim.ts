@@ -111,7 +111,8 @@ export const INSECURE_CONTEXT_SHIM = `(() => {
 // The app hears `tucano:signed-out` first, and forgets what was written over proposals, and lets go of the
 // camera and the microphone (signed-out.ts). The answer may come while the app is still being read, and nothing hears
 // it then: so what was written in the tab is forgotten here too, and the message waits for the page to have a body.
-// The app then finds no place of its own in the page, and doesn't start (src/renderer/src/main.tsx).
+// The app then finds the page marked as signed out, with no place of its own, and doesn't start
+// (src/renderer/src/main.tsx).
 // The page names the server by its brand: the name in the page's own copy of it (src/server/brand.ts
 // brandIndex), only when it passes the same check the server made, and only ever as text.
 export const ACCESS_SHIM = `const access = (() => {
@@ -132,6 +133,7 @@ export const ACCESS_SHIM = `const access = (() => {
   const show = () => {
     if (gone) return
     gone = true
+    window.__TUCANO_SIGNED_OUT__ = true
     window.dispatchEvent(new Event('tucano:signed-out'))
     ${FORGET_TEXTS}
     if (document.readyState === 'loading') document.addEventListener('readystatechange', say, { once: true })
