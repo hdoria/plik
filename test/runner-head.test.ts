@@ -55,6 +55,15 @@ const eachOf = (words: string): string[] => words.match(/./gsu) ?? [];
 describe("a head", () => {
   const head = "GET / HTTP/1.1\r\nX: \u00E9\r\nHost: x";
 
+  it("has so many lines, and not one more", () => {
+    const lines = Array.from({ length: 200 }, (_, n) => `X-${n}: y`);
+    const { plain } = requestOf(post(...lines)) ?? {};
+    expect(plain?.head.split("\r\n")).toStrictEqual(
+      expect.arrayContaining(lines)
+    );
+    expect(requestOf(post(...lines, "X: y"))).toBeUndefined();
+  });
+
   it("is read when it comes a byte at a time", async () => {
     const { from, head: read } = await arriving(...eachOf(`${head}${END}rest`));
     from.end();

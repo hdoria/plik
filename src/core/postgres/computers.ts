@@ -99,23 +99,46 @@ const mayCompute = async (
 // installation's list says (docs/postgres-destinations.md). Which addresses are
 // of the internet is the runner's to see, where the name is looked up.
 function networkFor({ agentId, personId }: ComputerUser): Network {
-  const told = new Set<string>();
-  return async (c, url) => {
-    const db = drizzleOn(c);
-    const rules = await destinationRules(db);
-    if (!mayReach(rules, url)) {
-      const place = placeOf(url);
-      if (!told.has(place) && told.size < BLOCKED_TOLD) {
-        told.add(place);
-        const agent = await activeAgent(c, agentId);
-        await tellBlocked(db, {
-          actor: personId,
-          agent: agent?.name ?? "",
-          at: Date.now(),
-          place,
-          target: agentId,
-        });
+  // The places the history has, or is being told of: whether it kept each. One
+  // it didn't keep leaves.
+  const told = new Map<string, Promise<boolean>>();
+  const tell = async (
+    c: PoolClient,
+    place: string,
+    kept: () => Promise<boolean>
+  ): Promise<void> => {
+    // Of two that come together the second waits, and tells it if the first
+    // couldn't.
+    for (let is = told.get(place); is !== undefined; is = told.get(place)) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      if (await is) {
+        return;
       }
+    }
+    if (told.size >= BLOCKED_TOLD) {
+      return;
+    }
+    const settle = async (): Promise<boolean> => {
+      const stayed = await kept();
+      if (!stayed) {
+        told.delete(place);
+      }
+      return stayed;
+    };
+    told.set(place, settle());
+    const agent = await activeAgent(c, agentId);
+    await tellBlocked(drizzleOn(c), {
+      actor: personId,
+      agent: agent?.name ?? "",
+      at: Date.now(),
+      place,
+      target: agentId,
+    });
+  };
+  return async (c, url, kept) => {
+    const rules = await destinationRules(drizzleOn(c));
+    if (!mayReach(rules, url)) {
+      await tell(c, placeOf(url), kept);
       return "list";
     }
     // Any other port is another program's, which only a list can name.

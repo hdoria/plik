@@ -636,7 +636,10 @@ describe("a runner connected to a server", () => {
       const reach = vi.fn<Reach>(async ({ port }) =>
         port === "22" ? "port" : "yes"
       );
-      const { box, line } = await reaching(reach);
+      const { box, line } = await reaching(reach, {
+        lookup: async () =>
+          await Promise.resolve([{ address: "93.184.216.34", family: 4 }]),
+      });
       expect(box.network).toBeTruthy();
       await expect(box.wants("example.com:22")).resolves.toBe("403");
       // A yes of the server's opens nothing of the runner's own network.
