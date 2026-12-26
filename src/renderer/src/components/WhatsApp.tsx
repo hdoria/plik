@@ -4,6 +4,7 @@ import { L } from '../../../shared/lang'
 import type { Method, Params, Result } from '../../../shared/rpc'
 import { ALL_CHATS, clampSettings, phoneDigits, type WhatsAppAccess, type WhatsAppChat, type WhatsAppNumber, type WhatsAppSettings, type WhatsAppState } from '../../../shared/whatsapp'
 import { call as rpc } from '../rpc'
+import { Refused } from '../rpc-errors'
 import { serves } from '../served'
 import { toast, useStore, type Agent } from '../store'
 import { confirmDialog } from './Dialogs'
@@ -40,14 +41,16 @@ function VerifiedNumbers({ fail }: { fail: (message: string) => void }): ReactNo
     try {
       const p = params[0]
       if (method !== 'whatsappAdd' && method !== 'whatsappState' && (!p || typeof p !== 'object' || !('revision' in p) || !p.revision))
-        throw new Error(L('shared.whatsapp.changed'))
+        throw new Refused(L('shared.whatsapp.changed'), 'changed')
       const result = await rpc(method, ...params)
       if (!live.current) throw new Error()
       return result
     } catch (error) {
+      // The code says which refusal it is. Its words are in the server's language, so the reader gets this page's.
+      const code = error instanceof Refused ? error.code : undefined
       // A full installation can say so in the add form without discarding the draft.
-      if (method === 'whatsappAdd' && error instanceof Error && error.message === L('shared.whatsapp.noQrSlot')) throw error
-      if (live.current) fail(error instanceof Error && error.message === L('shared.whatsapp.changed') ? error.message : L('ui.peopleRoles.couldntLoad'))
+      if (method === 'whatsappAdd' && code === 'limit') throw new Error(L('shared.whatsapp.noQrSlot'), { cause: error })
+      if (live.current) fail(L(code === 'changed' ? 'shared.whatsapp.changed' : 'ui.peopleRoles.couldntLoad'))
       live.current = false
       throw new Error(L('ui.peopleRoles.couldntLoad'))
     }

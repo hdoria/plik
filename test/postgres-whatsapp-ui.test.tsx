@@ -2,10 +2,12 @@
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Refused } from '../src/renderer/src/rpc-errors'
 import { setServed } from '../src/renderer/src/served'
 import type { State } from '../src/renderer/src/store'
-import { L } from '../src/shared/lang'
+import { inLang, L, setLang } from '../src/shared/lang'
+import type { Lang } from '../src/shared/lang'
 import type { Method } from '../src/shared/rpc'
 import type { Agent, Person } from '../src/shared/types'
 import { defaultSettings, type WhatsAppAccess, type WhatsAppNumber } from '../src/shared/whatsapp'
@@ -28,6 +30,9 @@ const number: WhatsAppNumber = {
   settings: defaultSettings(), access: [], chats: [], createdAt: 1, sentToday: 0, newToday: 0
 }
 const methods: Method[] = ['whatsappState', 'whatsappAdd', 'whatsappUpdate', 'whatsappConnect', 'whatsappDisconnect', 'whatsappRemove', 'whatsappChats', 'whatsappSetAccess', 'whatsappHistory']
+// The server writes its refusals in its own language: here, never the page's unless a test says so.
+let serverLang: Lang = 'en'
+const refused = (id: string, code: string) => new Refused(inLang(serverLang, () => L(id)), code)
 let state: State
 let numbers: WhatsAppNumber[]
 const access = vi.fn(async () => ({ id: reader.id, role: state.people[0]!.role, permissions: [], roles: [] }))
@@ -36,7 +41,7 @@ const chats = vi.fn(async () => [contact])
 const rpc = vi.fn(async (method: Method, params?: unknown): Promise<unknown> => {
   if (method === 'peopleAndRoles') return { access: await access(), people: state.people, roles: [], members: [] }
   if (method === 'whatsappState') return read()
-  if (method !== 'whatsappAdd' && (params as WhatsAppNumber).revision !== numbers[0]?.revision) throw new Error(L('shared.whatsapp.changed'))
+  if (method !== 'whatsappAdd' && (params as WhatsAppNumber).revision !== numbers[0]?.revision) throw refused('shared.whatsapp.changed', 'changed')
   if (method === 'whatsappChats') return chats()
   const revision = 'r' + (Number(numbers[0]?.revision?.slice(1)) + 1)
   if (method === 'whatsappAdd') numbers = [number]
@@ -179,7 +184,7 @@ it('keeps the draft for a full installation, then discards it on a change of rea
   await draw()
   await button('ui.whatsApp.addANumber')
   await fill('.wa-modal input', number.name)
-  rpc.mockRejectedValueOnce(new Error(L('shared.whatsapp.noQrSlot')))
+  rpc.mockRejectedValueOnce(refused('shared.whatsapp.noQrSlot', 'limit'))
   await submitNumber()
   expect(dialog()?.textContent).toContain(L('shared.whatsapp.noQrSlot'))
   expect(document.querySelector<HTMLInputElement>('.wa-modal input')!.value).toBe(number.name)
@@ -411,4 +416,98 @@ it('never dispatches a number operation without a revision', async () => {
   await click('.modal__foot button:last-child')
   expect(rpc.mock.calls.some(([method]) => method === 'whatsappRemove')).toBe(false)
   expect(text()).toContain(L('shared.whatsapp.changed'))
+})
+
+// Someone else changed the number, and this page hasn't heard yet.
+const changeElsewhere = () => { numbers = [{ ...numbers[0]!, revision: 'r9' }] }
+const linked: WhatsAppNumber = { ...number, status: 'connected', qr: undefined }
+const pickContact = async () => {
+  await click('.wa-select--add button')
+  await click('[role="option"]')
+}
+const confirmIt = async () => { await click('.modal__foot button:last-child') }
+const stale: { method: Method; from: WhatsAppNumber; ask: () => Promise<void> }[] = [
+  { method: 'whatsappUpdate', from: number, ask: async () => { await open(); changeElsewhere(); await rename('Novo nome') } },
+  { method: 'whatsappConnect', from: { ...number, status: 'disconnected', qr: undefined }, ask: async () => { await draw(); changeElsewhere(); await button('ui.whatsApp.reconnect') } },
+  { method: 'whatsappDisconnect', from: linked, ask: async () => { await open(); await button('ui.whatsApp.disconnect'); changeElsewhere(); await confirmIt() } },
+  { method: 'whatsappRemove', from: number, ask: async () => { await open(); await button('ui.whatsApp.removeNumber'); changeElsewhere(); await confirmIt() } },
+  { method: 'whatsappChats', from: linked, ask: async () => { await open(); changeElsewhere(); await pickContact() } },
+  { method: 'whatsappSetAccess', from: linked, ask: async () => { await open(); await pickContact(); await click('.wa-picker .member'); changeElsewhere(); await click('.wa-picker .btn--primary') } },
+  {
+    method: 'whatsappHistory',
+    from: { ...linked, access: [{ agentId: agent.id, chat: contact.id, level: 'read', send: 'ask' }], chats: [contact] },
+    ask: async () => { await open(); changeElsewhere(); await click(`.wa-chat button[aria-label="${L('ui.whatsAppParts.bringEarlierMessages')}"]`) }
+  }
+]
+// What the panel says once it closed on a refusal, with nothing of the number left.
+const closedSaying = () => {
+  expect(dialog()).toBeNull()
+  expect(text()).not.toContain(number.name)
+  expect(text()).not.toContain(number.phone)
+  return [...document.querySelectorAll('[role="alert"]')].map(alert => alert.textContent)
+}
+
+describe.each([['pt', 'en'], ['en', 'pt'], ['pt', 'pt'], ['en', 'en']])('read in %s on a server that writes in %s', (page, server) => {
+  beforeEach(() => {
+    setLang(page)
+    serverLang = server
+  })
+  afterEach(() => {
+    setLang('pt')
+    serverLang = 'en'
+  })
+
+  it('says there is no room inside the form, which keeps what was written', async () => {
+    numbers = []
+    await draw()
+    await button('ui.whatsApp.addANumber')
+    await fill('.wa-modal input', number.name)
+    rpc.mockRejectedValueOnce(refused('shared.whatsapp.noQrSlot', 'limit'))
+    await submitNumber()
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(L('shared.whatsapp.noQrSlot'))
+    expect(document.querySelector<HTMLInputElement>('.wa-modal input')!.value).toBe(number.name)
+    // Room was made meanwhile: the same form goes through.
+    await submitNumber()
+    expect(dialog()).toBeNull()
+    expect(text()).toContain(L('ui.whatsApp.aboutTheNumber'))
+  })
+
+  it.each(stale)('says the number changed when $method carries an old revision', async ({ method, from, ask }) => {
+    numbers = [from]
+    await ask()
+    expect(rpc.mock.lastCall?.[0]).toBe(method)
+    expect(closedSaying()).toStrictEqual([L('shared.whatsapp.changed')])
+    await button('ui.whatsApp.tryAgain')
+    expect(text()).toContain(number.name)
+  })
+})
+
+describe('a refusal the page cannot name', () => {
+  it.each([
+    ['a failure', () => new Error('private server detail')],
+    ['a refusal with no code, as from an older server', () => new Error(L('shared.whatsapp.changed'))],
+    ['a code this page does not know', () => new Refused(L('shared.whatsapp.changed'), 'from-a-later-server')],
+    ['a refusal of access', () => new Refused('private server detail', 'not-allowed')],
+    ['no room, said of a number that has its place', () => refused('shared.whatsapp.noQrSlot', 'limit')]
+  ])('closes the panel without the words of the server on %s', async (_, error) => {
+    await open()
+    await button('ui.whatsApp.removeNumber')
+    rpc.mockRejectedValueOnce(error())
+    await confirmIt()
+    expect(closedSaying()).toStrictEqual([L('ui.peopleRoles.couldntLoad')])
+  })
+
+  it.each([
+    ['a failure', () => new Error('private server detail')],
+    ['no room with no code, as from an older server', () => new Error(L('shared.whatsapp.noQrSlot'))],
+    ['a refusal of access', () => new Refused('private server detail', 'not-allowed')]
+  ])('closes the form without the words of the server on %s', async (_, error) => {
+    numbers = []
+    await draw()
+    await button('ui.whatsApp.addANumber')
+    await fill('.wa-modal input', number.name)
+    rpc.mockRejectedValueOnce(error())
+    await submitNumber()
+    expect(closedSaying()).toStrictEqual([L('ui.peopleRoles.couldntLoad')])
+  })
 })

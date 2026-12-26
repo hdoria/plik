@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { isReleased } from '../core/AgentForm';
 import { isOn, noChoice, turn } from '../core/ChannelAgents';
+import { saved, shown, type TextEdit, toSave, typed } from '../core/ChannelText';
 import { plain, type Agent } from '../core/Models';
 import { Refusal, useStore } from '../app/Store';
 import { AgentFace } from '../ui/Components';
@@ -123,11 +124,12 @@ export function MemberPicker({ has, onTurn }: { has: (agentId: string) => boolea
 export function ChannelSettings({ id, onDismiss }: { id: string; onDismiss: () => void }) {
   const store = useStore();
   const T = useTheme();
-  const [c0] = useState(() => store.conversation(id));
-  const [name, setName] = useState(c0?.name ?? '');
-  const [topic, setTopic] = useState(c0?.topic ?? '');
+  const [nameEdit, setName] = useState<TextEdit>(null); // over the name and the topic it has now
+  const [topicEdit, setTopic] = useState<TextEdit>(null);
   const [turned, setTurned] = useState(noChoice); // of its agents, over whoever is in it now
-  const members = store.conversation(id)?.members ?? [];
+  const now = store.conversation(id);
+  const [nameNow, topicNow, members] = [now?.name ?? '', now?.topic ?? '', now?.members ?? []];
+  const name = shown(nameEdit, nameNow);
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -138,9 +140,16 @@ export function ChannelSettings({ id, onDismiss }: { id: string; onDismiss: () =
     setBusy(true);
     store.launch(async () => {
       try {
-        const n = name.trim();
-        if (n !== c.name) await store.renameChannel(id, n);
-        if (topic !== (c.topic ?? '')) await store.setTopic(id, topic);
+        const newName = toSave(nameEdit, c.name);
+        if (newName !== null) {
+          await store.renameChannel(id, newName);
+          setName((e) => saved(e, newName));
+        }
+        const newTopic = toSave(topicEdit, c.topic ?? '');
+        if (newTopic !== null) {
+          await store.setTopic(id, newTopic);
+          setTopic((e) => saved(e, newTopic));
+        }
         await store.changeAgents(id, turned);
         setBusy(false);
         onDismiss();
@@ -167,11 +176,17 @@ export function ChannelSettings({ id, onDismiss }: { id: string; onDismiss: () =
           <FormSection header={t('Nome')}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <Text style={[body(16), { color: T.text3 }]}>#</Text>
-              <FormField value={name} onValueChange={setName} placeholder={t('nome')} capitalization="none" autoCorrect={false} modifier={{ flex: 1 }} />
+              <FormField value={name} onValueChange={(text) => setName((e) => typed(e, text, nameNow))} placeholder={t('nome')} capitalization="none" autoCorrect={false} modifier={{ flex: 1 }} />
             </View>
           </FormSection>
           <FormSection header={t('Assunto')}>
-            <FormField value={topic} onValueChange={setTopic} placeholder={t('Do que se fala aqui')} singleLine={false} maxLines={4} />
+            <FormField
+              value={shown(topicEdit, topicNow)}
+              onValueChange={(text) => setTopic((e) => typed(e, text, topicNow))}
+              placeholder={t('Do que se fala aqui')}
+              singleLine={false}
+              maxLines={4}
+            />
           </FormSection>
           <MemberPicker has={(a) => isOn(turned, a, members.includes(a))} onTurn={(a, on) => setTurned((c) => turn(c, a, on, members.includes(a)))} />
           {error != null ? <FormError text={error} /> : null}
