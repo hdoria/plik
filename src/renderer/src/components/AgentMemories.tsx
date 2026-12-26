@@ -8,7 +8,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 
 import { AGENT_MEMORY_LIMITS } from "../../../shared/agent-memories";
-import type { AgentMemoryView } from "../../../shared/agent-memories";
+import type {
+  AgentMemoryList,
+  AgentMemoryView,
+} from "../../../shared/agent-memories";
 import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
@@ -162,11 +165,14 @@ const refusedAs = (error: unknown, code: string): boolean =>
 
 const EditMemory = ({
   busy,
+  gone,
   onCancel,
   onSave,
   open: { changed, memory },
 }: {
   busy: boolean;
+  // Deleted meanwhile: what was written is only there to be copied.
+  gone: boolean;
   onCancel: () => void;
   onSave: (text: string) => void;
   open: Open;
@@ -177,12 +183,17 @@ const EditMemory = ({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (text.trim() !== "") {
+        if (!gone && text.trim() !== "") {
           onSave(text);
         }
       }}
     >
-      {changed && <Changed instead="edit" memory={memory} />}
+      {gone && (
+        <p className="note note--error" role="alert">
+          {L("ui.agentMemories.goneEdit")}
+        </p>
+      )}
+      {changed && !gone && <Changed instead="edit" memory={memory} />}
       <textarea
         aria-label={L("ui.agentMemories.words")}
         disabled={busy}
@@ -200,13 +211,15 @@ const EditMemory = ({
         value={text}
       />
       <span className="agent-memory__actions">
-        <button
-          className="btn btn--primary btn--sm"
-          disabled={busy || text.trim() === ""}
-          type="submit"
-        >
-          {L("ui.memory.save")}
-        </button>
+        {!gone && (
+          <button
+            className="btn btn--primary btn--sm"
+            disabled={busy || text.trim() === ""}
+            type="submit"
+          >
+            {L("ui.memory.save")}
+          </button>
+        )}
         <button
           className="btn btn--sm"
           disabled={busy}
@@ -291,19 +304,33 @@ const Actions = ({
 };
 
 const OneMemory = ({
+  gone,
   memory,
   named,
   onChanged,
+  onEditing,
+  onGone,
 }: {
+  gone: boolean;
   memory: AgentMemoryView;
   named: boolean;
   onChanged: () => void;
+  // It stays on the page while its words are being changed, whatever the list says.
+  onEditing: (id: string, editing: boolean) => void;
+  onGone: (id: string) => void;
 }): ReactNode => {
   const [editing, setEditing] = useState<Open>();
   const [removing, setRemoving] = useState<Open>();
   const [busy, setBusy] = useState(false);
   const { id } = memory;
+  useEffect(
+    () => () => {
+      onEditing(id, false);
+    },
+    [id, onEditing]
+  );
   const close = (): void => {
+    onEditing(id, false);
     setEditing(undefined);
     setRemoving(undefined);
   };
@@ -327,10 +354,12 @@ const OneMemory = ({
       const now = refusedAs(error, "changed")
         ? await readAgain(memory)
         : undefined;
-      if (now === undefined) {
-        toast(message(error));
-      } else {
+      if (now !== undefined) {
         show({ changed: true, memory: now });
+      } else if (refusedAs(error, "not-found")) {
+        onGone(id);
+      } else {
+        toast(message(error));
       }
     }
     setBusy(false);
@@ -350,6 +379,7 @@ const OneMemory = ({
       <li className="agent-memory">
         <EditMemory
           busy={busy}
+          gone={gone}
           onCancel={() => {
             leave(editing);
           }}
@@ -393,6 +423,7 @@ const OneMemory = ({
             }
           }}
           onEdit={() => {
+            onEditing(id, true);
             setEditing({ changed: false, memory });
           }}
           onRemove={() => {
@@ -404,6 +435,75 @@ const OneMemory = ({
       )}
     </li>
   );
+};
+
+interface Row {
+  gone: boolean;
+  memory: AgentMemoryView;
+}
+
+// The memories to show, of a list just read or read again: those `hit` finds,
+// and each one being changed, which takes no words from under who writes them
+// when it leaves the list. One deleted stays to say so. One whose agent or
+// conversation this person sees no more goes.
+const useRows = (
+  list: AgentMemoryList | undefined,
+  hit: ((memory: { text: string }) => boolean) | undefined
+): {
+  onEditing: (id: string, editing: boolean) => void;
+  onGone: (id: string) => void;
+  rows: Row[];
+} => {
+  // Where each one was when it was opened.
+  const [open, setOpen] = useState<{ at: number; memory: AgentMemoryView }[]>(
+    []
+  );
+  // The server had these no more after `list` came, and a newer list knows better.
+  const [gone, setGone] = useState<{ ids: string[]; list: typeof list }>();
+  const dropped = gone !== undefined && gone.list === list ? gone.ids : [];
+  const there = list?.memories.filter((m) => !dropped.includes(m.id)) ?? [];
+  const rows = there
+    .filter((m) => (hit?.(m) ?? true) || open.some((o) => o.memory.id === m.id))
+    .map((memory): Row => ({ gone: false, memory }));
+  const left = open.filter(({ memory }) =>
+    there.every((m) => m.id !== memory.id)
+  );
+  const seen = useStore((s) =>
+    left.map(
+      ({ memory }) =>
+        agentById(s, memory.agentId) !== undefined &&
+        s.conversations.some((c) => c.id === memory.conversationId)
+    )
+  );
+  for (const [i, { at, memory }] of left.entries()) {
+    if (seen[i] === true) {
+      // Past the end of a list cut short, it may still be there.
+      const known = dropped.includes(memory.id) || list?.more !== true;
+      rows.splice(at, 0, { gone: known, memory });
+    }
+  }
+  // As they are when an answer comes, not when its question went.
+  const now = useRef({ dropped, list, rows });
+  useEffect(() => {
+    now.current = { dropped, list, rows };
+  });
+  const onEditing = useCallback((id: string, editing: boolean): void => {
+    const at = now.current.rows.findIndex((r) => r.memory.id === id);
+    const memory = now.current.rows[at]?.memory;
+    setOpen((all) => {
+      const others = all.filter((o) => o.memory.id !== id);
+      return editing && memory !== undefined
+        ? [...others, { at, memory }].toSorted((a, b) => a.at - b.at)
+        : others;
+    });
+  }, []);
+  const onGone = useCallback((id: string): void => {
+    setGone({
+      ids: [...now.current.dropped, id],
+      list: now.current.list,
+    });
+  }, []);
+  return { onEditing, onGone, rows };
 };
 
 // Of one agent, or of every one this person sees, after `head`. `hit`: the words searched for, and `none` what stands for
@@ -427,12 +527,15 @@ export const AgentMemories = ({
   );
   const answer = useAnswer(read, rev);
   const { lost, value } = answer;
-  const found = value?.memories.filter((m) => hit?.(m) ?? true) ?? [];
+  const { onEditing, onGone, rows } = useRows(value, hit);
   const lacks =
     value !== undefined &&
     lost === 0 &&
-    found.length === 0 &&
+    rows.length === 0 &&
     none !== undefined;
+  const onChanged = (): void => {
+    setRev((n) => n + 1);
+  };
   return (
     <>
       {!lacks && head}
@@ -447,18 +550,22 @@ export const AgentMemories = ({
         {({ more }) => (
           <>
             {lacks && none}
-            {!lacks && lost === 0 && found.length === 0 && (
+            {!lacks && lost === 0 && rows.length === 0 && (
               <p className="muted small">{L("ui.agentMemories.none")}</p>
             )}
             {!lacks && (
               <ul className="agent-memories">
-                {found.map((m) => (
+                {rows.map(({ gone, memory }) => (
                   <OneMemory
-                    key={m.id}
-                    memory={m}
+                    gone={gone}
+                    key={memory.id}
+                    memory={memory}
                     named={agentId === undefined}
-                    onChanged={() => {
-                      setRev((n) => n + 1);
+                    onChanged={onChanged}
+                    onEditing={onEditing}
+                    onGone={(id) => {
+                      onGone(id);
+                      onChanged();
                     }}
                   />
                 ))}
