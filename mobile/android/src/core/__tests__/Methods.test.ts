@@ -551,7 +551,8 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /do \{ try await sendAgent\(p\) \} catch let r as Refusal where !refused\(r\) \{\n {16}mayBeSaved\(\)\n/],
     ['Store.swift', /as: Connections\.self\) \}\n[^\n]*\n {8}catch \{ no = refused\(error\) \}\n[^\n]*\n {8}connectionsUnread = now == nil\n {8}if now != nil \|\| no \{ connections = now \}\n {8}return \(now, no\)\n/],
     ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == connectionWork\.session \{\n {12}let has = await askConnections\(\)\n/],
-    ['Store.swift', /link\.call\("myAiAccounts"\)[^\n]*\n {8}\} catch \{ no = refused\(error\) \}\n(?:[^\n]*\n){2} {8}if no \{ ai = nil \}\n {8}aiUnread = read == nil\n/],
+    ['Store.swift', /link\.call\("myAiAccounts"\)[^\n]*\n {8}\} catch \{ no = refused\(error\) \}\n(?:[^\n]*\n){2} {8}aiUnread = read == nil\n {8}if read != nil \|\| no \{ ai = read \}\n/],
+    ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == aiWork\.session \{\n {12}let has = await askAi\(\)\n {12}guard aiWork\.changed\(id, in: session\), !has\.refused else \{ return false \}\n {12}if has\.here\?\.shows\(what\) == true \{ return true \}\n {12}throw Refusal\(lost\.why == late \?/],
     // What the server says goes on whole to the Core, with its code.
     ['Store.swift', /catch Link\.Failure\.refused\(let why, let code\) \{ throw Refusal\(why, code: code\) \}/],
   ],

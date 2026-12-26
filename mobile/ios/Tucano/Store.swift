@@ -1582,16 +1582,23 @@ final class Store: PreferenceKeeper {
     func readAi() async {
         guard phase == .live, let reach = aiReach, reach == aiFor, aiWork.read() else { return }
         let session = aiWork.session
+        _ = await askAi()
+        guard let again = aiWork.ended(in: session), !stopped else { return }
+        if again { await readAi() }
+    }
+
+    /// What the server has now, shown unless something asked for after it already is. Neither the accounts nor a no: there was no answer.
+    private func askAi() async -> (here: AiHere?, refused: Bool) {
+        let session = aiWork.session, place = aiWork.turn()
         var read: AiHere?, no = false
         do {
-            read = reach == .installation ? try AiHere(installation: await link.call("aiSettings") ?? .null) : try AiHere(own: await link.call("myAiAccounts") ?? .null)
+            read = aiFor == .installation ? try AiHere(installation: await link.call("aiSettings") ?? .null) : try AiHere(own: await link.call("myAiAccounts") ?? .null)
         } catch { no = refused(error) }
-        guard let again = aiWork.ended(in: session), !stopped else { return }
+        guard !stopped, session == aiWork.session, aiWork.stands(place) else { return (read, no) }
         // Refused, it isn't this person's to see. With no answer, what's here stays, and the screen says that it may be old.
-        if no { ai = nil }
         aiUnread = read == nil
-        if let read { ai = read }
-        if again { await readAi() }
+        if read != nil || no { ai = read }
+        return (read, no)
     }
 
     /// What an agent answers through, as the count of who chose each account sees it.
@@ -1600,55 +1607,63 @@ final class Store: PreferenceKeeper {
     /// Being changed now: an account, a provider's key, or the default model (`default`).
     func changingAi(_ id: String) -> Bool { aiWork.isChanging(id) }
     /// False: one is on its way already, or how it ended is no longer this person's to know: they signed out, or lost the right.
-    private func changeAi(_ id: String, _ change: () async throws -> Void) async throws -> Bool {
+    /// When the answer is lost, what the server has now says whether it went through; when that can't be told either, it
+    /// says so. `late`: what is said instead of one that took too long.
+    private func changeAi(_ id: String, _ what: AskedOfAi, late: String? = nil, _ change: () async throws -> Void) async throws -> Bool {
         guard aiWork.change(id) else { return false }
         let session = aiWork.session
         do {
             try await change()
             return aiWork.changed(id, in: session)
+        } catch let lost as Refusal where !refused(lost) && session == aiWork.session {
+            let has = await askAi()
+            guard aiWork.changed(id, in: session), !has.refused else { return false }
+            if has.here?.shows(what) == true { return true }
+            throw Refusal(lost.why == late ? lost.why : String(localized: "Não deu para saber se deu certo. Confira a lista antes de tentar de novo."), offline: true)
         } catch {
             guard aiWork.changed(id, in: session) else { return false }
             throw error
         }
     }
-    /// The same, with a banner when it fails: whether it went through.
-    private func tryAi(_ id: String, failed: String, _ change: () async throws -> Void) async -> Bool {
-        do { return try await changeAi(id, change) } catch {
-            problem = (error as? Refusal).map { "\(failed) \($0.why)" } ?? failed
+    /// The same, with a banner when it fails or nobody can tell: whether it went through.
+    private func tryAi(_ id: String, _ what: AskedOfAi, failed: String, _ change: () async throws -> Void) async -> Bool {
+        do { return try await changeAi(id, what, change) } catch {
+            problem = (error as? Refusal).map { $0.offline ? $0.why : "\(failed) \($0.why)" } ?? failed
             return false
         }
     }
 
     func renameAiAccount(_ a: Subscription, _ name: String) async {
-        _ = await tryAi(a.id, failed: String(localized: "Não consegui mudar o nome.")) {
+        _ = await tryAi(a.id, .rename(id: a.id, name: name), failed: String(localized: "Não consegui mudar o nome.")) {
             try await request("renameAiAccount", ["id": .string(a.id), "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines))])
         }
     }
     func removeAiAccount(_ a: Subscription) async -> Bool {
-        await tryAi(a.id, failed: String(localized: "Não consegui remover.")) { try await request("removeAiAccount", ["id": .string(a.id)]) }
+        await tryAi(a.id, .remove(id: a.id), failed: String(localized: "Não consegui remover.")) { try await request("removeAiAccount", ["id": .string(a.id)]) }
     }
     func setAiAudience(_ a: Subscription, _ audience: Subscription.Audience) async {
-        _ = await tryAi(a.id, failed: String(localized: "Não consegui mudar para quem ela responde.")) {
+        _ = await tryAi(a.id, .audience(id: a.id, audience), failed: String(localized: "Não consegui mudar para quem ela responde.")) {
             try await request("setAiAccountAudience", ["id": .string(a.id), "audience": .string(audience.rawValue)])
         }
     }
     /// The provider checks it, and it goes up and is kept nowhere. Throws why it wasn't taken; false: one is on its way already, or the person left.
     func connectAiKey(_ provider: String, _ key: String) async throws -> Bool {
         let late = String(localized: "O provedor está demorando demais. Confira a lista antes de tentar de novo.")
-        return try await changeAi(provider) {
+        return try await changeAi(provider, .connectKey(provider, had: ai?.hasTypedKey(provider)), late: late) {
             try await request("connectAiProvider", ["provider": .string(provider), "key": .string(key.trimmingCharacters(in: .whitespacesAndNewlines))], late: late)
         }
     }
     func checkAiKey(_ provider: String, name: String) async {
-        if await tryAi(provider, failed: String(localized: "Não consegui conferir."), { try await request("checkAiProvider", ["provider": .string(provider)]) }) {
+        let since = ai?.keys.first { $0.provider == provider }?.checkedAt ?? 0
+        if await tryAi(provider, .checkKey(provider, since: since), failed: String(localized: "Não consegui conferir."), { try await request("checkAiProvider", ["provider": .string(provider)]) }) {
             notice = String(localized: "\(name) aceitou a chave.")
         }
     }
     func removeAiKey(_ provider: String) async {
-        _ = await tryAi(provider, failed: String(localized: "Não consegui remover.")) { try await request("removeAiProvider", ["provider": .string(provider)]) }
+        _ = await tryAi(provider, .removeKey(provider), failed: String(localized: "Não consegui remover.")) { try await request("removeAiProvider", ["provider": .string(provider)]) }
     }
     func setAiDefault(_ choice: AiChoice?) async {
-        _ = await tryAi("default", failed: String(localized: "Não consegui mudar o modelo padrão.")) { try await request("setAiDefault", ["choice": choice?.json ?? .null]) }
+        _ = await tryAi("default", .standard(choice), failed: String(localized: "Não consegui mudar o modelo padrão.")) { try await request("setAiDefault", ["choice": choice?.json ?? .null]) }
     }
 
     // skills

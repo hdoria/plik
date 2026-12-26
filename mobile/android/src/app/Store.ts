@@ -63,7 +63,7 @@ import type { MemoryShelf } from '../core/AgentMemories'
 import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, mayBeMade, unseen } from '../core/AgentForm'
 import { AgentReleases } from '../core/AgentRelease'
 import { type Choice, changeAgents } from '../core/ChannelAgents'
-import { AiHere, type AiReach, type Audience, type Subscription } from '../core/AiAccounts'
+import { AiHere, type AiReach, type AskedOfAi, type Audience, type Subscription, hasTypedKey, wentThrough } from '../core/AiAccounts'
 import { type AiChoice, AiOptions, choiceKey, decodeChoice } from '../core/AiOptions'
 import {
   type AskedOfConnections, type Connection, type ConnectionLevel, Connections, ConnectionTool, ConnectionWork, type ConnectOutcome, type RefusedSignIn,
@@ -192,7 +192,6 @@ export class Store {
     refusedSignIn: null as RefusedSignIn | null, // the last one the server refused to finish, for the form that waits for it
     ai: null as AiHere | null, // the accounts agents answer through that this person reaches; null until read
     aiUnread: false, // the last read of them failed
-    changingAi: new Set<string>() as ReadonlySet<string>, // what is being done to them now
     artifacts: [] as Artifact[],
     // People: who has access, who this phone is, and what waits on them. An older server sends none of this.
     people: [] as Person[],
@@ -1980,15 +1979,15 @@ export class Store {
     return this.serves('myAiAccounts') ? 'own' : null
   }
 
-  /** A new one with each session and each reach: an answer to an older one is let go. */
-  private aiReads = new Reread()
+  /** The same, for them: it starts over when what this person reaches changes. */
+  private readonly aiWork = new ConnectionWork()
   private aiFor: AiReach | null = null
   private forgetAi(): void {
-    this.aiReads = new Reread()
+    this.aiWork.forget()
     this.aiFor = null
     this.set('ai', null)
     this.set('aiUnread', false)
-    this.set('changingAi', new Set())
+    this.changed()
   }
   /** What was read belongs to who could read it: a role that changed starts over. */
   private followAi(again: boolean): void {
@@ -2001,74 +2000,93 @@ export class Store {
 
   /** The accounts as they are now. The news of them says nothing else. */
   async readAi(): Promise<void> {
-    const [reach, reads] = [this.aiReach, this.aiReads]
-    if (this.phase !== 'live' || reach === null || reach !== this.aiFor || !reads.ask()) return
-    let read: AiHere | null = null
+    if (this.phase !== 'live' || this.aiReach === null || this.aiReach !== this.aiFor || !this.aiWork.read()) return
+    const { session } = this.aiWork
+    await this.askAi()
+    if (this.aiWork.ended(session) === true && !this.closed) void this.readAi()
+  }
+
+  /** What the server has now, shown unless something asked for after it already is. Null: there was no answer. */
+  private async askAi(): Promise<AiHere | 'refused' | null> {
+    const { session } = this.aiWork
+    const turn = this.aiWork.turn()
+    let read: AiHere | 'refused' | null = null
     try {
-      read = reach === 'installation' ? await this.link.call('aiSettings', AiHere.installation) : await this.link.call('myAiAccounts', AiHere.own)
+      read = this.aiFor === 'installation' ? await this.link.call('aiSettings', AiHere.installation) : await this.link.call('myAiAccounts', AiHere.own)
     } catch (e) {
       // Refused, it isn't this person's to see. With no answer, what's here stays, and the screen says that it may be old.
-      if (refused(e) && reads === this.aiReads) this.set('ai', null)
+      if (refused(e)) read = 'refused'
     }
-    const { again } = reads.ended()
-    if (this.closed || reads !== this.aiReads) return
-    this.set('aiUnread', read === null)
-    if (read !== null) this.set('ai', read)
-    if (again) void this.readAi()
+    if (this.closed || session !== this.aiWork.session || !this.aiWork.stands(turn)) return read
+    this.set('aiUnread', !(read instanceof AiHere))
+    if (read !== null) this.set('ai', read === 'refused' ? null : read)
+    return read
   }
 
   /** Being changed now: an account, a provider's key, or the default model (`default`). */
-  changingAi(id: string): boolean { return this.s.changingAi.has(id) }
-  /** Null: one is on its way already, or how it ended is no longer this person's to know: they signed out, or lost the right. */
-  private async changeAi(id: string, change: () => Promise<unknown>): Promise<true | null> {
-    if (this.s.changingAi.has(id)) return null
-    this.set('changingAi', new Set([...this.s.changingAi, id]))
-    const reads = this.aiReads
+  changingAi(id: string): boolean { return this.aiWork.isChanging(id) }
+  /**
+   * Null: one is on its way already, or how it ended is no longer this person's to know: they signed out, or lost the
+   * right. When the answer is lost, what the server has now says whether it went through; when that can't be told
+   * either, it says so. `late`: what is said instead of one that took too long.
+   */
+  private async changeAi(id: string, asked: AskedOfAi, change: () => Promise<unknown>, late?: string): Promise<true | null> {
+    const work = this.aiWork
+    if (!work.change(id)) return null
+    this.changed()
+    const { session } = work
     try {
       await change()
-      return reads === this.aiReads ? true : null
+      return session === work.session ? true : null
     } catch (e) {
-      if (reads !== this.aiReads) return null
-      throw e
+      if (session !== work.session) return null
+      if (!(e instanceof Refusal) || refused(e)) throw e
+      const has = await this.askAi()
+      if (session !== work.session || has === 'refused') return null
+      if (has !== null && wentThrough(asked, has)) return true
+      throw new Refusal(e.why === late ? late : t('Não deu para saber se deu certo. Confira a lista antes de tentar de novo.'), true)
     } finally {
       // One of an older reach holds nothing back any more, and the same thing may be under way in this one.
-      if (reads === this.aiReads) this.set('changingAi', new Set([...this.s.changingAi].filter((k) => k !== id)))
+      if (work.changed(id, session)) this.changed()
     }
   }
-  /** The same, with a banner when it fails: whether it went through. */
-  private async tryAi(id: string, failed: string, change: () => Promise<unknown>): Promise<boolean> {
+  /** The same, with a banner when it fails or nobody can tell: whether it went through. */
+  private async tryAi(id: string, asked: AskedOfAi, failed: string, change: () => Promise<unknown>): Promise<boolean> {
     try {
-      return (await this.changeAi(id, change)) === true
+      return (await this.changeAi(id, asked, change)) === true
     } catch (e) {
-      this.problem = e instanceof Refusal ? `${failed} ${e.why}` : failed
+      const why = e instanceof Refusal ? e : null
+      this.problem = why?.offline ? why.why : why ? `${failed} ${why.why}` : failed
       return false
     }
   }
 
   renameAiAccount(a: Subscription, name: string): Promise<boolean> {
-    return this.tryAi(a.id, t('Não consegui mudar o nome.'), () => this.request('renameAiAccount', { id: a.id, name: name.trim() }))
+    return this.tryAi(a.id, { kind: 'rename', id: a.id, name }, t('Não consegui mudar o nome.'), () => this.request('renameAiAccount', { id: a.id, name: name.trim() }))
   }
   removeAiAccount(a: Subscription): Promise<boolean> {
-    return this.tryAi(a.id, t('Não consegui remover.'), () => this.request('removeAiAccount', { id: a.id }))
+    return this.tryAi(a.id, { kind: 'remove', id: a.id }, t('Não consegui remover.'), () => this.request('removeAiAccount', { id: a.id }))
   }
   setAiAudience(a: Subscription, audience: Audience): Promise<boolean> {
-    return this.tryAi(a.id, t('Não consegui mudar para quem ela responde.'), () => this.request('setAiAccountAudience', { id: a.id, audience }))
+    return this.tryAi(a.id, { kind: 'audience', id: a.id, audience }, t('Não consegui mudar para quem ela responde.'), () => this.request('setAiAccountAudience', { id: a.id, audience }))
   }
   /** The provider checks it, and it goes up and is kept nowhere. Throws why it wasn't taken; false: one is on its way already, or the person left. */
   async connectAiKey(provider: string, key: string): Promise<boolean> {
     const late = t('O provedor está demorando demais. Confira a lista antes de tentar de novo.')
-    return (await this.changeAi(provider, () => this.request('connectAiProvider', { provider, key: key.trim() }, undefined, late))) === true
+    const asked: AskedOfAi = { kind: 'connectKey', provider, had: this.ai === null ? null : hasTypedKey(this.ai, provider) }
+    return (await this.changeAi(provider, asked, () => this.request('connectAiProvider', { provider, key: key.trim() }, undefined, late), late)) === true
   }
   async checkAiKey(provider: string, name: string): Promise<boolean> {
-    const done = await this.tryAi(provider, t('Não consegui conferir.'), () => this.request('checkAiProvider', { provider }))
+    const since = this.ai?.keys.find((k) => k.provider === provider)?.checkedAt ?? 0
+    const done = await this.tryAi(provider, { kind: 'checkKey', provider, since }, t('Não consegui conferir.'), () => this.request('checkAiProvider', { provider }))
     if (done) this.notice = t('%@ aceitou a chave.', name)
     return done
   }
   removeAiKey(provider: string): Promise<boolean> {
-    return this.tryAi(provider, t('Não consegui remover.'), () => this.request('removeAiProvider', { provider }))
+    return this.tryAi(provider, { kind: 'removeKey', provider }, t('Não consegui remover.'), () => this.request('removeAiProvider', { provider }))
   }
   setAiDefault(choice: AiChoice | null): Promise<boolean> {
-    return this.tryAi('default', t('Não consegui mudar o modelo padrão.'), () => this.request('setAiDefault', { choice: choice === null ? null : { ...choice } }))
+    return this.tryAi('default', { kind: 'default', choice }, t('Não consegui mudar o modelo padrão.'), () => this.request('setAiDefault', { choice: choice === null ? null : { ...choice } }))
   }
 
   // skills

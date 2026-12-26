@@ -166,7 +166,7 @@ public struct AiHere: Equatable, Sendable {
     public let serverModel: String? // the model of the server's own settings, when it has a key there
 
     public let leftOut: Int // how many of them this app couldn't read
-    private let taken: [String] // the providers with a key, those it couldn't read too
+    fileprivate let taken: [String] // the providers with a key, those it couldn't read too
 
     /// The ones this app can read. A newer server may have one of a kind, or in a state, that it doesn't know.
     private static func readable<T: Decodable>(_ json: JSON?, _: T.Type) throws -> (all: [JSON], read: [T]) {
@@ -242,4 +242,37 @@ public func automaticNames(_ base: String) -> [String] {
     while name.utf16.count > ACCOUNT_NAME - 2 { name.removeLast() }
     name = name.trimmingCharacters(in: .whitespacesAndNewlines)
     return [name] + (2...9).map { "\(name) \($0)" }
+}
+
+/// What was asked of the server, for when its answer never comes. `had`: there was a key of this person's typing before, or nil when that was never read. `since`: when the key had last been checked.
+public enum AskedOfAi: Sendable {
+    case rename(id: String, name: String)
+    case audience(id: String, Subscription.Audience)
+    case remove(id: String)
+    case connectKey(String, had: Bool?)
+    case checkKey(String, since: Double)
+    case removeKey(String)
+    case standard(AiChoice?)
+}
+
+extension AiHere {
+    /// Whether a key was typed here for this provider. The server's own isn't one: it stays when the typed one goes.
+    public func hasTypedKey(_ provider: String) -> Bool {
+        taken.contains(provider) && !keys.contains { $0.provider == provider && $0.source == .server }
+    }
+
+    /// Whether it went through, by what the server has now. False says nothing: the server may still be at it, or what
+    /// it has is not enough to tell, as with a key put in the place of another.
+    public func shows(_ asked: AskedOfAi) -> Bool {
+        switch asked {
+        case .rename(let id, let name): find(id)?.name == name.asServerKeeps
+        case .audience(let id, let audience): find(id)?.answers.rawValue == audience.rawValue
+        // One this app can't read isn't one that is gone.
+        case .remove(let id): find(id) == nil && leftOut == 0
+        case .connectKey(let provider, let had): had == false && hasTypedKey(provider)
+        case .checkKey(let provider, let since): keys.contains { $0.provider == provider && $0.state == .ready && ($0.checkedAt ?? 0) > since }
+        case .removeKey(let provider): !hasTypedKey(provider)
+        case .standard(let choice): standard == choice
+        }
+    }
 }

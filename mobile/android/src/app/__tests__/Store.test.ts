@@ -2007,6 +2007,104 @@ describe('the AI accounts', () => {
     expect(await second).toBe(true)
   })
 
+  const NOT_TOLD = 'Não deu para saber se deu certo. Confira a lista antes de tentar de novo.'
+  /** What happens to one change: it is lost (`failure`), and `has` is what the server has by then (undefined: the line stays down). */
+  const lost = (name: string, failure: unknown, has?: Json): void => {
+    const others = line.call
+    line.call = (method, params) => {
+      if (method === 'aiSettings' && has === undefined) throw new Error('no line')
+      const answer = others(method, params)
+      if (method !== name) return answer
+      server.answers.aiSettings = has ?? null
+      throw failure
+    }
+  }
+  const withKey = (...keys: Record<string, Json>[]): Json => ({ accounts: [account('s1')], default: null, connections: keys.map((k) => ({ provider: 'openai', source: 'settings', state: 'ready', agents: 0, ...k })) })
+  const choice = { provider: 'openai', model: 'm' }
+  const changes: { name: string; act: () => Promise<boolean>; done: Json; failed: string }[] = [
+    { name: 'renameAiAccount', act: () => store.renameAiAccount(store.ai!.find('s1')!, ' Novo '), done: { ...(all() as object), accounts: [account('s1', { name: 'Novo' })] } as Json, failed: 'Não consegui mudar o nome.' },
+    { name: 'removeAiAccount', act: () => store.removeAiAccount(store.ai!.find('s1')!), done: all(), failed: 'Não consegui remover.' },
+    { name: 'setAiAccountAudience', act: () => store.setAiAudience(store.ai!.find('s1')!, 'everyone'), done: { ...(all() as object), accounts: [account('s1', { answers: 'everyone' })] } as Json, failed: 'Não consegui mudar para quem ela responde.' },
+    { name: 'checkAiProvider', act: () => store.checkAiKey('openai', 'OpenAI'), done: withKey({ checkedAt: 2 }), failed: 'Não consegui conferir.' },
+    { name: 'removeAiProvider', act: () => store.removeAiKey('openai'), done: withKey(), failed: 'Não consegui remover.' },
+    { name: 'setAiDefault', act: () => store.setAiDefault(choice), done: { ...(all('s1') as object), default: choice } as Json, failed: 'Não consegui mudar o modelo padrão.' },
+  ]
+  test.each(changes.flatMap((change) => DOUBTS.map(([after, failure]) => ({ ...change, after, failure }))))('$name, with $after, is told by what the server has, and sent once', async ({ name, act, done, failed, failure }) => {
+    const others = line.call
+    await as('admin')
+    lost(name, failure(), done)
+    expect(await act()).toBe(true)
+    expect(store.problem).toBeNull()
+    expect(asked(name)).toHaveLength(1)
+    // As it was before, the server may still be at it; and with no way to read it, nobody knows. Neither is a no.
+    for (const has of [all('s1'), undefined]) {
+      line.call = others
+      await as('admin')
+      store.problem = null
+      lost(name, failure(), has)
+      expect(await act()).toBe(false)
+      expect(store.problem).toBe(NOT_TOLD)
+      expect(ids()).toEqual(['s1'])
+      expect([store.changingAi('s1'), store.changingAi('openai'), store.changingAi('default')]).toEqual([false, false, false])
+      expect(asked(name)).toHaveLength(1)
+    }
+    // The server's own no is said as one, and asks nothing more.
+    line.call = others
+    await as('admin')
+    const answers = held(name)
+    const no = act()
+    answers[0]!.fail('Not that.')
+    expect(await no).toBe(false)
+    expect(store.problem).toBe(`${failed} Not that.`)
+    expect(asked('aiSettings')).toHaveLength(1)
+  })
+
+  test.each(DOUBTS)('a key that got %s is connected if there was none, and else nobody knows', async (_, failure) => {
+    const others = line.call
+    await as('admin')
+    lost('connectAiProvider', failure(), withKey({}, { provider: 'gemini' }))
+    expect(await store.connectAiKey('gemini', 'k')).toBe(true)
+    for (const [provider, has] of [['gemini', all('s1')], ['gemini', undefined], ['openai', all('s1')]] as const) {
+      line.call = others
+      await as('admin')
+      lost('connectAiProvider', failure(), has)
+      await expect(store.connectAiKey(provider, 'k')).rejects.toMatchObject({ why: NOT_TOLD, offline: true })
+      expect(store.changingAi(provider)).toBe(false)
+    }
+    line.call = others
+    await as('admin')
+    lost('connectAiProvider', new Timeout(), all('s1'))
+    await expect(store.connectAiKey('gemini', 'k')).rejects.toMatchObject({ why: 'O provedor está demorando demais. Confira a lista antes de tentar de novo.' })
+  })
+
+  test('a read asked for before a change was checked does not put back what it saw', async () => {
+    await as('admin')
+    const reads = held('aiSettings')
+    await news({ type: 'ai' })
+    const others = line.call
+    line.call = (method, params) => { const answer = others(method, params); if (method === 'removeAiAccount') throw new Error('the line fell'); return answer }
+    const removed = store.removeAiAccount(store.ai!.find('s1')!)
+    await settled()
+    reads[1]!.bring(all())
+    expect(await removed).toBe(true)
+    reads[0]!.bring(all('s1'))
+    await settled()
+    expect(ids()).toEqual([])
+  })
+
+  test('who signs out while a lost change is checked is told nothing', async () => {
+    await as('admin')
+    const reads = held('aiSettings')
+    const others = line.call
+    line.call = (method, params) => { const answer = others(method, params); if (method === 'removeAiAccount') throw new Error('the line fell'); return answer }
+    const removed = store.removeAiAccount(store.ai!.find('s1')!)
+    await settled()
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    reads[0]!.bring(all('s1'))
+    expect(await removed).toBe(false)
+    expect([store.problem, store.ai]).toEqual([null, null])
+  })
+
   test("one account's change holds back only that account, and its failure frees only it", async () => {
     await as('admin')
     server.answers.aiSettings = all('s1', 's2')

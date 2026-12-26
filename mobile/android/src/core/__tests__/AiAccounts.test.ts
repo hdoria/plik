@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import catalog from '../../generated/ai-catalog.json'
 import {
-  AiHere, type Subscription, audienceOf, automaticNames, defaultNote, defaultPicks, hintOf, keyBody, keysLeft, ofCompany, signsInAgain, statusOf, usageOf,
+  AiHere, type AskedOfAi, type Subscription, audienceOf, automaticNames, defaultNote, defaultPicks, hasTypedKey, hintOf, keyBody, keysLeft, ofCompany, signsInAgain, statusOf, usageOf, wentThrough,
 } from '../AiAccounts'
 import type { JSON } from '../Models'
 
@@ -138,5 +138,40 @@ describe('the keys and the default model', () => {
     expect(through({})).toEqual({ kind: 'onlyYou', person: 'Ana' })
     expect(through({ mine: false })).toEqual({ kind: 'onlyOne', person: 'Ana' })
     expect(through({ answers: 'everyone' })).toBeNull()
+  })
+})
+
+describe('a change whose answer never came, by what the server has now', () => {
+  const key = { provider: 'openai', source: 'settings', state: 'ready', last4: 'ab12', checkedAt: 7, agents: 1 }
+  const choice = { provider: 'anthropic', model: 'm', account: 's1' }
+  const here = (more: Record<string, JSON> = {}): AiHere => AiHere.installation(settings(more))
+  const renamed = here({ accounts: [{ ...claude, name: 'Novo nome' }] })
+  const cases: [string, AskedOfAi, AiHere, boolean][] = [
+    ['a name that is there, as the server keeps it', { kind: 'rename', id: 's1', name: ' Novo  nome ' }, renamed, true],
+    ['a name that is still the old one', { kind: 'rename', id: 's1', name: 'Novo' }, here(), false],
+    ['a name of an account that is gone', { kind: 'rename', id: 's1', name: 'Novo' }, here({ accounts: [] }), false],
+    ['whom it answers now', { kind: 'audience', id: 's1', audience: 'owner' }, here(), true],
+    ['whom it answers, as it was', { kind: 'audience', id: 's1', audience: 'everyone' }, here(), false],
+    ['an account that is gone', { kind: 'remove', id: 's1' }, here({ accounts: [] }), true],
+    ['an account that is still there', { kind: 'remove', id: 's1' }, here(), false],
+    ['an account this app may just not be able to read', { kind: 'remove', id: 's1' }, here({ accounts: [{ ...claude, state: 'novo' }] }), false],
+    ['a key where there was none', { kind: 'connectKey', provider: 'openai', had: false }, here(), true],
+    ['a key where there was another', { kind: 'connectKey', provider: 'openai', had: true }, here(), false],
+    ['a key, when nobody knows what there was', { kind: 'connectKey', provider: 'openai', had: null }, here(), false],
+    ['a key that is not there', { kind: 'connectKey', provider: 'gemini', had: false }, here(), false],
+    ['a key checked since', { kind: 'checkKey', provider: 'openai', since: 6 }, here(), true],
+    ['a key last checked before', { kind: 'checkKey', provider: 'openai', since: 7 }, here(), false],
+    ['a key checked since, and no good', { kind: 'checkKey', provider: 'openai', since: 6 }, here({ connections: [{ ...key, state: 'review' }] }), false],
+    ['a key that is gone', { kind: 'removeKey', provider: 'openai' }, here({ connections: [] }), true],
+    ['a key that left the server\'s own', { kind: 'removeKey', provider: 'openai' }, here({ connections: [{ ...key, source: 'server' }] }), true],
+    ['a key that is still there', { kind: 'removeKey', provider: 'openai' }, here(), false],
+    ['the default chosen', { kind: 'default', choice }, here({ default: choice }), true],
+    ['no default, as asked', { kind: 'default', choice: null }, here(), true],
+    ['another default', { kind: 'default', choice }, here({ default: { ...choice, account: 's2' } }), false],
+  ]
+  test.each(cases)('%s', (_, asked, has, went) => expect(wentThrough(asked, has)).toBe(went))
+
+  test("the server's own key was typed by nobody here", () => {
+    expect([hasTypedKey(here(), 'openai'), hasTypedKey(here({ connections: [{ ...key, source: 'server' }] }), 'openai'), hasTypedKey(here(), 'gemini')]).toEqual([true, false, false])
   })
 })
