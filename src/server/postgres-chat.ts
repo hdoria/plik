@@ -798,10 +798,11 @@ export class PostgresChatPages {
               }
             )
           },
-          // It waited longer than a phone app waits for a call: not run behind its back.
+          // It waited longer than a phone app waits for a call: not run behind its back. Told as a failure: nobody said
+          // no to it, and a phone app takes what it shows away on a no.
           late: () => {
             if (!line.muted) {
-              line.send({ id, error: L('server.postgresChat.couldntAnswerTryAgain') })
+              line.send({ id, error: L('server.postgresChat.couldntAnswerTryAgain'), code: FAILED })
             }
           }
         })
