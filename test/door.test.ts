@@ -392,6 +392,18 @@ describe("the link for several people", () => {
     expect(asks().at(-1)?.body.invite).toBeUndefined();
   });
 
+  it("is left behind when the person goes to another server", async () => {
+    const door = await opened();
+    await door.act({ do: "elsewhere" });
+    expect(JSON.stringify(door.view())).not.toContain("Bia");
+    await door.act({ address: "other.example.com", do: "address" });
+    expect(door.view().title).not.toBe("Bia invited you");
+    await door.act({ do: "email", email: "ana@example.com" });
+    expect(asks().at(-1)?.url).toContain("other.example.com");
+    expect(asks().at(-1)?.body.invite).toBeUndefined();
+    expect(sent.at(-1)?.url).not.toContain(CODE);
+  });
+
   it.each(["email", "code"])(
     "turned off by the time of the %s says so, and still takes who has an account",
     async (what) => {
