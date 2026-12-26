@@ -39,7 +39,7 @@ NODE_OPTIONS=--no-experimental-sqlite WHATSAPP_LINK_PROOF=1 POSTGRES_PROOF=1 npx
 To exercise the panel, build the server with Node 24, install Chromium for Playwright and run:
 
 ```sh
-NODE_OPTIONS=--no-experimental-sqlite POSTGRES_PROOF=1 POSTGRES_WEB_OPENING=1 npx --no-install vitest run test/postgres-web-whatsapp.test.ts test/postgres-whatsapp-{admin,inbound,maintenance,store}.test.ts test/postgres-whatsapp-ui.test.tsx --maxWorkers=2
+NODE_OPTIONS=--no-experimental-sqlite POSTGRES_PROOF=1 POSTGRES_WEB_OPENING=1 npx --no-install vitest run test/postgres-web-whatsapp.test.ts test/postgres-whatsapp-{admin,inbound,maintenance,store,unlink}.test.ts test/postgres-whatsapp-ui.test.tsx --maxWorkers=2
 ```
 
 The panel test uses a simulated phone and a real server. The tests use disposable databases and synthetic devices. They check role isolation, competing processes, loss of the database session, device ambiguity, logout and a restore without device schemas. Only the extra check with `TUCANO_WHATSAPP_SMOKE=1` contacts WhatsApp to request a QR code. It never scans the code or sends a message. Leave it unset in CI.
