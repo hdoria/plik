@@ -2,6 +2,7 @@
 // history event is just a count. Neither path starts an agent or fetches files.
 import type { Pool } from 'pg'
 import { CHAT_ID_MAX } from '../../shared/whatsapp'
+import { cut } from '../clip'
 import type { LinkChange, LinkContent, LinkEvent, LinkMessage } from '../whatsapp/link'
 import { REACTION_PREFIX } from '../whatsapp/store-types'
 import { contactPatchOf, describe, keep } from '../whatsapp/wire'
@@ -33,7 +34,7 @@ async function message(store: WhatsAppStore, numberId: string, m: LinkMessage): 
   if (!text) return false
   // The wire quote has no timestamp. Only the store can identify a retained original.
   const quoted = m.quoted && validId(m.quoted.id) ? { id: m.quoted.id, text: '' } : undefined
-  return store.addMessage(numberId, { id, chat, fromMe, at, text: text.slice(0, STORED_TEXT_MAX), quoted })
+  return store.addMessage(numberId, { id, chat, fromMe, at, text: cut(text, STORED_TEXT_MAX).text, quoted })
 }
 
 async function change(store: WhatsAppStore, numberId: string, e: LinkChange): Promise<boolean> {
@@ -46,7 +47,7 @@ async function change(store: WhatsAppStore, numberId: string, e: LinkChange): Pr
   const cutoff = Date.now() - WHATSAPP_RETENTION_MS
   if (target.at < cutoff || !validTime(e.at) || e.at < cutoff) return false
   const text = describe(words(e.content))?.trim()
-  return !!text && store.setText(numberId, e.chat, e.target, text.slice(0, STORED_TEXT_MAX), true)
+  return !!text && store.setText(numberId, e.chat, e.target, cut(text, STORED_TEXT_MAX).text, true)
 }
 
 export class WhatsAppInbound {

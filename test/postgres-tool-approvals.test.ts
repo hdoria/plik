@@ -21,6 +21,7 @@ import { PostgresPeople } from '../src/core/postgres/people'
 import { Refusal } from '../src/core/postgres/refusal'
 import { PostgresWiki } from '../src/core/postgres/wiki'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
+import { AGENT_LIMITS } from '../src/shared/agents'
 import { L } from '../src/shared/lang'
 import type { ToolLimits } from '../src/shared/tool-approvals'
 import type { CoreEvent } from '../src/shared/rpc'
@@ -278,6 +279,18 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
     expect(await proposalOf(t, ana, dm.id)).toBeUndefined()
     expect(await channelsNamed('not-offered')).toEqual([])
   }, 120_000)
+
+  it('ends what it said next to a refusal before an emoji the cut falls in', async () => {
+    const note = L('shared.toolApprovals.noMemory')
+    // What is left for its words, whose last place goes to the ellipsis: the emoji takes the last two before that.
+    const room = AGENT_LIMITS.answer - note.length - 2
+    const kept = 'x'.repeat(room - 2)
+    const said = { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: `${kept}😀 and more` }] }
+    const fake = fakeService(() => ({ status: 'incomplete', output: [said, fn('remember', { text: 'cut short' })] }))
+    const s = await server({ service: fake.service })
+    const { dm } = await ask(s, await newcomer(s))
+    await expect(agentTexts(dm.id)).resolves.toStrictEqual([`${note}\n\n${kept}…`])
+  }, 60_000)
 
   it('ends as revoked when whoever asked lost create_channels, the agents, or the conversation it came from', async () => {
     const fake = fakeService(() => propose('Gone Later'))

@@ -144,6 +144,7 @@ describe('the agents and the wiki', () => {
   it('parses the bits a page is made of', () => {
     expect(linksIn('[[A]] e [[B|bê]] e [[C#seção]] ```[[D]]```')).toEqual(['A', 'B', 'C'])
     expect(summaryOf('# Título\n\n- **Cliente** de [[Marcos Lima|Marcos]].')).toBe('Cliente de Marcos.')
+    expect(summaryOf(`${'x'.repeat(136)}😀${'x'.repeat(50)}`)).toBe(`${'x'.repeat(136)}…`)
     expect(fileOf('a/b: c?')).toBe('a-b- c-.md')
   })
 })

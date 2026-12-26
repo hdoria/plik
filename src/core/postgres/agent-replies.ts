@@ -110,6 +110,7 @@ import {
 import { EFFORT_NEEDS, effortWith } from '../../shared/effort'
 import type { AgentEffort } from '../../shared/effort'
 import { askOnce, callLimit, CallTime, waitLimit } from '../ai/call-time'
+import { cut } from '../clip'
 import { READ_TOOLS, readCall } from '../../shared/agent-knowledge-tools'
 import { onComputer, pathsFor, RUN_LIMITS, RUN_OVER, RUN_RULE, RUN_SPEC, runCall } from '../../shared/agent-computer-tools'
 import type { ServiceAction, ServiceCall } from '../../shared/agent-service-tools'
@@ -1890,7 +1891,7 @@ export class AgentReplies implements ChatAgents {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
         await this.answer(row, missed === '' ? made.text : `${made.text}\n\n${missed}`, 'done', undefined, Date.now(), { file: made.file, inFile: `${JSON.stringify(state.file)}\n${outcome.text}`, reads: state.results, recalled, uses: state.uses, state })
       } else {
-        const text = outcome.text.length > this.limits.answer ? `${outcome.text.slice(0, this.limits.answer - 1).trimEnd()}…` : outcome.text
+        const text = outcome.text.length > this.limits.answer ? `${cut(outcome.text, this.limits.answer - 1).text.trimEnd()}…` : outcome.text
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
         await this.answer(row, text, 'done', undefined, Date.now(), { reads: state.results, recalled, uses: state.uses, state, truncated: outcome.cut || outcome.text.length > this.limits.answer, quiet: isQuiet(row, outcome, state.missed) })
       }
@@ -1963,7 +1964,7 @@ export class AgentReplies implements ChatAgents {
       }
     }
     const room = this.limits.answer - note.length - 2
-    const text = found.length > room ? `${found.slice(0, room - 1).trimEnd()}…` : found
+    const text = found.length > room ? `${cut(found, room - 1).text.trimEnd()}…` : found
     const truncated = text !== '' && (said?.cut === true || found.length > room)
     // Cut, its words come last: what continues them starts from where they end.
     const parts = truncated ? [note, text] : [text, note]
