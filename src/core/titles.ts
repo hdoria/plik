@@ -3,6 +3,7 @@
 // Once per request; a request already short is its own title (src/shared/titles.ts) and costs nothing.
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { cut } from '../shared/cut'
 import { L } from '../shared/lang'
 import type { CoreEvent } from '../shared/rpc'
 import { cleanTitle, titledAlready } from '../shared/titles'
@@ -50,7 +51,7 @@ export class Titles {
     mkdirSync(cwd, { recursive: true })
     const started = Date.now()
     let text = ''
-    for await (const ev of this.deps.engines[model.engine].run({ model: model.id, effort: 'low', system: titleSystem(), prompt: m.text.slice(0, PROMPT_MAX), cwd, signal: AbortSignal.timeout(60_000) })) {
+    for await (const ev of this.deps.engines[model.engine].run({ model: model.id, effort: 'low', system: titleSystem(), prompt: cut(m.text, PROMPT_MAX).text, cwd, signal: AbortSignal.timeout(60_000) })) {
       if (ev.type === 'text') text += ev.delta
       else if (ev.type === 'done') {
         text = ev.text || text

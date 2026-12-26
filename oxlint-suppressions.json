@@ -14662,10 +14662,10 @@
       "count": 1
     },
     "typescript/prefer-nullish-coalescing": {
-      "count": 2
+      "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 10
+      "count": 9
     },
     "typescript/switch-exhaustiveness-check": {
       "count": 2
@@ -58230,7 +58230,7 @@
       "count": 1
     },
     "vitest/padding-around-test-blocks": {
-      "count": 3
+      "count": 2
     },
     "vitest/prefer-expect-resolves": {
       "count": 6
@@ -62555,7 +62555,7 @@
       "count": 1
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 5
+      "count": 4
     },
     "typescript/require-array-sort-compare": {
       "count": 1

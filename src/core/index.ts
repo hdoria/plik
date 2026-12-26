@@ -3240,11 +3240,11 @@ const api: Handlers = {
     else delete clean.entry
     // A sector's name and what it solves (on its head): trimmed and capped; empty clears it. Absent keeps the stored one (other callers don't send them).
     const sectorName = (clean.sectorName === undefined ? db.agent(clean.id)?.sectorName : clean.sectorName)
-    const nameNext = typeof sectorName === 'string' ? sectorName.trim().slice(0, 40) : ''
+    const nameNext = typeof sectorName === 'string' ? cut(sectorName.trim(), 40).text : ''
     if (nameNext) clean.sectorName = nameNext
     else delete clean.sectorName
     const sectorDoes = (clean.sectorDoes === undefined ? db.agent(clean.id)?.sectorDoes : clean.sectorDoes)
-    const doesNext = typeof sectorDoes === 'string' ? sectorDoes.replace(/\s+/g, ' ').trim().slice(0, 200) : ''
+    const doesNext = typeof sectorDoes === 'string' ? cut(sectorDoes.replace(/\s+/g, ' ').trim(), 200).text : ''
     if (doesNext) clean.sectorDoes = doesNext
     else delete clean.sectorDoes
     const linux = (a?: Agent): boolean => !!a?.computer && a.computerKind !== 'mac'

@@ -3,6 +3,7 @@
 // connectors each agent may use, so a question about Linear goes to whoever
 // can read Linear. It also screens an agent's reply that mentions others, so a
 // "thanks, @bia" doesn't wake her up.
+import { cut as cutAt } from '../shared/cut'
 import { L } from '../shared/lang'
 import { MENTION } from '../shared/mention-text'
 import { CODE_SPANS, modelInfo, reservesOf, usable, type Agent, type Connector, type EngineId, type Message, type Person, type Settings } from '../shared/types'
@@ -175,7 +176,7 @@ export function handoffPrompt(opts: { reply: string; author: Agent; candidates: 
       : []),
     '',
     L('core.router.recentConversation'),
-    ...messages.filter(said).slice(-ROUTER_HISTORY).map((m) => `[${name(m)}] ${m.text.trim().slice(0, 600)}`),
+    ...messages.filter(said).slice(-ROUTER_HISTORY).map((m) => `[${name(m)}] ${cutAt(m.text.trim(), 600).text}`),
     '',
     cut
       ? L('core.router.nameSReplyYouAreJudgingLong', { name: author.name })

@@ -6,6 +6,7 @@ import { Skills } from '../src/core/skills'
 import { Specializer, WEEK_MS, defaultTopics, subjectOf, topicsFrom, type SpecialtyDeps } from '../src/core/specialty'
 import { setLang } from '../src/shared/lang'
 import type { Agent, Conversation, Message } from '../src/shared/types'
+import { keptAt, longAt } from './helpers/cuts'
 
 const agent = (id: string, handle = 'bia'): Agent => ({ id, name: 'Bia', handle, role: 'Distribuição', color: 'sky', instructions: '', modelId: 'sonnet', effort: 'low', limit: 0, used: 0, grants: {}, memory: 'auto', computer: false, archived: false })
 const LEARNED = (topic: string): string => `- No começo, comunidade pequena vale mais que anúncio (https://a.example/${encodeURIComponent(topic)}).\n- Lançamento rende poucos dias (https://b.example/x).\n\nFontes: https://a.example https://b.example`
@@ -80,6 +81,19 @@ describe('studying to be a specialist', () => {
     expect(map).toMatchObject({ state: 'active', agents: ['a1'] })
     expect(map.description).toContain('distribuição pro Tucano')
     expect(map.body).toContain('comunidade pequena')
+  })
+
+  it('keeps a long subject and a long topic with no half of an emoji where they are cut', () => {
+    const topics = longAt(120)
+    const saved = longAt(200).map((area, i) => {
+      db.saveAgent(agent(`long-${i}`, `long-${i}`))
+      const { area: subject, topics: [first] } = specializer().start(`long-${i}`, { area, topics: [topics[i]!], sources: [], by: db.ownerId() })
+      const added = specializer().add(`long-${i}`, `y${topics[i]!.slice(1)}`, db.ownerId()).topics.at(-1)
+      return { added: added?.title, first: first?.title, subject }
+    })
+    expect(saved.map((s) => s.subject)).toStrictEqual(keptAt(200))
+    expect(saved.map((s) => s.first)).toStrictEqual(keptAt(120))
+    expect(saved.map((s) => s.added)).toStrictEqual(keptAt(120).map((t) => `y${t.slice(1)}`))
   })
 
   it('a topic that taught nothing is marked failed and the rest goes on', async () => {

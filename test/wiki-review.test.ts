@@ -1,10 +1,13 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Settings } from '../src/shared/types'
 import { Wiki } from '../src/core/wiki'
 import { lint, logSections, namesIn, parseReview, WikiReviewer } from '../src/core/wiki-review'
+import { keptAt, longAt } from './helpers/cuts'
+
+const bare = () => ({}) as Settings
 
 function wiki(): Wiki {
   const root = mkdtempSync(join(tmpdir(), 'tucano-wiki-'))
@@ -112,6 +115,19 @@ describe('a review of the wiki', () => {
     expect(out[1]!.ops).toBeUndefined()
   })
 
+  it('shows the model a long page with no half of an emoji where it is cut', async () => {
+    const w = wiki()
+    // Of the 4000 it shows, the line break before a page's text is one.
+    for (const [n, body] of longAt(3999).entries()) {
+      w.save({ title: `Longa ${n}`, body, by: 'me', byName: 'Ana' })
+    }
+    const llm = vi.fn<(system: string, prompt: string) => Promise<string>>().mockResolvedValue(JSON.stringify({ achados: [] }))
+    await new WikiReviewer({ wiki: w, settings: bare, llm }).review()
+    const [, prompt] = llm.mock.calls[0]!
+    const shown = [0, 1, 2].map((n) => prompt.split(`### [[Longa ${n}]]`)[1]!.split('\n')[2])
+    expect(shown).toStrictEqual(keptAt(3999))
+  })
+
   it('leaves everything waiting, and what was left alone or refused is not said again', async () => {
     const w = wiki()
     const answer = { achados: [{ tipo: 'desatualizada', paginas: ['Reforma do apto 302'], explicacao: 'Espera resposta, mas fechou.', mudancas: [{ op: 'replace', pagina: 'Reforma do apto 302', old: 'Aguardando resposta.', new: 'Fechada.' }] }] }
@@ -156,7 +172,7 @@ describe('a review of the wiki', () => {
 
   it('a model that fails keeps the mark, so the next review reads those pages again', async () => {
     const w = wiki()
-    const r = new WikiReviewer({ wiki: w, settings: () => ({}) as Settings, llm: async () => { throw new Error('sem modelo') } })
+    const r = new WikiReviewer({ wiki: w, settings: bare, llm: async () => { throw new Error('sem modelo') } })
     await r.review()
     expect(r.status()).toMatchObject({ error: 'sem modelo' })
     expect(r.status().at).toBeUndefined()
@@ -172,7 +188,7 @@ describe('a review of the wiki', () => {
     // reviewed once: it still goes to the model next time, though it didn't change
     const prompts: string[] = []
     const answer = { achados: [{ tipo: 'registro', paginas: ['Marcos Lima'], explicacao: 'O histórico virou um diário.', mudancas: [{ op: 'replace', pagina: 'Marcos Lima', old: diary, new: '- Lembretes de agenda em novembro.' }] }] }
-    const r = new WikiReviewer({ wiki: w, settings: () => ({}) as Settings, llm: async (_s, p) => (prompts.push(p), JSON.stringify(answer)) })
+    const r = new WikiReviewer({ wiki: w, settings: bare, llm: async (_s, p) => (prompts.push(p), JSON.stringify(answer)) })
     w.setMeta('reviewed_at', String(Date.now() + 1000))
     await r.review()
     expect(prompts[0]).toContain('cara de registro')
