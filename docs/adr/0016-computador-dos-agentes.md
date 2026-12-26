@@ -6,12 +6,13 @@ Como instalar e conferir está em [Computador dos agentes](../agent-computers.md
 
 ## Um elo e as caixas
 
-O executor tem dois tipos de contêiner:
+O executor tem três tipos de contêiner:
 
-- O **elo** (_link_) é o único que tem rede e que fala com o servidor. Ele nunca roda código de agente.
+- O **elo** (_link_) é o único que tem a chave e que fala com o servidor. Ele nunca roda código de agente.
+- A **saída** (_out_), uma por caixa, leva à internet o que o código manda. Só existe quando quem instala a liga ([A rede](#a-rede)).
 - A **caixa** (_box_) roda o código e não tem rede nenhuma: só a interface `lo`, sem rota para lugar algum. Não é uma regra de firewall que alguém possa esquecer de aplicar.
 
-Os dois dividem só uma pasta em memória de 64 KB, com um socket. **O elo sempre chama, e a caixa só responde.** Quem dominar a caixa não consegue pedir nada a ninguém. O que ela responde tem tamanho e prazo limitados, e o elo confere o formato antes de usar.
+O elo e a caixa dividem só uma pasta em memória de 64 KB, com um socket. **O elo sempre chama, e a caixa só responde.** Quem dominar a caixa não consegue pedir nada a ninguém. O que ela responde tem tamanho e prazo limitados, e o elo confere o formato antes de usar.
 
 O tipo da caixa vem da pasta em que ela foi montada, nunca do que ela diz de si. O navegador dos agentes terá um tipo próprio, separado do que roda código.
 
@@ -61,19 +62,25 @@ O servidor não grava o script nem o que ele imprimiu. O que o agente copiar dal
 
 ## A rede
 
-**Decisão de 25/12/2026.** A caixa continua sem rede. O ambiente que recebe uma saída ganha um endereço dentro da própria caixa, e o que o código manda para lá segue pelo socket até o elo. É o elo que abre a conexão, ou não. Quem dominar a caixa continua sem rota para lugar algum.
+**Decisão de 25/12/2026.** A caixa continua sem rede. O ambiente que recebe uma saída ganha um endereço dentro da própria caixa, e o que o código manda para lá segue pelo socket até o elo, e dele até a saída daquela caixa. O elo diz se pode, e a saída abre a conexão. Quem dominar a caixa continua sem rota para lugar algum.
 
 **Vale qualquer destino público.** A ideia de início era abrir só para destinos permitidos. Uma lista obrigatória faria cada empresa descobrir, site a site, de onde vem um pacote do Python ou um dado público. Quem quer a lista já a tem: a dos [destinos permitidos](../postgres-destinations.md), que vale para tudo o que sai por um agente. Com ela ligada, a caixa a obedece.
 
 **O servidor decide em cada conexão**, na mesma transação que confere de novo a pessoa e o agente. Sem lista, só saem as portas 80 e 443. As outras são de outros programas, como banco e SSH, e só uma lista as nomeia.
 
-**O elo recusa a rede de dentro, qualquer que seja a lista.** Ele é quem procura o nome, e o servidor pode estar noutra máquina, com outra rede. O nome é procurado uma vez, todos os endereços que ele dá têm de ser da internet, e a conexão vai para um deles. Procurar de novo na hora de conectar deixaria um nome que muda de endereço levar para dentro. Um redirecionamento é outra conexão e passa por tudo outra vez. O servidor também é recusado, pelo nome que o elo usa e pelo que as pessoas abrem: os dois nomes em si, e os endereços a que eles levam, tanto pela busca do sistema quanto pela dos sites, que podem responder diferente.
+**A saída recusa a rede de dentro, qualquer que seja a lista.** Quem confere o endereço é quem conecta, e o servidor pode estar noutra máquina, com outra rede. O nome é procurado uma vez, todos os endereços que ele dá têm de ser da internet, e a conexão vai para um deles. Procurar de novo na hora de conectar deixaria um nome que muda de endereço levar para dentro. Um redirecionamento é outra conexão e passa por tudo outra vez. O servidor também é recusado, pelo nome que o elo usa e pelo que as pessoas abrem: os dois nomes em si, e os endereços a que eles levam, tanto pela busca do sistema quanto pela dos sites, que podem responder diferente.
 
-**Os outros endereços públicos da própria máquina, o elo não conhece.** A conexão até eles sai da rede privada do Docker, e pode passar por um firewall ou por um serviço que confia na rede local, o que alguém da internet não conseguiria. Por isso quem instala pode dizer quais são (`POPOS_REFUSED_ADDRESSES`), e o elo os recusa.
+**Os outros endereços públicos da própria máquina, o executor não conhece.** A conexão até eles sai da rede privada do Docker, e pode passar por um firewall ou por um serviço que confia na rede local, o que alguém da internet não conseguiria. Por isso quem instala pode dizer quais são (`POPOS_REFUSED_ADDRESSES`), e o elo os manda à saída junto com cada sim.
 
-**O elo atende todas as caixas, então uma não pode derrubá-lo.** O código e os sites escrevem HTTP para o mesmo processo que tem a chave do executor. Por isso o elo lê só os cabeçalhos, com tamanho limitado, e copia o resto como veio. Um leitor de mensagens inteiras faz vários objetos para cada pedaço de um corpo, e quem escreve escolhe pedaços de um byte: em segundos o elo ficava sem memória. Cada conexão leva um pedido só, as perguntas ao servidor têm fila e ritmo, e os nomes dos sites não ocupam as threads do programa. A prova de contêiner faz esses ataques com a memória e o processador que o elo tem em uso.
+**Quem lê o que vem da internet fica longe da chave.** A saída lê o HTTP que o código e os sites escrevem, procura o nome que o código escolheu e conecta. Ela roda em contêiner próprio, com outro usuário, outra rede e tetos dela, e não recebe a chave nem a pasta da caixa. Um processo filho do elo não bastaria: no mesmo contêiner e com o mesmo usuário, ele lê a memória e o ambiente do pai. Cada caixa tem a sua, que termina com o ambiente e volta limpa. Se ela cai no meio, só aquele ambiente fica sem rede.
 
-**A saída vai para um processo à parte, sem a chave, antes de a rede ser ligada.** Os limites acima cobrem o que foi previsto. Uma falha nova ainda derrubaria os ambientes de todos, ou ficaria ao lado da chave ([#529](https://github.com/hdoria/popos/issues/529)).
+**O elo não acredita no que a saída diz.** Ele chama e ela responde, em mensagens curtas e com prazo. A pergunta ao servidor, a contagem de bytes e o ritmo continuam no elo. Depois do sim, ele só repassa bytes, sem ler. A pasta entre os dois é tratada como hostil, como a da caixa: o elo abre o socket sem seguir atalho e confere o que abriu.
+
+**O limite deste desenho.** Quem conecta é também quem diz para onde vai, quem confere o endereço e quem se encerra com o ambiente. Se a saída for tomada, nada disso vale mais: nem a lista de destinos, nem a certeza de que ela volta limpa para o próximo ambiente da mesma caixa. Só um firewall ou uma máquina própria para o executor segura o que está em volta. A chave e a outra caixa continuam fora do alcance dela, e reiniciar o contêiner a devolve como foi feita.
+
+**A saída tem pouca memória, e uma mensagem não pode acabar com ela.** Por isso ela lê só os cabeçalhos, com tamanho limitado, e copia o resto como veio. Um leitor de mensagens inteiras faz vários objetos para cada pedaço de um corpo, e quem escreve escolhe pedaços de um byte: em segundos o programa ficava sem memória. Cada conexão leva um pedido só, as perguntas ao servidor têm fila e ritmo, e os nomes dos sites não ocupam as threads do programa. A prova de contêiner faz esses ataques com a memória e o processador que o elo e a saída têm em uso.
+
+**As saídas ficam num perfil do Compose, desligado.** O elo diz ao servidor quais caixas têm saída. Sem nenhuma, o agente nem oferece o pedido. Um executor de antes não diz nada e conta como sem saída.
 
 **Uma pessoa aprova uma vez por resposta**, e a aprovação abre a internet toda até a resposta terminar. Aprovar site a site faria a pessoa aprovar sem ler, porque instalar um pacote passa por vários. Ligar por agente, sem perguntar, deixaria um arquivo mal-intencionado mandar para fora o que veio na mensagem sem ninguém ver. O pedido encerra a resposta. Aprovado, ela recomeça do zero num computador vazio, com os arquivos daquela mensagem. Recomeçar evita que um script que rodou sem rede deixe algo pronto para sair quando ela abre. O sim vale por 24 horas: uma resposta que só começa depois disso, porque o servidor ficou parado, não abre a rede e diz isso. Essa resposta não recebe as notas da pessoa nem lê wiki, documentos ou serviços, porque o que ela lê pode sair. O pedido só existe se quem opera o servidor o ligar (`TUCANO_AGENT_NETWORK`), e vem desligado.
 
@@ -115,5 +122,5 @@ A caixa também vê o que o kernel mostra a qualquer contêiner, como o modelo d
 ## O que ainda falta
 
 - Guardar a pasta de trabalho entre uma conversa e outra.
-- Tirar a saída do processo que tem a chave ([#529](https://github.com/hdoria/popos/issues/529)). Até lá a rede continua desligada.
+- Medir a rede numa máquina parecida com a de uso e passar por uma revisão independente ([#529](https://github.com/hdoria/popos/issues/529)). Até lá ela continua desligada.
 - O cartão do pedido de rede nos aplicativos de celular. Hoje ele espera e é decidido no computador.
