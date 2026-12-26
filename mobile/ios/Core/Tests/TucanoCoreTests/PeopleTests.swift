@@ -84,7 +84,7 @@ struct LiveJoinTests {
         let p = try #require(Pairing.parse(ProcessInfo.processInfo.environment["TUCANO_TEST_INVITE"]!))
         let invite = try #require(p.invite)
         let info = await Pairing.inviteInfo(origin: p.origin, invite: invite)
-        #expect(info != nil)
+        guard case .told = info else { Issue.record("the invite wasn't read"); return }
         let key = try await Pairing.join(origin: p.origin, invite: invite, name: "Teste do iPhone")
         #expect(Pairing.isKey(key))
         await #expect(throws: Pairing.RedeemError.self) { _ = try await Pairing.join(origin: p.origin, invite: invite, name: "De novo") }

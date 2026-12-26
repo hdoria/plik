@@ -36,7 +36,7 @@ class Door implements JoinDoor {
     this.#call<Asked>("askMember", email, flow);
   join = (flow: string, name: string) => this.#call<Joined>("join", flow, name);
   joinOne = (name: string) => this.#call<string>("joinOne", name);
-  read = () => this.#call<Pairing.InviteInfo | null>("read");
+  read = () => this.#call<Pairing.InviteInfo | "too-many" | null>("read");
   use = (flow: string, code: string) => this.#call<Used>("use", flow, code);
 
   answer(
@@ -496,6 +496,22 @@ describe("an invite for one person", () => {
     await after(join(desk), several);
     expect([desk.step, desk.problem]).toStrictEqual(["email", null]);
     expect(door.asked).toStrictEqual([["read"], ["read"], ["read"]]);
+  });
+
+  it("says that it was too many tries, and not the internet, when that is why", async () => {
+    const { after, desk, door } = start();
+    await after(desk.open(), "too-many");
+    expect([desk.step, desk.owner, desk.problem]).toStrictEqual([
+      "one",
+      "",
+      null,
+    ]);
+    await after(join(desk), "too-many");
+    expect([desk.step, desk.problem]).toStrictEqual([
+      "one",
+      { kind: "too-many" },
+    ]);
+    expect(door.asked).toStrictEqual([["read"], ["read"]]);
   });
 });
 

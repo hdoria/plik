@@ -129,9 +129,9 @@ export class Pairing {
 
   /**
    * Whose Tucano an invite is for, and what it says before anyone joins. `lang`: the language of the server's words.
-   * Null: no one knows, the server didn't say.
+   * "too-many": the server stopped answering this phone for a while. Null: no one knows, it didn't say.
    */
-  static async inviteInfo(origin: string, invite: string, options: { lang?: string; http?: Http } = {}): Promise<Pairing.InviteInfo | null> {
+  static async inviteInfo(origin: string, invite: string, options: { lang?: string; http?: Http } = {}): Promise<Pairing.InviteInfo | 'too-many' | null> {
     const url = `${root(origin)}?invite=${queryComponent(invite)}${options.lang === undefined ? '' : `&lang=${options.lang}`}`
     let answer: Answer
     try {
@@ -139,7 +139,8 @@ export class Pairing {
     } catch {
       return null
     }
-    if (answer.status === 429 || answer.status >= 500) return null
+    if (answer.status === 429) return 'too-many'
+    if (answer.status >= 500) return null
     const o = answer.status === 200 ? answer.body : null
     if (o === null) return new Pairing.InviteInfo('', null) // it answered, and says nothing of invites
     const invited = Pairing.Invited.of(o)

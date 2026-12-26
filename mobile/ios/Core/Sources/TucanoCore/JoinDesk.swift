@@ -76,7 +76,10 @@ public final class JoinDesk: CustomReflectable {
     /// Reads the invite, which spends nothing.
     public func open() async {
         guard step == .reading else { return }
-        _ = await asking { told(await door.read()); return nil }
+        _ = await asking {
+            if case .told(let info) = await door.read() { told(info) } else { told(nil) }
+            return nil
+        }
     }
 
     /// An invite for one person: their name, and in.
@@ -86,8 +89,12 @@ public final class JoinDesk: CustomReflectable {
         return await asking {
             if !known {
                 // A link for several people takes no name yet: which one is it?
-                guard let info = await door.read() else { problem = .noAnswer; return nil }
-                told(info)
+                switch await door.read() {
+                case .told(let info): told(info)
+                case .tooMany: problem = .tooMany
+                case .unreachable: problem = .noAnswer
+                }
+                guard known else { return nil }
                 guard step == .one else { return nil }
             }
             do {

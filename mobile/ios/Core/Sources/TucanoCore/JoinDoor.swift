@@ -27,7 +27,7 @@ enum Joined: Equatable, Sendable {
 
 /// The server, as the desk of an invite asks it.
 @MainActor protocol JoinDoor: AnyObject {
-    func read() async -> Pairing.InviteInfo?
+    func read() async -> Pairing.InviteRead
     /// An invite for one person: a name, and in. Throws a Pairing.RedeemError.
     func joinOne(_ name: String) async throws -> String
     func ask(_ email: String, flow: String?) async -> Asked
@@ -53,7 +53,7 @@ enum Joined: Equatable, Sendable {
         self.session = session
     }
 
-    func read() async -> Pairing.InviteInfo? { await Pairing.inviteInfo(origin: origin, invite: invite, lang: lang(), session: session) }
+    func read() async -> Pairing.InviteRead { await Pairing.inviteInfo(origin: origin, invite: invite, lang: lang(), session: session) }
 
     func joinOne(_ name: String) async throws -> String { try await Pairing.join(origin: origin, invite: invite, name: name, session: session) }
 

@@ -53,7 +53,7 @@ export interface JoinDoor {
   join: (flow: string, name: string) => Promise<Joined>;
   /** An invite for one person: a name, and in. Throws a Pairing.RedeemError. */
   joinOne: (name: string) => Promise<string>;
-  read: () => Promise<Pairing.InviteInfo | null>;
+  read: () => Promise<Pairing.InviteInfo | "too-many" | null>;
   use: (flow: string, code: string) => Promise<Used>;
 }
 

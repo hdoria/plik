@@ -90,7 +90,7 @@ describe.skipIf(!env('TUCANO_TEST_INVITE'))('LiveJoinTests', () => {
     const p = assertNotNullOf(Pairing.parse(raw))
     const invite = assertNotNullOf(p.invite)
     const info = await Pairing.inviteInfo(p.origin, invite)
-    expect(info).not.toBeNull()
+    expect(info).toBeInstanceOf(Pairing.InviteInfo)
     const name = 'Teste RN ' + Date.now()
     const key = await Pairing.join(p.origin, invite, name)
     expect(Pairing.isKey(key)).toBe(true)

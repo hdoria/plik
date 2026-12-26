@@ -157,6 +157,10 @@ public struct Pairing: Equatable, Sendable {
         }
     }
 
+    /// What reading an invite came to. `tooMany`: the server stopped answering this phone for a while.
+    /// `unreachable`: no one knows, it didn't say.
+    public enum InviteRead: Equatable, Sendable { case told(InviteInfo), tooMany, unreachable }
+
     /// A status, and the body as a JSON object (nil when it isn't one).
     typealias Answer = (status: Int, body: [String: Any]?)
 
@@ -168,19 +172,19 @@ public struct Pairing: Equatable, Sendable {
     }
 
     /// Whose Tucano an invite is for, and what it says before anyone joins. `lang`: the language of the server's words.
-    /// nil: no one knows, the server didn't say.
-    public static func inviteInfo(origin: URL, invite: String, lang: String? = nil, session: URLSession? = nil) async -> InviteInfo? {
+    public static func inviteInfo(origin: URL, invite: String, lang: String? = nil, session: URLSession? = nil) async -> InviteRead {
         var c = URLComponents(url: origin, resolvingAgainstBaseURL: false)!
         c.path = "/"
         c.queryItems = [URLQueryItem(name: "invite", value: invite)] + (lang.map { [URLQueryItem(name: "lang", value: $0)] } ?? [])
         var req = URLRequest(url: c.url!)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.timeoutInterval = 15
-        guard let answer = await send(req, session), answer.status != 429, answer.status < 500 else { return nil }
-        guard answer.status == 200, let o = answer.body else { return InviteInfo(owner: "") } // it answered, and says nothing of invites
+        guard let answer = await send(req, session), answer.status < 500 else { return .unreachable }
+        if answer.status == 429 { return .tooMany }
+        guard answer.status == 200, let o = answer.body else { return .told(InviteInfo(owner: "")) } // it answered, and says nothing of invites
         let invited = Invited(o)
         let shared: InviteInfo.Shared? = o["shared"] as? Bool != true ? nil : o["role"] is String ? .open(invited) : .stopped
-        return InviteInfo(owner: (o["owner"] as? String) ?? "", name: invited.name, shared: shared)
+        return .told(InviteInfo(owner: (o["owner"] as? String) ?? "", name: invited.name, shared: shared))
     }
 
     /// One step of coming in by email (POST /sign-in, as JSON): what the server answered, or nil when nothing came.

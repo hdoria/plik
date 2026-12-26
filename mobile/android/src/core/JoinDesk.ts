@@ -100,7 +100,8 @@ export class JoinDesk {
       return;
     }
     await this.#ask(async () => {
-      this.#told(await this.#door.read());
+      const info = await this.#door.read();
+      this.#told(info === "too-many" ? null : info);
     });
   }
 
@@ -113,8 +114,8 @@ export class JoinDesk {
       if (!this.#read) {
         // A link for several people takes no name yet: which one is it?
         const info = await this.#door.read();
-        if (info === null) {
-          this.problem = { kind: "no-answer" };
+        if (info === null || info === "too-many") {
+          this.#lost(info ?? "unreachable");
           return null;
         }
         this.#told(info);

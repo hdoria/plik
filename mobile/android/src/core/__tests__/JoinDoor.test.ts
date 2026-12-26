@@ -84,7 +84,7 @@ describe("what it takes from the answers", () => {
   it("no one knows which link it is when the server didn't answer", async () => {
     await expect(door(200, null).at.read()).resolves.toBeNull();
     await expect(door(502, "").at.read()).resolves.toBeNull();
-    await expect(door(429, {}).at.read()).resolves.toBeNull();
+    await expect(door(429, {}).at.read()).resolves.toBe("too-many");
     // A server that says nothing of invites: a name, as always.
     await expect(door(200, "<html>").at.read()).resolves.toStrictEqual(
       new Pairing.InviteInfo("", null)

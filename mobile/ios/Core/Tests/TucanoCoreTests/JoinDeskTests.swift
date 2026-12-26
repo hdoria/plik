@@ -4,7 +4,7 @@ import Testing
 
 /// A server whose answers wait until the test gives them.
 @MainActor private final class Door: JoinDoor {
-    enum Answer { case none, read(Pairing.InviteInfo?), one(Result<String, Pairing.RedeemError>), asked(Asked), used(Used), joined(Joined) }
+    enum Answer { case none, read(Pairing.InviteRead), one(Result<String, Pairing.RedeemError>), asked(Asked), used(Used), joined(Joined) }
     private(set) var asked: [String] = []
     private var waiting: [Int: CheckedContinuation<Answer, Never>] = [:]
 
@@ -24,9 +24,9 @@ import Testing
         waiting.removeValue(forKey: n)?.resume(returning: value)
     }
 
-    func read() async -> Pairing.InviteInfo? {
-        guard case .read(let info) = await call("read") else { return nil }
-        return info
+    func read() async -> Pairing.InviteRead {
+        guard case .read(let read) = await call("read") else { return .unreachable }
+        return read
     }
     func joinOne(_ name: String) async throws -> String {
         guard case .one(let result) = await call("one \(name)") else { throw Pairing.RedeemError.unreachable }
@@ -74,7 +74,7 @@ struct JoinDeskTests {
         return await task.value
     }
 
-    private func atEmail() async throws { try await after(.read(several)) { await desk.open() } }
+    private func atEmail() async throws { try await after(.read(.told(several))) { await desk.open() } }
     private func atCode() async throws {
         try await atEmail()
         try await after(.asked(.sent(flow: "first", resendIn: 30))) { await desk.sendCode(" rui@example.com ") }
@@ -199,14 +199,14 @@ struct JoinDeskTests {
     }
 
     @Test("there is no email to go back to before one was asked for", arguments: [nil, .stopped] as [Pairing.InviteInfo.Shared?]) func noWayBack(_ shared: Pairing.InviteInfo.Shared?) async throws {
-        try await after(.read(Pairing.InviteInfo(owner: "Ana", shared: shared))) { await desk.open() }
+        try await after(.read(.told(Pairing.InviteInfo(owner: "Ana", shared: shared)))) { await desk.open() }
         desk.change()
         #expect(desk.step == (shared == nil ? .one : .stopped))
     }
 
     @Test("a link that lets no one in anymore is said at any step", arguments: 0..<3) func stopped(_ at: Int) async throws {
         switch at {
-        case 0: try await after(.read(Pairing.InviteInfo(owner: "Ana", shared: .stopped))) { await desk.open() }
+        case 0: try await after(.read(.told(Pairing.InviteInfo(owner: "Ana", shared: .stopped)))) { await desk.open() }
         case 1:
             try await atEmail()
             try await after(.asked(.closed)) { await desk.sendCode("a@b.co") }
@@ -306,7 +306,7 @@ struct JoinDeskTests {
     }
 
     @Test("an invite for one takes a name, and nothing else") func one() async throws {
-        try await after(.read(Pairing.InviteInfo(owner: "Ana", name: "Júlia"))) { await desk.open() }
+        try await after(.read(.told(Pairing.InviteInfo(owner: "Ana", name: "Júlia")))) { await desk.open() }
         #expect(desk.step == .one && desk.owner == "Ana" && desk.suggested == "Júlia")
         let came = try await after(.one(.success(key))) { await desk.joinOne(" Júlia ") }
         #expect(came == JoinDesk.CameIn(key: key, joined: true) && door.asked == ["read", "one Júlia"])
@@ -316,18 +316,25 @@ struct JoinDeskTests {
         (Pairing.RedeemError.refused, JoinDesk.Problem.used), (.said("Taken."), .said("Taken.")), (.unreachable, .noAnswer),
     ])
     func oneRefused(_ error: Pairing.RedeemError, _ problem: JoinDesk.Problem) async throws {
-        try await after(.read(Pairing.InviteInfo(owner: "Ana"))) { await desk.open() }
+        try await after(.read(.told(Pairing.InviteInfo(owner: "Ana")))) { await desk.open() }
         let came = try await after(.one(.failure(error))) { await desk.joinOne("Júlia") }
         #expect(came == nil && desk.step == .one && desk.problem == problem && !desk.busy)
     }
 
     @Test("before a name goes it asks which link it is, when the server hadn't said") func unknown() async throws {
-        try await after(.read(nil)) { await desk.open() }
+        try await after(.read(.unreachable)) { await desk.open() }
         #expect(desk.step == .one && desk.owner == "")
-        _ = try await after(.read(nil)) { await desk.joinOne("Júlia") }
+        _ = try await after(.read(.unreachable)) { await desk.joinOne("Júlia") }
         #expect(desk.step == .one && desk.problem == .noAnswer)
-        _ = try await after(.read(several)) { await desk.joinOne("Júlia") }
+        _ = try await after(.read(.told(several))) { await desk.joinOne("Júlia") }
         #expect(desk.step == .email && desk.problem == nil && door.asked == ["read", "read", "read"])
+    }
+
+    @Test("too many tries are said as such, and not as the internet") func tooManyReads() async throws {
+        try await after(.read(.tooMany)) { await desk.open() }
+        #expect(desk.step == .one && desk.owner == "" && desk.problem == nil)
+        let came = try await after(.read(.tooMany)) { await desk.joinOne("Júlia") }
+        #expect(came == nil && desk.step == .one && desk.problem == .tooMany && door.asked == ["read", "read"])
     }
 
     @Test("left, a key on its way is still theirs, nothing else goes, and no log has the secret") func left() async throws {
@@ -346,7 +353,7 @@ struct JoinDeskTests {
     @Test("left, it asks nothing more", arguments: 0..<3) func leftThen(_ at: Int) async throws {
         switch at {
         case 0: break
-        case 1: try await after(.read(Pairing.InviteInfo(owner: "Ana"))) { await desk.open() }
+        case 1: try await after(.read(.told(Pairing.InviteInfo(owner: "Ana")))) { await desk.open() }
         default: try await atEmail()
         }
         desk.close()
@@ -431,13 +438,13 @@ struct JoinDoorTests {
     }
 
     @Test("which link it is") func reads() async {
-        #expect(await server(200, #"{"owner":"Ana","shared":true,"by":"Ana","joinsAs":"You join as a Member.","role":"member"}"#).read() == Pairing.InviteInfo(owner: "Ana", shared: .open(invited)))
-        #expect(await server(200, #"{"owner":"Ana","shared":true}"#).read() == Pairing.InviteInfo(owner: "Ana", shared: .stopped))
-        #expect(await server(200, #"{"owner":"Ana","role":"member","name":"Rui"}"#).read() == Pairing.InviteInfo(owner: "Ana", name: "Rui"))
-        #expect(await server(200, "<html>").read() == Pairing.InviteInfo(owner: ""))
-        #expect(await server(200, nil).read() == nil)
-        #expect(await server(502, "").read() == nil)
-        #expect(await server(429, "{}").read() == nil)
+        #expect(await server(200, #"{"owner":"Ana","shared":true,"by":"Ana","joinsAs":"You join as a Member.","role":"member"}"#).read() == .told(Pairing.InviteInfo(owner: "Ana", shared: .open(invited))))
+        #expect(await server(200, #"{"owner":"Ana","shared":true}"#).read() == .told(Pairing.InviteInfo(owner: "Ana", shared: .stopped)))
+        #expect(await server(200, #"{"owner":"Ana","role":"member","name":"Rui"}"#).read() == .told(Pairing.InviteInfo(owner: "Ana", name: "Rui")))
+        #expect(await server(200, "<html>").read() == .told(Pairing.InviteInfo(owner: "")))
+        #expect(await server(200, nil).read() == .unreachable)
+        #expect(await server(502, "").read() == .unreachable)
+        #expect(await server(429, "{}").read() == .tooMany)
     }
 
     @Test("what the email gets") func asks() async {
