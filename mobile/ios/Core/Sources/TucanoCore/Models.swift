@@ -238,58 +238,6 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
-public struct Approval: Decodable, Identifiable, Hashable, Sendable {
-    public let id: String
-    public var agentId: String
-    public var conversationId: String
-    public var messageId: String
-    public var connectorName: String
-    public var tool: String
-    public var args: [String: JSON]
-    public var why: String
-    public var highRisk: Bool
-    public var state: String // pending | approved | refused | expired …
-    public var outcome: String?
-    public var createdAt: Double
-    public var expiresAt: Double
-    public var requestedBy: String? // the person whose request the agent was working on
-    public var decidedBy: String? // the person who decided it
-    public var behalf: String? // what it's for, when not a person's message: "rotina da Ana"
-    public var canAlways: Bool // whether "always allow" means anything for it; a Tucano that doesn't say (before 0.8.6): yes, as it was
-
-    enum K: String, CodingKey { case id, agentId, conversationId, messageId, connectorName, tool, args, why, highRisk, state, outcome, createdAt, expiresAt, requestedBy, decidedBy, behalf, canAlways }
-    public init(from d: Decoder) throws {
-        let c = try d.container(keyedBy: K.self)
-        id = try c.decode(String.self, forKey: .id)
-        agentId = c.value(.agentId, "")
-        conversationId = c.value(.conversationId, "")
-        messageId = c.value(.messageId, "")
-        connectorName = c.value(.connectorName, "")
-        tool = c.value(.tool, "")
-        args = c.value(.args, [:])
-        why = c.value(.why, "")
-        highRisk = c.value(.highRisk, false)
-        state = c.value(.state, "pending")
-        outcome = c.maybe(.outcome)
-        createdAt = c.value(.createdAt, 0)
-        expiresAt = c.value(.expiresAt, 0)
-        requestedBy = c.maybe(.requestedBy)
-        decidedBy = c.maybe(.decidedBy)
-        behalf = c.maybe(.behalf)
-        canAlways = c.value(.canAlways, true)
-    }
-
-    public var isPending: Bool { state == "pending" }
-
-    /// The tool's name as words: create_issue → "create issue".
-    public var toolWords: String {
-        tool.replacingOccurrences(of: #"^mcp__[^_]+__"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: #"([a-z0-9])([A-Z])"#, with: "$1 $2", options: .regularExpression)
-            .replacingOccurrences(of: #"[_\-.]+"#, with: " ", options: .regularExpression)
-            .lowercased()
-    }
-}
-
 public struct Routine: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var name: String
@@ -521,7 +469,6 @@ public struct Snapshot: Decodable, Sendable {
     public var agents: [Agent]
     public var conversations: [Conversation]
     public var messages: [Message]
-    public var approvals: [Approval]
     public var routines: [Routine]
     public var memories: [Memory]
     public var connectors: [Connector]
@@ -544,14 +491,13 @@ public struct Snapshot: Decodable, Sendable {
     public var summaryFloor: Double // when people first came in: a channel's threads from before keep their summaries to themselves. 0: nobody did
     public var serverZone: String? // the time zone the server's clock is in, which routines run by
 
-    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, artifacts, people, former, you, needsName, inbox, postgres }
+    enum K: String, CodingKey { case since, settings, agents, conversations, messages, routines, memories, connectors, skills, artifacts, people, former, you, needsName, inbox, postgres }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         settings = c.value(.settings, Settings())
         agents = c.value(.agents, [])
         conversations = c.value(.conversations, [])
         messages = c.value(.messages, [])
-        approvals = c.value(.approvals, [])
         routines = c.value(.routines, [])
         memories = c.value(.memories, [])
         connectors = c.value(.connectors, [])
@@ -661,19 +607,17 @@ public struct Question: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
-/// What waits on this person: approvals they can decide, questions to them, and (admins) what a member asked to apply.
+/// What waits on this person: questions to them, documents to approve, and (admins) what a member asked to apply.
 public struct Inbox: Decodable, Hashable, Sendable {
-    public var approvals: [Approval]
     public var questions: [Question]
     public var documents: [WaitingDocument]
     public var proposals: Int // members' Tuca cards waiting for an admin (shown on the page)
     /// The server's clock when it sent this, for the deadlines above: the phone's own may be wrong. nil: it doesn't say.
     public var serverNow: Double?
 
-    enum K: String, CodingKey { case approvals, questions, proposals, documents, joined, toolProposals, refreshInMs }
+    enum K: String, CodingKey { case questions, proposals, documents, joined, toolProposals, refreshInMs }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
-        approvals = c.value(.approvals, [])
         questions = c.value(.questions, [])
         documents = c.value(.documents, [JSON]()).compactMap { try? $0.decode(WaitingDocument.self) }
         proposals = (c.value(.proposals, [JSON]())).count
@@ -695,7 +639,7 @@ public struct Inbox: Decodable, Hashable, Sendable {
         return ends.min().map { $0 - left }
     }
 
-    public init() { approvals = []; questions = []; documents = []; proposals = 0 }
+    public init() { questions = []; documents = []; proposals = 0 }
 }
 
 public struct WikiPageInfo: Decodable, Identifiable, Hashable, Sendable {

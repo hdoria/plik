@@ -5,7 +5,9 @@ import Foundation
 ///     tucano://connect?url=https://ana.example.com&code=…    (a one-time code: Settings › Phone, `server.js pair`)
 ///     tucano://connect?url=https://ana.example.com&token=…   (the server's own token)
 ///     https://ana.example.com/?code=… or ?token=…             (the links that sign a browser in)
-///     https://ana.example.com/?invite=…                       (an invite: someone new joins with their name)
+///     https://ana.example.com/?invite=…                       (an invite: someone new joins with their name, or, by a
+///                                                              link for several people, with their email first: JoinDesk)
+///     popos://connect?url=https://ana.example.com&invite=…    (the same invite, by the button on its page)
 ///
 /// A code is good once, for minutes: the app trades it at the server (`redeem`) for a key of this
 /// phone's own, which is what it keeps. The server lists its devices and can take any one off.
@@ -48,7 +50,7 @@ public struct Pairing: Equatable, Sendable {
     }
 
     /// A link from anywhere (a QR code, a message, a web page that asks the system to open
-    /// tucano://) is read strictly, as the desktop app does (src/shared/servers.ts): https only, or
+    /// tucano:// or popos://) is read strictly, as the desktop app does (src/shared/servers.ts): https only, or
     /// http on this device's loopback (a server under test); no user or password in the address; a
     /// token of the shape the server makes. Anything else is not a pairing.
     ///
@@ -59,12 +61,12 @@ public struct Pairing: Equatable, Sendable {
         return parseLink(text) ?? links(in: text).lazy.compactMap(parseLink).first
     }
 
-    /// The tucano:// and http(s):// links in a text, without the punctuation that closes a sentence
+    /// The tucano://, popos:// and http(s):// links in a text, without the punctuation that closes a sentence
     /// or wraps a link ("(…)", "<…>", "“…”").
     static func links(in text: String) -> [String] {
         var found: [String] = []
         var rest = text.startIndex..<text.endIndex
-        while let r = text.range(of: #"(?i)\b(tucano|https?)://[^\s<>"'“”‘’«»]+"#, options: .regularExpression, range: rest) {
+        while let r = text.range(of: #"(?i)\b(tucano|popos|https?)://[^\s<>"'“”‘’«»]+"#, options: .regularExpression, range: rest) {
             var link = Substring(text[r])
             while let last = link.last, ".,;:!?)]}*".contains(last) { link = link.dropLast() }
             found.append(String(link))
@@ -77,10 +79,15 @@ public struct Pairing: Equatable, Sendable {
         guard let link = URLComponents(string: text) else { return nil }
         let query = Dictionary((link.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
         let token = query["token"], code = query["code"]
-        // An invite: the page someone was sent (…/?invite=<code>), on the server's own address.
-        if let invite = query["invite"], token == nil, code == nil, link.scheme?.lowercased() == "https" || link.scheme?.lowercased() == "http" {
-            guard invite.range(of: #"^[A-Za-z0-9_-]{16,200}$"#, options: .regularExpression) != nil, link.path.isEmpty || link.path == "/" else { return nil }
-            return origin(of: link).map { Pairing(origin: $0, invite: invite) }
+        let scheme = link.scheme?.lowercased()
+        // The server a connect link names.
+        let named = link.host?.lowercased() == "connect" ? query["url"].flatMap { URLComponents(string: $0) } : nil
+        // An invite: the page someone was sent (…/?invite=<code>), on the server's own address, or the
+        // button there that opens the app, which names that address.
+        if let invite = query["invite"], token == nil, code == nil, ["https", "http", "popos"].contains(scheme) {
+            guard let page = scheme == "popos" ? named : link, page.path.isEmpty || page.path == "/",
+                  invite.range(of: #"^[A-Za-z0-9_-]{16,200}$"#, options: .regularExpression) != nil else { return nil }
+            return origin(of: page).map { Pairing(origin: $0, invite: invite) }
         }
         if let token, token.range(of: #"^[A-Za-z0-9_-]{16,256}$"#, options: .regularExpression) == nil { return nil }
         if let code, code.range(of: #"^[A-Za-z0-9_-]{16,64}$"#, options: .regularExpression) == nil { return nil }
@@ -88,10 +95,9 @@ public struct Pairing: Equatable, Sendable {
         let pin = query["fp"]
         if let pin, pin.range(of: #"^[A-Za-z0-9_-]{43}$"#, options: .regularExpression) == nil { return nil }
         let make = { (o: URL) in token.map { Pairing(origin: o, token: $0, pin: pin) } ?? Pairing(origin: o, code: code!, pin: pin) }
-        switch link.scheme?.lowercased() {
+        switch scheme {
         case "tucano":
-            guard link.host?.lowercased() == "connect", let server = query["url"].flatMap({ URLComponents(string: $0) }) else { return nil }
-            return origin(of: server).map(make)
+            return named.flatMap(origin(of:)).map(make)
         case "https", "http":
             // The browser's link: on the server's own address, at its root.
             guard link.path.isEmpty || link.path == "/" else { return nil }
@@ -123,18 +129,78 @@ public struct Pairing: Equatable, Sendable {
     /// A key the server made for this phone: a person's (p_…), or a device's from an older pairing (d_…).
     static func isKey(_ key: String) -> Bool { key.range(of: #"^[pd]_[A-Za-z0-9_-]{20,}$"#, options: .regularExpression) != nil }
 
-    /// Whose Tucano an invite is for, and the name already filled in (someone invited back).
-    public static func inviteInfo(origin: URL, invite: String, session: URLSession? = nil) async -> (owner: String, name: String?)? {
+    /// What an invite says to whoever it lets in.
+    public struct Invited: Equatable, Sendable {
+        public let by: String? // who invited
+        public let joinsAs: String? // what they come in as, in the server's words
+        public let name: String? // already filled in (someone invited back)
+
+        init(by: String?, joinsAs: String?, name: String?) {
+            self.by = by
+            self.joinsAs = joinsAs
+            self.name = name
+        }
+
+        init(_ o: [String: Any]) {
+            let text = { (key: String) in (o[key] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } }
+            self.init(by: text("by"), joinsAs: text("joinsAs"), name: text("name"))
+        }
+    }
+
+    /// Whose Tucano an invite is for.
+    public struct InviteInfo: Equatable, Sendable {
+        /// A link for several people: what it says, or that it lets no one in anymore.
+        public enum Shared: Equatable, Sendable { case open(Invited), stopped }
+        public let owner: String
+        public let name: String? // already filled in (someone invited back)
+        public let shared: Shared? // nil: an invite for one
+
+        init(owner: String, name: String? = nil, shared: Shared? = nil) {
+            self.owner = owner
+            self.name = name
+            self.shared = shared
+        }
+    }
+
+    /// What reading an invite came to. `tooMany`: the server stopped answering this phone for a while.
+    /// `unreachable`: no one knows, it didn't say.
+    public enum InviteRead: Equatable, Sendable { case told(InviteInfo), tooMany, unreachable }
+
+    /// A status, and the body as a JSON object (nil when it isn't one).
+    typealias Answer = (status: Int, body: [String: Any]?)
+
+    /// What the server answered, or nil when nothing came.
+    private static func send(_ req: URLRequest, _ session: URLSession?) async -> Answer? {
         let session = session ?? URLSession(configuration: .ephemeral)
+        guard let (data, response) = try? await session.data(for: req), let http = response as? HTTPURLResponse else { return nil }
+        return (http.statusCode, (try? JSONSerialization.jsonObject(with: data)) as? [String: Any])
+    }
+
+    /// Whose Tucano an invite is for, and what it says before anyone joins. `lang`: the language of the server's words.
+    public static func inviteInfo(origin: URL, invite: String, lang: String? = nil, session: URLSession? = nil) async -> InviteRead {
         var c = URLComponents(url: origin, resolvingAgainstBaseURL: false)!
         c.path = "/"
-        c.queryItems = [URLQueryItem(name: "invite", value: invite)]
+        c.queryItems = [URLQueryItem(name: "invite", value: invite)] + (lang.map { [URLQueryItem(name: "lang", value: $0)] } ?? [])
         var req = URLRequest(url: c.url!)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.timeoutInterval = 15
-        guard let (data, response) = try? await session.data(for: req), (response as? HTTPURLResponse)?.statusCode == 200,
-              let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
-        return ((o["owner"] as? String) ?? "", (o["name"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+        guard let answer = await send(req, session), answer.status < 500 else { return .unreachable }
+        if answer.status == 429 { return .tooMany }
+        guard answer.status == 200, let o = answer.body else { return .told(InviteInfo(owner: "")) } // it answered, and says nothing of invites
+        let invited = Invited(o)
+        let shared: InviteInfo.Shared? = o["shared"] as? Bool != true ? nil : o["role"] is String ? .open(invited) : .stopped
+        return .told(InviteInfo(owner: (o["owner"] as? String) ?? "", name: invited.name, shared: shared))
+    }
+
+    /// One step of coming in by email (POST /sign-in, as JSON): what the server answered, or nil when nothing came.
+    static func signIn(origin: URL, _ step: [String: String], session: URLSession? = nil) async -> Answer? {
+        var req = URLRequest(url: origin.appendingPathComponent("sign-in"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: step)
+        req.timeoutInterval = 20
+        return await send(req, session)
     }
 
     /// The invite and a name, traded at the server for a key of this person's own (POST /join, as JSON).

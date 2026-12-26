@@ -3,7 +3,7 @@
 // server says, so a save leaves the others as another manager may have left
 // them. Kept while they go to another screen, and in this tab through a reload,
 // for the account that typed them.
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useSyncExternalStore } from "react";
 
 import { AGENT_COLORS } from "../../shared/agents";
 import type { AgentLook } from "../../shared/agents";
@@ -17,7 +17,7 @@ import { isPick, picksNow, picksOf } from "./agent-picks";
 import type { PickKey, PickRow, Picks } from "./agent-picks";
 import { lookOf } from "./components/AgentIdentityFields";
 import { sessionScope } from "./session";
-import { agentById, getState } from "./store";
+import { agentById, getState, subscribe as onStore } from "./store";
 
 export interface AgentFields {
   // Null is the installation's default.
@@ -119,6 +119,16 @@ const sending = new Map<string, AgentEdits>();
 // The picks whose save got no answer, as they were sent, by agent: the server may
 // have them.
 const unanswered = new Map<string, Picks>();
+// Why the last save was refused, by agent, in the words shown: until something
+// changes there, or is saved or discarded. Only while this page is open.
+export interface Refusal {
+  why: string;
+}
+const refusals = new Map<string, Refusal>();
+// The agents whose bar is on screen, and says why by itself.
+const watched = new Set<string>();
+// The one asked for from elsewhere, until its page shows it.
+let sought: Refusal | undefined;
 const listeners = new Set<() => void>();
 // Until this page goes, which is a moment after it hears that this device was
 // signed out. Signing in again opens another page, which starts without this.
@@ -149,6 +159,7 @@ function mine(): Map<string, AgentEdits> {
     edits = restore();
     sending.clear();
     unanswered.clear();
+    refusals.clear();
   }
   return edits;
 }
@@ -172,6 +183,7 @@ function put(id: string, next: AgentEdits): void {
     return;
   }
   const all = mine();
+  refusals.delete(id);
   if (Object.keys(next).length === 0) {
     all.delete(id);
   } else {
@@ -198,6 +210,7 @@ export const forgetAgentEdits = (): void => {
   edits.clear();
   sending.clear();
   unanswered.clear();
+  refusals.clear();
   try {
     sessionStorage.removeItem(KEY);
   } catch {
@@ -272,6 +285,7 @@ export const dropSettled = (id: string, rows: PickRow[]): void => {
 
 export const savingEdits = (id: string, sent: AgentEdits): void => {
   mine();
+  refusals.delete(id);
   sending.set(id, sent);
   tell();
 };
@@ -296,26 +310,33 @@ const settleDoubt = (id: string, done: AgentEdits): void => {
   );
 };
 
+// The three ways a save ends say whether it was of who is here now: if not,
+// nobody is told how.
+
 // What was sent is saved, as the server wrote it, or only `done` of it. What was
 // typed while it was on its way stays.
 export const editsSaved = (
   saved: Agent,
   sent: AgentEdits,
   done: AgentEdits = sent
-): void => {
-  if (answered(saved.id, sent)) {
+): boolean => {
+  const ours = answered(saved.id, sent);
+  if (ours) {
     settleDoubt(saved.id, done);
     const typed = differing(editsOf(saved.id), done);
     const now = { ...serverHas(saved), ...Object.fromEntries(picksOf(done)) };
     put(saved.id, standing(saved.id, typed, now));
   }
+  return ours;
 };
 
-export const editsRefused = (agent: Agent, sent: AgentEdits): void => {
-  if (answered(agent.id, sent)) {
+export const editsRefused = (agent: Agent, sent: AgentEdits): boolean => {
+  const ours = answered(agent.id, sent);
+  if (ours) {
     const now = agentById(getState(), agent.id) ?? agent;
     put(agent.id, standing(agent.id, editsOf(agent.id), serverHas(now)));
   }
+  return ours;
 };
 
 // It may have been saved or not, so every edit stays but the `done` ones, which
@@ -326,8 +347,9 @@ export const editsUnanswered = (
   sent: AgentEdits,
   done: AgentEdits = NONE,
   lost?: PickKey
-): void => {
-  if (answered(agent.id, sent)) {
+): boolean => {
+  const ours = answered(agent.id, sent);
+  if (ours) {
     settleDoubt(agent.id, done);
     if (lost !== undefined) {
       // One lost twice keeps what was sent first: the page shows the opposite,
@@ -341,6 +363,42 @@ export const editsUnanswered = (
     const typed = differing(editsOf(agent.id), done);
     put(agent.id, standing(agent.id, typed, picksNow(now)));
   }
+  return ours;
+};
+
+// Once the edits are as the refusal left them. Without `why` the page only says
+// that they are not saved. False when nobody is there to read it: they left.
+export const keepRefusal = (id: string, why?: string): boolean => {
+  if (why !== undefined) {
+    mine();
+    refusals.set(id, { why });
+    tell();
+  }
+  return watched.has(id);
+};
+
+// An agent that left this person takes its reason, which may name it.
+onStore(() => {
+  for (const id of refusals.keys()) {
+    const agent = agentById(getState(), id);
+    if (agent === undefined || agent.deleted === true) {
+      refusals.delete(id);
+      tell();
+    }
+  }
+});
+
+// Its page is about to open for it, or is open already. An archived agent's has
+// no bar, and brought back later it would take the focus from whoever is there.
+export const seekRefusal = (id: string): void => {
+  const archived = agentById(getState(), id)?.archived === true;
+  sought = archived ? undefined : refusals.get(id);
+  tell();
+};
+
+export const refusalFound = (): void => {
+  sought = undefined;
+  tell();
 };
 
 const subscribe = (listener: () => void): (() => void) => {
@@ -356,3 +414,21 @@ export const useAgentEdits = (id: string): AgentEdits =>
 // Known here, for who leaves the page and comes back before the answer.
 export const useSavingEdits = (id: string): boolean =>
   useSyncExternalStore(subscribe, () => sending.has(id));
+
+// For the bar that says why, while it is on screen.
+export const useRefusal = (
+  id: string
+): { refusal: Refusal | undefined; wanted: boolean } => {
+  useLayoutEffect(() => {
+    watched.add(id);
+    return () => {
+      watched.delete(id);
+    };
+  }, [id]);
+  const refusal = useSyncExternalStore(subscribe, () => {
+    mine();
+    return refusals.get(id);
+  });
+  const asked = useSyncExternalStore(subscribe, () => sought);
+  return { refusal, wanted: refusal !== undefined && refusal === asked };
+};

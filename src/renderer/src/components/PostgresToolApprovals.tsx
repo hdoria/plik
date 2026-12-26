@@ -3,7 +3,7 @@
 // proposal is a card with what it would do and two buttons; the server decides (decideApproval) and checks everything
 // again, and the card says what it heard: done (with the new channel, or where a to-do, a routine, a wiki page or a document went),
 // refused, expired, not run or failed; a memory, a wiki page and a document show whole, as they would be kept, and a change to a page
-// as the lines that go and those that come in; a call to a connected service also running, or with a result nobody knows. Read from the replies
+// as the lines that go and those that come in; the internet for an answer, with what may leave with it; a call to a connected service also running, or with a result nobody knows. Read from the replies
 // the server keeps, so a reload or a restart shows the same.
 //
 // They may change its words first (ProposalEditor.tsx): the card then reads as it would run, and only from there can it
@@ -62,6 +62,12 @@ const MEMORY_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   refused: 'ui.toolApprovals.memoryRefused',
   revoked: 'ui.toolApprovals.memoryRevoked'
 }
+const NETWORK_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
+  done: 'ui.toolApprovals.networkDone',
+  expired: 'ui.toolApprovals.networkExpired',
+  refused: 'ui.toolApprovals.networkRefused',
+  revoked: 'ui.toolApprovals.networkRevoked'
+}
 const ROUTINE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   ...CHANNEL_KEYS,
   done: 'ui.toolApprovals.routineDone',
@@ -98,7 +104,7 @@ const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   blocked: 'ui.toolApprovals.serviceBlocked'
 }
 
-const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_document: DOCUMENT_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, create_wiki_page: PAGE_KEYS, edit_wiki_page: PAGE_EDIT_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS }
+const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_document: DOCUMENT_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, create_wiki_page: PAGE_KEYS, edit_wiki_page: PAGE_EDIT_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS, use_network: NETWORK_KEYS }
 
 // How it ended, in words. A document in a folder that asks for approval is there, but isn't official yet.
 const endKey = (proposal: ToolProposalView, ended: ToolProposalView['status']): string | undefined =>
@@ -154,6 +160,16 @@ function cameBefore({ ranCode, readOutside, status }: { ranCode?: true; readOuts
   return undefined
 }
 
+// The same before the agent asked for the internet, and that what it quoted goes with the rest while that can still go.
+function readBefore({ ranCode, readOutside, status }: { ranCode?: true; readOutside?: true; status: ToolProposalView['status'] }): string | undefined {
+  if (!ranCode && !readOutside) {
+    return undefined
+  }
+  const ran = readOutside ? 'ui.toolApprovals.networkAfterBoth' : 'ui.toolApprovals.networkAfterCode'
+  const what = L(ranCode ? ran : 'ui.toolApprovals.networkAfterReading')
+  return status === 'pending' ? `${what} ${L('ui.toolApprovals.networkQuoted')}` : what
+}
+
 // What it would do. A service's call shows whole, exactly as it goes: the person approves these words and no others.
 function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalView }): ReactNode {
   if (proposal.tool === 'create_task') {
@@ -167,6 +183,19 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
         </h3>
         <ScrolledText label={L('ui.toolApprovals.memoryWords')} text={proposal.text} />
         {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.memoryHere')}</p>}
+      </>
+    )
+  }
+  if (proposal.tool === 'use_network') {
+    const before = readBefore(proposal)
+    return (
+      <>
+        <h3 className="approval__title" tabIndex={-1}>
+          {L('ui.toolApprovals.networkTitle', { agent: agent ?? L('ui.pages.agent') })}
+        </h3>
+        {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.networkWhat')}</p>}
+        {before !== undefined && <p className="approval__why">{before}</p>}
+        <p className="approval__why">{L('ui.toolApprovals.networkWhy', { reason: proposal.reason })}</p>
       </>
     )
   }

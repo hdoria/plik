@@ -26,6 +26,11 @@
           "action": "VIEW",
           "category": ["DEFAULT", "BROWSABLE"],
           "data": { "scheme": "popos", "host": "sign-in-return" }
+        },
+        {
+          "action": "VIEW",
+          "category": ["DEFAULT", "BROWSABLE"],
+          "data": { "scheme": "popos", "host": "connect" }
         }
       ],
       "permissions": [

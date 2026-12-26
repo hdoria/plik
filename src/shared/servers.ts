@@ -4,8 +4,8 @@
 //   popos://connect?url=https://ana.example.com&token=…    (a server's own key, from before people had theirs)
 //   popos://connect?url=https://ana.example.com&invite=…   (someone new: the invite's page offers it, src/server/people.ts)
 //
-// The same links with the scheme this app had before (tucano://) still pair when pasted, and are the only ones the
-// phone apps read (mobile/).
+// The same links with the scheme this app had before (tucano://) still pair when pasted. The phone apps read those,
+// and of these only the invite's (mobile/).
 
 // origin: https://ana.example.com, nothing after it. A token (the server's own, `server.js link`)
 // signs in as it; a code (`server.js pair`, Settings › Pessoas › Conectar um celular) is traded,

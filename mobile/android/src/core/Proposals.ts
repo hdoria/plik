@@ -268,6 +268,11 @@ export function cardOf(p: ToolProposal): ProposalCard | null {
   return { tool: p.what.tool, fields, notes: p.waits ? notes : [], long: said.length > 280 || said.split('\n').length > 7, words: JSON.stringify(fields), brief: first !== undefined && 'text' in first ? briefOf(first.text) : '' }
 }
 
+/** How it ended, said away from its card: a call to a service may end minutes later, so it says which one it was. */
+export function saidAway(p: ToolProposal, words: string): string {
+  return p.what?.tool === 'service_propose' ? `${briefOf(p.what.service)}, ${briefOf(p.what.call)}: ${words}` : words
+}
+
 /** What a card may show and offer. `opened`: the words of the one this person opened whole, if any (ProposalCard.words). */
 export function sightOf(p: ToolProposal, opened: string | null): ProposalSight {
   const card = cardOf(p)

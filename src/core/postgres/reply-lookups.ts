@@ -103,8 +103,9 @@ const isRead = (ask: Ask | undefined): ask is ReadCall =>
   ask !== undefined && Object.hasOwn(READ_TOOLS, ask.name);
 
 // Where a lookup takes its words from. Listing a service's tools asks only
-// this server, so it goes with either. A computer has no network, and only the
-// files of the message: what it says goes with the team's own.
+// this server, so it goes with either. A computer has only the files of
+// the message, and no network in an answer that can look anything else up: what
+// it says goes with the team's own.
 function sourceOf(ask: Ask): string | undefined {
   if (isRead(ask) || asksRun(ask)) {
     return "team";

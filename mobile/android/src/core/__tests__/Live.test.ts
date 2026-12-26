@@ -11,7 +11,7 @@ describe.skipIf(!env('TUCANO_TEST_LINK'))('LiveTests', () => {
     const raw = assertNotNullOf(obj(await link.call('snapshot')))
     const snap = Snapshot.decode(raw)
     console.log(
-      `snapshot in ${Date.now() - started} ms: ${snap.agents.length} agents, ${snap.conversations.length} conversations, ${snap.messages.length} messages, ${snap.approvals.length} approvals, ${snap.routines.length} routines, ${snap.memories.length} memories`,
+      `snapshot in ${Date.now() - started} ms: ${snap.agents.length} agents, ${snap.conversations.length} conversations, ${snap.messages.length} messages, ${snap.routines.length} routines, ${snap.memories.length} memories`,
     )
     expect(snap.agents.length > 0 && snap.messages.length > 0).toBe(true)
     expect(snap.messages.every((m) => m.id.length > 0)).toBe(true)
@@ -26,7 +26,7 @@ describe.skipIf(!env('TUCANO_TEST_LINK'))('LiveTests', () => {
     expect(synced, 'Synced after the snapshot').toBe(true)
     // Nothing the server sent was dropped: a list with one item the app can't read would come out empty.
     const read: Record<string, unknown[]> = {
-      agents: snap.agents, conversations: snap.conversations, messages: snap.messages, approvals: snap.approvals,
+      agents: snap.agents, conversations: snap.conversations, messages: snap.messages,
       routines: snap.routines, memories: snap.memories, connectors: snap.connectors, skills: snap.skills,
       artifacts: snap.artifacts, people: snap.people, former: snap.former,
     }
