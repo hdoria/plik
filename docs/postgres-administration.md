@@ -90,6 +90,8 @@ To make a link:
 
 The phone apps make it in **People**, from the same window that invites one person, and can also share it or show its QR code.
 
+On a phone, the link opens in the browser, and the button to open the app is on its page. The link can also be pasted in the app.
+
 Whoever opens it, in a browser, the desktop app or a phone app, confirms their email with a code, says their name and joins as a member. An address that already belongs to someone signs in to that account and is not counted. An open invite for that address wins over the link.
 
 **People and roles** shows who made the link, until when it works and how many people joined. **Turn off link** stops it at once, also for someone who has its page open and has not confirmed. **Make another link** turns off the current one. The link also stops when its maker may no longer invite, when anyone is suspended, removed or leaves, and after a restore. The page says which of these happened. **People** in the phone apps shows and does the same. People who already joined stay.

@@ -60,9 +60,11 @@ Os 110 por hora de cada rede deixam 100 pessoas entrarem do mesmo escritório, c
 
 ## Aplicativos
 
-Os apps de computador, iPhone e Android desta versão abrem o link, mostram quem convidou e como a pessoa entra, e pedem o e-mail, o código e o nome. Um app mais antigo pede o nome e manda o código do convite. O servidor responde com uma frase que manda abrir o link no navegador ou no computador. Nada é gasto.
+Os apps de computador, iPhone e Android desta versão aceitam o link, mostram quem convidou e como a pessoa entra, e pedem o e-mail, o código e o nome. Tocar no link `https` abre o navegador, e não o app. No celular, a pessoa chega ao app por **Abrir no app**, na página do link, ou cola o link no app. Um app mais antigo pede o nome e manda o código do convite. O servidor responde com uma frase que manda abrir o link no navegador ou no computador. Nada é gasto.
 
-Nos apps de celular, a ordem das perguntas e o sentido de cada resposta ficam no núcleo (`JoinDesk`), igual nos dois. O `flow` volta ao servidor como veio. O código, o `flow` e o link não vão para registro, e o código não fica guardado no aparelho. Se a resposta do último passo se perde, o app não diz que foi recusa. A pessoa confirma de novo e, passado o prazo em que o servidor aceita o mesmo sim, pede outro código, que abre a conta se ela já entrou.
+Nos apps de celular, a ordem das perguntas e o sentido de cada resposta ficam no núcleo (`JoinDesk`), igual nos dois. O `flow` volta ao servidor como veio. O código, o `flow` e o link não vão para registro, e o código não fica guardado no aparelho. Se a leitura do convite falha, o app não sabe de que tipo ele é e pede o nome. Ele lê o convite de novo ao confirmar, antes de mandar qualquer coisa, e só então passa ao e-mail se o link é para várias pessoas.
+
+Se a resposta do último passo se perde, o app não diz que foi recusa. A pessoa confirma de novo e, passado o prazo em que o servidor aceita o mesmo sim, pede outro código, que abre a conta se ela já entrou. Se o link parou nesse meio tempo, o app pede o código para aquele e-mail sem o convite, porque quem já tem conta não precisa dele. O passo do nome também deixa voltar ao e-mail, já que a confirmação do endereço vale por 30 minutos.
 
 O dono e os admins criam e desligam o link também nos apps de celular, em **Pessoas** (`SharedInviteDesk`). O app manda em `replaces` o link que a pessoa vê. Se já é outro, mostra o novo antes de trocar. Se a resposta da criação se perde, o app relê e avisa que o link pode ter sido criado. O código dele não aparece de novo, então é preciso criar outro. Um servidor sem essas chamadas não recebe nenhuma delas.
 
