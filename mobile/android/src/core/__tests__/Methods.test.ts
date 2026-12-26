@@ -567,8 +567,15 @@ const KEPT: Record<string, [string, RegExp][]> = {
   ],
   'a routine runs now only while an agent would do it, and a tap that comes too late says why it did not': [
     ['Store.swift', /func runs\(_ r: Routine\) -> Bool \{ canEdit\(r\) && agentsOff == nil \}/],
-    ['Store.swift', /func run\(_ r: Routine\) async \{ await perform\(\.runRoutine\(r\.id\), failed: String\(localized: "Não consegui rodar a rotina\."\)\) \}/],
+    ['Store.swift', /func run\(_ r: Routine\) async \{\s+await asking\.run\(r\.id\) \{ await perform\(\.runRoutine\(r\.id\), failed: String\(localized: "Não consegui rodar a rotina\."\)\) \}\s+\}/],
     ['Screens.swift', /\n( *)if store\.runs\(r\) \{\n\s+Button\("Rodar agora"[^\n]*store\.run\(r\)[^\n]*\n\1\}/],
+  ],
+  // One at a time for each is the Core's to say (Turns, ProposalsTests.swift).
+  'a routine asked to run is off until the answer comes, and only that one': [
+    ['Store.swift', /func isAsking\(_ r: Routine\) -> Bool \{ asking\.has\(r\.id\) \}/],
+    ['Store.swift', /\n {16}asking = Turns\(\)\n {16}todaySends\.clear\(\)\n/],
+    ['Screens.swift', /Button\("Rodar agora"[^\n]*\.disabled\(store\.isAsking\(r\)\)\n/],
+    ['Screens.swift', /\.onTapGesture \{\s+guard !store\.isAsking\(r\) else \{ return \}[^\n]*\n\s+if store\.opens\(r\) \{ editing = r \}/],
   ],
   'who answers whom an invite brought is read again when that changes, and an older read is left': [
     ['Store.swift', /case \.agent\(let a\):(?:(?!\n {8}case )[\s\S])*readArrival\(\)/],

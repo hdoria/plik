@@ -234,6 +234,7 @@ export class Store {
       this.s.former = []
       this.inboxBook.left()
       this.dismissing = new Map()
+      this.asking = new Turns()
       this.s.inbox = null
       this.timeInbox()
       this.s.agentAccess = new AgentAccess()
@@ -1451,7 +1452,16 @@ export class Store {
     return this.act('saveRoutine', turned(r, on), on ? t('Não consegui ligar a rotina.') : t('Não consegui desligar a rotina.'))
   }
 
-  run(r: Routine): Promise<void> { return this.act('runRoutine', { id: r.id }, t('Não consegui rodar a rotina.')) }
+  /** One request at a time for each routine: a second tap while the first is on its way asks nothing. */
+  async run(r: Routine): Promise<void> {
+    await this.asking.run(r.id, () => {
+      this.changed()
+      return this.act('runRoutine', { id: r.id }, t('Não consegui rodar a rotina.'))
+    })
+    this.changed()
+  }
+  private asking = new Turns() // the routines with a request to run on its way, in this session
+  isAsking(r: Routine): boolean { return this.asking.has(r.id) }
 
   // people
   async answer(q: Question, text: string): Promise<void> { await this.request('answerQuestion', { id: q.id, text }) }

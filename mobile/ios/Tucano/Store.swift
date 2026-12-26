@@ -71,6 +71,7 @@ final class Store: PreferenceKeeper {
                 for shelf in sources.allObjects { shelf.forget() }
                 ownWords = [:]
                 typedWords = [:]
+                asking = Turns()
                 todaySends.clear()
                 suggestedSends.clear()
                 visit += 1
@@ -113,6 +114,7 @@ final class Store: PreferenceKeeper {
     @ObservationIgnored private var replyBook = ReplyBook()
     private var replyNews = 0 // goes up with every change to the replies but their words
     private let deciding = Turns() // proposals with a decision on its way
+    private var asking = Turns() // the routines with a request to run on its way, in this session
     @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
     @ObservationIgnored private let sources = NSHashTable<SourcesShelf>.weakObjects() // on the screen of a routine
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
@@ -1112,7 +1114,11 @@ final class Store: PreferenceKeeper {
         await perform(.saveRoutine(r.turned(on)), failed: on ? String(localized: "Não consegui ligar a rotina.") : String(localized: "Não consegui desligar a rotina."))
     }
 
-    func run(_ r: Routine) async { await perform(.runRoutine(r.id), failed: String(localized: "Não consegui rodar a rotina.")) }
+    /// One request at a time for each routine: a second tap while the first is on its way asks nothing.
+    func run(_ r: Routine) async {
+        await asking.run(r.id) { await perform(.runRoutine(r.id), failed: String(localized: "Não consegui rodar a rotina.")) }
+    }
+    func isAsking(_ r: Routine) -> Bool { asking.has(r.id) }
 
     // people
     func answer(_ q: Question, _ text: String) async throws { try await request(.answerQuestion(q, text)) }

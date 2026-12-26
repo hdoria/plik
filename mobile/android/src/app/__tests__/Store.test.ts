@@ -2956,6 +2956,46 @@ describe('the pause, for who is not an administrator', () => {
     expect(why()).toEqual([null, null, null, null])
   })
 
+  test.each([
+    ['done', (a: { bring: (body: Json) => void }) => a.bring(null), null],
+    ['refused', (a: { fail: (e: Error) => void }) => a.fail(new Refused('Not now.')), 'Não consegui rodar a rotina. Not now.'],
+    ['without an answer', (a: { fail: (e: Error) => void }) => a.fail(new Error('the line fell')), 'Não consegui rodar a rotina.'],
+  ])('two quick taps on "Rodar agora" ask once, and the button comes back when it ends %s', async (_what, end, problem) => {
+    const answers: { bring: (body: Json) => void; fail: (e: Error) => void }[] = []
+    const others = line.call
+    line.call = (name, params) => {
+      const answer = others(name, params)
+      return name === 'runRoutine' ? new Promise((bring, fail) => answers.push({ bring, fail })) : answer
+    }
+    const [one, other] = ['r1', 'r2'].map((id) => Routine.decode({ id, name: id, agentId: 'a', owner: 'me' })) as [Routine, Routine]
+    const on = (): boolean[] => [one, other].map((r) => !store.isAsking(r))
+    let drawn = on()
+    const stop = store.subscribe(() => { drawn = on() })
+    const taps = [store.run(one), store.run(one)]
+    await settled()
+    expect([asked('runRoutine'), drawn]).toEqual([[{ id: 'r1' }], [false, true]])
+    taps.push(store.run(other))
+    await settled()
+    expect([asked('runRoutine').length, drawn]).toEqual([2, [false, false]])
+    end(answers[0]!)
+    await settled()
+    expect([drawn, store.problem]).toEqual([[true, false], problem])
+    answers[1]!.bring(null)
+    await Promise.all(taps)
+    void store.run(one)
+    await settled()
+    expect([asked('runRoutine').length, drawn]).toEqual([3, [false, true]])
+    // Nor does it stay off for whoever signs in next, whose own request the old end doesn't touch.
+    store.phase = 'signedOut'
+    expect(on()).toEqual([true, true])
+    store.phase = 'live'
+    void store.run(one)
+    answers[2]!.bring(null)
+    await settled()
+    expect(on()).toEqual([false, true])
+    stop()
+  })
+
   test('that comes as "Rodar agora" is tapped is what the app says, and not that it ran', async () => {
     const others = line.call
     line.call = (name, params) => { if (name === 'runRoutine') throw new Refused('Os agentes estão pausados.'); return others(name, params) }

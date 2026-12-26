@@ -152,11 +152,25 @@ test.each([
   expect(said()).not.toContain(now)
 })
 
+test('a routine asked to run has its button off until the answer comes, a tap on it opens nothing, and the others stay as they are', () => {
+  let asking = ['r1']
+  Object.assign(phone.store, {
+    you: 'me', isShared: false, conversation: () => null, canEdit: () => true, runs: () => true, isAsking: (r: Routine) => asking.includes(r.id),
+    routines: ['r1', 'r2'].map((id) => Routine.decode({ id, name: id, agentId: 'a', owner: 'me' })),
+  })
+  /** Of each card: whether "Rodar agora" is on, and whether the card opens. */
+  const cards = (): unknown[] => onScreen(h(RoutinesScreen)).filter(({ props }) => props.title === 'Rodar agora')
+    .map(({ props, within }) => [props.enabled, within.findLast(({ type }) => type === 'Pressable')!.props.onPress !== undefined])
+  expect(cards()).toEqual([[false, false], [true, true]])
+  asking = []
+  expect(cards()).toEqual([[true, true], [true, true]])
+})
+
 test('a routine is run now only where the Store says it runs, and the rest of its card stays', () => {
   let runs = false
   const ran: string[] = []
   Object.assign(phone.store, {
-    you: 'me', isShared: true, conversation: () => null, name: () => 'Ana', canEdit: () => true, runs: () => runs,
+    you: 'me', isShared: true, conversation: () => null, name: () => 'Ana', canEdit: () => true, runs: () => runs, isAsking: () => false,
     routines: [Routine.decode({ id: 'r', name: 'Resumo', agentId: 'a', prompt: 'Resuma', scope: 'channel', enabled: true })],
     launch: (work: () => unknown) => work(), run: (r: Routine) => ran.push(r.id),
   })
