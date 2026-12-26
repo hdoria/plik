@@ -581,6 +581,7 @@ function InviteDialog({ admins, mayScope, shared, starts, onClose }: { admins: b
       {many ? <SharedInviteForm mayScope={mayScope} shared={shared} onBusy={setBusy} onClose={onClose} /> : (
         <>
           {asksEmail && <InviteEmailField value={email} error={emailError} onEnter={make} onChange={(typed) => { setEmail(typed); setEmailError('') }} />}
+          {!asksEmail && <p className="hint">{L('ui.invite.linkAloneLetsIn')}</p>}
           <div className="grid2">
             <label className="field">
               <span className="field__label">{L('ui.invite.name')}</span>

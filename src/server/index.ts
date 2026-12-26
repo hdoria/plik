@@ -42,7 +42,7 @@ import type { CompanyVisit, Here } from './company-sign-in-http'
 import { serveCompanySignIn } from './postgres-company-sign-in'
 import { serveMyEmail } from './postgres-my-email'
 import { forgettingPage } from './forget-texts'
-import { sharedInvitePage, signInDoorPage, signInHello, signInPost } from './sign-in-http'
+import { linkPage, signInDoorPage, signInHello, signInPost } from './sign-in-http'
 import type { SignInDoor, Visit } from './sign-in-http'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
@@ -549,7 +549,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
 // The invite's page, in the language asked (?lang=, the page's own switch) or the browser's, and nothing about
 // the team for a code that lets no one in now (counted as a guess: opening the page never spends a code).
 // An app asks for JSON (accept: application/json): whose Tucano it is, whom the invite is for, and what the page shows,
-// with what they come in as in the language it asked for.
+// with what they come in as in the language it asked for. `codeTo`: a code goes to that address, said in part, and
+// comes before the name (POST /sign-in, docs/adr/0013). `shared`: it goes to the one they type.
 async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL, ip: string): Promise<void> {
   const code = (url.searchParams.get('invite') ?? '').slice(0, 200)
   await seePeople()
@@ -561,11 +562,16 @@ async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL
     if (wantsJson(req)) {
       json(res, 200, { owner: ownerName, ...shared, shared: true, ...joinsAs(shared, picked) })
     } else {
-      await sharedInvitePage({ door: await signInDoor(), ip, link: code, req, res }, picked)
+      await linkPage({ door: await signInDoor(), ip, link: { code, own: false }, req, res }, picked)
     }
     return
   }
   if (!info.role) doors.fail('join', ip)
+  // One made for an address asks for the code sent there first, and only then for the name.
+  if (info.codeTo !== undefined && !wantsJson(req)) {
+    await linkPage({ door: await signInDoor(), ip, link: { code, own: true }, req, res }, picked)
+    return
+  }
   if (wantsJson(req)) {
     return json(res, 200, { owner: ownerName, ...info, ...joinsAs(info, picked) })
   }
@@ -603,10 +609,12 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
     const byCompany = await companyOffered()
     htmlPage(res, inLang(pick, () => invitePage({ code: fields.code, lang: pick, info, owner: ownerName, brand: brand.page, appLink: inviteLink(publicUrl, fields.code), company: byCompany, error, name: fields.name, ...(fields.about !== undefined ? { about: fields.about } : {}) })), 400)
   }
-  // An app from before the link for several people sends a name with its code. Nothing is spent, and it is no guess.
-  if (await sharedInvite(fields.code)) {
+  // An app from before these links asked for a code by email sends a name with the link's own. Nothing is spent, and it
+  // is no guess.
+  const { codeTo } = await inviteInfo(fields.code)
+  if (codeTo !== undefined || (await sharedInvite(fields.code))) {
     if (app) {
-      json(res, 400, { error: inLang(pick, () => L('server.people.sharedLinkInOlderApp')) })
+      json(res, 400, { error: inLang(pick, () => L('core.people.linkInOlderApp')) })
       return
     }
     res.writeHead(303, { ...BASE_HEADERS, 'cache-control': 'no-store', location: `./?invite=${encodeURIComponent(fields.code)}&lang=${pick}` })
@@ -1076,7 +1084,7 @@ try {
   // Before anyone can be taken out of a channel: no registry, no chat.
   const registry = await claimRevocations(database, key, revocations)
   // Someone who joins is news to every open page: its people list says their name.
-  postgresPeople = new PostgresPeople(pool, { notify: () => postgresChat?.peopleChanged() })
+  postgresPeople = new PostgresPeople(pool, { emailCodes: mail !== undefined, notify: () => postgresChat?.peopleChanged() })
   await postgresPeople.ensureFirstChannel()
   // The registry keeps its original identity. Only the sidebar follows a renamed brand.
   const workspaceName = process.env['TUCANO_INSTALLATION_NAME']?.trim() || product

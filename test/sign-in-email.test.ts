@@ -15,10 +15,13 @@ import { mailConfig } from "../src/server/mail-config";
 import { openSite } from "../src/server/open-site";
 import { askedFrom, emailText, emailWriter } from "../src/server/sign-in-email";
 import { signInPage } from "../src/server/sign-in-page";
-import type { SignInStep } from "../src/server/sign-in-page";
+import type { SignInPage, SignInStep } from "../src/server/sign-in-page";
 import { inLang, LANGS } from "../src/shared/lang";
-import type { Lang } from "../src/shared/lang";
-import { signInEmail, typedCode } from "../src/shared/sign-in-email";
+import {
+  maskedEmail,
+  signInEmail,
+  typedCode,
+} from "../src/shared/sign-in-email";
 
 describe("an address", () => {
   it("is compared in one form, and one that could read as another's is refused", () => {
@@ -43,6 +46,15 @@ describe("an address", () => {
     ]) {
       expect(signInEmail(wrong)).toBeUndefined();
     }
+  });
+
+  it.each([
+    ["duda@example.com", "d•••@example.com"],
+    ["ana.prado+x@example.com", "a•••@example.com"],
+    ["du@example.com", "•••@example.com"],
+    ["d@example.com", "•••@example.com"],
+  ])("%s is told in part as %s", (email, told) => {
+    expect(maskedEmail(email)).toBe(told);
   });
 
   it("takes a code as people paste it", () => {
@@ -204,7 +216,10 @@ describe("the messages", () => {
   });
 });
 
-const page = (step: SignInStep, more: { error?: string; lang?: Lang } = {}) => {
+const page = (
+  step: SignInStep,
+  more: Partial<Omit<SignInPage, "brand">> = {}
+) => {
   const lang = more.lang ?? "en";
   const brand = DEFAULT_PAGE_BRAND;
   const html = inLang(lang, () => signInPage({ brand, ...more, lang }, step));
@@ -245,6 +260,32 @@ describe("the page", () => {
       const document = page(step, { error: typed });
       expect(document.querySelector("script")).toBeNull();
     }
+  });
+
+  // The company's account takes one person's invite, and not the other link.
+  it.each([
+    [true, "./sign-in/company?invite=um-convite&lang=en"],
+    [false, "./sign-in/company?lang=en"],
+  ])("takes the invite along to the company's account: %s", (own, href) => {
+    const document = page(
+      { step: "no-email" },
+      { company: true, link: { code: "um-convite", own } }
+    );
+    const links = [...document.querySelectorAll("a.go")];
+    expect(links.map((a) => a.getAttribute("href"))).toStrictEqual([href]);
+  });
+
+  it("still offers the company's account to whoever waits for an invite's code", () => {
+    const step = {
+      email: "d•••@example.com",
+      resendIn: 30,
+      step: "code",
+    } as const;
+    const link = { code: "um-convite", own: true };
+    const ways = (more: Partial<SignInPage>) =>
+      page(step, { link, ...more }).querySelectorAll("a.go").length;
+    expect(ways({ company: true })).toBe(1);
+    expect(ways({ company: false })).toBe(0);
   });
 
   it("asks for no email on a server that sends none, and says how to come in", () => {

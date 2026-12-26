@@ -733,6 +733,8 @@ export interface InviteInfo {
   people?: { name: string; role: Role }[] // who is here already (a few)
   agents?: { name: string; role: string; picture?: string; tuca?: true }[] // the agents they will see (a few), the Tuca first
   leve?: boolean // whoever invited uses the Leve: the page speaks of colleagues and groups
+  // It asks for the code sent to the address it was made for, which this says in part (maskedEmail).
+  codeTo?: string
 }
 
 // A person's own memories ("about me") live in this scope.

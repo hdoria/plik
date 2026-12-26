@@ -2,7 +2,7 @@
 
 **Decisão de 26/12/2026.** Quem é dono ou admin pode criar um link que várias pessoas usam para entrar. Cada uma confirma o próprio e-mail com um código, diz o nome uma vez e entra como membro, com uma conta só dela. O link vale 7 dias, traz até 100 pessoas e pode ser desligado na hora ([#727](https://github.com/hdoria/popos/issues/727)).
 
-O convite de uma pessoa continua como era, agora sempre com e-mail nas instalações que enviam e-mail ([0013](0013-entrada-por-e-mail.md)).
+O convite de uma pessoa continua à parte. Nas instalações que enviam e-mail ele leva o endereço dela e [pede o código que chega nele](0013-entrada-por-e-mail.md#o-link-de-um-convite).
 
 ## As regras
 
@@ -60,7 +60,7 @@ Os 110 por hora de cada rede deixam 100 pessoas entrarem do mesmo escritório, c
 
 ## Aplicativos
 
-Os apps de computador, iPhone e Android desta versão aceitam o link, mostram quem convidou e como a pessoa entra, e pedem o e-mail, o código e o nome. Tocar no link `https` abre o navegador, e não o app. No celular, a pessoa chega ao app por **Abrir no app**, na página do link, ou cola o link no app. Um app mais antigo pede o nome e manda o código do convite. O servidor responde com uma frase que manda abrir o link no navegador ou no computador. Nada é gasto.
+Os apps de computador, iPhone e Android desta versão aceitam o link, mostram quem convidou e como a pessoa entra, e pedem o e-mail, o código e o nome. Tocar no link `https` abre o navegador, e não o app. No celular, a pessoa chega ao app por **Abrir no app**, na página do link, ou cola o link no app. Um app mais antigo pede o nome e manda o código do convite. O servidor responde com uma frase que manda abrir o link no navegador. Nada é gasto.
 
 Nos apps de celular, a ordem das perguntas e o sentido de cada resposta ficam no núcleo (`JoinDesk`), igual nos dois. O `flow` volta ao servidor como veio. O código, o `flow` e o link não vão para registro, e o código não fica guardado no aparelho. Se a leitura do convite falha, o app não sabe de que tipo ele é e pede o nome. Ele lê o convite de novo ao confirmar, antes de mandar qualquer coisa, e só então passa ao e-mail se o link é para várias pessoas.
 
