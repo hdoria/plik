@@ -340,7 +340,11 @@ export function AgentComputersCard(): ReactNode {
           </button>
         )
       }
-      lead={L("ui.computers.lead")}
+      lead={L(
+        view?.network === true
+          ? "ui.computers.leadNetwork"
+          : "ui.computers.lead"
+      )}
       title={L("ui.computers.title")}
     >
       {unread && (

@@ -35,7 +35,8 @@ const APPROVED: Record<string, string> = {
   create_document: 'ui.teamHistory.approvedDocument',
   create_wiki_page: 'ui.teamHistory.approvedPage',
   edit_wiki_page: 'ui.teamHistory.approvedPageEdit',
-  remember: 'ui.teamHistory.approvedMemory'
+  remember: 'ui.teamHistory.approvedMemory',
+  use_network: 'ui.teamHistory.approvedNetwork'
 }
 
 // Its name and the agent's are kept with the entry: either may be gone since.
