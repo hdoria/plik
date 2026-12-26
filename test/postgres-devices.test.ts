@@ -66,6 +66,13 @@ describe.skipIf(!PROOF)('a person’s devices on PostgreSQL', () => {
     expect(after.filter(d => d.current)).toMatchObject([{ id: deviceIdOf(phone.key), label }])
   }, 60_000)
 
+  it('keeps a long name of a device with no half of an emoji where it is cut', async () => {
+    const { person } = await newcomer()
+    await Promise.all([118, 119, 120].map(async at => await deviceKey(person, `${'x'.repeat(at)}😀 and more`)))
+    const kept = await devices.list(person.id)
+    expect(kept.map(d => d.label)).toStrictEqual(expect.arrayContaining([`${'x'.repeat(118)}😀`, 'x'.repeat(119), 'x'.repeat(120)]))
+  }, 60_000)
+
   it('never falls back to the owner for an unknown or malformed person', async () => {
     const before = await devices.list(FIXTURE.owner)
     expect(await people.deviceKey('nobody', 'phone')).toBeUndefined()

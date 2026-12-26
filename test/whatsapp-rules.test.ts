@@ -212,6 +212,9 @@ describe('wire: what the link program says, read into what is kept', () => {
     expect(quotedOf({ id: 'Q1', content: { type: 'text', text: 'vamos?' } })).toEqual({ id: 'Q1', text: 'vamos?' })
     expect(quotedOf({ id: 'Q2' })).toEqual({ id: 'Q2', text: '' })
     expect(quotedOf(undefined)).toBeUndefined()
+    // An emoji the cut falls in is left out whole.
+    const long = [198, 199, 200].map((n) => quotedOf({ id: 'Q3', content: { type: 'text', text: `${'x'.repeat(n)}😀 and more` } }))
+    expect(long.map((q) => q?.text)).toStrictEqual([`${'x'.repeat(198)}😀`, 'x'.repeat(199), 'x'.repeat(200)])
   })
 
   it('keeps the name saved on the phone over the one a person chose, and a phone only from a phone id', () => {

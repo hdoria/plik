@@ -4,6 +4,7 @@
 import { nodeOf } from '../shared/node-link'
 import { randomUUID } from 'node:crypto'
 import { accountEmail } from '../shared/account-email'
+import { cut as cutAt } from '../shared/cut'
 import { isLang, L, type Lang } from '../shared/lang'
 import { entryOf } from '../shared/connector-catalog'
 import type { CoreEvent, Snapshot, Wire } from '../shared/rpc'
@@ -804,7 +805,7 @@ export class People {
     const code = newInviteCode()
     const expiresAt = now + INVITE_DAYS * 86_400_000
     const access = p.role === 'member' && p.access?.mode === 'picked' ? this.cleanAccess(p.access) : undefined
-    this.db.saveInvite({ id: hashSecret(code), ...(email ? { email } : {}), role: p.role, about: (p.about ?? '').trim().slice(0, 500), ...(name ? { name } : {}), ...(p.restore ? { restore: p.restore } : {}), ...(access ? { access } : {}), createdBy: by.id, createdAt: now, expiresAt })
+    this.db.saveInvite({ id: hashSecret(code), ...(email ? { email } : {}), role: p.role, about: cutAt((p.about ?? '').trim(), 500).text, ...(name ? { name } : {}), ...(p.restore ? { restore: p.restore } : {}), ...(access ? { access } : {}), createdBy: by.id, createdAt: now, expiresAt })
     this.db.addActivity({ personId: by.id, kind: 'invite.created', target: hashSecret(code), detail: { role: p.role, ...(p.restore ? { restore: p.restore } : {}) }, at: now })
     return { code, expiresAt }
   }
@@ -872,7 +873,7 @@ export class People {
     if (invite.email && this.db.personByEmail(invite.email)) return { error: L('core.people.emailTaken') }
     if (!clean) return { error: L('core.people.tellUsYourName') }
     if (clean.length > MAX_NAME) return { error: nameLongError() }
-    const about = typeof more.about === 'string' ? more.about.trim().slice(0, 500) : invite.about
+    const about = typeof more.about === 'string' ? cutAt(more.about.trim(), 500).text : invite.about
     const lang: Lang | undefined = isLang(more.lang) ? more.lang : undefined
     return this.db.tx(() => {
       const back = invite.restore ? this.db.removedPerson(invite.restore) : undefined
