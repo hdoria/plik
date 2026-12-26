@@ -541,6 +541,34 @@ describe("many pictures lost together", () => {
     expect(seen()).toStrictEqual([addressOf("p1")]);
   });
 
+  it.each([
+    ["p1", "p2"],
+    ["p2", "p1"],
+  ])(
+    "are asked for from the last one pressed (%s, then %s)",
+    async (first, last) => {
+      fateOf = () => "lost";
+      await showUntilAsked(
+        <>
+          <ArtifactCard id="p1" />
+          <ArtifactCard id="p2" />
+        </>
+      );
+      await pass(MINUTES);
+      fateOf = (url) => (url === addressOf(last) ? 200 : "silent");
+      for (const id of [first, last]) {
+        // oxlint-disable-next-line no-await-in-loop -- one press after the other
+        await press(
+          document.querySelector<HTMLButtonElement>(
+            `.lost-picture[aria-label="Picture ${id}"] button`
+          ) ?? undefined
+        );
+      }
+      await pass(200);
+      expect(seen()).toStrictEqual([addressOf(last)]);
+    }
+  );
+
   it("don't wait for one that the server refuses", async () => {
     fateOf = () => "lost";
     await showUntilAsked(all);

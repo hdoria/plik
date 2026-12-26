@@ -172,10 +172,6 @@ const askDue = async (): Promise<void> => {
 };
 
 // Now, and not after a question that may be lost to the network of before.
-const askNow = (picture: LostPicture): void => {
-  picture.coming = false;
-  picture.due = 0;
-};
 const startOver = (): void => {
   cut?.();
   plan(askDue);
@@ -189,7 +185,8 @@ const listen = (): void => {
   window.addEventListener("online", () => {
     // From the first wait again, for the ones the page gave up on too.
     for (const picture of lost) {
-      askNow(picture);
+      picture.coming = false;
+      picture.due = 0;
       picture.tries = 0;
     }
     startOver();
@@ -209,7 +206,9 @@ export const watchPicture = (
   };
   return {
     ask: () => {
-      askNow(picture);
+      picture.coming = false;
+      // Before all the others, and the last one pressed before the first.
+      picture.due = -performance.now();
       picture.tries = Math.max(picture.tries, PATIENCE);
       lost.add(picture);
       startOver();
