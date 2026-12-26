@@ -95,7 +95,8 @@ import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
 import { addProgress, agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
-import { hashToThread, hashToView, viewToHash } from './address'
+import { forgetConversation, openForNotice, openPlaces } from './reading-places'
+import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
 
 import type { InboxNotice, MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
@@ -1079,6 +1080,7 @@ function apply(e: CoreEvent): void {
     if (openNext?.conversationId === e.id) openNext = null
     forgetAgentReplies(e.id)
     lostConversation(e.id)
+    forgetConversation(state.you, e.id)
   }
   if (onPostgres() && (
     ((e.type === 'message' || e.type === 'message_changed') && withdrawn(e.message.conversationId)) ||
@@ -1425,11 +1427,15 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
 }
 
 export async function start(): Promise<void> {
+  // The notice this page was opened by, or one touched before it knows whose it is (below).
+  let noticed = windowless() ? hashToNotice(location.hash) : undefined
   window.tucano.onNavigate((id, thread) => {
     // A notice can outlive what it was about: whoever left that conversation stays where they are.
     if (state.ready && !stillThere({ kind: 'conversation', id }, state)) {
       return
     }
+    noticed = { conversationId: id, threadId: thread }
+    openForNotice(state.you, noticed)
     navigate({ kind: 'conversation', id })
     if (thread) openThread(thread)
   })
@@ -1468,6 +1474,7 @@ export async function start(): Promise<void> {
       if (!state.ready) return
       const view = stillThere(hashToView(location.hash), state)
       const thread = hashToThread(location.hash)
+      openForNotice(state.you, hashToNotice(location.hash))
       if (view && viewToHash(view) !== (state.view && viewToHash(state.view))) navigate(view)
       else write()
       if (view && thread !== undefined) {
@@ -1489,6 +1496,8 @@ export async function start(): Promise<void> {
   setAgentAccess(snap.postgres?.agents, snap.postgres?.pendingDms, snap.postgres?.boardReplies)
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
+  openPlaces(snap.you, snap.conversations)
+  openForNotice(snap.you, noticed)
   const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
   let route = ''
   let thread = readSession('thread')

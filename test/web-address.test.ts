@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hashToThread, hashToView, viewToHash } from '../src/renderer/src/address'
+import { hashToNotice, hashToThread, hashToView, viewToHash } from '../src/renderer/src/address'
 import type { View } from '../src/renderer/src/store'
 
 describe('the screen in a browser page address', () => {
@@ -38,6 +38,15 @@ describe('the screen in a browser page address', () => {
     expect(hashToThread('#/c/c%201/t/m%2F1')).toBe('m/1')
     for (const h of ['', '#/c/c-1', '#/c/c-1/t/', '#/c/c-1/x/m', '#/agent/a/t/m', '#/c/c-1/t/%E0%A4%A']) {
       expect(hashToThread(h)).toBeUndefined()
+    }
+  })
+
+  it('tells the address of a notice from the one the page writes', () => {
+    expect(hashToNotice('#/c/c%201/latest')).toStrictEqual({ conversationId: 'c 1', threadId: undefined })
+    expect(hashToView('#/c/c%201/latest')).toStrictEqual({ kind: 'conversation', id: 'c 1' })
+    expect(hashToNotice('#/c/c%201/t/m%2F1')).toStrictEqual({ conversationId: 'c 1', threadId: 'm/1' })
+    for (const h of ['', '#/c/c-1', '#/c/c-1/latest/x', '#/c/latest', '#/agent/a/latest', '#/c/%E0%A4%A/latest']) {
+      expect(hashToNotice(h)).toBeUndefined()
     }
   })
 })

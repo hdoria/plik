@@ -1,0 +1,230 @@
+// A conversation opens where the person stopped, in the app's real page on the
+// built server (out/), on PostgreSQL, in Chromium: after a reload, with the
+// messages read on pages still to come, for each of two people on one browser,
+// and never once they signed out. What is kept, screen by screen, is in
+// test/conversation-return-ui.test.ts. Needs `npm run build`, Chromium
+// (Playwright) and Docker: runs only with POSTGRES_PROOF=1.
+import { existsSync } from "node:fs";
+
+import { chromium } from "playwright";
+import type { Browser, BrowserContext, Page } from "playwright";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { PostgresPeople } from "../src/core/postgres/people";
+import { builtServer, builtServerReady } from "./helpers/built-server";
+import type { BuiltServer } from "./helpers/built-server";
+import { withoutFirstSetup } from "./helpers/first-setup";
+import { openPage } from "./helpers/postgres-page";
+
+const LATE = 120_000;
+const FIELD = ".composer__field textarea";
+const ready = builtServerReady && existsSync(chromium.executablePath());
+vi.setConfig({ expect: { poll: { timeout: 20_000 } } });
+
+let server: BuiltServer;
+let browser: Browser;
+let mine: BrowserContext;
+const problems: string[] = [];
+
+const idOf = async (sql: string): Promise<string> => {
+  const { rows } = await server.admin.query<{ id: string }>(sql);
+  return rows[0]?.id ?? "";
+};
+const newContext = async (): Promise<BrowserContext> =>
+  await browser.newContext({
+    colorScheme: "light",
+    locale: "pt-BR",
+    serviceWorkers: "block",
+    viewport: { height: 800, width: 1280 },
+  });
+const newPage = async (context: BrowserContext): Promise<Page> => {
+  const page = await context.newPage();
+  page.setDefaultTimeout(20_000);
+  page.on("pageerror", (error) => {
+    problems.push(error.message);
+  });
+  return page;
+};
+
+// The first message on the screen and how far its top is from the top of the
+// list, to the nearest 5 px, and whether the list is at its end.
+const where = async (
+  page: Page
+): Promise<{ end: boolean; offset: number; row: string | undefined }> =>
+  await page.evaluate(() => {
+    const list = document.querySelector<HTMLElement>(".messages");
+    const top = list?.getBoundingClientRect().top ?? 0;
+    const row = [
+      ...document.querySelectorAll<HTMLElement>(".messages > [data-id]"),
+    ].find((r) => r.getBoundingClientRect().bottom > top + 2);
+    return {
+      end: list
+        ? list.scrollHeight - list.scrollTop - list.clientHeight < 2
+        : false,
+      offset:
+        Math.round(((row?.getBoundingClientRect().top ?? 0) - top) / 5) * 5 + 0,
+      row: row?.dataset.id,
+    };
+  });
+// Up a bit at a time, as a person goes, until 10 px of it are above the screen.
+const readUpTo = async (page: Page, id: string): Promise<void> => {
+  await page.evaluate(async (to) => {
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- all of this runs in the page
+    const frame = async (): Promise<void> => {
+      // oxlint-disable-next-line promise/avoid-new -- one frame of the page
+      await new Promise((resolve) => {
+        requestAnimationFrame(resolve);
+      });
+    };
+    let left = -400;
+    for (let step = 0; step < 600 && left !== 0; step += 1) {
+      const list = document.querySelector<HTMLElement>(".messages");
+      const row = list?.querySelector(`:scope > [data-id="${to}"]`);
+      left =
+        list && row
+          ? Math.round(
+              row.getBoundingClientRect().top -
+                list.getBoundingClientRect().top +
+                10
+            )
+          : -400;
+      list?.scrollBy(0, Math.max(-400, left));
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one step after the other
+      await frame();
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one step after the other
+      await frame();
+    }
+  }, id);
+  await expect
+    .poll(async () => await where(page))
+    .toMatchObject({ offset: -10, row: id });
+};
+const kept = async (page: Page): Promise<Record<string, string>> =>
+  await page.evaluate(() =>
+    Object.fromEntries(
+      Object.entries(localStorage).filter(([key]) =>
+        key.startsWith("popos.places.")
+      )
+    )
+  );
+const keyOf = async (context: BrowserContext): Promise<string> => {
+  const cookies = await context.cookies();
+  return cookies.find(({ name }) => name === "tucano")?.value ?? "";
+};
+
+describe.skipIf(!ready)("coming back to a conversation on a server", () => {
+  beforeAll(async () => {
+    server = await builtServer("Pomar");
+    server.command("owner", "Ana Prado");
+    await server.start({});
+    await withoutFirstSetup(server.admin);
+    await server.admin.query(
+      `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
+       SELECT 'said-' || n, c.id, 'person', p.id, repeat('Recado ' || n || E'\\n\\n', 1 + n % 3), $1::bigint + n * 60000
+       FROM generate_series(0, 299) n, people p, conversations c
+       WHERE p.role = 'owner' AND c.kind = 'channel'`,
+      [Date.now() - 301 * 60_000]
+    );
+    browser = await chromium.launch({ headless: true });
+    mine = await newContext();
+  }, 300_000);
+
+  afterAll(async () => {
+    await browser?.close();
+    await server?.clean();
+  }, LATE);
+
+  it(
+    "opens where each person stopped, and keeps nothing once they are out",
+    async () => {
+      const ana = await idOf("SELECT id FROM people WHERE role = 'owner'");
+      const page = await newPage(mine);
+      const asked: string[] = [];
+      page.on("request", (request) => {
+        if (new URL(request.url()).pathname === "/rpc") {
+          const body = request.postData() ?? "";
+          const through = /"through":"(?<id>[^"]+)"/u.exec(body)?.groups?.id;
+          asked.push(...(through === undefined ? [] : [through]));
+        }
+      });
+      await page.goto(/^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "");
+      await page.locator("form button").first().click();
+      await page.locator(FIELD).waitFor();
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: true });
+
+      // Two pages back: only the latest messages are there after the reload.
+      await readUpTo(page, "said-60");
+      await page.reload();
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ offset: -10, row: "said-60" });
+      expect(asked).toStrictEqual(["said-60"]);
+      const places = await kept(page);
+      expect(Object.keys(places)).toStrictEqual([
+        `popos.places./ ${ana}.reading`,
+      ]);
+      expect(JSON.stringify(places)).not.toContain("Recado");
+
+      // Deleted meanwhile, it still says so there, and is still the place.
+      const cookie = `tucano=${await keyOf(mine)}`;
+      const other = await openPage(server.url, { cookie });
+      await other.call("deleteMessage", { messageId: "said-60" });
+      other.close();
+      await page.reload();
+      await expect
+        .poll(async () => {
+          const { row } = await where(page);
+          return row;
+        })
+        .toBe("said-60");
+
+      // Bia signs in on Ana's browser, with no page to sign in between them.
+      const people = new PostgresPeople(server.admin);
+      const everyone = await people.people();
+      const owner = everyone.find(({ id }) => id === ana);
+      if (!owner) {
+        throw new Error("The installation has no owner");
+      }
+      const invite = await people.createInvite(owner, { role: "member" });
+      const hers = await newContext();
+      const door = await newPage(hers);
+      await door.goto(`${server.url}/?invite=${invite.code}`);
+      await door.locator("#name").fill("Bia Lima");
+      await door.locator('form[action="./join"] button').click();
+      await door.locator(FIELD).waitFor();
+      const [bia] = await hers.cookies();
+      await hers.close();
+      if (!bia) {
+        throw new Error("Bia has no key");
+      }
+      await mine.addCookies([bia]);
+      await page.reload();
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: true });
+      await expect(kept(page)).resolves.toStrictEqual({});
+      await readUpTo(page, "said-250");
+      await page.reload();
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ offset: -10, row: "said-250" });
+      const hersNow = await kept(page);
+      expect(Object.keys(hersNow)).toHaveLength(1);
+      expect(Object.keys(hersNow)[0]).not.toContain(ana);
+
+      // She signs out: the page hears it, and what opens next has nothing.
+      await page.evaluate(async () => {
+        await fetch("./sign-out", { method: "POST" });
+      });
+      await page.getByText("Este aparelho foi desconectado de").waitFor();
+      await expect(kept(page)).resolves.toStrictEqual({});
+      await page.reload();
+      await page.locator("h1").waitFor();
+      await expect(kept(page)).resolves.toStrictEqual({});
+      expect(problems).toStrictEqual([]);
+    },
+    LATE
+  );
+});

@@ -1,5 +1,6 @@
-// Leaving a conversation of the desktop app halfway up and coming back, while the message being read goes away: laid out
-// and scrolled by a real browser, on the screen's own code (test/fixtures/conversation-return.tsx). Playwright's
+// Leaving a conversation halfway up and coming back, in the desktop app and on a server's page, also when the message
+// being read goes away: laid out and scrolled by a real browser, on the screen's own code
+// (test/fixtures/conversation-return.tsx). With a server and a database: test/postgres-reading-places.test.ts. Playwright's
 // Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -80,6 +81,29 @@ const readUpTo = async (page: Page, id: string): Promise<void> => {
   await expect
     .poll(async () => await where(page))
     .toMatchObject({ offset: -10, row: id });
+};
+// What the page keeps in the browser about where each conversation was left.
+const kept = async (page: Page): Promise<Record<string, unknown>> => {
+  const pairs = await page.evaluate(() => Object.entries(localStorage));
+  return Object.fromEntries(
+    pairs
+      .filter(([key]) => key.startsWith("popos.places."))
+      .map(([key, value]): [string, unknown] => [
+        key,
+        JSON.parse(String(value)),
+      ])
+  );
+};
+const RAVEN = "popos.places./ raven.reading";
+// A person's own hand on the list, which the page can't tell from a real one.
+const wheel = async (page: Page, by: number): Promise<void> => {
+  await page.locator(".messages").hover();
+  await page.mouse.wheel(0, by);
+};
+const refuse = async (page: Page, on: boolean): Promise<void> => {
+  await page.evaluate((yes) => {
+    window.talk?.refuse(yes);
+  }, on);
 };
 const visit = async (
   search: string,
@@ -298,6 +322,372 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       await expect
         .poll(async () => await where(page))
         .toMatchObject({ offset: 0, row: "no-news:long-231" });
+    });
+  });
+
+  it("opens on what is here while the place is looked for, and never on an empty screen", async () => {
+    await visit("", async (page) => {
+      await readUpTo(page, "long-130");
+      await open(page, "other");
+      await restart(page);
+      await refuse(page, true);
+      await open(page, "long");
+      await expect.poll(async () => await asked(page)).toContain("refused");
+      // The latest 100 are here: the first of them is the nearest to it.
+      const { end, row } = await where(page);
+      expect({ row, some: end > 1000 }).toStrictEqual({
+        row: "long-160",
+        some: true,
+      });
+    });
+  });
+
+  it("takes who scrolls away from there for gone, and keeps where they went", async () => {
+    await visit("", async (page) => {
+      await readUpTo(page, "long-130");
+      await open(page, "other");
+      await restart(page);
+      await refuse(page, true);
+      await open(page, "long");
+      await expect.poll(async () => await asked(page)).toContain("refused");
+      await wheel(page, 2500);
+      await expect
+        .poll(async () => {
+          const { row } = await where(page);
+          return row;
+        })
+        .not.toBe("long-160");
+      await readUpTo(page, "long-200");
+      await open(page, "other");
+      await refuse(page, false);
+      await open(page, "long");
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ offset: -10, row: "long-200" });
+    });
+  });
+
+  it("leaves who scrolled meanwhile where they are when the answer comes", async () => {
+    await visit("", async (page) => {
+      await readUpTo(page, "long-130");
+      await open(page, "other");
+      await restart(page);
+      await page.evaluate(() => {
+        window.talk?.hold();
+      });
+      await open(page, "long");
+      await wheel(page, 2500);
+      await expect
+        .poll(async () => {
+          const { row } = await where(page);
+          return row;
+        })
+        .not.toBe("long-160");
+      await readUpTo(page, "long-200");
+      const answered = await page.evaluate(() => window.talk?.answer());
+      expect(answered).toBeGreaterThan(0);
+      await expect
+        .poll(async () => {
+          const asks = await asked(page);
+          return asks?.length;
+        })
+        .toBeGreaterThan(0);
+      // The older ones are here, above.
+      await expect
+        .poll(
+          async () => await page.evaluate(() => window.talk?.has("long-130"))
+        )
+        .toBe(true);
+      await page.waitForTimeout(500);
+      await expect(where(page)).resolves.toMatchObject({
+        offset: -10,
+        row: "long-200",
+      });
+    });
+  });
+
+  describe("on a server's page", () => {
+    it.each(["web", "web&leve"])(
+      "opens where the person stopped after a reload, and keeps none of the words (%s)",
+      async (mode) => {
+        await visit(mode, async (page) => {
+          await readUpTo(page, "long-200");
+          await page.reload();
+          await expect
+            .poll(async () => await where(page))
+            .toMatchObject({ offset: -10, row: "long-200" });
+          const places = await kept(page);
+          expect(places).toMatchObject({
+            [RAVEN]: {
+              "chat/long": {
+                at: new Date(2027, 2, 10, 11, 20).getTime(),
+                id: "long-200",
+                next: "long-201",
+              },
+            },
+          });
+          expect(JSON.stringify(places)).not.toContain("Message");
+          // At the end there is no place to keep, and it opens at the end.
+          await page.locator(".messages__jump-btn").click();
+          await expect
+            .poll(async () => await where(page))
+            .toMatchObject({ end: 0 });
+          await page.reload();
+          await expect
+            .poll(async () => await where(page))
+            .toMatchObject({ end: 0 });
+          await expect(kept(page)).resolves.toStrictEqual({});
+        });
+      }
+    );
+
+    it("goes back to a message on a page still to come", async () => {
+      await visit("web", async (page) => {
+        await readUpTo(page, "long-40");
+        await page.reload();
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ offset: -10, row: "long-40" });
+        const asks = await asked(page);
+        expect(asks?.at(0)).toBe("long-40");
+      });
+    });
+
+    it("keeps the place when a phone puts the page away", async () => {
+      await visit("web", async (page) => {
+        await readUpTo(page, "long-200");
+        await expect(kept(page)).resolves.toStrictEqual({});
+        await page.evaluate(() => {
+          Object.defineProperty(document, "visibilityState", {
+            configurable: true,
+            value: "hidden",
+          });
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await expect(kept(page)).resolves.toMatchObject({
+          [RAVEN]: { "chat/long": { id: "long-200" } },
+        });
+      });
+    });
+
+    it("opens at the end for another person on this browser, and drops the first one's places", async () => {
+      await visit("web", async (page) => {
+        await readUpTo(page, "long-200");
+        await page.goto(`${address}?web&you=fern`);
+        await page.waitForFunction(() => window.talk !== undefined);
+        await open(page, "long");
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ end: 0 });
+        await expect(kept(page)).resolves.toStrictEqual({});
+        await readUpTo(page, "long-210");
+        await page.goto(`${address}?web`);
+        await page.waitForFunction(() => window.talk !== undefined);
+        await open(page, "long");
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ end: 0 });
+        await expect(kept(page)).resolves.toStrictEqual({});
+      });
+    });
+
+    it("keeps nothing once the device is signed out, not even on the way out", async () => {
+      await visit("web", async (page) => {
+        await readUpTo(page, "long-200");
+        await open(page, "other");
+        await open(page, "long");
+        await expect(kept(page)).resolves.toMatchObject({
+          [RAVEN]: { "chat/long": { id: "long-200" } },
+        });
+        await page.evaluate(() => {
+          window.dispatchEvent(new Event("tucano:signed-out"));
+          window.dispatchEvent(new Event("pagehide"));
+        });
+        await page.waitForSelector(".messages", { state: "detached" });
+        await expect(kept(page)).resolves.toStrictEqual({});
+      });
+    });
+
+    it("keeps nothing of a conversation the person lost, open or not", async () => {
+      await visit("web", async (page) => {
+        await readUpTo(page, "long-200");
+        await open(page, "other");
+        await open(page, "long");
+        await expect(kept(page)).resolves.toMatchObject({
+          [RAVEN]: { "chat/long": { id: "long-200" } },
+        });
+        await page.evaluate(() => {
+          window.talk?.lose("long");
+        });
+        await expect
+          .poll(async () => await page.evaluate(() => window.talk?.shown()))
+          .not.toBe("long");
+        await expect(kept(page)).resolves.toStrictEqual({});
+      });
+    });
+
+    it("opens a notice on what came, whether the page was open or not", async () => {
+      await visit("web", async (page) => {
+        await readUpTo(page, "long-200");
+        await open(page, "other");
+        await page.evaluate(() => {
+          window.talk?.notice("long");
+        });
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ end: 0 });
+        await readUpTo(page, "long-200");
+        await page.goto("about:blank");
+        await page.goto(`${address}?web#/c/long/latest`);
+        await page.waitForSelector(".messages > [data-id]");
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ end: 0 });
+        // From here on it is an address as any other.
+        await readUpTo(page, "long-210");
+        expect(new URL(page.url()).hash).toBe("#/c/long");
+        await page.reload();
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ offset: -10, row: "long-210" });
+      });
+    });
+
+    it("takes a conversation already on the screen to its end for a notice, also while its place is looked for", async () => {
+      await visit("web", async (page) => {
+        await readUpTo(page, "long-200");
+        await page.evaluate(() => {
+          window.talk?.notice("other");
+          window.talk?.notice("long");
+        });
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ end: 0 });
+        await readUpTo(page, "long-200");
+        await page.evaluate(() => {
+          location.hash = "#/c/long/latest";
+        });
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ end: 0 });
+        expect(new URL(page.url()).hash).toBe("#/c/long");
+        // What comes now is followed, as at the end of any conversation.
+        await arrive(page, 260);
+        await page.waitForSelector('.messages > [data-id="long-260"]');
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ end: 0 });
+        await readUpTo(page, "long-40");
+        await open(page, "other");
+        await restart(page);
+        await page.evaluate(() => {
+          window.talk?.hold();
+        });
+        await open(page, "long");
+        await expect
+          .poll(async () => {
+            const { row } = await where(page);
+            return row;
+          })
+          .toBe("long-160");
+        await page.evaluate(() => {
+          window.talk?.notice("long");
+        });
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ end: 0 });
+        await page.evaluate(() => {
+          window.talk?.answer();
+        });
+        await expect
+          .poll(
+            async () => await page.evaluate(() => window.talk?.has("long-40"))
+          )
+          .toBe(true);
+        await page.waitForTimeout(500);
+        await expect(where(page)).resolves.toMatchObject({ end: 0 });
+      });
+    });
+
+    it("goes back in a thread too, and to its latest reply when the place is gone or a notice says so", async () => {
+      await visit("web&replies=90", async (page) => {
+        const openThread = async (): Promise<void> => {
+          await page.evaluate(() => {
+            window.talk?.thread("long-259");
+          });
+          await page.waitForSelector(".side-panel .messages > [data-id]");
+        };
+        await openThread();
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ end: 0 });
+        await readUpTo(page, "reply-30");
+        await open(page, "other");
+        await open(page, "long");
+        await openThread();
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ offset: -10, row: "reply-30" });
+        await page.evaluate(() => {
+          window.talk?.notice("long", "long-259");
+        });
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ end: 0 });
+        await readUpTo(page, "reply-30");
+        await open(page, "other");
+        await remove(page, ["reply-30"]);
+        await open(page, "long");
+        await openThread();
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ offset: 0, row: "reply-31" });
+      });
+    });
+
+    it("stays where a search took the person, and doesn't go back later", async () => {
+      await visit("web", async (page) => {
+        await readUpTo(page, "long-130");
+        await open(page, "other");
+        await restart(page);
+        await page.evaluate(() => {
+          window.talk?.hold();
+        });
+        await open(page, "long");
+        await page.evaluate(() => {
+          window.talk?.open("long", "long-230");
+        });
+        await page.waitForSelector('.is-flash[data-id="long-230"]');
+        await page.evaluate(() => {
+          window.talk?.answer();
+        });
+        await expect
+          .poll(
+            async () => await page.evaluate(() => window.talk?.has("long-130"))
+          )
+          .toBe(true);
+        await open(page, "long");
+        await page.waitForTimeout(500);
+        const { row } = await where(page);
+        expect(Number(row?.slice(5))).toBeGreaterThan(220);
+      });
+    });
+
+    it("opens on the message a link or a search leads to, and not where the person stopped", async () => {
+      await visit("web", async (page) => {
+        await readUpTo(page, "long-200");
+        await open(page, "other");
+        await page.evaluate(() => {
+          window.talk?.open("long", "long-230");
+        });
+        await page.waitForSelector('.is-flash[data-id="long-230"]');
+        await expect
+          .poll(async () => {
+            const { row } = await where(page);
+            return Number(row?.slice(5));
+          })
+          .toBeGreaterThan(220);
+      });
     });
   });
 });

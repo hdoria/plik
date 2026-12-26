@@ -2,6 +2,7 @@
 // away reloads it when it comes back, and the page opens where it was, not on the first
 // channel. "#/c/<id>", "#/agent/<id>", "#/wiki/page/<title>", "#/settings"… The desktop app
 // has no address bar and keeps its screen in memory, so it doesn't use this.
+import type { Notice } from './reading-places'
 import type { View } from './store'
 
 type Simple = Extract<View['kind'], 'board' | 'approvals' | 'usage' | 'connectors' | 'memory' | 'routines' | 'skills' | 'report' | 'settings' | 'missions' | 'new-agent' | 'home' | 'pedidos' | 'feito' | 'arquivos' | 'conversas' | 'time' | 'pessoas' | 'apps' | 'people'>
@@ -91,4 +92,13 @@ export function hashToView(hash: string): View | undefined {
   }
   if ((SIMPLE as readonly string[]).includes(kind ?? '') && !tail) return { kind: kind as Simple }
   return undefined
+}
+
+// What a notice's address is about, "#/c/<id>/latest" or a thread's: it opens on what came there, and not where the
+// person had stopped reading, as the address the page writes does (reading-places.ts).
+const LATEST = /^#\/c\/[^/]+\/latest$/u
+export function hashToNotice(hash: string): Notice | undefined {
+  const threadId = hashToThread(hash)
+  const view = threadId !== undefined || LATEST.test(hash) ? hashToView(hash) : undefined
+  return view?.kind === 'conversation' ? { conversationId: view.id, threadId } : undefined
 }

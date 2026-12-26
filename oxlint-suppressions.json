@@ -17136,7 +17136,7 @@
       "count": 18
     },
     "curly": {
-      "count": 162
+      "count": 161
     },
     "eqeqeq": {
       "count": 17
@@ -17194,9 +17194,6 @@
     },
     "prefer-named-capture-group": {
       "count": 11
-    },
-    "prefer-template": {
-      "count": 2
     },
     "promise/always-return": {
       "count": 4
@@ -17277,7 +17274,7 @@
       "count": 10
     },
     "typescript/strict-boolean-expressions": {
-      "count": 293
+      "count": 290
     },
     "typescript/strict-void-return": {
       "count": 3
@@ -26867,37 +26864,19 @@
   },
   "src/renderer/src/session.ts": {
     "curly": {
-      "count": 4
+      "count": 1
     },
     "no-inline-comments": {
-      "count": 3
-    },
-    "prefer-destructuring": {
-      "count": 1
-    },
-    "typescript/consistent-return": {
-      "count": 1
-    },
-    "typescript/consistent-type-definitions": {
       "count": 1
     },
     "typescript/no-unsafe-argument": {
       "count": 1
     },
     "typescript/no-unsafe-assignment": {
-      "count": 3
-    },
-    "typescript/no-unsafe-member-access": {
-      "count": 3
-    },
-    "typescript/no-unsafe-return": {
       "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 4
-    },
-    "unicorn/prefer-spread": {
-      "count": 1
+      "count": 2
     }
   },
   "src/renderer/src/settings-structure.ts": {

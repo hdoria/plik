@@ -1,12 +1,15 @@
-// A conversation in the desktop app, over a core that answers from a list: for a browser to lay it out, scroll it, and
-// leave it and come back while messages go away (test/conversation-return-ui.test.ts).
+// A conversation in the desktop app, or on a server's page (`web`, for whom `you` says), over a core that answers from a
+// list: for a browser to lay it out, scroll it, and leave it and come back while messages go away
+// (test/conversation-return-ui.test.ts).
 import { createRoot } from "react-dom/client";
 
 import { ConversationView } from "../../src/renderer/src/components/Conversation";
 import { LeveConversation } from "../../src/renderer/src/components/leve/Chat";
+import { closeWithAccess } from "../../src/renderer/src/signed-out";
 import {
   getState,
   navigate,
+  openThread,
   start,
   useStore,
 } from "../../src/renderer/src/store";
@@ -28,6 +31,7 @@ const MINUTE = 60_000;
 const START = new Date(2027, 2, 10, 8).getTime();
 const query = new URLSearchParams(location.search);
 const leve = query.has("leve");
+const web = query.has("web");
 const conversations: Conversation[] = ["long", "other"].map((id) => ({
   id,
   kind: "channel",
@@ -99,11 +103,21 @@ const line = (n: number): Message => {
   }
   return notes.has(n) ? note(n) : said("long", n);
 };
+// Replies to the last message, `replies` of them.
+const reply = (n: number): Message => ({
+  ...said("long", n),
+  at: START + (300 + n) * MINUTE,
+  id: `reply-${n}`,
+  threadId: "long-259",
+});
 const all: Message[] = [
   ...Array.from({ length: Number(query.get("count") ?? 260) }, (_, n) =>
     line(n)
   ),
   ...Array.from({ length: 3 }, (_, n) => said("other", n)),
+  ...Array.from({ length: Number(query.get("replies") ?? 0) }, (_, n) =>
+    reply(n)
+  ),
 ];
 
 // What was deleted stays so when the page opens again.
@@ -121,7 +135,9 @@ const isShown = (id: string): boolean => {
 // As the core reads them (Db.messagesBefore): a page, or all of them back to a message that is there.
 const olderMessages = (p: Params<"olderMessages">): Result<"olderMessages"> => {
   asks.push(p.through ?? "page");
-  const before = here(p.conversationId).filter((m) => m.at < p.before);
+  const before = here(p.conversationId).filter(
+    (m) => m.at < p.before && m.threadId === undefined
+  );
   const through = here(p.conversationId).find((m) => m.id === p.through);
   const messages = through
     ? before.filter((m) => m.at >= through.at)
@@ -133,7 +149,10 @@ const olderMessages = (p: Params<"olderMessages">): Result<"olderMessages"> => {
   };
 };
 const snapshot = (): Snapshot => {
-  const latest = here("long").slice(-PAGE);
+  const latest = here("long")
+    .filter((m) => m.threadId === undefined)
+    .slice(-PAGE);
+  const replies = here("long").filter((m) => m.threadId !== undefined);
   return {
     agents: [
       toAgent(
@@ -158,7 +177,7 @@ const snapshot = (): Snapshot => {
     inbox: { approvals: [], questions: [] },
     isolatedComputers: false,
     memories: [],
-    messages: [...latest, ...here("other")],
+    messages: [...latest, ...replies, ...here("other")],
     packaged: false,
     people: [
       { about: "", id: "raven", name: "Raven", role: "owner" },
@@ -173,11 +192,13 @@ const snapshot = (): Snapshot => {
     },
     since: { long: latest[0]?.at ?? 0 },
     skills: [],
-    you: "raven",
+    you: query.get("you") ?? "raven",
   };
 };
 
 let refusing = false;
+// What was asked for and is not answered yet: undefined when answers come at once.
+let held: (() => void)[] | undefined;
 // What of the messages that came while the conversation was closed is unread, until it is opened.
 let unread = 0;
 const { port1, port2 } = new MessageChannel();
@@ -207,17 +228,29 @@ const answer = ({ method, params }: Request): unknown => {
   }
   return undefined;
 };
-port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
+const respond = (data: Request): void => {
   try {
     port2.postMessage({ id: data.id, result: answer(data) });
   } catch (error) {
     port2.postMessage({ error: String(error), id: data.id });
   }
+};
+port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
+  if (held && data.method === "olderMessages") {
+    held.push(() => {
+      respond(data);
+    });
+    return;
+  }
+  respond(data);
 });
 port2.start();
 
+// The thread's, when one is open beside the conversation.
 const list = (): HTMLElement => {
-  const element = document.querySelector<HTMLElement>(".messages");
+  const element =
+    document.querySelector<HTMLElement>(".side-panel .messages") ??
+    document.querySelector<HTMLElement>(".messages");
   if (!element) {
     throw new Error("The conversation has no list");
   }
@@ -234,6 +267,11 @@ const frame = async (): Promise<void> => {
   });
 };
 
+// What the page's shell calls when a notice is touched (src/server/index.ts).
+let touched: (conversationId: string, threadId?: string) => void = () => {
+  throw new Error("The app doesn't listen to notices");
+};
+
 const talk = {
   // A message comes at the end, unread if the conversation is not the one on the screen.
   arrive: (n: number): void => {
@@ -244,8 +282,32 @@ const talk = {
     tellUnread();
   },
   asks,
-  open: (id: string): void => {
-    navigate({ id, kind: "conversation" });
+  // Until told to answer, what is asked for further back takes its time.
+  hold: (): void => {
+    held = [];
+  },
+  answer: (): number => {
+    const waiting = held ?? [];
+    held = undefined;
+    for (const one of waiting) {
+      one();
+    }
+    return waiting.length;
+  },
+  has: (id: string): boolean =>
+    (getState().messages.long ?? []).some((m) => m.id === id),
+  // The person is taken out of the conversation.
+  lose: (id: string): void => {
+    tell({ id, type: "conversation_removed" });
+  },
+  notice: (id: string, threadId?: string): void => {
+    touched(id, threadId);
+  },
+  open: (id: string, message?: string): void => {
+    navigate({ id, kind: "conversation", message });
+  },
+  thread: (id: string): void => {
+    openThread(id);
   },
   // Up a bit at a time, as a person goes, until 10 px of this message are above the top of the screen.
   readUpTo: async (id: string): Promise<void> => {
@@ -281,6 +343,10 @@ const talk = {
       type: "messages_removed",
     });
   },
+  shown: (): string | undefined => {
+    const { view } = getState();
+    return view?.kind === "conversation" ? view.id : undefined;
+  },
   unread: (): number =>
     getState().conversations.find((c) => c.id === "long")?.unread ?? 0,
   // The first message on the screen, how far its top is from the top of the list, and how far down the list is. A
@@ -304,10 +370,17 @@ Object.assign(window, {
     connect: () => {
       window.postMessage("core:port", "*", [port1]);
     },
-    onNavigate: () => null,
+    onNavigate: (open: typeof touched) => {
+      touched = open;
+    },
     viewing: () => null,
-    workspaces: { list: async () => ({ list: [], selected: "garden" }) },
+    ...(web
+      ? {}
+      : {
+          workspaces: { list: async () => ({ list: [], selected: "garden" }) },
+        }),
   },
+  ...(web ? { __TUCANO_WEB__: true } : {}),
 });
 
 const Screen = () => {
@@ -331,5 +404,7 @@ const Screen = () => {
 await start();
 const host = document.querySelector("#root");
 if (host) {
-  createRoot(host).render(<Screen />);
+  const root = createRoot(host);
+  closeWithAccess(root);
+  root.render(<Screen />);
 }

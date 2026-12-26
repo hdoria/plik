@@ -1,5 +1,5 @@
 // A browser nobody is signed in on keeps nothing its app left in the tab unsent,
-// nor the address someone asked to sign in with
+// nor the address someone asked to sign in with, nor where they stopped reading
 // (src/server/forget-texts.ts). Only a real one says whether the page's own
 // protection lets that script run, and no other. No database: it has this name
 // to run where Chromium is installed (.github/workflows/postgres-proof.yml).
@@ -41,10 +41,16 @@ const ASKED = {
   "popos.myEmail.ana.asked": "0 ana@example.com",
   "popos.myEmail.bia.asked": "25 bia@example.com",
 };
+const PLACES = {
+  "popos.places./ ana.reading": '{"chat/c":{"id":"m","offset":-10}}',
+  "popos.places./os/ bia.reading": '{"chat/c":{"id":"n","offset":0}}',
+};
 const STAYS = {
   "popos.myEmail.ana": "10",
   "popos.myEmail.ana.signedIn": "5",
+  "popos.places.shown": "yes",
   "someone.asked": "yes",
+  "someone.reading": "yes",
   theme: "dark",
 };
 
@@ -63,7 +69,7 @@ vi.spyOn(emails, "flow").mockResolvedValue(undefined);
 const APP = `<!doctype html><title>App</title><script>
 Object.assign(localStorage, ${JSON.stringify(STAYS)});
 onpagehide = () => {
-  Object.assign(localStorage, ${JSON.stringify(ASKED)});
+  Object.assign(localStorage, ${JSON.stringify({ ...ASKED, ...PLACES })});
   sessionStorage.setItem("${CALL}", "c1");
   for (const [key, text] of Object.entries(${JSON.stringify(WRITTEN)})) sessionStorage.setItem(key, text);
 };
@@ -269,6 +275,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         });
         await expect(shared(page)).resolves.toStrictEqual({
           ...ASKED,
+          ...PLACES,
           ...STAYS,
         });
         await page.context().close();
