@@ -252,7 +252,7 @@ function KeyRow({
 export function WebSearchCard(): ReactNode {
   const rev = useStore((s) => s.connectionsRev);
   const [settings, setSettings] = useState<WebSearchSettings | null>(null);
-  const [unread, setUnread] = useState(false);
+  const [lost, setLost] = useState(0);
   const [tries, setTries] = useState(0);
   const [typing, setTyping] = useState(false);
   useEffect(
@@ -261,12 +261,12 @@ export function WebSearchCard(): ReactNode {
         async () => await call("webSearch"),
         (found) => {
           setSettings(found);
-          setUnread(false);
+          setLost(0);
         },
-        (again, lost) => {
+        (again, before) => {
           // The first one lost is not worth a word: the next is on its way.
-          if (lost > 0 || !again) {
-            setUnread(true);
+          if (before > 0 || !again) {
+            setLost((n) => n + 1);
           }
         }
       ),
@@ -293,14 +293,14 @@ export function WebSearchCard(): ReactNode {
       lead={L("ui.webSearchKey.lead", { service })}
       title={L("ui.webSearchKey.title")}
     >
-      {unread && (
-        <LoadFailed
-          retry={() => {
-            setTries((n) => n + 1);
-          }}
-        />
-      )}
-      {settings === null && !unread && (
+      <LoadFailed
+        lost={lost}
+        name={L("ui.webSearchKey.title")}
+        retry={() => {
+          setTries((n) => n + 1);
+        }}
+      />
+      {settings === null && lost === 0 && (
         <p className="muted small" role="status">
           {L("ui.account.loading")}
         </p>

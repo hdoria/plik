@@ -49,7 +49,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   saveAgent: { agent: 'o', channelIds: 'S' },
   createChannel: { name: 's', threads: 'b?', label: 's?', topic: 's?', people: 'S?', agentIds: 'S?' },
   renameChannel: { id: 's', name: 's', label: 's?', topic: 's?', threads: 'b?' },
-  setChannelPeople: { id: 's', people: 'S|null' },
+  setChannelPeople: { id: 's', people: 'S|null?', add: 'S?', remove: 'S?' },
   leaveChannel: { id: 's', to: 's?' },
   passChannel: { id: 's', to: 's' },
   restoreChannel: { id: 's' },
@@ -65,7 +65,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setAgentOwner: { id: 's', owner: 's' },
   deleteAgent: { id: 's' },
   setTopic: { id: 's', topic: 's' },
-  setChannelMembers: { id: 's', agentIds: 'S' },
+  setChannelMembers: { id: 's', agentIds: 'S?', add: 'S?', remove: 'S?' },
   setChannelAnswers: { id: 's', answers: `[${CHANNEL_ANSWERS.join(',')}]`, agentId: 's?' },
   deleteConversation: { id: 's' },
   openDm: { agentId: 's' },
@@ -74,7 +74,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   draftAgent: { job: 's', ai: 'o|null?' },
   exportAgents: { agentIds: 'S' },
   previewAgentFile: { text: 's' },
-  importAgentFile: { text: 's' },
+  importAgentFile: { text: 's', clientId: 's?' },
   updateAgent: { id: 's', name: 's?', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', web: 'b?', webSearch: 'b?', ai: 'o|null?' },
   cancelAgentReply: { id: 's' },
   pauseAgents: { paused: 'b' },
@@ -82,8 +82,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   continueAgentReply: { id: 's' },
   agentReplies: { conversationId: 's' },
   agentMemories: { agentId: 's?' },
-  editAgentMemory: { id: 's', text: 's' },
-  removeAgentMemory: { id: 's' },
+  editAgentMemory: { id: 's', text: 's', was: 's?' },
+  removeAgentMemory: { id: 's', was: 's?' },
   tasks: {},
   saveTask: { task: 'o' },
   removeTask: { id: 's' },
@@ -190,6 +190,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   openExternal: { url: 's' },
   listRoutines: {},
   routineSources: { id: 's' },
+  routineRuns: { from: 'n', before: 'n?' },
   listSkills: {},
   saveRoutine: { routine: 'o' },
   setJevKey: { key: 's|null' },
@@ -334,7 +335,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setDelegation: { to: 's|null', until: 'n?' },
   createInvite: { role: 's', about: 's?', name: 's?', email: 's?', restore: 's?', access: 'o?' },
   revokeInvite: { id: 's' },
-  renewInvite: { id: 's' },
+  renewInvite: { id: 's', email: 's?' },
   listInvites: {},
   removedPeople: { includeUnpurged: 'b?' },
   myDevices: {},
@@ -355,6 +356,9 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   myAccess: {},
   peopleAndRoles: {},
   openInvites: {},
+  sharedInvite: {},
+  createSharedInvite: { access: 'o?', replaces: 's?', teams: 'S?' },
+  closeSharedInvite: { id: 's' },
   invitePerson: { role: '[member,admin]', name: 's?', about: 's?', email: 's?', access: 'o?', teams: 'S?' },
   saveRole: { id: 's?', name: 's', permissions: 'S', wasName: 's?', wasPermissions: 'S?' },
   deleteRole: { id: 's' },
@@ -466,20 +470,30 @@ const fits = (v: unknown, t: string): boolean => {
   return false
 }
 
+// The two ways of asking the same of a method, by field: a call brings one of them, and only one. In a field that takes
+// null (`people`), null is an answer; in any other it is the same as leaving it out.
+const EITHER: Partial<Record<Method, [string[], string[]]>> = {
+  setChannelMembers: [['agentIds'], ['add', 'remove']],
+  setChannelPeople: [['people'], ['add', 'remove']]
+}
+
 // Why these params don't fit the method (undefined: they do). No params at all is `{}`.
 export function paramsError(method: Method, params: unknown): string | undefined {
   const shape = SHAPES[method]
   if (!shape) return undefined
   const p = params ?? {}
   if (typeof p !== 'object' || Array.isArray(p)) return invalid('params')
+  const given = p as Record<string, unknown>
   for (const [key, spec] of Object.entries(shape)) {
     const optional = spec.endsWith('?')
-    const v = (p as Record<string, unknown>)[key]
+    const v = given[key]
     if (v === undefined || (optional && v === null)) {
       if (!optional) return invalid(key)
     } else if (!fits(v, optional ? spec.slice(0, -1) : spec)) return invalid(key)
   }
-  return undefined
+  const [one, other] = EITHER[method] ?? []
+  const brings = (field: string): boolean => given[field] !== undefined && (given[field] !== null || shape[field]?.includes('|null') === true)
+  return one && other && one.some(brings) === other.some(brings) ? invalid(one.join(', ')) : undefined
 }
 
 const invalid = (field: string): string => L('shared.rpcShapes.invalidRequestField', { field })
@@ -496,7 +510,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   draftAgentFromJob: { job: 2_000 },
   draftAgent: { job: DRAFT_JOB.max },
   previewAgentFile: { text: AGENT_FILE.text },
-  importAgentFile: { text: AGENT_FILE.text },
+  importAgentFile: { text: AGENT_FILE.text, clientId: 100 },
   addToSpecialty: { text: 2_000 },
   addFileToSpecialty: { name: 300, data: MAX_WIKI_FILE_B64 },
   specializeAgent: { area: 200 },
@@ -523,6 +537,9 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   confirmMyEmail: { code: 100 },
   connectCompanySignIn: { issuer: COMPANY_LIMITS.issuer, clientId: COMPANY_LIMITS.clientId, clientSecret: COMPANY_LIMITS.secret },
   invitePerson: { about: 500, email: 254, name: 200 },
+  renewInvite: { email: 254 },
+  createSharedInvite: { replaces: 200 },
+  closeSharedInvite: { id: 200 },
   saveRole: { name: 200, wasName: 200 },
   saveTeam: { name: 200, wasName: 200 },
   connectAiProvider: { key: 2000 },
@@ -549,7 +566,8 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   editSummary: { text: 20_000 },
   editThreadSummary: { text: 20_000 },
   addMemory: { text: 5_000 },
-  editAgentMemory: { text: AGENT_MEMORY_LIMITS.text },
+  editAgentMemory: { text: AGENT_MEMORY_LIMITS.text, was: AGENT_MEMORY_LIMITS.text },
+  removeAgentMemory: { was: AGENT_MEMORY_LIMITS.text },
   editMemory: { text: 5_000 },
   whatsappUpdate: { id: 100, name: 500, description: 5_000 },
   whatsappRemove: { id: 100 },

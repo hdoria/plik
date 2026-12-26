@@ -9,6 +9,7 @@ import { completoStart, getState, goBack, goForward, isLeve, LEVE_KINDS, navigat
 import { LeveApp } from './components/leve/Leve'
 import { navButton, navKey, navSwipe, type NavStep } from './nav-keys'
 import { DesktopCornerControls, DesktopLayoutProvider, useLayout } from './components/DesktopBar'
+import { SharedInviteReady } from './components/SharedInviteReady'
 import { ScreenFailed, ScreenGuard } from './components/ScreenGuard'
 import { Sidebar } from './components/Sidebar'
 import { SidebarResize } from './components/SidebarResize'
@@ -42,7 +43,7 @@ import { NameModal } from './components/People'
 import { InviteDialogs, JoinedNotice } from './components/InviteFlow'
 import { useSkin } from './skin'
 import { paintOmarchy, useOmarchy } from './omarchy'
-import { productName } from './brand'
+import { useBrand } from './brand'
 import { onPostgres, serves } from './served'
 import { dropOthersEdits } from './agent-edits'
 import { dropOthersAsked } from './asked-email'
@@ -287,6 +288,7 @@ export function App(): ReactNode {
       <Snowfall />
       <Dialogs />
       <InviteDialogs />
+      <SharedInviteReady />
       <NameModal />
       {/* Settled with updateSettings: not offered where it doesn't answer (served.ts). */}
       {serves('updateSettings') && <LooksWindow />}
@@ -308,6 +310,7 @@ export function App(): ReactNode {
 // Past BOOT_SLOW_MS from the page's start, it says it's taking longer than usual.
 function BootWait(): ReactNode {
   const web = !!(window as { __TUCANO_WEB__?: boolean }).__TUCANO_WEB__
+  const { icon, name, ownIcon } = useBrand()
   const [shown, setShown] = useState(web)
   const [slow, setSlow] = useState(() => performance.now() >= BOOT_SLOW_MS)
   useEffect(() => {
@@ -321,5 +324,5 @@ function BootWait(): ReactNode {
     return () => clearTimeout(t)
   }, [slow])
   if (!shown) return null
-  return <div dangerouslySetInnerHTML={{ __html: bootScreen({ title: L('ui.app.loadingYourTucano', { product: productName() }), slow: L('ui.app.takingLongerThanUsual'), isSlow: slow, fade: !web }) }} />
+  return <div dangerouslySetInnerHTML={{ __html: bootScreen({ title: L('ui.app.loadingYourTucano', { product: name }), slow: L('ui.app.takingLongerThanUsual'), icon: ownIcon ? icon : null, isSlow: slow, fade: !web }) }} />
 }

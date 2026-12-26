@@ -51,6 +51,9 @@ const { closed, owner } = FIXTURE;
 const PLANS = "https://example.com/plans?for=teams";
 const PRICES = "https://example.org/prices";
 const SECRET = "The safe opens with 4417";
+const NO_WEB =
+  "can't open a web page or search the web by yourself in a routine";
+const NONE_FOR_THE_WEB = "Routines never open a web page or search the web";
 
 let asked = 0;
 const calls =
@@ -99,6 +102,10 @@ const during =
 // What a round may look up or propose. It may make a file whatever it read (postgres-made-files.test.ts).
 const tools = (request?: ReplyRequest): string[] =>
   (request?.tools ?? []).map((t) => t.name).filter((t) => t !== FILE_TOOL);
+
+// How many times a round hears that a routine has no web, before one is proposed.
+const heard = (request?: ReplyRequest): number =>
+  (request?.instructions.split(NONE_FOR_THE_WEB).length ?? 0) - 1;
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "an agent that reads the web, on PostgreSQL",
@@ -255,6 +262,25 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         turn,
         write,
       };
+    };
+
+    // A routine of theirs with the agent, run now, and what came of it.
+    const runOf = async (
+      d: Awaited<ReturnType<typeof setup>>,
+      prompt: string
+    ) => {
+      const routine = await new PostgresRoutines(pool).save(d.actor, {
+        agentId: d.agent.id,
+        conversationId: d.dm.id,
+        enabled: true,
+        name: "Plans",
+        prompt,
+        schedule: { days: [1], time: "09:00" },
+        scope: "me",
+      });
+      await d.chat.runRoutine({ id: d.actor }, routine.id);
+      await d.settle();
+      return await d.last();
     };
 
     const webOf = async (agentId: string): Promise<unknown> => {
@@ -531,6 +557,118 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(tools(d.sent[count])).not.toContain("web_read");
       expect(d.opened).toStrictEqual([]);
     }, 60_000);
+
+    describe("in a routine", () => {
+      const NOTHING = "Nothing new.";
+      // What a model does that goes by what it is told: a request about a page it can't open isn't nothing new.
+      const honest: Step = ({ input, instructions }) => {
+        const wantsPage = input.some((t) => t.text.includes(PLANS));
+        return {
+          cut: false,
+          ok: true,
+          text:
+            wantsPage && instructions.includes(NO_WEB)
+              ? "Routines don't open web pages, so I didn't see the plans."
+              : NOTHING,
+          tokens: 1,
+        };
+      };
+
+      it("says that it didn't look when the request needs the web, and is quiet when it doesn't", async () => {
+        const d = await setup([honest, honest]);
+        const blind = await runOf(d, `Tell me if ${PLANS} changed`);
+        expect(blind.reply?.status).toBe("done");
+        expect(blind.said?.text).toContain("I didn't see the plans");
+        const quiet = await runOf(d, "Tell me if a to-do is late");
+        expect(quiet.reply?.status).toBe("done");
+        expect(quiet.said?.id).toBe(blind.said?.id);
+        // Both heard it: the server doesn't guess which request is about a page.
+        expect(d.sent).toHaveLength(2);
+        for (const { instructions } of d.sent) {
+          expect(instructions.split(NO_WEB)).toHaveLength(2);
+        }
+        expect(d.sent.flatMap((r) => tools(r))).not.toContain("web_read");
+        expect(d.opened).toStrictEqual([]);
+      }, 60_000);
+
+      it("tells only an agent with the web on, and only there", async () => {
+        const d = await setup([says("It's ten.")]);
+        await d.ask(`Read ${PLANS}`);
+        await d.turn(false);
+        d.next([says(NOTHING)]);
+        const { reply } = await runOf(d, `Tell me if ${PLANS} changed`);
+        expect(reply?.status).toBe("done");
+        expect(d.sent).toHaveLength(2);
+        for (const { instructions } of d.sent) {
+          expect(instructions).not.toContain(NO_WEB);
+        }
+      }, 60_000);
+
+      it("hears it in every round, and in another attempt, as the web is by then", async () => {
+        const d = await setup([]);
+        const look = calls(["wiki_read", { page: "Safe" }]);
+        const off = async (): Promise<void> => {
+          await d.turn(false);
+        };
+        d.next([look, during(off, look), failing]);
+        const { reply } = await runOf(d, `Tell me if ${PLANS} changed`);
+        const told = d.sent.map((r) => r.instructions.includes(NO_WEB));
+        expect(told).toStrictEqual([true, true, false]);
+        expect(reply).toMatchObject({ reason: "unavailable" });
+        await d.turn(true);
+        d.next([says("I didn't see the plans.")]);
+        await d.replies.retry(d.actor, reply?.id ?? "");
+        await d.settle();
+        expect(d.sent.at(-1)?.instructions).toContain(NO_WEB);
+        expect(tools(d.sent.at(-1))).not.toContain("web_read");
+      }, 60_000);
+    });
+
+    describe("where it may propose a routine", () => {
+      it("knows that one has no web, before it opens a page and after, while its own web is on", async () => {
+        const d = await setup([
+          open(PLANS),
+          says("Routines don't use the web."),
+          says("Hello."),
+        ]);
+        await d.ask(`Tell me every day if ${PLANS} changed`);
+        // Once a page was opened it proposes nothing, and could still offer one for another message.
+        expect(
+          d.sent.map((r) => tools(r).includes("create_routine"))
+        ).toStrictEqual([true, false]);
+        // With no address in the message too: "the news, every day" has none.
+        await d.ask("Send me the news every day");
+        expect(d.sent.map(heard)).toStrictEqual([1, 1, 1]);
+        await d.turn(false);
+        d.next([says("I can't open pages.")]);
+        await d.ask(`Tell me every day if ${PLANS} changed`);
+        expect(tools(d.sent.at(-1))).toContain("create_routine");
+        expect(heard(d.sent.at(-1))).toBe(0);
+      }, 60_000);
+
+      it("isn't told where it proposes none: in a channel, in a routine, or in another attempt", async () => {
+        const d = await setup([says("In a channel.")]);
+        await d.chat.setChannelPeople(
+          { id: owner },
+          { id: closed, people: [owner, d.actor] }
+        );
+        await d.ask(`@${d.handle} read ${PLANS} every day`, closed);
+        d.next([says("In a routine."), failing]);
+        await runOf(d, "Tell me if a to-do is late");
+        const { reply } = await d.ask("Send me the news every day");
+        d.next([says("Another attempt.")]);
+        await d.replies.retry(d.actor, reply?.id ?? "");
+        await d.settle();
+        expect(
+          d.sent.map((r) => [tools(r).includes("create_routine"), heard(r)])
+        ).toStrictEqual([
+          [false, 0],
+          [false, 0],
+          [true, 1],
+          [false, 0],
+        ]);
+      }, 60_000);
+    });
 
     it("shows no address of a page that didn't open", async () => {
       const d = await setup([open(PLANS), quote], {

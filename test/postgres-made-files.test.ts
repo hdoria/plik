@@ -411,7 +411,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       steps = [
         () => makes(),
         async () => {
-          await new AgentMemories(pool).remove(actor, memory.id);
+          await new AgentMemories(pool).remove(actor, { id: memory.id });
           return says("The plan");
         },
       ];

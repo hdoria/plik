@@ -171,7 +171,7 @@ export const TOOL_SPECS: Record<ToolName, FunctionTool> = {
     type: 'function',
     name: 'create_routine',
     description:
-      'Proposes one routine of the person who asked: at the times they set, you answer the same request on your own, here in this conversation. Nothing runs until that person approves the proposal in the app. Each run starts from the request alone, with no earlier messages, files or lookups. Use it only when they ask you for something at a later time or again and again; never more than once per answer.',
+      'Proposes one routine of the person who asked: at the times they set, you answer the same request on your own, here in this conversation. Nothing runs until that person approves the proposal in the app. Each run starts from the request alone and reads by itself what you have here: one connected service, or the wiki, team documents and your skills, or earlier threads of this conversation. It has no earlier messages or files, none of their notes or personal folders, nothing you remember or looked up, and nothing another run read or answered. Use it only when they ask you for something at a later time or again and again; never more than once per answer.',
     parameters: {
       type: 'object',
       properties: {
@@ -564,8 +564,8 @@ export type ToolProposalView = {
   // Exactly the routine that would run.
   | { tool: 'create_routine'; name: string; prompt: string; schedule: Schedule; channelName?: undefined; channelId?: undefined }
   // call: the service's own name for the tool. arguments: exactly what it runs with, as text. ranCode: code
-  // may have run on files sent there, for this answer or for another of the conversation. readOutside: a picture, a PDF or
-  // a web page may have been read, or the web searched, for either.
+  // may have run on files sent there, for this answer or for another of the conversation. readOutside: a picture, a PDF,
+  // a document, a web page or a connected service may have been read, or the web searched, for either.
   | { tool: 'service_propose'; service: string; call: string; arguments: string; ranCode?: true; readOutside?: true; channelName?: undefined; channelId?: undefined }
 )
 

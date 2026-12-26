@@ -870,9 +870,9 @@ export function youOpenInApp(url: string, toolbar?: Color | null): void {
   })()
 }
 
-/** Out of the app, to the browser (or mail). */
-export function youOpenOutside(url: string): void {
-  void Linking.openURL(url).catch(() => {})
+/** Out of the app, to the browser (or mail): whether the phone could. Its own error has the address in it, so it goes no further. */
+export function youOpenOutside(url: string): Promise<boolean> {
+  return Linking.openURL(url).then(() => true, () => false)
 }
 
 export function youCopy(text: string): void {

@@ -20,6 +20,15 @@ import type { EmailSecrets } from "../src/core/postgres/email-secrets";
 import { EmailSignIn } from "../src/core/postgres/email-sign-in";
 import { queueInviteEmail } from "../src/core/postgres/invite-email";
 import { PostgresPeople } from "../src/core/postgres/people";
+import { setEmail } from "../src/core/postgres/person-emails";
+import { Refusal } from "../src/core/postgres/refusal";
+import { transaction } from "../src/core/postgres/transaction";
+import type { Emails } from "../src/server/emails";
+import type {
+  PostgresChatPages,
+  PostgresMethod,
+} from "../src/server/postgres-chat";
+import { servePeople } from "../src/server/postgres-people";
 import { emailWriter } from "../src/server/sign-in-email";
 import type { InviteMail } from "../src/shared/administration";
 import { setLang } from "../src/shared/lang";
@@ -58,6 +67,10 @@ let held: Promise<void> | undefined;
 let count = 0;
 
 const address = (): string => `convite-${randomUUID().slice(0, 8)}@example.com`;
+// A page this file doesn't look at hears of a change.
+const quiet = (): void => {
+  count += 1;
+};
 const mailsTo = (email: string): Mail[] =>
   mails.filter(({ to }) => to === email);
 
@@ -233,6 +246,100 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
       await expect(mailOf(made.id)).resolves.toBeUndefined();
       const list = await admin.invites(FIXTURE.owner);
       expect(list.some((row) => "mail" in row)).toBeFalsy();
+    },
+    LATE
+  );
+
+  it(
+    "makes no invite without a good address where the server sends email",
+    async () => {
+      const strict = new PostgresAdministration(
+        pool,
+        { queue: async (c, p) => await queueInviteEmail(c, secrets, p) },
+        { needsEmail: true }
+      );
+      const open = async (): Promise<number> => {
+        const list = await admin.invites(FIXTURE.owner);
+        return list.length;
+      };
+      const bare = await admin.createInvite(FIXTURE.owner, {
+        name: "Bia Sem Endereço",
+        role: "member",
+      });
+      const before = await open();
+      const asks: [string | undefined, string][] = [
+        [undefined, "email-required"],
+        ["", "email-required"],
+        ["   ", "email-required"],
+        ["sem-arroba", "email-invalid"],
+      ];
+      for (const [email, code] of asks) {
+        const p = {
+          role: "member" as const,
+          ...(email === undefined ? {} : { email }),
+        };
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+        await expect(
+          strict.createInvite(FIXTURE.owner, p)
+        ).rejects.toMatchObject({ code });
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+        await expect(
+          strict.renewInvite(FIXTURE.owner, bare.id, Date.now(), email)
+        ).rejects.toMatchObject({ code });
+      }
+      await expect(open()).resolves.toBe(before);
+
+      // The one made before the rule still opens, and says it is still there.
+      await expect(people.inviteInfo(bare.code)).resolves.toMatchObject({
+        name: "Bia Sem Endereço",
+      });
+      const email = address();
+      const again = await strict.renewInvite(
+        FIXTURE.owner,
+        bare.id,
+        Date.now(),
+        ` ${email.toUpperCase()} `
+      );
+      expect(again.mail).toBe("waiting");
+      await expect(people.inviteInfo(bare.code)).resolves.toStrictEqual({});
+      const list = await admin.invites(FIXTURE.owner);
+      expect(list.find(({ id }) => id === again.id)).toMatchObject({
+        email,
+        name: "Bia Sem Endereço",
+      });
+      // Another link for one that has an address keeps it, and never moves it to another.
+      const kept = await strict.renewInvite(FIXTURE.owner, again.id);
+      await expect(
+        strict.renewInvite(FIXTURE.owner, kept.id, Date.now(), address())
+      ).rejects.toMatchObject({ code: "invalid" });
+      const made = await strict.createInvite(FIXTURE.owner, {
+        email: address(),
+        role: "member",
+      });
+      expect(made.mail).toBe("waiting");
+    },
+    LATE
+  );
+
+  it(
+    "refuses the address of whoever is on the team already, also for another link",
+    async () => {
+      const theirs = address();
+      const who = await colleague();
+      await transaction(
+        pool,
+        async (c) => await setEmail(c, who, theirs, Date.now())
+      );
+      const strict = new PostgresAdministration(pool, undefined, {
+        needsEmail: true,
+      });
+      const bare = await admin.createInvite(FIXTURE.owner, { role: "member" });
+      await expect(
+        strict.createInvite(FIXTURE.owner, { email: theirs, role: "member" })
+      ).rejects.toMatchObject({ code: "email-taken" });
+      await expect(
+        strict.renewInvite(FIXTURE.owner, bare.id, Date.now(), theirs)
+      ).rejects.toMatchObject({ code: "email-taken" });
     },
     LATE
   );
@@ -737,6 +844,49 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
       };
       await expect(read(admin)).resolves.toStrictEqual(["sent", "waiting"]);
       await expect(read(silent)).resolves.toStrictEqual(["sent", "failed"]);
+    },
+    LATE
+  );
+
+  it.each<[string, Pick<Emails, "invites"> | undefined, string]>([
+    ["with no public address to put in a message", {}, "email-required"],
+    ["not at all", undefined, "made"],
+  ])(
+    "asks for whom it is by whether the server sends email: %s",
+    async (_what, sends, said) => {
+      const served = new Map<string, PostgresMethod>();
+      servePeople(
+        // oxlint-disable-next-line no-unsafe-type-assertion -- what servePeople asks of the pages
+        {
+          peopleChanged: quiet,
+          register: (method: string, answer: PostgresMethod) => {
+            served.set(method, answer);
+          },
+          tell: quiet,
+        } as unknown as PostgresChatPages,
+        pool,
+        undefined,
+        undefined,
+        sends
+      );
+      const answer = async (): Promise<string | undefined> => {
+        try {
+          await served.get("invitePerson")?.({
+            now: Date.now(),
+            params: { role: "member" },
+            person: {
+              about: "",
+              id: FIXTURE.owner,
+              name: "Ana",
+              role: "owner",
+            },
+          });
+          return "made";
+        } catch (error) {
+          return error instanceof Refusal ? error.code : String(error);
+        }
+      };
+      await expect(answer()).resolves.toBe(said);
     },
     LATE
   );

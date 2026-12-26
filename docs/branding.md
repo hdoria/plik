@@ -79,7 +79,7 @@ The app keeps its light, dark and automatic themes. The brand changes the accent
 
 A brand's colors dress Paper, the look everyone starts in. Someone who picks [another look](postgres-administration.md#your-display-preferences) sees that look's colors instead, on their own account only. The name and the icon stay the company's in every look.
 
-The icon sits on a light plate on the pairing, no-access and invite pages, so a dark logo stays visible in the dark.
+The icon sits on a light plate on the pairing, no-access and invite pages, so a dark logo stays visible in the dark. The opening screen, shown while the app loads, has it on the same plate; without an `icon` in `brand.json`, it shows the toucan.
 
 ## Try it
 
@@ -140,7 +140,7 @@ These answer before sign-in, since an invite and a pairing page need them:
 
 | Address | What |
 |---|---|
-| `/brand.json` | The public brand: `name`, `shortName`, `custom`, `theme`, `icon`, `support`, `legal`, `product`. |
+| `/brand.json` | The public brand: `name`, `shortName`, `custom`, `theme`, `icon`, `ownIcon` (the icon is the company's, not the product's), `support`, `legal`, `product`. |
 | `/brand.css` | The app's CSS variables for the brand, empty for the native theme. |
 | `/brand/icon.png` | The company's icon, or the product's. |
 | `/brand/legal/terms`, `/privacy`, `/vendors` | The documents, as plain text in a sandbox. |

@@ -90,7 +90,11 @@ export function AgentMemories({ shelf, named }: { shelf: MemoryShelf; named: boo
       {removing !== null ? (
         <Confirm
           title={t('Apagar esta memória?')}
-          message={t('Não dá pra desfazer.')}
+          message={shelf.changedSince
+            ? shelf.changedByYou
+              ? t('Uma mudança que você fez antes nesta memória foi salva, e ela não foi apagada. Agora ela diz: “%@”. Não dá pra desfazer.', removing.text)
+              : t('%@ mudou esta memória depois que você a abriu, e ela não foi apagada. Agora ela diz: “%@”. Não dá pra desfazer.', store.name(removing.by), removing.text)
+            : t('Não dá pra desfazer.')}
           action={t('Apagar de vez')}
           destructive
           onDismiss={() => { shelf.removing = null; }}
@@ -129,11 +133,12 @@ function Line({ store, m, named }: { store: Store; m: AgentMemory; named: boolea
 /** New words for a memory. Saved as it is, one out of use goes back to use. */
 function AgentMemoryEditor({ shelf, memory, onDismiss }: { shelf: MemoryShelf; memory: AgentMemory; onDismiss: () => void }) {
   const store = useStore();
+  const T = useTheme();
   const haptics = rememberHaptics();
   const [text, setText] = useState(memory.text);
   const [error, setError] = useState<string | null>(null);
 
-  // Closes once the server kept it; a refusal or no connection shows here, with the text still typed.
+  // Closes once the server kept it; a refusal, someone else's change or no connection shows here, with the text still typed.
   const save = () => {
     setError(null);
     store.launch(async () => {
@@ -154,12 +159,27 @@ function AgentMemoryEditor({ shelf, memory, onDismiss }: { shelf: MemoryShelf; m
       title={t('Editar memória')}
       dirty={text !== memory.text}
       busy={shelf.busy(memory.id)}
-      confirm={t('Salvar')}
+      confirm={shelf.gone ? null : t('Salvar')}
       confirmEnabled={text.trim().length > 0}
       onConfirm={save}
     >
       <FormColumn>
-        <FormSection footer={memory.used ? null : t('Para usar de novo, edite e salve: quem lê a conversa agora poderá ler esta memória.')}>
+        {shelf.gone ? (
+          <View accessibilityLiveRegion="polite" style={{ alignSelf: 'stretch' }}>
+            <FormError text={t('Esta memória foi apagada e não dá mais para mudá-la. O seu texto continua aqui para você copiar.')} />
+          </View>
+        ) : null}
+        {shelf.changedSince ? (
+          <View accessibilityLiveRegion="polite" style={{ alignSelf: 'stretch', gap: 18 }}>
+            <FormError
+              text={shelf.changedByYou
+                ? t('Uma mudança que você fez antes nesta memória foi salva. A de agora não foi, e o seu texto continua aqui. Salvar de novo troca o texto de agora pelo seu:')
+                : t('%@ mudou esta memória depois que você a abriu. Nada foi salvo, e o seu texto continua aqui. Salvar de novo troca o texto de agora pelo seu:', store.name(memory.by))}
+            />
+            <FormSection><Text selectable style={[body(15), { color: T.text, paddingVertical: 12 }]}>{memory.text}</Text></FormSection>
+          </View>
+        ) : null}
+        <FormSection footer={memory.used || shelf.gone ? null : t('Para usar de novo, edite e salve: quem lê a conversa agora poderá ler esta memória.')}>
           <FormField value={text} onValueChange={setText} placeholder={t('Texto da memória')} maxLength={AGENT_MEMORY_LIMIT} singleLine={false} minLines={3} maxLines={10} />
         </FormSection>
         {error !== null ? <FormError text={error} /> : null}

@@ -6,7 +6,7 @@ import Foundation
 
 /// How a service signs in: with nothing, with a token, or at its own page. `unknown`: a word of a newer server's
 /// that this app hasn't met; it says so of that service, and the others go on.
-public enum ConnectionAuth: String, Sendable { case oauth, token, none, unknown }
+public enum ConnectionAuth: String, Decodable, Sendable { case oauth, token, none, unknown }
 /// What one agent may do with a service.
 public enum ConnectionLevel: String, Codable, CaseIterable, Sendable { case none, read, write }
 
@@ -243,6 +243,15 @@ public enum ServiceTarget: Equatable, Sendable {
         }
     }
 
+    /// Whether connecting is expected to go through the service's own page: said before the tap, which opens it.
+    public func atItsPage(_ typed: [String: String]) -> Bool {
+        switch self {
+        case .address: (typed["auth"] ?? ConnectionAuth.oauth.rawValue) == ConnectionAuth.oauth.rawValue
+        case .service(let s): s.auth == .oauth
+        case .again(let c, _): c.auth == .oauth
+        }
+    }
+
     /// The parameters of `connectService`, or of `reconnectService` for one that is there.
     public func params(_ typed: [String: String]) -> [String: JSON] {
         func value(_ id: String) -> JSON { .string(typed[id] ?? "") }
@@ -303,13 +312,66 @@ public enum ConnectOutcome: Decodable, Equatable, Sendable {
 /// A service's sign-in page, when it may be opened: on https, with no user or password in it (the server's own
 /// rule), and with nothing a browser would read as another place than the one shown.
 public struct SignInPage: Equatable, Sendable {
+    /// As the server gave it: the system may write a sign of its own in the address (`|` is `%7C`).
+    public let page: String
     public let url: URL
     public let host: String
 
     public init?(_ page: String) {
         guard page.range(of: #"\A[hH][tT][tT][pP][sS]://[A-Za-z0-9.-]+(:[0-9]{1,5})?([/?#][!-\[\]-~]*)?\z"#, options: .regularExpression) != nil, let url = URL(string: page) else { return nil }
+        self.page = page
         self.url = url
         host = page.dropFirst("https://".count).prefix { !"/?#".contains($0) }.lowercased()
+    }
+}
+
+/// From the tap on Connect to the service's page. One ask at a time, from the tap and not from the next drawing, and its
+/// answer opens the page once: by itself, and only while who asked is still at that form and may still connect services.
+/// The address has a code that works once, so it isn't kept here, and nothing says it.
+@MainActor
+public final class PageOpening {
+    /// What to show, and which page to open now.
+    public struct Answer: Equatable, Sendable {
+        public let out: ConnectOutcome
+        public let opens: SignInPage?
+    }
+
+    private var turn = 0
+    private var busy = false
+    public init() {}
+
+    /// Nil: one is on its way, or already had its answer. It starts over with `leave`.
+    public func ask() -> Int? {
+        guard !busy else { return nil }
+        busy = true
+        turn += 1
+        return turn
+    }
+
+    /// The form closed, or is of another service now: what was asked opens and says nothing any more.
+    public func leave() {
+        turn += 1
+        busy = false
+    }
+
+    /// Nil: there is nothing to show or to open. `out` is nil when the Store let the answer go.
+    public func answered(_ turn: Int, _ out: ConnectOutcome?, manages: Bool) -> Answer? {
+        guard busy, turn == self.turn else { return nil }
+        guard let out, manages else {
+            leave()
+            return nil
+        }
+        // Answered: only one that asks for more may go up again from this form.
+        if out == .needsApp { busy = false } else { self.turn += 1 }
+        guard case .page(let page, _) = out else { return Answer(out: out, opens: nil) }
+        return Answer(out: out, opens: SignInPage(page))
+    }
+
+    /// It was refused, or nobody knows how it ended: whether to say so there.
+    public func failed(_ turn: Int) -> Bool {
+        guard busy, turn == self.turn else { return false }
+        busy = false
+        return true
     }
 }
 
@@ -355,6 +417,8 @@ public struct ServiceForm: Equatable, Sendable {
     public private(set) var asksApp: Bool
     public private(set) var missingApp = false
     public private(set) var waited: WaitedSignIn?
+    /// The phone opened no browser for that page.
+    public private(set) var unopened = false
 
     public init(_ target: ServiceTarget?) {
         self.target = target
@@ -365,7 +429,13 @@ public struct ServiceForm: Equatable, Sendable {
         if out == .needsApp { missingApp = asksApp; asksApp = true; return }
         typed = [:]
         missingApp = false
+        unopened = false
         if case .page(let page, let id) = out { waited = WaitedSignIn(page: page, signIn: id, since: now) }
+    }
+
+    /// What the phone did with a page. Of another than the one waited for, it says nothing here.
+    public mutating func shown(_ page: String, _ opened: Bool) {
+        if waited?.page == page { unopened = !opened }
     }
 }
 
@@ -504,6 +574,7 @@ public struct CatalogService: Decodable, Identifiable, Equatable, Sendable {
     public let name: String
     public let category: String
     public let about: String
+    public let auth: ConnectionAuth
     public let fields: [ServiceField]
     public let app: String? // signs in with an app the company makes there: whose guide says how
     public let warning: String? // said before connecting: its data goes through someone else's servers

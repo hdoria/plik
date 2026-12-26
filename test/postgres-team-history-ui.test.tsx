@@ -152,8 +152,8 @@ test('says what may have run or been read before what an agent asked of a servic
   expect(said[0]).toContain(what)
   expect(said[0]).not.toContain(`${what} (`)
   expect(said[1]).toContain(`${what} (um agente pode ter rodado código antes do pedido)`)
-  expect(said[2]).toContain(`${what} (um agente pode ter lido uma imagem, um PDF ou uma página da web antes do pedido)`)
-  const both = '(um agente pode ter rodado código e lido arquivos ou páginas da web antes do pedido)'
+  expect(said[2]).toContain(`${what} (um agente pode ter lido um arquivo, um documento, uma página da web ou um serviço conectado antes do pedido)`)
+  const both = '(um agente pode ter rodado código e lido arquivos, documentos, páginas da web ou um serviço conectado antes do pedido)'
   expect(said[3]).toContain(`${what} ${both}`)
   expect(said[4]).toContain(`${L('ui.teamHistory.withOwnWords', { what })} ${both}`)
 })
@@ -232,6 +232,23 @@ it('keeps ids and arbitrary details out of the text, even for unknown events or 
   expect(log()!.textContent).toContain(L('ui.people.someone2'))
   expect(log()!.textContent).toContain(L('ui.teamHistory.changedRoles', { who: L('ui.people.someone') }))
   expect(log()!.textContent).toContain(L('ui.teamHistory.renewed'))
+})
+
+test('says why the link for several people stopped, and who joined by it', async () => {
+  const about = [
+    ['shared_invite.created', undefined, 'sharedInviteCreated'],
+    ['shared_invite.closed', { reason: 'off' }, 'sharedInviteClosed'],
+    ['shared_invite.closed', undefined, 'sharedInviteClosed'],
+    ['shared_invite.closed', { reason: 'replaced' }, 'sharedInviteReplaced'],
+    ['shared_invite.closed', { reason: 'person-gone' }, 'sharedInviteStoppedPersonGone'],
+    ['shared_invite.closed', { reason: 'maker' }, 'sharedInviteStoppedMaker'],
+    ['person.joined', { role: 'member', shared: true }, 'joinedBySharedInvite']
+  ] as const
+  activity.mockResolvedValueOnce(about.map(([kind, detail], i) => ({ ...entry, id: String(i), kind, detail })))
+  await open()
+  for (const [i, said] of about.entries()) {
+    expect(rows()[i]?.textContent).toContain(L(`ui.teamHistory.${said[2]}`, { role: 'member' }))
+  }
 })
 
 it('says what happened to team documents and routines and offers their filters', async () => {

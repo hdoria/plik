@@ -18,6 +18,8 @@ vi.mock('../src/renderer/src/store', async (original) => {
   const real = await original<typeof import('../src/renderer/src/store')>()
   return { ...real, useStore: <T,>(select: (s: State) => T): T => select(fake), getState: () => fake, updateSettings: vi.fn(), navigate: vi.fn(), setTab: vi.fn(), toast: vi.fn() }
 })
+const used = vi.fn<(feature: string) => void>()
+vi.mock(import('../src/renderer/src/usage'), async (original) => ({ ...(await original()), used }))
 const store = await import('../src/renderer/src/store')
 const { createRoot } = await import('react-dom/client')
 const { looksDue, LooksWindow, LOOKS_AFTER_MS } = await import('../src/renderer/src/components/Looks')
@@ -94,6 +96,30 @@ describe('trying the looks on', () => {
     expect(worn()).toBe('olinda')
     expect(button('Ficar com Olinda')).toBeTruthy()
     expect(store.updateSettings).not.toHaveBeenCalled()
+  })
+
+  it('wears each one the arrows go to, without saving it', async () => {
+    await show(state())
+    await wait(LOOKS_AFTER_MS)
+    const key = Object.assign(new window.Event('keydown', { bubbles: true, cancelable: true }), { key: 'ArrowRight' })
+    await act(async () => {
+      document.querySelector('.looks [role="radio"][aria-checked="true"]')!.dispatchEvent(key)
+    })
+    expect(worn()).toBe('praia')
+    expect(store.updateSettings).not.toHaveBeenCalled()
+  })
+
+  it('counts once that looks were tried, however many the arrows or the clicks go through', async () => {
+    await show(state())
+    await wait(LOOKS_AFTER_MS)
+    expect(used).not.toHaveBeenCalled()
+    const [mata, praia, ipe] = document.querySelectorAll('.looks .skins__one')
+    await click(ipe!)
+    await click(praia!)
+    await click(mata!)
+    expect(used.mock.calls).toStrictEqual([['look_try']])
+    await click(button('Ficar com Mata'))
+    expect(used.mock.calls).toStrictEqual([['look_try'], ['look_keep']])
   })
 
   it('melts one look into the next, and picking another before it ends breaks nothing', async () => {

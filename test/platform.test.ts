@@ -344,10 +344,9 @@ it.skipIf(process.platform !== 'win32')('opens a sign-in console that works from
   mkdirSync(dir, { recursive: true })
   const marker = join(dir, 'ran.txt')
   openWindowsConsole(join(dir, 'login.cmd'), ['echo %TUCANO_HOME%> "%TUCANO_MARK%"', 'exit'], { TUCANO_HOME: dir, TUCANO_MARK: marker })
-  for (let i = 0; i < 40 && !existsSync(marker); i++) await new Promise((r) => setTimeout(r, 250))
-  expect(existsSync(marker)).toBe(true)
-  // The console wrote the folder in its code page; the folder itself was found, accents and all.
-  expect(readFileSync(marker, 'latin1').trim().length).toBeGreaterThan(0)
+  // The console makes the file before it writes in it. It writes the folder in its code page; the folder itself was
+  // found, accents and all.
+  await expect.poll(() => readFileSync(marker, 'latin1').trim().length, { interval: 250, timeout: 15_000 }).toBeGreaterThan(0)
 }, 20_000)
 
 describe("Chrome's keyring on a server", () => {

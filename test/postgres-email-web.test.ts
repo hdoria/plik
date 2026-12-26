@@ -17,7 +17,7 @@ import { fakeSmtp } from "./helpers/fake-smtp";
 import type { FakeMail, FakeSmtp } from "./helpers/fake-smtp";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { losingDoor } from "./helpers/lost-answer";
-import { waitFor } from "./helpers/postgres-page";
+import { openPage, waitFor } from "./helpers/postgres-page";
 
 const LATE = 120_000;
 const SHOTS = process.env.EMAIL_SHOTS ?? "";
@@ -27,6 +27,8 @@ const ANA_NEW = "ana@pomar.example.com";
 const ANA_NEXT = "prado@pomar.example.com";
 const BIA = "bia@example.com";
 const CAIO = "caio@example.com";
+// He comes in by the link, which proves no address, and confirms another.
+const CAIO_INVITED = "caio.reis@pomar.example.com";
 const DUDA = "duda@example.com";
 const EVA = "eva@example.com";
 const FABIO = "fabio@example.com";
@@ -272,7 +274,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         headers: { accept: "text/html" },
       });
       expect(page.status).toBe(401);
-      expect(page.headers.get("cache-control")).toBe("no-store");
+      expect(page.headers.get("cache-control")).toBe("no-store, no-transform");
       expect(page.headers.get("content-security-policy")).toMatch(
         /default-src 'none'/u
       );
@@ -521,6 +523,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await desk.getByText("Bia Lima").first().waitFor();
 
       await desk.getByRole("button", { name: "Convidar" }).first().click();
+      await form.locator("input[type=email]").fill(CAIO_INVITED);
       await form.locator("select").selectOption("all");
       await form.getByRole("button", { name: "Criar convite" }).click();
       await desk.locator(".invite-ready").waitFor();
@@ -946,6 +949,76 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
   );
 
   it(
+    "makes no invite without an email, from the page or an older app",
+    async () => {
+      const desk = await ownerPage();
+      await desk.getByRole("button", { name: "Pessoas e papéis" }).click();
+      const invite = desk.getByRole("button", {
+        exact: true,
+        name: "Convidar",
+      });
+      await invite.click();
+      const dialog = desk.getByRole("dialog");
+      const field = dialog.locator("input[type=email]");
+      await expect(
+        field.evaluate((at) => at === document.activeElement)
+      ).resolves.toBeTruthy();
+      const alert = dialog.getByRole("alert");
+      await desk.keyboard.press("Enter");
+      await alert.getByText("Informe o e-mail de quem você está").waitFor();
+      await shoot(desk, "invite-no-email");
+      await field.fill(ANA_NEW);
+      await desk.keyboard.press("Enter");
+      await alert.getByText("Esse e-mail já está em uso.").waitFor();
+      await desk.setViewportSize({ height: 780, width: 360 });
+      await shoot(desk, "phone-invite-taken");
+      await desk.setViewportSize({ height: 860, width: 1280 });
+      await field.fill("ines@example.com");
+      await desk.keyboard.press("Enter");
+      await dialog.getByText("Convite pronto").first().waitFor();
+
+      // What an older app sends, and the invites it made before the rule.
+      await server.admin.query(
+        `INSERT INTO invites (hash, role, name, created_by, created_at, expires_at)
+         SELECT 'old-one', 'member', 'Rui Antigo', id, 1, 9999999999999 FROM people WHERE role = 'owner'`
+      );
+      const cookies = await desk.context().cookies();
+      const older = await openPage(server.url, {
+        cookie: cookies.map(({ name, value }) => `${name}=${value}`).join("; "),
+      });
+      const asks = older.call;
+      await expect(
+        asks("invitePerson", { name: "Sem", role: "member" })
+      ).rejects.toThrow("Informe o e-mail de quem você está convidando.");
+      await expect(
+        asks("invitePerson", { email: "sem@", role: "member" })
+      ).rejects.toThrow("Digite um e-mail válido.");
+      await expect(asks("renewInvite", { id: "old-one" })).rejects.toThrow(
+        "Cancele e convide a pessoa de novo"
+      );
+      older.close();
+      const { rows } = await server.admin.query<{ name: string | null }>(
+        "SELECT name FROM invites WHERE used_at IS NULL AND revoked_at IS NULL AND (email IS NULL OR email = 'ines@example.com') ORDER BY created_at"
+      );
+      expect(rows).toStrictEqual([{ name: "Rui Antigo" }, { name: null }]);
+
+      // The page asks it for the address instead.
+      await desk.reload();
+      await desk.getByRole("button", { name: "Pessoas e papéis" }).click();
+      const row = desk
+        .locator(".people-roles__invite")
+        .filter({ hasText: "Rui Antigo" });
+      await row.getByRole("button", { name: "Gerar outro link" }).click();
+      await shoot(desk, "invite-asks-email");
+      await field.fill("rui.antigo@example.com");
+      await desk.keyboard.press("Enter");
+      await dialog.getByText("Convite pra Rui Antigo").first().waitFor();
+      await row.getByText("rui.antigo@example.com").waitFor();
+    },
+    LATE
+  );
+
+  it(
     "offers no email without an SMTP server, and won't start with half of one",
     async () => {
       await server.stop();
@@ -967,7 +1040,14 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       // Who is already in stays in, and is offered no address to set.
       const desk = await ownerPage();
       await desk.getByRole("button", { name: "Pessoas e papéis" }).click();
-      await desk.getByRole("button", { name: "Convidar" }).waitFor();
+      await desk.getByRole("button", { name: "Convidar" }).click();
+      const dialog = desk.getByRole("dialog");
+      await expect(dialog.locator("input[type=email]").count()).resolves.toBe(
+        0
+      );
+      await dialog.getByRole("button", { name: "Criar convite" }).click();
+      await dialog.getByText("Convite pronto").first().waitFor();
+      await desk.keyboard.press("Escape");
       await expect(
         desk.locator('[data-testid="my-email"]').count()
       ).resolves.toBe(0);

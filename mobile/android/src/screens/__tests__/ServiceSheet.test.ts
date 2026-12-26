@@ -4,7 +4,7 @@ import type { ConnectOutcome } from '../../core/Connections'
 import { ServiceSheet } from '../Connectors'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, opened: [] as string[], begun: [] as string[] }))
+const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, opened: [] as string[], opens: true, begun: [] as string[] }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => named('ScrollView', 'Text', 'View'))
@@ -19,12 +19,15 @@ vi.mock('../Advanced', () => ({}))
 vi.mock('../YouForms', () => ({
   ...named('YouAction', 'YouBarMenu', 'YouDivider', 'YouErrorLine', 'YouField', 'YouList', 'YouLoading', 'YouMenuItem', 'YouPicker', 'YouRow', 'YouRows', 'YouSearchField', 'YouSection', 'YouSpinner', 'YouText', 'YouUnavailable'),
   youCopy: () => {},
-  youOpenOutside: (url: string) => phone.opened.push(url),
+  youOpenOutside: async (url: string) => { phone.opened.push(url); return phone.opens },
   youWords: String,
 }))
 
-type More = Piece['props'] & { secret?: boolean; text?: string; onChange?: (v: string) => void; onSelect?: (v: string) => void; confirm?: string | null }
+type More = Piece['props'] & { secret?: boolean; text?: string; onChange?: (v: string) => void; onSelect?: (v: string) => void; confirm?: string | null; onClosing?: () => void; accessibilityLiveRegion?: string }
 const PAGE = 'https://linear.app/oauth?state=s1'
+const AHEAD = 'Você entra na página do serviço, que abre no navegador. Use uma conta que tenha só o que os agentes precisam.'
+const UNSAFE = 'O serviço deu uma página de entrada que não é um endereço https seguro, então o app não abre. Nada foi conectado.'
+const UNOPENED = 'Não consegui abrir o navegador do celular. Toque em “Abrir a página de entrada” para tentar de novo.'
 const LATE = 'O prazo de 10 minutos para entrar passou.'
 let out: ConnectOutcome
 let sent: unknown[]
@@ -36,6 +39,17 @@ const fields = (): { secret: boolean | undefined; value: string | undefined; onC
   shown().filter((p) => p.type === 'YouField').map(({ props }) => ({ secret: props.secret, value: props.value, onChange: props.onChange! }))
 const tap = (title: string): void => shown().find(({ props }) => props.title === title)!.props.onClick!()
 const settled = async (): Promise<void> => { for (let i = 0; i < 10; i++) await Promise.resolve() }
+const sheet = (): More => shown().find((p) => p.type === 'Sheet')!.props
+/** The server's answers wait here to be brought. */
+const held = (): { bring: (out: ConnectOutcome | null) => void; fail: (why: string) => void }[] => {
+  const answers: { bring: (out: ConnectOutcome | null) => void; fail: (why: string) => void }[] = []
+  phone.store.connect = (_: unknown, typed: unknown) => {
+    sent.push(typed)
+    return new Promise((bring, no) => answers.push({ bring, fail: (why) => no(why) }))
+  }
+  return answers
+}
+const signIn: ConnectOutcome = { kind: 'page', page: PAGE, signIn: 'i1' }
 /** Asks to connect by the address, with a key typed in. */
 const ask = async (): Promise<void> => {
   tap('Conectar pelo endereço')
@@ -52,10 +66,12 @@ beforeEach(() => {
   sent = []
   closed = 0
   phone.opened = []
+  phone.opens = true
   phone.begun = []
   phone.store = {
     server: { id: 'ana' },
     changingConnection: () => false,
+    managesConnections: true,
     connections: { callback: '', signedIn: [], refused: [] },
     refusedSignIn: null,
     launch: (work: () => Promise<unknown>) => void work(),
@@ -73,11 +89,112 @@ describe('connecting a service', () => {
     expect(fields().map((f) => f.secret)).toEqual([false, false, true, false, true])
   })
 
-  test('opens the page it shows, and only when asked', async () => {
+  test('says before the tap that the page is the service\'s, and only where that is how one signs in', () => {
+    tap('Conectar pelo endereço')
+    expect(sheet().confirm).toBe('Conectar')
+    expect(texts()).toContain(AHEAD)
+    shown().find((p) => p.type === 'YouPicker')!.props.onSelect!('token')
+    expect(texts()).not.toContain(AHEAD)
+  })
+
+  test('opens the page as soon as it is known, and keeps the way to open it again', async () => {
+    const answers = held()
     await ask()
     expect(phone.opened).toEqual([])
+    answers[0]!.bring(signIn)
+    await settled()
+    expect(phone.opened).toEqual([PAGE])
     expect(texts().join()).toContain('linear.app')
     tap('Abrir a página de entrada')
+    expect(phone.opened).toEqual([PAGE, PAGE])
+  })
+
+  test('asks once and opens once for two taps before the next drawing', async () => {
+    const answers = held()
+    tap('Conectar pelo endereço')
+    const { onConfirm } = sheet()
+    onConfirm!()
+    onConfirm!()
+    await settled()
+    expect(sent).toHaveLength(1)
+    answers[0]!.bring(signIn)
+    await settled()
+    // Nor once the page came, from the drawing before it.
+    onConfirm!()
+    await settled()
+    expect([sent.length, phone.opened]).toEqual([1, [PAGE]])
+  })
+
+  test('opens nothing by itself while it waits, back from the browser or not', async () => {
+    await ask()
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(60_000)
+      phone.store.connections = { callback: '', signedIn: [], refused: [] }
+      shown()
+      await settled()
+    }
+    expect(phone.opened).toEqual([PAGE])
+  })
+
+  test.each<[string, () => void]>([
+    ['begins to close', () => sheet().onClosing!()],
+    ['is closed', () => sheet().onDismiss!()],
+    ['goes back to the services', () => sheet().onCancel!()],
+    ['leaves the screen', () => { onScreen(null) }],
+    ['is of who lost the right', () => { phone.store.managesConnections = false }],
+  ])('opens nothing when it %s before the page is known', async (_, leave) => {
+    const answers = held()
+    await ask()
+    leave()
+    answers[0]!.bring(signIn)
+    await settled()
+    expect([phone.opened, phone.begun]).toEqual([[], []])
+    expect(texts()).not.toContain('Esperando você entrar…')
+  })
+
+  test('says nothing of one left behind in the form of the next', async () => {
+    const answers = held()
+    await ask()
+    sheet().onCancel!()
+    tap('Conectar pelo endereço')
+    answers[0]!.fail('Not that one.')
+    await settled()
+    expect(texts()).not.toContain('Not that one.')
+  })
+
+  test('says why it opens no address but a safe one', async () => {
+    out = { kind: 'page', page: 'http://linear.app/oauth?state=s1', signIn: 'i1' }
+    await ask()
+    expect(texts()).toContain(UNSAFE)
+    expect([phone.opened, phone.begun]).toEqual([[], []])
+    expect(shown().some(({ props }) => props.title === 'Abrir a página de entrada')).toBe(false)
+  })
+
+  test('says aloud when the phone opens no browser, with the way to try again', async () => {
+    phone.opens = false
+    await ask()
+    const said = shown().find(({ props }) => props.text === UNOPENED)
+    expect(said?.within.some(({ props }) => (props as More).accessibilityLiveRegion === 'assertive')).toBe(true)
+    phone.opens = true
+    tap('Abrir a página de entrada')
+    await settled()
+    expect(texts()).not.toContain(UNOPENED)
+    expect(phone.opened).toEqual([PAGE, PAGE])
+  })
+
+  test('says a lost answer as the doubt it is, and may be asked again', async () => {
+    const answers = held()
+    const DOUBT = 'Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.'
+    await ask()
+    answers[0]!.fail(DOUBT)
+    await settled()
+    expect(texts()).toContain(DOUBT)
+    expect(texts()).not.toContain('A entrada foi recusada. Nada foi conectado.')
+    expect(phone.opened).toEqual([])
+    sheet().onConfirm!()
+    await settled()
+    answers[1]!.bring(signIn)
+    await settled()
     expect(phone.opened).toEqual([PAGE])
   })
 

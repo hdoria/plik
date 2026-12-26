@@ -143,9 +143,10 @@ function Access({ connection: c }: { connection: ConnectionView }): ReactNode {
 function Tools({ connection: c }: { connection: ConnectionView }): ReactNode {
   const [open, setOpen] = useState(false);
   const [tools, setTools] = useState<ConnectionTool[] | null>(null);
-  const [unread, setUnread] = useState(false);
+  const [lost, setLost] = useState(0);
   const [tries, setTries] = useState(0);
   const { checkedAt, id } = c;
+  const title = L("ui.connections.tools", { reads: c.reads, writes: c.writes });
   useEffect(() => {
     let live = open;
     const read = async (): Promise<void> => {
@@ -153,11 +154,11 @@ function Tools({ connection: c }: { connection: ConnectionView }): ReactNode {
         const found = await call("connectionTools", { id });
         if (live) {
           setTools(found);
-          setUnread(false);
+          setLost(0);
         }
       } catch {
         if (live) {
-          setUnread(true);
+          setLost((n) => n + 1);
         }
       }
     };
@@ -176,23 +177,21 @@ function Tools({ connection: c }: { connection: ConnectionView }): ReactNode {
         setOpen(e.currentTarget.open);
       }}
     >
-      <summary>
-        {L("ui.connections.tools", { reads: c.reads, writes: c.writes })}
-      </summary>
+      <summary>{title}</summary>
       <p className="muted small">{L("ui.connections.toolsHint")}</p>
       {c.leftOut > 0 && (
         <p className="muted small">
           {L("ui.connections.leftOut", { n: c.leftOut })}
         </p>
       )}
-      {unread && (
-        <LoadFailed
-          retry={() => {
-            setTries((n) => n + 1);
-          }}
-        />
-      )}
-      {tools === null && !unread && (
+      <LoadFailed
+        lost={lost}
+        name={title}
+        retry={() => {
+          setTries((n) => n + 1);
+        }}
+      />
+      {tools === null && lost === 0 && (
         <p className="muted small" role="status">
           {L("ui.account.loading")}
         </p>

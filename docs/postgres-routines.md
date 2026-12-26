@@ -39,7 +39,7 @@ A shared routine has two people: whoever saved it last wrote the request, and Ru
 
 The server checks all of this at every run, before each call to the provider and before posting. If a source or someone's access goes meanwhile, the answer isn't posted. Nothing a run read is kept for the next one. Its answer goes in a thread under its own request, and a run in a channel takes only the recent messages outside threads, so the next one doesn't get that answer. Nor can it look that thread up: a [search](postgres-agents.md#looking-up-an-earlier-thread) finds only threads that a person opened.
 
-A run offers nothing else: no proposal, question, file, [script](agent-computers.md) or [web page](adr/0018-paginas-da-web.md), since nobody is there to approve or to answer. A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
+A run offers nothing else: no proposal, question, file, [script](agent-computers.md) or [web page](adr/0018-paginas-da-web.md), and no web search, since nobody is there to approve or to answer. An agent that has [the web on](postgres-agents.md#reading-a-web-page) is [told so](#a-request-that-needs-the-web). A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
 
 ### What its page says
 
@@ -72,6 +72,8 @@ The [decision](adr/0011-conectores-remotos.md#rotinas) says why a routine may re
 
 A routine that looks at something every hour mostly finds nothing. Each run is told to answer only "Nothing new." then, in the server's language, and an answer that is only that ends the run without a message. Nobody who follows the routine gets a notice or an unread marker. The request says "Nothing new." under it, for everyone who reads it, at once and when they open the conversation later. The routines page shows the same for that run.
 
+In the page's conversation, runs in a row of the same routine that ended this way on the same day are one line: how many, and from when to when. It opens to each run with its time, and each run to its request. The phone apps show each request. A run that answered, failed or has a thread stays whole, between two lines. Opening one of them from the routines page or from Usage and limits opens the line on it.
+
 The mark says that the run ended with nothing new, and not what it read, where, or for whom.
 
 Anything more than the phrase is an answer and is posted as any other. These never end quietly:
@@ -83,9 +85,40 @@ Anything more than the phrase is an answer and is posted as any other. These nev
 
 A quiet run passes the same checks as an answer about to be posted. If someone lost access, a source went or the agent left the channel meanwhile, the run ends without the mark. If a wiki page it read was edited meanwhile, it [reads the page again](postgres-agents.md#a-page-edited-meanwhile) first. It counts in the agent's usage, and Usage and limits lists it as any other run, for whoever reads the request there, and opens that request.
 
-What the server doesn't tell apart from nothing new: a source taken from the agent, a document in a folder that not everyone in the channel reads, a service that is ready and has no tool that only reads, and one that the run was offered and never asked for. [The routine's page](#what-its-page-says) says what it can look up by itself now.
+What the server doesn't tell apart from nothing new: a skill or an earlier thread that the agent can't open any more, a document in a folder that no run got anything from, a service that is ready and has no tool that only reads, one that the run was offered and never asked for, and the web, for a request that needs it. [The routine's page](#what-its-page-says) says what it can look up by itself now.
 
 The phrase is recognized in Portuguese, English and Turkish, whatever the case, accents or punctuation (`isNoNews` in `src/shared/routine-news.ts`). An agent whose instructions ask it to always report something still does.
+
+### A request that needs the web
+
+"Read https://example.com/prices and tell me what changed" gets an answer from an agent that opens web pages when a person writes it, and never in a routine. So each run of an agent with its web on is told that it can't open a page or search there by itself, and to say so if the request needs that and no [connected service](#connected-services) of the run gets it (`ROUTINE_WEB_RULE` in `src/core/postgres/web-use.ts`). An agent without the web isn't told: it can't open pages in a conversation either.
+
+- **The run may still end quietly.** Most requests need nothing of the web, and the server doesn't guess from the words which ones do. If it posted every run of an agent with the web on, those routines would never be quiet.
+- **It is the agent's word.** An agent that answers only the phrase all the same ends the run quietly, and the server can't tell. One that asks for a page or a search anyway gets `not_available`, which counts as a lookup it didn't get: that run is posted.
+- **The routine's page doesn't mention it.** The page lists only what a run can look up, and the web is never there, for any routine. A line about it would be on every routine of an agent with the web on, and most don't need it. The run says it where it matters.
+
+#### Before there is a routine
+
+An agent [proposes routines](postgres-agents.md#a-routine-in-the-persons-dm) in the DM of whoever asks. "Tell me every day if this page changed" would be approved there and never work. So an agent with its web on is told in that DM that routines don't use the web, and to say so instead of proposing one that needs it (`routineRule` in `src/core/postgres/web-use.ts`).
+
+- **In every round of the answer.** Once it opened the page it can't propose anything in that answer, and without the notice it told the person to ask for the routine again in another message.
+- **With a connected service that can get it,** the agent proposes the routine with the service. It does so before looking anything up, because an answer that looked something up proposes no routine. So it goes by the service's name, and the run finds out what the service does. Once it opened a page, the answer has no service any more. It is told their names, and asks the person to send the request again.
+- **Who isn't told:** an agent without the web, and one that can't propose a routine there: in a channel, in a routine's run and in another attempt at an answer.
+- **It is the agent's word** here too. The server doesn't read the request, and a person can still write such a routine in the editor.
+
+### A source that went
+
+Someone takes the wiki or a connected service from the agent, or lets into the channel a person who can't read a folder. The runs that used it aren't offered it any more, and nobody tells the agent, so they would go on ending with nothing new.
+
+After the first run that can't look it up, the agent writes to whoever saved the routine last, in [their own conversation with it](postgres-agents.md): the routine can no longer look up everything it used to. That happens once, whatever the run came to. The next ones may end quietly again. If the source comes back, a run uses it and it goes again, that is another time.
+
+- **Only they hear it.** In the channel the run goes as any other, also when it ends with nothing new, and whoever clicked Run now isn't told. Answering in the channel only this time would tell whoever just came in that there is something they can't read.
+- **It never says what went,** of which kind, or how many. The routine's page says what is left.
+- **A source counts once a run used it** and ended with an answer or with nothing new: the wiki when the agent looked something up there, a service when a reading went to it, a folder when the agent named it, or found or read a document of it. A folder or a service only seen in a list doesn't, nor does what a run that failed or was cancelled had read. A source that no run used is never mentioned.
+- **It is forgotten** when the routine's request, agent or destination changes, and when someone else saves it: they may never have known of that source. Another name, other times, or turning it off and on keep it.
+- **It waits** while whoever saved the routine [can no longer run it](#what-a-run-looks-up), or can't have a conversation with the agent, and while [every agent is paused](postgres-agents.md#pausing-every-agent).
+
+`routine_used_sources` ([migration 0102](../db/migrations/0102_routine_used_sources.sql)) keeps which sources, by their ids, and nothing of what was read. `keepUsed` writes it with the answer of a run, and `tellLost` compares it with what the routine has after each run and deletes what it tells in the transaction of that message, both in `src/core/postgres/routine-used-sources.ts`. A run from before that migration left nothing there, so its routine says nothing of what it had lost by then.
 
 ## Its place among the answers
 

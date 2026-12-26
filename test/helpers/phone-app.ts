@@ -97,6 +97,11 @@ export interface PhoneReply {
   refusal: "access" | "routine" | "unknown" | null;
 }
 
+export interface PhoneQuestion {
+  id: string;
+  text: string;
+}
+
 export interface PhoneMessage {
   at: number;
   author: { kind: string };
@@ -107,10 +112,26 @@ export interface PhoneMessage {
   text: string;
 }
 
+/** A memory of an agent, as the app read it. */
+export interface PhoneMemory {
+  by: string;
+  edited: boolean;
+  id: string;
+  text: string;
+}
+
 export interface PhoneShelf {
+  /** Someone else got there first: `editing` or `removing` is how it is now. */
+  changedSince: boolean;
+  edit: (memory: PhoneMemory, text: string) => Promise<boolean>;
+  editing: PhoneMemory | null;
   failed: boolean;
-  list: { memories: { text: string }[] } | null;
+  /** Someone else deleted the one in `editing`. */
+  gone: boolean;
+  list: { memories: PhoneMemory[] } | null;
   load: () => Promise<void>;
+  remove: (memory: PhoneMemory) => Promise<boolean>;
+  removing: PhoneMemory | null;
 }
 
 /** What a routine on the phone's screen can look up. */
@@ -152,6 +173,9 @@ export interface PhoneImport {
     agents: { instructions: string; name: string; was: string | null }[];
     left: string[];
   } | null;
+  /** Asked again, the same import makes nothing twice. */
+  repeats: boolean;
+  unsure: boolean;
 }
 
 export interface PhoneAgent {
@@ -239,8 +263,12 @@ export interface PhoneWikiDesk {
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
   agents: PhoneAgent[];
+  /** Why no agent answers now: what the routines, the arrival and the @ say. */
+  agentsOff: "paused" | "service" | null;
   allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
   arrival: { agentIds: string[]; byId: string | null } | null;
+  /** The questions in Today that wait for this person. */
+  asked: PhoneQuestion[];
   close: () => void;
   computers: {
     allows: (agentId: string) => boolean;
@@ -252,6 +280,7 @@ export interface PhoneStore {
       runners: readonly { name: string; ready: number; standing: string }[];
     } | null;
   };
+  conversation: (id: string) => object | null;
   conversations: { id: string; isChannel: boolean; name: string }[];
   createAgent: (
     fields: Record<string, unknown>,
@@ -262,6 +291,7 @@ export interface PhoneStore {
     reply: PhoneReply,
     approve: boolean
   ) => Promise<PhoneProposal | "unconfirmed" | null>;
+  dismissQuestion: (question: PhoneQuestion) => Promise<void>;
   draft: (conversationId: string, thread: string | null) => string;
   endArrival: () => Promise<void>;
   enqueue: (
@@ -296,10 +326,14 @@ export interface PhoneStore {
   messages: ReadonlyMap<string, PhoneMessage>;
   notice: string | null;
   offline: { pending: PhoneSend[] };
+  /** Why no agent answers here, when it is said over the field. */
+  offOver: (
+    conversationId: string,
+    thread: string | null
+  ) => "paused" | "service" | null;
   /** This conversation came on screen. */
   opened: (conversationId: string) => void;
   paused: boolean;
-  pausedOver: (conversationId: string, thread: string | null) => boolean;
   phase: string;
   problem: string | null;
   proposals: (conversationId?: string) => PhoneReply[];
@@ -342,6 +376,8 @@ export interface PhoneStore {
     was: PhoneAgentFields,
     now: PhoneAgentFields
   ) => Promise<void>;
+  /** The person this phone is. */
+  you: string | null;
 }
 
 /** The AI accounts connected, as one of the two readings brings them. */
@@ -356,6 +392,35 @@ export interface PhoneSignInDesk {
   leave: () => Promise<void>;
   name: string;
   step: { kind: string; url?: string; why?: string };
+}
+
+/** An invite no one used yet, as the phone lists it. */
+export interface PhoneInvite {
+  id: string;
+  name: string | null;
+  teams: readonly string[];
+}
+
+/** The link of an invite, ready to send. */
+export interface PhoneMadeInvite {
+  link: string;
+  name: string;
+  summary: { teams: readonly string[] };
+}
+
+/** Where a phone makes and takes back invites. */
+export interface PhoneInviteDesk {
+  link: PhoneMadeInvite | null;
+  list: readonly PhoneInvite[] | null;
+  lost: boolean;
+  make: (
+    draft: object,
+    opened: object,
+    now: object,
+    here: { agents: never[]; channels: never[]; teams: readonly object[] }
+  ) => Promise<PhoneMadeInvite | null>;
+  read: () => Promise<void>;
+  revoke: (invite: PhoneInvite) => Promise<string | null>;
 }
 
 export interface PhoneApp {
@@ -374,7 +439,16 @@ export interface PhoneApp {
   Connections: PhoneDecoder<PhoneConnections>;
   ExportDesk: new (team: PhoneTeam, first: string) => PhoneExport;
   ImportDesk: new (team: PhoneTeam) => PhoneImport;
-  Inbox: PhoneDecoder<object> & (new () => object);
+  Inbox: {
+    decode: (json: unknown) => { serverNow: number | null };
+  } & (new () => object);
+  InviteDesk: new (
+    line: Pick<PhoneStore, "request">,
+    origin: string
+  ) => PhoneInviteDesk;
+  InviteDraft: new (fields: { name?: string; teams?: string[] }) => object;
+  InviteRights: { decode: (json: unknown) => object };
+  InviteTeam: { list: (json: unknown) => readonly object[] };
   Link: {
     Failure: { Refused: new (why: string) => Error };
     new (
@@ -386,7 +460,7 @@ export interface PhoneApp {
     ): PhoneLink;
   };
   MemoryShelf: new (
-    server: { request: PhoneLink["call"]; you: string },
+    server: Pick<PhoneStore, "agent" | "conversation" | "request" | "you">,
     agentId: string | null
   ) => PhoneShelf;
   Pairing: {
@@ -448,6 +522,8 @@ export interface PhoneApp {
     current: PhoneAgent,
     ...known: readonly PhoneAgentFields[]
   ) => string[];
+  /** Whether two texts of a memory differ only in what the server tidies. */
+  sameWords: (one: string, other: string) => boolean;
   /** What it keeps outside the files: the texts not sent yet. */
   storage: Map<string, string>;
   signInWait: (
@@ -476,6 +552,8 @@ const FROM = {
   ],
   "core/AgentRelease.ts": ["AgentReleases"],
   "core/AiAccounts.ts": ["AiHere"],
+  "core/InviteDesk.ts": ["InviteDesk"],
+  "core/Invites.ts": ["InviteDraft", "InviteRights", "InviteTeam"],
   "core/SignInDesk.ts": ["SignInDesk"],
   "core/index.ts": [
     "Agent",
@@ -498,6 +576,7 @@ const FROM = {
     "connectOutcome",
     "connectParams",
     "fetchHttp",
+    "sameWords",
     "signInWait",
   ],
 };

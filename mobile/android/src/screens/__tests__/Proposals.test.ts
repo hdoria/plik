@@ -250,7 +250,7 @@ test('a decision with no answer is said as such', async () => {
 // That the words are the page's is in test/mobile-service-notices.test.ts, which runs when only the page's change too.
 test.each([
   ['code ran', { ranCode: true }, /^Um agente pode ter rodado código nesta conversa/],
-  ['something was read', { readOutside: true }, /^Um agente pode ter lido uma imagem/],
+  ['something was read', { readOutside: true }, /^Um agente pode ter lido um arquivo/],
   ['both', { ranCode: true, readOutside: true }, /^Um agente pode ter rodado código e lido arquivos/],
 ])('a call to a service says once, below the rest, what came before it: %s', (_what, before, words) => {
   waiting = [asking('service_propose', SHORT, before)]
