@@ -6,20 +6,27 @@ import UIKit
 /// "Eduardo te chamou pro time": the first of the invitee's three steps (then O combinado and the
 /// team, in OnboardingFlow). A name and what they do, and in: the server makes this person and a
 /// key of theirs, kept on this phone like any other. What they do is saved as their "about" once
-/// the Tucano is open (OnboardingMemo).
+/// the Tucano is open (OnboardingMemo). By a link for several people, their email and the code sent
+/// to it come first (JoinDesk).
 struct InviteSheet: View {
     let pairing: Pairing
     var joined: (Server) -> Void
     @Environment(Servers.self) private var servers
     @Environment(\.dismiss) private var dismiss
-    @State private var owner: String?
+    @State private var desk: JoinDesk
+    @State private var email = ""
+    @State private var code = ""
     @State private var name = ""
     @State private var role: String? // one of the chips
     @State private var other = "" // or their own words
-    @State private var busy = false
-    @State private var problem: String?
     @FocusState private var focus: Field?
-    private enum Field { case name, other }
+    private enum Field { case email, code, name, other }
+
+    init(pairing: Pairing, joined: @escaping (Server) -> Void) {
+        self.pairing = pairing
+        self.joined = joined
+        _desk = State(initialValue: JoinDesk(pairing, device: UIDevice.current.name) { Spoken.shared.isEnglish ? "en" : "pt" })
+    }
 
     private static var roles: [String] { [String(localized: "Atendimento"), String(localized: "Vendas"), String(localized: "Marketing"), String(localized: "Financeiro")] }
 
@@ -31,41 +38,29 @@ struct InviteSheet: View {
                 VStack(alignment: .leading, spacing: 0) {
                     invitation.padding(.top, 22)
 
-                    Text("Como te chamam?").font(.display(30, .black)).foregroundStyle(Theme.text)
-                        .padding(.top, 34)
-                    Text("É assim que o time e os agentes vão falar com você.")
-                        .font(.system(size: 15)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 8)
-                    BigField(placeholder: String(localized: "Seu nome"), text: $name, focused: focus == .name)
-                        .focused($focus, equals: .name)
-                        .textContentType(.name).autocorrectionDisabled().submitLabel(.join)
-                        .onSubmit(join)
-                        .padding(.top, 18)
-
-                    (Text("O que você faz no time?") + Text(verbatim: " ") + Text("(opcional)").fontWeight(.regular))
-                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text2)
-                        .padding(.top, 22)
-                    OnboardingWrap(spacing: 8) {
-                        ForEach(Self.roles, id: \.self) { r in
-                            Chip(title: r, selected: role == r) {
-                                role = role == r ? nil : r
-                                if role != nil { other = ""; focus = nil }
-                            }
-                        }
-                        TextField("Outro…", text: $other)
-                            .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                            .focused($focus, equals: .other)
-                            .submitLabel(.done)
-                            .padding(.horizontal, 16).frame(width: other.isEmpty ? 96 : 180, height: 40)
-                            .background(other.isEmpty ? Theme.chip : Theme.panel, in: Capsule())
-                            .overlay(Capsule().strokeBorder(focus == .other || !other.isEmpty ? Theme.ink : .clear, lineWidth: 2))
-                            .onChange(of: other) { if !other.isEmpty { role = nil } }
-                            .animation(.spring(duration: 0.25), value: other.isEmpty)
+                    if desk.changed {
+                        Text(Self.changed).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 22)
                     }
-                    .padding(.top, 10)
+                    Text(heading).font(.display(30, .black)).foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 34)
+                    if let detail {
+                        Text(detail)
+                            .font(.system(size: 15)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 8)
+                    }
+                    switch desk.step {
+                    case .email: emailField
+                    case .code: codeField
+                    case .one, .name: nameFields
+                    case .reading, .stopped: EmptyView()
+                    }
 
-                    if let problem {
-                        Label(problem, systemImage: "exclamationmark.circle.fill")
+                    if let words = desk.problem?.words {
+                        Label(words, systemImage: "exclamationmark.circle.fill")
                             .font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.danger)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 18)
@@ -77,38 +72,183 @@ struct InviteSheet: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 12) {
-                Button(action: join) {
-                    if busy { ProgressView().tint(.white) } else { Text("Entrar no time") }
+                Button(action: go) {
+                    if desk.busy { ProgressView().tint(.white) } else { Text(button) }
                 }
                 .buttonStyle(.big)
-                .disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty)
-                .opacity(name.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : 1)
-                Text("Seu acesso é só seu. Dá pra sair e apagar seus dados quando quiser.")
-                    .font(.system(size: 13)).foregroundStyle(Theme.text3).multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                .disabled(desk.busy || !ready)
+                .opacity(ready ? 1 : 0.5)
+                if desk.step != .stopped {
+                    Text("Seu acesso é só seu. Dá pra sair e apagar seus dados quando quiser.")
+                        .font(.system(size: 13)).foregroundStyle(Theme.text3).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 8)
             .background(Theme.bg)
         }
         .background(Theme.bg.ignoresSafeArea())
         .tint(Theme.actionText)
-        .task {
-            guard let invite = pairing.invite, let info = await Pairing.inviteInfo(origin: pairing.origin, invite: invite) else { owner = owner ?? ""; return }
-            owner = info.owner
-            if name.isEmpty, let n = info.name { name = n }
+        .task { await desk.open() }
+        .onDisappear { desk.close() }
+        .onChange(of: desk.suggested) { if name.isEmpty, let suggested = desk.suggested { name = suggested } }
+        .onChange(of: desk.step) { if desk.step != .code { code = "" } } // only while it is asked for
+        .announces(said)
+    }
+
+    /// What a screen reader hears when it changes: what went wrong, an invite that changed, or the next step.
+    private var said: String? {
+        if desk.busy { return nil }
+        return desk.problem?.words ?? (desk.changed ? Self.changed : [heading, detail].compactMap { $0 }.joined(separator: ". "))
+    }
+
+    private static var changed: String { String(localized: "O convite mudou enquanto esta página estava aberta. Confira e confirme de novo.") }
+
+    private var heading: String {
+        switch desk.step {
+        case .reading: String(localized: "Carregando…")
+        case .one, .name: String(localized: "Como te chamam?")
+        case .email: String(localized: "E-mail")
+        case .code: String(localized: "Confira seu e-mail")
+        case .stopped: String(localized: "Este convite não vale mais")
         }
     }
 
-    /// Who invited, to where: the dark card.
+    private var detail: String? {
+        switch desk.step {
+        case .reading: nil
+        case .one, .name: String(localized: "É assim que o time e os agentes vão falar com você.")
+        case .email: String(localized: "Digite seu e-mail para receber um código e confirmar que é você.")
+        case .code: String(localized: "Se \(desk.email) pode entrar aqui, um código de 6 dígitos está a caminho. Ele vale por 10 minutos.")
+        case .stopped: String(localized: "O link venceu, foi desligado ou já trouxe todas as pessoas que podia. Peça outro a quem te chamou.")
+        }
+    }
+
+    private var button: String {
+        switch desk.step {
+        case .reading, .one, .name: String(localized: "Entrar no time")
+        case .email: String(localized: "Receber código")
+        case .code: String(localized: "Entrar")
+        case .stopped: String(localized: "Fechar")
+        }
+    }
+
+    private var ready: Bool {
+        switch desk.step {
+        case .reading: false
+        case .one, .name: !filled(name).isEmpty
+        case .email: !filled(email).isEmpty
+        case .code: code.count == JoinDesk.codeLength
+        case .stopped: true
+        }
+    }
+
+    private func filled(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func go() {
+        guard ready else { return }
+        focus = nil
+        switch desk.step {
+        case .reading: break
+        case .one: enter { await desk.joinOne(name) }
+        case .email: Task { await desk.sendCode(email) }
+        case .code: enter { await desk.enter(code) }
+        case .name: enter { await desk.join(name) }
+        case .stopped: dismiss()
+        }
+    }
+
+    /// A key that came is this person's, even when they left the screen before it.
+    private func enter(_ coming: @escaping @MainActor () async -> JoinDesk.CameIn?) {
+        let about = about
+        Task {
+            guard let came = await coming() else { return }
+            let s = servers.keep(origin: pairing.origin, key: came.key)
+            if came.joined { OnboardingMemo.joined(s, about: about) }
+            dismiss()
+            joined(s)
+        }
+    }
+
+    private var emailField: some View {
+        BigField(placeholder: String(localized: "E-mail"), text: $email, focused: focus == .email)
+            .focused($focus, equals: .email)
+            .keyboardType(.emailAddress).textContentType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+            .submitLabel(.send).onSubmit(go)
+            .disabled(desk.busy)
+            .padding(.top, 18)
+    }
+
+    @ViewBuilder private var codeField: some View {
+        BigField(placeholder: String(localized: "Os 6 dígitos do e-mail"), text: Binding(get: { code }, set: { code = JoinDesk.digits($0) }), focused: focus == .code)
+            .focused($focus, equals: .code)
+            .keyboardType(.numberPad).textContentType(.oneTimeCode).autocorrectionDisabled()
+            .disabled(desk.busy)
+            .accessibilityLabel("Código")
+            .padding(.top, 18)
+        VStack(spacing: 0) {
+            // Drawn again when the server lets another one go.
+            TimelineView(.explicit([desk.resendAt])) { _ in
+                let may = desk.mayResend(.now)
+                Button(may ? String(localized: "Enviar outro código") : String(localized: "Daqui a pouco dá para pedir outro")) { Task { await desk.resend() } }
+                    .buttonStyle(QuietButtonStyle(color: Theme.text))
+                    .disabled(!may || desk.busy)
+            }
+            anotherEmail
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 10)
+    }
+
+    private var anotherEmail: some View {
+        Button("Usar outro e-mail") { desk.change() }
+            .buttonStyle(QuietButtonStyle(color: Theme.text))
+            .disabled(desk.busy)
+    }
+
+    @ViewBuilder private var nameFields: some View {
+        BigField(placeholder: String(localized: "Seu nome"), text: $name, focused: focus == .name)
+            .focused($focus, equals: .name)
+            .textContentType(.name).autocorrectionDisabled().submitLabel(.join)
+            .onSubmit(go)
+            .padding(.top, 18)
+
+        (Text("O que você faz no time?") + Text(verbatim: " ") + Text("(opcional)").fontWeight(.regular))
+            .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text2)
+            .padding(.top, 22)
+        OnboardingWrap(spacing: 8) {
+            ForEach(Self.roles, id: \.self) { r in
+                Chip(title: r, selected: role == r) {
+                    role = role == r ? nil : r
+                    if role != nil { other = ""; focus = nil }
+                }
+            }
+            TextField("Outro…", text: $other)
+                .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                .focused($focus, equals: .other)
+                .submitLabel(.done)
+                .padding(.horizontal, 16).frame(width: other.isEmpty ? 96 : 180, height: 40)
+                .background(other.isEmpty ? Theme.chip : Theme.panel, in: Capsule())
+                .overlay(Capsule().strokeBorder(focus == .other || !other.isEmpty ? Theme.ink : .clear, lineWidth: 2))
+                .onChange(of: other) { if !other.isEmpty { role = nil } }
+                .animation(.spring(duration: 0.25), value: other.isEmpty)
+        }
+        .padding(.top, 10)
+        if desk.step == .name { anotherEmail.frame(maxWidth: .infinity).padding(.top, 14) }
+    }
+
+    /// Who invited, to where, and what they come in as when the link says it: the dark card.
     private var invitation: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let owner = desk.owner
+        let by = desk.step == .stopped ? nil : desk.invited.map { $0.by ?? "" } ?? owner
+        return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                if let owner, !owner.isEmpty {
-                    PersonFace(person: Person(id: owner, name: owner), size: 34)
-                    Text("\(owner) te chamou pro time").font(.system(size: 15)).foregroundStyle(Theme.onInk.opacity(0.78))
+                if let by, !by.isEmpty {
+                    PersonFace(person: Person(id: by, name: by), size: 34)
+                    Text("\(by) te chamou pro time").font(.system(size: 15)).foregroundStyle(Theme.onInk.opacity(0.78))
                 } else {
                     Image("Toucan").resizable().scaledToFill().frame(width: 34, height: 34).clipShape(Circle()).accessibilityHidden(true)
-                    Text(owner == nil ? String(localized: "Convite pro time") : String(localized: "Você foi convidado pro time"))
+                    Text(by == nil ? String(localized: "Convite pro time") : String(localized: "Você foi convidado pro time"))
                         .font(.system(size: 15)).foregroundStyle(Theme.onInk.opacity(0.78))
                         .redacted(reason: owner == nil ? .placeholder : [])
                 }
@@ -119,6 +259,10 @@ struct InviteSheet: View {
                     .font(.display(30, .black)).foregroundStyle(Theme.onInk)
                     .lineLimit(2).minimumScaleFactor(0.55)
                 if owner != nil { Text(pairing.name).font(.system(size: 14)).foregroundStyle(Theme.onInk.opacity(0.6)).lineLimit(1) }
+                if let joinsAs = desk.invited?.joinsAs {
+                    Text(verbatim: joinsAs).font(.system(size: 15)).foregroundStyle(Theme.onInk.opacity(0.78))
+                        .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+                }
             }
         }
         .padding(22)
@@ -128,27 +272,6 @@ struct InviteSheet: View {
     }
 
     private var about: String { (role ?? other).trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    private func join() {
-        guard let invite = pairing.invite, !busy, !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        busy = true
-        problem = nil
-        focus = nil
-        Task {
-            do {
-                let key = try await Pairing.join(origin: pairing.origin, invite: invite, name: name.trimmingCharacters(in: .whitespaces))
-                let s = servers.keep(origin: pairing.origin, key: key)
-                OnboardingMemo.joined(s, about: about)
-                dismiss()
-                joined(s)
-            } catch {
-                problem = (error as? Pairing.RedeemError).map {
-                    $0 == .refused ? String(localized: "Esse convite já foi usado ou passou do prazo. Peça um novo a quem te convidou.") : $0.words
-                } ?? error.localizedDescription
-            }
-            busy = false
-        }
-    }
 }
 
 /// Who you are here: your name, what you do, and your picture. The owner's first time on a server

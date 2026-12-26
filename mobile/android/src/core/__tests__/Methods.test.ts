@@ -175,7 +175,7 @@ describe.each(LISTED_ONLY)('what the %s app keeps from a Tucano without a list',
   })
 })
 
-const INVITING = ['invitePerson', 'myEmail', 'openInvites', 'renewInvite', 'revokeInvite', 'teams']
+const INVITING = ['closeSharedInvite', 'createSharedInvite', 'invitePerson', 'myEmail', 'openInvites', 'renewInvite', 'revokeInvite', 'sharedInvite', 'teams']
 
 /** Rights the server never said, written by a screen: its own, or a form opened on the role alone. */
 const GUESSED = /\bInviteRights\((?!\))|setOpened\((?!form\))|opened = (?!(?:rights|opened)\b)\S/
@@ -192,11 +192,25 @@ const WIRED: Record<string, RegExp> = {
   'signed out, the list and its links go': /\.closedOut\(store\) \{ desk\.close\(\); canceling = nil \}/,
   'a link closed brings the next': /onDismiss: \{ if let shown \{ desk\.sent\(shown\) \}; show\(desk\.sheet\(showing: nil\)\) \}/,
   'a link gone closes its sheet': /onChange\(of: desk\.link\?\.id\) \{ show\(desk\.sheet\(showing: ready\)\) \}/,
-  'out of the right to make it, a link goes': /switch desk\.face \{\s+case \.form: form\s+case \.link\(let made\): InviteReady\(ready: made\)[\s\S]*onChange\(of: now, initial: true\) \{ _, rights in desk\.follow\(rights\) \}[\s\S]*onChange\(of: rights, initial: true\) \{ _, now in desk\.follow\(now\) \}/,
+  'out of the right to make it, a link goes': /switch many \? shared\.face : desk\.face \{\s+case \.form: form\s+case \.link\(let made\): InviteReady\(ready: made, several: many\)\n[\s\S]*onChange\(of: now, initial: true\) \{ _, rights in desk\.follow\(rights\) \}[\s\S]*onChange\(of: rights, initial: true\) \{ _, now in desk\.follow\(now\) \}/,
   'a link copied leaves the clipboard on its own': /setItems\([^\n]*ready\.link[^\n]*\s+options: \[\.expirationDate: Date\(timeIntervalSinceNow: InviteLimits\.copied\)\]\)/,
   'and the sheet says for how long, until it closes': /\{ expires = true \}\s+AccessibilityNotification\.Announcement\(lasts\)\.post\(\)[\s\S]*if expires \{\s+Text\(lasting\)[\s\S]*var lasting: String \{ String\(localized: "O link copiado fica \\\(InviteLimits\.copiedMinutes\) minutos na área de transferência\."\) \}/,
   'a screen reader hears whose invite it is': /spoken\(String\(localized: "Gerar outro link"\), i\)[\s\S]*spoken\(String\(localized: "Cancelar convite"\), i\)/,
   'the link says what it gives': /said\(ready\.summary\)/,
+  'the link for several people is read at the news, by whoever may, and goes when they sign out':
+    /let asks = rights\?\.shares == true && store\.serves\("sharedInvite"\)[\s\S]*\.onChange\(of: rights, initial: true\) \{ shared\.follow\(\$1\) \}\s+\.task\(id: Moment\(people: store\.peopleRevision, invites: store\.invitesRevision, asks: asks\)\) \{ if asks \{ await shared\.read\(\) \} \}\s+\.closedOut\(store\) \{ shared\.close\(\) \}/,
+  'the form and the card of the people follow it': /\.sharedInvite\(shared, store, now\)[\s\S]*\.sharedInvite\(shared, store, rights\)\s+\.closedOut\(store\) \{ making = false; turningOff = nil \}/,
+  'one is asked whom to bring only where a link can be made': /if many \|\| \(shared\.state\?\.available == true && store\.serves\("createSharedInvite"\)\) \{ kinds \}[\s\S]*on: !many\) \{ many = false \}[\s\S]*on: many\) \{ many = true \}/,
+  'a link for several people is of members, and says what it does before it is made':
+    /let draft = many \? self\.draft\.forSeveral : self\.draft\n[\s\S]*if many \{ notes\(link, several\) \}[\s\S]*func notes\([^\n]*\n\s+Section \{\s+Text\("Quem tiver este link entra no servidor\. Mande só para quem deve estar aqui\."\)/,
+  'it takes the place of the one on screen, and of no other':
+    /let link = shared\.state\?\.link\n[\s\S]*if many \{\s+SavingButton\("Criar link", busy: busy, disabled: several != nil\) \{ makeShared\(replacing: link\) \}[\s\S]*if let link \{\s+Text\("O link que está valendo para[^\n]*\s+Text\(sharedLine\(link, store\)\)[\s\S]*shared\.make\(draft, opened: opened, now: now, here: here, seen: link\)/,
+  'a lost answer is said, and heard, as no refusal': /if shared\.unsure \{ Text\(verbatim: Self\.sharedDoubt\)[\s\S]*else if shared\.unsure \{\s+AccessibilityNotification\.Announcement\(Self\.sharedDoubt\)\.post\(\)\s+\}\s+\} catch \{ store\.problem = words\(error\) \}/,
+  'without email, one is told why there is no such link': /if shared\.state\?\.available == false \{ Text\(verbatim: needsMail\)/,
+  'why it stopped is said': /if let ended = shared\.state\?\.ended \{ Text\(stopped\(ended\)\)/,
+  'turning it off asks first, about the one there is now':
+    /turningOff\?\.id == shared\.state\?\.link\?\.id[\s\S]*isPresented: asking[^\n]*\n\s+Button\("Desligar link", role: \.destructive\) \{ turnOff\(link\) \}[\s\S]*Button\("Desligar link"\) \{ turningOff = link \}[\s\S]*try await shared\.turnOff\(link\) \} catch \{ store\.problem = words\(error/,
+  'another one opens the form on it': /\.sheet\(isPresented: \$making\) \{ InviteMaker\(several: true\) \}/,
 }
 
 // The iPhone's screens and its Store have no tests: what they must not lose, by their source.
@@ -205,7 +219,7 @@ describe.each([
   ['Android', 'android/src/screens/Invites.tsx', 'android/src/core', /\bconsole\s*\./],
 ] as const)('inviting, in the %s app', (app, screen, core, log) => {
   const extension = app === 'iPhone' ? 'swift' : 'ts'
-  const files = [screen, `${core}/Invites.${extension}`, `${core}/InviteDesk.${extension}`, `${core}/InviteAccess.${extension}`].map((path) => readFileSync(join(mobile, path), 'utf8'))
+  const files = [screen, `${core}/Invites.${extension}`, `${core}/InviteDesk.${extension}`, `${core}/InviteAccess.${extension}`, `${core}/SharedInvites.${extension}`, `${core}/SharedInviteDesk.${extension}`].map((path) => readFileSync(join(mobile, path), 'utf8'))
 
   it('asks about each method it leads to', () => {
     expect(INVITING.filter((name) => !apps[app].gates.has(name))).toEqual([])
@@ -220,10 +234,63 @@ describe.each([
   })
 })
 
+it('a link for several people lets in as many as the server says, in both apps', () => {
+  const most = (path: string, how: RegExp) => how.exec(readFileSync(join(mobile, path), 'utf8'))?.[1]
+  const server = most('../src/shared/shared-invite.ts', /SHARED_INVITE_MOST = (\d+);/)
+  expect(server).toBeDefined()
+  expect(most('android/src/core/SharedInvites.ts', /SHARED_INVITE_MOST = (\d+);/)).toBe(server)
+  expect(most('ios/Core/Sources/TucanoCore/SharedInvites.swift', /let most = (\d+)\n/)).toBe(server)
+})
+
 it("inviting, the iPhone's screens do what the core decides", () => {
   const screen = readFileSync(join(mobile, 'ios/Tucano/Invites.swift'), 'utf8')
   expect(Object.keys(WIRED).filter((what) => !WIRED[what]!.test(screen))).toEqual([])
   expect(screen).not.toMatch(/UIPasteboard\.general\.(?:url|string) = /)
+})
+
+it.each([
+  ['iPhone', 'ios/Tucano/People.swift', /if let rights = access\.rights\(store\.me\), rights\.shares, store\.serves\("sharedInvite"\) \{ SharedInviteCard\(store: store, rights: rights\) \}/],
+  ['Android', 'android/src/screens/People.tsx', /\{rights\?\.shares === true && store\.serves\('sharedInvite'\) \? <SharedInviteCard rights=\{rights\} \/> : null\}/],
+])('Pessoas, in the %s app, shows the link for several people to whoever may know of it', (_, path, how) => {
+  expect(readFileSync(join(mobile, path), 'utf8')).toMatch(how)
+})
+
+// The page of an invite opens the app by popos://connect (src/shared/servers.ts).
+it("the button on an invite's page opens both apps, as the system is told at build time", () => {
+  const said = (path: string): string => readFileSync(join(mobile, path), 'utf8')
+  const { expo } = JSON.parse(said('android/app.json')) as { expo: { android: { intentFilters: unknown[] } } }
+  expect(expo.android.intentFilters).toContainEqual({ action: 'VIEW', category: ['DEFAULT', 'BROWSABLE'], data: { scheme: 'popos', host: 'connect' } })
+  expect(said('ios/project.yml')).toMatch(/CFBundleURLSchemes: \[tucano, popos\]/)
+})
+
+/** What the iPhone's sheet of an invite asks of the core (JoinDesk). Android's is run (Join.test.ts). */
+const COMING_IN: Record<string, RegExp> = {
+  'it opens by reading the invite, and leaving lets go of it': /\n {8}\.task \{ await desk\.open\(\) \}\n {8}\.onDisappear \{ desk\.close\(\) \}\n/,
+  'each step has its own fields': /switch desk\.step \{\s+case \.email: emailField\s+case \.code: codeField\s+case \.one, \.name: nameFields\s+case \.reading, \.stopped: EmptyView\(\)/,
+  'the button does what the step asks':
+    /case \.one: enter \{ await desk\.joinOne\(name\) \}\s+case \.email: Task \{ await desk\.sendCode\(email\) \}\s+case \.code: enter \{ await desk\.enter\(code\) \}\s+case \.name: enter \{ await desk\.join\(name\) \}\s+case \.stopped: dismiss\(\)/,
+  'nothing goes while something is on its way': /Button\(action: go\) \{(?:(?!\n {16}\}\n)[\s\S])*\n {16}\}\n\s+\.buttonStyle\(\.big\)\n\s+\.disabled\(desk\.busy \|\| !ready\)/,
+  'a key is kept, and only who just joined goes through the steps of someone new':
+    /guard let came = await coming\(\) else \{ return \}\s+let s = servers\.keep\(origin: pairing\.origin, key: came\.key\)\s+if came\.joined \{ OnboardingMemo\.joined\(s, about: about\) \}\s+dismiss\(\)\s+joined\(s\)/,
+  'another code is asked for when the desk says, and the email can be corrected, from the name too':
+    /TimelineView\(\.explicit\(\[desk\.resendAt\]\)\)[\s\S]*let may = desk\.mayResend\(\.now\)[\s\S]*await desk\.resend\(\)[^\n]*\n[^\n]*\n\s+\.disabled\(!may \|\| desk\.busy\)\s+\}\s+anotherEmail\s[\s\S]*Button\("Usar outro e-mail"\) \{ desk\.change\(\) \}\n[^\n]*\n\s+\.disabled\(desk\.busy\)[\s\S]*if desk\.step == \.name \{ anotherEmail\./,
+  'the code goes from the screen once its step is over': /\.onChange\(of: desk\.step\) \{ if desk\.step != \.code \{ code = "" \} \}/,
+  'what went wrong and what changed show, and are said': /if desk\.changed \{\s+Text\(Self\.changed\)[\s\S]*if let words = desk\.problem\?\.words \{\s+Label\(words[\s\S]*\n {8}\.announces\(said\)\n[\s\S]*return desk\.problem\?\.words \?\? \(desk\.changed \? Self\.changed : /,
+  "the server's address always shows": /\?\? pairing\.name\)\n[^\n]*\n[^\n]*\n\s+if owner != nil \{ Text\(pairing\.name\)/,
+  'what was typed holds while it is on its way': /var emailField: (?:(?!\n {4}\}\n)[\s\S])*\.disabled\(desk\.busy\)[\s\S]*var codeField: (?:(?!VStack)[\s\S])*\.disabled\(desk\.busy\)/,
+  'who invited and what one comes in as show': /desk\.invited\.map \{ \$0\.by \?\? "" \} \?\? owner[\s\S]*if let joinsAs = desk\.invited\?\.joinsAs \{\s+Text\(verbatim: joinsAs\)/,
+}
+
+it.each(Object.entries(COMING_IN))('coming in by an invite, on the iPhone: %s', (_, how) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano/Join.swift'), 'utf8')).toMatch(how)
+})
+
+// The link, the code and the secret of the request let someone in.
+it.each([
+  ['iPhone', ['ios/Tucano/Join.swift', 'ios/Core/Sources/TucanoCore/JoinDesk.swift', 'ios/Core/Sources/TucanoCore/JoinDoor.swift', 'ios/Core/Sources/TucanoCore/Pairing.swift'], /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(|UserDefaults|AppStorage|SceneStorage/],
+  ['Android', ['android/src/screens/Join.tsx', 'android/src/core/JoinDesk.ts', 'android/src/core/JoinDoor.ts', 'android/src/core/Pairing.ts'], /\bconsole\s*\.|AsyncStorage|SecureStore/],
+] as const)('coming in by an invite, in the %s app, writes to no log and keeps no code on the phone', (_, paths, kept) => {
+  expect(paths.filter((path) => kept.test(readFileSync(join(mobile, path), 'utf8')))).toEqual([])
 })
 
 /** What the iPhone's sheet asks of the core on the way to a service's page. Android's is run (ServiceSheet.test.ts). */

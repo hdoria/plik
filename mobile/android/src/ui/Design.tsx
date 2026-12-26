@@ -454,7 +454,8 @@ export function BigField({
   onDone = () => {},
   testID,
   autoFocus,
-}: {
+  ...rest
+}: Pick<TextInputProps, 'autoComplete' | 'autoCorrect' | 'editable' | 'keyboardType' | 'accessibilityLabel'> & {
   placeholder: string;
   value: string;
   onValueChange: (v: string) => void;
@@ -486,6 +487,7 @@ export function BigField({
         onFocusChange={setFocused}
         testID={testID}
         autoFocus={autoFocus}
+        {...rest}
       />
     </View>
   );

@@ -6,6 +6,7 @@
 //
 // answerRpc answers a page's calls (src/shared/rpc.ts) about talking in a conversation the same way, with the
 // same params, checks at the door and replies. It answers only the methods PostgreSQL has so far.
+import { L } from '../../shared/lang'
 import { limitError, paramsError } from '../../shared/rpc-shapes'
 import type { Method, Params } from '../../shared/rpc'
 import type { InviteInfo, Person } from '../../shared/types'
@@ -49,6 +50,14 @@ const isChatMethod = (method: string): method is ChatMethod => (CHAT_METHODS as 
 // Whom the person let have a send's files. None said (a client from before the list) isn't an empty list, which is no one.
 const allowedAgents = (said: string[] | null | undefined): string[] | undefined => said ?? undefined
 
+// A time the database has no number for would be its error, not a refusal.
+const exactTime = (at: number): number => {
+  if (!Number.isSafeInteger(at)) {
+    throw new Refusal(L('core.postgresTasks.invalid'))
+  }
+  return at
+}
+
 // A page's call by this person (only their id is taken), answered as the SQLite core answers it: the opening,
 // a page further back, a thread, the search's hits, or nothing once the change committed. A refusal rejects with
 // a Refusal (src/core/postgres/refusal.ts), whose words a page may show; a failure of the database rejects with
@@ -62,7 +71,7 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
       return chat.snapshot(person)
     case 'olderMessages': {
       const { conversationId, before, through } = params as Params<'olderMessages'>
-      return chat.olderMessages(person, { conversationId, before, ...(through !== undefined ? { through } : {}) })
+      return chat.olderMessages(person, { conversationId, before: exactTime(before), ...(through !== undefined ? { through } : {}) })
     }
     case 'threadMessages':
       return chat.threadMessages(person, { rootId: (params as Params<'threadMessages'>).rootId })

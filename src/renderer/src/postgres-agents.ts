@@ -6,7 +6,7 @@ import { useCallback, useRef, useSyncExternalStore } from 'react'
 import type { AgentReplyView, BoardReplyProgress } from '../../shared/agents'
 import type { AgentAccess, CoreEvent } from '../../shared/rpc'
 import type { ToolProposalView } from '../../shared/tool-approvals'
-import type { Message } from '../../shared/types'
+import type { Agent, Message } from '../../shared/types'
 import { call } from './rpc'
 import { serves } from './served'
 
@@ -140,9 +140,12 @@ export function draftNews({ conversationId, draft, replyId }: Extract<CoreEvent,
 const settled = new Set<string>()
 export const wasDraft = (messageId: string): boolean => settled.has(messageId)
 
-const readAccess = (): AgentAccess | null => access
+export const readAccess = (): AgentAccess | null => access
 export const agentsCanAnswer = (): boolean => access?.service === 'available'
 export const useAgentAccess = (): AgentAccess | null => useSyncExternalStore(subscribe, readAccess, readAccess)
+// Whether an agent's page opens to this person (components/PostgresAgentPage.tsx).
+export const opensAgent = (a: AgentAccess | null, agent: Agent | undefined): agent is Agent =>
+  a?.manage === true && serves('updateAgent') && agent !== undefined && agent.deleted !== true
 
 // May this person make and edit agents here: on PostgreSQL, as the server said; elsewhere, an admin's.
 export const managesAgents = (admin: boolean): boolean => (access ? access.manage && serves('createAgent', 'updateAgent') : admin)

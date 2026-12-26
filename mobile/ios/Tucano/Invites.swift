@@ -19,6 +19,11 @@ extension View {
     /// Asks what this person may do about invites, again at each news of the people or the invites.
     func inviteAccess(_ access: InviteAccess, _ store: Store) -> some View { modifier(InviteAccessReader(access: access, store: store)) }
 
+    /// Reads what became of the link for several people, again at each news of the people or the invites. A server without it is asked nothing.
+    fileprivate func sharedInvite(_ shared: SharedInviteDesk, _ store: Store, _ rights: InviteRights?) -> some View {
+        modifier(SharedInviteReader(shared: shared, store: store, rights: rights))
+    }
+
     /// Signed out, nothing of the invites stays on screen.
     fileprivate func closedOut(_ store: Store, _ close: @escaping () -> Void) -> some View {
         onChange(of: store.phase) { if $1 == .signedOut { close() } }
@@ -36,6 +41,22 @@ private struct InviteAccessReader: ViewModifier {
         content
             .task(id: Moment(people: store.peopleRevision, invites: store.invitesRevision)) { await access.read(store) }
             .closedOut(store) { access.close() }
+    }
+}
+
+private struct SharedInviteReader: ViewModifier {
+    let shared: SharedInviteDesk
+    let store: Store
+    let rights: InviteRights?
+
+    private struct Moment: Equatable { let people: Int; let invites: Int; let asks: Bool }
+
+    func body(content: Content) -> some View {
+        let asks = rights?.shares == true && store.serves("sharedInvite")
+        content
+            .onChange(of: rights, initial: true) { shared.follow($1) }
+            .task(id: Moment(people: store.peopleRevision, invites: store.invitesRevision, asks: asks)) { if asks { await shared.read() } }
+            .closedOut(store) { shared.close() }
     }
 }
 
@@ -70,16 +91,19 @@ private func words(_ e: any Error, unread: String = String(localized: "O servido
 /// snapshot and for the rights the server says: on a guess, an administrator's invite would go
 /// without what the person sees, and open everything.
 struct InviteMaker: View {
+    private let several: Bool // it opens on the link for several people
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var access = InviteAccess()
     @State private var opened: InviteRights?
 
+    init(several: Bool = false) { self.several = several }
+
     private var form: InviteAccess.Form { access.form(store.me, loaded: store.loaded) }
 
     var body: some View {
         Group {
-            if let opened { InviteForm(store: store, opened: opened, now: access.rights(store.me)) } else { waiting }
+            if let opened { InviteForm(store: store, opened: opened, now: access.rights(store.me), several: several) } else { waiting }
         }
         .tint(Theme.accent)
         .presentationDetents([.large])
@@ -112,30 +136,35 @@ private struct InviteForm: View {
     let now: InviteRights? // as they are: nothing goes on others
     @Environment(\.dismiss) private var dismiss
     @State private var desk: InviteDesk
+    @State private var shared: SharedInviteDesk
+    @State private var many: Bool // a link for several people, instead of an invite for one
     @State private var draft = InviteDraft()
     @State private var teams: [InviteTeam] = []
     @State private var teamsLost = false
     @State private var tries = 0
     @State private var emailError: String? // the server's no about the address
 
-    init(store: Store, opened: InviteRights, now: InviteRights?) {
+    init(store: Store, opened: InviteRights, now: InviteRights?, several: Bool) {
         self.store = store
         self.opened = opened
         self.now = now
         _desk = State(initialValue: InviteDesk(store, origin: store.server.origin))
+        _shared = State(initialValue: SharedInviteDesk(store, origin: store.server.origin))
+        _many = State(initialValue: several)
     }
 
     var body: some View {
         Group {
-            switch desk.face {
+            switch many ? shared.face : desk.face {
             case .form: form
-            case .link(let made): InviteReady(ready: made)
+            case .link(let made): InviteReady(ready: made, several: many)
             case .waiting: aside(Text("Carregando…").foregroundStyle(Theme.text3))
             case .taken: aside(Text("O que você pode fazer aqui mudou. Feche e abra o formulário de novo.").foregroundStyle(Theme.danger))
             }
         }
         .onChange(of: now, initial: true) { _, rights in desk.follow(rights) }
         .closedOut(store) { desk.close() }
+        .sharedInvite(shared, store, now)
         .task(id: tries) {
             guard store.serves("teams") else { return }
             teamsLost = false
@@ -160,14 +189,19 @@ private struct InviteForm: View {
     private var here: InviteChoices { InviteChoices(agents: store.agents, conversations: store.conversations, teams: teams, asksEmail: store.serves("myEmail")) }
 
     private var form: some View {
+        let draft = many ? self.draft.forSeveral : self.draft
         let member = draft.role == .member
         let scoped = draft.asksAccess(opened)
-        let blocked = desk.blocked(draft, opened: opened, now: now, here: here)
+        let one = many ? nil : desk.blocked(draft, opened: opened, now: now, here: here)
+        let several = many ? shared.blocked(draft, opened: opened, now: now, here: here) : nil
+        let link = shared.state?.link
+        let busy = desk.sending || shared.sending
         return NavigationStack {
             Form {
-                if desk.unsure { doubt }
-                if blocked == .rights { warning("O que você pode fazer aqui mudou. Feche e abra o formulário de novo.") }
-                if store.serves("myEmail") {
+                if many || (shared.state?.available == true && store.serves("createSharedInvite")) { kinds }
+                if many { notes(link, several) } else if desk.unsure { doubt }
+                if one == .rights || several == .rights { warning("O que você pode fazer aqui mudou. Feche e abra o formulário de novo.") }
+                if !many, store.serves("myEmail") {
                     Section {
                         field("E-mail", \.email, limit: InviteLimits.email)
                             .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -175,19 +209,20 @@ private struct InviteForm: View {
                         if let emailError { Text(verbatim: emailError).font(.footnote).foregroundStyle(Theme.danger) }
                     } footer: { Text("Com ele, a pessoa também pode entrar com um código enviado a esse e-mail.") }
                 }
-                Section {
-                    ForEach(opened.roles, id: \.self) { r in
-                        roleCard(r, detail: r == .admin ? String(localized: "Gerencia membros e papéis. Só o dono pode convidar administradores.") : String(localized: "Conversa e pede"))
-                    }
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                } header: { Text("Entra como") }
-                Section {
-                    field("Nome", \.name, limit: InviteLimits.name).textInputAutocapitalization(.words)
-                    field("O que a pessoa faz", \.about, limit: InviteLimits.about)
-                } footer: { Text("A pessoa confirma o nome ao entrar.") }
-                if scoped { access(here, stale: blocked == .choices) }
+                if !many {
+                    Section {
+                        ForEach(opened.roles, id: \.self) { r in
+                            choiceCard(roleName(r), detail: r == .admin ? String(localized: "Gerencia membros e papéis. Só o dono pode convidar administradores.") : String(localized: "Conversa e pede"),
+                                       on: draft.role == r) { self.draft.role = r }
+                        }
+                        .cardRows()
+                    } header: { Text("Entra como") }
+                    Section {
+                        field("Nome", \.name, limit: InviteLimits.name).textInputAutocapitalization(.words)
+                        field("O que a pessoa faz", \.about, limit: InviteLimits.about)
+                    } footer: { Text("A pessoa confirma o nome ao entrar.") }
+                }
+                if scoped { access(here, stale: one == .choices || several == .choices) }
                 if member && !scoped { Section { Text("A pessoa vai ver todos os agentes e canais abertos.").font(.footnote).foregroundStyle(Theme.text2) } }
                 if member && !teams.isEmpty {
                     Section {
@@ -202,17 +237,55 @@ private struct InviteForm: View {
                 }
                 if member && teamsLost { Section { LoadFailed { tries += 1 } } }
             }
-            .disabled(desk.sending)
+            .disabled(busy)
             .scrollContentBackground(.hidden).background(Theme.bg)
             .navigationTitle("Convidar alguém").navigationBarTitleDisplayMode(.inline)
-            .discardGuard(dirty: draft.dirty, busy: desk.sending)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { SavingButton("Criar", busy: desk.sending, disabled: blocked != nil || desk.unsure) { make() } } }
+            .discardGuard(dirty: self.draft.dirty, busy: busy)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    if many {
+                        SavingButton("Criar link", busy: busy, disabled: several != nil) { makeShared(replacing: link) }
+                    } else {
+                        SavingButton("Criar", busy: busy, disabled: one != nil || desk.unsure) { make() }
+                    }
+                }
+            }
         }
     }
 
     private func warning(_ text: LocalizedStringKey) -> some View {
         Section { Text(text).font(.footnote).foregroundStyle(Theme.danger) }
     }
+
+    /// Whom to bring: one person, or several by a link.
+    private var kinds: some View {
+        Section {
+            choiceCard(String(localized: "Uma pessoa"), detail: String(localized: "Serve para uma pessoa só. Quem tiver o link pode usar."), on: !many) { many = false }
+                .cardRows()
+            choiceCard(String(localized: "Link para várias pessoas"), detail: String(localized: "Cada pessoa confirma o próprio e-mail e entra como membro."), on: many) { many = true }
+                .cardRows()
+        } header: { Text("Quem você quer chamar") }
+    }
+
+    /// What a link for several people does, before it is made: whom it lets in, and the one it takes the place of.
+    @ViewBuilder private func notes(_ link: SharedInvite?, _ blocked: SharedInviteDesk.Block?) -> some View {
+        Section {
+            Text("Quem tiver este link entra no servidor. Mande só para quem deve estar aqui.").font(.system(size: 14)).foregroundStyle(Theme.text)
+            if shared.unsure { Text(verbatim: Self.sharedDoubt).font(.system(size: 14)).foregroundStyle(Theme.danger) }
+            if let link {
+                Text("O link que está valendo para de funcionar assim que você criar este. Quem já entrou continua.").font(.system(size: 14)).foregroundStyle(Theme.text2)
+                Text(sharedLine(link, store)).font(.system(size: 13)).foregroundStyle(Theme.text3)
+            }
+            if blocked == .mail { Text(verbatim: needsMail).font(.footnote).foregroundStyle(Theme.danger) }
+            if shared.lost {
+                LoadFailed { Task { await shared.read() } }
+            } else if blocked == .unread {
+                Text("Carregando…").font(.system(size: 14)).foregroundStyle(Theme.text3)
+            }
+        }
+    }
+
+    private static var sharedDoubt: String { String(localized: "A resposta não chegou, e o link pode ter sido criado. Ele não aparece de novo: crie outro para substituir.") }
 
     /// The answer never came: what is open now, to look at before another one goes.
     private var doubt: some View {
@@ -259,15 +332,14 @@ private struct InviteForm: View {
         Binding(get: { draft[keyPath: kind].contains(id) }, set: { if $0 != draft[keyPath: kind].contains(id) { draft.flip(kind, id) } })
     }
 
-    private func roleCard(_ r: InviteRole, detail: String) -> some View {
-        let on = draft.role == r
-        return Button {
+    private func choiceCard(_ title: String, detail: String, on: Bool, pick: @escaping () -> Void) -> some View {
+        Button {
             guard !on else { return }
             UISelectionFeedbackGenerator().selectionChanged()
-            draft.role = r
+            pick()
         } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text(roleName(r)).font(.system(size: 15, weight: .bold)).foregroundStyle(on ? Theme.onInk : Theme.text)
+                Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(on ? Theme.onInk : Theme.text)
                 Text(detail).font(.system(size: 12)).foregroundStyle(on ? Theme.onInk.opacity(0.75) : Theme.text2).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 14).padding(.vertical, 12)
@@ -290,6 +362,41 @@ private struct InviteForm: View {
             }
         }
     }
+
+    /// `link`: the one on screen, the only one this takes the place of.
+    private func makeShared(replacing link: SharedInvite?) {
+        Task {
+            do {
+                if try await shared.make(draft, opened: opened, now: now, here: here, seen: link) != nil {
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                } else if shared.unsure {
+                    AccessibilityNotification.Announcement(Self.sharedDoubt).post()
+                }
+            } catch { store.problem = words(error) }
+        }
+    }
+}
+
+private extension View {
+    /// Cards as the rows of a form, with nothing of the row around them.
+    func cardRows() -> some View {
+        listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)).listRowBackground(Color.clear).listRowSeparator(.hidden)
+    }
+}
+
+private var needsMail: String { String(localized: "Para criar um link para várias pessoas, este servidor precisa enviar e-mail: é assim que cada uma confirma quem é.") }
+
+private func day(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.day().month(.abbreviated)) }
+
+/// Who made it, until when, how many came in, and what they get: as the server kept it.
+@MainActor private func sharedLine(_ link: SharedInvite, _ store: Store) -> String {
+    var parts: [String] = []
+    if let by = store.person(link.createdBy)?.name { parts.append(String(localized: "por \(by)")) }
+    parts.append(link.status == .expired ? String(localized: "venceu em \(day(link.expiresAt))") : String(localized: "vale até \(day(link.expiresAt))"))
+    parts.append(String(localized: "\(String(link.joined)) de \(String(SharedInvite.most)) entraram"))
+    if link.picked { parts.append(String(localized: "vê só o que você escolheu")) }
+    if !link.teams.isEmpty { parts.append(String(localized: "Equipes: \(link.teams.joined(separator: ", "))")) }
+    return parts.joined(separator: " · ")
 }
 
 private extension String {
@@ -307,12 +414,23 @@ struct LoadFailed: View {
     }
 }
 
-/// An invite ready to send: its link, good once, for a week, or a QR code for someone right there.
+/// An invite ready to send: its link, good for a week, once or for `several`, or a QR code for someone right there.
 private struct InviteReady: View {
     let ready: MadeInvite
+    let several: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var copied = false
     @State private var expires = false // copied at least once: it says for how long until the sheet closes
+
+    init(ready: MadeInvite, several: Bool = false) {
+        self.ready = ready
+        self.several = several
+    }
+
+    private var heading: String {
+        if several { return String(localized: "Link pronto") }
+        return ready.name.isEmpty ? String(localized: "Convite pronto") : String(localized: "Convite pra \(ready.name) pronto")
+    }
 
     var body: some View {
         ScrollView {
@@ -323,7 +441,7 @@ private struct InviteReady: View {
                         .font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text2)
                         .frame(minWidth: 44, minHeight: 44)
                 }
-                Text(ready.name.isEmpty ? String(localized: "Convite pronto") : String(localized: "Convite pra \(ready.name) pronto"))
+                Text(heading)
                     .font(.display(30, .black)).foregroundStyle(Theme.text).padding(.top, 4)
                 Text(said(ready.summary))
                     .font(.system(size: 15)).foregroundStyle(Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
@@ -349,14 +467,14 @@ private struct InviteReady: View {
                 }
                 .card()
                 .padding(.top, 18)
-                Text("O link só aparece agora. Se perder, gere outro em Pessoas.")
+                Text(several ? String(localized: "Vale 7 dias, para até \(String(SharedInvite.most)) pessoas. Copie agora: ele não aparece de novo.") : String(localized: "O link só aparece agora. Se perder, gere outro em Pessoas."))
                     .font(.system(size: 13)).foregroundStyle(Theme.text3).padding(.top, 12)
             }
             .padding(.horizontal, 22).padding(.top, 6).padding(.bottom, 16)
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 4) {
-                ShareLink(item: ready.link, message: Text("Entre no nosso Tucano por este link (vale uma vez, por 7 dias)")) {
+                ShareLink(item: ready.link, message: Text(several ? String(localized: "Entre no nosso Tucano por este link (vale por 7 dias)") : String(localized: "Entre no nosso Tucano por este link (vale uma vez, por 7 dias)"))) {
                     Label("Mandar o convite", systemImage: "square.and.arrow.up")
                 }
                 .buttonStyle(.big)
@@ -377,7 +495,8 @@ private struct InviteReady: View {
                     Text(lasting).font(.system(size: 13)).foregroundStyle(Theme.text2)
                         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 }
-                Text("Vale por 7 dias, pra uma pessoa.").font(.system(size: 13)).foregroundStyle(Theme.text3)
+                Text(several ? String(localized: "Quem tiver este link entra no servidor. Mande só para quem deve estar aqui.") : String(localized: "Vale por 7 dias, pra uma pessoa."))
+                    .font(.system(size: 13)).foregroundStyle(Theme.text3).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 6)
             .background(Theme.bg)
@@ -390,6 +509,97 @@ private struct InviteReady: View {
     }
 
     private var lasting: String { String(localized: "O link copiado fica \(InviteLimits.copiedMinutes) minutos na área de transferência.") }
+}
+
+/// The link that lets several people in: who made it, until when, how many came in, and turning it off. Never its code.
+struct SharedInviteCard: View {
+    let store: Store
+    let rights: InviteRights
+    @State private var shared: SharedInviteDesk
+    @State private var making = false
+    @State private var turningOff: SharedInvite?
+
+    init(store: Store, rights: InviteRights) {
+        self.store = store
+        self.rights = rights
+        _shared = State(initialValue: SharedInviteDesk(store, origin: store.server.origin))
+    }
+
+    /// There is something to say: a link, why it stopped, or why there can be none.
+    private var says: Bool {
+        guard let state = shared.state else { return shared.lost }
+        return !state.available || state.link != nil || state.ended != nil || shared.lost
+    }
+
+    /// Another by now: the question was about the one that was there.
+    private var asking: Binding<Bool> {
+        Binding(get: { turningOff != nil && turningOff?.id == shared.state?.link?.id }, set: { if !$0 { turningOff = nil } })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if says {
+                GroupLabel(text: String(localized: "Link para várias pessoas")).padding(.top, 14)
+                VStack(alignment: .leading, spacing: 10) {
+                    if shared.state?.available == false { Text(verbatim: needsMail).font(.system(size: 14)).foregroundStyle(Theme.text2) }
+                    if let link = shared.state?.link { row(link) }
+                    if let ended = shared.state?.ended { Text(stopped(ended)).font(.system(size: 14)).foregroundStyle(Theme.text2) }
+                    if shared.lost { LoadFailed { Task { await shared.read() } } }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .card()
+            }
+        }
+        .sharedInvite(shared, store, rights)
+        .closedOut(store) { making = false; turningOff = nil }
+        .confirmationDialog("Desligar o link para várias pessoas?", isPresented: asking, titleVisibility: .visible, presenting: turningOff) { link in
+            Button("Desligar link", role: .destructive) { turnOff(link) }
+            Button("Voltar", role: .cancel) {}
+        } message: { _ in
+            Text("Ele para de funcionar na hora, até para quem já abriu a página e ainda não confirmou. Quem já entrou continua.")
+        }
+        .sheet(isPresented: $making) { InviteMaker(several: true) }
+    }
+
+    @ViewBuilder private func row(_ link: SharedInvite) -> some View {
+        Pill(text: status(link.status), color: link.status == .open ? Theme.text2 : Theme.warn)
+        Text(sharedLine(link, store)).font(.system(size: 13)).foregroundStyle(Theme.text3)
+        if link.status == .stale {
+            Text("Algo que este link liberava não existe mais, então ninguém entra por ele. Gere outro.").font(.system(size: 13)).foregroundStyle(Theme.text2)
+        }
+        Group {
+            if rights.issues, shared.state?.available == true, store.serves("createSharedInvite") {
+                Button("Gerar outro link") { making = true }
+                    .buttonStyle(SoftButtonStyle())
+                    .accessibilityLabel("\(String(localized: "Gerar outro link")): \(String(localized: "Link para várias pessoas"))")
+            }
+            if store.serves("closeSharedInvite") {
+                Button("Desligar link") { turningOff = link }.buttonStyle(SoftButtonStyle(text: Theme.danger))
+            }
+        }
+        .disabled(shared.closing).opacity(shared.closing ? 0.5 : 1)
+    }
+
+    private func status(_ s: SharedInvite.Status) -> String {
+        switch s {
+        case .open: String(localized: "Valendo")
+        case .full: String(localized: "Completo")
+        case .expired: String(localized: "Vencido")
+        case .stale: String(localized: "Parado")
+        }
+    }
+
+    private func stopped(_ why: SharedInviteState.Stop) -> String {
+        switch why {
+        case .maker: String(localized: "O link para várias pessoas foi desligado porque quem o criou não pode mais convidar.")
+        case .personGone: String(localized: "O link para várias pessoas foi desligado porque alguém saiu, foi suspenso ou foi removido, e podia ter o link.")
+        case .restored: String(localized: "O link para várias pessoas foi desligado porque o servidor voltou de uma cópia.")
+        }
+    }
+
+    private func turnOff(_ link: SharedInvite) {
+        Task { do { try await shared.turnOff(link) } catch { store.problem = words(error, unread: String(localized: "Não deu pra carregar agora.")) } }
+    }
 }
 
 /// The invites no one used yet: another link for one, or taking it back. Never their codes.
@@ -490,8 +700,6 @@ struct InvitesCard: View {
         }
         return parts.joined(separator: " · ")
     }
-
-    private func day(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.day().month(.abbreviated)) }
 
     private func renew(_ i: OpenInvite) {
         Task { do { _ = try await desk.renew(i) } catch { store.problem = words(error) } }
