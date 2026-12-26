@@ -12,6 +12,7 @@ import { type URI, parseURI } from './URI'
  *     https://ana.example.com/?code=… or ?token=…             (the links that sign a browser in)
  *     https://ana.example.com/?invite=…                       (an invite: someone new joins with their name, or, by a
  *                                                              link for several people, with their email first: JoinDesk)
+ *     popos://connect?url=https://ana.example.com&invite=…    (the same invite, by the button on its page)
  *
  * A code is good once, for minutes: the app trades it at the server (`redeem`) for a key of this
  * phone's own, which is what it keeps. The server lists its devices and can take any one off.
@@ -66,7 +67,7 @@ export class Pairing {
 
   /**
    * A link from anywhere (a QR code, a message, a web page that asks the system to open
-   * tucano://) is read strictly, as the desktop app does (src/shared/servers.ts): https only, or
+   * tucano:// or popos://) is read strictly, as the desktop app does (src/shared/servers.ts): https only, or
    * http on this device's loopback (a server under test); no user or password in the address; a
    * token of the shape the server makes. Anything else is not a pairing.
    *
@@ -85,7 +86,7 @@ export class Pairing {
   }
 
   /**
-   * The tucano:// and http(s):// links in a text, without the punctuation that closes a sentence
+   * The tucano://, popos:// and http(s):// links in a text, without the punctuation that closes a sentence
    * or wraps a link ("(…)", "<…>", "“…”").
    */
   static links(text: string): string[] {
@@ -294,7 +295,7 @@ export namespace Pairing {
   }
 }
 
-const LINK = /(tucano|https?):\/\/[^ \t\n\x0B\f\r<>"'“”‘’«»]+/
+const LINK = /(tucano|popos|https?):\/\/[^ \t\n\x0B\f\r<>"'“”‘’«»]+/
 
 /** Java's \b: a word is letters, digits and "_" (any script's letters). */
 function isWordChar(c: string): boolean {
@@ -316,11 +317,15 @@ function parseLink(text: string): Pairing | null {
   const code = query.get('code') ?? null
   const scheme = link.scheme?.toLowerCase() ?? null
   const path = link.rawPath ?? ''
-  // An invite: the page someone was sent (…/?invite=<code>), on the server's own address.
+  /** The server a connect link names. */
+  const named = (): URI | null => (link.host?.toLowerCase() === 'connect' ? parseURI(query.get('url') ?? '') : null)
+  // An invite: the page someone was sent (…/?invite=<code>), on the server's own address, or the
+  // button there that opens the app, which names that address.
   const invite = query.get('invite') ?? null
-  if (invite !== null && token === null && code === null && (scheme === 'https' || scheme === 'http')) {
-    if (!INVITE.test(invite) || !(path.length === 0 || path === '/')) return null
-    const o = Pairing.origin(link)
+  if (invite !== null && token === null && code === null && (scheme === 'https' || scheme === 'http' || scheme === 'popos')) {
+    const page = scheme === 'popos' ? named() : link
+    if (page === null || !INVITE.test(invite) || !['', '/'].includes(page.rawPath ?? '')) return null
+    const o = Pairing.origin(page)
     return o === null ? null : new Pairing({ origin: o, invite })
   }
   if (token !== null && !TOKEN.test(token)) return null
@@ -331,10 +336,7 @@ function parseLink(text: string): Pairing | null {
   const make = (o: string) => (token !== null ? new Pairing({ origin: o, token, pin }) : new Pairing({ origin: o, code, pin }))
   switch (scheme) {
     case 'tucano': {
-      if (link.host?.toLowerCase() !== 'connect') return null
-      const url = query.get('url')
-      if (url === undefined) return null
-      const server = parseURI(url)
+      const server = named()
       if (server === null) return null
       const o = Pairing.origin(server)
       return o === null ? null : make(o)

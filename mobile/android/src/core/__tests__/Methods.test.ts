@@ -255,6 +255,14 @@ it.each([
   expect(readFileSync(join(mobile, path), 'utf8')).toMatch(how)
 })
 
+// The page of an invite opens the app by popos://connect (src/shared/servers.ts).
+it("the button on an invite's page opens both apps, as the system is told at build time", () => {
+  const said = (path: string): string => readFileSync(join(mobile, path), 'utf8')
+  const { expo } = JSON.parse(said('android/app.json')) as { expo: { android: { intentFilters: unknown[] } } }
+  expect(expo.android.intentFilters).toContainEqual({ action: 'VIEW', category: ['DEFAULT', 'BROWSABLE'], data: { scheme: 'popos', host: 'connect' } })
+  expect(said('ios/project.yml')).toMatch(/CFBundleURLSchemes: \[tucano, popos\]/)
+})
+
 /** What the iPhone's sheet of an invite asks of the core (JoinDesk). Android's is run (Join.test.ts). */
 const COMING_IN: Record<string, RegExp> = {
   'it opens by reading the invite, and leaving lets go of it': /\n {8}\.task \{ await desk\.open\(\) \}\n {8}\.onDisappear \{ desk\.close\(\) \}\n/,

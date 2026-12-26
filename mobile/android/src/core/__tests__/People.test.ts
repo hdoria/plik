@@ -75,6 +75,22 @@ describe('PeopleTests', () => {
     expect(Pairing.parse('tucano://connect?url=https://ana.example.com&invite=AbCdEfGhIjKlMnOpQrStUv')).toBeNull()
   })
 
+  // popos://connect?…, the button on the invite's own page (src/shared/servers.ts, inviteLink).
+  test("the page's button opens the same join, by the rules of any other address", () => {
+    const code = 'AbCdEfGhIjKlMnOpQrStUv'
+    const link = (url: string, more = `invite=${code}`): string => `popos://connect?url=${encodeURIComponent(url)}&${more}`
+    const same = new Pairing({ origin: 'https://ana.example.com', invite: code })
+    for (const good of [link('https://ana.example.com'), link('https://Ana.example.com:443/'), `Abra ${link('https://ana.example.com')}.`]) expect(Pairing.parse(good), good).toEqual(same)
+    expect(Pairing.parse(link('http://127.0.0.1:7400'))?.origin).toBe('http://127.0.0.1:7400')
+    for (const bad of [
+      link('http://ana.example.com'), link('https://ana@ana.example.com'), link('https://ana:x@ana.example.com'), link('https://ana.example.com/team'), link('javascript:alert(1)'), link(''),
+      `popos://connect?invite=${code}`, `popos://other?url=https%3A%2F%2Fana.example.com&invite=${code}`, link('https://ana.example.com', 'invite=short'),
+      link('https://ana.example.com', `invite=${code}&code=${code}`), link('https://ana.example.com', `invite=${code}&token=${code}`),
+      // A key or a code for a phone comes by tucano://, and by the server's own address.
+      link('https://ana.example.com', `code=${code}`), link('https://ana.example.com', `token=${code}`),
+    ]) expect(Pairing.parse(bad), bad).toBeNull()
+  })
+
   test("a key the server made is a person's or an older device's", () => {
     expect(Pairing.isKey('p_' + 'a'.repeat(43))).toBe(true)
     expect(Pairing.isKey('d_' + 'a'.repeat(43))).toBe(true)

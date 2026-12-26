@@ -204,6 +204,20 @@ describe.skipIf(!builtServerReady)("the link for several people", () => {
     LATE
   );
 
+  it("opens in the app by the button on its page", async () => {
+    const code = new URL(links.at(-1) ?? "").searchParams.get("invite");
+    const page = await fetch(links.at(-1) ?? "", {
+      headers: { accept: "text/html" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const [, button = ""] =
+      /href="(?<link>popos:[^"]+)"/u.exec(await page.text()) ?? [];
+    expect(app.Pairing.parse(button.replaceAll("&amp;", "&"))).toMatchObject({
+      invite: code,
+      origin: "https://popos.example.com",
+    });
+  });
+
   it(
     "opens the account of who already has one, with no name asked",
     async () => {
