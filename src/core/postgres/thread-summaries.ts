@@ -7,6 +7,7 @@ import type { Pool, PoolClient } from 'pg'
 import { seesChannel } from '../../shared/access'
 import { AGENT_LIMITS } from '../../shared/agents'
 import { L } from '../../shared/lang'
+import { cut } from '../clip'
 import { mayEditChannel } from '../people-rules'
 import { shareAdministration } from './administration'
 import { canInvoke } from './agent-access'
@@ -80,7 +81,7 @@ export function threadInput(root: Line, newest: Line[]) {
   let room: number = AGENT_LIMITS.context
   let until = 0
   function take(line: Line): boolean {
-    const text = line.text.slice(0, AGENT_LIMITS.input)
+    const { text } = cut(line.text, AGENT_LIMITS.input)
     if ((line.kind !== 'person' && line.kind !== 'agent') || !text.trim()) return true
     if (text.length > room || input.length >= AGENT_LIMITS.contextMessages) return false
     input.push({ role: line.kind === 'agent' ? 'assistant' : 'user', text })

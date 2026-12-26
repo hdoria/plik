@@ -1,5 +1,7 @@
 // A long message as its opening and its end: a question or a request is usually at the end of a long reply ("…posso
 // disparar agora?"), and whoever picks who answers needs it to know who is waiting for an answer.
+import { cut, lastOf } from "../shared/cut";
+
 const CUT = " […] ";
 
 export function opensAndEnds(text: string, max: number): string {
@@ -8,5 +10,5 @@ export function opensAndEnds(text: string, max: number): string {
     return flat;
   }
   const half = Math.floor((max - CUT.length) / 2);
-  return `${flat.slice(0, half).trimEnd()}${CUT}${flat.slice(-half).trimStart()}`;
+  return `${cut(flat, half).text.trimEnd()}${CUT}${lastOf(flat, half).trimStart()}`;
 }

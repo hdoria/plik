@@ -35,6 +35,12 @@ describe('text sent for one thread', () => {
     expect(input.reduce((n, m) => n + m.text.length, 0)).toBeLessThanOrEqual(AGENT_LIMITS.context)
   })
 
+  it('leaves no half of an emoji where a message is cut', () => {
+    const [first, ...newest] = [3999, 4000, 3998].map(n => ({ ...root, text: `${'x'.repeat(n)}😀 and more` }))
+    const { input } = threadInput(first!, newest)
+    expect(input.map(m => m.text)).toStrictEqual(['x'.repeat(3999), `${'x'.repeat(3998)}😀`, 'x'.repeat(4000)])
+  })
+
   it('refuses an offline generation and invalid edits before opening a transaction', async () => {
     const offline = new ThreadSummaries({ connect: () => { throw new Error('unexpected connection') } } as never)
     await expect(offline.summarize(owner, 'start')).rejects.toBeInstanceOf(Refusal)

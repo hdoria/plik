@@ -14,3 +14,10 @@ export const cut = (
     text: text.slice(0, most).replace(/[\uD800-\uDBFF]$/u, ""),
   };
 };
+
+// The last `most` UTF-16 units of a text, without the half of a character they
+// may begin with.
+export const lastOf = (text: string, most: number): string =>
+  text.length <= most
+    ? text
+    : text.slice(text.length - most).replace(/^[\uDC00-\uDFFF]/u, "");
