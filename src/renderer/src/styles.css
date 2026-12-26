@@ -4763,6 +4763,10 @@ p.group-start__title {
     clip-path: inset(50%);
     white-space: nowrap;
   }
+  .artifacts-gallery .lost-picture__ways {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
   .artifacts-gallery .lost-picture .text-btn {
     padding: 2px 0;
     font-size: 10px;
