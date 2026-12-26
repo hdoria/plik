@@ -39,10 +39,15 @@ const keepTab = (box: HTMLElement, event: KeyboardEvent): void => {
 };
 
 // Follows Enter from when a sheet opens, and returns what to call as it closes.
-// An Enter still held down then would press what has the focus by now, as a rule
-// what opened the sheet, and open it again: until it is let go, it does nothing.
-// Space needs none of this: it presses a button only as it is let go.
+// One still held down at either moment would act on what has the focus by now:
+// as it opens, a field, which sends the sheet before anything is typed; as it
+// closes, as a rule what opened the sheet, which opens it again. Until it is let
+// go, it does nothing. Space needs none of this: it presses a button only as it
+// is let go.
 const followEnter = (): (() => void) => {
+  // Held down now, it would be since before the sheet opened: a repeat comes
+  // with no press before it.
+  let isOlder = true;
   let isDown = false;
   let isClosed = false;
   const stop = (): void => {
@@ -50,16 +55,22 @@ const followEnter = (): (() => void) => {
     window.removeEventListener("keyup", onEnter, true);
   };
   const onEnter = (event: KeyboardEvent): void => {
+    if (event.isComposing) {
+      // Someone is typing by now. The Enter that ends a character may come
+      // without its name, and then repeat with it.
+      isOlder = false;
+    }
     if (event.key !== "Enter") {
       return;
     }
-    if (isClosed && event.repeat) {
+    isDown = event.type === "keydown";
+    if (event.repeat && (isOlder || isClosed)) {
       event.preventDefault();
       // Nor does it get to the page: a message field sends its draft with Enter.
       event.stopPropagation();
       return;
     }
-    isDown = event.type === "keydown";
+    isOlder = false;
     if (isClosed) {
       // Let go, or pressed again after it was let go in another program.
       stop();
@@ -144,8 +155,8 @@ export function useSheetFocus(onClose: () => void): RefCallback<HTMLElement> {
           event.repeat &&
           here?.matches("button") === true
         ) {
-          // Still held down since it opened the sheet: it would press the button
-          // that has the focus now, close the sheet and open it again.
+          // Held down since it pressed another button of the sheet: it would press
+          // the one that has the focus now, which may be the answer to a question.
           event.preventDefault();
         }
       };
