@@ -7,6 +7,7 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { postgresSnapshot } from "../src/server/postgres-chat";
+import { defaultBrand } from "../src/shared/brand";
 import { L } from "../src/shared/lang";
 import type {
   CoreEvent,
@@ -87,6 +88,8 @@ vi.mock(import("open-bot-avatar/dom"), () => ({
 
 const { createRoot } = await import("react-dom/client");
 const { App } = await import("../src/renderer/src/App");
+const { applyBrand, paintBrandEarly } =
+  await import("../src/renderer/src/brand");
 const { setServed } = await import("../src/renderer/src/served");
 const store = await import("../src/renderer/src/store");
 
@@ -110,7 +113,47 @@ const HISTORY = `# Changelog
 
 - **Older.** From before.
 `;
+// Of all this version brought, the server has one thing.
+const MIXED = `# Changelog
+
+## [0.9.0] - 2026-12-24
+
+> **Em português:**
+> - **Novo:** mude o tema do Tucano em Configurações. <!-- sqlite -->
+> - **Melhorado:** o Tucano abre mais rápido.
+>
+> Obrigado à Ana!
+
+### Added
+
+- **Eight looks.** Tucano has them in Settings. More of it here. <!-- sqlite -->
+
+### Changed
+
+- **Sooner.** Tucano opens faster, and \`tucano.json\` stays. More of it here.
+`;
+// And of all this one brought, nothing.
+const NOTHING = `# Changelog
+
+## [0.9.0] - 2026-12-24
+
+> **Em português:**
+> Nesta versão:
+> - **Novo:** mude o tema em Configurações. <!-- sqlite -->
+>
+> Obrigado à Ana!
+
+### Added
+
+- **Eight looks.** They are in Settings. <!-- sqlite -->
+`;
+const PAGE = "https://github.com/hdoria/popos/releases/tag/v0.9.0";
 const asked = vi.fn<typeof fetch>();
+const comes = (history: string): void => {
+  asked.mockImplementation(
+    async () => await Promise.resolve(new Response(history))
+  );
+};
 const SERVED: Method[] = ["setMySeenVersion", "setMyTheme"];
 
 let root: Root;
@@ -158,6 +201,12 @@ const open = async (
     await Promise.resolve();
   });
 };
+// The app is seen first, then the history comes, and then the window has its turn.
+const arrive = async (): Promise<void> => {
+  await wait(1000);
+  await wait(0);
+  await wait(0);
+};
 const leave = async (): Promise<void> => {
   await act(async () => {
     root.unmount();
@@ -174,15 +223,25 @@ const close = async (): Promise<void> => {
     await vi.advanceTimersByTimeAsync(0);
   });
 };
+// Whether the window kept a key from what is under it.
+const taken = async (key: string): Promise<boolean> => {
+  const event = new window.Event("keydown", {
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => {
+    window.dispatchEvent(Object.assign(event, { key }));
+    await Promise.resolve();
+  });
+  return event.defaultPrevented;
+};
 const seen = (): unknown[] =>
   calls.filter(([method]) => method === "setMySeenVersion");
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("fetch", asked);
-  asked.mockImplementation(
-    async () => await Promise.resolve(new Response(HISTORY))
-  );
+  comes(HISTORY);
   // A server's page: what it came with, and the app around it.
   Object.assign(window, {
     tucano: {
@@ -204,6 +263,7 @@ afterEach(async () => {
   await leave();
   updated({ status: "off", version: "0.9.0" });
   setServed({});
+  paintBrandEarly();
   field.value = "";
   for (const other of document.querySelectorAll("body > .modal")) {
     other.remove();
@@ -216,7 +276,7 @@ afterEach(async () => {
 describe("the news after an update, on PostgreSQL", () => {
   it("open once over the conversation, and closing them saves the version alone", async () => {
     await open({ seenVersion: "0.8.0" });
-    await wait(1000);
+    await arrive();
     expect(news()?.textContent).toContain("Now. What this server brought.");
     expect(news()?.textContent).not.toContain("From before.");
     expect(seen()).toStrictEqual([]);
@@ -229,7 +289,7 @@ describe("the news after an update, on PostgreSQL", () => {
 
   it("show only the version that is running to whoever has none saved", async () => {
     await open({});
-    await wait(1000);
+    await arrive();
     expect(news()?.textContent).toContain("Now. What this server brought.");
     expect(news()?.textContent).not.toContain("From before.");
     expect(news()?.textContent).not.toContain("Not here yet.");
@@ -252,7 +312,7 @@ describe("the news after an update, on PostgreSQL", () => {
       updated({ status: "idle", version: "0.10.0" });
       await Promise.resolve();
     });
-    await wait(1000);
+    await arrive();
     expect(news()?.textContent).toContain("Now. What this server brought.");
     await close();
     expect(seen()).toStrictEqual([["setMySeenVersion", { version: "0.9.0" }]]);
@@ -269,7 +329,7 @@ describe("the news after an update, on PostgreSQL", () => {
   it("close without a word when it isn't saved, and come back at the next opening", async () => {
     saving.mockRejectedValue(new Error("Your access ended"));
     await open({ seenVersion: "0.8.0" });
-    await wait(1000);
+    await arrive();
     await close();
     // What the server still has reaches the page with any other choice.
     await act(async () => {
@@ -280,7 +340,7 @@ describe("the news after an update, on PostgreSQL", () => {
     expect(store.getState().toasts).toStrictEqual([]);
     await leave();
     await open({ seenVersion: "0.8.0" });
-    await wait(1000);
+    await arrive();
     expect(news()).not.toBeNull();
   });
 
@@ -292,6 +352,7 @@ describe("the news after an update, on PostgreSQL", () => {
     expect(news()).toBeNull();
     field.value = "";
     await wait(1500);
+    await arrive();
     expect(news()).not.toBeNull();
   });
 
@@ -304,6 +365,7 @@ describe("the news after an update, on PostgreSQL", () => {
     expect(news()).toBeNull();
     other.remove();
     await wait(1500);
+    await arrive();
     expect(news()).not.toBeNull();
   });
 
@@ -326,6 +388,116 @@ describe("the news after an update, on PostgreSQL", () => {
       await Promise.resolve();
     });
     await wait(1500);
+    await arrive();
     expect(news()).not.toBeNull();
+  });
+
+  it.each([
+    ["pt", "Melhorado: o Acme abre mais rápido.", "Configurações"],
+    ["en", "Sooner. Acme opens faster, and tucano.json stays.", "Settings"],
+  ])(
+    "leave out what the server doesn't have, and call it by its name (%s)",
+    async (language, there, missing) => {
+      comes(MIXED);
+      applyBrand({ ...defaultBrand(), custom: true, name: "Acme" });
+      await open({ language, seenVersion: "0.8.0" });
+      await arrive();
+      const text = news()?.textContent ?? "";
+      expect(text).toContain(there);
+      expect(text).toContain(
+        L("ui.update.whatsNewInTucanoVersion", {
+          app: "Acme",
+          version: "0.9.0",
+        })
+      );
+      expect(text).not.toContain(missing);
+      expect(text).not.toMatch(/Tucano|PopOS|sqlite/u);
+    }
+  );
+
+  it.each(["pt", "en"])(
+    "never open when the server has nothing of them, and the version is saved (%s)",
+    async (language) => {
+      comes(NOTHING);
+      await open({ language, seenVersion: "0.8.0" });
+      const windows: unknown[] = [];
+      for (const ms of [1000, 0, 0, 60_000]) {
+        // oxlint-disable-next-line no-await-in-loop -- one moment after the other
+        await wait(ms);
+        windows.push(news());
+      }
+      expect(windows).toStrictEqual([null, null, null, null]);
+      expect(seen()).toStrictEqual([
+        ["setMySeenVersion", { version: "0.9.0" }],
+      ]);
+      expect(asked).toHaveBeenCalledOnce();
+    }
+  );
+
+  it("don't open before they are here, nor over what was begun meanwhile", async () => {
+    let send: (answer: Response) => void = noop;
+    asked.mockReturnValueOnce(
+      // oxlint-disable-next-line promise/avoid-new -- it answers when the test says so
+      new Promise((resolve) => {
+        send = resolve;
+      })
+    );
+    await open({ seenVersion: "0.8.0" });
+    await arrive();
+    expect(asked).toHaveBeenCalledOnce();
+    expect(news()).toBeNull();
+    field.value = "Half a sentence";
+    focused = field;
+    send(new Response(HISTORY));
+    await wait(10_000);
+    expect(news()).toBeNull();
+    field.value = "";
+    await wait(1500);
+    await wait(1500);
+    expect(news()?.textContent).toContain("Now. What this server brought.");
+  });
+
+  it("leave the arrow keys to whoever is writing, and take them once they open", async () => {
+    const items = Array.from({ length: 5 }, (_, i) => `- **Item ${i + 1}.**`);
+    comes(`# Changelog\n\n## [0.9.0]\n\n### Added\n\n${items.join("\n")}\n`);
+    await open({ seenVersion: "0.8.0" });
+    // The history is on its way when they begin to write.
+    await wait(1000);
+    field.value = "Half a sentence";
+    focused = field;
+    await wait(10_000);
+    expect(asked).toHaveBeenCalledOnce();
+    expect(news()).toBeNull();
+    await expect(taken("ArrowLeft")).resolves.toBeFalsy();
+    field.value = "";
+    await wait(1500);
+    await wait(1500);
+    expect(news()?.textContent).toContain("Item 1.");
+    await expect(taken("ArrowRight")).resolves.toBeTruthy();
+    expect(news()?.textContent).toContain("Item 5.");
+  });
+
+  it("stay for the next opening when the network loses them", async () => {
+    asked.mockImplementation(
+      async () => await Promise.reject(new TypeError("Failed to fetch"))
+    );
+    await open({ seenVersion: "0.8.0" });
+    await arrive();
+    await wait(60_000);
+    expect(asked.mock.calls.length).toBeGreaterThan(1);
+    expect(news()).toBeNull();
+    expect(seen()).toStrictEqual([]);
+  });
+
+  it("offer the full notes only of a version whose page is written down", async () => {
+    await open({ seenVersion: "0.8.0" });
+    await arrive();
+    expect(news()).not.toBeNull();
+    expect(news()?.querySelector("a")).toBeNull();
+    await leave();
+    comes(`${HISTORY}\n[0.9.0]: ${PAGE}\n`);
+    await open({ seenVersion: "0.8.0" });
+    await arrive();
+    expect(news()?.querySelector("a")?.getAttribute("href")).toBe(PAGE);
   });
 });

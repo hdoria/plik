@@ -7814,9 +7814,11 @@ table.csv th {
 }
 .whats-new__pager {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 4px;
   margin-right: 4px;
+  white-space: nowrap;
 }
 .whats-new__back svg {
   transform: scaleX(-1);

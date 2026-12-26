@@ -20,7 +20,7 @@ const writing = (): boolean => {
 // For a window that opens by itself: the app is seen as it was first, and it
 // waits while another window or the card is on the screen, or the field in use
 // has something written.
-export const useTurn = (due: boolean): boolean => {
+export const useTurn = (due: boolean, after = LOOKS_AFTER_MS): boolean => {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -32,12 +32,12 @@ export const useTurn = (due: boolean): boolean => {
       }
     };
     if (due) {
-      timer = setTimeout(tryOpen, LOOKS_AFTER_MS);
+      timer = setTimeout(tryOpen, after);
     }
     return () => {
       clearTimeout(timer);
       setOpen(false);
     };
-  }, [due]);
+  }, [due, after]);
   return due && open;
 };
