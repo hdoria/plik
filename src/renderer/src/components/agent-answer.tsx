@@ -1,5 +1,6 @@
 // What a part of a page asks the server, and what it shows meanwhile
-// (PostgresAgentPage.tsx, AgentMemories.tsx, RoutineSources.tsx).
+// (PostgresAgentPage.tsx, AgentMemories.tsx, RoutineSources.tsx), and the way
+// the other cards and windows ask again (LoadFailed).
 import {
   createContext,
   useCallback,
@@ -15,7 +16,8 @@ import type { RefObject, ReactNode } from "react";
 import { L, locale } from "../../../shared/lang";
 
 export interface Answer<T> {
-  failed: boolean;
+  // How many times it didn't come since it last did.
+  lost: number;
   onRetry: () => void;
   value?: T;
 }
@@ -27,7 +29,7 @@ export const useAnswer = <T,>(
   rev: unknown
 ): Answer<T> => {
   const [value, setValue] = useState<T>();
-  const [failed, setFailed] = useState(false);
+  const [lost, setLost] = useState(0);
   const [tries, setTries] = useState(0);
   useEffect(() => {
     let live = true;
@@ -36,11 +38,11 @@ export const useAnswer = <T,>(
         const found = await read();
         if (live) {
           setValue(found);
-          setFailed(false);
+          setLost(0);
         }
       } catch {
         if (live) {
-          setFailed(true);
+          setLost((n) => n + 1);
         }
       }
     };
@@ -51,7 +53,7 @@ export const useAnswer = <T,>(
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each one says the answer is old
   }, [read, rev, tries]);
   return {
-    failed,
+    lost,
     onRetry: () => {
       setTries((n) => n + 1);
     },
@@ -125,9 +127,25 @@ export const OneVoice = ({ children }: { children: ReactNode }): ReactNode => {
 
 const LostFocus = createContext<RefObject<boolean> | undefined>(undefined);
 
+// True for the moment "Try again" leaves the page with the focus, which would go
+// back to the top: it goes to `to` instead. Whoever had already gone elsewhere
+// stays there.
+const useLostFocus = (
+  to: RefObject<HTMLElement | null>
+): RefObject<boolean> => {
+  const lost = useRef(false);
+  // After every render: the one that takes the button away is this one's too.
+  useLayoutEffect(() => {
+    if (lost.current) {
+      lost.current = false;
+      to.current?.focus({ preventScroll: true });
+    }
+  });
+  return lost;
+};
+
 // Where an answer comes. The button that asked for it leaves the page then, and
-// would take the focus with it, back to the top of the page: it goes to this
-// place instead, by its name. Whoever had already gone elsewhere stays there.
+// this place has the focus instead, by its name.
 export const Place = ({
   children,
   className = "",
@@ -138,14 +156,7 @@ export const Place = ({
   name: string | undefined;
 }): ReactNode => {
   const place = useRef<HTMLDivElement>(null);
-  const lost = useRef(false);
-  // After every render: the one that takes the button away is this one's too.
-  useLayoutEffect(() => {
-    if (lost.current) {
-      lost.current = false;
-      place.current?.focus({ preventScroll: true });
-    }
-  });
+  const lost = useLostFocus(place);
   return (
     <LostFocus value={lost}>
       <div
@@ -161,11 +172,25 @@ export const Place = ({
   );
 };
 
-// What a place shows when no answer came, said at once.
+// What a place shows when no answer came, said at once, and once more each time
+// someone asks again and none comes. What fails by itself meanwhile is not news.
 export const NoAnswerCame = ({
+  lost: times,
   onRetry,
-}: Pick<Answer<unknown>, "onRetry">): ReactNode => {
+  text = L("ui.agentPage.couldntLoad"),
+}: Pick<Answer<unknown>, "lost" | "onRetry"> & {
+  text?: string;
+}): ReactNode => {
   const lost = useContext(LostFocus);
+  const asked = useRef(false);
+  const [said, sayAgain] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (asked.current) {
+      asked.current = false;
+      sayAgain();
+    }
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- it says that another one was lost
+  }, [times]);
   // React calls what this returns just before it takes the button off the page,
   // the last moment the browser still says where the focus is.
   const button = useCallback(
@@ -178,10 +203,12 @@ export const NoAnswerCame = ({
   );
   return (
     <p className="note note--error" role="alert">
-      {L("ui.agentPage.couldntLoad")}{" "}
+      {/* The same words are only heard again when they are put there again. The button stays, with the focus. */}
+      <span key={said}>{text}</span>{" "}
       <button
         className="text-btn"
         onClick={() => {
+          asked.current = true;
           onRetry();
         }}
         ref={button}
@@ -198,7 +225,7 @@ export const NoAnswerCame = ({
 // `bare`: what stands there now isn't the list, and has no name. `keeps`: the
 // last list stays under a failure, for what a person may be writing in it.
 export const Answered = <T,>({
-  answer: { failed, onRetry, value },
+  answer: { lost, onRetry, value },
   bare = false,
   children,
   keeps = false,
@@ -211,6 +238,7 @@ export const Answered = <T,>({
   name: string;
 }): ReactNode => {
   const say = useContext(Voice);
+  const failed = lost > 0;
   const here = value === undefined ? "waits" : "came";
   const kind = failed ? undefined : here;
   useEffect(() => {
@@ -223,11 +251,61 @@ export const Answered = <T,>({
   }, [kind, name, say]);
   return (
     <Place name={bare ? undefined : name}>
-      {failed && <NoAnswerCame onRetry={onRetry} />}
+      {failed && <NoAnswerCame lost={lost} onRetry={onRetry} />}
       {!failed && value === undefined && (
         <p className="muted small">{L("ui.workspaceManager.loading")}</p>
       )}
       {(keeps || !failed) && value !== undefined && children(value)}
     </Place>
+  );
+};
+
+// In a card or window that reads its part from the server, where the button that
+// asks again goes, and there also while nothing failed: once the button leaves,
+// this says what came, by its `name`, and has the focus the button had, so the
+// keyboard goes on from the same place.
+// `waits`: it isn't here yet, for a card that puts something else in the
+// button's place as soon as it is pressed.
+export const LoadFailed = ({
+  lost,
+  name,
+  retry,
+  waits = false,
+}: {
+  lost: number;
+  name: string;
+  retry: () => void;
+  waits?: boolean;
+}): ReactNode => {
+  const sentence = useRef<HTMLParagraphElement>(null);
+  const lostFocus = useLostFocus(sentence);
+  const [now, setNow] = useState<"came" | "failed">();
+  let next = now;
+  if (lost > 0) {
+    next = "failed";
+  } else if (now === "failed" && !waits) {
+    next = "came";
+  }
+  if (next !== now) {
+    setNow(next);
+  }
+  return (
+    <LostFocus value={lostFocus}>
+      <p
+        className="sr-only"
+        ref={sentence}
+        role="status"
+        tabIndex={next === undefined ? undefined : -1}
+      >
+        {next === "came" && L("ui.agentPage.loaded", { names: name })}
+      </p>
+      {lost > 0 && (
+        <NoAnswerCame
+          lost={lost}
+          onRetry={retry}
+          text={L("ui.peopleRoles.couldntLoad")}
+        />
+      )}
+    </LostFocus>
   );
 };

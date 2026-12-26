@@ -1,9 +1,10 @@
 // One file or link. The server uses the public page reader's guarded fetch.
-import { publicAddress } from '../core/remote-mcp/reach'
 import { DestinationError, safeFetch } from '../core/safe-fetch'
 import { extractFile, extractPublicPage } from '../core/wiki-extract'
+import { langOf, setLang } from '../shared/lang'
 import type { ReadRequest } from './document-reader'
 import { readOne } from './reader-process'
+import { publicAddress } from '../shared/public-address'
 
 const isAsked = (request: unknown): request is ReadRequest => typeof request === 'object' && request !== null && ('url' in request || 'name' in request)
 
@@ -30,5 +31,7 @@ export async function read(request: ReadRequest, turn?: () => Promise<void>): Pr
   return extractFile(name, Buffer.from(data.buffer, data.byteOffset, data.byteLength))
 }
 
+// The server's language, for what the reader writes by itself: a page's number, a sheet's days, that a text was cut.
+setLang(langOf(process.env.TUCANO_LOCALE))
 // Only document-reader.ts starts this file, and says what to read.
 void readOne(async (request, turn) => isAsked(request) ? await read(request, turn) : undefined)

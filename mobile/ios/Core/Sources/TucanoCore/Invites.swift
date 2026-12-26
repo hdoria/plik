@@ -151,9 +151,11 @@ public struct InviteChoices: Sendable {
     public let agents: [Agent]
     public let channels: [Conversation]
     public let teams: [InviteTeam]
+    public let asksEmail: Bool // the server sends email, so an invite says the address of whom it is for
 
-    public init(agents: [Agent], conversations: [Conversation], teams: [InviteTeam]) {
+    public init(agents: [Agent], conversations: [Conversation], teams: [InviteTeam], asksEmail: Bool = false) {
         self.teams = teams
+        self.asksEmail = asksEmail
         self.agents = agents.filter { $0.isTeam && $0.raw["testing"] != .bool(true) }
         channels = conversations.filter { $0.isChannel && !$0.closed && !$0.pair && !$0.archived }
     }

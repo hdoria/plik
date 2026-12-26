@@ -6,6 +6,8 @@ import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { L, inLang } from "../src/shared/lang";
+
 const css = ["styles", "desktop", "rail", "skins", "leve", "completo"]
   .map((name) =>
     readFileSync(
@@ -16,7 +18,8 @@ const css = ["styles", "desktop", "rail", "skins", "leve", "completo"]
   .join("\n");
 
 const page = (app: string, sidebar: string): string => `
-  <!doctype html><html data-os="mac"><style>${css}</style>
+  <!doctype html><html data-os="mac">
+  <meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style>
   <div class="app ${app}"><aside class="sidebar">${sidebar}</aside><main class="main"></main></div>`;
 
 const WITH_RAIL = `
@@ -49,6 +52,36 @@ const withServers = (count: number): string => `
     <span class="rail__tip"><span class="rail__label">Ana Fictícia de Albuquerque</span><span class="rail__hint">Your profile</span></span></button>
   </nav>
   <div class="sidebar__list">Channels</div>`;
+
+// What the rail writes, in the person's language: the longest take two lines
+// under their icons.
+const namesIn = (language: string): string[] =>
+  inLang(language, () => [
+    L("ui.servers.connectToAServer"),
+    L("ui.sidebarTop.approvals"),
+    L("ui.sidebarTop.forYou"),
+    L("ui.sidebarTop.board"),
+    L("ui.sidebarTop.knowledge"),
+    L("ui.sidebarTop.operations"),
+    L("ui.sidebarTop.store"),
+    L("ui.sidebar.itemscountHidden", { itemsCount: 2 }),
+    L("ui.workspaces.settings"),
+    L("ui.peopleRoles.title"),
+  ]);
+
+interface Written {
+  icon: { left: number; right: number };
+  lines: { left: number; right: number; top: number }[];
+  name: string;
+}
+const middle = ({ left, right }: { left: number; right: number }): number =>
+  (left + right) / 2;
+// How far a line of a name is from the middle of its icon, in pixels.
+const offCentre = ({ icon, lines }: Written): number[] =>
+  lines.map((line) => Math.abs(middle(line) - middle(icon)));
+// How far each line of a name is from the one above it, in pixels.
+const lineSteps = ({ lines }: Written): number[] =>
+  lines.slice(1).map((line, above) => line.top - lines[above]!.top);
 
 describe.skipIf(!existsSync(chromium.executablePath()))("the rail", () => {
   let browser: Browser;
@@ -210,6 +243,58 @@ describe.skipIf(!existsSync(chromium.executablePath()))("the rail", () => {
     ).resolves.toStrictEqual({ opacity: "1", position: "static" });
     await tablet.close();
   });
+
+  it.each(
+    [320, 390, 1180].flatMap((width) =>
+      ["pt", "en", "tr"].map((language) => ({ language, width }))
+    )
+  )(
+    "keeps every line of a name under the middle of its icon at $width in $language",
+    async ({ language, width }) => {
+      const touch = await browser.newPage({
+        hasTouch: true,
+        isMobile: true,
+        viewport: { height: 820, width },
+      });
+      const names = namesIn(language);
+      await touch.setContent(
+        page(
+          "is-nav-open",
+          `<nav class="rail">${names.map(row).join("")}</nav>`
+        )
+      );
+      await expect(touch.evaluate(() => innerWidth)).resolves.toBe(width);
+      const written = await touch
+        .locator(".rail__item")
+        .evaluateAll((buttons) =>
+          buttons.map((button): Written => {
+            const label = button.querySelector(".rail__label")!;
+            const text = document.createRange();
+            text.selectNodeContents(label);
+            const icon = button.querySelector("svg")!.getBoundingClientRect();
+            return {
+              icon: { left: icon.left, right: icon.right },
+              lines: [...text.getClientRects()].map(({ left, right, top }) => ({
+                left,
+                right,
+                top,
+              })),
+              name: label.textContent,
+            };
+          })
+        );
+      await touch.close();
+      expect(written.map(({ name }) => name)).toStrictEqual(names);
+      expect(written.some(({ lines }) => lines.length > 1)).toBeTruthy();
+      expect(
+        written.filter((name) => offCentre(name).some((off) => off > 1))
+      ).toStrictEqual([]);
+      // Two lines of 10 px read as one name, not as two.
+      expect(
+        written.filter((name) => lineSteps(name).some((step) => step > 14))
+      ).toStrictEqual([]);
+    }
+  );
 
   it("slides the phone's drawer", async () => {
     await view.emulateMedia({ reducedMotion: "no-preference" });

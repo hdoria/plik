@@ -526,10 +526,13 @@ export const AgentMemories = ({
     [agentId]
   );
   const answer = useAnswer(read, rev);
-  const { failed, value } = answer;
+  const { lost, value } = answer;
   const { onEditing, onGone, rows } = useRows(value, hit);
   const lacks =
-    value !== undefined && !failed && rows.length === 0 && none !== undefined;
+    value !== undefined &&
+    lost === 0 &&
+    rows.length === 0 &&
+    none !== undefined;
   const onChanged = (): void => {
     setRev((n) => n + 1);
   };
@@ -547,7 +550,7 @@ export const AgentMemories = ({
         {({ more }) => (
           <>
             {lacks && none}
-            {!lacks && !failed && rows.length === 0 && (
+            {!lacks && lost === 0 && rows.length === 0 && (
               <p className="muted small">{L("ui.agentMemories.none")}</p>
             )}
             {!lacks && (

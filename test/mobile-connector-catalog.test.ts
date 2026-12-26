@@ -31,6 +31,7 @@ const services = () =>
   CATALOG.filter((entry) => entry.local === undefined).map((entry) => ({
     about: entry.about(),
     app: entry.app?.provider,
+    auth: entry.auth,
     category: entry.category,
     fields: (entry.fields ?? []).map((field) => ({
       hint: field.hint?.(),

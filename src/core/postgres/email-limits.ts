@@ -23,6 +23,8 @@ interface Lane {
 export interface Asker {
   browser?: string | undefined;
   ip: string;
+  // The link for several people they came by, by its hash.
+  link?: string | undefined;
 }
 
 // The block a provider hands to one customer: whoever holds a /48 can send
@@ -42,8 +44,26 @@ export function networkOf(ip: string): string {
 // one network's insisting spends little of what others share. No single network
 // reaches what an email gets in an hour or a day. Nothing here is counted for
 // everyone together: made-up addresses would spend it (see `sendLane`).
-function strangerLanes(email: string, ip: string): Lane[] {
+//
+// By a link for several people each network counts within that link, with room
+// for a whole team in one office. The link counts too, since it is what lets
+// codes go to addresses nobody here wrote: little of what this server may send,
+// and more than one network can spend.
+function strangerLanes(email: string, { ip, link }: Asker): Lane[] {
   const network = networkOf(ip);
+  const wide: Lane[] =
+    link === undefined
+      ? [{ most: 40, of: ["network", network], window: 15 * MINUTE }]
+      : [
+          { most: 110, of: ["link and network", link, network], window: HOUR },
+          {
+            most: 150,
+            of: ["link and network today", link, network],
+            window: LONGEST_WINDOW,
+          },
+          { most: 150, of: ["link", link], window: HOUR },
+          { most: 400, of: ["link today", link], window: LONGEST_WINDOW },
+        ];
   return [
     { most: 5, of: ["email and network", email, network], window: HOUR },
     {
@@ -51,7 +71,7 @@ function strangerLanes(email: string, ip: string): Lane[] {
       of: ["email and network today", email, network],
       window: LONGEST_WINDOW,
     },
-    { most: 40, of: ["network", network], window: 15 * MINUTE },
+    ...wide,
     { most: 30, of: ["email", email], window: HOUR },
     { most: 60, of: ["email today", email], window: LONGEST_WINDOW },
   ];
@@ -103,7 +123,7 @@ export async function signInLimited(
   p: { asker: Asker; email: string },
   now: number
 ): Promise<number | undefined> {
-  const strangers = strangerLanes(p.email, p.asker.ip);
+  const strangers = strangerLanes(p.email, p.asker);
   if (p.asker.browser === undefined) {
     return await limited(c, secrets, strangers, now);
   }

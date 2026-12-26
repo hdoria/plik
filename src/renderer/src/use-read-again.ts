@@ -5,10 +5,10 @@ import { readAgain } from "./read-again";
 interface Lost {
   // Nothing asks again by itself: the server refused, or the last one was lost.
   over: boolean;
-  // The card can say it.
-  said: boolean;
+  // How many of them are worth a word, since an answer last came.
+  times: number;
 }
-const NOTHING_LOST: Lost = { over: false, said: false };
+const NOTHING_LOST: Lost = { over: false, times: 0 };
 
 // What a card shows of the server: read when it opens and each time `when`
 // changes, and asked for again when the network loses it (read-again.ts). The
@@ -28,6 +28,8 @@ export function useReadAgain<Found>(
   // answer: over what began before it, and never over a read that began after it.
   reading: () => { keepRead: (now: Found) => void; nth: number };
   retry: () => void;
+  // The card can say that one was lost.
+  said: boolean;
   // The number of the read in `found`: a greater one began later.
   shown: number;
 } {
@@ -78,7 +80,7 @@ export function useReadAgain<Found>(
         // was said stays until an answer comes.
         setLost((last) => ({
           over: last.over || !again,
-          said: last.said || before > 0 || !again,
+          times: last.times + (before > 0 || !again ? 1 : 0),
         }));
       }
     );
@@ -101,6 +103,7 @@ export function useReadAgain<Found>(
     },
     reading,
     retry,
+    said: lost.times > 0,
     shown,
   };
 }

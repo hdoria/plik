@@ -49,7 +49,7 @@ export function TeamsCard({ access, people }: { access: AccessView; people: Pers
   const roster = useStore((s) => s.people)
   const down = useStore((s) => s.coreDown)
   const [teams, setTeams] = useState<TeamView[] | null>(null)
-  const [failed, setFailed] = useState(false)
+  const [lost, setLost] = useState(0)
   const [tries, setTries] = useState(0)
   const [open, setOpen] = useState<string | null>(null)
   const [making, setMaking] = useState(false)
@@ -69,11 +69,11 @@ export function TeamsCard({ access, people }: { access: AccessView; people: Pers
     const stop = readAgain(async () => await call('teams'), (list) => {
       if (mine === latest.current) {
         setTeams(list)
-        setFailed(false)
+        setLost(0)
       }
     }, () => {
       if (mine === latest.current) {
-        setFailed(true)
+        setLost((n) => n + 1)
       }
     })
     return () => {
@@ -99,7 +99,7 @@ export function TeamsCard({ access, people }: { access: AccessView; people: Pers
 
   const admin = access.role !== 'member'
   const reads = admin || access.permissions.includes('manage_members')
-  if (teams ? !teams.length && !admin : !failed && !reads) return null
+  if (teams ? !teams.length && !admin : !lost && !reads) return null
   const full = !!teams && teams.length >= MAX_TEAMS
   const shown = (teams ?? []).filter((t) => found(t.name, q))
   const names = new Map(people.map((p) => [p.id, p.name]))
@@ -119,9 +119,9 @@ export function TeamsCard({ access, people }: { access: AccessView; people: Pers
         ) : undefined
       }
     >
-      {failed && <LoadFailed retry={reread} />}
+      <LoadFailed lost={lost} name={L('ui.teams.title')} retry={reread} />
       {!teams ? (
-        !failed && <p role="status" className="muted small">{L('ui.account.loading')}</p>
+        !lost && <p role="status" className="muted small">{L('ui.account.loading')}</p>
       ) : !teams.length ? (
         <p className="muted small teams__empty">{L('ui.teams.empty')}</p>
       ) : (
@@ -169,7 +169,7 @@ export function TeamsCard({ access, people }: { access: AccessView; people: Pers
           team={team}
           access={access}
           people={people}
-          stale={failed}
+          stale={lost > 0}
           reread={reread}
           onLeaving={(id) => (expected.current = id)}
           onClose={() => setOpen(null)}

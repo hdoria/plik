@@ -9,6 +9,7 @@ struct ServiceSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var service: ServiceForm
+    @State private var opening = PageOpening()
     @State private var failed: String?
     @State private var now = Date()
 
@@ -26,7 +27,7 @@ struct ServiceSheet: View {
             Group {
                 if let waited = service.waited, let wait {
                     Form {
-                        SignInStep(page: waited.page, wait: wait) { start(service.target) }
+                        SignInStep(page: waited.page, wait: wait, unopened: service.unopened, open: { page in Task { await show(page) } }) { start(service.target) }
                         // What else went wrong meanwhile: the app's own banner is under the sheet.
                         if wait == .waiting, let problem = store.problem { Section { Text(problem).foregroundStyle(Theme.danger) } }
                     }
@@ -38,19 +39,23 @@ struct ServiceSheet: View {
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if service.waited != nil { Button("Fechar") { dismiss() } }
+                    if service.waited != nil { Button("Fechar") { close() } }
                     else if service.target != nil, again == nil { Button("Voltar") { start(nil) }.disabled(busy) }
-                    else { Button("Cancelar") { dismiss() }.disabled(busy) }
+                    else { Button("Cancelar") { close() }.disabled(busy) }
                 }
                 if let target = service.target, service.waited == nil {
-                    ToolbarItem(placement: .confirmationAction) { SavingButton("Continuar", busy: busy) { Task { await go(target) } } }
+                    ToolbarItem(placement: .confirmationAction) { SavingButton("Conectar", busy: busy) { connect(target) } }
                 }
             }
             .interactiveDismissDisabled(busy)
         }
         .tint(Theme.accent)
         // The server says that this sign-in ended, however the person came back.
-        .onChange(of: wait) { if $1 == .connected { dismiss() } }
+        .onChange(of: wait) { if $1 == .connected { close() } }
+        // Out of the right to connect services, or signed out: nothing of it stays.
+        .onChange(of: store.managesConnections) { if !$1 { close() } }
+        .onDisappear { opening.leave() }
+        .announces(service.unopened ? SignInStep.unopened : nil)
         // By the clock and not by a timer of ten minutes: the phone sleeps while the person is in the browser.
         .task(id: service.waited) {
             while service.waited != nil, !Task.isCancelled {
@@ -103,28 +108,48 @@ struct ServiceSheet: View {
             }
             .disabled(busy)
             if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
+            if target.atItsPage(service.typed) { Section { Text("Você entra na página do serviço, que abre no navegador. Use uma conta que tenha só o que os agentes precisam.") } }
             Section { Text("Tudo o que os agentes fizerem lá sai na conta usada para entrar. O que dá acesso a ela fica criptografado e não aparece de novo.").font(.footnote).foregroundStyle(Theme.text2) }
         }
     }
 
+    private func close() {
+        opening.leave()
+        dismiss()
+    }
+
     private func start(_ to: ServiceTarget?) {
+        opening.leave()
         service = ServiceForm(to)
         failed = nil
         store.problem = nil
     }
 
-    private func go(_ target: ServiceTarget) async {
+    private func connect(_ target: ServiceTarget) {
+        guard let turn = opening.ask() else { return }
         failed = nil
+        Task { await go(target, turn) }
+    }
+
+    private func go(_ target: ServiceTarget, _ turn: Int) async {
         do {
-            guard let out = try await store.connect(target, service.typed) else { return }
+            let out = try await store.connect(target, service.typed)
+            guard let answer = opening.answered(turn, out, manages: store.managesConnections) else { return }
             now = Date()
-            service.answered(out, now: now)
-            if out == .connected { dismiss() }
-            if service.waited != nil {
-                store.problem = nil
-                SignInsUnderWay.here.begin(store.server.id.uuidString, now: now)
-            }
-        } catch { failed = error.localizedDescription }
+            service.answered(answer.out, now: now)
+            if answer.out == .connected { close() }
+            if service.waited != nil { store.problem = nil }
+            guard let page = answer.opens else { return }
+            SignInsUnderWay.here.begin(store.server.id.uuidString, now: now)
+            await show(page)
+        } catch { if opening.failed(turn) { failed = error.localizedDescription } }
+    }
+
+    /// Straight to the phone's browser: the app's own way with links would keep one of the server's host inside.
+    private func show(_ page: SignInPage) async {
+        service.shown(page.page, true) // so that failing again is said again
+        let opened = await UIApplication.shared.open(page.url)
+        service.shown(page.page, opened)
     }
 }
 
@@ -203,12 +228,16 @@ private struct OwnApp: View {
     }
 }
 
-/// The service's own page, in the phone's browser. Only on https: with any other there is no button, and why is said.
+/// Waiting for the sign-in at the service's own page, with the way to open it again. Being drawn opens nothing, so
+/// coming back to the app doesn't either. Only on https: with any other there is no button, and why is said.
 private struct SignInStep: View {
     let page: String
     let wait: WaitedSignIn.Wait
+    let unopened: Bool
+    let open: (SignInPage) -> Void
     let again: () -> Void
-    @Environment(\.openURL) private var openURL
+
+    static var unopened: String { String(localized: "Não consegui abrir o navegador do celular. Toque em “Abrir a página de entrada” para tentar de novo.") }
 
     /// Nothing more comes of it, and why.
     private var ended: String? {
@@ -227,13 +256,14 @@ private struct SignInStep: View {
             }
         } else if let safe = SignInPage(page) {
             Section {
-                Text("O serviço pede que você entre na página dele, em \(safe.host). Use uma conta que tenha só o que os agentes precisam.")
-                Button("Abrir a página de entrada", systemImage: "safari") { openURL(safe.url) }
+                Text("Termine de entrar em \(safe.host), na página que abre no navegador.")
+                if unopened { Text(Self.unopened).foregroundStyle(Theme.danger) }
+                Button("Abrir a página de entrada", systemImage: "safari") { open(safe) }
                 HStack(spacing: 10) {
                     ProgressView()
                     Text("Esperando você entrar…").font(.footnote).foregroundStyle(Theme.text3)
                 }
-            } footer: { Text("Abre no navegador do celular. Se a página do servidor pedir, no fim, toque em “Abrir no app”. Quando a entrada terminar, esta tela fecha sozinha. O link vale por 10 minutos. Se o serviço recusar, feche e comece de novo.") }
+            } footer: { Text("A página não abriu? Use o botão acima. No fim, ela não volta ao app sozinha: toque em “Abrir no app” se ela mostrar, ou volte você ao app se ela disser que o serviço está conectado. Aí esta tela fecha. O link vale por 10 minutos. Se o serviço recusar, feche e comece de novo.") }
         } else {
             Section { Text("O serviço deu uma página de entrada que não é um endereço https seguro, então o app não abre. Nada foi conectado.").foregroundStyle(Theme.danger) }
         }

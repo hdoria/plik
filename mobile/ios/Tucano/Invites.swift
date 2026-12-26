@@ -116,6 +116,7 @@ private struct InviteForm: View {
     @State private var teams: [InviteTeam] = []
     @State private var teamsLost = false
     @State private var tries = 0
+    @State private var emailError: String? // the server's no about the address
 
     init(store: Store, opened: InviteRights, now: InviteRights?) {
         self.store = store
@@ -156,7 +157,7 @@ private struct InviteForm: View {
         }
     }
 
-    private var here: InviteChoices { InviteChoices(agents: store.agents, conversations: store.conversations, teams: teams) }
+    private var here: InviteChoices { InviteChoices(agents: store.agents, conversations: store.conversations, teams: teams, asksEmail: store.serves("myEmail")) }
 
     private var form: some View {
         let member = draft.role == .member
@@ -166,6 +167,14 @@ private struct InviteForm: View {
             Form {
                 if desk.unsure { doubt }
                 if blocked == .rights { warning("O que você pode fazer aqui mudou. Feche e abra o formulário de novo.") }
+                if store.serves("myEmail") {
+                    Section {
+                        field("E-mail", \.email, limit: InviteLimits.email)
+                            .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .onChange(of: draft.email) { emailError = nil }
+                        if let emailError { Text(verbatim: emailError).font(.footnote).foregroundStyle(Theme.danger) }
+                    } footer: { Text("Com ele, a pessoa também pode entrar com um código enviado a esse e-mail.") }
+                }
                 Section {
                     ForEach(opened.roles, id: \.self) { r in
                         roleCard(r, detail: r == .admin ? String(localized: "Gerencia membros e papéis. Só o dono pode convidar administradores.") : String(localized: "Conversa e pede"))
@@ -178,12 +187,6 @@ private struct InviteForm: View {
                     field("Nome", \.name, limit: InviteLimits.name).textInputAutocapitalization(.words)
                     field("O que a pessoa faz", \.about, limit: InviteLimits.about)
                 } footer: { Text("A pessoa confirma o nome ao entrar.") }
-                if store.serves("myEmail") {
-                    Section {
-                        field("E-mail (opcional)", \.email, limit: InviteLimits.email)
-                            .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    } footer: { Text("Com ele, a pessoa também pode entrar com um código enviado a esse e-mail.") }
-                }
                 if scoped { access(here, stale: blocked == .choices) }
                 if member && !scoped { Section { Text("A pessoa vai ver todos os agentes e canais abertos.").font(.footnote).foregroundStyle(Theme.text2) } }
                 if member && !teams.isEmpty {
@@ -277,11 +280,14 @@ private struct InviteForm: View {
     }
 
     private func make() {
+        emailError = nil
         Task {
             do {
                 guard try await desk.make(draft, opened: opened, now: now, here: here) != nil else { return }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-            } catch { store.problem = words(error) }
+            } catch {
+                if aboutEmail(error) { emailError = words(error) } else { store.problem = words(error) }
+            }
         }
     }
 }

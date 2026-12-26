@@ -105,6 +105,32 @@ struct InviteDeskTests {
         #expect(server.methods.isEmpty)
     }
 
+    @Test("where the server sends email, nothing goes up without an address, and its no about one is known") func address() async throws {
+        let server = InviteServer()
+        let desk = InviteDesk(server, origin: origin)
+        let asks = InviteChoices(agents: [], conversations: [], teams: [], asksEmail: true)
+        var draft = InviteDraft()
+        for email in ["", "  "] {
+            draft.email = email
+            #expect(desk.blocked(draft, opened: owner, now: owner, here: asks) == .email)
+            #expect(try await desk.make(draft, opened: owner, now: owner, here: asks) == nil)
+        }
+        #expect(server.methods.isEmpty)
+        draft.email = " lia@example.com "
+        #expect(desk.blocked(draft, opened: owner, now: owner, here: asks) == nil)
+        let filled = draft
+        let making = Task { try await desk.make(filled, opened: owner, now: owner, here: asks) }
+        #expect(try await server.call(0).params["email"] == .string("lia@example.com"))
+        try await server.fail(0, offline: false, code: "email-taken")
+        do {
+            _ = try await making.value
+            Issue.record("the server said no")
+        } catch {
+            #expect(aboutEmail(error))
+        }
+        #expect(!aboutEmail(No(offline: false, code: "limit")) && !aboutEmail(No(offline: true)))
+    }
+
     @Test("the server's no lets the person try again") func refused() async throws {
         let server = InviteServer()
         let desk = InviteDesk(server, origin: origin)

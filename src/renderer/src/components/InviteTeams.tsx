@@ -12,9 +12,10 @@ import { LoadFailed, LONG_LIST, SearchField } from "./AccessOrigins";
 import { found } from "./teams-data";
 
 export interface InviteTeams {
-  failed: boolean;
   flip: (id: string) => void;
   loading: boolean;
+  // How many times they couldn't be read.
+  lost: number;
   offered: readonly TeamView[];
   // In the order they are listed.
   picked: readonly TeamView[];
@@ -25,7 +26,7 @@ export function useInviteTeams(): InviteTeams {
   const served = onPostgres() && serves("teams");
   const [offered, setOffered] = useState<readonly TeamView[]>();
   const [ids, setIds] = useState<readonly string[]>([]);
-  const [failed, setFailed] = useState(false);
+  const [lost, setLost] = useState(0);
   const [tries, setTries] = useState(0);
   useEffect(() => {
     let live = served;
@@ -34,11 +35,11 @@ export function useInviteTeams(): InviteTeams {
         const teams = await call("teams");
         if (live) {
           setOffered(teams.filter((t) => t.right !== "read"));
-          setFailed(false);
+          setLost(0);
         }
       } catch {
         if (live) {
-          setFailed(true);
+          setLost((n) => n + 1);
         }
       }
     };
@@ -51,13 +52,13 @@ export function useInviteTeams(): InviteTeams {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another try reads again
   }, [served, tries]);
   return {
-    failed,
     flip: (id) => {
       setIds((now) =>
         now.includes(id) ? now.filter((x) => x !== id) : [...now, id]
       );
     },
-    loading: served && offered === undefined,
+    loading: served && offered === undefined && lost === 0,
+    lost,
     offered: offered ?? [],
     picked: (offered ?? []).filter((t) => ids.includes(t.id)),
     retry: () => {
@@ -66,31 +67,16 @@ export function useInviteTeams(): InviteTeams {
   };
 }
 
-// `seesAll`: whoever is invited will see everything, with a team or without one.
-export function InviteTeamsField({
-  busy,
-  seesAll,
-  teams,
-}: {
+interface FieldProps {
   busy: boolean;
+  // Whoever is invited will see everything, with a team or without one.
   seesAll: boolean;
   teams: InviteTeams;
-}): ReactNode {
+}
+
+function Offered({ busy, seesAll, teams }: FieldProps): ReactNode {
   const [q, setQ] = useState("");
-  const { failed, flip, loading, offered, picked, retry } = teams;
-  if (failed) {
-    return <LoadFailed retry={retry} />;
-  }
-  if (loading) {
-    return (
-      <p role="status" className="muted small">
-        {L("ui.account.loading")}
-      </p>
-    );
-  }
-  if (offered.length === 0) {
-    return null;
-  }
+  const { flip, offered, picked } = teams;
   const shown = offered.filter((t) => found(t.name, q) || picked.includes(t));
   return (
     <div className="field" role="group" aria-label={L("ui.teams.title")}>
@@ -121,5 +107,20 @@ export function InviteTeamsField({
         {seesAll ? L("ui.invite.teamsSeesAll") : L("ui.invite.teamsHint")}
       </span>
     </div>
+  );
+}
+
+export function InviteTeamsField(props: FieldProps): ReactNode {
+  const { loading, lost, offered, retry } = props.teams;
+  return (
+    <>
+      <LoadFailed lost={lost} name={L("ui.teams.title")} retry={retry} />
+      {loading && (
+        <p role="status" className="muted small">
+          {L("ui.account.loading")}
+        </p>
+      )}
+      {offered.length > 0 && <Offered {...props} />}
+    </>
   );
 }
