@@ -5,6 +5,7 @@
 import { useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import type { Agent, Approval } from '../../../../shared/types'
+import { ownClick } from '../../repeat-click'
 import { decideApproval, navigate, personName, useStore } from '../../store'
 import { useMyAccount, usesToken } from '../ConnectorStore'
 import { Icon } from '../ui'
@@ -196,7 +197,7 @@ export function ConnectPage({ approval }: { approval: Approval }): ReactNode {
             type="button"
             className="lv-btn lv-btn--tall lv-btn--no"
             disabled={busy}
-            onClick={() => void decideApproval(approval.id, 'refused').then((ok) => ok && navigate({ kind: 'home' }))}
+            onClick={ownClick(() => void decideApproval(approval.id, 'refused').then((ok) => ok && navigate({ kind: 'home' })))}
           >
             {L('ui.leve.connect.notNow')}
           </button>

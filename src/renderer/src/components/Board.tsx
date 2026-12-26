@@ -546,7 +546,7 @@ export function BoardPage(): ReactNode {
         <div className="bd-c-top"><Face agent={a} /><span className="nm">{a?.name ?? L('ui.board.noAgent')}</span><span className="time">{ago(t.createdAt)}</span></div>
         <div className="bd-c-title">{t.title}</div>
         <div className="bd-c-foot">{t.dueAt ? <span>{L('ui.board.by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('ui.board.you')}</span>}{takesTask(conv, t.agentId) ? <Where conv={conv} /> : t.conversationId && <span className="where">{L('ui.board.channelUnavailable')}</span>}</div>
-        {canStart && <button className="bd-go" disabled={starting.has(t.id)} onClick={(e) => (isRepeat(e) ? undefined : void start(t, e.currentTarget))}>{L('ui.board.start')} <kbd>S</kbd></button>}
+        {canStart && <button className="bd-go" disabled={starting.has(t.id)} onClick={(e) => { if (isRepeat(e)) { e.stopPropagation() } else { void start(t, e.currentTarget) } }}>{L('ui.board.start')} <kbd>S</kbd></button>}
       </div>
     )
   }

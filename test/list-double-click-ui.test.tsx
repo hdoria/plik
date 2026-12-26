@@ -1084,6 +1084,8 @@ describe.each([...leve, ...completo])("$what", (list) => {
     await click(button(list.answer()), 2);
     expect(told.mock.calls).toStrictEqual(saidOf(list, ["one"]));
     expect(button(list.answer())).toBeDefined();
+    // Nor does the click open the one that came up, on the board.
+    expect(document.querySelector(".bd-side")).toBeNull();
   });
 
   it("answers both with a click of its own on each", async () => {
@@ -1109,33 +1111,48 @@ const Leve = (): ReactNode => {
   const view = store.useStore((s) => s.view);
   return view?.kind === "decide" ? <Decide id={view.id} /> : <Home />;
 };
+const yes = (): string => L("ui.leve.decide.goAhead2");
+const no = (): string => L("ui.leve.decide.no");
+const see = (): string => L("ui.leve.home.see");
+const seeAndDecide = (): string => L("ui.leve.home.seeAndDecide");
 describe.each([
-  { highRisk: false, opens: () => L("ui.leve.home.see") },
-  { highRisk: true, opens: () => L("ui.leve.home.seeAndDecide") },
-])("In Leve, the page of a request, high risk $highRisk", (request) => {
-  const { highRisk, opens } = request;
+  { answer: yes, more: {}, opens: see, state: "approved" },
+  { answer: no, more: {}, opens: see, state: "refused" },
+  {
+    answer: yes,
+    more: { highRisk: true },
+    opens: seeAndDecide,
+    state: "approved",
+  },
+  {
+    answer: no,
+    more: { highRisk: true },
+    opens: seeAndDecide,
+    state: "refused",
+  },
+  {
+    answer: () => L("ui.leve.connect.notNow"),
+    more: { account: "ana", tool: CONNECT_ACCOUNT },
+    opens: () => L("ui.leve.home.seeAndConnect"),
+    state: "refused",
+  },
+])("In Leve, the page of a request, $more", (request) => {
+  const { answer, more, opens, state } = request;
 
-  it.each([
-    { label: () => L("ui.leve.decide.goAhead2"), state: "approved" },
-    { label: () => L("ui.leve.decide.no"), state: "refused" },
-  ])(
-    "opens with a double click, and is $state only with another",
-    async (answer) => {
-      const { label, state } = answer;
-      await show({
-        answer: label,
-        page: <Leve />,
-        says: ["decideApproval", state],
-        view: { kind: "home" },
-        waits: { approvals: [approval("one", { highRisk })] },
-        what: "",
-      });
-      await click(button(opens()), 1);
-      expect(button(opens())).toBeUndefined();
-      await click(button(label()), 2);
-      expect(told).not.toHaveBeenCalled();
-      await click(button(label()), 1);
-      expect(told.mock.calls).toStrictEqual([["decideApproval", "one", state]]);
-    }
-  );
+  it(`opens with a double click, and is ${state} only with another`, async () => {
+    await show({
+      answer,
+      page: <Leve />,
+      says: ["decideApproval", state],
+      view: { kind: "home" },
+      waits: { approvals: [approval("one", more)] },
+      what: "",
+    });
+    await click(button(opens()), 1);
+    expect(button(opens())).toBeUndefined();
+    await click(button(answer()), 2);
+    expect(told).not.toHaveBeenCalled();
+    await click(button(answer()), 1);
+    expect(told.mock.calls).toStrictEqual([["decideApproval", "one", state]]);
+  });
 });
