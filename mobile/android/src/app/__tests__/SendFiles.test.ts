@@ -382,6 +382,24 @@ describe.each([
     expect(store.messages.has('between')).toBe(true)
   })
 
+  test('stays in the queue when it was found and the whole state didn’t come to show it, and goes again with the same id', async () => {
+    pages = () => ({ messages: [written('read')], since: 0 })
+    whole = () => { throw new Offline() }
+    store.enqueue('d', null, 'read', media)
+    await settled()
+    expect([store.phase, store.messages.size]).toEqual(['offline', 0])
+    expect(store.offline.pending).toMatchObject([{ text: 'read', state: 'failed', doubt: true }])
+    whole = () => ({ messages: [written('read')] })
+    answer = () => null
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    store.retryPending(store.offline.pending[0]!)
+    await settled()
+    expect(sent).toHaveLength(2)
+    expect(sent[1]).toEqual(sent[0])
+    expect(store.offline.pending).toEqual([])
+  })
+
   test('stays in doubt when the conversation can’t be read, and says only that', async () => {
     pages = () => { throw new Offline() }
     store.enqueue('d', null, 'read', media)

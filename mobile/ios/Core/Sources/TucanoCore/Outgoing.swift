@@ -28,15 +28,16 @@ public struct Outgoing: Sendable {
         return false
     }
 
-    @MainActor private final class Found { var shown: Task<Void, Never>? }
+    @MainActor private final class Found { var shown: Task<Bool, Never>? }
 
     /// Looks for it for ten seconds: on this phone (`here`), and once in the last messages the server has (`read`), which
     /// may have told no one of it. What is read is never put in the conversation: the messages between it and what is here
-    /// would be missing, and nothing would ask for them. The whole state (`reload`) shows it, also when it is found late.
-    /// `left`: this phone was signed out.
+    /// would be missing, and nothing would ask for them. The whole state (`reload`, which says whether it came) shows it,
+    /// also when it is found late. Sent only once it can be seen here: gone from the queue and nowhere else, it would be
+    /// written again. `left`: this phone was signed out.
     @MainActor public func lookedFor(
         isMine: @escaping @MainActor (Author) -> Bool, here: @MainActor () -> [Message], read: @escaping @MainActor () async -> [Message],
-        reload: @escaping @MainActor () async -> Void, left: @escaping @MainActor () -> Bool,
+        reload: @escaping @MainActor () async -> Bool, left: @escaping @MainActor () -> Bool,
         pause: @MainActor () async -> Void = { try? await Task.sleep(nanoseconds: 500_000_000) }
     ) async -> SendEnd {
         let found = Found()
@@ -46,8 +47,9 @@ public struct Outgoing: Sendable {
         }
         for _ in 0..<20 {
             if let shown = found.shown {
-                await shown.value
-                return .sent
+                let came = await shown.value
+                if left() { return .unsure }
+                if came { return .sent }
             }
             if isAmong(here(), isMine) { return .sent }
             await pause()

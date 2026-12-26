@@ -32,11 +32,16 @@ struct OutgoingTests {
             let json = #"{"conversations":[{"id":"c","kind":"channel"}],"since":{"c":\#(since)},"messages":[\#(messages)]}"#
             history.open(try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8)), asked: asked, keep: true)
         }
-        /// `reload` says what was here as it was asked for.
-        func look(_ read: @escaping @MainActor () async -> [Message], reload: @escaping @MainActor () -> Void = {}) async -> SendEnd {
+        /// `reload`: whether the whole state came. `shown` has what was here as it was asked for.
+        func look(_ read: @escaping @MainActor () async -> [Message], reload: @escaping @MainActor () -> Bool = { true }) async -> SendEnd {
             await Outgoing(conversation: "c", thread: nil, text: "Hi", existing: history.messages.values).lookedFor(
                 isMine: { _ in self.mine }, here: { Array(self.history.messages.values) }, read: read,
-                reload: { self.shown.append(self.ids); reload() }, left: { self.left }, pause: { self.pause(); await Task.yield() })
+                reload: {
+                    self.shown.append(self.ids)
+                    try? await Task.sleep(nanoseconds: 5_000_000) // it takes a while: the search waits for it
+                    return reload()
+                },
+                left: { self.left }, pause: { self.pause(); await Task.yield() })
         }
     }
     private func said(_ id: String, _ text: String, at: Double) -> String { #"{"id":"\#(id)","conversationId":"c","text":"\#(text)","at":\#(at)}"# }
@@ -50,12 +55,36 @@ struct OutgoingTests {
         let page = try last.map(message)
         // The line came back after more than a page of news, and its snapshot is on its way.
         let asked = phone.history.asking()
-        let end = await phone.look({ page }, reload: { try? phone.open(last.joined(separator: ","), since: now - 5, asked: asked) })
+        let end = await phone.look({ page }, reload: { (try? phone.open(last.joined(separator: ","), since: now - 5, asked: asked)) != nil })
         #expect(end == .sent)
         #expect(phone.shown == [["m1"]])
         #expect(phone.ids == ["m1", "mine", "tip"])
         let older = phone.history.older("c")
         #expect(older?.before == now - 5)
+    }
+
+    @MainActor @Test("one found with no whole state to show it stays in doubt, and is still waited for: another may bring it")
+    func notShown() async throws {
+        let mine = try message(said("mine", "Hi", at: Date().timeIntervalSince1970 * 1000))
+        let phone = try Phone()
+        var end = await phone.look { [mine] } // too far back to be in the state that came
+        #expect(end == .sent && phone.shown == [["m1"]])
+        phone.shown = []
+        end = await phone.look({ [mine] }, reload: { false })
+        #expect(end == .unsure && phone.shown == [["m1"]])
+        let later = try Phone()
+        var pauses = 0
+        later.pause = { pauses += 1; if pauses == 10 { later.history.heard(mine) } }
+        end = await later.look({ [mine] }, reload: { false })
+        #expect(end == .sent && pauses == 10 && later.shown == [["m1"]])
+    }
+
+    @MainActor @Test("one found says nothing sure to who signed out as the whole state came")
+    func leftMeanwhile() async throws {
+        let mine = try message(said("mine", "Hi", at: Date().timeIntervalSince1970 * 1000))
+        let phone = try Phone()
+        let end = await phone.look({ [mine] }, reload: { phone.left = true; return true })
+        #expect(end == .unsure && phone.shown.count == 1)
     }
 
     @MainActor @Test("one looked for is found on this phone, stays in doubt when it isn't there, and asks nothing for the next session")

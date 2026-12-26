@@ -90,10 +90,10 @@ describe("a message looked for, once its answer said nothing sure", () => {
   /** The message was here as the send was told to be over. */
   let inPlace: boolean;
   let isMine: boolean;
-  /** `reload` says what was here as it was asked for. */
+  /** `reload`: whether the whole state came. It takes a while, and `shown` has what was here as it was asked for. */
   const looked = async (
     read: () => Promise<Message[]>,
-    reload = (): void => {}
+    reload = (): boolean => true
   ): Promise<string> => {
     const outgoing = new Outgoing("c", null, "Hi", history.messages.values());
     const end = outgoing.lookedFor({
@@ -104,13 +104,13 @@ describe("a message looked for, once its answer said nothing sure", () => {
       reload: async () => {
         shown.push([...history.messages.keys()]);
         await delay(700);
-        reload();
+        return reload();
       },
     });
     void end.then(() => {
       inPlace = history.messages.has("mine");
     });
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(12_000);
     return await end;
   };
   beforeEach(() => {
@@ -136,6 +136,7 @@ describe("a message looked for, once its answer said nothing sure", () => {
       async () => await Promise.resolve([message("tip", now - 5), mine]),
       () => {
         opened(history, last, now - 5, asked);
+        return true;
       }
     );
     expect(end).toBe("sent");
@@ -143,6 +144,41 @@ describe("a message looked for, once its answer said nothing sure", () => {
     expect(shown).toStrictEqual([["m1"]]);
     expect([...history.messages.keys()].toSorted()).toStrictEqual(["m1", "mine", "tip"]);
     expect(history.older("c")?.before).toBe(now - 5);
+  });
+
+  test("and found is sent once the whole state came, also when it is too far back to be in it", async () => {
+    const end = await looked(async () => await Promise.resolve([mine]));
+    expect([end, inPlace]).toStrictEqual(["sent", false]);
+  });
+
+  test("and found, but with no whole state to show it, stays in doubt", async () => {
+    const end = await looked(
+      async () => await Promise.resolve([mine]),
+      () => false
+    );
+    expect([end, shown]).toStrictEqual(["unsure", [["m1"]]]);
+  });
+
+  test("and found is still waited for when the whole state didn't come: another may bring it", async () => {
+    setTimeout(() => {
+      history.heard(mine);
+    }, 5000);
+    const end = await looked(
+      async () => await Promise.resolve([mine]),
+      () => false
+    );
+    expect([end, inPlace]).toStrictEqual(["sent", true]);
+  });
+
+  test("says nothing sure to who signed out as the whole state came", async () => {
+    const end = await looked(
+      async () => await Promise.resolve([mine]),
+      () => {
+        left = true;
+        return true;
+      }
+    );
+    expect(end).toBe("unsure");
   });
 
   test("is on this phone already: nothing is asked for again", async () => {

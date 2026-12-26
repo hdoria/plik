@@ -25,12 +25,12 @@ export function reopened(state: QueueState['state']): QueueState {
   return state === 'sending' ? { state: 'failed', doubt: true } : { state }
 }
 
-/** The app, for a send that is looked for. `here`: the messages on this phone. `read`: the last ones the server has. `left`: this phone was signed out. */
+/** The app, for a send that is looked for. `here`: the messages on this phone. `read`: the last ones the server has. `reload`: the whole state again, and whether it came. `left`: this phone was signed out. */
 export interface Looking {
   readonly isMine: (author: Author) => boolean
   readonly here: () => Iterable<Message>
   readonly read: () => Promise<readonly Message[]>
-  readonly reload: () => Promise<unknown>
+  readonly reload: () => Promise<boolean>
   readonly left: () => boolean
 }
 
@@ -58,21 +58,23 @@ export class Outgoing {
   /**
    * Looks for it for ten seconds: on this phone, and once in what the server has, which may have told no one of it. What
    * is read is never put in the conversation: the messages between it and what is here would be missing, and nothing
-   * would ask for them. The whole state shows it, also when it is found late.
+   * would ask for them. The whole state shows it, also when it is found late. Sent only once it can be seen here: gone from
+   * the queue and nowhere else, it would be written again.
    */
   async lookedFor(phone: Looking): Promise<'sent' | 'unsure'> {
     const has = (messages: Iterable<Message>): boolean => {
       for (const m of messages) if (this.matches(m) && phone.isMine(m.author)) return true
       return false
     }
-    const found: { shown?: Promise<unknown> } = {}
+    const found: { shown?: Promise<boolean> } = {}
     void phone.read().then((last) => {
       if (!phone.left() && has(last)) found.shown = phone.reload()
     }, () => {})
     for (let i = 0; i < 20; i++) {
       if (found.shown !== undefined) {
-        await found.shown
-        return 'sent'
+        const came = await found.shown
+        if (phone.left()) return 'unsure'
+        if (came) return 'sent'
       }
       if (has(phone.here())) return 'sent'
       await delay(500)
