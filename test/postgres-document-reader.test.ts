@@ -220,3 +220,11 @@ test('keeps no more of an answer than a reading may have', async () => {
   const text = await documentReader(answering("'b'.repeat(2_000_000)"))('example.pdf', bytes)
   expect(text).toHaveLength(500_000)
 })
+
+test('leaves no half of an emoji where it cuts an answer', async () => {
+  const said = "{ title: 'a'.repeat(999) + '😀', text: 'b'.repeat(499_999) + '😀' }"
+  const page = await linkReader(answering(said))('https://example.com/', ANY_DESTINATION)
+  expect(page).toStrictEqual({ title: 'a'.repeat(999), text: 'b'.repeat(499_999) })
+  const text = await documentReader(answering("'b'.repeat(499_999) + '😀'"))('example.pdf', bytes)
+  expect(text).toBe('b'.repeat(499_999))
+})

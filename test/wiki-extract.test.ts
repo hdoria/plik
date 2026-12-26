@@ -112,6 +112,19 @@ describe('reading files and links', () => {
     expect(opened.splice(0)).toStrictEqual([1, 2, 3])
   })
 
+  it.each([
+    ['ends where the text is cut', MAX_TEXT - 2, true],
+    ['would be cut in two', MAX_TEXT - 1, false],
+    ['begins where the text is cut', MAX_TEXT, false]
+  ])('cuts a long file and a long link with no half of an emoji that %s', async (_where, before, stays) => {
+    const long = `${'a'.repeat(before)}😀${'b'.repeat(50)}`
+    const kept = `${'a'.repeat(before)}${stays ? '😀' : ''}\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`
+    const link = await extractLink('https://example.com/notes', async () =>
+      await Promise.resolve(new Response(long, { headers: { 'content-type': 'text/plain' } })))
+    // Compared before they are shown: a difference this long takes long to print.
+    expect([await extractFile('notas.docx', await wordFile([long])) === kept, link.text === kept]).toStrictEqual([true, true])
+  })
+
   it('reads formatted text, links, errors, formulas and dates as the sheet shows them', async () => {
     const book = new ExcelJS.Workbook()
     const sheet = book.addWorksheet('Plano')

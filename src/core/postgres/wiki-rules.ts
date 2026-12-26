@@ -5,7 +5,7 @@
 // rows, so nothing here reads or writes a file.
 import { createHash } from 'node:crypto'
 import { L, lang } from '../../shared/lang'
-import { clip, NAME_CHARACTERS, NAME_BYTES } from '../clip'
+import { clip, cut, NAME_CHARACTERS, NAME_BYTES } from '../clip'
 export { clip } from '../clip'
 import { Refusal } from './refusal'
 
@@ -84,7 +84,7 @@ export function summaryOf(body: string): string {
     .find((l) => l && !l.startsWith('#') && !l.startsWith('---') && !l.startsWith('|') && !l.startsWith('```'))
   if (!line) return ''
   const plain = line.replace(/^[-*>]\s+/, '').replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2').replace(/\[\[([^\]]+)\]\]/g, '$1').replace(/[*_`]/g, '')
-  return plain.length > 140 ? `${plain.slice(0, 137).trimEnd()}…` : plain
+  return plain.length > 140 ? `${cut(plain, 137).text.trimEnd()}…` : plain
 }
 
 // The keys of a page's own frontmatter the wiki writes itself (its kind, its dates), in either language.

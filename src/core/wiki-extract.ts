@@ -6,6 +6,7 @@ import type { Cell, CellValue } from 'exceljs'
 import { extname } from 'node:path'
 import { L, locale } from '../shared/lang'
 import { MAX_WIKI_FILE } from '../shared/rpc-shapes'
+import { cut } from './clip'
 import { safeFetch } from './safe-fetch'
 import { zipFromBuffer } from './zip'
 
@@ -18,8 +19,8 @@ export const ACCEPTS = ['.pdf', '.docx', '.xlsx', '.csv', ...TEXT]
 
 const tidy = (s: string): string => s.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 const clip = (s: string): string => {
-  const t = tidy(s)
-  return t.length > MAX_TEXT ? `${t.slice(0, MAX_TEXT)}\n\n${L('core.wikiExtract.restOfTheTextWasCut')}` : t
+  const kept = cut(tidy(s), MAX_TEXT)
+  return kept.cut ? `${kept.text}\n\n${L('core.wikiExtract.restOfTheTextWasCut')}` : kept.text
 }
 
 // A grid as a Markdown table; a long one keeps its first rows.

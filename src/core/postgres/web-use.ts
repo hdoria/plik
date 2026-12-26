@@ -26,9 +26,10 @@ import {
 import type { AddressCall, WebTool } from "../../shared/agent-web-tools";
 import { leftOut, mayReach, placeOf } from "../../shared/destinations";
 import type { DestinationRules } from "../../shared/destinations";
+import { cut } from "../clip";
 import { audit } from "./administration";
 import type { Asked } from "./agent-access";
-import { cut, failure } from "./connector-use";
+import { failure } from "./connector-use";
 import type { Permit } from "./connector-use";
 import { destinationRules, tellBlocked } from "./destinations";
 import { drizzleOn } from "./drizzle";
