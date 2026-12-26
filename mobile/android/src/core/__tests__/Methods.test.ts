@@ -504,6 +504,17 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Root.swift', /onChange\(of: store\.loaded \? store\.look\(black: black\) : nil, initial: true\)/],
     ['Root.swift', /store\.setLook\(look\) \{ black = \$0 \}/],
   ],
+  // Which failure is a no is the Core's to say (InviteDeskTests.swift); the Store of Android has these in Store.test.ts.
+  'a server that failed is a doubt, as an answer that never came, and only its no takes away what was here': [
+    ['Store.swift', /do \{ try await request\("decideApproval", decision\) \} catch \{ failed = error \}(?:(?!\n {4}\}\n)[\s\S])*\n {12}let lost = \(failed as\? Refusal\)\.map \{ !refused\(\$0\) \} \?\? false\n/],
+    ['Store.swift', /as: Agent\.self\)\.id\n {8}\} catch let r as Refusal where !refused\(r\) \{\n {12}if visit == self\.visit \{ lostCreation = /],
+    ['Store.swift', /do \{ try await sendAgent\(p\) \} catch let r as Refusal where !refused\(r\) \{\n {16}mayBeSaved\(\)\n/],
+    ['Store.swift', /as: Connections\.self\) \}\n[^\n]*\n {8}catch \{ no = refused\(error\) \}\n[^\n]*\n {8}connectionsUnread = now == nil\n {8}if now != nil \|\| no \{ connections = now \}\n {8}return \(now, no\)\n/],
+    ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == connectionWork\.session \{\n {12}let has = await askConnections\(\)\n/],
+    ['Store.swift', /link\.call\("myAiAccounts"\)[^\n]*\n {8}\} catch \{ no = refused\(error\) \}\n(?:[^\n]*\n){2} {8}if no \{ ai = nil \}\n {8}aiUnread = read == nil\n/],
+    // What the server says goes on whole to the Core, with its code.
+    ['Store.swift', /catch Link\.Failure\.refused\(let why, let code\) \{ throw Refusal\(why, code: code\) \}/],
+  ],
   'an agent made with the Tuca stays on screen as it was sent': [
     ['FirstAgent.swift', /card\.disabled\(busy\)/],
     ['FirstAgent.swift', /TestFirst\([^\n]*set: \{ if !busy \{ testing = \$0 \} \}\)\)\.disabled\(busy\)/],

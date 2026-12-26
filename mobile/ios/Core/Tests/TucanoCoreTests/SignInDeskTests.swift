@@ -162,10 +162,10 @@ struct SignInDeskTests {
         await desk.leave().value
     }
 
-    @Test("a code whose answer never came leaves it in doubt, never refused") func doubt() async throws {
+    @Test("a code whose answer never came leaves it in doubt, never refused, and so does a server that failed", arguments: doubts) func doubt(_ why: No) async throws {
         let (server, desk) = try await started(waiting())
         desk.finish("codigo")
-        try await server.fail("finishAiAccount", offline: true)
+        try await server.fail("finishAiAccount", offline: why.offline, code: why.code)
         try await until { desk.unanswered }
         #expect(desk.finishing && desk.step == .waiting(url: page, userCode: nil))
         // One reading may have been on its way since before the code.

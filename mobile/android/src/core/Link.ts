@@ -522,6 +522,8 @@ export namespace Link {
     }
 
     export class Refused extends Failure {
+      /** An answer came: `refused` (InviteDesk.ts) says whether it is a no. */
+      readonly offline = false
       /** `code`: which refusal it is, when the app does something about it. */
       constructor(readonly why: string, readonly code: string | null = null) {
         super(why)

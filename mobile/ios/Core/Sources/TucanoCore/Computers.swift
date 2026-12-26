@@ -51,7 +51,7 @@ public final class ComputerBook {
     /// Everything, for an administrator. For anyone else, the ids of the agents they could have use one now.
     private enum Said { case all(ComputersView), ready([String]) }
 
-    /// The last reading failed: what was said before stays, unless the server refused it.
+    /// The last reading failed: what was said before stays, unless the server said no to it.
     public private(set) var lost = false
     private var said: Said?
     /// The changes on their way, by agent: what each asks for.

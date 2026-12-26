@@ -88,8 +88,12 @@ struct SharedInviteDeskTests {
         try await server.fail(1, offline: true)
         await one
         #expect(desk.lost && desk.state?.link?.id == "l1")
+        async let failed: Void = desk.read()
+        try await server.fail(2, offline: false, code: "failed")
+        await failed
+        #expect(desk.lost && desk.state?.link?.id == "l1")
         async let two: Void = desk.read()
-        try await server.fail(2, offline: false)
+        try await server.fail(3, offline: false)
         await two
         #expect(desk.lost && desk.state == nil)
     }
@@ -161,10 +165,11 @@ struct SharedInviteDeskTests {
         #expect(end1 != nil)
     }
 
-    @Test("an answer that never came is not a no: the link may be there") func doubt() async throws {
+    @Test("no answer, or a server that failed, is not a no: the link may be there", arguments: [nil, "failed"])
+    func doubt(_ code: String?) async throws {
         try await opened(none)
         async let making = make()
-        try await server.fail(1, offline: true)
+        try await server.fail(1, offline: code == nil, code: code)
         try await server.ok(2, has("l2"))
         let end2 = try await making
         #expect(end2 == nil)
