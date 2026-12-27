@@ -83,9 +83,9 @@ export class DocumentQuestions {
     const abort = new AbortController()
     const cut = stopped === undefined ? abort.signal : AbortSignal.any([abort.signal, stopped])
     try {
-      const reopenings = await reopeningsNow(this.pool)
       // Start the request under the locks that cover the text. Release them before waiting for an answer.
       const started = await transaction(this.pool, async c => {
+        const reopenings = await reopeningsNow(c)
         await authorize(c, person)
         const used = await excerpts(c, person, p)
         if (!used.length) return
@@ -100,7 +100,7 @@ export class DocumentQuestions {
             return await stillReadable(again, person, p, used, reopenings)
           })
         }, cut).catch(() => undefined)
-        return { used, response }
+        return { reopenings, used, response }
       })
       if (!started) return missing()
       const reply = await started.response
@@ -110,7 +110,7 @@ export class DocumentQuestions {
       // Any excerpt might have influenced the result, including one the provider did not cite.
       return await transaction(this.pool, async c => {
         await authorize(c, person)
-        if (!await stillReadable(c, person, p, started.used, reopenings)) throw new Refusal(L('core.documentQuestions.changed'))
+        if (!await stillReadable(c, person, p, started.used, started.reopenings)) throw new Refusal(L('core.documentQuestions.changed'))
         return answer
       })
     } finally {

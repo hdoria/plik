@@ -5,10 +5,11 @@
 // decides. Here only people save, so a folder that asks for approval is decided by the owner and the admins, the people
 // who switch it on, and what an editor saves there waits for one of them.
 import { and, inArray } from 'drizzle-orm'
-import { approvalNeeded } from '../../shared/doc-access'
+import { approvalNeeded, personMay } from '../../shared/doc-access'
+import type { Who } from '../../shared/doc-access'
 import type { DocFolder, DocStatus } from '../../shared/docs'
 import { cut } from '../clip'
-import { isAdmin, may, subtree, type World } from './document-access'
+import { isAdmin, subtree, type World } from './document-access'
 import { documents } from './documents-schema'
 import type { Tx } from './drizzle'
 
@@ -32,8 +33,33 @@ const keep = (d: StatusFields): StatusFields => ({ status: d.status, officialVer
 // Whether what is saved in this folder waits for approval: a team folder that asks, or one under it that does.
 export const asksApproval = (w: World, folderId: string): boolean => approvalNeeded(w.folders, folderId)
 
-// Whether the actor decides what waits in this folder: an owner or an admin, in a team folder they see.
-export const decides = (w: World, folderId: string): boolean => isAdmin(w.actor) && w.rows.get(folderId)?.team === true && may(w, folderId, 'view')
+// Whether this person decides what waits in this folder: an owner or an admin, in a team folder they see.
+const decidedBy = (w: World, folderId: string, person: Who): boolean => isAdmin(person) && w.rows.get(folderId)?.team === true && personMay(person, w.folders, folderId, 'view')
+export const decides = (w: World, folderId: string): boolean => decidedBy(w, folderId, w.actor)
+
+// A file that began to wait for a yes, and whose: of the people with access now, the ones who decide in its folder but
+// for whoever sent it. Which version and where, so that what was told of it ends once either is another.
+export interface Waiting {
+  id: string
+  folderId: string
+  version: number
+  to: string[]
+}
+
+// What `me` left waiting with a write, or nothing: a file of no folder that asks, one already decided or in the trash,
+// or one that was already waiting there as it is (a new name changes nothing for whoever decides).
+type Standing = Pick<StatusFields, 'status' | 'statusBy'> & { id: string; folderId: string; version: number; trashedAt: number | null }
+export function beganToWait(w: World, me: string, now: Standing | undefined, before?: Standing): Waiting | undefined {
+  const waits = (d: Standing): boolean => d.status === 'review' && d.trashedAt === null
+  if (now === undefined || !waits(now) || !asksApproval(w, now.folderId)) {
+    return undefined
+  }
+  if (before !== undefined && waits(before) && before.version === now.version && before.folderId === now.folderId) {
+    return undefined
+  }
+  const to = [...w.people.values()].filter((p) => w.active.has(p.id) && p.id !== me && p.id !== now.statusBy && decidedBy(w, now.folderId, p)).map((p) => p.id)
+  return { id: now.id, folderId: now.folderId, version: now.version, to }
+}
 
 // After a save of `version` in `folderId` (a new file, a new version or a restored one). Where approval is asked, the
 // decider's own save is official and anyone else's waits, keeping the version approved before; a file that had no

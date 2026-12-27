@@ -63,8 +63,8 @@ export class DmSummaries {
     if (this.busy.has(owner)) throw new Refusal(L('core.dmSummary.busy'))
     this.busy.add(owner)
     try {
-      const reopenings = await reopeningsNow(this.pool)
       const { response, ...made } = await transaction(this.pool, async (c) => {
+        const reopenings = await reopeningsNow(c)
         const { dm } = await reach(c, owner, id, true)
         const { input, last } = await recent(c, id)
         if (!input.length) throw new Refusal(L('core.dmSummary.empty'))
@@ -74,6 +74,7 @@ export class DmSummaries {
         return {
           version: dm.summaryAt ?? null,
           read: { input, last },
+          reopenings,
           response: askOnce(service, {
             instructions, input, maxOutputTokens: AGENT_LIMITS.outputTokens,
             still: still(this.pool, async (again) => {
@@ -86,7 +87,7 @@ export class DmSummaries {
       const result = await response
       refuseUnanswered(result, stopped)
       if (!result.ok || result.calls?.length || !result.text.trim() || result.cut) throw new Refusal(L('core.dmSummary.failed'))
-      await this.save(owner, id, result.text, { ...made, reopenings })
+      await this.save(owner, id, result.text, made)
     } finally {
       this.busy.delete(owner)
     }

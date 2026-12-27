@@ -11969,7 +11969,7 @@
       "count": 6
     },
     "typescript/strict-boolean-expressions": {
-      "count": 11
+      "count": 10
     },
     "unicorn/consistent-existence-index-check": {
       "count": 2
@@ -13755,9 +13755,6 @@
     "unicorn/consistent-function-scoping": {
       "count": 2
     },
-    "unicorn/no-await-expression-member": {
-      "count": 1
-    },
     "unicorn/numeric-separators-style": {
       "count": 2
     },
@@ -15077,7 +15074,7 @@
       "count": 2
     },
     "curly": {
-      "count": 156
+      "count": 155
     },
     "default-param-last": {
       "count": 2
@@ -15128,7 +15125,7 @@
       "count": 5
     },
     "no-unused-expressions": {
-      "count": 9
+      "count": 8
     },
     "no-use-before-define": {
       "count": 2
@@ -17566,7 +17563,7 @@
       "count": 25
     },
     "import/consistent-type-specifier-style": {
-      "count": 2
+      "count": 1
     },
     "no-inline-comments": {
       "count": 5
@@ -19560,7 +19557,7 @@
       "count": 43
     },
     "no-void": {
-      "count": 30
+      "count": 29
     },
     "prefer-named-capture-group": {
       "count": 7
@@ -21674,7 +21671,7 @@
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 67
+      "count": 66
     },
     "typescript/no-misused-promises": {
       "count": 1
@@ -52033,7 +52030,7 @@
       "count": 3
     },
     "unicorn/consistent-function-scoping": {
-      "count": 12
+      "count": 10
     },
     "unicorn/import-style": {
       "count": 1

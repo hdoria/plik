@@ -14,6 +14,7 @@ import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { EVENT_NOTE_MAX, NOTE_MAX } from '../src/core/postgres/document-approvals'
+import type { Waiting } from '../src/core/postgres/document-approvals'
 import { PostgresDocuments } from '../src/core/postgres/documents'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { Refusal } from '../src/core/postgres/refusal'
@@ -59,6 +60,7 @@ describe.skipIf(!PROOF)('approval in team folders on PostgreSQL', () => {
   let admin: PostgresAdministration
   let folks: PostgresPeople
   const told: string[][] = []
+  const waited: Waiting[] = []
   let n = 0
 
   const newcomer = async (name: string, role: Exclude<Role, 'owner'> = 'member'): Promise<string> => {
@@ -85,7 +87,9 @@ describe.skipIf(!PROOF)('approval in team folders on PostgreSQL', () => {
     app = await startInstallation(alpha)
     sql = new pg.Pool(connection(alpha, 'admin'))
     sql.on('error', () => undefined)
-    docs = new PostgresDocuments(app, { extract: async () => '', told: (ids) => void told.push([...ids].sort()) })
+    docs = new PostgresDocuments(app, { extract: async () => '', told: (ids) => void told.push([...ids].sort()), waits: (file) => {
+      waited.push(file)
+    } })
     admin = new PostgresAdministration(app)
     folks = new PostgresPeople(app)
   }, 300_000)
@@ -96,6 +100,24 @@ describe.skipIf(!PROOF)('approval in team folders on PostgreSQL', () => {
     if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
+
+  it('hands over each file that begins to wait once, with who decides it but whoever sent it', async () => {
+    const [ana, bia, adm, away] = [await newcomer('Ana'), await newcomer('Bia'), await newcomer('Adm', 'admin'), await newcomer('Fora', 'admin')]
+    await sql.query('UPDATE people SET suspended_at = 1 WHERE id = $1', [away])
+    const f = await top('Folha', people({ [ana]: 'edit' }, 'view'), true)
+    waited.length = 0
+    const [doc, mine] = [await docs.add(ana, { folderId: f.id, name: 'folha.txt', data: b64('Folha fictícia') }), await docs.add(adm, { folderId: f.id, name: 'adm.txt', data: b64('Vale na hora') })]
+    expect(mine.status).toBe('official')
+    const second = await version(ana, doc, 'Folha revista')
+    await docs.rename(ana, doc.id, 'folha-2.txt')
+    await docs.trash(ana, doc.id)
+    await docs.restore(adm, doc.id)
+    await docs.decide(FIXTURE.owner, { id: doc.id, ok: true, version: second.version })
+    expect(waited.map((w) => [w.id, w.folderId, w.version])).toStrictEqual([1, 2, 2].map((which) => [doc.id, f.id, which]))
+    // Whoever brings one back from the trash knows that it waits.
+    const among = [FIXTURE.owner, adm, ana, bia, away]
+    expect(waited.map(({ to }) => among.filter((one) => to.includes(one)))).toStrictEqual([[FIXTURE.owner, adm], [FIXTURE.owner, adm], [FIXTURE.owner]])
+  })
 
   it('is switched by an owner or an admin on a team folder only, and every folder under it follows', async () => {
     const [ana, adm] = [await newcomer('Ana'), await newcomer('Adm', 'admin')]

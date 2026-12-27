@@ -136,16 +136,22 @@ export class AgentDrafts {
     }
     this.busy.add(personId);
     try {
-      const reopenings = await reopeningsNow(this.pool);
-      const service = await transaction(this.pool, async (c) => {
-        await authorize(c, personId);
-        return await serviceOrRefuse(
-          this.services,
-          drizzleOn(c),
-          { personId, purpose: "agent-draft" },
-          ai
-        );
-      });
+      const { reopenings, service } = await transaction(
+        this.pool,
+        async (c) => {
+          const before = await reopeningsNow(c);
+          await authorize(c, personId);
+          return {
+            reopenings: before,
+            service: await serviceOrRefuse(
+              this.services,
+              drizzleOn(c),
+              { personId, purpose: "agent-draft" },
+              ai
+            ),
+          };
+        }
+      );
       const reply = await askOnce(
         service,
         {

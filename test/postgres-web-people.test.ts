@@ -378,6 +378,13 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     expect((await enter(to.code)).status).not.toBe(200)
     const back = await open(key!)
     expect((await back.call<Snapshot>('snapshot', {})).people.some((p) => p.id === nina.id)).toBe(true)
+    // Reactivated once, she still connects another device, by a code of her own and by the operator's link.
+    const asked = await fetch(`${base()}/pair/new`, { headers: { cookie: `tucano=${key}`, origin: base() }, method: 'POST' })
+    expect(asked.status).toBe(200)
+    const own = String(Reflect.get(Object(await asked.json()), 'code'))
+    await expect(enter(own)).resolves.toMatchObject({ status: 200 })
+    const made = /\?code=(?<code>[\w-]+)/u.exec(cli('pair', '60', nina.id))
+    await expect(enter(made?.[1] ?? '')).resolves.toMatchObject({ status: 200 })
   }, 90_000)
 
   it('hands a removed keeper’s closed channel to its longest-standing reader and tells only its readers', async () => {

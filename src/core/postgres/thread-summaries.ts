@@ -127,8 +127,8 @@ export class ThreadSummaries {
     if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
     let started = false
     try {
-      const reopenings = await reopeningsNow(this.pool)
-      const { draft, response } = await transaction(this.pool, async (c) => {
+      const { draft, reopenings, response } = await transaction(this.pool, async (c) => {
+        const before = await reopeningsNow(c)
         const thread = await reach(c, actorId, rootId, true)
         if (this.busy.has(rootId)) throw new Refusal(L('core.dmSummary.busy'))
         const draft = await context(c, rootId, thread)
@@ -142,10 +142,10 @@ export class ThreadSummaries {
         const response = askOnce(service, {
           instructions, input: draft.input, maxOutputTokens: AGENT_LIMITS.outputTokens,
           still: still(this.pool, async (again) =>
-            isDeepStrictEqual(draft, await context(again, rootId, await reach(again, actorId, rootId, true, reopenings), draft.lastSeq)))
+            isDeepStrictEqual(draft, await context(again, rootId, await reach(again, actorId, rootId, true, before), draft.lastSeq)))
         }, stopped)
           .catch(() => undefined)
-        return { draft, response }
+        return { draft, reopenings: before, response }
       })
       const result = await response
       refuseUnanswered(result, stopped)

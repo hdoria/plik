@@ -39,7 +39,8 @@ import { presentPerson } from './agents'
 import { attachmentData } from './attachment-store'
 import { readableAttachments } from './history'
 import { attachmentGone, attachmentSource, linkedDocuments, lockSourceConversation, type AttachmentSource } from './document-attachments'
-import { asksApproval, changeNote, decides, EVENT_NOTE_MAX, NO_STATUS, settleUnder, statusOnMove, statusOnSave, waitingWhere } from './document-approvals'
+import { asksApproval, beganToWait, changeNote, decides, EVENT_NOTE_MAX, NO_STATUS, settleUnder, statusOnMove, statusOnSave, waitingWhere } from './document-approvals'
+import type { Waiting } from './document-approvals'
 import { audienceOf, depthOf, folderOf, isAdmin, isTeam, loadWorld, may, reachesAgent, seen, showsGrantOf, shownTo, subtree, viewersOf, type World } from './document-access'
 import { conversationAt } from './chat'
 import type { AiServices, AiSource } from './ai-services'
@@ -157,6 +158,8 @@ export interface DocumentsOptions {
   extract?: Extract
   // After a write commits: the people whose view of Documentos changed (the ids, never what changed).
   told?: (personIds: string[]) => void
+  // The same: a file that began to wait for approval, and who decides it (push.ts). Whoever sent it never waits on this.
+  waits?: ((file: Waiting) => void) | undefined
   // The same: whose card of a proposal went with its document, and where.
   cardGone?: (personId: string, conversationId: string) => void
 }
@@ -164,10 +167,11 @@ export interface DocumentsOptions {
 const noExtract = async (): Promise<string> => ''
 type Limits = Record<keyof typeof DOC_LIMITS, number>
 
-// One write's answer and the folders whose viewers, before and after, are told.
+// One write's answer, the folders whose viewers, before and after, are told, and the file it left waiting for approval.
 interface Out<T> {
   value: T
   touched: string[]
+  waits?: Waiting | undefined
 }
 const same = <T>(value: T): Out<T> => ({ value, touched: [] })
 
@@ -213,6 +217,7 @@ export class PostgresDocuments {
   private readonly extract: Extract
   private readonly told: (personIds: string[]) => void
   private readonly cardGone: DocumentsOptions['cardGone'] | undefined
+  private readonly waits: DocumentsOptions['waits'] | undefined
 
   constructor(
     private readonly pool: Pool,
@@ -223,6 +228,7 @@ export class PostgresDocuments {
     this.extract = o.extract ?? noExtract
     this.told = o.told ?? (() => undefined)
     this.cardGone = o.cardGone
+    this.waits = o.waits
   }
 
   // What this person sees: their personal folders and the team's they may see (one whose parent they don't see stands
@@ -466,7 +472,7 @@ export class PostgresDocuments {
       const reopenings = await reopeningsNow(this.pool)
       await this.ensureRoot(actor, now)
       const folderId = await this.read(actor, async ({ w }) => personalRoot(w))
-      const doc = await this.addFile(actor, folderId, { name, data, arrival: true }, now, stopped)
+      const doc = await this.addFile(actor, folderId, { name, data, arrival: true }, now, stopped, reopenings)
       if (!catalogued) return doc
       const still = async (sent: unknown): Promise<boolean> => {
         try {
@@ -545,8 +551,8 @@ export class PostgresDocuments {
     return link && docFromRow(await this.doc(db, w, link.docId, 'view'))
   }
 
-  private async addFile(actorId: string, folderId: string, upload: Upload, now: number, stopped?: AbortSignal): Promise<Doc> {
-    const reopenings = await reopeningsNow(this.pool)
+  private async addFile(actorId: string, folderId: string, upload: Upload, now: number, stopped?: AbortSignal, asked?: number): Promise<Doc> {
+    const reopenings = asked ?? await reopeningsNow(this.pool)
     const content = await this.readUpload(upload, stopped)
     return (await this.write(actorId, async (x) => await this.keepFile(x, folderId, upload, content, now), upload.source, reopenings)).value
   }
@@ -585,7 +591,7 @@ export class PostgresDocuments {
     }
     if (source) await db.insert(documentAttachments).values({ documentId: id, attachmentId: source.id })
     await db.insert(documentEvents).values({ documentId: id, at: now, action: 'created', byPerson: me, privateTo: team ? null : me })
-    return { value: docFromRow(row!), touched: [folderId] }
+    return { value: docFromRow(row!), touched: [folderId], waits: beganToWait(w, me, row) }
   }
 
   // The name a new file gets in a folder: its own, or the next free one.
@@ -638,7 +644,7 @@ export class PostgresDocuments {
         documentId: id, revision, at: now, byPerson: me, privateTo: d.owner,
         action: 'upload' in source ? 'version' : 'reverted', detail: 'upload' in source ? '' : String(source.n)
       })
-      return { value: docFromRow(row), touched: [d.folderId] }
+      return { value: docFromRow(row), touched: [d.folderId], waits: beganToWait(w, me, row, d) }
     }, undefined, reopenings)
     return result.value
   }
@@ -772,7 +778,7 @@ export class PostgresDocuments {
       // From here on only its person reads its history: the team's log keeps that it went, and from where.
       if (d.team && !team) await recordActivity(db, me, now, { kind: 'document.to_personal', target: d.id, detail: { folder: pathOf(w.folders, d.folderId) } })
       if (kept !== d.name) await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'renamed', detail: kept, byPerson: me, privateTo })
-      return { value: docFromRow(row!), touched: [d.folderId, into] }
+      return { value: docFromRow(row!), touched: [d.folderId, into], waits: beganToWait(w, me, row, d) }
     }, expected ? 'move' : undefined)
   }
 
@@ -819,7 +825,7 @@ export class PostgresDocuments {
       const name = await uniqueName(d.name, this.nameTaken(db, d.folderId, d.id))
       const [row] = await db.update(documents).set({ trashedAt: null, name }).where(eq(documents.id, d.id)).returning(META)
       await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'restored', detail: name === d.name ? '' : name, byPerson: me, privateTo: d.team ? null : me })
-      return { value: docFromRow(row!), touched: [d.folderId] }
+      return { value: docFromRow(row!), touched: [d.folderId], waits: beganToWait(w, me, row, d) }
     })
   }
 
@@ -972,7 +978,7 @@ export class PostgresDocuments {
   }
 
   // One write in its own transaction, after the ones before it; then, once committed, everyone who saw a touched folder
-  // before it or sees one after it is told. `reopenings`: see presentPerson.
+  // before it or sees one after it is told, and whoever decides what it left waiting. `reopenings`: see presentPerson.
   private async write<T>(actorId: string, fn: (x: Ctx) => Promise<Out<T>>, mode?: 'publish' | 'move' | AttachmentSource, reopenings?: number): Promise<Changed<T>> {
     const done = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
@@ -985,11 +991,14 @@ export class PostgresDocuments {
       await lockDocs(c)
       const before = await loadWorld(c, actor)
       const out = await fn({ c, db, w: before, me: actor.id })
-      if (!out.touched.length) return { value: out.value, changed: false, tell: [] as string[] }
+      if (!out.touched.length) return { value: out.value, changed: false, tell: [] as string[], waits: undefined }
       const after = await loadWorld(c, actor)
-      return { value: out.value, changed: true, tell: [...new Set([...viewersOf(before, out.touched), ...viewersOf(after, out.touched)])] }
+      return { value: out.value, changed: true, tell: [...new Set([...viewersOf(before, out.touched), ...viewersOf(after, out.touched)])], waits: out.waits }
     })
     if (done.tell.length) this.told(done.tell)
+    if (done.waits !== undefined) {
+      this.waits?.(done.waits)
+    }
     return { value: done.value, changed: done.changed }
   }
 

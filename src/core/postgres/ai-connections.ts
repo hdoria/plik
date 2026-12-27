@@ -397,9 +397,10 @@ export class PostgresAiConnections implements AiServices {
     if (key === undefined) {
       throw new Refusal(L("core.ai.keyInvalid"));
     }
-    const reopenings = await reopeningsNow(this.pool);
-    await transaction(this.pool, async (c) => {
+    const reopenings = await transaction(this.pool, async (c) => {
+      const before = await reopeningsNow(c);
       await administrator(c, actorId);
+      return before;
     });
     await this.verify(provider, key);
     await this.change(
@@ -438,10 +439,13 @@ export class PostgresAiConnections implements AiServices {
     now = Date.now()
   ): Promise<void> {
     const which = isKeyProvider(provider) ? provider : refuse("invalid");
-    const reopenings = await reopeningsNow(this.pool);
-    const row = await transaction(this.pool, async (c) => {
+    const { reopenings, row } = await transaction(this.pool, async (c) => {
+      const before = await reopeningsNow(c);
       await administrator(c, actorId);
-      return (await connectionOf(drizzleOn(c), which)) ?? null;
+      return {
+        reopenings: before,
+        row: (await connectionOf(drizzleOn(c), which)) ?? null,
+      };
     });
     const key = row === null ? this.serverKey(which) : this.keyOf(row);
     if (key === undefined) {

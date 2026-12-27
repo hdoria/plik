@@ -878,7 +878,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     const code = await s.codeFor(bia)
     await setBackAndReopened(s, bia)
     await expect(s.pair(code)).resolves.toBeUndefined()
-    // The clock goes back once the account is open: the link made after that is not taken for an old one.
+    // Open again by the right clock, which goes back only then: a new link is not taken for an old one.
+    await s.admin.suspendPerson(owner, bia)
+    await s.admin.reactivatePerson(owner, bia)
     await expect(clockBack(async () => await s.pair(await s.codeFor(bia)))).resolves.toBeDefined()
   }, 60_000)
 
@@ -906,11 +908,12 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     // Reactivations the copy doesn't have, and a link made after them.
     await setBackAndReopened(s, caio)
     await setBackAndReopened(s, caio)
-    const code = await s.codeFor(bia)
+    const [code, other] = [await s.codeFor(bia), await s.codeFor(bia)]
     await sql.query('UPDATE people SET reopening = 0')
     await reconcile(sql, revocationsOf(alpha), Date.now())
-    await setBackAndReopened(s, bia)
     await expect(s.pair(code)).resolves.toBeUndefined()
+    await setBackAndReopened(s, bia)
+    await expect(s.pair(other)).resolves.toBeUndefined()
     await expect(s.pair(await s.codeFor(bia))).resolves.toBeDefined()
   }, 60_000)
 

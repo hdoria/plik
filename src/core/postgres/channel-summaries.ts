@@ -154,8 +154,8 @@ export class ChannelSummaries {
     if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
     let started = false
     try {
-      const reopenings = await reopeningsNow(this.pool)
       const job = await transaction(this.pool, async c => {
+        const reopenings = await reopeningsNow(c)
         const channel = await reach(c, actorId, id, { expectedAt, generate: true })
         if (this.busy.has(id)) throw new Refusal(L('core.dmSummary.busy'))
         const draft = await context(c, channel)
@@ -180,12 +180,12 @@ export class ChannelSummaries {
           })
         }, stopped)
           .catch(() => undefined)
-        return { draft, response }
+        return { draft, reopenings, response }
       })
       const result = await job.response
       refuseUnanswered(result, stopped)
       if (!result?.ok || result.cut || result.calls?.length || !result.text.trim()) throw new Refusal(L('core.dmSummary.failed'))
-      return await this.save(actorId, id, result.text, expectedAt, { ...job, reopenings })
+      return await this.save(actorId, id, result.text, expectedAt, job)
     } finally {
       if (started) this.busy.delete(id)
     }

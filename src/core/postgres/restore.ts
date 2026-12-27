@@ -150,7 +150,7 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     await db.delete(companyAccounts)
     await db.delete(companySignIn)
     const keys = await c.query('DELETE FROM person_keys')
-    // A link made on this server after the copy is in its data folder still, and opens nothing either.
+    // On a data folder that was kept, a link made after the copy is there still. It opens nothing either.
     await reopenAllRestored(c, now)
     // Taken back, not deleted: the first invite still sets the history limit.
     const invites = await c.query('UPDATE invites SET revoked_at = $1, email = NULL WHERE used_at IS NULL AND revoked_at IS NULL', [now])

@@ -37,8 +37,9 @@ export async function reopen(c: PoolClient, id: string, now: number): Promise<nu
   return Number(row.reopening)
 }
 
-// A restored copy counts from where it was made, and a link from after it would read as newer than the next
-// reactivations. Everyone reads as reactivated now, past any number the original server gave: this one jumps to the time.
+// A restored copy counts from where it was made. A link from after it, in a data folder that was kept, would read as
+// newer than the next reactivations. Everyone reads as reactivated now, past any number the original server gave: this
+// one jumps to the time.
 export async function reopenAllRestored(c: PoolClient, now: number): Promise<void> {
   await c.query('UPDATE people SET reopening = (SELECT greatest(max(reopening) + 1, $1) FROM people)', [now])
 }

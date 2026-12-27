@@ -68,7 +68,7 @@ A comparação é por número, não por hora. Cada reativação recebe o número
 
 Um código, um link ou uma ida de antes desta versão não tem número e vale como zero: abre uma conta que nunca foi reativada, e nenhuma outra. Peça outro.
 
-Restaurar uma cópia volta a contagem ao que era, e um link feito depois da cópia continua na pasta de dados do servidor. Por isso a restauração dá a todos um número maior do que qualquer um já usado, e nenhum link de antes dela abre a conta de quem não é o dono.
+Restaurar uma cópia volta a contagem ao que era. Se a pasta de dados do servidor for mantida, um link feito depois da cópia ainda está nela. Por isso a restauração dá a todos um número maior do que os do servidor original, e nenhum link feito antes dela abre uma conta. A exceção é o link do dono feito com `server.js pair`, que não passa por essa conferência.
 
 ## Reativar
 

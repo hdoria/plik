@@ -684,9 +684,10 @@ export class PostgresConnectors {
     p: Record<string, unknown>
   ): Promise<ConnectOutcome> {
     const askedAt = Date.now();
-    const reopenings = await reopeningsNow(this.pool);
-    await transaction(this.pool, async (c) => {
+    const reopenings = await transaction(this.pool, async (c) => {
+      const before = await reopeningsNow(c);
       await administrator(c, actorId);
+      return before;
     });
     const wanted = this.wanted(p);
     const app = connectionApp(p.app);
