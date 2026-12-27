@@ -16,9 +16,10 @@ export function useRequestFocus(): {
   // Whether what had the focus last is in a request. A button that is off while
   // its answer is on the way loses it before the request goes, to nothing else.
   const wasHere = useRef(false);
-  const ref = useCallback((el: HTMLElement) => {
+  // React also calls this with null, as a request leaves the page.
+  const ref = useCallback((el: HTMLElement | null) => {
     if (wasHere.current && document.activeElement === document.body) {
-      el.focus({ preventScroll: true });
+      el?.focus({ preventScroll: true });
     }
   }, []);
   return {
