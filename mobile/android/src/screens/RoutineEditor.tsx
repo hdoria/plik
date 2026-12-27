@@ -131,8 +131,10 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
             <FormField value={prompt} onValueChange={setPrompt} placeholder={t('Ex.: Resuma os e-mails importantes de ontem.')} singleLine={false} minLines={4} />
           </FormSection>
           {preserveSchedule ? <FormSection header={t('Quando')}>
-            <Text style={[body(15),{color:T.text2}]}>{t('Este agendamento avançado será mantido. Para alterar os horários, abra o Tucano completo.')}</Text>
-            {existing?.nextAt != null && <Text style={[body(15),{color:T.text}]}>{new Date(existing.nextAt).toLocaleString(L10n.locale)}</Text>}
+            <View style={{ gap: 5, paddingVertical: 10 }}>
+              <Text style={[body(15),{color:T.text2}]}>{t('Este agendamento avançado será mantido. Para alterar os horários, abra o Tucano completo.')}</Text>
+              {existing?.nextAt != null && <Text style={[body(15),{color:T.text}]}>{new Date(existing.nextAt).toLocaleString(L10n.locale)}</Text>}
+            </View>
           </FormSection> : <FormSection header={t('Quando')}>
             <FormRow onClick={() => setPickingTime(true)}>
               <Text style={[body(16), { color: T.text, flex: 1 }]}>{t('Hora')}</Text>
