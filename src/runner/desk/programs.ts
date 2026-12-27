@@ -39,7 +39,8 @@ export const runs = (mode: number): boolean =>
 export const SCREEN_PROGRAMS = [
   "/usr/bin/Xvfb",
   "/usr/bin/cjpeg",
-  // The screen reads its keyboard with these two.
+  // The screen reads its keyboard with these two, and is given its own with
+  // the second.
   "/usr/bin/dash",
   "/usr/bin/icesh",
   "/usr/bin/xkbcomp",
@@ -47,6 +48,9 @@ export const SCREEN_PROGRAMS = [
   "/usr/bin/xsel",
   "/usr/bin/xsetroot",
 ] as const;
+
+// The screen's keyboard (letters.ts).
+export const KEYBOARD = "/opt/desk/keyboard.xkb";
 
 // Whoever opens a document finds its macros off, and can't turn them on.
 export const NO_MACROS = "/usr/lib/libreoffice/share/registry/popos.xcd";

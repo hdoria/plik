@@ -2,6 +2,7 @@
 // (docs/adr/0021), and the same in xdotool's words. Only numbers and names from
 // here reach it: a text goes as the number of each of its characters.
 import { isRecord, isTurn } from "../protocol.ts";
+import { codeOf, isQuick } from "./letters.ts";
 import { SIZE } from "./picture.ts";
 
 const BUTTONS = { left: 1, middle: 2, right: 3 } as const;
@@ -9,7 +10,14 @@ type Button = keyof typeof BUTTONS;
 const UP = 4;
 const DOWN = 5;
 
-export const ACT_LIMITS = { clicks: 3, scroll: 30, text: 2000 } as const;
+export const ACT_LIMITS = {
+  clicks: 3,
+  scroll: 30,
+  // Of a text, those that take longer (SLOW_KEY): whoever asks waits for all of
+  // it.
+  slow: 500,
+  text: 2000,
+} as const;
 
 const KEYS: ReadonlyMap<string, string> = new Map([
   ["arrowdown", "Down"],
@@ -63,9 +71,6 @@ const isWhole = (v: unknown, least: number, most: number): v is number =>
 const buttonOf = (v: unknown): Button | undefined =>
   (["left", "middle", "right"] as const).find((one) => one === v);
 
-const codeOf = (character: string): string =>
-  `U${(character.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`;
-
 // A character of a text, or undefined when no key makes it.
 const keyOf = (character: string): string | undefined => {
   if (character === "\n") {
@@ -95,6 +100,7 @@ const typeAct = ({ text }: Record<string, unknown>): Act | undefined =>
   typeof text === "string" &&
   text !== "" &&
   text.length <= ACT_LIMITS.text &&
+  Array.from(text, isQuick).filter((one) => !one).length <= ACT_LIMITS.slow &&
   !Array.from(text, keyOf).includes(undefined)
     ? { do: "type", text }
     : undefined;
@@ -148,6 +154,9 @@ const toPlace = ({ x, y }: Place): string =>
 // Let go one by one, a few milliseconds apart: a program may miss a key that
 // comes and goes at once.
 const KEY = "key --delay 4";
+// One that isn't quick (letters.ts). What no key has is put on one for as long as
+// it is down, and a program that looks later finds nothing there.
+const SLOW_KEY = "key --delay 60";
 const CLICK = "click --delay 60 --repeat";
 // Of a text at a time, so that whoever loses the turn stops soon.
 const PART = 25;
@@ -177,9 +186,19 @@ export function wordsOf(act: Act): string[] {
   if (act.do !== "type") {
     return [wordOf(act)];
   }
-  const keys = Array.from(act.text, keyOf).filter((key) => key !== undefined);
-  return Array.from({ length: Math.ceil(keys.length / PART) }, (_none, n) =>
-    [KEY, ...keys.slice(n * PART, (n + 1) * PART)].join(" ")
+  const parts: { keys: string[]; quick: boolean }[] = [];
+  for (const character of act.text) {
+    const key = keyOf(character);
+    const quick = isQuick(character);
+    const last = parts.at(-1);
+    if (key !== undefined && last?.quick === quick && last.keys.length < PART) {
+      last.keys.push(key);
+    } else if (key !== undefined) {
+      parts.push({ keys: [key], quick });
+    }
+  }
+  return parts.map(({ keys, quick }) =>
+    [quick ? KEY : SLOW_KEY, ...keys].join(" ")
   );
 }
 

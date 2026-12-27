@@ -323,6 +323,8 @@ It is as closed as a box for code, and the same check looks at it. What is diffe
 - **The screen isn't the programs' own.** Another user has it, with the hands and the pictures. The programs can't stop it or read its files. They can do on the screen what any program can, such as reading what is typed in another window. So a program that a file took over sees the rest of that use, and nothing of the next one that starts empty.
 - **It has no network,** and no way out.
 
+Its keyboard is an American one with 233 more letters and signs on keys of their own: all of Portuguese and of most languages written in Latin letters (`src/runner/desk/letters.ts`). Any other character can be typed too, such as an ideogram or an emoji, and takes 60 milliseconds instead of about 5. So does the end of a line. One request to type carries up to 2,000 characters, 500 of them slow.
+
 Whoever uses it has a number, the turn, which only goes up. The server says who is next with the step `pass`, and whether the screen has to start empty. From that moment the box refuses the turn before. To start empty, in this order:
 
 1. The box asks the programs to close, as a person would, and waits up to 15 seconds. What refuses is ended, and what wasn't saved is lost.

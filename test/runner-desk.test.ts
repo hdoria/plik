@@ -26,6 +26,7 @@ import {
   wordsOf,
 } from "../src/runner/desk/acts.ts";
 import { empty, keepFiles, remove } from "../src/runner/desk/files.ts";
+import { isQuick, keyboard, LETTERS } from "../src/runner/desk/letters.ts";
 import { linesOf } from "../src/runner/desk/lines.ts";
 import { PASS_MS, PASSING, Turns } from "../src/runner/desk/passing.ts";
 import type { Steps } from "../src/runner/desk/passing.ts";
@@ -277,7 +278,7 @@ describe("what a hand may do", () => {
     ],
     [{ do: "key", key: "enter" }, "key --delay 4 Return"],
     [{ do: "key", key: "s", with: ["ctrl"] }, "key --delay 4 ctrl+U0073"],
-    [{ do: "type", text: "é\n" }, "key --delay 4 U00e9 Return"],
+    [{ do: "type", text: "é" }, "key --delay 4 U00e9"],
   ])("is said in the hands' own words: %j", (act, said) => {
     expect(words(act)).toStrictEqual([said]);
   });
@@ -296,6 +297,7 @@ describe("what a hand may do", () => {
     [{ do: "type", text: "" }],
     [{ do: "type", text: "a\u0000b" }],
     [{ do: "type", text: "a".repeat(ACT_LIMITS.text + 1) }],
+    [{ do: "type", text: "漢".repeat(ACT_LIMITS.slow + 1) }],
     [{ do: "type", text: "a", turn: 0 }],
     [{ do: "type", text: "a", turn: "1" }],
   ])("is nothing else: %j", (act) => {
@@ -308,6 +310,15 @@ describe("what a hand may do", () => {
     );
   });
 
+  it("takes its time only with what no key has and with a line's end", () => {
+    expect(words({ do: "type", text: "Ação 漢字!\n\t" })).toStrictEqual([
+      "key --delay 4 U0041 U00e7 U00e3 U006f U0020",
+      "key --delay 60 U6f22 U5b57",
+      "key --delay 4 U0021",
+      "key --delay 60 Return Tab",
+    ]);
+  });
+
   it("never carries a text as it came, and says it in parts", () => {
     const text = "key exec sh -c ls; ".repeat(4);
     const said = words({ do: "type", text }) ?? [];
@@ -316,6 +327,24 @@ describe("what a hand may do", () => {
       expect(part).toMatch(/^key --delay 4(?: U[\da-f]{4,6})+$/u);
     }
     expect(said.join(" ").match(/ U/gu)).toHaveLength(text.length);
+  });
+});
+
+describe("the desktop's keyboard", () => {
+  it("has every letter and sign of Portuguese, each on a key of its own", () => {
+    const some = "áàâãçéêíóôõúüÁÀÂÃÇÉÊÍÓÔÕÚÜªº“”‘’–—…€°§";
+    expect(Array.from(some, isQuick)).not.toContain(false);
+    const keys = Array.from(
+      keyboard().matchAll(/^ +key <(?<name>\w+)>/gmu),
+      ({ groups }) => groups?.name
+    );
+    expect(keys).toHaveLength(Math.ceil(LETTERS.length / 2));
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(new Set(LETTERS).size).toBe(LETTERS.length);
+  });
+
+  it.each(["漢", "Ж", "😀", "\n", "\t"])("has none for %j", (one) => {
+    expect(isQuick(one)).toBeFalsy();
   });
 });
 

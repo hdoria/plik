@@ -12,7 +12,7 @@ import { Hands } from "./hands.ts";
 import { PASSING } from "./passing.ts";
 import type { Steps } from "./passing.ts";
 import { Pictures, SIZE } from "./picture.ts";
-import { FILES, SCREEN, STATE, USER } from "./programs.ts";
+import { FILES, KEYBOARD, SCREEN, STATE, USER } from "./programs.ts";
 
 const HERE = import.meta.dirname;
 
@@ -232,6 +232,9 @@ export class Session implements Steps {
     });
     this.always = [screen];
     await until(["getdisplaygeometry"], end);
+    // Before anything reads it: the hands do so only once, when they start. What
+    // it says of keys no program here knows is no reason to stop.
+    await inScreen("xkbcomp", ["-w0", KEYBOARD, ":0"], end);
     await inScreen("xsetroot", ["-solid", BEHIND], end);
     this.always.push(begin("icewm"));
     const bar = ["search", "--onlyvisible", "--name", "TaskBar"];

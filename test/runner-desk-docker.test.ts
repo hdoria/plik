@@ -27,6 +27,8 @@ import {
   vi,
 } from "vitest";
 
+import { ACT_LIMITS } from "../src/runner/desk/acts.ts";
+import { LETTERS } from "../src/runner/desk/letters.ts";
 import { PASSING } from "../src/runner/desk/passing.ts";
 import {
   CHECK,
@@ -147,6 +149,25 @@ const standing = (): string =>
     DESK,
   ]);
 // Nothing says when a window that is there takes the keyboard.
+// LibreOffice would put other letters in the place of some that are typed.
+const CORRECTS_NOTHING = `
+  const at = "${STATE}/office/user";
+  const off = (path, ...names) => names.map((name) =>
+    '<item oor:path="/org.openoffice.Office.' + path + '"><prop oor:name="' + name +
+    '" oor:op="fuse"><value>false</value></prop></item>').join("");
+  fs.mkdirSync(at, { recursive: true });
+  fs.writeFileSync(at + "/registrymodifications.xcu",
+    '<?xml version="1.0" encoding="UTF-8"?><oor:items xmlns:oor="http://openoffice.org/2001/registry">' +
+    off("Common/AutoCorrect", "CapitalAtSentenceStart", "ChangeDash", "ReplaceDoubleQuote",
+      "ReplaceSingleQuote", "TwoCapitalsAtStart", "UseReplacementTable") +
+    off("Writer/AutoFunction/Format/ByInput", "Enable") +
+    off("Writer/AutoFunction/Completion", "Enable") + "</oor:items>");
+`;
+// It ends with whatever is open, once the desktop passes on.
+const KEEPS_BUSY = `
+  child_process.spawn(process.execPath, ["-e", "for (;;);"], {
+    detached: true, stdio: "ignore" }).unref();
+`;
 const settles = async (): Promise<void> => {
   // oxlint-disable-next-line promise/avoid-new -- a short wait
   await new Promise((resolve) => {
@@ -278,9 +299,15 @@ class Link {
     this.child.kill("SIGKILL");
   }
 }
+// What the server waits for one act (src/core/runners/desk-hands.ts).
+const ACT_MS = 60_000;
 const FILE_MANAGER = 0;
 const WRITER = 1;
 const EDITOR = 4;
+
+const filled = (piece: string, most: number): string =>
+  `${piece.repeat(Math.floor((most - 1) / piece.length))}.`;
+const front = (): string => onScreen("xdotool", "getactivewindow");
 
 describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
   let link: Link;
@@ -436,6 +463,125 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     expect(quick.took).toBeLessThan(PASSING.askMs);
     expect(windows()).toStrictEqual([]);
   }, 240_000);
+
+  let tookToType = 0;
+  // What a program has after a text was typed in it, as it says when it is copied.
+  const typedIn = async (
+    turn: number,
+    [nth, program]: readonly [number, string],
+    { isBusy, text }: { isBusy: boolean; text: string }
+  ): Promise<string> => {
+    await link.ask("pass", { fresh: true, turn });
+    asUser(CORRECTS_NOTHING);
+    await link.starts(turn, nth);
+    await shows(program);
+    await settles();
+    if (isBusy) {
+      asUser(KEEPS_BUSY);
+    }
+    const { error, took } = await link.ask("hands", { do: "type", text, turn });
+    expect(error).toBeUndefined();
+    tookToType = took;
+    await settles();
+    await link.presses(turn, "a", "ctrl");
+    await link.presses(turn, "c", "ctrl");
+    await settles();
+    return onScreen("xsel", "--output", "--clipboard");
+  };
+
+  const EDITORS = [
+    ["the text editor", EDITOR, "mousepad"],
+    ["Writer", WRITER, "libreoffice-writer"],
+  ] as const;
+  // As much as one act may carry, in a box with something else to do.
+  const LONG = { isBusy: true, most: ACT_LIMITS.text };
+
+  it.each(EDITORS)(
+    "loses no accented letter of a long text in %s",
+    async (_name, ...program) => {
+      await opened();
+      const text = filled("ação é à õ ü ñ ß “x” – 10 €, ", LONG.most);
+      await expect(typedIn(1, program, { ...LONG, text })).resolves.toBe(text);
+    },
+    120_000
+  );
+
+  it.each(EDITORS)(
+    "types each letter of its keyboard in %s, the capitals as capitals",
+    async (_name, ...program) => {
+      await opened();
+      const text = `${LETTERS.join("")} ÁÂÃÀÇÉÊÍÓÔÕÚ.`;
+      await expect(typedIn(1, program, { isBusy: false, text })).resolves.toBe(
+        text
+      );
+    },
+    120_000
+  );
+
+  it.each(EDITORS)(
+    "types also what its keyboard doesn't have in %s",
+    async (_name, ...program) => {
+      await opened();
+      // Few, in a box at rest: a program that is late still finds the letter that
+      // came after, about once in ten thousand.
+      const text = "漢字Жя ΩωȘșẠạ😀 é.";
+      await expect(typedIn(1, program, { isBusy: false, text })).resolves.toBe(
+        text
+      );
+    },
+    120_000
+  );
+
+  it("ends each line where it ends in Writer, and in time", async () => {
+    await opened();
+    const text = `${"ab,\n".repeat(ACT_LIMITS.slow - 1)}end`;
+    const typed = await typedIn(1, [WRITER, "libreoffice-writer"], {
+      isBusy: true,
+      text,
+    });
+    expect(typed).toBe(text);
+    expect(tookToType).toBeLessThan(ACT_MS);
+  }, 180_000);
+
+  it("leaves the shortcuts and the arrows as they are", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    await link.starts(1, EDITOR);
+    await shows("mousepad");
+    await settles();
+    const has = async (text: string): Promise<void> => {
+      await link.presses(1, "a", "ctrl");
+      await link.presses(1, "c", "ctrl");
+      await settles();
+      expect(onScreen("xsel", "--output", "--clipboard")).toBe(text);
+    };
+    await link.types(1, "one\ntwo");
+    for (const key of ["arrowup", "home", "arrowright", "arrowdown"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one key after the other
+      await link.presses(1, key);
+    }
+    await link.types(1, "x");
+    await link.presses(1, "arrowleft");
+    await link.types(1, "Y");
+    await has("one\ntYxwo");
+    await link.presses(1, "end", "ctrl");
+    await link.presses(1, "v", "ctrl");
+    await has("one\ntYxwoone\ntYxwo");
+    await link.presses(1, "z", "ctrl");
+    await has("one\ntYxwo");
+    // From one window to the other, and back.
+    await link.starts(1, FILE_MANAGER);
+    await shows("mousepad", "pcmanfm");
+    await settles();
+    const files = front();
+    await link.presses(1, "tab", "alt");
+    await settles();
+    const editor = front();
+    expect(editor).not.toBe(files);
+    await link.presses(1, "tab", "alt");
+    await settles();
+    expect(front()).toBe(files);
+  }, 120_000);
 
   it("opens a shortcut as the text it is", async () => {
     await opened();
