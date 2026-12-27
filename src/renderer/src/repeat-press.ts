@@ -47,7 +47,8 @@ export const followPresses = (): (() => void) => {
 
 // Whether a press belongs to a double click that began outside `here`, on what
 // was at that place before. For what acts as soon as it is pressed: a press
-// doesn't say which click it is, as the click does (repeat-click.ts).
+// doesn't say which click it is, as the click does (repeat-click.ts). Asked again
+// as the same press goes on, once it was heard here, it answers the same.
 export const beganElsewhere = (
   press: Press,
   here: Element | null | undefined
