@@ -439,6 +439,18 @@ export class Store {
           this.changed()
           continue
         }
+        // While it waited, the thread's first message may have been deleted: without it, the server would write the reply in the channel.
+        if(item.thread!==null && !this.history.sure(item.thread)){
+          const thread=await this.lookForThread(item.conversation,item.thread)
+          if(this.closed) return
+          if(this.phase!=='live' || !this.offline.pending.includes(item)) continue
+          if(thread!=='here'){
+            this.offline.setState(item,{state:'failed'})
+            this.problem=thread==='gone'?t('A thread não está mais aqui, e a resposta não foi enviada.'):t('Não consegui enviar a mensagem.')
+            this.changed()
+            continue
+          }
+        }
         this.offline.setState(item,{state:'sending'})
         this.changed()
         const end=await this.deliver(item.text,item.conversation,item.thread,

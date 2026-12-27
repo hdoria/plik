@@ -885,6 +885,12 @@ final class Store: PreferenceKeeper {
         return threadStanding(conversationId, rootId)
     }
 
+    /// Where a reply would go now. One that waited asks the server first when the thread's first message isn't here for sure.
+    func threadForReply(_ item: PendingSend) async -> ThreadStanding {
+        guard let thread = item.thread, !history.sure(thread) else { return .here }
+        return await lookForThread(item.conversation, thread)
+    }
+
     private func readPage(_ conversationId: String, before: Double, through: String?) async throws -> (messages: [Message], since: Double?) {
         let answer = try await link.call(.olderMessages(conversationId, before: before, through: through))
         guard case .object(let o)? = answer, let messages = try o["messages"]?.decode([Message].self) else { throw URLError(.cannotParseResponse) }

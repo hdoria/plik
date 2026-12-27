@@ -245,4 +245,24 @@ describe.skipIf(!PROOF)("the older messages on a phone", () => {
       null,
     ]);
   }, 120_000);
+
+  it("take no reply that waited for a first message no longer there, and one taken back still does", async () => {
+    const [store, other] = [await signedIn(), await signedIn()];
+    const [gone, back] = ["old-450", "old-449"];
+    await away(store, async () => {
+      store.enqueue(CHAT, gone, "to nobody", { docs: [], images: [] }, null);
+      store.enqueue(CHAT, back, "still said", { docs: [], images: [] }, null);
+      await sql.query("DELETE FROM messages WHERE id = $1", [gone]);
+      await vi.waitUntil(() => other.phase === "live", SOON);
+      await other.request("deleteMessage", { messageId: back });
+    });
+    await vi.waitUntil(() => store.rows(CHAT, back).length === 2, SOON);
+    expect(store.offline.pending.map((p) => [p.text, p.state])).toStrictEqual([
+      ["to nobody", "failed"],
+    ]);
+    const { rows } = await sql.query<{ text: string; thread_id: string }>(
+      "SELECT text, thread_id FROM messages WHERE text IN ('to nobody', 'still said')"
+    );
+    expect(rows).toStrictEqual([{ text: "still said", thread_id: back }]);
+  }, 120_000);
 });

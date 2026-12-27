@@ -26,6 +26,8 @@ const OWNER: Person = {
   role: "owner",
 };
 const SOON = { interval: 20, timeout: 20_000 };
+const GONE = "A thread não está mais aqui, e a resposta não foi enviada.";
+const nothing = { docs: [], images: [] };
 
 const { TLS } = vi.hoisted(() => ({ TLS: "NODE_TLS_REJECT_UNAUTHORIZED" }));
 const checked = process.env[TLS];
@@ -99,6 +101,25 @@ const rows = (thread: string | null): string[] =>
     .rows(channel, thread)
     .filter(({ author }) => author.kind === "person")
     .map(({ id }) => id);
+/** The words the server has in the channel, outside its threads. */
+const written = async (): Promise<string[]> => {
+  const { messages } = await desktop.call<{
+    messages: {
+      author: { kind: string };
+      conversationId: string;
+      text: string;
+      threadId?: string;
+    }[];
+  }>("snapshot");
+  return messages
+    .filter(
+      (m) =>
+        m.conversationId === channel &&
+        (m.threadId ?? "") === "" &&
+        m.author.kind === "person"
+    )
+    .map(({ text }) => text);
+};
 
 let other = "";
 let root = "";
@@ -142,6 +163,33 @@ test("the thread on the phone shows nothing, never the channel, and says that it
   await expect(phone.lookForThread(channel, root)).resolves.toBe("gone");
   await expect(phone.lookForThread(channel, other)).resolves.toBe("here");
 });
+
+test("a reply written while it went stays on the phone", async () => {
+  await desktop.call("deleteMessage", { messageId: root });
+  await vi.waitUntil(() => phone.messageById(root) === null, SOON);
+  phone.enqueue(channel, root, "too late", nothing, null);
+  await vi.waitUntil(() => phone.problem !== null, SOON);
+  expect(phone.problem).toBe(GONE);
+  expect(phone.offline.pending.map((p) => [p.text, p.state])).toStrictEqual([
+    ["too late", "failed"],
+  ]);
+  await expect(written()).resolves.toStrictEqual([`Another one ${channel}`]);
+});
+
+test("a reply that waited for the line stays too, and one to a thread still there goes", async () => {
+  await door.stop();
+  await vi.waitUntil(() => phone.phase === "offline", SOON);
+  phone.enqueue(channel, root, "written with no line", nothing, null);
+  phone.enqueue(channel, other, "to one still there", nothing, null);
+  await desktop.call("deleteMessage", { messageId: root });
+  await door.start(port, "127.0.0.1");
+  await vi.waitUntil(() => rows(other).length === 2, SOON);
+  expect([phone.problem, rows(root)]).toStrictEqual([GONE, []]);
+  expect(phone.offline.pending.map(({ text }) => text)).toContain(
+    "written with no line"
+  );
+  await expect(written()).resolves.toStrictEqual([`Another one ${channel}`]);
+}, 60_000);
 
 test.runIf(isMac && process.env.IPHONE_PROOF === "1")(
   "the iPhone's Core shows nothing of it either",

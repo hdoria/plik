@@ -858,6 +858,10 @@ const THREADS: Record<string, [string, RegExp][]> = {
     ['Offline.swift', /if standing != \.gone \{ Button\("Tentar novamente"\)/],
     ['Offline.swift', /if standing != \.here \{\s+if !item\.text\.isEmpty \{ Button\("Copiar"\) \{ UIPasteboard\.general\.string = item\.text \} \}\s+\} else if !draft\.hasContent/],
   ],
+  'a reply that waited goes only once the first message is there for sure': [
+    ['Store.swift', /func threadForReply\(_ item: PendingSend\) async -> ThreadStanding \{\s+guard let thread = item\.thread, !history\.sure\(thread\) else \{ return \.here \}\s+return await lookForThread\(item\.conversation, thread\)/],
+    ['Offline.swift', /let standing = await threadForReply\(item\)\s+guard !stopped else \{ return \}\s+guard phase == \.live, offline\.pending\.contains\(where: \{ \$0\.id == item\.id && \$0\.state == \.queued \}\) else \{ continue \}\s+guard standing == \.here else \{\s+item\.state = \.failed\s+try offline\.put\(item\)\s+problem = standing == \.gone \? String\(localized: "A thread não está mais aqui, e a resposta não foi enviada\."\) : String\(localized: "Não consegui enviar a mensagem\."\)\s+continue\s+\}\s+item\.state = \.sending\n/],
+  ],
 }
 
 describe.each(Object.entries(THREADS))('a thread without its first message, on the iPhone: %s', (_, reads) => {

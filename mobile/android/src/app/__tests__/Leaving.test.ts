@@ -1028,3 +1028,90 @@ describe('the messages back to the one where the person stopped', () => {
     expect([await read, store.messageById('c0')?.id]).toEqual([true, 'c0'])
   })
 })
+
+describe('a reply in a thread whose first message went', () => {
+  const none = { images: [], docs: [] }
+  const reply = () => store.offline.pending.map((p) => [p.text, p.state])
+  const GONE = 'A thread não está mais aqui, e a resposta não foi enviada.'
+  let thread: () => unknown
+  beforeEach(() => {
+    thread = () => []
+    const others = line.call
+    line.call = (method, params) => (method === 'threadMessages' ? (calls.push([method, params]), thread()) : others(method, params))
+  })
+  const away = async (): Promise<void> => {
+    await line.hear({ kind: 'down' })
+    store.enqueue('c', 'c1', 'late reply', none)
+  }
+  const back = async (): Promise<void> => {
+    calls = []
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+  }
+
+  test('goes at once with the message here', async () => {
+    store.enqueue('c', 'c1', 'reply', none)
+    await settled()
+    expect([asked('threadMessages'), asked('sendMessage').map((p) => p.threadId)]).toEqual([[], ['c1']])
+  })
+
+  test('never reaches the server, and stays with the person', async () => {
+    await news({ type: 'messages_removed', conversationId: 'c', ids: ['c1', 'c2'] })
+    store.enqueue('c', 'c1', 'reply', none)
+    await settled()
+    expect(asked('sendMessage')).toEqual([])
+    expect([reply(), store.problem]).toEqual([[['reply', 'failed']], GONE])
+  })
+
+  test('waited with no line while it was deleted: stays too', async () => {
+    await away()
+    state.messages = [message('d1', 'd', 13)]
+    await back()
+    expect([asked('threadMessages'), asked('sendMessage')]).toEqual([[{ rootId: 'c1' }], []])
+    expect([reply(), store.problem]).toEqual([[['late reply', 'failed']], GONE])
+  })
+
+  test('goes when the server still has it', async () => {
+    await away()
+    state.messages = [message('d1', 'd', 13)]
+    thread = () => [message('c1', 'c', 1)]
+    await back()
+    expect(asked('sendMessage').map((p) => p.threadId)).toEqual(['c1'])
+    expect(reply()).toEqual([])
+  })
+
+  test('stays when nobody can say, and goes once the server does', async () => {
+    await away()
+    state.messages = [message('d1', 'd', 13)]
+    thread = () => { throw new Error('no answer') }
+    await back()
+    expect([asked('sendMessage'), reply(), store.problem]).toEqual([[], [['late reply', 'failed']], 'Não consegui enviar a mensagem.'])
+    thread = () => [message('c1', 'c', 1)]
+    store.retryPending(store.offline.pending[0]!)
+    await settled()
+    expect([asked('sendMessage').length, reply()]).toEqual([1, []])
+  })
+
+  test('waits when the line goes as it is asked', async () => {
+    await away()
+    state.messages = [message('d1', 'd', 13)]
+    let lose: (e: Error) => void = () => {}
+    thread = () => new Promise((_, fail) => { lose = fail })
+    await back()
+    await line.hear({ kind: 'down' })
+    lose(new Error('no line'))
+    await settled()
+    expect([asked('sendMessage'), reply()]).toEqual([[], [['late reply', 'queued']]])
+  })
+
+  test('is not sent once thrown away as the server is asked', async () => {
+    await away()
+    state.messages = [message('d1', 'd', 13)]
+    const bring = held('threadMessages')
+    await back()
+    store.removePending(store.offline.pending[0]!)
+    bring[0]!([message('c1', 'c', 1)])
+    await settled()
+    expect([asked('sendMessage'), reply()]).toEqual([[], []])
+  })
+})
