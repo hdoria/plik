@@ -224,8 +224,14 @@ export class PostgresWikiSources extends PostgresWiki {
   // `stopped`, here and below: aborted when the server stops. A file or link still being read ends there, wherever it
   // is; one already read is saved.
   async addFile(actorId: string, input: Params<'wikiAddFile'>, now = Date.now(), stopped?: AbortSignal): Promise<WikiSource> {
-    const reopenings = await reopeningsNow(this.pool)
-    const file = await wikiFile(input, this.options.extract ?? (async () => ''), stopped)
+    // Only a file that has to be read takes a while. One refused before that never reaches the database, and a text is
+    // written at once.
+    let reopenings: number | undefined
+    const extract: Extract = async (name, data, stop) => {
+      reopenings = await reopeningsNow(this.pool)
+      return (await this.options.extract?.(name, data, stop)) ?? ''
+    }
+    const file = await wikiFile(input, extract, stopped)
     return this.write(actorId, (db, person) => insertSource(db, person, file, now), reopenings)
   }
 

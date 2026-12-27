@@ -255,7 +255,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('thread summaries on Post
   })
 
   it('handles a late provider rejection after the dispatch transaction fails to commit', async () => {
-    const failing = { connect: async () => {
+    const failing = { query: pool.query.bind(pool), connect: async () => {
       const client = await pool.connect()
       return {
         query(...args: unknown[]) {
