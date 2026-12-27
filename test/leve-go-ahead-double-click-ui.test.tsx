@@ -330,6 +330,7 @@ const load = async (now: Card[]): Promise<void> => {
   cards = now;
   await act(async () => {
     await store.start();
+    await settled();
   });
 };
 const show = async (page: ReactNode, now: Card[]): Promise<void> => {
@@ -427,7 +428,7 @@ describe.each([
     await press("Enter");
     expect(told.mock.calls).toStrictEqual([approved("one")]);
     await load([{ asks: approval("two"), who: LIA }]);
-    expect(go()).toBeDefined();
+    expect(go()?.matches(":enabled")).toBeTruthy();
     await press("Enter", { repeat: true });
     expect(told.mock.calls).toStrictEqual([approved("one")]);
   });

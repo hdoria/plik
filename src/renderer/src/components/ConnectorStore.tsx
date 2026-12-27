@@ -803,7 +803,7 @@ export function ConnectAccountCard({ approval, compact }: { approval: Approval; 
             </form>
           ) : (
             <div className="row approval__buttons">
-              <button className="btn btn--primary btn--sm" disabled={busy} onClick={() => void connect().then((ok) => setStarted(ok))}>
+              <button className="btn btn--primary btn--sm" disabled={busy} onClick={ownClick(() => void connect().then((ok) => setStarted(ok)))}>
                 {busy ? L('ui.connectorStore.connecting') : L('ui.connectorStore.connectMyAccount')}
               </button>
               {later}
