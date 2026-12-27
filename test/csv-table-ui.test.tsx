@@ -179,11 +179,11 @@ const SEMICOLONS: [string, string, string[][]][] = [
     ],
   ],
   [
-    "with as many commas as semicolons in its first line",
-    "Ana;10,50\nBia;7,25",
+    "with a comma and a space in every line",
+    "Nome;Cidade, UF\nAna;Recife, PE",
     [
-      ["Ana", "10,50"],
-      ["Bia", "7,25"],
+      ["Nome", "Cidade, UF"],
+      ["Ana", "Recife, PE"],
     ],
   ],
   [
@@ -195,35 +195,40 @@ const SEMICOLONS: [string, string, string[][]][] = [
     ],
   ],
   [
-    "under a title of its own",
-    "Vendas\nCliente;Valor\nAna;10,50",
-    [["Vendas"], ["Cliente", "Valor"], ["Ana", "10,50"]],
+    "under a title in two lines",
+    "Vendas\nDezembro de 2026\nCliente;Valor\nAna;10,50",
+    [["Vendas"], ["Dezembro de 2026"], ["Cliente", "Valor"], ["Ana", "10,50"]],
   ],
   [
-    "under a title with a comma, and a last line of its own",
-    "Saldo: 1.234,56\nData;Valor\n01/12;10,50\n02/12;7\n\nFim",
+    "under a title with a comma, and with blank lines",
+    "Saldo: 1.234,56\nData;Valor\n01/12;10,50\n\n\nFim",
     [
       ["Saldo: 1.234,56"],
       ["Data", "Valor"],
       ["01/12", "10,50"],
-      ["02/12", "7"],
+      [""],
+      [""],
       ["Fim"],
     ],
   ],
   [
-    "with a comma and a space in every line",
-    "Nome;Cidade, UF\nAna;Recife, PE",
+    "with lines of other lengths",
+    "Cliente;Valor;Obs\nAna;10,50\nBia;7,25\nCaio;9,90;pago",
     [
-      ["Nome", "Cidade, UF"],
-      ["Ana", "Recife, PE"],
+      ["Cliente", "Valor", "Obs"],
+      ["Ana", "10,50"],
+      ["Bia", "7,25"],
+      ["Caio", "9,90", "pago"],
     ],
   ],
+  // Of a longer file, only the start tells.
   [
-    "with lines of other lengths",
-    "a;b;c\n1;2",
+    "above a long text",
+    `Cliente;Valor\n${"Ana;10,50\n".repeat(60)}${"Fim\n".repeat(200)}`,
     [
-      ["a", "b", "c"],
-      ["1", "2"],
+      ["Cliente", "Valor"],
+      ...Array.from({ length: 60 }, () => ["Ana", "10,50"]),
+      ...Array.from({ length: 200 }, () => ["Fim"]),
     ],
   ],
 ];
@@ -237,11 +242,22 @@ const COMMAS: [string, string, string[][]][] = [
     ],
   ],
   [
-    "with more semicolons than commas in its first line",
-    "Nome,Nota (0;5;10)\nAna,5",
+    "with more semicolons than commas in every line",
+    "Nome,Notas (P1;P2;P3)\nAna,7;8;9\nBia,5;6;7",
     [
-      ["Nome", "Nota (0;5;10)"],
-      ["Ana", "5"],
+      ["Nome", "Notas (P1;P2;P3)"],
+      ["Ana", "7;8;9"],
+      ["Bia", "5;6;7"],
+    ],
+  ],
+  [
+    "with a semicolon in most lines, of other lengths",
+    "Nome,E-mails,Obs\nAna,a@example.com;b@example.com\nBia,c@example.com;d@example.com\nCaio,,ok",
+    [
+      ["Nome", "E-mails", "Obs"],
+      ["Ana", "a@example.com;b@example.com"],
+      ["Bia", "c@example.com;d@example.com"],
+      ["Caio", "", "ok"],
     ],
   ],
   [
@@ -255,6 +271,24 @@ const COMMAS: [string, string, string[][]][] = [
     [
       ["a;b;c", "d"],
       ['x;y;"z"\nw', "2"],
+    ],
+  ],
+  [
+    "with a space after each, and a semicolon in most lines",
+    "Nome, Tags\nAna, a;b\nBia, c;d",
+    [
+      ["Nome", " Tags"],
+      ["Ana", " a;b"],
+      ["Bia", " c;d"],
+    ],
+  ],
+  [
+    "with the line ends of an older Mac",
+    "Nome, Tags\rAna, a;b\rBia, c",
+    [
+      ["Nome", " Tags"],
+      ["Ana", " a;b"],
+      ["Bia", " c"],
     ],
   ],
   [
@@ -315,6 +349,9 @@ test("keeps a file separated by tabs as it was, with a semicolon in a value", as
 test.each([...SEMICOLONS, ...COMMAS])(
   "has the same columns for an agent, %s",
   (_a, text, rows) => {
-    expect(parseCsv(text)).toStrictEqual(rows);
+    // An agent isn't given the blank ones.
+    expect(parseCsv(text)).toStrictEqual(
+      rows.filter((row) => row.some((cell) => cell !== ""))
+    );
   }
 );

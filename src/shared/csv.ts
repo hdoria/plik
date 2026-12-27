@@ -5,12 +5,11 @@
 
 type Separator = "," | ";";
 
-// How many of each a line has, out of quotes. `lead`: how many more semicolons
-// than commas, but for those that are likely of a value.
+// Which of the two a line has, out of quotes. `plain`: the ones that aren't
+// likely of a value.
 interface Line {
-  ",": number;
-  ";": number;
-  lead: number;
+  all: Set<Separator>;
+  plain: Set<Separator>;
 }
 
 // Enough to tell.
@@ -26,7 +25,7 @@ const isOfValue = (text: string, at: number): boolean =>
 // The first lines that aren't blank.
 function linesOf(text: string): Line[] {
   const lines: Line[] = [];
-  let line: Line = { ",": 0, ";": 0, lead: 0 };
+  let line: Line = { all: new Set(), plain: new Set() };
   let start = 0;
   let quoted = false;
   for (let at = 0; at <= text.length && lines.length < LINES; at += 1) {
@@ -40,42 +39,33 @@ function linesOf(text: string): Line[] {
       if (text.slice(start, at).trim() !== "") {
         lines.push(line);
       }
-      line = { ",": 0, ";": 0, lead: 0 };
+      line = { all: new Set(), plain: new Set() };
       start = at + 1;
     } else if (!quoted && (letter === "," || letter === ";")) {
-      line[letter] += 1;
+      line.all.add(letter);
       if (!isOfValue(text, at)) {
-        line.lead += letter === ";" ? 1 : -1;
+        line.plain.add(letter);
       }
     }
   }
   return lines;
 }
 
-// The most lines that have it the same number of times.
-function alike(lines: readonly Line[], separator: Separator): number {
-  const times = new Map<number, number>();
-  for (const { [separator]: count } of lines) {
-    if (count > 0) {
-      times.set(count, (times.get(count) ?? 0) + 1);
-    }
-  }
-  return Math.max(0, ...times.values());
-}
+const linesWith = (lines: readonly Line[], separator: Separator): number =>
+  lines.filter(({ all }) => all.has(separator)).length;
 
-// What separates columns is there the same number of times in most lines, under
-// a title too. When both are, or none is, what is likely of a value doesn't
-// count, and with none the first line tells.
+// The first line with a plain one tells, so a title above the columns doesn't.
+// A plain comma there is always of the columns. A semicolon may still be of a
+// value: it has to be in most lines from there on, and in no fewer than the
+// comma is.
 export function csvSeparator(text: string): Separator {
   const lines = linesOf(text);
-  const [semicolons, commas] = [alike(lines, ";"), alike(lines, ",")];
-  const told = Math.max(semicolons, commas) * 2 > lines.length;
-  if (told && semicolons !== commas) {
-    return semicolons > commas ? ";" : ",";
+  const first = lines.findIndex(({ plain }) => plain.size > 0);
+  if (first === -1 || lines[first]?.plain.has(",") === true) {
+    return ",";
   }
-  let lead = 0;
-  for (const line of told ? lines : lines.slice(0, 1)) {
-    lead += line.lead;
-  }
-  return lead > 0 ? ";" : ",";
+  const [semicolons, commas] = [linesWith(lines, ";"), linesWith(lines, ",")];
+  return semicolons * 2 > lines.length - first && semicolons >= commas
+    ? ";"
+    : ",";
 }
