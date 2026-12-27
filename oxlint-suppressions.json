@@ -22935,7 +22935,7 @@
       "count": 1
     },
     "curly": {
-      "count": 12
+      "count": 10
     },
     "import/consistent-type-specifier-style": {
       "count": 5
@@ -22952,20 +22952,17 @@
     "no-use-before-define": {
       "count": 2
     },
-    "no-void": {
-      "count": 2
-    },
     "promise/catch-or-return": {
       "count": 1
     },
     "promise/prefer-catch": {
-      "count": 2
+      "count": 1
     },
     "react/button-has-type": {
       "count": 12
     },
     "typescript/no-confusing-void-expression": {
-      "count": 36
+      "count": 32
     },
     "typescript/strict-boolean-expressions": {
       "count": 9
@@ -23396,7 +23393,7 @@
       "count": 1
     },
     "typescript/promise-function-async": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-boolean-expressions": {
       "count": 13
