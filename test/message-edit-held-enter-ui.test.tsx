@@ -1,7 +1,8 @@
 // A message of mine open to be changed, from the keyboard. "Edit" turns into the
 // field at the press of a key, and the field back into "Edit": the browser
-// repeats the same Enter in what has the focus by then. The conversation with
-// its real store, and the server replaced at the RPC boundary.
+// repeats the same Enter in what has the focus by then, and a slow server answers
+// once another field is open. The conversation with its real store, and the server
+// replaced at the RPC boundary.
 import { setImmediate as settled } from "node:timers/promises";
 
 import { parseHTML } from "linkedom";
@@ -11,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import { L, setLang } from "../src/shared/lang";
-import type { Method, Params, Result } from "../src/shared/rpc";
+import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
 import type { Agent, Message } from "../src/shared/types";
 import { keyboardOf } from "./helpers/keyboard";
 
@@ -100,6 +101,7 @@ const METHODS: Method[] = [
   "markRead",
   "threadMessages",
 ];
+let emit: (e: CoreEvent) => void = noop;
 let light: boolean;
 let messages: Message[];
 const edit = vi.fn<(asked: Params<"editMessage">) => Promise<void>>();
@@ -120,6 +122,7 @@ const answers: Answers = {
         boardReplies: [],
         conversations: [
           { id: "seeds", kind: "channel", members: ["cedar"], name: "seeds" },
+          { id: "soil", kind: "channel", members: ["cedar"], name: "soil" },
         ],
         former: [],
         managesAgents: false,
@@ -158,7 +161,8 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
     }
     return await answer(params!);
   },
-  connect: async () => {
+  connect: async (apply: typeof emit) => {
+    emit = apply;
     await Promise.resolve();
   },
   disconnect: noop,
@@ -166,8 +170,8 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
 
 const { createRoot } = await import("react-dom/client");
 const store = await import("../src/renderer/src/store");
-const { forgetEdit } = await import("../src/renderer/src/own-messages");
-const { ConversationView } =
+const { closeEdit } = await import("../src/renderer/src/own-messages");
+const { ConversationView, MessageRow } =
   await import("../src/renderer/src/components/Conversation");
 
 let root: Root;
@@ -176,10 +180,16 @@ const settle = async (): Promise<void> => {
     await settled();
   });
 };
-const drawn = async (): Promise<void> => {
+const drawn = async (id = "seeds"): Promise<void> => {
   await act(async () => {
-    root.render(<ConversationView id="seeds" />);
+    root.render(<ConversationView id={id} />);
     await settled();
+  });
+};
+// The rows go from the page, as they do with the scroll.
+const gone = async (): Promise<void> => {
+  await act(async () => {
+    root.render(<p />);
   });
 };
 const open = async (
@@ -258,7 +268,7 @@ const onItsWay = (): { refuse: () => void; take: () => void } => {
 beforeEach(() => {
   setLang("en");
   edit.mockReset().mockResolvedValue(undefined);
-  forgetEdit(ASKED.id);
+  closeEdit(ASKED.id);
   root = createRoot(document.querySelector("#root")!);
 });
 afterEach(async () => {
@@ -439,9 +449,7 @@ describe("the focus, as the field closes", () => {
   it("goes to no one when the field came back with its row and nobody was in it", async () => {
     await open();
     await enter(NEW_WORDS);
-    await act(async () => {
-      root.render(<p />);
-    });
+    await gone();
     await drawn();
     expect(field()!.value).toBe(NEW_WORDS);
     expect(active()).not.toBe(field());
@@ -451,6 +459,35 @@ describe("the focus, as the field closes", () => {
     });
     expect(field()).toBeNull();
     expect(active()).toBe(document.body);
+  });
+
+  it("goes to the field where Edit was pressed, with the message on the page twice", async () => {
+    await open();
+    await act(async () => {
+      root.render(
+        <>
+          <ConversationView id="seeds" />
+          <MessageRow message={ASKED} grouped={false} />
+        </>
+      );
+      await settled();
+    });
+    const fields = (): Element[] => [
+      ...document.querySelectorAll(".msg__edit textarea"),
+    ];
+    const other = [...document.querySelectorAll("button")].findLast(
+      (el) => el.getAttribute("aria-label") === L("ui.ownMessage.edit")
+    );
+    await focus(other);
+    await hit("Enter");
+    expect(fields()).toHaveLength(2);
+    expect(active()).toBe(fields()[1]);
+    await hit("Escape");
+    await enter(NEW_WORDS);
+    expect(fields()).toHaveLength(2);
+    await hit("Enter");
+    expect(field()).toBeNull();
+    expect(active()).toBe(editButton());
   });
 
   it("goes back to Edit in a thread, which stays open", async () => {
@@ -496,5 +533,226 @@ describe("save, refused", () => {
     refuse();
     await settle();
     expect(active()).toBe(cancel());
+  });
+});
+
+const NEWER = "Which seeds came in this week?";
+const isOff = (): boolean => save()!.hasAttribute("disabled");
+const asked = (): string[] => edit.mock.calls.map(([{ text }]) => text);
+const lastToast = (): string | undefined =>
+  store.getState().toasts.at(-1)?.text;
+const wasGivenTo = (el: Element | null): boolean =>
+  el !== null && given.mock.contexts.includes(el);
+// What the server says of a change it made, to every page.
+const told = async (text: string): Promise<void> => {
+  await act(async () => {
+    emit({
+      message: { ...ASKED, editedAt: 5, text },
+      type: "message_changed",
+    });
+    await settled();
+  });
+};
+// Sent, and its field left before the server answers.
+const sendAndLeave = async (
+  words: string
+): Promise<ReturnType<typeof onItsWay>> => {
+  const answer = onItsWay();
+  await enter(words);
+  await hit("Enter");
+  expect(isOff()).toBeTruthy();
+  await hit("Escape");
+  expect(field()).toBeNull();
+  return answer;
+};
+
+describe("an answer that comes late", () => {
+  it("made, leaves the field opened since, and what was typed in it", async () => {
+    await open();
+    const { take } = await sendAndLeave(NEW_WORDS);
+    await enter(NEWER);
+    take();
+    await settle();
+    await told(NEW_WORDS);
+    expect(field()!.value).toBe(NEWER);
+    expect(isOff()).toBeFalsy();
+    expect(active()).toBe(field());
+    await hit("Enter");
+    expect(field()).toBeNull();
+    expect(asked()).toStrictEqual([NEW_WORDS, NEWER]);
+  });
+
+  it("refused, leaves it too, and says why", async () => {
+    await open();
+    const { refuse } = await sendAndLeave(NEW_WORDS);
+    await enter(NEWER);
+    refuse();
+    await settle();
+    expect(field()!.value).toBe(NEWER);
+    expect(active()).toBe(field());
+    expect(lastToast()).toContain("Not now");
+    await hit("Escape");
+    await enter();
+    expect(field()!.value).toBe(ASKED.text);
+  });
+
+  it("finds the field open again with the words on their way, which it doesn't send twice", async () => {
+    await open();
+    const { take } = await sendAndLeave(NEW_WORDS);
+    await enter();
+    expect(field()!.value).toBe(NEW_WORDS);
+    take();
+    await settle();
+    expect(field()!.value).toBe(NEW_WORDS);
+    await told(NEW_WORDS);
+    await hit("Enter");
+    expect(field()).toBeNull();
+    expect(asked()).toStrictEqual([NEW_WORDS]);
+  });
+
+  it("doesn't keep the first words from being asked for again", async () => {
+    await open();
+    const { take } = await sendAndLeave(NEW_WORDS);
+    await enter(ASKED.text);
+    await hit("Enter");
+    expect(asked()).toStrictEqual([NEW_WORDS, ASKED.text]);
+    take();
+    await settle();
+  });
+
+  it("refused with no field open, says why and gives the words back to Edit, until they are left", async () => {
+    await open();
+    const { refuse } = await sendAndLeave(NEW_WORDS);
+    refuse();
+    await settle();
+    expect(field()).toBeNull();
+    expect(active()).toBe(editButton());
+    expect(lastToast()).toContain("Not now");
+    await enter();
+    expect(field()!.value).toBe(NEW_WORDS);
+    await hit("Escape");
+    await enter();
+    expect(field()!.value).toBe(ASKED.text);
+  });
+
+  it("leaves in the field what was typed after it was sent", async () => {
+    await open();
+    const { take } = onItsWay();
+    await enter(NEW_WORDS);
+    await hit("Enter");
+    await write(NEWER);
+    take();
+    await settle();
+    expect(field()!.value).toBe(NEWER);
+    expect(isOff()).toBeFalsy();
+    await hit("Enter");
+    expect(field()).toBeNull();
+    expect(asked()).toStrictEqual([NEW_WORDS, NEWER]);
+  });
+
+  it.each([
+    { away: gone, what: "the scroll" },
+    {
+      away: async () => {
+        await drawn("soil");
+      },
+      what: "another conversation",
+    },
+  ])(
+    "closes the field that went with $what and came back, and takes nobody to it",
+    async ({ away }) => {
+      await open([ASKED, { ...ASKED, at: 2, id: "next" }]);
+      const { take } = onItsWay();
+      await enter(NEW_WORDS);
+      await hit("Enter");
+      await away();
+      expect(field()).toBeNull();
+      await drawn();
+      expect(field()!.value).toBe(NEW_WORDS);
+      expect(isOff()).toBeTruthy();
+      expect(wasGivenTo(field())).toBeFalsy();
+      const elsewhere = editButton("next");
+      await focus(elsewhere);
+      // The server tells every page of the change before it answers this one.
+      await told(NEW_WORDS);
+      expect(isOff()).toBeTruthy();
+      expect(active()).toBe(elsewhere);
+      take();
+      await settle();
+      expect(field()).toBeNull();
+      expect(active()).toBe(elsewhere);
+      await told(NEW_WORDS);
+      expect(field()).toBeNull();
+      expect(active()).toBe(elsewhere);
+      expect(asked()).toStrictEqual([NEW_WORDS]);
+    }
+  );
+
+  it("refused, leaves the field that came back as it was, to be sent again", async () => {
+    await open([ASKED, { ...ASKED, at: 2, id: "next" }]);
+    const { refuse } = onItsWay();
+    await enter(NEW_WORDS);
+    await hit("Enter");
+    await gone();
+    await drawn();
+    const elsewhere = editButton("next");
+    await focus(elsewhere);
+    refuse();
+    await settle();
+    expect(field()!.value).toBe(NEW_WORDS);
+    expect(isOff()).toBeFalsy();
+    expect(active()).toBe(elsewhere);
+    expect(lastToast()).toContain("Not now");
+    await focus(field()!);
+    await hit("Enter");
+    expect(field()).toBeNull();
+    expect(asked()).toStrictEqual([NEW_WORDS, NEW_WORDS]);
+  });
+
+  it.each([true, false])(
+    "comes while the message is off the page (made: %s)",
+    async (isMade) => {
+      await open();
+      const { refuse, take } = onItsWay();
+      await enter(NEW_WORDS);
+      await hit("Enter");
+      await gone();
+      (isMade ? take : refuse)();
+      await settle();
+      await drawn();
+      expect(field()?.value).toBe(isMade ? undefined : NEW_WORDS);
+      expect(wasGivenTo(field())).toBeFalsy();
+    }
+  );
+
+  it.each([true, false])(
+    "is only for its own words, with others sent since (made: %s)",
+    async (isMade) => {
+      await open();
+      const first = await sendAndLeave(NEW_WORDS);
+      const second = onItsWay();
+      await enter(NEWER);
+      await hit("Enter");
+      (isMade ? first.take : first.refuse)();
+      await settle();
+      expect(field()!.value).toBe(NEWER);
+      expect(isOff()).toBeTruthy();
+      second.take();
+      await settle();
+      expect(field()).toBeNull();
+      expect(active()).toBe(editButton());
+    }
+  );
+
+  it("gives back the last words sent, whichever the server refuses first", async () => {
+    await open();
+    const first = await sendAndLeave(NEW_WORDS);
+    const second = await sendAndLeave(NEWER);
+    second.refuse();
+    await settle();
+    first.refuse();
+    await settle();
+    await enter();
+    expect(field()!.value).toBe(NEWER);
   });
 });

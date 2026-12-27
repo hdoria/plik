@@ -141,7 +141,7 @@ import { PersonFace } from './leve/team/bits'
 import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
 import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
 import { changeable, MessageWords, OwnMessageTools } from './OwnMessage'
-import { editOf, forgetEdit } from '../own-messages'
+import { openEdit, useIsEditing } from '../own-messages'
 import { AgentAvatar, Icon, type IconName, MeAvatar, ago, ownColor, duration, roughly, time, tokens, usd, useJustEnded } from './ui'
 import { WhatsAppBody, WhatsAppTitle } from './WhatsAppApproval'
 import { KeyRequestCard } from './Vault'
@@ -1141,17 +1141,15 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
     reacts: reactable(s, message),
     mine: plain !== true && changeable(s, message)
   }))
-  const [opened, setOpened] = useState(() => editOf(message.id) !== undefined)
+  const opened = useIsEditing(message.id)
   const editing = mine && opened
+  const editAsked = useRef(false)
   const edit = (): void => {
-    setOpened(true)
+    editAsked.current = true
+    openEdit(message)
   }
   // The field takes the focus with it as it closes: it goes back to "Edit", which comes in its place.
   const editFocus = useRequestFocus()
-  const doneEditing = (): void => {
-    forgetEdit(message.id)
-    setOpened(false)
-  }
   const attached = useStore((s) => (message.author.kind === 'routine' ? NO_ATTACHED : attachedTo(s, message.id)))
   const where = useStore((s) => {
     const c = s.conversations.find((c) => c.id === message.conversationId)
@@ -1256,7 +1254,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
       return (
         <div className="lvm lvm--me" data-id={message.id}>
           {resending && <EditMessage message={message} onDone={() => setResending(false)} />}
-          <MessageWords message={message} editing={editing} focus={editFocus} hasFiles={attached.length > 0} onDone={doneEditing}>
+          <MessageWords message={message} editing={editing} focus={editFocus} askedRef={editAsked} hasFiles={attached.length > 0}>
             {own && !resending && (
               <div className="lvm__bubble">
                 <MessageMenu message={message} alone onEdit={() => setResending(true)} />
@@ -1304,7 +1302,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           {working && !handedTo.length && (agent?.kind === 'tuca' || !shownSteps(run) ? !text && <LeveThinking /> : <LeveWork message={message} agent={agent} own />)}
           {/* Decided, the line goes first: the reply after it is what came of the yes (or the no). */}
           {approval && approval.state !== 'pending' && <LeveApproval key={approval.id} approval={approval} agent={agent} />}
-          <MessageWords message={message} editing={editing} focus={editFocus} hasFiles={attached.length > 0} onDone={doneEditing}>
+          <MessageWords message={message} editing={editing} focus={editFocus} askedRef={editAsked} hasFiles={attached.length > 0}>
             {words}
           </MessageWords>
           <SpokenMark message={message} />
@@ -1442,7 +1440,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           </div>
         ) : null}
         {/* A reply that only handed work on doesn't speak: the line under it says what's going on, and what it wrote is in its activity. */}
-        <MessageWords message={message} editing={editing} focus={editFocus} hasFiles={attached.length > 0} onDone={doneEditing}>
+        <MessageWords message={message} editing={editing} focus={editFocus} askedRef={editAsked} hasFiles={attached.length > 0}>
           {resending ? (
             <EditMessage message={message} onDone={() => setResending(false)} />
           ) : text && quiet ? null : text ? (
