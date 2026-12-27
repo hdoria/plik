@@ -107,7 +107,7 @@ Run one server per installation's database. Two servers on one database would bo
 - A second SIGTERM or SIGINT, such as Ctrl+C twice, doesn't hurry it. To end it at once, send SIGKILL: `docker kill <container>`, `systemctl kill --signal=SIGKILL <unit>` or `kill -9 <pid>`. PostgreSQL rolls back what was not committed, and the next start marks the answers that were being written as interrupted. SIGQUIT also ends it at once, but may leave a dump of its memory on the disk, with the keys and messages that were there.
 - The server checks the lock on its connection every 5 seconds. When the connection fails or ends, a check gets no answer within 10 seconds, or the session no longer holds the lock, the server logs `Tucano server stopped: Lost the lock…` and exits at once with code 1. It doesn't finish what it was doing: another server may already hold the lock. What was not committed is rolled back by PostgreSQL.
 - When any other connection to PostgreSQL is lost, the server goes on with a new one. The log has `[server] lost a connection to PostgreSQL:` and the code PostgreSQL or the network gave, such as `57P01` or `ECONNRESET`, never the error's words, a query or an address. The same line comes at most once a minute, however many connections fell. One lost while the start migrates and checks the database or claims the revocation registry stops it: it says at which step, with the same code, and can be started again. The migrations of a start are one transaction, so half of them never stay.
-- `server.js owner` and `server.js pair` don't take the lock, so they run beside a running server. `owner` migrates under the migration lock and makes the owner in one transaction.
+- `server.js owner`, `server.js pair` and `server.js agents` don't take the lock, so they run beside a running server. `owner` migrates under the migration lock and makes the owner in one transaction.
 
 Connect `TUCANO_DATABASE_URL` straight to PostgreSQL, or through a pooler in session mode. Do not use transaction pooling. A pooler in transaction mode (PgBouncer's `pool_mode = transaction`) can't keep a session lock. The server checks that its own session holds the lock it took, at start and at every check, and refuses to start or stops when it doesn't, but a pooler may hand both to the same session by chance, so don't count on that check. After a misconfigured pooler, close the pool sessions holding the lock before retrying. The messages name the database by host and port only, never its URL or a password.
 
@@ -242,6 +242,21 @@ node out/main/server.js pair                  # a one-time link that signs a bro
 Open the link that `pair` prints in the owner's browser. A new installation opens on [its first setup](first-setup.md): the first agent and its AI. Keep `owner.key` in a password manager and delete the file: it opens the installation as its owner. Run `pair` again for each new browser or phone of the owner. Each one gets a key of its own.
 
 `owner` also makes a channel everyone reads (`geral`, or `general` in English) with the owner, so a new installation opens on it. When upgrading from the sign-in release, the server creates this channel at startup only if there is an active owner and no conversations. Existing conversations and their access rules stay as they are.
+
+### A team for the owner
+
+To hand over an installation with a team ready, leave an [agents file](agent-transfer.md) before the owner's first entry. [`new-client --agents`](new-client.md#with-a-team-ready) does it for you. Elsewhere, give the file to the server's own command, on its standard input, before or after `owner`:
+
+```bash
+node out/main/server.js agents < team.json                          # from the source, or as a service
+docker compose exec -T tucano node out/main/server.js agents < team.json
+kubectl -n tucano exec -i tucano-tucano-0 -- node out/main/server.js agents < team.json
+tucano-server agents < team.json                                    # the package in flake.nix
+```
+
+Run it as the user that runs Tucano, with the same settings. It checks the whole file, keeps it in the data directory and says how many agents, skills, channels and routines it has, never what is in it. Nothing comes in then: the owner sees all of it on [their first entry](first-setup.md#a-team-that-came-with-the-installation) and confirms, also on a server that has `TUCANO_OPENAI_API_KEY`.
+
+It exits with `0` and keeps nothing when the installation has or had an agent, or when the owner turned that same file down, and says which. It exits with `1` when it refuses the file. A version from before this command doesn't know it and tries to start another server, which the [lock](#one-server-per-installation) refuses.
 
 ## On a phone
 
@@ -434,7 +449,7 @@ The client gives each send a `clientId`. The server records a receipt for that p
 | `TUCANO_DATABASE_MIGRATION_URL` | `TUCANO_DATABASE_URL` | A role that may change the schema, to apply migrations and record the installation |
 | `TUCANO_INSTALLATION_NAME` | brand in the sidebar, id in the registry | An explicit name overrides the sidebar label. Keep this setting unchanged after the first start, even if you left it unset. With no explicit name, the sidebar follows the [brand](branding.md) across restarts. |
 | `TUCANO_REVOCATIONS` | the data directory's path followed by `-revocations` | Where the installation's revocation registry lives, apart from the data directory (**The revocation registry**, above) |
-| `TUCANO_DATA` | `~/.tucano-server` | The data directory: `server.key`, pairing codes, and `owner.key` until you delete it |
+| `TUCANO_DATA` | `~/.tucano-server` | The data directory: `server.key`, pairing codes, `owner.key` until you delete it, and [a team for the owner](#a-team-for-the-owner) until they choose |
 | `TUCANO_HOST` | `127.0.0.1` | The address to listen on |
 | `TUCANO_PORT` | `7337` | |
 | `TUCANO_URL` | where it listens | The address people open, behind a proxy (`https://tucano.example.com`), or a [folder of one](#reaching-it) (`https://example.com/os`), whose names may only have letters, numbers, `-` and `_`: the server doesn't start with anything else in the path, nor with a folder and no `https://` in front. It is what `pair` prints, where services send people back to, and where an [emailed invite](#who-has-an-address) sends them |
