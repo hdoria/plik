@@ -401,7 +401,10 @@ const emailed = (to: string, mail: PendingInvite['mail']) => (mail === undefined
 
 // What became of the email with this invite. One the mail server didn't say it took has its own mark: it may have arrived,
 // with only the answer lost. Here goes what to do about it.
-const mailLine = ({ expired, mail }: PendingInvite, renews: boolean): string => {
+const mailLine = ({ expired, mail, needsAnother }: PendingInvite, renews: boolean): string => {
+  if (needsAnother) {
+    return renews ? L('ui.invite.needsAnotherHow') : L('ui.invite.needsAnotherWhy')
+  }
   if (expired || mail === undefined) {
     return ''
   }
@@ -449,7 +452,8 @@ function InvitesCard({ access, invites: { list: invites, lost }, retry, shared, 
                 <div className="people-roles__actions">
                   {i.expired && <span className="tag tag--warn">{L('ui.peopleRoles.expired')}</span>}
                   <span className="tag">{roleLabel(i.role)}</span>
-                  {!i.expired && i.mail === 'failed' && <span className="tag tag--warn">{L('ui.invite.mailFailed')}</span>}
+                  {i.needsAnother && <span className="tag tag--warn">{L('ui.invite.needsAnother')}</span>}
+                  {!i.expired && !i.needsAnother && i.mail === 'failed' && <span className="tag tag--warn">{L('ui.invite.mailFailed')}</span>}
                   {mayHandle(i) && <InviteActions invite={i} canRenew={renews(i)} />}
                 </div>
               </div>
