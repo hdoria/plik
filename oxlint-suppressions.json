@@ -7674,7 +7674,7 @@
       "count": 9
     },
     "curly": {
-      "count": 649
+      "count": 648
     },
     "eqeqeq": {
       "count": 8
@@ -26884,7 +26884,7 @@
       "count": 7
     },
     "curly": {
-      "count": 214
+      "count": 213
     },
     "default-case": {
       "count": 1
@@ -30187,7 +30187,7 @@
       "count": 3
     },
     "no-inline-comments": {
-      "count": 258
+      "count": 257
     },
     "typescript/consistent-type-definitions": {
       "count": 5
