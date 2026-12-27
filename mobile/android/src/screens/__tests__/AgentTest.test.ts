@@ -1,6 +1,6 @@
 import { createElement as h, type ReactElement } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { type AgentFields, JobDraft, agentFields } from '../../core/AgentForm'
+import { type AgentFields, type AgentLine, JobDraft, type Known, Overwrite, agentFields, overwritten } from '../../core/AgentForm'
 import { Agent, Conversation } from '../../core/Models'
 import { AgentEditor } from '../AgentEditor'
 import { AgentInTest, TestBadge } from '../AgentTest'
@@ -70,7 +70,14 @@ beforeEach(() => {
     offers: () => (manages ? 'edit' : null), releases: (a: Agent) => manages && a.raw.testing === true, releasing: () => false,
     testsAgents: (first = false) => manages && !first,
     launch: (work: () => Promise<unknown>) => void working.push(work()),
-    draftAgent: ask('draft'), createAgent: ask('create'), updateAgent: ask('update'), releaseAgent: ask('release'), archiveAgent: ask('archive'),
+    draftAgent: ask('draft'), createAgent: ask('create'),
+    updateAgent: async (a: Agent, was: AgentFields, now: AgentFields, mayBeSaved: AgentLine['mayBeSaved'], known: Known[]) => {
+      const here = team.find((x) => x.id === a.id) ?? a
+      const fields = overwritten(was, now, here, known)
+      if (fields.length > 0) throw new Overwrite(fields, agentFields(here))
+      return ask('update')(a, was, now, mayBeSaved)
+    },
+    releaseAgent: ask('release'), archiveAgent: ask('archive'),
   }
 })
 
@@ -118,7 +125,7 @@ describe('the form of an agent', () => {
     name(making(true))
     find(onScreen(making(true)), 'FormSheet')!.onConfirm!()
     await Promise.all(working)
-    expect(sent[0]!.at(-1)).toBe(true)
+    expect(sent[0]![3]).toBe(true)
   })
 
   test('a wiki choice the app does not know is said, and stays when something else changes', async () => {
@@ -180,10 +187,24 @@ describe('the form of an agent', () => {
     // Changed once more with the question open: it is asked again.
     theirs({ name: 'Lia Outra' })
     asked.onConfirm!()
+    await Promise.all(working)
     expect(sent).toEqual([])
     find(onScreen(place()), 'Confirm', 'Este agente mudou')!.onConfirm!()
     await Promise.all(working)
     expect(sent.map((s) => (s[3] as AgentFields).role)).toEqual(['Redação'])
+  })
+
+  test('one already made that someone else changed is asked about in the form that makes it', async () => {
+    const theirs = agentFields(agent({ role: 'Vendas' }))
+    answer = async () => { throw new Overwrite(['role'], theirs) }
+    name(making())
+    const asked = find(await save(making()), 'Confirm', 'Este agente mudou')!
+    expect(find(onScreen(making()), 'Notice')).toBeUndefined()
+    answer = async () => 'novo'
+    asked.onConfirm!()
+    await Promise.all(working)
+    expect(sent.map((s) => s[4])).toEqual([[{ role: 'Vendas' }], [{ role: 'Vendas' }]])
+    expect(left).toHaveBeenCalledOnce()
   })
 
   test('what this form saved itself is not someone else: a channel that failed can be asked for again', async () => {
@@ -191,7 +212,7 @@ describe('the form of an agent', () => {
     const place = (): ReactElement => changing(agent({ role: 'Pesquisa' }))
     answer = async () => {
       team = [agent({ role: 'Redação' })]
-      ;(sent.at(-1)![4] as () => void)()
+      ;(sent.at(-1)![4] as AgentLine['mayBeSaved'])({ role: 'Redação' })
       throw new phone.Refusal('channel')
     }
     type(place(), 'Pesquisa', 'Redação')

@@ -10,13 +10,20 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import type { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
+import { FACE } from "../src/shared/felt";
 import type { Agent, Conversation, Person } from "../src/shared/types";
 import { phoneApp } from "./helpers/phone-app";
-import type { PhoneAgent, PhoneApp, PhoneStore } from "./helpers/phone-app";
+import type {
+  PhoneAgent,
+  PhoneAgentFields,
+  PhoneApp,
+  PhoneKnown,
+  PhoneStore,
+} from "./helpers/phone-app";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
 import {
@@ -41,6 +48,14 @@ const owner = someone(FIXTURE.owner, "Ana", "owner");
 const picked = someone("person-picked", "Enzo", "member");
 const PEOPLE = new Map([owner, picked].map((p) => [p.id, p]));
 
+const agentOn = (store: PhoneStore, id: string): PhoneAgent => {
+  const agent = store.agent(id);
+  if (agent === null) {
+    throw new Error("The phone doesn't have the agent");
+  }
+  return agent;
+};
+
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "the form of an agent, on the phone",
   () => {
@@ -53,6 +68,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let root = "";
     /** Whose phone hears nothing of the next agent it makes, and the agent's name. */
     let lost: { name: string; who: Person } | null = null;
+    /** The phones hear nothing of any agent: what they know of one stays as it was. */
+    let deaf = false;
     const closing: (() => void)[] = [];
 
     /** The line of a phone falls as the server tells it that the agent was made. */
@@ -63,6 +80,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           lost = null;
           res.destroy();
           return false;
+        }
+        if (deaf && String(chunk).includes('"type":"agent"')) {
+          // The line goes on: its queue waits for each piece to leave.
+          write("", ...rest);
+          return true;
         }
         return write(chunk, ...rest);
       }) as typeof res.write;
@@ -124,6 +146,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       closing.push(boss.close);
     }, 300_000);
 
+    // Each phone hears only of its own test.
+    const phones: PhoneStore[] = [];
+    afterEach(() => {
+      deaf = false;
+      for (const phone of phones.splice(0)) {
+        phone.stop();
+      }
+    });
+
     afterAll(async () => {
       for (const close of closing) {
         close();
@@ -143,9 +174,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { id: randomUUID(), origin, pin: null },
         who.id
       );
-      closing.push(() => {
-        store.stop();
-      });
+      phones.push(store);
       store.start();
       await waitFor("the phone opens", () => store.phase === "live");
       expect(store.managesAgents).toBeTruthy();
@@ -157,6 +186,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [name]
       );
       return rows.map((row) => row.id);
+    };
+    const onServer = async (id: string): Promise<Agent | undefined> => {
+      const { agents } = await boss.call<{ agents: Agent[] }>("snapshot");
+      return agents.find((a) => a.id === id);
     };
     /** What the form does when its answer never comes, and the person taps again once the line is back. */
     const twice = async (who: Person, name: string): Promise<string | null> => {
@@ -230,15 +263,180 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(app.overwritten(was, now, live())).toStrictEqual(["role"]);
       await expect(roleOf()).resolves.toBe("Vendas");
 
-      const chosen = app.agentFields(live());
+      const chosen = [app.knownOf(app.agentFields(live()), ["role"])];
       expect(app.overwritten(was, now, live(), chosen)).toStrictEqual([]);
-      await store.updateAgent(live(), was, now);
+      await store.updateAgent(live(), was, now, () => {}, chosen);
       await expect(roleOf()).resolves.toBe("Redação");
       // What only the other person changed stays theirs.
       await waitFor("the phone hears of its own", () => {
         const { name, role } = app.agentFields(live());
         return name === "Lia Nova" && role === "Redação";
       });
+    }, 90_000);
+
+    it("asks before a save goes over a change the phone never heard of, and again when it changes once more", async () => {
+      const { id } = await boss.call<Agent>("createAgent", {
+        name: "Nina",
+        role: "Pesquisa",
+      });
+      const store = await phoneOf(owner);
+      const agent = agentOn(store, id);
+      const was = app.agentFields(agent);
+      const now = { ...was, role: "Redação" };
+      const known: PhoneKnown[] = [];
+      const save = async (): Promise<unknown> => {
+        const saving = store.updateAgent(agent, was, now, () => {}, known);
+        return await saving.catch((error: unknown) => error);
+      };
+      deaf = true;
+      const asked = async (role: string): Promise<void> => {
+        await boss.call("updateAgent", { id, role });
+        expect(app.agentFields(agentOn(store, id)).role).not.toBe(role);
+        const why = await save();
+        await expect(onServer(id)).resolves.toMatchObject({ role });
+        expect(why).toMatchObject({ fields: ["role"], theirs: { role } });
+        // The person says that theirs goes over it.
+        const theirs = app.agentFields(agentOn(store, id));
+        known.push(app.knownOf(theirs, ["role"]));
+      };
+      await asked("Vendas");
+      await asked("Suporte");
+      await expect(save()).resolves.toBeUndefined();
+      await expect(onServer(id)).resolves.toMatchObject({ role: "Redação" });
+    }, 90_000);
+
+    it("takes its own save for no one else's before the phone hears of it, and still asks about a field it did not save", async () => {
+      const { id } = await boss.call<Agent>("createAgent", {
+        instructions: "Pesquise.",
+        name: "Olga",
+        role: "Pesquisa",
+      });
+      const store = await phoneOf(owner);
+      const agent = agentOn(store, id);
+      const was = app.agentFields(agent);
+      const known: PhoneKnown[] = [];
+      const save = async (chosen: Partial<PhoneAgentFields>): Promise<void> => {
+        const keep = (sent: PhoneKnown): void => {
+          known.push(sent);
+        };
+        await store.updateAgent(agent, was, { ...was, ...chosen }, keep, known);
+      };
+      deaf = true;
+      await save({ role: "Redação" });
+      expect(app.agentFields(agentOn(store, id)).role).toBe("Pesquisa");
+      await save({ role: "Revisão" });
+      await expect(onServer(id)).resolves.toMatchObject({ role: "Revisão" });
+
+      await boss.call("updateAgent", { id, instructions: "Venda." });
+      await expect(
+        save({ instructions: "Revise.", role: "Revisão" })
+      ).rejects.toMatchObject({
+        fields: ["instructions"],
+        theirs: { instructions: "Venda." },
+      });
+      await expect(onServer(id)).resolves.toMatchObject({
+        instructions: "Venda.",
+      });
+    }, 90_000);
+
+    it("says each field it read as the server has it, and asks about none of them", async () => {
+      const { id } = await boss.call<Agent>("createAgent", {
+        instructions: "Pesquise.",
+        look: { avatar: FACE, avatarFinish: "felt", color: "rose" },
+        name: "Íris",
+        role: "Pesquisa",
+      });
+      await pool.query(
+        "UPDATE agents SET web = true, web_search = true, wiki = 'read', ai_provider = 'openai', ai_model = 'gone' WHERE id = $1",
+        [id]
+      );
+      const store = await phoneOf(owner);
+      const agent = agentOn(store, id);
+      const was = app.agentFields(agent);
+      expect(was.look.avatar).toBeTruthy();
+      expect(was).toMatchObject({
+        ai: { model: "gone", provider: "openai" },
+        look: { avatarFinish: "felt", color: "rose" },
+        web: true,
+        webSearch: true,
+        wiki: "read",
+      });
+      await store.updateAgent(agent, was, {
+        ...was,
+        ai: null,
+        effort: "high",
+        handle: "iris-nova",
+        instructions: "Escreva.",
+        look: { color: "teal" },
+        name: "Íris Nova",
+        role: "Redação",
+        web: false,
+        wiki: "none",
+      });
+      const saved = await onServer(id);
+      expect(saved?.avatar).toBeUndefined();
+      expect(saved).toMatchObject({
+        color: "teal",
+        effort: "high",
+        handle: "iris-nova",
+        instructions: "Escreva.",
+        name: "Íris Nova",
+        role: "Redação",
+      });
+      const { rows } = await pool.query(
+        "SELECT web, web_search, wiki, ai_provider FROM agents WHERE id = $1",
+        [id]
+      );
+      expect(rows).toStrictEqual([
+        { ai_provider: null, web: false, web_search: false, wiki: "none" },
+      ]);
+    }, 90_000);
+
+    it("asks before the web takes away the search someone else turned on", async () => {
+      const { id } = await boss.call<Agent>("createAgent", { name: "Jade" });
+      await pool.query("UPDATE agents SET web = true WHERE id = $1", [id]);
+      const store = await phoneOf(owner);
+      const agent = agentOn(store, id);
+      const was = app.agentFields(agent);
+      await pool.query("UPDATE agents SET web_search = true WHERE id = $1", [
+        id,
+      ]);
+      const off = { ...was, web: false };
+      await expect(store.updateAgent(agent, was, off)).rejects.toMatchObject({
+        fields: ["web"],
+      });
+      const known = [app.knownOf(app.agentFields(agentOn(store, id)), ["web"])];
+      await store.updateAgent(agent, was, off, () => {}, known);
+      const saved = await onServer(id);
+      expect(saved?.web ?? false).toBeFalsy();
+    }, 90_000);
+
+    it("asks about what someone else changed of the agent whose creation it goes on with", async () => {
+      const fields = {
+        ...app.newAgent,
+        instructions: "Escreva.",
+        name: "Zeca",
+      };
+      const store = await phoneOf(owner);
+      lost = { name: "Zeca", who: owner };
+      await expect(
+        store.createAgent(fields, false, false)
+      ).rejects.toMatchObject({ offline: true });
+      await waitFor("the line is back", () => store.phase === "live");
+      const [id = ""] = await named("Zeca");
+      deaf = true;
+      await boss.call("updateAgent", { id, role: "Vendas" });
+      const mine = { ...fields, role: "Redação" };
+      await expect(store.createAgent(mine, false, false)).rejects.toMatchObject(
+        { fields: ["role"], theirs: { role: "Vendas" } }
+      );
+      await expect(onServer(id)).resolves.toMatchObject({ role: "Vendas" });
+      const known = [{ role: "Vendas" }];
+      await expect(store.createAgent(mine, false, false, known)).resolves.toBe(
+        id
+      );
+      await expect(onServer(id)).resolves.toMatchObject({ role: "Redação" });
+      await expect(named("Zeca")).resolves.toStrictEqual([id]);
     }, 90_000);
 
     it("keeps who someone else put in a channel and took out of it while a form was open", async () => {
