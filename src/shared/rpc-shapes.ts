@@ -10,6 +10,7 @@ import { AI_AUDIENCES, PLAN_PROVIDERS } from './ai-accounts'
 import { KEY_PROVIDERS } from './ai-providers'
 import { COMPANY_LIMITS } from './company-sign-in'
 import { CONNECTION_AUTH, CONNECTION_LIMITS } from './connections'
+import { DESK_STEPS } from './desks'
 import { MAX_SERVER_DOC_BYTES } from './docs'
 import { folderSaveError } from './folder-change'
 import { L } from './lang'
@@ -430,6 +431,9 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   checkRunner: { id: 's' },
   removeRunner: { id: 's' },
   setComputerAccess: { agentId: 's', allowed: 'b' },
+  agentDesk: { agentId: 's' },
+  openDesk: { agentId: 's' },
+  changeDesk: { agentId: 's', id: 's', step: `[${DESK_STEPS.join(',')}]`, turn: 'n' },
   setMyTheme: { theme: '[system,light,dark]' },
   setMySkin: { skin: `[${SKINS.join(',')}]` },
   setMyLanguage: { language: 's' },
@@ -615,6 +619,9 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   checkRunner: { id: 100 },
   removeRunner: { id: 100 },
   setComputerAccess: { agentId: 100 },
+  agentDesk: { agentId: 100 },
+  openDesk: { agentId: 100 },
+  changeDesk: { agentId: 100, id: 100 },
   editSummary: { text: 20_000 },
   editThreadSummary: { text: 20_000 },
   addMemory: { text: 5_000 },

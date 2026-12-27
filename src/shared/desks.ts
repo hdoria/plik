@@ -1,0 +1,46 @@
+// An agent's desktop (docs/adr/0021), as whoever may use it sees it.
+
+// The longest one stays open is BOX_LIMITS.deskMs (src/runner/protocol.ts).
+export const DESK_LIMITS = {
+  // Acts in one request.
+  acts: 50,
+  // How often it is asked again who may still use it.
+  checkMs: 5000,
+  // Nobody uses it or watches for this long, and it closes.
+  idleMs: 15 * 60_000,
+  // Without a request from whoever is in control for this long, they are gone.
+  signalMs: 2 * 60_000,
+  // Requests of acts that may wait for the one before.
+  waiting: 8,
+  // Without a request from whoever watches for this long, they no longer do.
+  watchMs: 30_000,
+} as const;
+
+export interface DeskState {
+  // Of this opening alone: what was asked of one before it is never of this one.
+  id: string;
+  // The one in control, or about to be.
+  personId?: string;
+  // changing: on its way to somebody else, and nobody sees it. hidden: control
+  // ended without being given back, so only whoever takes it sees it.
+  state: "changing" | "held" | "hidden" | "shown";
+  // What is seen and done is of one turn, and ends with it.
+  turn: number;
+  // Who sees it now, whoever is in control apart.
+  watching: string[];
+}
+
+// none: there is none for this agent, or not for whoever asks.
+export type DeskView = DeskState | { state: "closed" | "none" | "opening" };
+
+// take: sees it alone, and acts on it. return: everyone who may sees it again, as
+// it is. return-clean: the same, once every program was closed. clear: that for a
+// hidden one, which nobody looks at first. close: with all that is there.
+export const DESK_STEPS = [
+  "clear",
+  "close",
+  "return",
+  "return-clean",
+  "take",
+] as const;
+export type DeskStep = (typeof DESK_STEPS)[number];

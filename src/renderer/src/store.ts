@@ -1442,6 +1442,10 @@ function apply(e: CoreEvent): void {
       case 'agent_computers': {
         return { ...s, computersRev: s.computersRev + 1 }
       }
+      // No page shows a desktop yet.
+      case 'agent_desks': {
+        return s
+      }
       case 'docs':
         return { ...s, docsRev: s.docsRev + 1 }
       case 'invites': {

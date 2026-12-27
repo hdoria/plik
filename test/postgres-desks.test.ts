@@ -1,0 +1,793 @@
+// The desktops of an installation's agents on PostgreSQL (docs/adr/0021): who
+// sees one and takes it, that a no reaches a picture already on its way, and
+// what the history says. The link and the HTTP door are the real ones, and so is
+// the program that answers for each box (helpers/fake-desk.ts). Real PostgreSQL
+// in Docker: only with POSTGRES_PROOF=1.
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
+import type { Server } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { Pool } from "pg";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import { PostgresAdministration } from "../src/core/postgres/administration";
+import { agentChat } from "../src/core/postgres/agent-chat";
+import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
+import { aiKeys } from "../src/core/postgres/ai-keys";
+import { PostgresComputers } from "../src/core/postgres/computers";
+import { PostgresDesks } from "../src/core/postgres/desks";
+import type { DeskTimes, TurnAsk } from "../src/core/postgres/desks";
+import { PostgresPeople } from "../src/core/postgres/people";
+import { PostgresTeamHistory } from "../src/core/postgres/team-history";
+import { Runners } from "../src/core/runners/runners.ts";
+import { BOX_LIMITS } from "../src/runner/protocol.ts";
+import type { PostgresRoute } from "../src/server/postgres-chat";
+import { serveDesks } from "../src/server/postgres-desks";
+import { AdministrationRefusal } from "../src/shared/administration";
+import type { DeskState } from "../src/shared/desks";
+import { L } from "../src/shared/lang";
+import { noPrograms } from "./helpers/fake-claude";
+import { FakeDesk, jpegOf, wordsIn } from "./helpers/fake-desk";
+import {
+  cleanProof,
+  connection,
+  defaultRevocations,
+  discardRevocations,
+  FIXTURE,
+  loadProof,
+  prepareProof,
+  revocationsOf,
+  startInstallation,
+} from "./helpers/postgres-proof";
+import type { ProofInstallation } from "./helpers/postgres-proof";
+import { runnerDoor } from "./helpers/runner-door";
+import type { RunnerDoor } from "./helpers/runner-door";
+
+const { member, owner } = FIXTURE;
+const PASSWORD = "correct horse battery";
+
+// What it gave, the refusal's code, or its words.
+async function outcomeOf(p: Promise<string>): Promise<string> {
+  try {
+    return await p;
+  } catch (error) {
+    if (error instanceof AdministrationRefusal) {
+      return error.code;
+    }
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+const outcome = async (p: Promise<unknown>): Promise<string> =>
+  await outcomeOf(p.then(() => "ok"));
+
+const gate = (): { open: () => void; until: Promise<void> } => {
+  const opening = new AbortController();
+  const wait = async (): Promise<void> => {
+    await once(opening.signal, "abort");
+  };
+  return {
+    open: () => {
+      opening.abort();
+    },
+    until: wait(),
+  };
+};
+
+const typed = (text: string) => ({ do: "type", text });
+
+describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
+  "agent desktops on PostgreSQL",
+  () => {
+    let alpha: ProofInstallation;
+    let sql: Pool;
+    let root = "";
+    let pool: Pool;
+    let admin: PostgresAdministration;
+    let agents: ReturnType<typeof agentChat>["agents"];
+    let computers: PostgresComputers;
+    let desks: PostgresDesks;
+    let runners: Runners;
+    let door: RunnerDoor;
+    let web: Server | undefined;
+    let joined = 0;
+
+    const joins = async (role: "admin" | "member"): Promise<string> => {
+      const { code } = await admin.createInvite(owner, { role });
+      const out = await new PostgresPeople(pool).join(
+        code,
+        `Fictional ${(joined += 1)}`
+      );
+      if ("error" in out) {
+        throw new Error(out.error);
+      }
+      return out.person.id;
+    };
+    // A person whose role lets them have an agent use a computer.
+    const holder = async (): Promise<{ person: string; role: string }> => {
+      const person = await joins("member");
+      const { role } = await admin.createRole(owner, {
+        name: `Analysts ${joined}`,
+        permissions: ["use_computers"],
+      });
+      await admin.changePersonRoles(owner, person, {
+        add: [role.id],
+        remove: [],
+      });
+      return { person, role: role.id };
+    };
+    const agent = async (by: string = owner): Promise<string> => {
+      const handle = `desk${(joined += 1)}`;
+      const { id } = await agents.create(owner, { handle, name: handle });
+      await sql.query("UPDATE agents SET created_by = $1 WHERE id = $2", [
+        by,
+        id,
+      ]);
+      await computers.setAccess(owner, { agentId: id, allowed: true });
+      return id;
+    };
+    const connected = async (
+      boxes = [new FakeDesk("1")]
+    ): Promise<{ boxes: FakeDesk[]; id: string; key: string }> => {
+      const { id, key } = await computers.add(owner, `Main ${(joined += 1)}`);
+      door.link(key, boxes);
+      await vi.waitFor(() => {
+        expect(runners.line(id).free("desk")).toBe(boxes.length);
+      });
+      return { boxes, id, key };
+    };
+    const state = async (by: string, agentId: string): Promise<DeskState> => {
+      const view = await desks.view(by, agentId);
+      if (!("id" in view)) {
+        throw new Error(`It is ${view.state}`);
+      }
+      return view;
+    };
+    // As a page of theirs would ask now.
+    const now = async (by: string, agentId: string): Promise<TurnAsk> => {
+      const { id, turn } = await state(by, agentId);
+      return { agentId, id, turn };
+    };
+    const seen = async (by: string, ask: TurnAsk): Promise<string> => {
+      const picture = await desks.picture(by, { ...ask, after: 0 });
+      return wordsIn(picture?.jpeg);
+    };
+    // One that waits for the desktop to change.
+    const watches = async (
+      box: FakeDesk,
+      by: string,
+      ask: TurnAsk
+    ): Promise<{ next: Promise<string> }> => {
+      const first = await desks.picture(by, { ...ask, after: 0 });
+      const changes = async (): Promise<string> => {
+        const picture = await desks.picture(by, {
+          ...ask,
+          after: first?.seq ?? 0,
+        });
+        return `saw ${wordsIn(picture?.jpeg)}`;
+      };
+      const waits = outcomeOf(changes());
+      await vi.waitFor(() => {
+        expect(box.waiting).toBe(1);
+      });
+      return { next: waits };
+    };
+    const take = async (by: string, agentId: string): Promise<TurnAsk> => {
+      await desks.change(by, { ...(await now(by, agentId)), step: "take" });
+      return await now(by, agentId);
+    };
+    const opened = async (times?: DeskTimes) => {
+      desks = new PostgresDesks(pool, { runners, ...(times && { times }) });
+      const { boxes, id: runner, key } = await connected();
+      const { person: maker, role } = await holder();
+      const agentId = await agent(maker);
+      await desks.open(owner, agentId);
+      const [box] = boxes;
+      if (box === undefined) {
+        throw new Error("No box");
+      }
+      box.shows = "a letter";
+      return { agentId, box, key, maker, role, runner };
+    };
+    const history = async (): Promise<[string, string][]> => {
+      const { rows } = await sql.query<{ kind: string; person_id: string }>(
+        "SELECT kind, person_id FROM activity WHERE kind LIKE 'desk.%' ORDER BY at, kind"
+      );
+      return rows.map((row) => [row.kind, row.person_id]);
+    };
+
+    beforeAll(async () => {
+      process.env.TUCANO_LOCALE = "en";
+      root = path.join(mkdtempSync(path.join(tmpdir(), "pg-dk-")), "proof");
+      mkdirSync(root);
+      await prepareProof(root);
+      const [first] = loadProof(root);
+      if (first === undefined) {
+        throw new Error("An installation is needed");
+      }
+      alpha = first;
+      sql = new Pool(connection(alpha, "admin"));
+      sql.on("error", () => {});
+    }, 300_000);
+
+    beforeEach(async () => {
+      pool = await startInstallation(alpha);
+      runners = new Runners();
+      computers = new PostgresComputers(pool, {
+        runners,
+        server: "https://popos.example",
+      });
+      desks = new PostgresDesks(pool, { runners });
+      admin = new PostgresAdministration(pool);
+      const serverKey = Buffer.from(alpha.secrets.serverKey, "base64");
+      ({ agents } = agentChat(pool, {
+        deliver: () => {},
+        revocations: revocationsOf(alpha),
+        service: new PostgresAiConnections(pool, {
+          env: {},
+          keys: aiKeys(serverKey, alpha.identity.id),
+          programs: noPrograms(),
+        }),
+      }));
+      door = await runnerDoor(computers, runners);
+    });
+
+    afterEach(async () => {
+      desks.stop();
+      web?.closeAllConnections();
+      web?.close();
+      web = undefined;
+      await door.close();
+      await sql.query("DROP TRIGGER IF EXISTS fail_telling ON activity");
+      await sql.query("DELETE FROM runners");
+      await sql.query("DELETE FROM computer_access");
+      await sql.query("DELETE FROM activity WHERE kind LIKE 'desk.%'");
+      await pool.end();
+    });
+
+    afterAll(async () => {
+      await sql?.end();
+      if (existsSync(path.join(root, "proof.json"))) {
+        await cleanProof(root);
+      }
+      if (root !== "") {
+        discardRevocations(defaultRevocations(root));
+      }
+    }, 120_000);
+
+    it("is for the owner, administrators and whoever made the agent", async () => {
+      const { agentId, maker, role } = await opened();
+      const boss = await joins("admin");
+      const { person: colleague } = await holder();
+      for (const by of [owner, boss, maker]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await expect(seen(by, await now(owner, agentId))).resolves.toBe(
+          "a letter"
+        );
+      }
+      const ask = await now(owner, agentId);
+      for (const by of [member, colleague, "nobody"]) {
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        const refused = await Promise.all([
+          outcome(desks.open(by, agentId)),
+          outcome(desks.picture(by, { ...ask, after: 0 })),
+          outcome(desks.change(by, { ...ask, step: "take" })),
+          outcome(desks.change(by, { ...ask, step: "close" })),
+        ]);
+        expect(new Set(refused)).toStrictEqual(new Set(["not-allowed"]));
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await expect(desks.view(by, agentId)).resolves.toStrictEqual({
+          state: "none",
+        });
+      }
+
+      // Whoever made it, only while they may have an agent use a computer.
+      await admin.changePersonRoles(owner, maker, { add: [], remove: [role] });
+      await expect(outcome(seen(maker, ask))).resolves.toBe("not-allowed");
+    }, 60_000);
+
+    it("shows who watches and tells each time once", async () => {
+      const { agentId, maker } = await opened();
+      const ask = await now(owner, agentId);
+      await Promise.all([seen(maker, ask), seen(maker, ask)]);
+      await seen(maker, ask);
+      await expect(state(owner, agentId)).resolves.toMatchObject({
+        state: "shown",
+        watching: [maker],
+      });
+      await expect(history()).resolves.toStrictEqual([
+        ["desk.opened", owner],
+        ["desk.watched", maker],
+      ]);
+      const [line] = await new PostgresTeamHistory(pool).activity(owner, {});
+      expect(line).toMatchObject({ kind: "desk.watched", personId: maker });
+    }, 60_000);
+
+    it("gives nothing before the history has it", async () => {
+      const { agentId, maker } = await opened();
+      const ask = await now(owner, agentId);
+      await sql.query(`
+        CREATE OR REPLACE FUNCTION fail_telling() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+          RAISE EXCEPTION 'not told';
+        END $$;
+        CREATE TRIGGER fail_telling BEFORE INSERT ON activity
+          FOR EACH ROW EXECUTE FUNCTION fail_telling();
+      `);
+      await expect(outcome(seen(maker, ask))).resolves.toBe("not told");
+      await expect(outcome(take(maker, agentId))).resolves.toBe("not told");
+      // As it was, and on a turn that nobody has had.
+      await expect(state(owner, agentId)).resolves.toMatchObject({
+        state: "shown",
+        turn: 2,
+        watching: [],
+      });
+      await sql.query("DROP TRIGGER fail_telling ON activity");
+      await expect(seen(maker, await now(maker, agentId))).resolves.toBe(
+        "a letter"
+      );
+      await expect(history()).resolves.toStrictEqual([
+        ["desk.opened", owner],
+        ["desk.watched", maker],
+      ]);
+    }, 60_000);
+
+    it("keeps a picture on its way from whoever lost access meanwhile", async () => {
+      const { agentId, box, maker, role } = await opened();
+      const { next } = await watches(box, maker, await now(maker, agentId));
+      await admin.changePersonRoles(owner, maker, { add: [], remove: [role] });
+      box.shows = "a secret";
+      await expect(next).resolves.toBe("not-allowed");
+      await expect(state(owner, agentId)).resolves.toMatchObject({
+        watching: [],
+      });
+    }, 60_000);
+
+    it("cuts whoever watches as soon as somebody takes it", async () => {
+      const { agentId, box, maker } = await opened();
+      const ask = await now(maker, agentId);
+      const { next } = await watches(box, maker, ask);
+      const { open, until } = gate();
+      box.holds = until;
+      const from = Date.now();
+      const taking = take(owner, agentId);
+      // Before the box has done anything about it, and long before the request
+      // would have ended by itself.
+      await expect(next).resolves.toContain(L("core.desks.changed"));
+      expect(Date.now() - from).toBeLessThan(10_000);
+      await expect(state(maker, agentId)).resolves.toMatchObject({
+        personId: owner,
+        state: "changing",
+        watching: [],
+      });
+      for (const by of [maker, owner]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        const early = await now(by, agentId);
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await expect(outcome(seen(by, early))).resolves.toBe(
+          L("core.desks.changed")
+        );
+      }
+      open();
+      const mine = await taking;
+      box.shows = "a password";
+      await expect(seen(owner, mine)).resolves.toBe("a password");
+      await expect(outcome(seen(maker, mine))).resolves.toBe(
+        L("core.desks.changed")
+      );
+      // With what was on it, since whoever takes it could see it already.
+      expect(box.passes).toStrictEqual([
+        { fresh: true, turn: 1 },
+        { fresh: false, turn: 2 },
+      ]);
+      await expect(history()).resolves.toContainEqual(["desk.taken", owner]);
+    }, 60_000);
+
+    it("goes to one of two who take it together", async () => {
+      const { agentId, maker } = await opened();
+      const ask = await now(owner, agentId);
+      const taken = await Promise.all(
+        [owner, maker].map(
+          async (by) =>
+            await outcome(desks.change(by, { ...ask, step: "take" }))
+        )
+      );
+      expect(taken.toSorted()).toStrictEqual(
+        [L("core.desks.busy"), "ok"].toSorted()
+      );
+      const by = taken[0] === "ok" ? owner : maker;
+      await expect(state(owner, agentId)).resolves.toMatchObject({
+        personId: by,
+        state: "held",
+      });
+      const told = await history();
+      const others = told.filter(([kind]) => kind === "desk.taken");
+      expect(others).toStrictEqual([["desk.taken", by]]);
+      // Nor does the other one close it.
+      const other = by === owner ? maker : owner;
+      const again = { ...(await now(other, agentId)), step: "close" } as const;
+      await expect(outcome(desks.change(other, again))).resolves.toBe(
+        L("core.desks.busy")
+      );
+    }, 60_000);
+
+    it.each(["broken", "timeout"] as const)(
+      "closes when passing it on ends as %s",
+      async (stuck) => {
+        const { agentId, box, maker } = await opened();
+        const { next } = await watches(box, maker, await now(maker, agentId));
+        box.stuck = stuck;
+        await expect(outcome(take(owner, agentId))).resolves.not.toBe("ok");
+        await expect(next).resolves.toContain(L("core.desks.changed"));
+        await expect(desks.view(owner, agentId)).resolves.toMatchObject({
+          state: "closed",
+        });
+        await vi.waitFor(() => {
+          expect(box.env).toBeUndefined();
+        });
+        await expect(history()).resolves.not.toContainEqual([
+          "desk.taken",
+          owner,
+        ]);
+      },
+      60_000
+    );
+
+    it("gives the box longer to pass it on than the box takes, once at a time", async () => {
+      const { agentId, box, runner } = await opened();
+      const ask = vi.spyOn(runners.line(runner), "ask");
+      const { open, until } = gate();
+      box.holds = until;
+      const taking = take(owner, agentId);
+      await vi.waitFor(() => {
+        expect(ask).toHaveBeenCalledWith(
+          expect.objectContaining({ fresh: false, op: "pass", turn: 2 }),
+          "desk",
+          expect.anything()
+        );
+      });
+      const last = ask.mock.calls.at(-1);
+      expect(last?.[2].ms).toBeGreaterThan(BOX_LIMITS.passMs);
+      const then = await now(owner, agentId);
+      for (const step of ["take", "return", "clear", "close"] as const) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await expect(
+          outcome(desks.change(owner, { ...then, step }))
+        ).resolves.toBe(L("core.desks.busy"));
+      }
+      const passes = ask.mock.calls.filter(([{ op }]) => op === "pass");
+      expect(passes).toHaveLength(1);
+      open();
+      await taking;
+    }, 60_000);
+
+    it("goes back as it is, or with nothing on it", async () => {
+      const { agentId, box, maker } = await opened();
+      let mine = await take(owner, agentId);
+      box.shows = "a draft";
+      await expect(
+        outcome(desks.change(maker, { ...mine, step: "return" }))
+      ).resolves.toBe(L("core.desks.changed"));
+      await desks.change(owner, { ...mine, step: "return" });
+      await expect(seen(maker, await now(maker, agentId))).resolves.toBe(
+        "a draft"
+      );
+      mine = await take(owner, agentId);
+      await desks.change(owner, { ...mine, step: "return-clean" });
+      await expect(seen(maker, await now(maker, agentId))).resolves.toBe(
+        "nothing"
+      );
+      // Whoever had it acts no more.
+      await expect(
+        outcome(desks.act(owner, { ...mine, all: [typed("x")] }))
+      ).resolves.toBe(L("core.desks.changed"));
+      expect(box.done).toStrictEqual([]);
+    }, 60_000);
+
+    it("hides what was left by whoever lost access while in control", async () => {
+      const { agentId, box, maker, role } = await opened();
+      const mine = await take(maker, agentId);
+      box.shows = "a password";
+      const { next } = await watches(box, maker, mine);
+      await admin.changePersonRoles(owner, maker, { add: [], remove: [role] });
+      desks.recheck();
+      await expect(next).resolves.toContain(L("core.desks.changed"));
+      await vi.waitFor(async () => {
+        await expect(state(owner, agentId)).resolves.toMatchObject({
+          state: "hidden",
+        });
+      });
+      const ask = await now(owner, agentId);
+      await expect(outcome(seen(owner, ask))).resolves.toBe(
+        L("core.desks.changed")
+      );
+      await expect(outcome(seen(maker, ask))).resolves.not.toBe("ok");
+      // Whoever may take it finds what was left there.
+      await expect(seen(owner, await take(owner, agentId))).resolves.toBe(
+        "a password"
+      );
+    }, 60_000);
+
+    it("hides it after a while without a sign of whoever has it, and clears it unseen", async () => {
+      const { agentId, box, maker } = await opened({
+        checkMs: 50,
+        signalMs: 400,
+        watchMs: 100,
+      });
+      await take(maker, agentId);
+      box.shows = "a password";
+      await vi.waitFor(async () => {
+        await expect(state(owner, agentId)).resolves.toMatchObject({
+          state: "hidden",
+        });
+      });
+      const ask = await now(owner, agentId);
+      await desks.change(owner, { ...ask, step: "clear" });
+      const after = await now(owner, agentId);
+      await expect(seen(owner, after)).resolves.toBe("nothing");
+      await expect(
+        outcome(desks.change(owner, { ...after, step: "clear" }))
+      ).resolves.toBe(L("core.desks.changed"));
+    }, 60_000);
+
+    it("closes when nobody uses it or watches, and only then", async () => {
+      const { agentId, box } = await opened({
+        checkMs: 50,
+        idleMs: 500,
+        watchMs: 200,
+      });
+      const ask = await now(owner, agentId);
+      // Watched for longer than that.
+      const until = Date.now() + 1200;
+      while (Date.now() < until) {
+        // oxlint-disable-next-line no-await-in-loop -- as a page does
+        await seen(owner, ask);
+      }
+      await expect(state(owner, agentId)).resolves.toMatchObject({
+        state: "shown",
+      });
+      await vi.waitFor(
+        async () => {
+          await expect(desks.view(owner, agentId)).resolves.toMatchObject({
+            state: "closed",
+          });
+          expect(box.env).toBeUndefined();
+        },
+        { timeout: 5000 }
+      );
+    }, 60_000);
+
+    it("closes when the agent may no longer have one", async () => {
+      const { agentId, box } = await opened();
+      const mine = await take(owner, agentId);
+      await computers.setAccess(owner, { agentId, allowed: false });
+      await expect(outcome(seen(owner, mine))).resolves.toBe("not-allowed");
+      await expect(
+        outcome(desks.act(owner, { ...mine, all: [typed("x")] }))
+      ).resolves.not.toBe("ok");
+      await vi.waitFor(
+        () => {
+          expect(box.env).toBeUndefined();
+        },
+        { timeout: 20_000 }
+      );
+      await computers.setAccess(owner, { agentId, allowed: true });
+      await expect(desks.view(owner, agentId)).resolves.toMatchObject({
+        state: "closed",
+      });
+    }, 60_000);
+
+    it("does what the person in control does, and says nothing of it", async () => {
+      const { agentId, box } = await opened();
+      const mine = await take(owner, agentId);
+      await desks.act(owner, {
+        ...mine,
+        all: [{ do: "click", x: 0.5, y: 0.5 }, typed("hi")],
+      });
+      expect(box.done).toHaveLength(2);
+      expect(box.done[0]).toContain("mousemove 640 400");
+
+      const said: string[] = [];
+      const told = vi
+        .spyOn(console, "error")
+        .mockImplementation((...words: unknown[]) => {
+          said.push(words.map(String).join(" "));
+        });
+      const wrong = [typed(PASSWORD), { do: "run", text: PASSWORD }];
+      said.push(await outcome(desks.act(owner, { ...mine, all: wrong })));
+      expect(box.done).toHaveLength(2);
+      const many = Array.from({ length: 51 }, () => typed(PASSWORD));
+      said.push(await outcome(desks.act(owner, { ...mine, all: many })));
+      // Broken in the middle of it.
+      const typing = outcome(
+        desks.act(owner, { ...mine, all: [typed(PASSWORD)] })
+      );
+      box.attached.get("hands")?.destroy();
+      said.push(await typing);
+      expect(said.slice(0, 2)).toStrictEqual(["invalid", "invalid"]);
+      const { rows } = await sql.query("SELECT * FROM activity");
+      expect(JSON.stringify([said, rows])).not.toContain(PASSWORD);
+      expect(JSON.stringify(rows)).toContain("desk.taken");
+      told.mockRestore();
+    }, 60_000);
+
+    it("knows nothing after a restart of what was asked before it", async () => {
+      const { agentId, box, key, runner } = await opened();
+      const mine = await take(owner, agentId);
+      // The server goes without a word, and comes back.
+      await door.close();
+      runners = new Runners();
+      const before = desks;
+      desks = new PostgresDesks(pool, { runners });
+      computers = new PostgresComputers(pool, {
+        runners,
+        server: "https://popos.example",
+      });
+      door = await runnerDoor(computers, runners);
+      door.link(key, [box]);
+      await vi.waitFor(() => {
+        expect(runners.line(runner).free("desk")).toBe(1);
+      });
+      before.stop();
+      expect(box.env).toBeUndefined();
+      await expect(desks.view(owner, agentId)).resolves.toStrictEqual({
+        state: "closed",
+      });
+
+      // In a new one on the same turn, and with the same person in control.
+      await desks.open(owner, agentId);
+      const again = await take(owner, agentId);
+      expect(again.turn).toBe(mine.turn);
+      const old = L("core.desks.changed");
+      await expect(outcome(seen(owner, mine))).resolves.toBe(old);
+      await expect(
+        outcome(desks.act(owner, { ...mine, all: [typed("x")] }))
+      ).resolves.toBe(old);
+      await expect(
+        outcome(desks.change(owner, { ...mine, step: "return" }))
+      ).resolves.toBe(old);
+      expect(box.done).toStrictEqual([]);
+      await expect(seen(owner, again)).resolves.toBe("nothing");
+    }, 60_000);
+
+    it("says why none opens, and opens for another once it is closed", async () => {
+      const agentId = await agent();
+      await expect(desks.view(owner, agentId)).resolves.toStrictEqual({
+        state: "none",
+      });
+      await expect(outcome(desks.open(owner, agentId))).resolves.toBe(
+        L("core.computers.away")
+      );
+      const box = new FakeDesk("1");
+      await connected([box]);
+      await desks.open(owner, agentId);
+      const other = await agent();
+      await expect(outcome(desks.open(owner, other))).resolves.toBe(
+        L("core.computers.taken")
+      );
+      const ask = await now(owner, agentId);
+      const boss = await joins("admin");
+      const { next } = await watches(box, boss, ask);
+      await desks.change(owner, { ...ask, step: "close" });
+      await expect(next).resolves.toContain(L("core.desks.changed"));
+      await vi.waitFor(async () => {
+        await expect(outcome(desks.open(owner, other))).resolves.toBe("ok");
+      });
+    }, 60_000);
+
+    it("answers a page's requests, and only for a picture that is one", async () => {
+      const { agentId, box, maker } = await opened();
+      let route: PostgresRoute | undefined;
+      const failed: unknown[] = [];
+      serveDesks(
+        {
+          onAccess: () => {},
+          register: () => {},
+          route: (_owns, answer) => {
+            route = answer;
+          },
+          tell: () => {},
+        },
+        desks
+      );
+      web = createServer((req, res) => {
+        route?.({
+          failed: (error) => {
+            failed.push(error);
+          },
+          person: {
+            id: String(req.headers["x-person"]),
+            about: "",
+            name: "",
+            role: "member",
+          },
+          req,
+          res,
+          still: () => req.headers["x-gone"] === undefined,
+          url: new URL(req.url ?? "/", "http://x"),
+        });
+      });
+      // oxlint-disable-next-line promise/avoid-new -- listen has no promise
+      await new Promise<void>((resolve) => {
+        web?.listen(0, "127.0.0.1", resolve);
+      });
+      const at = web.address();
+      const port = typeof at === "object" ? (at?.port ?? 0) : 0;
+      const ask = async (
+        what: string,
+        o: { body?: string; by?: string; headers?: Record<string, string> } = {}
+      ) =>
+        await fetch(`http://127.0.0.1:${port}/desk/${agentId}/${what}`, {
+          headers: { "x-person": o.by ?? owner, ...o.headers },
+          signal: AbortSignal.timeout(30_000),
+          ...(o.body === undefined ? {} : { body: o.body, method: "POST" }),
+        });
+      const { id, turn } = await now(owner, agentId);
+      const shown = `picture?id=${id}&turn=${turn}&after=0`;
+      const good = await ask(shown);
+      expect(good.status).toBe(200);
+      expect(Object.fromEntries(good.headers)).toMatchObject({
+        "cache-control": "private, no-store",
+        "content-type": "image/jpeg",
+        "cross-origin-resource-policy": "same-origin",
+        "x-content-type-options": "nosniff",
+      });
+      expect(wordsIn(Buffer.from(await good.arrayBuffer()))).toBe("a letter");
+
+      const { id: _, turn: held } = await take(owner, agentId);
+      const acts = [typed("hi")];
+      const hands = (o: object): string =>
+        JSON.stringify({ acts, id, turn: held, ...o });
+      const status = async (
+        ...asked: Parameters<typeof ask>
+      ): Promise<number> => {
+        const { status: said } = await ask(...asked);
+        return said;
+      };
+      const mine = `picture?id=${id}&turn=${held}&after=0`;
+      await expect(
+        Promise.all([
+          status(shown),
+          status(mine, { by: maker }),
+          status(mine, { by: member }),
+          status("picture?id=&turn=1&after=0"),
+          status(`picture?id=${id}&turn=1`),
+          status(mine, { body: "{}" }),
+          status("hands"),
+          status(mine, { headers: { "sec-fetch-site": "cross-site" } }),
+          status(mine, { headers: { "x-gone": "1" } }),
+        ])
+      ).resolves.toStrictEqual([409, 409, 409, 400, 400, 405, 405, 403, 401]);
+      await expect(status("hands", { body: hands({}) })).resolves.toBe(204);
+      expect(box.done).toHaveLength(1);
+      await expect(
+        Promise.all([
+          status("hands", { body: hands({ acts: [{ do: "run" }] }) }),
+          status("hands", { body: hands({ turn: 1 }) }),
+          status("hands", { body: "{" }),
+          status("hands", { body: hands({ acts: "x".repeat(70_000) }) }),
+        ])
+      ).resolves.toStrictEqual([400, 409, 400, 413]);
+      expect(box.done).toHaveLength(1);
+
+      box.draws = () => Buffer.from("<html></html>\u{FF}\u{D9}");
+      box.shows = "a page";
+      await expect(status(mine)).resolves.toBe(503);
+      box.draws = (words) => jpegOf(words, { height: 9000, width: 9000 });
+      box.shows = "a bomb";
+      await expect(status(mine)).resolves.toBe(503);
+      expect(failed).toStrictEqual([]);
+    }, 60_000);
+  }
+);

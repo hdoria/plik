@@ -104,6 +104,8 @@ const OPENING_WAIT_MS = 20_000
 // `stopped`: aborted when the server stops. A method that may take long lets go then of what it has not begun to save.
 export type PostgresMethod = (call: { person: Person; params: unknown; now: number; device?: string; stopped?: AbortSignal }) => Promise<unknown>
 
+export type PostgresRoute = (call: { failed: (error: unknown) => void; person: Person; req: IncomingMessage; res: ServerResponse; still: () => boolean; url: URL }) => void
+
 interface Line {
   person: string
   // The device it signed in with, when the server said it, and whether that device was disconnected since: a
@@ -269,6 +271,7 @@ export class PostgresChatPages {
   // Takes back what this server's page and file readers wait on.
   private readonly readersFree: () => void
   private readonly methods = new Map<Method, PostgresMethod>()
+  private readonly routes: { answer: PostgresRoute; owns: (path: string) => boolean }[] = []
   // People removed or suspended while this server ran (closePerson): a request whose sign-in was checked just before the removal
   // committed opens no line and gets no answer. Their keys are refused at sign-in from the commit on.
   private readonly gone = new Set<string>()
@@ -539,8 +542,14 @@ export class PostgresChatPages {
     return [...this.methods.keys()].sort()
   }
 
+  // `answer` takes the requests to the paths `owns` says yes to, once the person who asks is known and their page is
+  // one of this server's own. `still`: whether they are still signed in, on the same device.
+  route(owns: (path: string) => boolean, answer: PostgresRoute): void {
+    this.routes.push({ answer, owns })
+  }
+
   handles(path: string): boolean {
-    return path === '/events' || path === '/rpc' || path === '/viewing' || isAttachmentPath(path) || isDocumentPath(path)
+    return this.routes.some(({ owns }) => owns(path)) || path === '/events' || path === '/rpc' || path === '/viewing' || isAttachmentPath(path) || isDocumentPath(path)
   }
 
   // A signed-in person's request to one of the paths `handles` says yes to. `device`: the device its key is
@@ -560,6 +569,14 @@ export class PostgresChatPages {
     if (events) return this.events(req, res, person, device)
     if (url.pathname === '/rpc' && req.method === 'POST') return this.rpc(req, res, url, person, device)
     if (url.pathname === '/viewing' && req.method === 'POST') return this.viewing(req, res, url, person, device)
+    const route = this.routes.find(({ owns }) => owns(url.pathname))
+    if (route !== undefined) {
+      const failed = (error: unknown): void => {
+        this.log('route', error)
+      }
+      route.answer({ failed, person, req, res, still, url })
+      return
+    }
     if (isDocumentPath(url.pathname)) return serveDocument(this.documents, req, res, url, person, still, (error) => this.log('document', error))
     if (isAttachmentPath(url.pathname)) return serveAttachment(this.chat, req, res, url, person, still, (error) => this.log('attachment', error))
     res.writeHead(405, BASE_HEADERS).end()

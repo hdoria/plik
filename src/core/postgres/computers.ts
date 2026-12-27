@@ -57,7 +57,7 @@ export interface ComputersOptions {
   server: string;
 }
 
-const PROBLEMS: Partial<Record<JobProblem, () => string>> = {
+export const PROBLEMS: Partial<Record<JobProblem, () => string>> = {
   away: () => L("core.computers.away"),
   timeout: () => L("core.computers.late"),
   taken: () => L("core.computers.taken"),
@@ -72,7 +72,10 @@ export interface ComputerUser {
 
 // The agents this person may have use one: someone here who may, and agents
 // that may.
-async function allowedFor(c: PoolClient, personId: string): Promise<string[]> {
+export async function allowedFor(
+  c: PoolClient,
+  personId: string
+): Promise<string[]> {
   const person = await presentPerson(c, personId);
   const holds = await permissionsIn(c, personId);
   if (person === undefined || !holds.includes("use_computers")) {

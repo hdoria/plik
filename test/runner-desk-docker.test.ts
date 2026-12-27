@@ -27,6 +27,7 @@ import {
   vi,
 } from "vitest";
 
+import { isScreen } from "../src/core/runners/desk-screen";
 import { PASSING } from "../src/runner/desk/passing.ts";
 import {
   CHECK,
@@ -357,8 +358,8 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
       expect(contents("nota.txt")).toBe("Ação: 10 €, 漢");
     }, 10_000);
     const { jpeg, seq } = await link.ask("screen", { after: 0, turn: 1 });
-    expect(jpeg.toString("hex", 0, 3)).toBe("ffd8ff");
-    expect(jpeg.toString("hex", jpeg.length - 2)).toBe("ffd9");
+    // As the server takes it.
+    expect(isScreen(jpeg)).toBeTruthy();
 
     // Taken over: what is open stays, what was copied doesn't.
     await link.presses(1, "a", "ctrl");

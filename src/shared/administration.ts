@@ -233,6 +233,9 @@ export const AUDIT_KINDS = [
   'computer.removed',
   'computer.access',
   'computer.used',
+  'desk.opened',
+  'desk.watched',
+  'desk.taken',
   'company.connected',
   'company.disconnected'
 ] as const

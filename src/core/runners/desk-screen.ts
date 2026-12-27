@@ -1,0 +1,132 @@
+// The pictures of one turn of a desktop, as the server gets them. One is only
+// passed on when it is a picture, of the size it should be: the box that made it
+// is one that nobody trusts.
+import type { Duplex } from "node:stream";
+
+import { isWhole, JPEG_MOST, SIZE } from "../../runner/desk/picture.ts";
+import type { Picture } from "../../runner/desk/picture.ts";
+import { readable } from "../../runner/protocol.ts";
+import { DeskLine } from "./desk-line";
+import type { Attach } from "./desk-line";
+
+// More than the box waits for something to change.
+const PICTURE_MS = 35_000;
+
+const START = 0xff_d8;
+const MARK = 0xff;
+// The parts of a JPEG that say its size, in the ways browsers read.
+const SIZES: ReadonlySet<number> = new Set([0xc0, 0xc1, 0xc2]);
+const SIZED = 9;
+
+// Its first part with a size says the desktop's: a small file may claim a
+// picture of gigabytes.
+export function isScreen(jpeg: Buffer): boolean {
+  if (jpeg.length < SIZED || jpeg.readUInt16BE(0) !== START || !isWhole(jpeg)) {
+    return false;
+  }
+  let at = 2;
+  while (at + SIZED <= jpeg.length && jpeg[at] === MARK) {
+    if (SIZES.has(jpeg[at + 1] ?? 0)) {
+      return (
+        jpeg.readUInt16BE(at + 5) === SIZE.height &&
+        jpeg.readUInt16BE(at + 7) === SIZE.width
+      );
+    }
+    at += 2 + jpeg.readUInt16BE(at + 2);
+  }
+  return false;
+}
+
+async function bytesOf(link: Duplex, size: number): Promise<Buffer> {
+  const held = Buffer.allocUnsafeSlow(size);
+  let at = 0;
+  while (at < size) {
+    const chunk: unknown = link.read();
+    if (Buffer.isBuffer(chunk)) {
+      const taken = chunk.copy(held, at);
+      at += taken;
+      if (taken < chunk.length) {
+        link.unshift(chunk.subarray(taken));
+      }
+    } else {
+      // oxlint-disable-next-line no-await-in-loop -- one part after the other
+      await readable(link);
+    }
+  }
+  return held;
+}
+
+const isSize = (v: unknown): v is number =>
+  Number.isSafeInteger(v) && Number(v) >= 0 && Number(v) <= JPEG_MOST;
+
+// However many people watch, each picture comes once, and nobody gets one that
+// is no longer how the desktop looks.
+export class DeskScreen {
+  private asking:
+    | { after: number; answer: Promise<Picture | undefined> }
+    | undefined;
+  private readonly line: DeskLine;
+  private newest: Picture | undefined;
+  private readonly turn: number;
+
+  constructor(attach: Attach, turn: number) {
+    this.line = new DeskLine(attach);
+    this.turn = turn;
+  }
+
+  end(): void {
+    this.line.end();
+  }
+
+  // One that is not the last this person saw, once there is. Undefined: nothing
+  // changed for a while.
+  async after(seen: number): Promise<Picture | undefined> {
+    for (;;) {
+      const { asking, newest } = this;
+      // The box is waiting for this one to change.
+      if (
+        newest !== undefined &&
+        newest.seq !== seen &&
+        asking?.after === newest.seq
+      ) {
+        return newest;
+      }
+      const { answer } = asking ?? this.ask(newest?.seq === seen ? seen : 0);
+      // oxlint-disable-next-line no-await-in-loop -- each asks after the last
+      const picture = await answer;
+      if (picture?.seq !== seen) {
+        return picture;
+      }
+    }
+  }
+
+  private ask(after: number): { answer: Promise<Picture | undefined> } {
+    const asking = { after, answer: this.next(after) };
+    this.asking = asking;
+    return asking;
+  }
+
+  private async next(after: number): Promise<Picture | undefined> {
+    try {
+      const picture = await this.line.ask(
+        { after, turn: this.turn },
+        PICTURE_MS,
+        async ({ ok, seq, size, turn }, link) => {
+          if (ok !== true || turn !== this.turn || !isSize(size)) {
+            throw new Error("Not a picture of this turn");
+          }
+          const jpeg = await bytesOf(link, size);
+          const nth = Number.isSafeInteger(seq) ? Number(seq) : 0;
+          if (size > 0 && !(isScreen(jpeg) && nth > after)) {
+            throw new Error("Not the desktop's next picture");
+          }
+          return size > 0 ? { jpeg, seq: nth } : undefined;
+        }
+      );
+      this.newest = picture ?? this.newest;
+      return picture;
+    } finally {
+      this.asking = undefined;
+    }
+  }
+}
