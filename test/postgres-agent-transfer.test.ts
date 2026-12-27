@@ -22,10 +22,10 @@ import { pruneMade } from "../src/core/postgres/made-once";
 import { RECEIPT_RETENTION_MS } from "../src/core/postgres/message-receipts";
 import { NAME_LOCK } from "../src/core/postgres/person-names";
 import { PostgresTeams } from "../src/core/postgres/teams";
-import { serveChannelAnswers } from "../src/server/postgres-channel-answers";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { accessSummary, EVERYTHING, withTeams } from "../src/shared/access";
+import { AGENT_FILE } from "../src/shared/agent-transfer";
 import type {
   AgentFileExport,
   AgentFileImport,
@@ -367,7 +367,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         installation: { name: "Pomar" },
         log: () => {},
       });
-      serveChannelAnswers(pages, serveChannels(pages, pool));
+      serveChannels(pages, pool);
       await pages.start();
       http = createServer((req, res) => {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -1448,7 +1448,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const sales = await room(boss, "sales", [faro.id, lia.id]);
         await boss.call("renameChannel", {
           id: sales,
-          label: "Sales of Bia",
+          label: "Sales of Enzo",
           threads: true,
           topic: "Doubts to sales@example.com",
         });
@@ -1508,7 +1508,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(written.channels).toStrictEqual([
           // Its lead stays, and so nothing is said of who answers.
           roomIn("sales", ["faro"], {
-            label: "Sales of Bia",
+            label: "Sales of Enzo",
             threads: true,
             topic: "Doubts to sales@example.com",
           }),
@@ -1538,16 +1538,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           { agent: "Faro", name: "Alone" },
         ]);
         // What to look at is of these too, and the password doesn't show.
-        expect(out.findings).toStrictEqual(
-          expect.arrayContaining([
-            { kind: "email", text: "sales@example.com", where: "#sales" },
-            { kind: "person", text: "Bia", where: "#sales" },
-            { kind: "person", text: "Duda", where: "Mine" },
-          ])
-        );
-        expect(
-          out.findings.map(({ kind, where }) => `${kind} ${where}`)
-        ).toContain("secret Mine");
+        expect(out.findings).toStrictEqual([
+          { kind: "secret", text: "Call Duda. password: ••••", where: "Mine" },
+          { kind: "email", text: "sales@example.com", where: "#sales" },
+          { kind: "person", text: "Enzo", where: "#sales" },
+          { kind: "person", text: "Duda", where: "Mine" },
+        ]);
         expect(JSON.stringify(out.findings)).not.toContain("tr0ub4dor");
         const said = JSON.stringify(out);
         for (const never of [
@@ -1763,7 +1759,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         // The ones in a channel wait for its agent, which waits for the release.
         const seen = async (): Promise<string[]> => {
           const list = await boss.call<Routine[]>("listRoutines");
-          return list.map(({ enabled, name }) => `${name} ${enabled}`);
+          return list
+            .map(({ enabled, name }) => `${name} ${enabled}`)
+            .toSorted();
         };
         await expect(seen()).resolves.toStrictEqual([
           "Alone false",
@@ -1775,9 +1773,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           id: plain?.id,
         });
         await expect(seen()).resolves.toStrictEqual([
-          "Mine false",
           "Alone false",
           "Alone too false",
+          "Mine false",
         ]);
 
         // Turning one on is today's rule: a date that passed is refused.
@@ -1792,9 +1790,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(turnOn("Alone too")).resolves.toBe("ok");
         await expect(turnOn("Mine")).resolves.toBe("ok");
         await expect(seen()).resolves.toStrictEqual([
-          "Mine true",
           "Alone false",
           "Alone too true",
+          "Mine true",
         ]);
       }, 60_000);
 
@@ -2028,6 +2026,35 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         } finally {
           holder.release();
         }
+      });
+
+      it("takes out no more than a file holds", async () => {
+        const boss = await pageOf(owner);
+        const faro = await make(boss, "Faro");
+        const fill = async (n: number): Promise<void> => {
+          await sql.query(
+            "INSERT INTO conversations (id, kind, name, agent_ids, created_at) SELECT 'room-' || n, 'channel', 'room-' || n, ARRAY[$1], 2000000000000 + n FROM generate_series((SELECT count(*) + 1 FROM conversations WHERE id LIKE 'room-%'), $2) AS n",
+            [faro.id, n]
+          );
+        };
+        const out = async (): Promise<AgentFileExport> =>
+          await boss.call("exportAgents", {
+            agentIds: [faro.id],
+            channels: true,
+          });
+        await fill(AGENT_FILE.channels);
+        const { channels, text } = await out();
+        expect(channels).toHaveLength(AGENT_FILE.channels);
+        await expect(
+          boss.call("previewAgentFile", { text, whole })
+        ).resolves.toMatchObject({ stays: [] });
+        await fill(AGENT_FILE.channels + 1);
+        await expect(refusal(out())).resolves.toBe(
+          L("core.agentTransfer.tooMuchTeam", {
+            channels: AGENT_FILE.channels,
+            routines: AGENT_FILE.routines,
+          })
+        );
       });
 
       it("comes back as it went, from what the export wrote", async () => {
