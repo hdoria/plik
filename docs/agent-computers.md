@@ -327,14 +327,14 @@ It is as closed as a box for code, and the same check looks at it. What is diffe
 
 Whoever uses it has a number, the turn, which only goes up. The server says who is next with the step `pass`, and whether the screen has to start empty. From that moment the box refuses the turn before. To start empty, in this order:
 
-1. The box asks the programs to close, as a person would, and waits up to 15 seconds. What refuses is ended, and what wasn't saved is lost.
+1. The box asks the programs to close, as a person would, and waits up to 15 seconds while they work, so that a document being saved gets there. Once those that are left use almost no processor for 0.3 seconds, it waits no longer: nobody sees the screen meanwhile, so a question about saving has nobody to answer it. What refuses is ended, and what wasn't saved is lost.
 2. It ends everything that runs there, the screen too, and sees that none is left.
 3. It throws away what the programs wrote, all but the files and folders in the person's folder (`/work/Files`). Links and names that begin with a dot go too, because a program could read those by itself, and no file there stays one that can be run.
 4. It starts the screen, the windows' frames and the bar again, as at the opening, and only then says that the turn may begin.
 
 When it can't confirm one of these, the box ends the environment, and nobody gets that screen.
 
-A handover takes about a second when the programs close by themselves. On a slow machine, with a program that refuses to close, its steps may add up to 85 seconds. The link waits a bit over twice that, 180 seconds, because the one before may still be under way. Whatever asks for `pass` at the server has to wait longer than the link does, and ask for one at a time: past either limit the environment ends, with the files in it.
+A handover takes about a second when the programs close by themselves, and up to about two when one asks whether to save. One that is saving takes longer. On a slow machine its steps may add up to 85 seconds. The link waits a bit over twice that, 180 seconds, because the one before may still be under way. Whatever asks for `pass` at the server has to wait longer than the link does, and ask for one at a time: past either limit the environment ends, with the files in it.
 
 Everything is lost when the environment ends, the folder too. Nothing keeps it yet.
 

@@ -42,6 +42,7 @@ import { CLOSED, CLOSED_DESK, mount } from "./helpers/fake-box";
 
 const FORCED = PASSING.forceMs / PASSING.lookMs;
 const ASKED = PASSING.askMs / PASSING.lookMs;
+const STILL = PASSING.stillMs / PASSING.lookMs;
 
 // A promise, and what ends its wait.
 const gate = (): { open: () => void; wait: Promise<void> } => {
@@ -66,6 +67,8 @@ const screen = (over: Partial<Steps> = {}) => {
   // Programs that are open, and whether they end when they are asked to.
   let opened = 0;
   let polite = true;
+  // How long they worked by each look.
+  let worked: (() => number) | undefined;
   const note = (name: string, then?: () => void) => async (): Promise<void> => {
     did.push(name);
     then?.();
@@ -84,7 +87,12 @@ const screen = (over: Partial<Steps> = {}) => {
       opened = 0;
     },
     forget: note("forget"),
-    left: () => ({ all: opened + (up ? 3 : 0), opened }),
+    left: () => ({
+      all: opened + (up ? 3 : 0),
+      opened,
+      runs: false,
+      worked: worked?.() ?? 0,
+    }),
     now: () => clock,
     release: note("release"),
     stands: () => up,
@@ -111,7 +119,24 @@ const screen = (over: Partial<Steps> = {}) => {
     steps,
     turns: new Turns(steps),
     waits: () => did.filter((what) => what === "wait").length,
+    works: (how: () => number) => {
+      worked = how;
+    },
   };
+};
+
+// How long it waits for one that doesn't close.
+const waitsFor = async (works: (nth: number) => number): Promise<number> => {
+  const at = screen();
+  await at.turns.pass(1, true);
+  at.did();
+  at.open(1, false);
+  let nth = 0;
+  at.works(() => works((nth += 1)));
+  await expect(at.turns.pass(2, true)).resolves.toBeTruthy();
+  const waits = at.waits();
+  expect(at.did()).toContain("force");
+  return waits;
 };
 
 describe("a desktop that passes on", () => {
@@ -162,15 +187,29 @@ describe("a desktop that passes on", () => {
     ]);
   });
 
-  it("waits so long, and no longer, for one that refuses to close", async () => {
-    const at = screen();
-    await at.turns.pass(1, true);
-    at.did();
-    at.open(1, false);
-    const passing = at.turns.pass(2, true);
-    await expect(passing).resolves.toBeTruthy();
-    expect(at.waits()).toBe(ASKED);
-    expect(at.did()).toContain("force");
+  it("waits little for one that only asks whether to save", async () => {
+    await expect(waitsFor(() => 400)).resolves.toBe(STILL);
+    // It blinks.
+    await expect(waitsFor((nth) => 400 + nth)).resolves.toBe(STILL);
+  });
+
+  it("waits for one that is still saving, and then no longer", async () => {
+    const done = 20;
+    await expect(
+      waitsFor((nth) => 80 * Math.min(nth, done))
+    ).resolves.toBeGreaterThanOrEqual(done);
+    // Another ends meanwhile, and takes what it had worked with it.
+    await expect(
+      waitsFor((nth) => 80 * Math.min(nth, done) + (nth < 5 ? 5000 : 0))
+    ).resolves.toBeGreaterThanOrEqual(done);
+    await expect(waitsFor((nth) => 80 * nth)).resolves.toBe(ASKED);
+  });
+
+  it("takes one that has no processor to itself for one that works", async () => {
+    const left = { all: 1, opened: 1, runs: true, worked: 0 };
+    const at = screen({ left: () => left });
+    await expect(at.turns.pass(1, true)).rejects.toThrow("still running");
+    expect(at.waits()).toBe(ASKED + FORCED);
   });
 
   it("fits in what the link waits, also behind another, when every step takes all it may", async () => {
@@ -185,7 +224,12 @@ describe("a desktop that passes on", () => {
       force: () => {
         gone = clock + PASSING.forceMs;
       },
-      left: () => ({ all: clock < gone ? 1 : 0, opened: 1 }),
+      left: () => ({
+        all: clock < gone ? 1 : 0,
+        opened: 1,
+        runs: true,
+        worked: 0,
+      }),
       now: () => clock,
       // An act that was under way, and what the last turn held down.
       release: takes(2 * PASSING.handsMs),
@@ -205,7 +249,8 @@ describe("a desktop that passes on", () => {
   });
 
   it("is nobody's again when something is still running", async () => {
-    const at = screen({ left: () => ({ all: 1, opened: 0 }) });
+    const left = { all: 1, opened: 0, runs: false, worked: 0 };
+    const at = screen({ left: () => left });
     await expect(at.turns.pass(1, true)).rejects.toThrow("still running");
     expect(at.waits()).toBe(FORCED);
     expect(at.did()).not.toContain("start");

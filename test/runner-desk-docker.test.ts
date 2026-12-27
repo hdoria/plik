@@ -101,6 +101,9 @@ const contents = (name: string): string =>
   asUser(
     `process.stdout.write(fs.readFileSync(${JSON.stringify(`${FILES}/${name}`)}))`
   );
+// Another one once the file was put in the place of the one before.
+const placeOf = (name: string): string =>
+  asUser(`console.log(fs.statSync(${JSON.stringify(`${FILES}/${name}`)}).ino)`);
 const write = (name: string, text: string): void => {
   const at = JSON.stringify(`${FILES}/${name}`);
   asUser(`fs.writeFileSync(${at}, ${JSON.stringify(text)})`);
@@ -413,10 +416,11 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
       fs.mkdirSync(at + ".fonts"); fs.writeFileSync(at + ".fonts/x.ttf", "x");
       fs.symlinkSync("/", at + "away"); fs.symlinkSync(".", at + "round");`);
 
-    // It asks whether to save what was written since, and waits for an answer.
+    // It asks whether to save what was written since. Nobody could answer, so
+    // it isn't waited for as one that works is.
     const { error, took } = await link.ask("pass", { fresh: true, turn: 2 });
     expect(error).toBeUndefined();
-    expect(took).toBeGreaterThanOrEqual(PASSING.askMs);
+    expect(took).toBeLessThan(PASSING.askMs);
     expect(windows()).toStrictEqual([]);
     expect(onScreen("xsel", "--output", "--clipboard")).toBe("");
     // The document stays, without the mark of who had it open.
@@ -436,6 +440,39 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     expect(quick.error).toBeUndefined();
     expect(quick.took).toBeLessThan(PASSING.askMs);
     expect(windows()).toStrictEqual([]);
+  }, 240_000);
+
+  it("lets a program finish what it was saving", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    await link.starts(1, WRITER);
+    await shows("libreoffice-writer");
+    await settles();
+    // Long enough for the saving to take a while.
+    await link.types(1, "Word ".repeat(300));
+    for (let n = 0; n < 7; n += 1) {
+      for (const key of ["a", "c", "end", "v"]) {
+        // oxlint-disable-next-line no-await-in-loop -- one key after the other
+        await link.presses(1, key, ...(key === "end" ? [] : ["ctrl"]));
+      }
+    }
+    await settles();
+    await link.presses(1, "s", "ctrl");
+    await settles();
+    await link.presses(1, "a", "ctrl");
+    await link.types(1, "long\n");
+    await vi.waitFor(() => {
+      expect(listed(FILES)).toContain("long.odt");
+    }, 20_000);
+    await settles();
+    const before = placeOf("long.odt");
+    await link.types(1, "And this");
+    await link.presses(1, "s", "ctrl");
+    const { error } = await link.ask("pass", { fresh: true, turn: 2 });
+    expect(error).toBeUndefined();
+    // A new one takes its place once it is whole, and nothing else is left.
+    expect(listed(FILES)).toStrictEqual(["long.odt"]);
+    expect(placeOf("long.odt")).not.toBe(before);
   }, 240_000);
 
   it("opens a shortcut as the text it is", async () => {
