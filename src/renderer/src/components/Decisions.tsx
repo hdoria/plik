@@ -16,7 +16,7 @@ import { RecordingClock, useDictation, VoiceButton } from './Dictation'
 import { canRecord } from '../voice'
 import { isRepeat, ownClick } from '../repeat-click'
 import { stopHeldKey } from '../held-key'
-import { beganElsewhere, followPresses } from '../repeat-press'
+import { beganElsewhere } from '../repeat-press'
 import { decisionKey } from './decision-keys'
 
 type Step = number | 'review'
@@ -67,8 +67,6 @@ export function AskCard({
   closedAs?: string // what a closed card says in place of "(cancelled)"
   children?: ReactNode
 }): ReactNode {
-  // Also while it's only read: the click that lets me answer it may be the first of a double click.
-  useEffect(followPresses, [])
   // A next-steps card is a to-do, not a menu: it says so, in every mode.
   const steps = questions.some(isNextSteps)
   if (mode === 'answer') return <Answering key={id} id={id} questions={questions} saved={saved} badge={badge} byline={byline} steps={steps} extra={children} />
@@ -315,10 +313,10 @@ function DecisionStep({ draftId, question, answer, last, takeFocus, onAnswer, re
     edit({ chosen: chosen.includes(i) ? chosen.filter((x) => x !== i) : [...chosen, i] })
   }
   // Several answers are ticked as fast as the clicks come, but not by a double click that began somewhere else: on
-  // the decision before this one, or on a card above that is gone by now.
+  // the decision before this one, or on a card above that is gone by now. A phone calls each tap the first click.
   const beganHere = useRef(false)
   const clickOption = (e: MouseEvent, i: number): void => {
-    if (e.detail === 1) {
+    if (e.detail === 1 && !isRepeat(e)) {
       beganHere.current = true
     }
     if (!isRepeat(e) || (multiple && beganHere.current)) {

@@ -35,6 +35,7 @@ import type {
   WikiFinding,
 } from "../src/shared/types";
 import { COFRE } from "../src/shared/vault";
+import { AGAIN, fingerOf, LATER } from "./helpers/finger";
 import { focusShows } from "./helpers/focus-shows";
 import { keyboardOf } from "./helpers/keyboard";
 
@@ -75,6 +76,7 @@ Object.assign(globalThis, {
   window,
 });
 const { focus, press } = keyboardOf({ document, window });
+const finger = fingerOf({ window });
 focusShows(window, () => true);
 
 const FAR = Number.MAX_SAFE_INTEGER;
@@ -574,6 +576,15 @@ const click = async (el: Element | undefined, count: number): Promise<void> => {
       Object.assign(new window.Event("click", { bubbles: true }), {
         detail: count,
       })
+    );
+    await settled();
+  });
+};
+const tap = async (el: Element | undefined, after: number): Promise<void> => {
+  await act(async () => {
+    const says = finger(el!, after);
+    el!.dispatchEvent(
+      Object.assign(new window.Event("click", { bubbles: true }), says)
     );
     await settled();
   });
@@ -1081,6 +1092,16 @@ describe.each([...leve, ...completo])("$what", (list) => {
     expect(button(list.answer())).toBeDefined();
     // Nor does the click open the one that came up, on the board.
     expect(document.querySelector(".bd-side")).toBeNull();
+  });
+
+  it("answers one with a double tap on an iPhone, and both with a tap of its own on each", async () => {
+    await show(list);
+    await tap(button(list.answer()), LATER);
+    await tap(button(list.answer()), AGAIN);
+    expect(told.mock.calls).toStrictEqual(saidOf(list, ["one"]));
+    expect(document.querySelector(".bd-side")).toBeNull();
+    await tap(button(list.answer()), LATER);
+    expect(told.mock.calls).toStrictEqual(saidOf(list, IDS));
   });
 
   it("answers both with a click of its own on each", async () => {

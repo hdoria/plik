@@ -23,6 +23,7 @@ import type {
   Message,
   Person,
 } from "../src/shared/types";
+import { AGAIN, fingerOf, LATER } from "./helpers/finger";
 import { focusShows } from "./helpers/focus-shows";
 import { keyboardOf } from "./helpers/keyboard";
 
@@ -68,6 +69,7 @@ Object.assign(globalThis, {
   window,
 });
 const { active, focus, press } = keyboardOf({ document, window });
+const finger = fingerOf({ window });
 focusShows(window, () => true);
 
 const LIA: Agent = {
@@ -316,6 +318,17 @@ const click = async (find: Find, count: number): Promise<void> => {
     await settled();
   });
 };
+const tap = async (find: Find, after: number): Promise<void> => {
+  const el = find();
+  expect(el).toBeDefined();
+  await act(async () => {
+    const says = finger(el!, after);
+    el!.dispatchEvent(
+      Object.assign(new window.Event("click", { bubbles: true }), says)
+    );
+    await settled();
+  });
+};
 // The mouse, coming to rest on it or going away from it.
 const mouse = async (
   find: Find,
@@ -392,6 +405,19 @@ describe("A double click on a question", () => {
       ["answerDecision", own("card"), 1, { chosen: [0] }],
     ]);
     expect(title()).toBe(review());
+  });
+
+  it("answers only that one with a double tap on an iPhone, and leaves the answers to be checked", async () => {
+    await ask([COLOR, SIZE]);
+    await tap(option("Red"), LATER);
+    await tap(option("Small"), AGAIN);
+    expect(title()).toBe("Which size?");
+    await tap(option("Small"), LATER);
+    expect(title()).toBe(review());
+    await tap(send, AGAIN);
+    expect(sent()).toStrictEqual([]);
+    await tap(send, LATER);
+    expect(sent()).toHaveLength(1);
   });
 
   it("answers only that one, with Next", async () => {
@@ -480,6 +506,19 @@ describe("A question with more than one answer", () => {
     expect(ticked()).toStrictEqual([]);
     await click(option("Monday"), 1);
     expect(ticked()).toStrictEqual(["Monday"]);
+  });
+
+  it("is not ticked by the double tap that answered the one before, on an iPhone", async () => {
+    await ask([COLOR, DAYS]);
+    await tap(option("Red"), LATER);
+    await tap(option("Monday"), AGAIN);
+    expect(title()).toBe("Which days?");
+    expect(ticked()).toStrictEqual([]);
+    // Once the person is there, it is ticked as fast as the taps come.
+    await tap(option("Monday"), LATER);
+    expect(ticked()).toStrictEqual(["Monday"]);
+    await tap(option("Monday"), AGAIN);
+    expect(ticked()).toStrictEqual([]);
   });
 
   it("of next steps goes once, with what was ticked", async () => {

@@ -28,6 +28,7 @@ import type {
   Settings,
 } from "../src/shared/types";
 import { COFRE } from "../src/shared/vault";
+import { AGAIN, fingerOf, LATER } from "./helpers/finger";
 import { focusShows } from "./helpers/focus-shows";
 import { keyboardOf } from "./helpers/keyboard";
 
@@ -73,6 +74,7 @@ Object.assign(globalThis, {
   window,
 });
 const { focus, press } = keyboardOf({ document, window });
+const finger = fingerOf({ window });
 focusShows(window, () => true);
 
 const FAR = Number.MAX_SAFE_INTEGER;
@@ -304,13 +306,13 @@ const give = button("ui.vault.saveInTheVaultAndAssign");
 
 // A click as the browser makes it: `count` is which one of the same burst it is
 // (none, for the one Enter makes in a field), and the button of a form sends it.
-const clickOn = (el: Element, count: number): void => {
+const clickOn = (el: Element, count: number, place = {}): void => {
   if (el.matches(":disabled")) {
     return;
   }
   const event = Object.assign(
     new window.Event("click", { bubbles: true, cancelable: true }),
-    { detail: count }
+    { detail: count, ...place }
   );
   el.dispatchEvent(event);
   const form = el.getAttribute("type") === "button" ? null : el.closest("form");
@@ -325,6 +327,14 @@ const click = async (find: Find, count: number): Promise<void> => {
   expect(el).toBeDefined();
   await act(async () => {
     clickOn(el!, count);
+    await settled();
+  });
+};
+const tap = async (find: Find, after: number): Promise<void> => {
+  const el = find();
+  expect(el).toBeDefined();
+  await act(async () => {
+    clickOn(el!, 1, finger(el!, after));
     await settled();
   });
 };
@@ -431,6 +441,22 @@ describe.each([
       expect(all(".lvq")).toHaveLength(1);
       expect(told).toHaveBeenCalledOnce();
       await click(pressed, 1);
+      expect(told.mock.calls).toStrictEqual([says("one"), says("two")]);
+    }
+  );
+
+  it.each([
+    { ask: approval, press: go, says: approved, what: "Go ahead" },
+    { ask: account, press: go, says: linked, what: "Connect" },
+    { ask: account, press: notNow, says: refused, what: "Not now" },
+  ])(
+    "answers one with a double tap on $what, on an iPhone",
+    async ({ ask, press: pressed, says }) => {
+      await show(page, both(ask("one"), ask("two")));
+      await tap(pressed, LATER);
+      await tap(pressed, AGAIN);
+      expect(told.mock.calls).toStrictEqual([says("one")]);
+      await tap(pressed, LATER);
       expect(told.mock.calls).toStrictEqual([says("one"), says("two")]);
     }
   );
@@ -593,6 +619,14 @@ describe("For you, with two questions to answer in writing", () => {
     expect(told.mock.calls).toStrictEqual([one, two]);
   });
 
+  it("sends one with a double tap on an iPhone", async () => {
+    await tap(answer, LATER);
+    await tap(answer, AGAIN);
+    expect(told.mock.calls).toStrictEqual([one]);
+    await tap(answer, LATER);
+    expect(told.mock.calls).toStrictEqual([one, two]);
+  });
+
   it("sends each with Enter in its field, and one when it is held down", async () => {
     const [first, second] = fields();
     await focus(first);
@@ -663,6 +697,15 @@ describe.each(SECRETS)(
       expect(told.mock.calls).toStrictEqual([one, two]);
     });
 
+    it("gives one with a double tap on an iPhone", async () => {
+      await tap(give, LATER);
+      expect(forms()).toHaveLength(1);
+      await tap(give, AGAIN);
+      expect(told.mock.calls).toStrictEqual([one]);
+      await tap(give, LATER);
+      expect(told.mock.calls).toStrictEqual([one, two]);
+    });
+
     it("gives nothing with the double click that refused the one above", async () => {
       await click(button("ui.vault.refuse"), 1);
       expect(forms()).toHaveLength(1);
@@ -698,18 +741,21 @@ describe("For you, with a call above a request for a key", () => {
 // counts for none of the burst.
 const forTeam = (): HTMLInputElement =>
   document.querySelector('.key-request__form input[type="checkbox"]')!;
-const clickBox = (count: number): void => {
+const clickBox = (count: number, place = {}): void => {
   const box = forTeam();
   const was = box.checked;
   box.checked = !was;
   const event = Object.assign(
     new window.Event("click", { bubbles: true, cancelable: true }),
-    { detail: count }
+    { detail: count, ...place }
   );
   box.dispatchEvent(event);
   if (event.defaultPrevented) {
     box.checked = was;
   }
+};
+const tapBox = (after: number): void => {
+  clickBox(1, finger(forTeam(), after));
 };
 const clickWords = (count: number): void => {
   const event = Object.assign(
@@ -731,6 +777,15 @@ const tick = async (
   });
   return forTeam().checked;
 };
+describe("The box that keeps a key for the team, on an iPhone", () => {
+  it("is not ticked by the double tap that refused the one above", async () => {
+    people = [ANA, BIA];
+    await show(<InboxPage />, both(keyFor("one"), keyFor("two")));
+    await tap(button("ui.vault.refuse"), LATER);
+    await expect(tick(tapBox, AGAIN)).resolves.toBeFalsy();
+    await expect(tick(tapBox, LATER)).resolves.toBeTruthy();
+  });
+});
 describe.each([
   { clicks: clickBox, where: "box" },
   { clicks: clickWords, where: "words of the box" },
