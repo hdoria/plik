@@ -732,6 +732,20 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     expect(changes()).toEqual([])
   })
 
+  it('reloads the brand when only the default look or mode changes', async () => {
+    await install()
+    const file = join(root, 'acme', 'settings.env')
+    const digest = () => parseEnv(readFileSync(file, 'utf-8')).POPOS_BRAND_DIGEST
+    const before = digest()
+    writeFileSync(join(brand, 'brand.json'), JSON.stringify({ name: 'Acme Works', defaultSkin: 'praia' }))
+    await run('acme')
+    const beach = digest()
+    expect(beach).not.toBe(before)
+    writeFileSync(join(brand, 'brand.json'), JSON.stringify({ name: 'Acme Works', defaultSkin: 'praia', defaultTheme: 'light' }))
+    await run('acme')
+    expect(digest()).not.toBe(beach)
+  })
+
   it('changes the brand, the domain and the image without changing who the installation is', async () => {
     await install()
     const before = secrets()

@@ -14,6 +14,7 @@ import { IDENTITY } from '../src/shared/identity'
 import { parseProduct, PRODUCT } from '../src/shared/product'
 import { brandIndex, BrandError, loadServerBrand, serveBrand, webManifest, type ServerBrand } from '../src/server/brand'
 import { invitePage, NO_ACCESS_PAGE, noAccessPage } from '../src/server/people'
+import { postgresSettings } from '../src/server/postgres-chat'
 import { pairPage, usedPage } from '../src/server/pair-http'
 import { inLang, L } from '../src/shared/lang'
 
@@ -98,6 +99,35 @@ function get(b: ServerBrand, path: string, method = 'GET'): { handled: boolean; 
   const handled = serveBrand(b, { method, headers: {} } as never, res as never, new URL(path, 'http://x'))
   return { handled, status, headers, body }
 }
+
+describe('installation appearance', () => {
+  it('fills in only the choices a person has not made', () => {
+    const dir = brandDir({ name: 'Acme', defaultSkin: 'praia', defaultTheme: 'light' })
+    try {
+      const { appearance } = loadServerBrand({ brandDir: dir, pageDir: dir })
+      const settings = (prefs: Record<string, unknown>) => postgresSettings({ name: 'Ana', installation: 'Acme', appearance, prefs })
+      expect(settings({})).toMatchObject({ skin: 'praia', theme: 'light' })
+      expect(settings({ skin: 'papel' })).toMatchObject({ skin: 'papel', theme: 'light' })
+      expect(settings({ theme: 'system' })).toMatchObject({ skin: 'praia', theme: 'system' })
+      expect(settings({ skin: 'delta', theme: 'dark' })).toMatchObject({ skin: 'delta', theme: 'dark' })
+      expect(settings({ skin: 'invalid', theme: false })).toMatchObject({ skin: 'praia', theme: 'light' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps installations separate, including one without defaults', () => {
+    const person = { name: 'Ana', installation: 'Acme', prefs: {} }
+    expect(postgresSettings({ ...person, appearance: { skin: 'delta' } })).toMatchObject({ skin: 'delta', theme: 'system' })
+    expect(postgresSettings(person)).not.toHaveProperty('skin')
+    expect(postgresSettings(person).theme).toBe('system')
+  })
+
+  it('rejects misspelled defaults and accepts the system setting', () => {
+    expect(checkBrandFile({ name: 'Acme', defaultSkin: 'delta', defaultTheme: 'system' }).problems).toStrictEqual([])
+    expect(checkBrandFile({ name: 'Acme', defaultSkin: 'bogus', defaultTheme: 1 }).problems).toHaveLength(2)
+  })
+})
 
 describe('the product manifest (config/product.json)', () => {
   it('is the one place the default name and icons come from', () => {

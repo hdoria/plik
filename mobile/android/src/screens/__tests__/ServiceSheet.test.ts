@@ -15,7 +15,6 @@ vi.mock('../../ui/Design', () => ({ ...named('Icon', 'Pill'), Icons: {} }))
 vi.mock('../../ui/L10n', () => ({ L10n: { isEnglish: false, locale: 'pt-BR' }, t: (x: string, ...with_: string[]) => with_.reduce((s, w) => s.replace('%@', w), x) }))
 vi.mock('../../ui/Scaffolds', () => named('Confirm', 'Screen', 'Sheet'))
 vi.mock('../../ui/Theme', () => ({ Theme: {}, alpha: () => '', body: () => ({}), display: () => ({}), useTheme: () => ({}) }))
-vi.mock('../Advanced', () => ({}))
 vi.mock('../YouForms', () => ({
   ...named('YouAction', 'YouBarMenu', 'YouDivider', 'YouErrorLine', 'YouField', 'YouList', 'YouLoading', 'YouMenuItem', 'YouPicker', 'YouRow', 'YouRows', 'YouSearchField', 'YouSection', 'YouSpinner', 'YouText', 'YouUnavailable'),
   youCopy: () => {},

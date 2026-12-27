@@ -6,9 +6,7 @@
 import { type AccessView, grantRefusal, type Holder, PERMISSIONS, type Permission, type PersonAdmin, reactivationRefusal, type RoleView, targetRefusal } from './administration'
 import type { Role } from './types'
 
-export const THEMES = ['system', 'light', 'dark'] as const
-export type Theme = (typeof THEMES)[number]
-export const isTheme = (v: unknown): v is Theme => typeof v === 'string' && (THEMES as readonly string[]).includes(v)
+export { isTheme, THEMES, type Theme } from './skins'
 
 // Personal sidebar keys on the server. Archived starts closed, so its mark means open.
 const PERSONAL_FOLDS = new Set(['section:channels', 'section:people-talks', 'section:agents', '+sector:archived'])

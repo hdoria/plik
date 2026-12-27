@@ -143,6 +143,21 @@ export interface PhoneSourcesShelf {
   sources: { kinds: string[]; review: boolean } | null;
 }
 
+/** The form of a routine, new or one there is, and what it sends up. */
+export interface PhoneRoutineForm {
+  clock: (routines: readonly object[]) => object;
+  opened: (
+    firstAgent: string | undefined,
+    isChannel: (conversationId: string) => boolean,
+    routines: readonly object[]
+  ) => { name: string };
+  params: (
+    fields: object,
+    conversationId: string,
+    clock: object
+  ) => { routine: Record<string, unknown> };
+}
+
 /** What a person turned on and off in a list others change too. */
 export interface PhoneChoice {
   readonly add: readonly string[];
@@ -588,6 +603,11 @@ export interface PhoneApp {
     decode: (json: unknown) => object;
     list: PhoneDecoder<object[]>;
   };
+  /** `phoneOffset`: the phone's clock, in minutes from UTC. */
+  RoutineForm: new (
+    existing: object | null,
+    phoneOffset: number
+  ) => PhoneRoutineForm;
   Snapshot: PhoneDecoder<{
     conversations: { id: string; isChannel: boolean }[];
     served: {
@@ -669,6 +689,7 @@ const FROM = {
   "core/Invites.ts": ["InviteDraft", "InviteRights", "InviteTeam"],
   "core/JoinDesk.ts": ["JoinDesk"],
   "core/JoinDoor.ts": ["serverJoinDoor"],
+  "core/RoutineForm.ts": ["RoutineForm"],
   "core/SharedInviteDesk.ts": ["SharedInviteDesk"],
   "core/SignInDesk.ts": ["SignInDesk"],
   "core/index.ts": [

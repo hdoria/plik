@@ -85,7 +85,6 @@ extension ServerCall {
     public static func runRoutine(_ id: String) -> Self { ServerCall("runRoutine", ["id": .string(id)]) }
     public static func watchRoutine(_ id: String, _ on: Bool) -> Self { ServerCall("watchRoutine", ["id": .string(id), "on": .bool(on)]) }
     public static func removeRoutine(_ id: String) -> Self { ServerCall("removeRoutine", ["id": .string(id)]) }
-    public static func checkTrigger(_ trigger: JSON) -> Self { ServerCall("checkTrigger", ["trigger": trigger]) }
 }
 
 // the wiki
