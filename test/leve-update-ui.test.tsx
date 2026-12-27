@@ -124,6 +124,19 @@ describe('a new version in Leve', () => {
     expect(card()?.querySelector('a')).toBeNull()
   })
 
+  it("calls a company's own app by its name", async () => {
+    const ready = { version: '0.3.2', status: 'ready', next: '0.3.3', onReleases: false } as const
+    await render(<LeveApp />)
+    await update({ ...ready, appName: 'Acme Works' })
+    expect(card()?.textContent).toContain('Acme Works 0.3.3 pronto')
+    await update({ ...ready, appName: '<b>Acme</b>' })
+    expect(card()?.textContent).toContain('PopOS 0.3.3 pronto')
+
+    await render(<LeveSettings />)
+    await update({ ...ready, appName: 'Acme Works' })
+    expect(versionRow()?.textContent).toContain('O Acme Works 0.3.3 está pronto')
+  })
+
   it('after an update, opens what is new, as in Completo', async () => {
     as([renata], { settings: { ...real.getState().settings, viewMode: 'leve', seenVersion: '0.3.1' } as Settings })
     await render(<LeveApp />)
