@@ -123,6 +123,12 @@ const middle = async (page: Page): Promise<{ x: number; y: number }> => {
   }
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 };
+const focusList = async (page: Page): Promise<void> => {
+  await page.locator(".messages").evaluate((list: HTMLElement) => {
+    list.tabIndex = -1;
+    list.focus();
+  });
+};
 // The ways there are to scroll, whether the list has something to scroll or not.
 const HANDS = {
   finger: async (page: Page, up: boolean): Promise<void> => {
@@ -148,16 +154,25 @@ const HANDS = {
     });
   },
   key: async (page: Page, up: boolean): Promise<void> => {
-    await page.locator(".messages").evaluate((list: HTMLElement) => {
-      list.tabIndex = -1;
-      list.focus();
-    });
+    await focusList(page);
     await page.keyboard.press(up ? "PageUp" : "PageDown");
   },
   wheel: async (page: Page, up: boolean): Promise<void> => {
     await wheel(page, up ? -300 : 300);
   },
 };
+// The same hand, told of again and again: a key already down repeats.
+const HELD = {
+  key: async (page: Page): Promise<void> => {
+    await focusList(page);
+    await page.keyboard.down("PageUp");
+  },
+  wheel: async (page: Page): Promise<void> => {
+    await wheel(page, -300);
+  },
+};
+const listTop = async (page: Page): Promise<number> =>
+  await page.locator(".messages").evaluate((list) => list.scrollTop);
 const refuse = async (page: Page, on: boolean): Promise<void> => {
   await page.evaluate((yes) => {
     window.talk?.refuse(yes);
@@ -269,6 +284,47 @@ const stayDenied = async (page: Page, asks: string[]): Promise<void> => {
   await reconnect(page);
   await page.waitForTimeout(500);
   await expect(asked(page)).resolves.toStrictEqual(asks);
+};
+// The browser tells of no scroll, as when it told of it while the list was busy with something else.
+const tellNoScrolls = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    window.addEventListener(
+      "scroll",
+      (event) => {
+        event.stopImmediatePropagation();
+      },
+      true
+    );
+  });
+};
+// The page before comes for one movement of the hand, once, and what was on the screen stays there.
+const bringsPage = async (
+  page: Page,
+  move: () => Promise<void>
+): Promise<void> => {
+  const { row } = await where(page);
+  const down = async (): Promise<number> =>
+    await page
+      .locator(`.messages > [data-id="${row}"]`)
+      .evaluate((el) => el.getBoundingClientRect().top);
+  const top = await down();
+  const before = await asked(page);
+  await move();
+  await expect
+    .poll(async () => await asked(page))
+    .toHaveLength((before?.length ?? 0) + 1);
+  await expect.poll(async () => await listTop(page)).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  await expect(asked(page)).resolves.toStrictEqual([...(before ?? []), "page"]);
+  expect(Math.abs((await down()) - top)).toBeLessThan(2);
+};
+// The server said no to the page before, and from here on time only goes by when told.
+const deniedAndStill = async (page: Page): Promise<void> => {
+  await openLost(page);
+  await deny(page);
+  await page.clock.fastForward(16_000);
+  await stayDenied(page, ["refused", "denied", "denied"]);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000));
 };
 // What the simple screen writes where the conversation goes.
 const says = async (page: Page): Promise<string | null> =>
@@ -1551,6 +1607,105 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       180_000
     );
 
+    it.each(["finger", "key", "wheel"] as const)(
+      "asks again at once for whoever tries again with a %s right after, once each time",
+      async (hand) => {
+        await visit(short, async (page) => {
+          await deniedAndStill(page);
+          for (const times of [3, 4]) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
+            await HANDS[hand](page, true);
+            // oxlint-disable-next-line eslint/no-await-in-loop -- as above
+            await page.waitForTimeout(500);
+            // oxlint-disable-next-line eslint/no-await-in-loop -- as above
+            await expect(messagesOf(page)).resolves.toHaveLength(times);
+            // oxlint-disable-next-line eslint/no-await-in-loop -- as above
+            await page.clock.runFor(300);
+          }
+          await allow(page);
+          await HANDS[hand](page, true);
+          await found(page, "long-159");
+          await expect(messagesOf(page)).resolves.toStrictEqual([
+            "denied",
+            "denied",
+            "denied",
+            "denied",
+            "page",
+          ]);
+        });
+      },
+      180_000
+    );
+
+    it.each([
+      ["a key held down", HELD.key],
+      ["a wheel that goes on turning", HELD.wheel],
+    ])(
+      "asks once for %s, however many times it is told of",
+      async (_, hold) => {
+        await visit(short, async (page) => {
+          await deniedAndStill(page);
+          for (const __ of [1, 2, 3, 4, 5]) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+            await hold(page);
+            // oxlint-disable-next-line eslint/no-await-in-loop -- as above
+            await page.waitForTimeout(100);
+            // oxlint-disable-next-line eslint/no-await-in-loop -- as above
+            await page.clock.runFor(100);
+          }
+          await expect(messagesOf(page)).resolves.toHaveLength(3);
+        });
+      },
+      180_000
+    );
+
+    it("counts one lost answer once, for a wheel and its scroll told of before the page draws", async () => {
+      await visit(short, async (page) => {
+        await deniedAndStill(page);
+        await allow(page);
+        await refuse(page, true);
+        await page.locator(".messages").evaluate((list) => {
+          list.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+          list.dispatchEvent(new Event("scroll"));
+        });
+        await expect.poll(async () => await refusals(page)).toBe(2);
+        await page.waitForTimeout(500);
+        // The first wait, and not the second.
+        await page.clock.runFor(1000);
+        await expect.poll(async () => await refusals(page)).toBe(3);
+      });
+    }, 180_000);
+
+    it.each(["finger", "key", "wheel"] as const)(
+      "asks for the page before at the top of a list that scrolls, with a %s",
+      async (hand) => {
+        await visit("web", async (page) => {
+          await open(page, "other");
+          await restart(page);
+          await deny(page);
+          await open(page, "long");
+          // The first rows come a few at a time, and then the server says no.
+          await expect
+            .poll(async () => {
+              await page.locator(".messages").evaluate((list) => {
+                list.scrollTop = 0;
+              });
+              await page.waitForTimeout(200);
+              const asks = await messagesOf(page);
+              return [await listTop(page), asks.length > 0];
+            })
+            .toStrictEqual([0, true]);
+          await page.waitForTimeout(1500);
+          await expect(listTop(page)).resolves.toBe(0);
+          await allow(page);
+          await bringsPage(page, async () => {
+            await HANDS[hand](page, true);
+          });
+        });
+      },
+      180_000
+    );
+
     it("asks for the page before, and not for the message, for whoever tries to go up from a message refused", async () => {
       await visit(short, async (page) => {
         await close(page);
@@ -1774,6 +1929,27 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         });
       }, 180_000);
     });
+
+    // It is the first of the list, and nothing tells the page of the scroll that took the person there.
+    it.each(["finger", "key", "wheel"] as const)(
+      "brings the page before for whoever goes on up from it with a %s",
+      async (hand) => {
+        await visit("web", async (page) => {
+          await open(page, "other");
+          await restart(page);
+          await tellNoScrolls(page);
+          await lookFor(page, "long-50");
+          await comesTo(page, "long-50");
+          await page.waitForTimeout(500);
+          await expect(asked(page)).resolves.toStrictEqual(["long-50"]);
+          await expect(listTop(page)).resolves.toBe(0);
+          await bringsPage(page, async () => {
+            await HANDS[hand](page, true);
+          });
+        });
+      },
+      180_000
+    );
 
     // The simple screen draws nothing of a study in the conversation, and there is no field to write in.
     describe("with an agent that is studying, and nothing of the conversation on the screen", () => {

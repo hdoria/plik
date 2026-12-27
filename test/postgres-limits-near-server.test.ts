@@ -30,12 +30,23 @@ describe.skipIf(!builtServerReady)("a limit that is near, on a server", () => {
       "INSERT INTO ai_months (month, tokens, held, going) VALUES ($1, 70, 50, 50)",
       [monthOf(Date.now())]
     );
+    // Told of the room for files, when a version had less of it.
+    await server.admin.query(
+      "INSERT INTO attachment_room_near (since, room) VALUES (1, 1)"
+    );
     await server.start({ TUCANO_OPENAI_API_KEY: "fixture-only-not-a-key" });
   }, 300_000);
 
   afterAll(async () => {
     await server.clean();
   }, 120_000);
+
+  it("sees as it starts whether the room for files is still nearly full", async () => {
+    const { rows } = await server.admin.query(
+      "SELECT since FROM attachment_room_near"
+    );
+    expect(rows).toStrictEqual([]);
+  });
 
   it("counts what a stopped server's calls held, and says For you that one didn't fit", async () => {
     const { rows } = await server.admin.query(

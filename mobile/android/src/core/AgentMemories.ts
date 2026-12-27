@@ -1,4 +1,4 @@
-import { refused } from './InviteDesk'
+import { refused, refusedAs } from './InviteDesk'
 import { Decodable, type JSON, keyed, listOf } from './Models'
 import { briefOf } from './Proposals'
 import { Reread } from './Reread'
@@ -79,9 +79,6 @@ export interface MemoryServer {
   agent(id: string): unknown
   conversation(id: string): unknown
 }
-
-/** Which refusal of the server's it is, by its code: its words change with the language. */
-const refusedAs = (e: unknown, code: string): boolean => refused(e) && e instanceof Error && 'code' in e && e.code === code
 
 /** What a change does once the server took it, and whether it did when its answer never came. */
 interface Change {

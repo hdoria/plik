@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, ScrollView, Text, type TextInput, View, u
 import { Image } from 'expo-image';
 import { NameTaken, Refusal, useStore } from '../app/Store';
 import {
-  type AgentFields, AgentLimits, JobDraft, type SentField, agentFields, agreed, askDraft, clip, dropDraft, firstAsked, formProblem, handleFrom, inTest, openForm, overwritten, readsWiki, savesForm, takeDraft, wikiChoices, wikiKnown, withAvatar, withColor, withWiki,
+  type AgentFields, AgentLimits, JobDraft, type Known, Overwrite, type SentField, agentFields, askDraft, clip, dropDraft, firstAsked, formProblem, handleFrom, inTest, knownOf, openForm, readsWiki, savesForm, takeDraft, wikiChoices, wikiKnown, withAvatar, withColor, withWiki,
 } from '../core/AgentForm';
 import { type AiEntry, type AiNote, type AiOptions, choiceKey } from '../core/AiOptions';
 import { isOn, turn } from '../core/ChannelAgents';
@@ -116,8 +116,8 @@ export function AgentEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
-  const [replacing, setReplacing] = useState<{ fields: SentField[]; theirs: AgentFields } | null>(null); // what someone else changed too, as it is now
-  const known = useRef<Partial<AgentFields>[]>([]); // what the person chose to replace, and what this form saved itself, or may have
+  const [replacing, setReplacing] = useState<Overwrite | null>(null); // what someone else changed too, as it is now
+  const known = useRef<Known[]>([]); // what the person chose to replace, and what this form saved itself, or may have
   const [taken, setTaken] = useState<{ why: string; name: string; handle: string } | null>(null); // the server refused this name or handle
   const nameField = useRef<ComponentRef<typeof TextInput>>(null);
   const alive = useRef(true);
@@ -198,28 +198,21 @@ export function AgentEditor({
 
   const save = () => {
     if (sending.current || waiting.current !== null) return;
-    if (existing !== null) {
-      const now = store.agent(existing.id) ?? existing;
-      const fields = overwritten(was, f, now, ...known.current);
-      if (fields.length > 0) {
-        setReplacing({ fields, theirs: agentFields(now) });
-        return;
-      }
-    }
     sending.current = true;
     setTaken(null);
     setBusy(true);
     store.launch(async () => {
       try {
         let made: string | null = null;
-        if (existing === null) made = await store.createAgent(f, handleTyped, first);
-        else await store.updateAgent(existing, was, f, () => known.current.push(f));
+        if (existing === null) made = await store.createAgent(f, handleTyped, first, known.current);
+        else await store.updateAgent(existing, was, f, (sent) => known.current.push(sent), known.current);
         // Closed meanwhile: the person stays where they are.
         if (!alive.current) return;
         haptics.success();
         onDismiss();
         if (existing === null) created(made);
       } catch (e) {
+        if (e instanceof Overwrite) return setReplacing(e);
         if (!(e instanceof Refusal)) throw e;
         if (e instanceof NameTaken) setTaken({ why: e.why, name: f.name, handle: f.handle });
         else setError(e.why);
@@ -423,7 +416,7 @@ export function AgentEditor({
           action={t('Salvar o meu')}
           destructive
           onDismiss={() => setReplacing(null)}
-          onConfirm={() => { known.current.push(agreed(replacing.theirs, replacing.fields)); save(); }}
+          onConfirm={() => { known.current.push(knownOf(replacing.theirs, replacing.fields)); save(); }}
         />
       ) : null}
       {picking ? <CharacterPicker color={tint} selected={avatar} enabled={!busy} onSelect={(a) => set({ look: withAvatar(f.look, a) })} onDismiss={() => setPicking(false)} /> : null}

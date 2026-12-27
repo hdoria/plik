@@ -478,6 +478,7 @@ export const NEEDS: Record<Method, Need> = {
   setAiLimitOf: 'anyone',
   dismissAiLimit: 'anyone',
   attachmentRoom: 'anyone',
+  dismissAttachmentRoom: 'anyone',
   releaseAttachmentRoom: 'anyone',
   myAttachmentRoom: 'anyone',
   connectAiAccount: 'anyone',

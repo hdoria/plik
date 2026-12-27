@@ -114,6 +114,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let steps: Step[] = [];
     let failures: unknown[] = [];
     let attachmentRoom: AttachmentRoom | undefined;
+    // How many times whoever runs the installation was to be told of the room.
+    let nears = 0;
 
     // The server, as it starts: `steps` are what the model answers next, then "Done." for ever.
     const start = async (): Promise<void> => {
@@ -142,6 +144,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
         limits: { timeoutMs: 5000 },
         revocations: revocationsOf(alpha),
+        roomNear: () => {
+          nears += 1;
+        },
         service,
       });
       await server.replies.start();
@@ -510,6 +515,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(answer?.text).toBe(
         `${L("core.postgresMadeFiles.failed")}\n\n\`\`\`\n""\n\`\`\``
       );
+    }, 60_000);
+
+    // How many files one answer left in that person's own conversation.
+    const makesOne = async (
+      handle: string,
+      room?: AttachmentRoom
+    ): Promise<number> => {
+      const { ask, dm } = await setup(handle, room);
+      steps = [() => makes(), () => says("The plan")];
+      await ask();
+      return await kept(dm);
+    };
+
+    it("is what takes the team's room to 80%, and only when it fits there", async () => {
+      const inAll = async (): Promise<number> => {
+        const { rows } = await pool.query<{ bytes: number }>(
+          "SELECT COALESCE(sum(size), 0)::float8 AS bytes FROM message_attachments"
+        );
+        return rows[0]?.bytes ?? 0;
+      };
+      nears = 0;
+      const before = await inAll();
+      await expect(makesOne("sized")).resolves.toBe(1);
+      const now = await inAll();
+      expect(nears).toBe(0);
+      const last = { person: 1024 ** 3, team: now + (now - before) };
+      await expect(
+        makesOne("over", { ...last, team: last.team - 1 })
+      ).resolves.toBe(0);
+      expect(nears).toBe(0);
+      await expect(makesOne("last", last)).resolves.toBe(1);
+      expect(nears).toBe(1);
+      await pool.query("DELETE FROM attachment_room_near");
     }, 60_000);
 
     it("counts for the owner of a DM, and in a channel for the team alone", async () => {

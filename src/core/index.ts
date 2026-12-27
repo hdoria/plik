@@ -4924,6 +4924,7 @@ const api: Handlers = {
   setAiLimitOf: postgresOnly,
   dismissAiLimit: postgresOnly,
   attachmentRoom: postgresOnly,
+  dismissAttachmentRoom: postgresOnly,
   releaseAttachmentRoom: postgresOnly,
   myAttachmentRoom: postgresOnly,
   connectAiAccount: postgresOnly,

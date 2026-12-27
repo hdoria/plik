@@ -434,6 +434,7 @@ The server keeps file bytes in a separate PostgreSQL table. Conversation history
 - **Everything counts for the team,** and some of it for the team alone: what an agent made in a channel, and what is in a conversation its person no longer reads, because they left or lost the channel or the agent. When an agent's file has no room, [the answer goes out and says so](postgres-agents.md#files-the-agent-makes). A copy in Documents counts there, under [limits of its own](postgres-documents.md).
 - **What gives room back.** Deleting a message, a channel or a conversation, at once. A person deletes their own messages. An agent's go with the conversation. What nobody else would delete, the owner and the administrators [take away](#see-the-room-and-free-it).
 - **An installation already over it,** as on the day it updates, keeps every file, to open and to save. Only new ones are refused.
+- **Before it is full,** at 80% of the team's, the owner and the administrators [are told](#when-it-is-nearly-full).
 - **What it costs.** The server adds up the sizes when a message has files, one of those messages at a time. On PostgreSQL 18.7 that took 25 ms with 20,000 files kept, and 65 ms with 100,000. The limits are `ATTACHMENT_ROOM`, in [`attachment-room.ts`](../src/core/postgres/attachment-room.ts). Leave as much space on the disk, and in each backup.
 
 ### See the room, and free it
@@ -449,6 +450,19 @@ In **Usage**, the owner and the administrators see how much of the 4 GB is taken
 In **People and roles**, under their own access, each person sees how much of their 512 MB is taken, and the 20 messages with the largest files that count for them, including what agents made in their own conversations. A click goes to the message. In channels, the [history limit](postgres-opening.md) hides older ones from this list as it does there, though they still count.
 
 On PostgreSQL 18.7, adding it all up took 27 ms with 20,000 files kept and 116 ms with 100,000, and a person's own 13 ms and 60 ms. Taking away took 0.1 s for the 361 files of one person and 0.7 s for the 3,000 of the team, among 20,000. Among 100,000, it took 0.4 s for 1,787 files and 4.7 s for 15,000. Messages sent to those conversations wait meanwhile; the others go on. PostgreSQL uses the space again for new files. The database file itself doesn't shrink.
+
+### When it is nearly full
+
+At 80% of the team's 4 GB, the owner and the administrators are told while there is still time to free some, in **For you** and, on the devices that ask for notices, [with the app closed](postgres-push.md#espaço-dos-arquivos-quase-cheio). Everyone else is told nothing: whoever asks for `inbox` without the role gets no `fileRoom`. One person's own 512 MB warns nobody.
+
+- **Once each time it rises to 80%,** and not at each file after that. If it goes under 80%, by whatever was deleted or taken away, and rises again, they are told again. The message whose files take it there marks it, in its own transaction and with the sum that let it in: a message that isn't kept tells nobody, and two at once tell once.
+- **What it says.** How much is used, how much there is, and that without room nobody can send a file in a chat. It names no person and no conversation, and opens **Usage**, where they [free it](#see-the-room-and-free-it).
+- **When it goes.** Each of them dismisses it alone, on all their devices, until the next rise. `dismissAttachmentRoom({ since })` takes when the one on the screen began, so a page left open can't dismiss a later one. It also goes for everyone once the room is under 80%. The pages of whoever runs the installation hear of it when files are taken away in **Usage**, and when what was deleted is in a conversation they read. Otherwise the item stays on an open page until the list is read again.
+- **As the server starts,** it looks once, for an installation that was already past 80% on the day it updates, or whose limit is another in the new version.
+
+Migration [`0111`](../db/migrations/0111_attachment_room_near.sql) keeps it in `attachment_room_near`, one row at most: when the rise began, how much room there was, and who dismissed it. A purge takes the person out of it. **For you** adds the files up only while that row is there and only for who hasn't dismissed it. On PostgreSQL 18.7 that added about 1 ms to the list with 20,000 files kept and 14 ms with 100,000, and nothing the rest of the time.
+
+The phone apps don't show this item yet.
 
 **A PDF opens beside the conversation** in the browser's own viewer. The file is served under a sandbox, and Chromium and the desktop app show it all the same. Firefox and Safari weren't checked. Where it doesn't show, download it.
 

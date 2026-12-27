@@ -157,7 +157,7 @@ import { describeRoutine, when } from './Routines'
 import { Popover } from './Popover'
 import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reactions'
 import { useKeptLines } from '../routine-lines'
-import { onHand, useLost, useReturn, useReturnOver } from '../return-place'
+import { onHand, useAskAgain, useLost, useReturn, useReturnOver, useStillHand } from '../return-place'
 import { useSought } from '../sought-message'
 import { foundNothing, idsOf, lineRun, runId, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { Proposals } from './Tuca'
@@ -719,7 +719,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   // A row that draws nothing is no place to go back to.
   const drawn = useMemo(() => (saved ? shown.filter((row) => !(row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id)))) : shown), [saved, shown, obvious, chain])
   const lostPlace = useLost(ref, filled)
-  const lostPage = useLost(ref, filled)
+  const lostPage = useAskAgain()
   const [pageAsks, setPageAsks] = useState(0)
   useEffect(() => lostPage.watch(() => {
     setPageAsks((n) => n + 1)
@@ -855,6 +855,8 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     if (grown > 0 && Math.abs(el.scrollTop - was.top) < 2) el.scrollTop = was.top + grown
   }, [first, oldest])
 
+  // At once, before `loading` is drawn: a hand says more than one thing meanwhile, and one answer counts once.
+  const asking = useRef(false)
   const more = (el: HTMLDivElement): void => {
     // Still on the way: where someone goes on scrolling to meanwhile is the place to keep.
     const was = before.current
@@ -865,7 +867,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
         was.y = downIn(el, was.row)
       }
     }
-    if (loading || windowed.top || el.scrollTop > NEAR_TOP || (!start && !older)) return
+    if (loading || asking.current || windowed.top || el.scrollTop > NEAR_TOP || (!start && !older)) return
     const top = el.querySelector<HTMLElement>(':scope > [data-id]') ?? undefined
     // An open line grows from inside, above its first run.
     const row = top?.querySelector<HTMLElement>('.no-news__run') ?? top
@@ -875,10 +877,12 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       return
     }
     setLoading(true)
+    asking.current = true
     lostPage.asked()
     const ask = async (): Promise<void> => {
       const came = await loadOlder(conversationId)
       lostPage.answered(came === 'refused' ? came : came !== false)
+      asking.current = false
       setLoading(false)
     }
     void ask()
@@ -886,14 +890,22 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   // Too little to scroll: the page before comes without waiting for a scroll (once per page, and after a failure when
   // it is time to ask again; with enough to scroll, the next scroll asks). Not while it looks for the place to go back
   // to, or for the message someone came for: that asks for its own, and when it is too far back nothing comes of it.
+  const searching = (looking && !over) || seeking
   const tried = useRef<{ first?: string; oldest?: string; asks: number }>({ asks: 0 })
   useEffect(() => {
     const el = ref.current
     const same = tried.current.first === first && tried.current.oldest === oldest
-    if (!el || loading || (looking && !over) || seeking || (same && tried.current.asks === pageAsks)) return
+    if (!el || loading || searching || (same && tried.current.asks === pageAsks)) return
     tried.current = { first, oldest, asks: pageAsks }
     if (!same || el.scrollHeight - el.clientHeight <= NEAR_TOP) {
       more(el)
+    }
+  })
+  // At the top and still going up, the page before is asked for even if nothing was lost: the scroll that took them there
+  // may have been told of while the list was busy, and there is no other.
+  useStillHand(ref, { again: lostPage, drawn: filled }, () => {
+    if (ref.current && !searching && lostPage.ready()) {
+      more(ref.current)
     }
   })
 

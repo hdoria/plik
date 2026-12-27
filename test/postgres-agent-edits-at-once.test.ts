@@ -303,7 +303,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("tells of a change to any field", async () => {
-      const look = { color: "rose" };
+      // Its own color: one of the team's may be the one its id gives.
+      const look = { color: "rose", customColor: "#8a2be2" };
       const model = { model: "claude-sonnet-5-6", provider: "anthropic" };
       await sql.query(
         "UPDATE agents SET name = 'Now', handle = 'now', role = 'Now', look = $2, effort = 'medium', wiki = 'read', web = true, web_search = true, ai_provider = $3, ai_model = $4 WHERE id = $1",

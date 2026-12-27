@@ -610,11 +610,21 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Offline.swift', /presenting: repeating\) \{ item in\s+Button\("Tentar novamente"\) \{ retry\(item, sure: true\) \}\s+\} message: \{ _ in Text\("Confira a conversa antes\. Enviada de novo agora, ela pode aparecer duas vezes\."\) \}/],
     ['Offline.swift', /guard var item = store\.offline\.pending\.first\(where: \{ \$0\.id == item\.id && \$0\.state == \.failed \}\) else \{ return \}\n\s+item\.retry\(sure: sure\)\n/],
   ],
+  // What a save says it read, and what it asks, is the Core's to say (AgentFormTests.swift); the Store of Android has these in Agents.test.ts.
+  'an agent is saved only over what the person knows of it, and what someone else changed is asked about': [
+    ['Store.swift', /try await now\.save\(over: was, known: known, current: \{ agent\(a\.id\) \?\? a \}, send: \{ try await request\("updateAgent", \$0\) \},\s+reread: \{ await reload\(\) && visit == self\.visit \}, mayBeSaved: mayBeSaved\)\n/],
+    ['Store.swift', /try await sendAgent\(a, from: was, to: now, known: known, mayBeSaved: mayBeSaved\)\n/],
+    ['Store.swift', /let since = lost\.known\(with: known\)\s+try await sendAgent\(made, from: was, to: f, known: since\) \{ if visit == self\.visit \{ lostCreation\?\.mayHave\(\$0, after: since\) \} \}\n/],
+    ['Store.swift', /try await makeAgent\(f, handleTyped: handleTyped, first: first, known: known\), visit == self\.visit/],
+    ['AgentEditor.swift', /try await store\.updateAgent\(a, from: was, to: now, known: known\) \{ known\.append\(\$0\) \}/],
+    ['AgentEditor.swift', /try await store\.createAgent\(now, handleTyped: handleTyped, first: first, known: known\)/],
+    ['AgentEditor.swift', /\} catch let e as Overwrite \{\s+replacing = e\n/],
+    ['AgentEditor.swift', /Button\("Salvar o meu", role: \.destructive\) \{ Task \{ known\.append\(\.init\(other\.theirs, only: other\.fields\)\); await save\(\) \} \}/],
+  ],
   // Which failure is a no is the Core's to say (InviteDeskTests.swift); the Store of Android has these in Store.test.ts.
   'a server that failed is a doubt, as an answer that never came, and only its no takes away what was here': [
     ['Store.swift', /do \{ try await request\("decideApproval", decision\) \} catch \{ failed = error \}(?:(?!\n {4}\}\n)[\s\S])*\n {12}let lost = \(failed as\? Refusal\)\.map \{ !refused\(\$0\) \} \?\? false\n/],
     ['Store.swift', /as: Agent\.self\)\.id\n {8}\} catch let r as Refusal where !refused\(r\) \{\n {12}if visit == self\.visit \{ lostCreation = /],
-    ['Store.swift', /do \{ try await sendAgent\(p\) \} catch let r as Refusal where !refused\(r\) \{\n {16}mayBeSaved\(\)\n/],
     ['Store.swift', /as: Connections\.self\) \}\n[^\n]*\n {8}catch \{ no = refused\(error\) \}\n[^\n]*\n {8}connectionsUnread = now == nil\n {8}if now != nil \|\| no \{ connections = now \}\n {8}return \(now, no\)\n/],
     ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == connectionWork\.session \{\n {12}let has = await askConnections\(\)\n/],
     ['Store.swift', /link\.call\("myAiAccounts"\)[^\n]*\n {8}\} catch \{ no = refused\(error\) \}\n(?:[^\n]*\n){2} {8}aiUnread = read == nil\n {8}if read != nil \|\| no \{ ai = read \}\n/],
