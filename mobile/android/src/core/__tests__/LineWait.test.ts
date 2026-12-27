@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import type { Http, HttpRequest, HttpResponse, HttpStream } from '../Http'
+import type { Http, HttpRequest, HttpResponse, HttpStream, HttpStreamRequest } from '../Http'
 import { LineWait } from '../LineWait'
 import { Channel, Link } from '../Link'
 import { obj, parseJSON, plain } from '../Models'
@@ -41,6 +41,8 @@ interface Plan {
   readonly closed?: boolean
   readonly hello?: boolean
   readonly status?: number
+  /** False: the server takes the line and says nothing. */
+  readonly answers?: boolean
 }
 
 /** A server on the test's clock, by what reaches it. */
@@ -59,11 +61,12 @@ class Scripted implements Http {
 
   constructor(private readonly plan: (line: number) => Plan) {}
 
-  async stream(): Promise<HttpStream> {
+  async stream(asked: HttpStreamRequest): Promise<HttpStream> {
     this.lines += 1
     const name = `c${this.lines}`
-    const { lasts, closed = false, hello = true, status = 200 } = this.plan(this.lines)
+    const { lasts, closed = false, hello = true, status = 200, answers = true } = this.plan(this.lines)
     this.tries.push(seconds())
+    if (!answers) await new Promise((_, reject) => asked.signal?.addEventListener('abort', () => reject(new Error('given up'))))
     let said = !hello
     return {
       status,
@@ -267,6 +270,19 @@ describe('the line on the clock', () => {
     await pass(0.01)
     expect(server.tries).toHaveLength(before + 1)
     await pass(1)
-    expect(server.tries).toHaveLength(before + 2)
+    expect(server.tries).toHaveLength(before + 2) // and the wait started over
+  })
+
+  test('a computer at home that does not answer is said after ten seconds, while the attempt goes on', async () => {
+    const home = opened(() => ({ lasts: 0, answers: false }), 'A'.repeat(43))
+    const away = opened(() => ({ lasts: 0, answers: false }))
+    await pass(9.9)
+    expect([home.heard, away.heard]).toEqual([[], []])
+    await pass(0.2)
+    expect([home.heard, away.heard]).toEqual([['down'], []])
+    await pass(5)
+    expect([home.server.tries.length, away.heard]).toEqual([1, ['down']])
+    await pass(1)
+    expect(home.server.tries).toHaveLength(2)
   })
 })

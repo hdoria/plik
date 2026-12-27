@@ -9,6 +9,7 @@ struct LinePlan: Sendable {
     var closed = false
     var hello = true
     var status = 200
+    var answers = true // false: the server takes the line and says nothing
 }
 
 /// A server whose lines go as planned, by what reaches it.
@@ -65,6 +66,7 @@ final class Planned: @unchecked Sendable {
     private func line(_ c: NWConnection) {
         let n = lock.withLock { opened.append(Date()); return opened.count }
         let plan = plan(n)
+        guard plan.answers else { return }
         // A body shorter than it said is an error; one with no length ends when the connection does.
         let length = plan.closed ? "" : "Content-Length: 1000000\r\n"
         let hello = plan.hello ? "event: hello\ndata: c\(n)\n\n" : ": \n\n"
@@ -274,7 +276,7 @@ struct LineWaitTests {
     }
 
     /// Asks for the state on each line, as the app does, of a server that no longer has the lines a request names.
-    private func asking(_ times: Int, late: TimeInterval = 0, _ plan: @escaping @Sendable (Int) -> LinePlan) async throws -> [TimeInterval] {
+    private func asking(_ times: Int, late: TimeInterval = 0, _ plan: @escaping @Sendable (Int) -> LinePlan) async throws -> (waits: [TimeInterval], tries: Int) {
         let server = try Planned(plan)
         defer { server.stop() }
         server.disowns(after: late)
@@ -283,20 +285,24 @@ struct LineWaitTests {
         let incoming = await link.incoming()
         let reading = Task { for await i in incoming { if case .hello = i { Task { try? await link.call("snapshot") } } } }
         try await until { await asked.waits.count >= times }
-        let waits = await asked.waits
+        let result = (await asked.waits, server.tries.count)
         reading.cancel()
         await link.stop()
-        return waits
+        return result
     }
 
     @Test("a server that says each new line is gone is tried less and less too")
     func disowned() async throws {
-        #expect(try await asking(5) { _ in LinePlan(lasts: 60) } == [1, 2, 4, 8, 15])
+        let (waits, tries) = try await asking(5) { _ in LinePlan(lasts: 60) }
+        #expect(waits == [1, 2, 4, 8, 15])
+        #expect(tries == 5)
     }
 
     @Test("a request told late that its line is gone does not cut the wait short")
     func disownedLate() async throws {
-        #expect(try await asking(5, late: 0.2) { _ in LinePlan(lasts: 0.05) } == [1, 2, 4, 8, 15])
+        let (waits, tries) = try await asking(5, late: 0.2) { _ in LinePlan(lasts: 0.05) }
+        #expect(waits == [1, 2, 4, 8, 15])
+        #expect(tries == 5) // one wait for each line, and not another when its answer came
     }
 
     @Test("a request told late that its line is gone leaves the next line alone")
@@ -304,7 +310,8 @@ struct LineWaitTests {
         let server = try Planned { $0 == 1 ? LinePlan(lasts: 1.5, closed: true) : LinePlan(lasts: 60) }
         defer { server.stop() }
         server.disowns(after: 1)
-        let link = Link(origin: try await server.start(), token: "k")
+        let asked = Asked(enough: 1)
+        let link = Link(origin: try await server.start(), token: "k", rest: { await asked.rest($0) })
         let incoming = await link.incoming()
         let reading = Task { for await _ in incoming {} }
         try await until { await link.quiet() < .infinity }
@@ -312,6 +319,7 @@ struct LineWaitTests {
         #expect(await failure(Task { try await link.call("wiki") }) == .offline)
         try await Task.sleep(nanoseconds: 1_500_000_000)
         #expect(server.tries.count == 2)
+        #expect(await asked.waits.isEmpty)
         #expect(server.asked.count == 1)
         reading.cancel()
         await link.stop()
@@ -337,6 +345,38 @@ struct LineWaitTests {
         #expect(await asked.waits.isEmpty)
         #expect(await failure(wiki) == .offline)
         reading.cancel()
+        await link.stop()
+    }
+
+    @Test("coming back to the app opens a line at once, and the wait starts over")
+    func comesBack() async throws {
+        let server = try Planned { _ in LinePlan(lasts: 0, hello: false) }
+        defer { server.stop() }
+        let asked = Asked(enough: 3)
+        let link = Link(origin: try await server.start(), token: "k", rest: { await asked.rest($0) })
+        let incoming = await link.incoming()
+        let reading = Task { for await _ in incoming {} }
+        try await until { await asked.waits.count == 3 }
+        #expect(server.tries.count == 3)
+        await link.reconnect()
+        try await until { await asked.waits.count == 4 }
+        #expect(await asked.waits == [1, 2, 4, 1])
+        #expect(server.tries.count == 4)
+        reading.cancel()
+        await link.stop()
+    }
+
+    @Test("a computer at home that does not answer is said after ten seconds, while the attempt goes on")
+    func atHome() async throws {
+        let server = try Planned { _ in LinePlan(lasts: 60, answers: false) }
+        defer { server.stop() }
+        let link = Link(origin: try await server.start(), token: "k", pin: String(repeating: "A", count: 43))
+        let started = ContinuousClock.now
+        for await incoming in await link.incoming() { if case .down = incoming { break } }
+        let took = started.duration(to: .now)
+        #expect(took >= .seconds(10))
+        #expect(took < .seconds(14)) // the attempt itself is given up after 15
+        #expect(server.tries.count == 1)
         await link.stop()
     }
 }
