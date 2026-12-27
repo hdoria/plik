@@ -15,6 +15,10 @@ import {
   readLine,
 } from "../../src/runner/protocol.ts";
 
+// Written out for each call: without it a call goes to "localhost", which is ::1
+// first, and another program may answer there at the same port.
+export const HERE = "127.0.0.1";
+
 export interface Behind {
   close: () => void;
   door: Door;
@@ -38,7 +42,7 @@ export async function behindDoor(
       serve(link);
     }
   );
-  server.listen(0, "127.0.0.1");
+  server.listen(0, HERE);
   await once(server, "listening");
   const at = server.address();
   if (at === null || typeof at === "string") {
@@ -52,7 +56,12 @@ export async function behindDoor(
       }
     },
     door: () =>
-      connect({ ...LITTLE_WAITS, allowHalfOpen: true, port: at.port }),
+      connect({
+        ...LITTLE_WAITS,
+        allowHalfOpen: true,
+        host: HERE,
+        port: at.port,
+      }),
   };
 }
 

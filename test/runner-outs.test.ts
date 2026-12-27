@@ -24,6 +24,7 @@ import type { WayOutOptions } from "../src/runner/way-out.ts";
 import {
   behindDoor,
   behindEnder,
+  HERE,
   wayOutFor,
 } from "./helpers/runner-way-out.ts";
 import type { Behind } from "./helpers/runner-way-out.ts";
@@ -85,7 +86,7 @@ describe("a way out that was taken over", () => {
   const code = async (words = WORDS): Promise<Socket> => {
     const at = box.address();
     const port = typeof at === "object" ? (at?.port ?? 0) : 0;
-    const one = connect({ allowHalfOpen: true, port });
+    const one = connect({ allowHalfOpen: true, host: HERE, port });
     one.on("error", () => {});
     await once(one, "connect");
     one.write(words);
@@ -689,10 +690,10 @@ describe("a way out", () => {
     await once(site, "listening");
     const at = site.address();
     const port = typeof at === "object" ? (at?.port ?? 0) : 0;
-    const dial = vi.fn<() => Socket>(() => connect(port));
+    const dial = vi.fn<() => Socket>(() => connect(port, HERE));
     const { close, out } = await wayOutFor("1", { dial, isPublic: () => true });
     await out.open("one");
-    const call = connect(port);
+    const call = connect(port, HERE);
     call.unshift(WORDS.replace("site.test", "1.1.1.1"));
     const { host, line } = await out.read("one", "a", call, 1000);
     expect(host).toBe("1.1.1.1");
