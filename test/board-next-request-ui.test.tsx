@@ -2,6 +2,7 @@
 // what one part waits for at a time. Each request is a card of its own there: what
 // was open or written on one never goes to the next, which may be for another
 // service, and an Enter still held down answers nothing the person has not read.
+// Nor does another part take its place by asking: it stays until it is answered.
 // The real store, with the server replaced at the RPC boundary.
 import { setImmediate as settled } from "node:timers/promises";
 
@@ -355,8 +356,8 @@ const show = async (asks: Asks, page: ReactNode): Promise<void> => {
     root.render(page);
   });
 };
-// The task, opened beside the board.
-const open = async (asks: Asks): Promise<void> => {
+// The task on the board, as one card.
+const board = async (asks: Asks): Promise<void> => {
   delegations = IDS.map((id, i) => ({
     conversationId: "dm",
     createdAt: 3 + i * 2,
@@ -371,9 +372,22 @@ const open = async (asks: Asks): Promise<void> => {
     to: "lia",
   }));
   await show(asks, <BoardPage />);
-  const cards = document.querySelectorAll("[data-card]");
-  expect(cards).toHaveLength(1);
-  await click(cards[0]);
+  expect(document.querySelectorAll("[data-card]")).toHaveLength(1);
+};
+const card = (): Element => document.querySelector("[data-card]")!;
+// The same, opened beside the board.
+const open = async (asks: Asks): Promise<void> => {
+  await board(asks);
+  await click(card());
+};
+// Another part asks while the page is open.
+const askToo = async (asks: Asks): Promise<void> => {
+  await change(() => {
+    approvals = [...(asks.approvals ?? []), ...approvals];
+    questions = [...(asks.questions ?? []), ...questions];
+    tellInbox();
+    tellReply("one");
+  });
 };
 const calls = (more?: Partial<Approval>): Asks => ({
   approvals: IDS.map((id) => approval(id, more)),
@@ -459,6 +473,18 @@ describe("The next request of the task", () => {
     expect(reason().value).toBe("");
   });
 
+  it("waits for the reason being written to the one before", async () => {
+    await open({ approvals: [approval("two", { createdAt: 1 })] });
+    await click(button(refuse()));
+    await write(reason(), "Not today");
+    await askToo({ approvals: [approval("one", { createdAt: 2 })] });
+    expect(reason().value).toBe("Not today");
+    await click(button(refuse()));
+    expect(told.mock.calls).toStrictEqual([
+      ["decideApproval", "two", "Not today"],
+    ]);
+  });
+
   it("does not say that the answer to the one before failed", async () => {
     await open(calls());
     const { decideApproval } = answers;
@@ -525,22 +551,112 @@ describe("The next request of the task", () => {
   });
 });
 
-// A part that started before may ask after, and its request comes first: the field
-// of one service would turn into another's while someone writes a password there.
+// The three places a request is read and answered from, which have to agree on
+// which one it is: what is read in one of them may be answered in another.
+const PLACES = [
+  {
+    answer: async () => {
+      await click(card().querySelector(".bd-btn.go")!);
+    },
+    asks: ".bd-ask",
+    show: board,
+    what: "the closed card",
+  },
+  {
+    answer: async () => {
+      await click(button(approve()));
+    },
+    asks: ".bd-side .bd-box",
+    show: open,
+    what: "the card open beside the board",
+  },
+  {
+    answer: async () => {
+      await press("a");
+    },
+    asks: ".bd-ask",
+    show: async (asks: Asks) => {
+      await board(asks);
+      await press("ArrowDown");
+      expect(active()).toBe(card());
+    },
+    what: "the card answered with the A key",
+  },
+];
+describe.each(PLACES)("The request on $what", (place) => {
+  // The part whose request it is.
+  const asking = (): string | undefined =>
+    /(?:Because of|Which day for) (?<part>\w+)/u.exec(
+      document.querySelector(place.asks)?.textContent ?? ""
+    )?.groups?.part;
+
+  it("stays when a part that started before asks after it", async () => {
+    await place.show({ approvals: [approval("two", { createdAt: 1 })] });
+    await askToo({ approvals: [approval("one", { createdAt: 2 })] });
+    expect(asking()).toBe("two");
+    await place.answer();
+    expect(answered()).toStrictEqual(["two"]);
+    expect(asking()).toBe("one");
+  });
+
+  // Asked before to someone who let the time to answer pass, it is theirs now.
+  it("stays when an older question comes to the person", async () => {
+    await place.show({
+      approvals: [approval("two", { createdAt: 2 })],
+      people: [ANA, BIA],
+    });
+    await askToo({
+      questions: [question("one", { askedTo: "bia", createdAt: 1 })],
+    });
+    expect(asking()).toBe("two");
+    await place.answer();
+    expect(answered()).toStrictEqual(["two"]);
+    expect(asking()).toBe("one");
+  });
+
+  it("gives its place to the next once someone else answers it", async () => {
+    await place.show({ approvals: [approval("two", { createdAt: 1 })] });
+    await askToo({ approvals: [approval("one", { createdAt: 2 })] });
+    await change(() => {
+      settle("two");
+    });
+    expect(asking()).toBe("one");
+    await place.answer();
+    expect(answered()).toStrictEqual(["one"]);
+  });
+
+  it("is what was asked first, on a page that just opened", async () => {
+    await place.show({
+      approvals: [
+        approval("one", { createdAt: 2 }),
+        approval("two", { createdAt: 1 }),
+      ],
+    });
+    expect(asking()).toBe("two");
+    await place.answer();
+    expect(answered()).toStrictEqual(["two"]);
+  });
+});
+
+// Settled somewhere else while someone writes a password in it, the field of one
+// service would turn into another's.
 describe("A key or a login asked for by a part", () => {
   it.each([
     { asked: keys, fields: (id: string) => [keyField(id)], what: "a key" },
     { asked: logins, fields: loginFields, what: "a login" },
   ])("never goes to the next request: $what", async ({ asked, fields }) => {
-    await open({ approvals: asked.slice(1) });
+    const [one, two] = asked;
+    await open({ approvals: [two!] });
     for (const name of fields("two")) {
       // oxlint-disable-next-line no-await-in-loop -- one field after the other
       await write(field(name), "made-up");
     }
+    await askToo({ approvals: [one!] });
+    for (const name of fields("two")) {
+      expect(field(name).value).toBe("made-up");
+    }
     await change(() => {
-      approvals = asked;
-      tellInbox();
-      tellReply("one");
+      settle("two");
     });
     for (const name of fields("one")) {
       expect(field(name).value).toBe("");

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { boardCards, familyOf, storyOf, tasksOf, titleOf, type BoardInput } from '../src/renderer/src/board'
 import { L } from '../src/shared/lang'
 import { cleanTitle, shortTitle, titledAlready } from '../src/shared/titles'
-import type { Agent, Delegation, Inbox, Message, Run } from '../src/shared/types'
+import type { Agent, Approval, Delegation, Inbox, Message, Run } from '../src/shared/types'
 
 const NOW = new Date(2026, 10, 16, 15, 0).getTime()
 const MIN = 60_000
@@ -19,6 +19,12 @@ const input = (messages: Message[], o: Partial<BoardInput> = {}): BoardInput => 
   for (const m of messages) (byConv[m.conversationId] ??= []).push(m)
   return { you: 'ana', agents: AGENTS, messages: byConv, delegations: [], inbox: NO_INBOX, name: (id) => (id === 'bia' ? 'Bia' : id), ...o }
 }
+const approval = (id: string, createdAt: number): Approval => ({
+  id, createdAt, hash: id, agentId: 'theo', conversationId: 'dados', messageId: id, connectorId: 'tracker', connectorName: 'Tracker', tool: 'close', args: {}, why: '', highRisk: false, state: 'pending', expiresAt: NOW + 60 * MIN
+})
+const partReply = (to: string, id: string, at: number, a: Approval | undefined): Message =>
+  reply(to === 'theo' ? 'dados' : 'cont', to, at, { handed: id, ...(a ? { status: 'waiting_approval', approvalId: a.id } : { status: 'working' }) }, { threadId: id === 'd1' ? 'root1' : 'root2' })
+const asked = (tasks: ReturnType<typeof tasksOf>): (string | undefined)[] => tasks.map((t) => t.asking?.last?.run?.approvalId)
 
 describe('the board’s cards', () => {
   it('tracks each channel agent and routes an open question back to its thread', () => {
@@ -179,6 +185,37 @@ describe('one task, one card', () => {
     const together = reply('eng', 'lia', NOW - 5 * MIN, { status: 'done' }, { text: 'Lançado.' })
     const tasks = tasksOf(boardCards(input([...msgs, nina, together], { delegations: [d('d1', 'theo', 'done'), d('d2', 'nina', 'open')], inbox: { approvals: [], questions: [{ id: nina.id } as Inbox['questions'][number]] } }), NOW))
     expect(tasks.map((t) => t.column)).toEqual(['you'])
+  })
+
+  // Theo's part and Nina's, which started after it, with the approval each waits on me for.
+  const parts = (theoAsks: Approval | undefined, ninaAsks: Approval | undefined): ReturnType<typeof boardCards> => {
+    const { msgs, d } = split()
+    const inbox: Inbox = { approvals: [theoAsks, ninaAsks].filter((a) => a !== undefined), questions: [] }
+    return boardCards(input([...msgs, partReply('theo', 'd1', NOW - 50 * MIN, theoAsks), partReply('nina', 'd2', NOW - 40 * MIN, ninaAsks)], { delegations: [d('d1', 'theo', 'open'), d('d2', 'nina', 'open')], inbox }), NOW)
+  }
+
+  it('asks what was asked first, whichever part started first', () => {
+    expect(asked(tasksOf(parts(approval('theo', NOW - 10 * MIN), approval('nina', NOW - 20 * MIN))))).toStrictEqual(['nina'])
+    expect(asked(tasksOf(parts(approval('theo', NOW - 20 * MIN), approval('nina', NOW - 10 * MIN))))).toStrictEqual(['theo'])
+  })
+
+  it('asked at the same time, what comes first is always the same', () => {
+    expect(asked(tasksOf(parts(approval('theo', NOW), approval('nina', NOW))))).toStrictEqual(['theo'])
+  })
+
+  it('goes on asking what the page shows while it waits on me, and then what waited longest', () => {
+    const page = tasksOf(parts(undefined, approval('nina', NOW - 10 * MIN)))
+    expect(asked(page)).toStrictEqual(['nina'])
+    const both = tasksOf(parts(approval('theo', NOW - 20 * MIN), approval('nina', NOW - 10 * MIN)), page)
+    expect(asked(both)).toStrictEqual(['nina'])
+    expect(asked(tasksOf(parts(approval('theo', NOW - 20 * MIN), undefined), both))).toStrictEqual(['theo'])
+    expect(asked(tasksOf(parts(undefined, undefined), both))).toStrictEqual([undefined])
+  })
+
+  it('a part that asks again once answered waits its turn', () => {
+    const page = tasksOf(parts(approval('theo', NOW - 20 * MIN), approval('nina', NOW - 10 * MIN)))
+    expect(asked(page)).toStrictEqual(['theo'])
+    expect(asked(tasksOf(parts(approval('theo again', NOW - 5 * MIN), approval('nina', NOW - 10 * MIN)), page))).toStrictEqual(['nina'])
   })
 
   it('while the parts run, the task is in Fazendo and its crew is who is on it now', () => {
