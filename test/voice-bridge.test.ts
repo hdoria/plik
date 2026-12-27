@@ -30,6 +30,7 @@ describe("the door of the voice service", () => {
   let voice: {
     ask: ReturnType<typeof vi.fn<AgentVoice["ask"]>>;
     context: ReturnType<typeof vi.fn<AgentVoice["context"]>>;
+    end: ReturnType<typeof vi.fn<AgentVoice["end"]>>;
     reply: ReturnType<typeof vi.fn<AgentVoice["reply"]>>;
     said: ReturnType<typeof vi.fn<AgentVoice["said"]>>;
   };
@@ -40,6 +41,7 @@ describe("the door of the voice service", () => {
     voice = {
       ask: vi.fn<AgentVoice["ask"]>().mockResolvedValue("message-1"),
       context: vi.fn<AgentVoice["context"]>(),
+      end: vi.fn<AgentVoice["end"]>().mockResolvedValue(),
       reply: vi.fn<AgentVoice["reply"]>(),
       said: vi.fn<AgentVoice["said"]>().mockResolvedValue(),
     };
@@ -148,6 +150,8 @@ describe("the door of the voice service", () => {
     ["/reply", { ...ASKED, maxTokens: 301 }],
     ["/reply", { ...ASKED, callId: 7 }],
     ["/handoff", { agentId: "agent-1", callId: "call-1", speaker: "u:ana" }],
+    ["/end", { callId: "call-1" }],
+    ["/end", { agentId: "agent-1", callId: "" }],
   ])("refuses %s in another shape", async (path, body) => {
     const answer = await post(path, body);
     expect(answer.status).toBe(400);
@@ -196,10 +200,42 @@ describe("the door of the voice service", () => {
     expect(voice.reply.mock.calls[0]?.[0]).toStrictEqual({
       agentId: "agent-1",
       callId: "call-1",
+      canEnd: false,
       input: [{ role: "user", text: "Bom dia" }],
       instructions: "You are in a call.\n\nBe short.",
       maxOutputTokens: 120,
     });
+  });
+
+  it("knows a service that can end calls by what it says", async () => {
+    voice.reply.mockResolvedValue({ cut: false, ok: true, text: "Oi." });
+    for (const canEnd of [true, false, "true", undefined]) {
+      // oxlint-disable-next-line no-await-in-loop -- in order, to compare them
+      const answer = await post("/reply", { ...ASKED, canEnd });
+      // oxlint-disable-next-line no-await-in-loop -- in order, to compare them
+      await answer.text();
+    }
+    expect(voice.reply.mock.calls.map(([p]) => p.canEnd)).toStrictEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it("ends the call that the service names, for its agent", async () => {
+    const { agentId, callId } = ASKED;
+    const answer = await post("/end", { agentId, callId });
+    expect(answer.status).toBe(200);
+    await expect(answer.json()).resolves.toStrictEqual({ ok: true });
+    expect(voice.end.mock.calls).toStrictEqual([["call-1", "agent-1"]]);
+    voice.end.mockRejectedValueOnce(new VoiceRefusalError("call.ended"));
+    const again = await post("/end", { agentId, callId });
+    expect(again.status).toBe(409);
+    voice.end.mockRejectedValueOnce(new Error("connect 10.0.0.2"));
+    const broken = await post("/end", { agentId, callId });
+    expect(broken.status).toBe(503);
+    await expect(broken.text()).resolves.toBe("");
   });
 
   it("says that an answer failed: before a word, half way, or started over", async () => {

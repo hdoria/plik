@@ -25,10 +25,11 @@ O serviço de voz precisa perguntar coisas ao PopOS. Ele usa rotas próprias, em
 | `POST /events` | O que foi dito, em texto |
 | `POST /reply` | A resposta falada, em partes, enquanto o modelo escreve |
 | `POST /handoff` | Um pedido que é trabalho de verdade |
+| `POST /end` | O fim da chamada, quando a pessoa pede ao agente |
 
 Cada pedido traz uma credencial da instalação, comparada em tempo constante. Ela é outra, diferente da que o PopOS usa para mandar no serviço. Sem ela configurada, as rotas não existem.
 
-A credencial sozinha não abre conversa nenhuma. A cada pedido de contexto, resposta ou trabalho, o banco confere de novo se a chamada está aberta, se a pessoa está nela e se ainda pode falar com aquele agente. As falas (`/events`) têm uma folga, porque a última chega depois que a pessoa sai: valem também enquanto a sala está sendo fechada, por no máximo um minuto depois do fim, só para as duas pontas daquela chamada e só se a pessoa ainda puder falar com o agente. O que chega é tratado como dado de fora: tem formato, tamanho e prazo.
+A credencial sozinha não abre conversa nenhuma. A cada pedido de contexto, resposta, trabalho ou encerramento, o banco confere de novo se a chamada está aberta, se a pessoa está nela e se ainda pode falar com aquele agente. As falas (`/events`) têm uma folga, porque a última chega depois que a pessoa sai: valem também enquanto a sala está sendo fechada, por no máximo um minuto depois do fim, só para as duas pontas daquela chamada e só se a pessoa ainda puder falar com o agente. O que chega é tratado como dado de fora: tem formato, tamanho e prazo.
 
 ## Conversa e trabalho
 
@@ -53,6 +54,10 @@ A tela diz, antes de a pessoa ligar, que a voz dela é transcrita por um serviç
 ## Quem pode ligar e quando acaba
 
 Pode ligar quem pode escrever para aquele agente na conversa privada. A chamada acaba quando a pessoa sai, perde esse acesso ou é desconectada, e quando o agente é arquivado ou pausado. O corte é o mesmo das [reuniões](../postgres-calls.md): vale a partir do commit, e a sala é fechada em seguida.
+
+**A pessoa também pode pedir ao agente que encerre.** Ele se despede, e o serviço de voz pede o fim ao PopOS quando a despedida terminou de tocar e ninguém voltou a falar. Se a pessoa interrompe ou fala logo depois, a chamada continua, e o agente responde ao que ela disse. O PopOS confere, na mesma transação que encerra, se a chamada está aberta e se aquele agente é o dela. O fim é o mesmo de quando a sala some: a página diz que a chamada acabou.
+
+Quem entende o pedido é o modelo do agente. Ele recebe a instrução de que encerrar um assunto não é encerrar a chamada, e de perguntar quando tiver dúvida. Num serviço de voz que não sabe encerrar, o PopOS instrui o agente a dizer isso e a apontar o botão vermelho.
 
 ## Quanto custa
 

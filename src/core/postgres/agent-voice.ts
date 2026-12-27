@@ -66,6 +66,8 @@ export interface SpokenLine {
 export interface VoiceContext {
   agent: { computer: false; name: string; persona: string; role: string };
   call: {
+    // The agent may end it when asked: the service has `end` for that.
+    canEnd: true;
     channelId: string;
     kind: "dm";
     orgId: string;
@@ -80,6 +82,9 @@ export interface VoiceContext {
 }
 
 interface Options {
+  // Ends the call for everyone, unless `may` throws. A call that is over is left
+  // as it is, and `may` isn't asked.
+  end: (callId: string, may: (c: PoolClient) => Promise<void>) => Promise<void>;
   // The name of the installation and its id.
   installation: { id: string; name: string };
   // How long someone waits for the agent to speak. Unset: LISTENING.
@@ -114,6 +119,11 @@ interface AskRow {
 // spoken yes for a new request.
 const CARD_WAITS =
   "Something you asked to do waits for this person's decision, on a card in the conversation. Only the buttons on that card decide it, never what is said here. If they say yes or no to it out loud, tell them to use the card, and hand nothing off for it.";
+
+// A voice service from before `end` doesn't know that calls can be ended, and an
+// agent on its own promises to do it.
+const CANNOT_END =
+  "You can't end this call. If this person asks you to, or says goodbye, tell them to press the red hang-up button. Never say that you ended the call or that you will.";
 
 const PERSON = "u:";
 const AGENT = "a:";
@@ -317,6 +327,7 @@ export class AgentVoice {
           role: agent.role ?? "",
         },
         call: {
+          canEnd: true,
           channelId: conversation.id,
           kind: "dm",
           orgId: this.o.installation.id,
@@ -350,6 +361,8 @@ export class AgentVoice {
     p: {
       agentId: string;
       callId: string;
+      // Whether the service ends the call when the agent says so.
+      canEnd: boolean;
       input: ReplyTurn[];
       instructions: string;
       maxOutputTokens: number;
@@ -392,9 +405,11 @@ export class AgentVoice {
         {
           asker: person.name,
           input: input.map((turn) => unnamed(turn, person.name)),
-          instructions: card
-            ? `${instructions}\n\n${CARD_WAITS}`
-            : instructions,
+          instructions: [
+            instructions,
+            ...(card ? [CARD_WAITS] : []),
+            ...(p.canEnd ? [] : [CANNOT_END]),
+          ].join("\n\n"),
           maxOutputTokens,
           still: still(this.pool, async (c) => {
             await onCall(c, callId, agentId);
@@ -482,6 +497,19 @@ export class AgentVoice {
     }
     this.replies.committed(asked);
     return asked.id;
+  }
+
+  // The person asked the agent to end the call, and it has said goodbye. Only
+  // the agent of that call may, while its person is still in it.
+  async end(callId: string, agentId: string): Promise<void> {
+    let mine = false;
+    await this.o.end(callId, async (c) => {
+      await onCall(c, callId, agentId);
+      mine = true;
+    });
+    if (!mine) {
+      throw new VoiceRefusalError("call.ended");
+    }
   }
 
   // Replies there changed: what was asked for in a call and has ended is said in
