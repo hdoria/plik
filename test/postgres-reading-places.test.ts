@@ -1,8 +1,8 @@
 // A conversation opens where the person stopped, in the app's real page on the
 // built server (out/), on PostgreSQL, in Chromium: after a reload, with the
 // messages read on pages still to come, for each of two people on one browser,
-// at the end when that is too far back, and never once they signed out. What is kept, screen by screen, is in
-// test/conversation-return-ui.test.ts. Needs `npm run build`, Chromium
+// at the end when that is too far back, and never once they signed out. Also on an old message picked in the search, when
+// the network loses the first requests for it. What is kept, screen by screen, is in test/conversation-return-ui.test.ts. Needs `npm run build`, Chromium
 // (Playwright) and Docker: runs only with POSTGRES_PROOF=1.
 import { existsSync } from "node:fs";
 
@@ -140,6 +140,53 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
     await browser?.close();
     await server?.clean();
   }, LATE);
+
+  it(
+    "comes to an old message picked in the search once the network lets it through",
+    async () => {
+      const context = await newContext();
+      const page = await newPage(context);
+      let cut = true;
+      let lost = 0;
+      await page.route(
+        (url) => url.pathname === "/rpc",
+        async (route) => {
+          const back = route.request().postData()?.includes('"olderMessages"');
+          if (cut && back === true) {
+            lost += 1;
+            await route.abort();
+            return;
+          }
+          await route.continue();
+        }
+      );
+      await page.goto(/^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "");
+      await page.locator("form button").first().click();
+      await page.locator(FIELD).waitFor();
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: true });
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.locator(".search input").fill("Recado 57");
+      await page.locator(".search").getByText("Recado 57").first().click();
+      await expect.poll(() => lost).toBeGreaterThan(1);
+      await expect(where(page)).resolves.toMatchObject({ end: true });
+      cut = false;
+      await expect
+        .poll(
+          async () =>
+            await page.evaluate(() => {
+              const row = document
+                .querySelector('.messages > [data-id="said-57"]')
+                ?.getBoundingClientRect();
+              return row && row.top >= 0 && row.bottom <= innerHeight;
+            })
+        )
+        .toBeTruthy();
+      await context.close();
+    },
+    LATE
+  );
 
   it(
     "opens where each person stopped, and keeps nothing once they are out",

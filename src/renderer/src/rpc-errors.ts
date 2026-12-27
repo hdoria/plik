@@ -5,6 +5,11 @@ export class NoAnswer extends Error {
   override name = 'NoAnswer'
 }
 
+// The server answered that it couldn't: nobody said no, so asking again may work (FAILED in src/shared/rpc.ts).
+export class FailedError extends Error {
+  override name = 'FailedError'
+}
+
 // The server refused, and says which refusal it is (RefusalCode in src/shared/administration.ts) beside its words.
 export class Refused extends Error {
   override name = 'Refused'

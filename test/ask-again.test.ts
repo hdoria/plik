@@ -95,6 +95,18 @@ describe("asking again for what got no answer", () => {
     expect(ask).toHaveBeenCalledOnce();
   });
 
+  it("starts from the first wait again for what is asked for next", () => {
+    const { again, leave } = unanswered();
+    vi.advanceTimersByTime(3_600_000);
+    leave();
+    const ask = vi.fn<() => void>();
+    again.watch(ask);
+    again.asked();
+    again.answered(false);
+    vi.advanceTimersByTime(1000);
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
   it("starts from the first wait for one that the drop that just ended took", () => {
     const { again, times } = unanswered();
     vi.advanceTimersByTime(3_600_000);
@@ -102,6 +114,34 @@ describe("asking again for what got no answer", () => {
     again.back();
     again.answered(false);
     vi.advanceTimersByTime(1000);
+    expect(times()).toBe(6);
+  });
+
+  it("asks again for a refusal only when the person wants it", () => {
+    const ask = vi.fn<() => void>();
+    const again = askAgain();
+    again.watch(ask);
+    again.asked();
+    again.answered("refused");
+    vi.advanceTimersByTime(3_600_000);
+    again.back();
+    vi.advanceTimersByTime(3_600_000);
+    expect(ask).not.toHaveBeenCalled();
+    again.want();
+    expect(ask).toHaveBeenCalledOnce();
+    again.want();
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
+  it("asks again by itself for what is lost after a refusal", () => {
+    const { again, times } = unanswered();
+    again.asked();
+    again.answered("refused");
+    again.want();
+    vi.advanceTimersByTime(1000);
+    again.want();
+    expect(times()).toBe(1);
+    vi.advanceTimersByTime(3_600_000);
     expect(times()).toBe(6);
   });
 

@@ -5,7 +5,7 @@ import type { UpdateState } from '../../shared/types'
 import type { OmarchyState } from '../../shared/omarchy'
 import type { WorkspaceList, WorkspaceParts } from '../../shared/workspaces'
 import type { DesktopPlaces, Place, ServerFace } from '../../shared/servers'
-import { NoAnswer, Refused } from './rpc-errors'
+import { FailedError, NoAnswer, Refused } from './rpc-errors'
 import { serves } from './served'
 
 export type NotifyState = 'on' | 'ask' | 'blocked' | 'insecure' | 'unsupported'
@@ -104,6 +104,13 @@ let port: MessagePort | null = null
 let seq = 0
 const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
 
+const turnedDown = (words: string, code: string | undefined): Error => {
+  if (code === FAILED) {
+    return new FailedError(words)
+  }
+  return code ? new Refused(words, code) : new Error(words)
+}
+
 // Resolves once the core's port arrives. Events flow to onEvent from then on.
 export function connect(onEvent: (e: CoreEvent) => void): Promise<void> {
   return new Promise((resolve) => {
@@ -118,7 +125,7 @@ export function connect(onEvent: (e: CoreEvent) => void): Promise<void> {
         if (!p) return
         pending.delete(data.id)
         if ('transport' in data) p.reject(data.transport === 413 ? new Error(L('ui.rpc.tooLarge')) : new NoAnswer(L('ui.rpc.noConfirmation')))
-        else if (data.error !== undefined) p.reject(data.code && data.code !== FAILED ? new Refused(data.error, data.code) : new Error(data.error))
+        else if (data.error !== undefined) p.reject(turnedDown(data.error, data.code))
         else p.resolve(data.result)
       }
       resolve()

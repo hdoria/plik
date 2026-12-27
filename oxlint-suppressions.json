@@ -16955,7 +16955,7 @@
       "count": 18
     },
     "curly": {
-      "count": 161
+      "count": 159
     },
     "eqeqeq": {
       "count": 17
@@ -17024,7 +17024,7 @@
       "count": 3
     },
     "react-hooks/exhaustive-deps": {
-      "count": 2
+      "count": 1
     },
     "react/button-has-type": {
       "count": 90
@@ -17069,7 +17069,7 @@
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 155
+      "count": 154
     },
     "typescript/no-floating-promises": {
       "count": 1
@@ -17093,7 +17093,7 @@
       "count": 10
     },
     "typescript/strict-boolean-expressions": {
-      "count": 290
+      "count": 289
     },
     "typescript/strict-void-return": {
       "count": 3
@@ -23326,7 +23326,7 @@
       "count": 1
     },
     "curly": {
-      "count": 7
+      "count": 6
     },
     "import/consistent-type-specifier-style": {
       "count": 3
@@ -23356,7 +23356,7 @@
       "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 16
+      "count": 15
     },
     "unicorn/catch-error-name": {
       "count": 1
