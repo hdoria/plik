@@ -45,6 +45,15 @@ describe('what a routine can look up, in words', () => {
     expect(new Set(three.map((s) => s.text)).size).toBe(3)
   })
 
+  test('one that may ask for a change in a service says who approves it, whether or not it looks anything up', () => {
+    for (const [language, words] of [['pt', said], ['en', saidInEnglish]] as const) {
+      const asks = ofPage(language, 'changes')
+      expect(words({ kinds: ['services'], changes: true }).note).toBe(asks)
+      expect(words({ kinds: [], changes: true })).toEqual({ text: ofPage(language, 'nothing'), note: asks })
+    }
+    expect(said({ kinds: [], review: true, changes: true }).note).toBeNull()
+  })
+
   test('a kind this app doesn\'t know is said, once, and hides none of the others', () => {
     expect(said({ kinds: ['wiki', 'calendar', 'constructor', 'services'] }).text).toBe(
       'Sozinha, ela pode consultar a wiki e outra fonte que este app ainda não conhece ou um serviço conectado.',

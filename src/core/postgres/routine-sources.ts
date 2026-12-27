@@ -56,8 +56,13 @@ async function sourcesOf(
   id: string
 ): Promise<RoutineSources> {
   const seen = await routinesFor(c, viewerId);
-  const { agentId, conversationId, owner, scope } =
-    seen.find((r) => r.id === id) ?? gone();
+  const {
+    agentId,
+    conversationId,
+    name: called,
+    owner,
+    scope,
+  } = seen.find((r) => r.id === id) ?? gone();
   const viewer = (await presentPerson(c, viewerId)) ?? gone();
   const agent = (await activeAgent(c, agentId)) ?? gone();
   const conversation = (await conversationAt(c, conversationId)) ?? gone();
@@ -79,7 +84,7 @@ async function sourcesOf(
     agent,
     conversation,
     person: writer,
-    routine: { id, owner: writer.id, scope: scope ?? "me" },
+    routine: { id, name: called, owner: writer.id, scope: scope ?? "me" },
   };
   const knowledge = await knowledgeFor(c, run, false, []);
   const offered: readonly ReadTool[] = knowledge?.offered ?? [];
@@ -93,14 +98,19 @@ async function sourcesOf(
       services.push(name);
     }
   }
+  // Every run may ask whoever saved the routine for a to-do at least (offered-tools.ts).
   if (services.length === 0) {
-    return { kinds };
+    return { changes: true, kinds };
   }
   // A service's name goes to whoever already reads it: the administrators, who see every connector, and the person the
   // routine runs for, who sees the one an answer of theirs is using (reply-steps.ts). Anyone else in the channel reads
   // only that there is one, as an agent's note there names none.
   const named = isAdmin(viewer) || viewer.id === writer.id;
-  return { kinds: [...kinds, "services"], ...(named ? { services } : {}) };
+  return {
+    changes: true,
+    kinds: [...kinds, "services"],
+    ...(named ? { services } : {}),
+  };
 }
 
 export const routineSources = async (

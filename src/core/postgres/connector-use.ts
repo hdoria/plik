@@ -37,6 +37,7 @@ import { blockedPlace, tellBlocked } from "./destinations";
 import { drizzleOn } from "./drizzle";
 import { NAME_LOCK } from "./person-names";
 import { Refusal } from "./refusal";
+import { mayPropose } from "./routine-requests";
 import { writerStillRuns } from "./routine-writer";
 import { agents, connectorAccess, connectors, connectorTools } from "./schema";
 import { transaction } from "./transaction";
@@ -48,6 +49,7 @@ const SUMMARY = 200;
 export interface Service {
   row: ConnectorRow;
   name: string;
+  // What this answer may do there.
   level: KeptLevel;
   grantedAt: number;
 }
@@ -93,13 +95,19 @@ type ToolRow = typeof connectorTools.$inferSelect;
 
 // What the agent says when its answer is only a request. In a channel others
 // read it too: it names neither the service nor what would be done there.
-export const actionNote = (action: ServiceAction, dm: boolean): string =>
-  dm
-    ? L("core.serviceTools.proposed", {
-        service: action.service,
-        tool: action.tool,
-      })
-    : L("core.serviceTools.proposedInChannel");
+export const actionNote = (action: ServiceAction, dm: boolean): string => {
+  if (dm) {
+    return L("core.serviceTools.proposed", {
+      service: action.service,
+      tool: action.tool,
+    });
+  }
+  return L(
+    action.routine === undefined
+      ? "core.serviceTools.proposedInChannel"
+      : "core.serviceTools.proposedInRoutine"
+  );
+};
 
 export const failure = (
   error: string,
@@ -270,9 +278,10 @@ const missing = (
 
 // What the agent was given. In a channel only while everyone who reads it
 // sees the agent, as with its skills: an answer there is for all of them.
-// A routine only reads, whatever the agent may do for a person: nobody is
-// there to approve a change. And it reads only while whoever wrote it could
-// still run it, whoever it runs for.
+// A routine asks for a change only when it runs for whoever saved it last, who
+// answers for its request and decides on the change; for anyone else it only
+// reads. And it reads only while whoever wrote it could still run it, whoever
+// it runs for.
 async function granted(
   c: PoolClient,
   a: Asked,
@@ -300,13 +309,20 @@ async function granted(
       return [];
     }
   }
+  const proposes = mayPropose(a);
   return rows.map(({ access: { grantedAt, level }, row }) => ({
     grantedAt,
-    level: a.routine === undefined ? level : "read",
+    level: proposes ? level : "read",
     name: row.name,
     row,
   }));
 }
+
+// The same service, only to read.
+export const onlyRead = (service: Service): Service => ({
+  ...service,
+  level: "read",
+});
 
 // What the team's history says of a run: nobody asked for it, though it was
 // for someone.
@@ -333,7 +349,8 @@ async function offers(
 function propose(
   call: ServiceCall & { name: "service_propose" | "service_read" },
   service: Service,
-  tools: readonly ToolRow[]
+  tools: readonly ToolRow[],
+  routine?: string
 ): Served {
   const { arguments: args = {} } = call;
   const use = {
@@ -366,6 +383,7 @@ function propose(
       connectorId: service.row.id,
       fingerprint: fingerprintOf(tool),
       grantedAt: service.grantedAt,
+      ...(routine === undefined ? {} : { routine }),
       service: service.name,
       signedInAt: service.row.signedInAt,
       tool: tool.name,
@@ -425,7 +443,12 @@ export function keptActReads(c: PoolClient): ActReads {
       return is;
     },
     services: async (a) => {
-      const key = [a.conversation.id, a.agent.id, a.routine?.id].join(" ");
+      const key = [
+        a.conversation.id,
+        a.agent.id,
+        a.routine?.id,
+        mayPropose(a),
+      ].join(" ");
       const given =
         kept.services.get(key) ?? (await availableServices(c, a, false));
       kept.services.set(key, given);
@@ -536,10 +559,10 @@ export class ConnectorUse {
 
   // ---------- while answering ----------
 
-  // One call of an answer. Null: it may no longer go on.
+  // One call of an answer. Null: it may no longer go on. `reads`: it asks for no change now.
   async serve(
     call: ServiceCall,
-    o: { permit: Permit; signal: AbortSignal; only?: string }
+    o: { permit: Permit; signal: AbortSignal; only?: string; reads?: boolean }
   ): Promise<Served | null> {
     const found = await transaction(this.pool, async (c) => {
       const a = await o.permit(c);
@@ -548,7 +571,8 @@ export class ConnectorUse {
       }
       const services = await availableServices(c, a);
       const wanted = call.service.toLowerCase();
-      const service = services.find((s) => s.name.toLowerCase() === wanted);
+      const called = services.find((s) => s.name.toLowerCase() === wanted);
+      const service = called && o.reads === true ? onlyRead(called) : called;
       if (service === undefined) {
         const names = services.map((s) => s.name);
         const output = failure("unknown_service", { services: names });
@@ -570,12 +594,13 @@ export class ConnectorUse {
         });
         return turnedDown(call, "blocked", { output: notAllowed(place) });
       }
-      return { by, service, tools: await offers(c, service.row.id) };
+      const routine = a.routine?.name;
+      return { by, routine, service, tools: await offers(c, service.row.id) };
     });
     if (found === null || !("service" in found)) {
       return found;
     }
-    const { by, service, tools } = found;
+    const { by, routine, service, tools } = found;
     const use = {
       connectorId: service.row.id,
       grantedAt: service.grantedAt,
@@ -595,7 +620,7 @@ export class ConnectorUse {
       return turnedDown(call, "unclear", { output, use });
     }
     if (call.name === "service_propose") {
-      return propose(call, service, tools);
+      return propose(call, service, tools, routine);
     }
     // One source an answer (docs/adr/0011).
     if (o.only !== undefined && o.only !== service.row.id) {
@@ -839,6 +864,7 @@ export async function tellAction(
       ...(before === undefined ? {} : { before }),
       name: e.action.service,
       outcome: e.outcome,
+      ...(e.action.routine === undefined ? {} : { routine: "yes" }),
       tool: e.action.tool,
       ...(e.action.edited === true ? { edited: "yes" } : {}),
     },
