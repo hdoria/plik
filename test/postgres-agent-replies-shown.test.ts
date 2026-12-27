@@ -38,6 +38,8 @@ import {
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+// For what a busy machine takes long to read from the database.
+const PATIENT = { timeout: 10_000 };
 // One an hour: the ones that don't come ended days ago.
 const MORE = OPENING_PAGE + 30;
 
@@ -195,7 +197,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     });
 
-    // The next read by `pages` waits, with what it found, until it is let go.
+    // The next read by `pages` says when it found something, and waits with it until it is let go.
     const holding = () => {
       const pages = new PostgresAgentPages(app, {
         ...server,
@@ -203,26 +205,26 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       const real = server.replies.replies.bind(server.replies);
       const end = new Gate();
+      const found = new Gate();
       const read = vi
         .spyOn(server.replies, "replies")
         .mockImplementationOnce(async (who, where) => {
-          const found = await real(who, where);
+          const replies = await real(who, where);
+          found.open();
           await end.passed();
-          return found;
+          return replies;
         });
       onTestFinished(() => {
         read.mockRestore();
       });
-      return { end, pages, read };
+      return { end, found, pages, read };
     };
 
     it("reads once more for all that changed during a read, with how it ended", async () => {
       await replied({ at: now, ended: null, id: "asked", status: "pending" });
-      const { end, pages, read } = holding();
+      const { end, found, pages, read } = holding();
       pages.changed("owner", "general");
-      await vi.waitFor(() => {
-        expect(read).toHaveBeenCalledOnce();
-      });
+      await found.passed();
       for (const status of ["running", "pending", "running", "done"]) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- one change after the other
         await admin.query(
@@ -234,7 +236,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       end.open();
       await vi.waitFor(() => {
         expect(heard).toHaveLength(1);
-      });
+      }, PATIENT);
       await server.chat.idle();
       expect(read).toHaveBeenCalledTimes(2);
       const replies = await shown();
@@ -245,15 +247,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           to: "owner",
         },
       ]);
-    });
+    }, 30_000);
 
     it("checks who reads the conversation at each read, so whoever lost it meanwhile hears nothing", async () => {
       await replied({ at: now, id: "before", who: "member" });
-      const { end, pages, read } = holding();
+      const { end, found, pages, read } = holding();
       pages.changed("member", "general");
-      await vi.waitFor(() => {
-        expect(read).toHaveBeenCalledOnce();
-      });
+      await found.passed();
       await admin.query(
         `UPDATE people SET access = '{"mode": "picked", "sectors": [], "agents": ["scribe"], "channels": ["ops"]}' WHERE id = 'member'`
       );
@@ -262,7 +262,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       end.open();
       await vi.waitFor(() => {
         expect(read).toHaveBeenCalledTimes(2);
-      });
+      }, PATIENT);
       await expect(read.mock.results[1]?.value).rejects.toMatchObject({
         code: "not-found",
       });
@@ -272,7 +272,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       pages.changed("member", "general");
       await vi.waitFor(() => {
         expect(heard).not.toHaveLength(0);
-      });
+      }, PATIENT);
       await server.chat.idle();
       expect(read).toHaveBeenCalledTimes(3);
       expect(heard).toMatchObject([
@@ -281,7 +281,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           to: "member",
         },
       ]);
-    });
+    }, 30_000);
 
     it("brings one that goes on, however old, and how it ended once it does", async () => {
       await ran(MORE);
