@@ -19,6 +19,8 @@ export const runners = pgTable(
     id: text("id").primaryKey(),
     keyHash: text("key_hash").notNull(),
     name: text("name").notNull(),
+    // 0112: when it was first seen with a way out to the internet.
+    networkSeenAt: int8("network_seen_at"),
   },
   (t) => [
     unique("runners_key_hash_key").on(t.keyHash),

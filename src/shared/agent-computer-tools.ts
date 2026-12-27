@@ -130,6 +130,9 @@ export const RUN_RULE = runRule("with no network.");
 // And while the agent may ask for the internet there.
 export const ASK_NETWORK_RULE =
   "\nIf what they asked for can't be done without the internet, call use_network, alone: they decide in the app. Never ask for it in words.";
+// And while it would, but the internet of the computer is out.
+export const OFFLINE_RULE =
+  "\nThe internet of your computer isn't working now, so you can't ask for it. If what they asked for can't be done without it, say so, and that whoever administers this installation has to look at the agents' computer.";
 // In the answer whose network the person approved. reason: why, in the words of
 // the agent that they read. It goes as a value: a file may have shaped it.
 export const runOnlineRule = (reason?: string): string =>

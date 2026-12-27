@@ -1427,6 +1427,41 @@ describe("a runner connected to a server", () => {
       expect(line.free("code", true)).toBe(0);
     });
 
+    it("says that the network is gone, and not that it is busy, to who waits for it and to who comes later", async () => {
+      const outs = await ways();
+      cooking(outs);
+      const looks = outs.map((out) => vi.spyOn(out, "isThere"));
+      start(boxes, KEY, { outs, times: { lookMs: 50, openMs: 500 } });
+      const line = await connected();
+      // What it says of itself comes with its next question, so it is given
+      // something to do.
+      const says = async (hasOut: boolean): Promise<void> => {
+        await soon(async () => {
+          await ask(line, run("plain", "still here"));
+          expect(line.hasOut("code")).toBe(hasOut);
+        });
+      };
+      const net = (env: string) => ({ ...open(env), network: true }) as const;
+      // One box is in use, which is what makes it look busy.
+      await ask(line, open("plain"));
+      const waiting = problem(ask(line, net("one")));
+      await pause(100);
+      for (const look of looks) {
+        look.mockResolvedValue(false);
+      }
+      await expect(waiting).resolves.toBe("offline");
+      await says(false);
+      await expect(problem(ask(line, net("two")))).resolves.toBe("offline");
+      const { ran } = await ask(line, run("plain", "still here"));
+      expect(ran?.stdout).toBe("still here");
+      // And back, once they are.
+      for (const look of looks) {
+        look.mockResolvedValue(true);
+      }
+      await says(true);
+      await expect(problem(ask(line, net("three")))).resolves.toBe("taken");
+    }, 30_000);
+
     it("has none again when nobody says that the one before is over", async () => {
       const outs = await ways();
       start(boxes, KEY, { outs, times: { lookMs: 50, openMs: 600 } });
