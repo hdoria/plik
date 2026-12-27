@@ -1,8 +1,9 @@
-import { type Http, type HttpBody, type HttpStream, Http as HttpDefault, queryComponent } from './Http'
+import { type Http, type HttpBody, type HttpResponse, type HttpStream, Http as HttpDefault, queryComponent } from './Http'
 import { CancellationError, delay, L } from './L'
 import { type SignInEnd, SignInReturn } from './Connections'
 import { type DecodableLike, type JSON, at, decoder, encodeJSON, obj, parseJSON, plain } from './Models'
 import { LineWait } from './LineWait'
+import { NotSaved, type OpenFile } from './OpenFile'
 import { Pairing } from './Pairing'
 import { Pin } from './Pin'
 import { Served } from './Served'
@@ -491,6 +492,22 @@ export class Link {
     }
     const r = await this.http.request({ method: 'GET', url, headers: this.signed(), as: 'bytes', timeout: 3_600_000 })
     if (r.status !== 200) throw r.status === 401 ? new Link.Failure.SignedOut() : new Link.Failure.Refused(`HTTP ${r.status}`)
+    return r.bytes
+  }
+
+  /**
+   * An open file asked for again, to be saved: what the app keeps of it doesn't say who may read it now. The sign-in
+   * goes to this address, and to none that a redirect points to.
+   */
+  async bring(file: OpenFile, signal?: AbortSignal): Promise<Uint8Array> {
+    let r: HttpResponse
+    try {
+      r = await this.http.request({ method: 'GET', url: this.base + file.path, headers: this.signed(), as: 'bytes', redirect: 'manual', timeout: 3_600_000, signal })
+    } catch {
+      throw new NotSaved('offline')
+    }
+    const no = NotSaved.of(r.status)
+    if (no !== null) throw no
     return r.bytes
   }
 
