@@ -196,6 +196,8 @@ import { useAgentsOff } from '../agents-off'
 import { useAgentsWithComputer } from '../agents-with-computer'
 import { filesReach, filesWords, stands, useFilesChoice } from '../files-choice'
 import { agentIds, searchesWeb, useSearchChoice } from '../search-choice'
+import { openable, reachHere, useChosenFiles, useConversationFiles } from '../conversation-files'
+import { ComposerFiles } from './ComposerFiles'
 import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
 
@@ -4822,7 +4824,10 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   }
   const callees = onPostgres() ? callsWith(text) : []
   const calleeIds = callees.map((a) => a.id).join(' ')
-  const [computing, computingNow] = useAgentsWithComputer(callees.length > 0 && images.length > 0)
+  // And the files already in the conversation, one by one (src/renderer/src/conversation-files.ts).
+  const filesHere = useConversationFiles(conversationId, threadId, agentsOff === undefined && callees.length > 0)
+  const older = useStore((s) => threadId === undefined && s.history[conversationId] !== undefined)
+  const [computing, computingNow] = useAgentsWithComputer(callees.length > 0 && (images.length > 0 || filesHere.length > 0))
   const withOne = (ids: readonly string[]): string[] => callees.filter((a) => ids.includes(a.id)).map((a) => a.id)
   const reachOf = (items: typeof images, ids: readonly string[]) => filesReach(items.map((a) => ({ name: a.name, picture: !isFile(a) })), withOne(ids).length, callees.length)
   const reach = reachOf(images, computing)
@@ -4830,9 +4835,13 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const offered = { items: images, reach: reach ?? 'seen' as const, there: withOne(computing).join(' '), to: calleeIds }
   const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared, refused: filesRefused } = useFilesChoice({ draft, text }, shareable, offered)
   const words = filesWords(offered.reach, withOne(computing).length)
+  const everywhere = callees.length > 0 && withOne(computing).length === callees.length
+  const offeredHere = openable(filesHere, everywhere)
+  const hereWords = filesWords(reachHere(withOne(computing).length, callees.length), withOne(computing).length)
+  const { choose: chooseHere, cleared: hereCleared, drop: dropHere, ids: chosenHere, sent: hereSent } = useChosenFiles({ draft, files: offeredHere, text, there: offered.there, to: calleeIds })
   // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts).
   const searchers = callees.filter(searchesWeb)
-  const { choose: chooseSearch, chosen: searches, sent: searchSent } = useSearchChoice({ draft, files: shareFiles, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
+  const { choose: chooseSearch, chosen: searches, sent: searchSent } = useSearchChoice({ draft, files: shareFiles || chosenHere.length > 0, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
   // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these
   // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it.
@@ -4891,9 +4900,12 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     const agreed = shareFiles && stands(offered, { items: now.items, reach: reachOf(now.items, computingNow()) ?? 'seen', there: withOne(computingNow()).join(' '), to: callsWith(now.text).map((a) => a.id).join(' ') })
     const leave = agreed ? { any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
+    // The same of the files of the conversation.
+    const goes = chosenHere.length > 0 && callsWith(now.text).map((a) => a.id).join(' ') === calleeIds && withOne(computingNow()).join(' ') === offered.there
+    const chosen = goes ? { files: chosenHere, refused: (why: string, again: boolean) => { if (again) { dropHere() } return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     // Agreed for who gets it now, and never beside files.
-    const searchWeb = searches && leave === undefined && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
-    void searchSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, leave, docs, searchWeb), leave, docs, searchWeb))
+    const searchWeb = searches && leave === undefined && chosen === undefined && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
+    void searchSent(hereSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, leave, docs, searchWeb, chosen), leave, docs, searchWeb, chosen)))
     setMention(null)
   }
 
@@ -5056,14 +5068,25 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
               what="files"
             />
           )}
+          {offeredHere.length > 0 && (
+            <ComposerFiles
+              chosen={chosenHere}
+              files={offeredHere}
+              hint={L(hereWords.hint)}
+              key={key}
+              older={older}
+              onChoose={(id, on) => { draft.setRefusal(''); chooseHere(id, on) }}
+              who={new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name))}
+            />
+          )}
           {/* There before it speaks, also once the option is gone, or a screen reader says nothing. */}
-          {onPostgres() && images.length > 0 && <span className="sr-only" role="status">{refusal === '' ? filesCleared && L('ui.postgresAgents.shareFilesCleared') : refusal}</span>}
+          {onPostgres() && (images.length > 0 || filesHere.length > 0 || hereCleared) && <span className="sr-only" role="status">{[refusal, filesCleared && L('ui.postgresAgents.shareFilesCleared'), hereCleared && L('ui.conversationFiles.cleared')].find(Boolean)}</span>}
           {docsOffered && (
             <ComposerConsent checked={sharePersonalDocs} hint={L('ui.agentKnowledge.personalHint')} label={L('ui.agentKnowledge.sharePersonal')} name="sharePersonalDocs" onChange={chooseDocs} what="personal-docs" />
           )}
           {agentsOff === undefined && searchers.length > 0 && (
             <ComposerConsent
-              blocked={shareFiles ? L('ui.postgresAgents.searchWebFiles') : undefined}
+              blocked={shareFiles || chosenHere.length > 0 ? L('ui.postgresAgents.searchWebFiles') : undefined}
               checked={searches}
               hint={L('ui.postgresAgents.searchWebHint', { count: searchers.length, max: WEB_LIMITS.searches, names: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(searchers.map((a) => a.name)), service: SEARCH_SERVICE })}
               label={L('ui.postgresAgents.searchWeb')}

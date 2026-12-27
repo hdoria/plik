@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { kept } from '../src/core/postgres/attachments'
 import { contentHash } from '../src/core/postgres/message-receipts'
 import { openAiService, type Transport } from '../src/core/postgres/openai-responses'
-import { AGENT_FILES, agentFiles, DOCUMENT_ENDS, documentKind } from '../src/shared/agent-files'
+import { AGENT_FILES, agentFiles, DOCUMENT_ENDS, chosenRefusal, documentKind, opensWithout } from '../src/shared/agent-files'
 import { paramsError } from '../src/shared/rpc-shapes'
 
 const MB = 1024 * 1024
@@ -144,5 +144,42 @@ describe('the receipt and the contract', () => {
     expect(paramsError('sendMessage', { ...shared, shareFilesWith: [] })).toBeUndefined()
     expect(paramsError('sendMessage', { ...shared, shareFilesWith: 'a1' })).toBeDefined()
     expect(paramsError('sendMessage', { ...shared, shareFilesWith: [1] })).toBeDefined()
+  })
+
+  it('tells apart a send that chose files of the conversation, by which ones, and keeps the digest of the others', () => {
+    const chosen = contentHash({ ...sent, chosenFiles: ['f1'] })
+    for (const none of [undefined, []]) {
+      expect(contentHash({ ...sent, chosenFiles: none })).toBe(contentHash(sent))
+    }
+    expect(new Set([contentHash(sent), chosen, contentHash({ ...sent, chosenFiles: ['f2'] }), contentHash({ ...sent, chosenFiles: ['f1', 'f2'] })]).size).toBe(4)
+    expect(contentHash({ ...sent, chosenFiles: ['f1'] })).toBe(chosen)
+  })
+
+  it('takes the files of the conversation only as a list of ids', () => {
+    const chosen = { conversationId: 'c', shareFilesWith: ['a1'], text: 't' }
+    expect(paramsError('sendMessage', { ...chosen, chosenFiles: ['f1'] })).toBeUndefined()
+    expect(paramsError('sendMessage', { ...chosen, chosenFiles: 'f1' })).toBeDefined()
+    expect(paramsError('sendMessage', { ...chosen, chosenFiles: [1] })).toBeDefined()
+  })
+})
+
+describe('files chosen from the conversation', () => {
+  it('are those an agent without a computer opens: pictures, PDFs and documents', () => {
+    const files = [
+      { kind: 'image', name: 'a.png' },
+      { kind: 'pdf', name: 'a.pdf' },
+      { kind: 'file', name: 'a.docx' },
+      { kind: 'csv', name: 'a.csv' },
+      { kind: 'file', name: 'a.zip' },
+      { kind: 'file', name: 'png' }
+    ]
+    expect(files.filter(opensWithout)).toStrictEqual(files.slice(0, 4))
+  })
+
+  it('count together with what goes of the message, up to the limit and not over it', () => {
+    const most = { count: 2, total: 8 * MB }
+    expect(chosenRefusal([{ size: 4 * MB }, { size: 4 * MB }], most)).toBeUndefined()
+    expect(chosenRefusal([{ size: 4 * MB }, { size: 4 * MB + 1 }], most)).toBe('chosen-too-much')
+    expect(chosenRefusal([{ size: 1 }, { size: 1 }, { size: 1 }], most)).toBe('chosen-too-many')
   })
 })

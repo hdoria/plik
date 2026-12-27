@@ -203,7 +203,8 @@ export async function volunteer(
   }
   if (
     (sent.routineAgentId ?? sent.taskAgentId) !== undefined ||
-    sent.shareFiles === true
+    sent.shareFiles === true ||
+    sent.chosenFiles !== undefined
   ) {
     return undefined;
   }

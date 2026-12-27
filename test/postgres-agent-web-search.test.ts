@@ -710,6 +710,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(d.sent.at(-2)?.instructions).toContain("brings you files");
       expect(searches(service)).toHaveLength(1);
       expect(said?.searches).toBeNull();
+
+      // Nor one with a file that came with an earlier message.
+      const { rows } = await pool.query<{ id: string }>(
+        "SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id WHERE m.author_id = $1",
+        [d.actor]
+      );
+      d.next([search("what the picture says"), says("A cat.")]);
+      await d.ask("And now?", {
+        chosenFiles: rows.map(({ id }) => id),
+        shareFilesWith: [d.agent.id],
+      });
+      expect(d.sent.at(-2)?.input.at(-1)?.files).toHaveLength(1);
+      expect(tools(d.sent.at(-2))).not.toContain("web_search");
+      expect(d.sent.at(-2)?.instructions).toContain("brings you files");
+      expect(searches(service)).toHaveLength(1);
     }, 90_000);
 
     it("doesn't search in another attempt, nor in a routine", async () => {
