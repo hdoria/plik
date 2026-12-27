@@ -259,7 +259,7 @@ describe.skipIf(!browser)("an Esc held down", () => {
     await goDownAgain(229);
     // There, the accent stays: it is written as it is.
     await keys.send("Input.insertText", { text: "´" });
-    // The second is a copy of the first, at the very same time.
+    // The second is the same press, at the very same time.
     await page.evaluate(() => {
       window.heldEsc!.copies = true;
     });

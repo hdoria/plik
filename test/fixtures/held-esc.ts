@@ -151,9 +151,9 @@ Object.assign(window, {
   },
 });
 
-// On a Mac the copy has the very time of the key. A key that a test sends is timed anew each time, from two clocks read one
-// after the other: even with the same time asked for, it now and then comes 0.1 ms off. So the copy gets the time of the key
-// here, before the app hears it.
+// On a Mac both are the same press, at the very same time. A test can't ask the browser for that: it works the time out anew
+// for each key, from two clocks read one after the other, and now and then the second comes 0.1 ms off. So the second gets
+// the time of the first here, before the app hears it.
 let saidAt = 0;
 window.addEventListener(
   "keydown",
