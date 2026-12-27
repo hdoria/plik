@@ -385,6 +385,16 @@ describe("a proposal that wasn't made", () => {
     expect(routineRunNote({ ...refusal, why: "unclear" }, false, "yes")).toBe(
       `${nothing} A rotina roda de novo no próximo horário, se houver, ou por Rodar agora.`
     );
+    // With a file, which it may make too.
+    expect(
+      routineRunNote(
+        { called: ["make_file", "service_propose"], why: "together" },
+        false,
+        "yes"
+      )
+    ).toBe(
+      `Nenhum arquivo foi feito. ${nothing} A rotina roda de novo no próximo horário, se houver, ou por Rodar agora.`
+    );
     expect(routineRunNote({ ...refusal, why: "blocked" }, false, "yes")).toBe(
       `${nothing} Este serviço não está entre os destinos que a sua equipe permite. O dono ou um administrador pode incluir em Destinos permitidos.`
     );

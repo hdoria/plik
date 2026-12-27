@@ -288,12 +288,12 @@ export const routineRunNote = (
     told.length > 0
       ? notMade(told, some)
       : ["shared.toolApprovals.nothingKept"];
-  const only = (tool: string): boolean =>
-    told.length > 0 && told.every((name) => name === tool);
+  const only = (...tools: string[]): boolean =>
+    told.length > 0 && told.every((name) => tools.includes(name));
   let next = "shared.toolApprovals.notMadeInRoutine";
   if (only(FILE_TOOL)) {
     next = "core.agentNotes.routineRunsAgain";
-  } else if (only("service_propose") && mayAsk !== undefined) {
+  } else if (mayAsk !== undefined && only(FILE_TOOL, "service_propose")) {
     next =
       CANT_ASK[mayAsk] ??
       (why === "blocked" ? WHY.blocked : "core.agentNotes.routineRunsAgain");

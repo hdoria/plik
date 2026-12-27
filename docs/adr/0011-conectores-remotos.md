@@ -150,18 +150,18 @@ Fica o risco descrito em [texto do serviço e vazamento](#texto-do-serviço-e-va
 
 **O que uma execução publica não vai para a seguinte.** A resposta sai numa conversa embaixo do pedido da rotina, e do canal só são levadas as mensagens de fora dessas conversas. Numa conversa particular, a rotina não leva mensagem anterior nenhuma, nem as notas ou o resumo. A execução seguinte também não acha aquela conversa: a [busca](../postgres-agents.md#looking-up-an-earlier-thread) só encontra as que uma pessoa abriu.
 
+**Um serviço que marca errado uma ferramenta** como só leitura [já ganhava leituras que alteram coisas dele mesmo](#leitura-e-escrita). Agora elas também rodam numa rotina, a cada horário, sem ninguém olhando. Conectar o serviço e dar o acesso continuam sendo decisões de quem administra.
+
 ### O que uma rotina pede
 
 **Decisão de 27/12/2026** ([tarefa 155](https://github.com/hdoria/popos/issues/155)). Até aqui a rotina não pedia alteração nenhuma, porque ninguém está ali para ler os argumentos. O pedido passa a esperar por alguém, com as regras de qualquer outro: o cartão mostra exatamente o que vai, só uma pessoa decide, em até 24 horas, e ele roda uma vez.
 
 - **Quem decide é quem salvou a rotina por último**, porque responde pelo texto que gerou o pedido. Só a execução que roda para essa pessoa pede. Quando outro administrador clica em Rodar agora, a execução só lê. Se ela pedisse em nome de quem clicou, essa pessoa aprovaria algo que não escreveu. Se pedisse a quem salvou, a execução teria o acesso de uma pessoa e a decisão seria de outra, que não estava ali. Quem quiser decidir salva a rotina.
 - **Tudo é conferido de novo na hora do sim:** a pessoa ainda é quem salvou e ainda pode rodar a rotina, ela não mudou nem foi desligada, o canal inteiro vê o agente, o acesso de escrita e a ferramenta são os mesmos.
-- **Um pedido por vez.** Uma rotina de hora em hora encheria a tela de quem decide, e uma lista longa se aprova sem ler. Enquanto um espera, as execuções seguintes só leem. Na última hora do prazo, o novo toma o lugar do que espera.
+- **Um pedido por vez.** Uma rotina de hora em hora encheria a tela de quem decide, e uma lista longa se aprova sem ler. Enquanto um espera, as execuções seguintes só leem. Nas últimas três horas do prazo, o novo toma o lugar do que espera. Um que já não pode ser aprovado, porque a ferramenta ou o acesso do agente mudou, também dá a vez.
 - **Só em serviço conectado, por enquanto.** Tarefa, página da wiki e documento ficam para depois.
 
-**O risco que fica** é o texto malicioso de um chamado escrever o pedido que a pessoa vai ler horas depois, fora do contexto. O cartão diz que veio de uma rotina e avisa que algo de fora pode ter sido lido antes, mas a última defesa é a pessoa que lê. Por isso "sempre permitir" continua fora, também aqui.
-
-**Um serviço que marca errado uma ferramenta** como só leitura [já ganhava leituras que alteram coisas dele mesmo](#leitura-e-escrita). Agora elas também rodam numa rotina, a cada horário, sem ninguém olhando. Conectar o serviço e dar o acesso continuam sendo decisões de quem administra.
+**O risco que fica** é o texto malicioso de um chamado escrever o pedido que a pessoa vai ler horas depois, fora do contexto. Num canal, uma mensagem recente de qualquer participante também chega à execução e pode moldar o pedido. O cartão diz que veio de uma rotina e avisa que algo de fora pode ter sido lido antes, mas não avisa das mensagens do canal. A última defesa é a pessoa que lê. Por isso "sempre permitir" continua fora, também aqui.
 
 ## Perda de acesso
 

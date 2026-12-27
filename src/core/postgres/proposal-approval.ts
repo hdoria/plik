@@ -134,8 +134,8 @@ const byId = <T extends { id: string }>(
 ): ReadonlyMap<string, T> => new Map(found.map((one) => [one.id, one]));
 
 // All that these proposals of one person take, read at once: as many queries for a hundred as for one, but for the
-// services that some of them call, read once for each agent and each service, and the folders of a document, once for
-// each agent in each conversation.
+// services that some of them call, read once for each agent, routine and service, the routine that asked for one, which
+// has one waiting at a time, and the folders of a document, once for each agent in each conversation.
 async function readTogether(
   c: PoolClient,
   personId: string,

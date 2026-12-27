@@ -845,8 +845,6 @@ export async function tellAction(
     .select({ name: agents.name })
     .from(agents)
     .where(eq(agents.id, e.agentId));
-  const from =
-    e.action.routine === undefined ? {} : { routine: "yes" as const };
   if (e.outcome === "blocked") {
     const [service] = await db
       .select({ origin: connectors.origin })
@@ -861,7 +859,6 @@ export async function tellAction(
       at: e.at,
       name: e.action.service,
       place,
-      ...from,
       target: e.action.connectorId,
     });
   }
@@ -874,7 +871,7 @@ export async function tellAction(
       ...(before === undefined ? {} : { before }),
       name: e.action.service,
       outcome: e.outcome,
-      ...from,
+      ...(e.action.routine === undefined ? {} : { routine: "yes" }),
       tool: e.action.tool,
       ...(e.action.edited === true ? { edited: "yes" } : {}),
     },

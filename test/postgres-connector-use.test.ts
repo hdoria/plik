@@ -2883,7 +2883,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       await expect(standing(d.dm.id)).resolves.toStrictEqual(["pending"]);
 
-      // In the last hour of its day, the next one takes its place.
+      // In the last three hours of its day, the next one takes its place.
       const age = async (minutes: number): Promise<void> => {
         const passed = 24 * 60 - minutes;
         await sql.query(
@@ -2891,7 +2891,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           [first?.id, passed * 60_000]
         );
       };
-      await age(70);
+      await age(190);
       await run([say("Two pears")]);
       expect(offered(s.sent[0])).not.toContain("service_propose");
       await sql.query(
@@ -2910,6 +2910,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await s.tools.decide(d.actor, second?.id ?? "", "refused");
       await run([say("Two pears")]);
       expect(s.sent[0]).toContain("was refused");
+      expect(s.sent[0]).toContain("never say in your answer that it was asked");
       expect(offered(s.sent[0])).toContain("service_propose");
 
       // Two that ran at once leave one: the other was written after this one looked.
@@ -2927,6 +2928,69 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "pending",
       ]);
       expect(fake.calls.map((c) => c.name)).toStrictEqual([READ.name]);
+    }, 60_000);
+
+    it("lets a routine ask again when nobody can approve what waits any more, and lists no change while one can", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      await run([propose()]);
+      await run([list(), say("Nothing new.")]);
+      expect(s.sent[1]).toContain(READ.name);
+      expect(s.sent[1]).not.toContain("service_propose");
+      // Taken and given back, the access is another one: the card can only be refused.
+      await d.grant("read", d.id);
+      await d.grant("write", d.id);
+      await run([propose({ title: "Plum" })]);
+      expect(offered(s.sent[0])).toContain("service_propose");
+      expect(s.sent[0]).not.toContain("still waits for whoever saved");
+      await expect(standing(d.dm.id)).resolves.toStrictEqual([
+        "expired",
+        "pending",
+      ]);
+      const asked = await askedOf(d);
+      await expect(d.approve(asked?.id ?? "")).resolves.toBe("done");
+      expect(fake.calls).toHaveLength(1);
+    }, 60_000);
+
+    it("keeps apart what two routines and a person asked for in one conversation", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const asks = { conversationId: d.dm.id, person: d.actor };
+      const run = await scheduled(s, d.agent.id, asks);
+      const other = await scheduled(s, d.agent.id, asks);
+      const mine = await d.proposal();
+      await run([propose({ title: "Plum" })]);
+      const first = await askedOf(d);
+      // Neither of those waiting holds this one back, or gives way to it.
+      await other([propose({ title: "Quince" })]);
+      await expect(standing(d.dm.id)).resolves.toStrictEqual([
+        "pending",
+        "pending",
+        "pending",
+      ]);
+      const { rows } = await sql.query<{ routine: string }>(
+        `SELECT m.author_id AS routine FROM tool_approvals t JOIN agent_replies r ON r.id = t.reply_id JOIN messages m ON m.id = r.request_id
+          WHERE t.id = $1`,
+        [first?.id]
+      );
+      // Deleted, one takes only what it asked for.
+      await new PostgresRoutines(s.pool).remove(
+        d.actor,
+        rows[0]?.routine ?? ""
+      );
+      await expect(standing(d.dm.id)).resolves.toStrictEqual([
+        "pending",
+        "revoked",
+        "pending",
+      ]);
+      await expect(d.approve(mine.id)).resolves.toBe("done");
+      expect(fake.calls).toHaveLength(1);
     }, 60_000);
 
     it("gives a routine in a channel its services only while everyone there sees the agent", async () => {

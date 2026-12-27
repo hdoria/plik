@@ -153,7 +153,7 @@ import type { Picked } from './channel-routing'
 import { answeredBy, changeDecision, closed, type DecisionChange, insertQuestion, questionsOn, settleQuestion } from './agent-questions'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
-import { actionNote, availableServices, mayAct, offerServices, onlyRead, readFrom, stillGranted } from './connector-use'
+import { actionNote, availableServices, keptActReads, mayAct, offerServices, onlyRead, readFrom, stillGranted } from './connector-use'
 import type { ConnectorUse, Permit, Served, ServiceUse } from './connector-use'
 import { ComputerUse } from './computer-use'
 import type { ComputerFile } from './computer-use'
@@ -1241,7 +1241,7 @@ export class AgentReplies implements ChatAgents {
       const personal = state.uses.length || opened || web ? undefined : withheld.background
       const ready = again || opened || (writing && !row.by_routine) || this.options.services === undefined ? [] : await availableServices(c, a)
       if (row.by_routine && !writing && ready.some((s) => s.given === 'write')) {
-        state.asking ??= await askingOf(c, a, Date.now())
+        state.asking ??= await askingOf(c, a, Date.now(), async (action) => (await mayAct(c, a, action, keptActReads(c))) === 'yes')
       }
       // It asks for nothing more while an earlier request of its routine waits.
       const connected = writing ? [] : ready.map((s) => (state.asking?.may === 'waits' ? onlyRead(s) : s))
