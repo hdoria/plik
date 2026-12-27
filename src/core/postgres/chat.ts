@@ -51,7 +51,8 @@
 // an agent, until it comes back.
 // A person's pictures and files (attachments.ts) are written with their message, in its transaction, and
 // its readers get their details on it; agents get them only when the person asked for it on the message that calls them
-// (`shareFiles`, src/shared/agent-files.ts, checked by agent-replies.ts).
+// (`shareFiles`, src/shared/agent-files.ts, checked by agent-replies.ts). Their room is asked before anything is
+// written (attachment-room.ts): a person's message that doesn't fit is refused, and an agent's goes out without them.
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { AdministrationRefusal } from '../../shared/administration'
@@ -60,7 +61,7 @@ import { L } from '../../shared/lang'
 import type { CoreEvent } from '../../shared/rpc'
 import type { ChannelPerson, Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
 import { withoutGoal } from '../job-goal'
-import { channelEditError, mayEditChannel } from '../people-rules'
+import { channelEditError, dmOwner, mayEditChannel } from '../people-rules'
 import { afterChange } from '../../shared/channel-change'
 import type { AddRemove } from '../../shared/channel-change'
 import { permissionsIn, shareAdministration } from './administration'
@@ -72,6 +73,8 @@ import { cardSend, closed, questionDm, questionFor, type QuestionAnswer } from '
 import { contentHash, isClientId, resend, type SentContent } from './message-receipts'
 import { insertMessage, insertReceipt, messageById, messageReceipt, storedMessage } from './message-store'
 import { addressees, visibleAt, type NewMessage, replyThread, threadIn, threadOf } from '../message-routing'
+import { ATTACHMENT_ROOM, fitsIn, refuseWithoutRoom } from './attachment-room'
+import type { AskedFor, AttachmentRoom } from './attachment-room'
 import { insertAttachments, withAttachments } from './attachment-store'
 import { insertNotices, seeConversation } from './notices'
 import { withReactions } from './reaction-store'
@@ -154,6 +157,8 @@ export interface PostgresChatOptions {
   arrived?: (arrival: Arrival) => void
   // Agents that answer in its conversations; unset, people talk and no agent answers.
   agents?: ChatAgents
+  // The room for the files of messages. Unset, ATTACHMENT_ROOM.
+  attachmentRoom?: AttachmentRoom
 }
 
 // The queue of events that belong to no conversation (an agent made or changed): never a conversation's id.
@@ -167,9 +172,18 @@ interface Place {
   conversation?: Conversation
 }
 
+const CONVERSATION_COLUMNS = 'id, kind, name, closed, label, topic, threads, pair, owner, created_by, created_at, archived, kept_at, agent_ids, answers, lead_agent_id, summary, summary_at'
+
+// Several at once, for what is only shown: no lock.
+export async function conversationsAt(c: PoolClient, ids: readonly string[]): Promise<Conversation[]> {
+  const { rows } = await c.query<Omit<ConversationRow, 'people'>>(`SELECT ${CONVERSATION_COLUMNS} FROM conversations WHERE id = ANY($1)`, [ids])
+  const { rows: people } = await c.query<ChannelPerson & { conversation_id: string }>('SELECT conversation_id, person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = ANY($1) ORDER BY joined_at, person_id', [ids])
+  return rows.map((row) => toConversation({ ...row, people: people.filter((p) => p.conversation_id === row.id) }))
+}
+
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareFilesWith?: readonly string[]; shareAnyFile?: boolean; sharePersonalDocs?: boolean; searchWeb?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']>; revision: number } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean })
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareFilesWith?: readonly string[]; shareAnyFile?: boolean; sharePersonalDocs?: boolean; searchWeb?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']>; revision: number } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; withoutFiles: string; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -435,13 +449,14 @@ export class PostgresChat {
   // isn't of this conversation starts no thread. `gate` decides in the transaction whether it may still go there;
   // nothing is written, and no one hears of it, otherwise. Never shown to `agents`. `picked`: why it was this agent, when
   // no one had mentioned it, and `pickedWhy` what the AI that chose it said. `failed`: it is the
-  // note of an answer it couldn't finish. `asked`: it is a question. Returns the message written.
-  agentMessage(p: { conversationId: string; agentId: string; text: string; attachments?: NewAttachment[]; threadId?: string; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
+  // note of an answer it couldn't finish. `asked`: it is a question. `withoutFiles`: what it says instead when there is
+  // no room for its `attachments`, which then stay out; left out, the same. Returns the message written.
+  agentMessage(p: { conversationId: string; agentId: string; text: string; attachments?: NewAttachment[]; withoutFiles?: string; threadId?: string; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
     return this.write(p.conversationId, '', now, async (c, at): Promise<Writing | undefined> => {
       const conversation = at.conversation
       if (!p.text.trim() || !conversation || conversation.archived || !(await gate.allowed(c, conversation, at.ownerId))) return undefined
       const threadId = p.threadId === undefined ? undefined : threadIn(conversation, p.threadId, await storedMessage(c, p.threadId))
-      return { by: 'agent', agentId: p.agentId, attachments: p.attachments ?? [], gate, conversation, text: p.text, ...(threadId === undefined ? {} : { threadId }), ...(p.picked ? { picked: p.picked } : {}), ...(p.pickedWhy === undefined ? {} : { pickedWhy: p.pickedWhy }), failed: p.failed === true, asked: p.asked === true }
+      return { by: 'agent', agentId: p.agentId, attachments: p.attachments ?? [], withoutFiles: p.withoutFiles ?? p.text, gate, conversation, text: p.text, ...(threadId === undefined ? {} : { threadId }), ...(p.picked ? { picked: p.picked } : {}), ...(p.pickedWhy === undefined ? {} : { pickedWhy: p.pickedWhy }), failed: p.failed === true, asked: p.asked === true }
     })
   }
 
@@ -633,9 +648,27 @@ export class PostgresChat {
         await shareAdministration(c)
         const at = await place(c, callerId, conversationId, 'FOR NO KEY UPDATE')
         const limit = await historyLimit(c)
-        const w = await admit(c, at, limit)
+        let w = await admit(c, at, limit)
         if (!w) return undefined
         if (w.by === 'sent-before') return { message: w.message, events: [], by: w.by }
+        const room = this.options.attachmentRoom ?? ATTACHMENT_ROOM
+        const askedFor = (person?: Person): AskedFor => ({
+          ownerId: at.ownerId,
+          personId: person?.id,
+          reads: async (ids) => {
+            const all = await conversationsAt(c, ids)
+            return all.filter((one) => person !== undefined && sees(person, one, at.ownerId)).map((one) => one.id)
+          }
+        })
+        if (w.by === 'person') {
+          await refuseWithoutRoom(c, { ...askedFor(w.person), personId: w.person.id }, w.attachments, room)
+        }
+        if (w.by === 'agent') {
+          const dmOf = dmOwner(w.conversation, at.ownerId)
+          if (!(await fitsIn(c, askedFor(at.everyone.find((q) => q.id === dmOf)), w.attachments, room))) {
+            w = { ...w, attachments: [], text: w.withoutFiles }
+          }
+        }
         const conv = w.conversation
         const author = w.by === 'routine' ? { kind: 'routine' as const, id: w.id } : w.by === 'person' ? { kind: 'person' as const, id: w.person.id } : { kind: 'agent' as const, id: w.agentId }
         const message: NewMessage = { id: randomUUID(), conversationId: conv.id, author, text: w.text, at: now, ...(w.threadId ? { threadId: w.threadId } : {}) }
@@ -780,20 +813,11 @@ export async function place(c: PoolClient, personId: string, conversationId: str
   return { ...(person ? { person } : {}), everyone, ownerId: everyone.find((q) => q.role === 'owner')?.id ?? '', ...(conversation ? { conversation } : {}) }
 }
 
-const CONVERSATION_COLUMNS = 'id, kind, name, closed, label, topic, threads, pair, owner, created_by, created_at, archived, kept_at, agent_ids, answers, lead_agent_id, summary, summary_at'
-
 export async function conversationAt(c: PoolClient, id: string, lock?: Lock): Promise<Conversation | undefined> {
   const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT ${CONVERSATION_COLUMNS} FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
   if (!row) return undefined
   const people = (await c.query<ChannelPerson>('SELECT person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = $1 ORDER BY joined_at, person_id', [id])).rows
   return toConversation({ ...row, people })
-}
-
-// Several at once, for what is only shown: no lock.
-export async function conversationsAt(c: PoolClient, ids: readonly string[]): Promise<Conversation[]> {
-  const { rows } = await c.query<Omit<ConversationRow, 'people'>>(`SELECT ${CONVERSATION_COLUMNS} FROM conversations WHERE id = ANY($1)`, [ids])
-  const { rows: people } = await c.query<ChannelPerson & { conversation_id: string }>('SELECT conversation_id, person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = ANY($1) ORDER BY joined_at, person_id', [ids])
-  return rows.map((row) => toConversation({ ...row, people: people.filter((p) => p.conversation_id === row.id) }))
 }
 
 // The caller, while they have access.

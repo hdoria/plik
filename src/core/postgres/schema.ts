@@ -539,7 +539,8 @@ export const agentReplies = pgTable(
     answerId: text('answer_id').references(() => messages.id, { onDelete: 'set null' }),
     // 0010: whether the calling message's pictures and PDFs go with it (src/shared/agent-files.ts).
     sharesFiles: boolean('shares_files').notNull().default(false),
-    // 0094: whether every file of it does, to the agent's computer (docs/agent-computers.md).
+    // 0094: whether every file of it does, to the agent's computer (docs/agent-computers.md) or, without one, as text the
+    // server read (reply-documents.ts).
     sharesAnyFile: boolean('shares_any_file').notNull().default(false),
     sharesPersonalDocs: boolean('shares_personal_docs').notNull().default(false),
     // 0100: whether the person asked for a search with it, and what went out (src/core/postgres/web-search.ts).
@@ -590,6 +591,10 @@ export interface ReceiptCall {
   tool: (typeof RECEIPT_TOOLS)[number]
   status: 'ok' | 'failed'
 }
+// The server read documents of the message for this answer (reply-documents.ts). No tool of the agent's, so the reports
+// don't count it: it tells the answers after it that this one had words from outside.
+export const FILES_READ = 'message_files'
+export type ReceiptEntry = ReceiptCall | { tool: typeof FILES_READ; status: 'ok' }
 export const replyReceipts = pgTable(
   'reply_receipts',
   {
@@ -604,8 +609,8 @@ export const replyReceipts = pgTable(
     provider: text('provider', { enum: AI_PROVIDERS }),
     // 0068: an ai_accounts id, or the one an account since removed had
     account: text('account'),
-    // 0089: what the round asked for when it was more than one tool. `tool` is unset then, and `status` says only whether the service answered.
-    calls: jsonb('calls').$type<ReceiptCall[]>()
+    // 0089: what the round asked for when it was more than one tool, or came with files read. `tool` is unset then, and `status` says only whether the service answered.
+    calls: jsonb('calls').$type<ReceiptEntry[]>()
   },
   (t) => [
     primaryKey({ columns: [t.replyId, t.round] }),

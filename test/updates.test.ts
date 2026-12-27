@@ -37,6 +37,25 @@ it('never downloads the original local app over the server client', () => {
   }
 })
 
+describe('what it says of a newer version', () => {
+  it('names a newer version only until it finds that it has the latest', () => {
+    vi.stubEnv('TUCANO_UPDATE_URL', 'https://updates.example.com')
+    try {
+      updater.removeAllListeners()
+      const updates = new Updates(() => {})
+      updater.emit('update-available', { version: '2.0.0' })
+      updater.emit('error', new Error('sha512 checksum mismatch'))
+      expect(updates.get()).toMatchObject({ status: 'error', errorKind: 'other', next: '2.0.0' })
+      // It was taken back, and then the app only failed to look.
+      updater.emit('update-not-available')
+      updater.emit('error', new Error('404 Not Found'))
+      expect(updates.get()).toMatchObject({ status: 'error', errorKind: 'other', next: undefined })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+})
+
 describe('installing an update from an AppImage', () => {
   let dir: string
   let file: string

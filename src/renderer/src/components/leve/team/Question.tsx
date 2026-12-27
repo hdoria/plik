@@ -2,10 +2,11 @@
 // the colleague asks because of someone else's request, or where I don't read: who needs the answer and for
 // whose request, the question in a card (its choices as big buttons, with a field for another answer, or a
 // field alone), and what happens if I don't answer.
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import { draftAnswer, formatAnswers, isAnswered, type AnswerDraft, type Decision } from '../../../../../shared/questions'
 import { answerQuestion, navigate, personById, personName, toast, useStore, youPerson } from '../../../store'
+import { stopHeldKey } from '../../../held-key'
 import { radioKeys } from '../../../radio-keys'
 import { message as errorText } from '../../Invite'
 import { Face } from '../Home'
@@ -32,6 +33,9 @@ export function QuestionPage({ id }: { id: string }): ReactNode {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // "Outra resposta" takes the focus to its field, with what was written there: the Enter that picked it, or that opened
+  // the page, may still be down.
+  const pressedOn = useRef(new Map<string, EventTarget>())
 
   if (!q || q.confirm === 'pending')
     return (
@@ -128,6 +132,7 @@ export function QuestionPage({ id }: { id: string }): ReactNode {
 
         <form
           className="lv-card lvt-h-question"
+          onKeyDownCapture={(e) => { stopHeldKey(e, pressedOn.current) }}
           onSubmit={(e) => {
             e.preventDefault()
             send()

@@ -4,13 +4,16 @@ import type { KeyboardEvent } from "react";
 // The arrows and Tab only go through it.
 const WRITES = /^(?:.|Backspace|Delete|Enter)$/u;
 
-// For a card whose questions take each other's place: until it is let go, the key
-// that answered one goes on, and falls on the next. Held down, a key writes only
-// in the field it was pressed in, and Enter presses no button again: by then it
-// may be the one that sends. A shortcut goes on wherever it is.
+// For what comes up in the place of what was pressed: the next question of a card,
+// or the field a button turns into. Until it is let go, the key that brought it
+// goes on, and falls on it. Held down, a key writes only in the field it was
+// pressed in, and Enter neither presses a button again, which by then may be the
+// one that sends, nor sends again the form of a field of one line. Any other
+// shortcut goes on wherever it is.
 //
-// `pressedOn` is the card's: by key, what had the focus as it was pressed. A
-// window and a sheet, which come and go whole, follow Enter in held-enter.ts.
+// `pressedOn` is the card's or the form's: by key, what had the focus as it was
+// pressed. A window and a sheet, which come and go whole, follow Enter in
+// held-enter.ts.
 export const stopHeldKey = (
   event: KeyboardEvent,
   pressedOn: Map<string, EventTarget>
@@ -24,7 +27,7 @@ export const stopHeldKey = (
   if (!(target instanceof HTMLElement)) {
     return;
   }
-  const isAnotherPress = target.matches("button") && key === "Enter";
+  const isAnotherPress = target.matches("button, input") && key === "Enter";
   const writes =
     target.matches("input, textarea") &&
     WRITES.test(key) &&

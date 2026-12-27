@@ -52,6 +52,8 @@ function open(
       onChanged: (heard: () => void) => {
         changed = heard;
       },
+      onUpdate: () => true,
+      update: () => null,
     },
   });
   const script = document.querySelector("script")?.textContent ?? "";

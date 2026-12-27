@@ -14,7 +14,9 @@ import { z } from "zod";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import { AgentMemories, keepMemory } from "../src/core/postgres/agent-memories";
+import type { AttachmentRoom } from "../src/core/postgres/attachment-room";
 import { PostgresChannels } from "../src/core/postgres/channels";
+import { madeFile } from "../src/core/postgres/made-files";
 import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
 import { openAiService } from "../src/core/postgres/openai-responses";
 import { PostgresPeople } from "../src/core/postgres/people";
@@ -95,6 +97,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let bodies: Body[] = [];
     let steps: Step[] = [];
     let failures: unknown[] = [];
+    let attachmentRoom: AttachmentRoom | undefined;
 
     // The server, as it starts: `steps` are what the model answers next, then "Done." for ever.
     const start = async (): Promise<void> => {
@@ -117,6 +120,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         throw new Error("No service");
       }
       server = agentChat(pool, {
+        ...(attachmentRoom === undefined ? {} : { attachmentRoom }),
         fileFailed: (error) => {
           failures.push(error);
         },
@@ -170,7 +174,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       return joined.person.id;
     };
 
-    const setup = async (handle: string) => {
+    const setup = async (handle: string, room?: AttachmentRoom) => {
+      attachmentRoom = room;
       bodies = [];
       steps = [];
       failures = [];
@@ -489,6 +494,130 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(answer?.text).toBe(
         `${L("core.postgresMadeFiles.failed")}\n\n\`\`\`\n""\n\`\`\``
       );
+    }, 60_000);
+
+    it("counts for the owner of a DM, and in a channel for the team alone", async () => {
+      const { actor, ask, dm, said } = await setup("roomy", {
+        person: 1,
+        team: 1024 ** 3,
+      });
+      const channel = await new PostgresChannels(
+        pool,
+        server.chat
+      ).createChannel({ id: owner }, { name: "roomy", people: [actor] });
+      steps = [() => makes(), () => says("The plan")];
+      await ask(channel, "@roomy make me a file");
+      await expect(kept(channel)).resolves.toBe(1);
+      // None of it is theirs: one byte fits, and no more.
+      const sendMine = async (): Promise<void> => {
+        await answerRpc(server.chat, { id: actor }, "sendMessage", {
+          conversationId: channel,
+          files: [{ data: "YQ==", name: "a.txt" }],
+          text: "",
+        });
+      };
+      await sendMine();
+      await expect(sendMine()).rejects.toThrow(/^Your files in chats/u);
+
+      // In their own conversation it would be, and there is no room left.
+      steps = [() => makes(), () => says("The plan")];
+      await ask();
+      await expect(kept(dm)).resolves.toBe(0);
+      const [answer] = await said();
+      expect(answer?.text).toBe(
+        `${L("core.postgresMadeFiles.noRoom")}\n\nThe plan`
+      );
+    }, 60_000);
+
+    it("leaves whoever keeps a full DM no room for more, until it is deleted", async () => {
+      const { actor, ask, dm } = await setup("keeper", {
+        person: 1024 ** 3,
+        team: 1024 ** 4,
+      });
+      steps = [() => makes(), () => says("The plan")];
+      await ask();
+      await expect(kept(dm)).resolves.toBe(1);
+      attachmentRoom = { person: 1, team: 1024 ** 4 };
+      await start();
+      const channels = new PostgresChannels(pool, server.chat);
+      const channel = await channels.createChannel(
+        { id: owner },
+        { name: "keeper", people: [actor] }
+      );
+      const sendMine = async (): Promise<void> => {
+        await answerRpc(server.chat, { id: actor }, "sendMessage", {
+          conversationId: channel,
+          files: [{ data: "YQ==", name: "a.txt" }],
+          text: "",
+        });
+      };
+      await expect(sendMine()).rejects.toThrow(/^Your files in chats/u);
+      await channels.deleteConversation({ id: actor }, { id: dm });
+      await sendMine();
+      await expect(kept(channel)).resolves.toBe(1);
+    }, 60_000);
+
+    it.each([
+      ["docx", "# Plan\n\nStart on Monday.", "# Plan\n\nStart on Monday."],
+      ["xlsx", "a,b\n1,2", "```\na,b\n1,2\n```"],
+    ])(
+      "answers with what it wrote when there is no room for a %s",
+      async (format, wrote, shown) => {
+        const { ask, dm, said } = await setup(`full-${format}`, {
+          person: 1024 ** 3,
+          team: 0,
+        });
+        steps = [() => makes({ format }), () => says(wrote)];
+        await expect(ask()).resolves.toMatchObject({
+          reason: null,
+          status: "done",
+        });
+        await expect(kept(dm)).resolves.toBe(0);
+        // Made, and with nowhere to go: no failure for the log.
+        expect(failures).toStrictEqual([]);
+        const answers = await said();
+        expect(answers).toHaveLength(1);
+        expect(answers[0]?.attachments).toBeUndefined();
+        expect(answers[0]?.text).toBe(
+          `${L("core.postgresMadeFiles.noRoom")}\n\n${shown}`
+        );
+        // The next answer knows of no file of its own.
+        await ask(dm, "And now?");
+        expect(bodies.at(-1)?.instructions).not.toContain(MADE_BEFORE_RULE);
+      },
+      60_000
+    );
+
+    it("gives the team its room back with the conversation", async () => {
+      const { rows } = await pool.query<{ bytes: string }>(
+        "SELECT coalesce(sum(size), 0) AS bytes FROM message_attachments"
+      );
+      // Room for one of these files, and not for two.
+      const { file } = await madeFile(
+        { format: "pdf", message: "", name: "Launch plan" },
+        "The plan",
+        { cut: false, limit: 1000 }
+      );
+      const size = file?.data.length ?? 0;
+      expect(size).toBeGreaterThan(0);
+      const { actor, agent, ask, dm } = await setup("deleting", {
+        person: 1024 ** 3,
+        team: Number(rows[0]?.bytes) + Math.round(size * 1.5),
+      });
+      const make = async (conversationId: string): Promise<void> => {
+        steps = [() => makes({ format: "pdf" }), () => says("The plan")];
+        await ask(conversationId, "Make me a file");
+      };
+      await make(dm);
+      await make(dm);
+      await expect(kept(dm)).resolves.toBe(1);
+      await new PostgresChannels(pool, server.chat).deleteConversation(
+        { id: actor },
+        { id: dm }
+      );
+      const { id: next } = await server.agents.openDm(actor, agent.id);
+      await make(next);
+      await expect(kept(next)).resolves.toBe(1);
     }, 60_000);
 
     it("makes neither of two asked for at once, then the one asked for alone", async () => {

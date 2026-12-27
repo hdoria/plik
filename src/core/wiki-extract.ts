@@ -25,6 +25,14 @@ const clip = (s: string): string => {
   return text.length <= MAX_TEXT ? text : `${cut(text, MAX_TEXT - rest.length).text}${rest}`
 }
 
+// A text as it was written: UTF-8, or the letters of Windows, in which Excel saves a CSV. They are read as Turkish ones,
+// the same as the Western ones but for a few, such as the Icelandic ð and þ. A text that is UTF-8 but for a broken character
+// stays so.
+function plainText(data: Buffer): string {
+  const text = new TextDecoder().decode(data)
+  return text.includes('\uFFFD') && !/[\u0080-\uFFFC\uFFFE-\u{10FFFF}]/u.test(text) ? new TextDecoder('windows-1254').decode(data) : text
+}
+
 // A grid as a Markdown table; a long one keeps its first rows.
 function table(rows: string[][], max = 400): string {
   let width = 0
@@ -264,8 +272,8 @@ export async function extractFile(name: string, data: Buffer): Promise<string> {
     })
     return clip(parts.join('\n\n'))
   }
-  if (ext === '.csv') return clip(table(parseCsv(data.toString('utf8'))))
-  if (TEXT.has(ext) || !ext) return clip(data.toString('utf8'))
+  if (ext === '.csv') return clip(table(parseCsv(plainText(data))))
+  if (TEXT.has(ext) || !ext) return clip(plainText(data))
   throw new Error(L('core.wikiExtract.iCantReadExtFilesYetPdfWord', { ext }))
 }
 

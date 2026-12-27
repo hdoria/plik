@@ -1,0 +1,375 @@
+// What the menu of a folder in Documents does goes by the folder of now, the question before deleting it above all. An
+// open menu keeps what it had when it opened, and someone else can rename the folder, put something in it, empty it or
+// take it away before the person picks. The page, its menu, its question and the store are the real ones; only the
+// server is simulated.
+import { parseHTML } from "linkedom";
+import { act } from "react";
+import type { Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { deferred } from "../src/runner/browser/deferred";
+import type { Deferred } from "../src/runner/browser/deferred";
+import { noAccess } from "../src/shared/docs";
+import type { Doc, DocFolder, DocsTree } from "../src/shared/docs";
+import type { CoreEvent, Method } from "../src/shared/rpc";
+import type { Person } from "../src/shared/types";
+
+const dom = parseHTML(
+  '<!doctype html><html><body><div id="root"></div></body></html>'
+);
+const { document, window } = dom;
+Object.assign(globalThis, {
+  Element: window.Element,
+  HTMLElement: window.HTMLElement,
+  IS_REACT_ACT_ENVIRONMENT: true,
+  Node: window.Node,
+  document,
+  localStorage: {
+    getItem: () => null,
+    removeItem: vi.fn<() => void>(),
+    setItem: vi.fn<() => void>(),
+  },
+  matchMedia: () => ({
+    addEventListener: vi.fn<() => void>(),
+    matches: false,
+    removeEventListener: vi.fn<() => void>(),
+  }),
+  requestAnimationFrame: vi.fn<() => number>(),
+  window,
+});
+Object.assign(window, {
+  innerHeight: 800,
+  innerWidth: 1200,
+  tucano: { onNavigate: vi.fn<() => void>(), viewing: vi.fn<() => void>() },
+});
+// Where the menu opens.
+Object.assign(window.HTMLElement.prototype, {
+  getBoundingClientRect: () => ({ bottom: 0, height: 0, left: 0, width: 0 }),
+});
+
+// What the server says on its own, what it answers about the documents, and what was asked of it.
+let say: (event: CoreEvent) => void = vi.fn<(event: CoreEvent) => void>();
+let opening: unknown;
+let documents: () => Promise<DocsTree>;
+const asked = vi.fn<(what: string, how?: unknown) => void>();
+const DOES = new Set(["docFolderRemove", "docFolderSave"]);
+vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
+  ...(await original()),
+  call: vi.fn<(method: string, params?: unknown) => Promise<never>>(
+    async (method, params) => {
+      if (DOES.has(method)) {
+        asked(method, params);
+      }
+      const answers = new Map<string, unknown>([
+        ["docs", method === "docs" && (await documents())],
+        ["inbox", { approvals: [], questions: [] }],
+        ["snapshot", opening],
+      ]);
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each other list the page reads is empty
+      return (answers.get(method) ?? []) as never;
+    }
+  ),
+  connect: vi.fn<(apply: typeof say) => Promise<void>>(async (apply) => {
+    say = apply;
+  }),
+  disconnect: vi.fn<() => void>(),
+}));
+
+const { createRoot } = await import("react-dom/client");
+const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
+const { DocumentsView } =
+  await import("../src/renderer/src/components/docs/Documents");
+const store = await import("../src/renderer/src/store");
+
+const ANA: Person = { about: "", id: "ana", name: "Ana", role: "owner" };
+const FINANCE: DocFolder = {
+  access: { ...noAccess(), everyone: "edit" },
+  createdAt: 1,
+  createdBy: "person:ana",
+  id: "f1",
+  name: "Finance",
+  needsApproval: false,
+  parentId: null,
+  privateTo: null,
+  rule: "",
+};
+const INVOICES: DocFolder = {
+  ...FINANCE,
+  access: null,
+  id: "f2",
+  name: "Invoices",
+  parentId: "f1",
+};
+const MARCH: DocFolder = { ...INVOICES, id: "f3", name: "March" };
+const IN_INVOICES: DocFolder = { ...MARCH, parentId: "f2" };
+const FILE: Doc = {
+  catalogedAt: null,
+  createdAt: 1,
+  createdBy: "person:ana",
+  filing: null,
+  folderId: "f2",
+  hash: "",
+  id: "d1",
+  kind: "text",
+  name: "notes.txt",
+  officialVersion: null,
+  origin: {},
+  routineId: null,
+  size: 1,
+  status: null,
+  statusAt: null,
+  statusBy: null,
+  statusNote: "",
+  summary: "",
+  trashedAt: null,
+  updatedAt: 1,
+  updatedBy: "person:ana",
+  version: 1,
+};
+const treeOf = (folders: DocFolder[], docs: Doc[] = []): DocsTree => ({
+  can: Object.fromEntries(folders.map((folder) => [folder.id, "edit"])),
+  dates: [],
+  docs,
+  folders,
+  forAll: [],
+});
+const POSTGRES: Method[] = [
+  "docDecide",
+  "docFolderRemove",
+  "docFolderSave",
+  "docs",
+  "inbox",
+];
+const EMPTY_FIRST = "Empty the folder before deleting it.";
+
+let root: Root;
+// The page of the folder Invoices, with its menu open.
+const openMenu = async (tree: DocsTree): Promise<void> => {
+  documents = async () => tree;
+  await store.start();
+  store.navigate({ folder: "f2", kind: "documents" });
+  await act(async () => {
+    root.render(
+      <>
+        <DocumentsView />
+        <Dialogs />
+      </>
+    );
+  });
+  await act(async () => {
+    document
+      .querySelector<HTMLButtonElement>('[aria-label="More folder options"]')!
+      .click();
+  });
+};
+// Someone else changes the documents, and the page hears of it and reads them again.
+const change = async (answer: () => Promise<DocsTree>): Promise<void> => {
+  documents = answer;
+  await act(async () => {
+    say({ type: "docs" });
+  });
+};
+const button = (label: string): HTMLButtonElement | undefined =>
+  [...document.querySelectorAll("button")].find(
+    (b) => b.textContent.trim() === label
+  );
+const click = async (label: string): Promise<void> => {
+  await act(async () => {
+    button(label)!.click();
+  });
+};
+// An item is picked before the page reads what changed.
+const pickThen = async (
+  label: string,
+  settle: (answer: Deferred<DocsTree>) => void
+): Promise<void> => {
+  const answer = deferred<DocsTree>();
+  await openMenu(treeOf([FINANCE, INVOICES]));
+  await change(async () => await answer.promise);
+  await click(label);
+  await act(async () => {
+    settle(answer);
+  });
+};
+const question = (): Element | null => document.querySelector(".modal");
+const told = (): string[] =>
+  store
+    .getState()
+    .toasts.filter((t) => t.leaving !== true)
+    .map((t) => t.text);
+
+beforeEach(() => {
+  asked.mockClear();
+  opening = {
+    agents: [],
+    approvals: [],
+    artifacts: [],
+    browsers: [],
+    computers: [],
+    connectors: [],
+    conversations: [],
+    inbox: { approvals: [], questions: [] },
+    memories: [],
+    messages: [],
+    people: [ANA],
+    postgres: {
+      agents: { manage: true, service: "available" },
+      methods: POSTGRES,
+    },
+    routines: [],
+    settings: { language: "en", theme: "system", workspaceName: "Ana" },
+    skills: [],
+    you: "ana",
+  };
+  root = createRoot(document.querySelector("#root")!);
+});
+afterEach(async () => {
+  await act(async () => {
+    // A question outlives the page it was asked on: one left open would show in the next test.
+    button("Cancel")?.click();
+  });
+  await act(async () => {
+    root.unmount();
+  });
+  for (const { id } of store.getState().toasts) {
+    store.dismissToast(id);
+  }
+});
+
+describe("when the folder changes with its menu open", () => {
+  it("asks to delete it by its new name", async () => {
+    await openMenu(treeOf([FINANCE, INVOICES]));
+    // The old name can be another folder's by now: what goes is still the one the menu was opened on.
+    await change(async () =>
+      treeOf([
+        FINANCE,
+        { ...INVOICES, name: "Receipts" },
+        { ...MARCH, name: "Invoices" },
+      ])
+    );
+    await click("Delete folder");
+    expect(question()?.textContent).toContain('Delete the folder "Receipts"?');
+    expect(question()?.textContent).not.toContain("Invoices");
+    await act(async () => {
+      question()!.querySelector<HTMLButtonElement>(".btn--danger")!.click();
+    });
+    expect(asked.mock.calls).toStrictEqual([["docFolderRemove", { id: "f2" }]]);
+  });
+
+  it.each([
+    { tree: treeOf([FINANCE, INVOICES], [FILE]), what: "a file" },
+    { tree: treeOf([FINANCE, INVOICES, IN_INVOICES]), what: "a folder" },
+  ])("asks to empty it first once it has $what", async ({ tree }) => {
+    await openMenu(treeOf([FINANCE, INVOICES]));
+    await change(async () => tree);
+    await click("Delete folder");
+    expect(question()).toBeNull();
+    expect(told()).toStrictEqual([EMPTY_FIRST]);
+  });
+
+  it.each([
+    { tree: treeOf([FINANCE, INVOICES], [FILE]), what: "file" },
+    { tree: treeOf([FINANCE, INVOICES, IN_INVOICES]), what: "folder" },
+  ])("asks to delete it once its only $what left", async ({ tree }) => {
+    await openMenu(tree);
+    await change(async () => treeOf([FINANCE, INVOICES]));
+    await click("Delete folder");
+    expect(question()?.textContent).toContain('Delete the folder "Invoices"?');
+    expect(told()).toStrictEqual([]);
+  });
+
+  it("opens to rename with its new name", async () => {
+    await openMenu(treeOf([FINANCE, INVOICES]));
+    await change(async () =>
+      treeOf([FINANCE, { ...INVOICES, name: "Receipts" }])
+    );
+    await click("Rename folder");
+    expect(question()?.querySelector("input")?.value).toBe("Receipts");
+  });
+});
+
+describe("when approval changes with the menu open", () => {
+  const ASKING = { ...INVOICES, needsApproval: true };
+
+  it("does what the menu said, also when someone else just did it", async () => {
+    await openMenu(treeOf([FINANCE, INVOICES]));
+    await change(async () => treeOf([FINANCE, ASKING]));
+    await click("Ask for approval in this folder");
+    expect(asked.mock.calls).toStrictEqual([
+      ["docFolderSave", { id: "f2", needsApproval: true }],
+    ]);
+  });
+
+  it("doesn't say that it stopped once the folder above asks", async () => {
+    await openMenu(treeOf([FINANCE, ASKING]));
+    await change(async () =>
+      treeOf([{ ...FINANCE, needsApproval: true }, ASKING])
+    );
+    await click("Stop asking for approval");
+    expect(asked.mock.calls).toStrictEqual([
+      ["docFolderSave", { id: "f2", needsApproval: false }],
+    ]);
+    expect(told()).toStrictEqual([]);
+  });
+});
+
+describe("when the folder leaves with its menu open", () => {
+  it("closes the menu with the page", async () => {
+    await openMenu(treeOf([FINANCE, INVOICES]));
+    await change(async () => treeOf([FINANCE]));
+    expect(button("Delete folder")).toBeUndefined();
+  });
+});
+
+describe("when it is picked while the page still reads the change", () => {
+  it("asks by the new name", async () => {
+    await pickThen("Delete folder", ({ resolve }) => {
+      resolve(treeOf([FINANCE, { ...INVOICES, name: "Receipts" }]));
+    });
+    expect(question()?.textContent).toContain('Delete the folder "Receipts"?');
+  });
+
+  it("asks nothing about a folder that is gone", async () => {
+    await pickThen("Delete folder", ({ resolve }) => {
+      resolve(treeOf([FINANCE]));
+    });
+    expect(question()).toBeNull();
+    expect(told()).toStrictEqual([]);
+  });
+
+  it("asks nothing once the person left the page", async () => {
+    await pickThen("Delete folder", ({ resolve }) => {
+      store.navigate({ folder: "f1", kind: "documents" });
+      resolve(treeOf([FINANCE, INVOICES]));
+    });
+    expect(question()).toBeNull();
+  });
+
+  it("opens to rename with the new name", async () => {
+    await pickThen("Rename folder", ({ resolve }) => {
+      resolve(treeOf([FINANCE, { ...INVOICES, name: "Receipts" }]));
+    });
+    expect(question()?.querySelector("input")?.value).toBe("Receipts");
+  });
+
+  it("asks nothing when the documents can't be read, and says so", async () => {
+    await pickThen("Delete folder", ({ reject }) => {
+      reject(new Error("The server didn't answer."));
+    });
+    expect(question()).toBeNull();
+    expect(told()).toStrictEqual([
+      "I couldn't delete the folder. The server didn't answer.",
+    ]);
+  });
+});
+
+describe("once the question is open", () => {
+  it("stays as the person read it", async () => {
+    await openMenu(treeOf([FINANCE, INVOICES]));
+    await click("Delete folder");
+    await change(async () =>
+      treeOf([FINANCE, { ...INVOICES, name: "Receipts" }], [FILE])
+    );
+    expect(question()?.textContent).toContain('Delete the folder "Invoices"?');
+  });
+});

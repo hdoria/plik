@@ -431,6 +431,25 @@ describe("the attachment of an answer", () => {
     expect(long.text.endsWith("…\n```")).toBeTruthy();
   });
 
+  it("gives what was written too for when there is no room for the file", async () => {
+    const { file, text, withoutFile } = await madeFile(
+      asked("xlsx"),
+      "a,b\n1,2",
+      whole
+    );
+    expect(file).toBeDefined();
+    expect(text).toBe("Here it is.");
+    expect(withoutFile).toBe(
+      `${L("core.postgresMadeFiles.noRoom")}\n\n\`\`\`\na,b\n1,2\n\`\`\``
+    );
+    const long = await madeFile(asked("docx"), "a ".repeat(400), {
+      cut: false,
+      limit: 300,
+    });
+    expect(long.withoutFile?.length).toBeLessThanOrEqual(300);
+    expect(long.withoutFile?.endsWith("…")).toBeTruthy();
+  });
+
   it("says something in the installation's language when the model said nothing", async () => {
     setLang("pt");
     const { text } = await madeFile(

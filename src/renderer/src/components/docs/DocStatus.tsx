@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import type { Doc, DocsTree } from '../../../../shared/docs'
+import { stopHeldKey } from '../../held-key'
 import { ownClick } from '../../repeat-click'
 import { call } from '../../rpc'
 import { toast } from '../../store'
@@ -59,7 +60,7 @@ function AskChanges({ busy, onSend, onCancel }: { busy: boolean; onSend: (note: 
         onChange={(e) => setNote(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Escape') onCancel()
-          else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && ready) (e.preventDefault(), onSend(note.trim()))
+          else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (ready || busy)) (e.preventDefault(), ready && !e.repeat && onSend(note.trim()))
         }}
       />
       <div className="dc-ask-changes__acts">
@@ -81,6 +82,8 @@ export function DecideRow({ doc, lead, extra, bare }: { doc: Doc; lead?: ReactNo
   const [busy, setBusy] = useState(false)
   const askBtn = useRef<HTMLButtonElement>(null)
   const back = useRef(false)
+  // The note opens where the focus goes, and closing it gives the focus back: the Enter that did it may still be down.
+  const pressedOn = useRef(new Map<string, EventTarget>())
   // Closing the note (Cancel, Esc or a sent request) gives the focus back to "Pedir ajuste".
   useEffect(() => {
     if (!asking && back.current) (back.current = false, askBtn.current?.focus())
@@ -100,7 +103,7 @@ export function DecideRow({ doc, lead, extra, bare }: { doc: Doc; lead?: ReactNo
     )
   }
   return (
-    <div className={`dc-decide ${bare ? 'dc-decide--bare' : ''}`}>
+    <div className={`dc-decide ${bare ? 'dc-decide--bare' : ''}`} onKeyDownCapture={(e) => { stopHeldKey(e, pressedOn.current) }}>
       <div className="dc-decide__row">
         {lead && <p>{lead}</p>}
         <span className="dc-decide__acts">

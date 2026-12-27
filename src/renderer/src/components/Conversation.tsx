@@ -192,7 +192,7 @@ import { ReplyRows } from './ReplyRows'
 import { WebPages, WebSearches } from './WebPages'
 import { useAgentsOff } from '../agents-off'
 import { useAgentsWithComputer } from '../agents-with-computer'
-import { filesWords, stands, useFilesChoice } from '../files-choice'
+import { filesReach, filesWords, stands, useFilesChoice } from '../files-choice'
 import { agentIds, searchesWeb, useSearchChoice } from '../search-choice'
 import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
@@ -4541,6 +4541,12 @@ function useInSight(field: RefObject<HTMLElement | null>, selector: string | und
   return seen
 }
 
+// Enter still held may be the press that opened this conversation, on a draft not read again yet, or that picked someone
+// in the list of @: only a new one sends. In that list (`listed`), only a new Enter or Tab picks. With the list closed,
+// Shift+Enter goes on breaking the line.
+const isStillHeld = ({ key, repeat, shiftKey }: Pick<KeyboardEvent, 'key' | 'repeat' | 'shiftKey'>, listed: boolean): boolean =>
+  repeat && (key === 'Enter' ? listed || !shiftKey : listed && key === 'Tab')
+
 // `threadId`: it answers in the thread that message started, not in the conversation.
 // `tools`: a screen's own control in the bar (the Tuca's model, on his builder screen), in place of the hint.
 // notice: one quiet line tucked above the field (a computer its agent uses is off).
@@ -4706,9 +4712,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const options: { key: string; handle: string; agent?: Agent; person?: Person }[] = [...agentOptions.map((a) => ({ key: a.id, handle: a.handle, agent: a })), ...personOptions.map((x) => ({ key: x.person.id, handle: x.handle, person: x.person }))]
   const outsiders = mention && !pgChannel ? allAgents.filter((a) => !members.includes(a) && a.handle.startsWith(mention.query.toLowerCase())) : []
   const agentsOff = useAgentsOff()
-  // On PostgreSQL, with an agent that answers: the person may send this message's pictures and PDFs to the agents it
-  // calls, only by choosing so, each message (src/shared/agent-files.ts), and any file when all of them have a computer
-  // to open it on. The server decides what goes; this only offers it.
+  // On PostgreSQL, with an agent that answers: the person may send this message's pictures, PDFs and documents to the
+  // agents it calls, only by choosing so, each message (src/shared/agent-files.ts), and any file when all of them have a
+  // computer to open it on. The server decides what goes; this only offers it.
   const callsWith = (typed: string): Agent[] => {
     if (isDm || plainPair || pair) {
       return isDm ? members.slice(0, 1) : []
@@ -4725,12 +4731,13 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const callees = onPostgres() ? callsWith(text) : []
   const calleeIds = callees.map((a) => a.id).join(' ')
   const [computing, computingNow] = useAgentsWithComputer(callees.length > 0 && images.length > 0)
-  const allOn = (ids: readonly string[]): boolean => callees.length > 0 && callees.every((a) => ids.includes(a.id))
-  const onComputers = allOn(computing)
-  const shareable = agentsOff === undefined && callees.length > 0 && images.some((a) => onComputers || !isFile(a) || /\.pdf$/i.test(a.name))
-  const offered = { any: onComputers, items: images, to: calleeIds }
+  const withOne = (ids: readonly string[]): string[] => callees.filter((a) => ids.includes(a.id)).map((a) => a.id)
+  const reachOf = (items: typeof images, ids: readonly string[]) => filesReach(items.map((a) => ({ name: a.name, picture: !isFile(a) })), withOne(ids).length, callees.length)
+  const reach = reachOf(images, computing)
+  const shareable = agentsOff === undefined && callees.length > 0 && reach !== undefined
+  const offered = { items: images, reach: reach ?? 'seen' as const, there: withOne(computing).join(' '), to: calleeIds }
   const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared, refused: filesRefused } = useFilesChoice({ draft, text }, shareable, offered)
-  const words = filesWords(onComputers, callees.length)
+  const words = filesWords(offered.reach, withOne(computing).length)
   // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts).
   const searchers = callees.filter(searchesWeb)
   const { choose: chooseSearch, chosen: searches, sent: searchSent } = useSearchChoice({ draft, files: shareFiles, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
@@ -4789,8 +4796,8 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     if (uploading || leaving) return
     const now = draft.read()
     // What was chosen on the screen, if what would go now is still the same.
-    const agreed = shareFiles && stands(offered, { any: allOn(computingNow()), items: now.items, to: callsWith(now.text).map((a) => a.id).join(' ') })
-    const leave = agreed ? { any: offered.any, refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
+    const agreed = shareFiles && stands(offered, { items: now.items, reach: reachOf(now.items, computingNow()) ?? 'seen', there: withOne(computingNow()).join(' '), to: callsWith(now.text).map((a) => a.id).join(' ') })
+    const leave = agreed ? { any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
     // Agreed for who gets it now, and never beside files.
     const searchWeb = searches && leave === undefined && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
@@ -4919,6 +4926,10 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
                 return
               }
               if (e.key === 'Escape' && voice !== 'idle') return voiceControls.cancel()
+              if (isStillHeld(e, options.length > 0)) {
+                e.preventDefault()
+                return
+              }
               if (mention && options.length > 0) {
                 if (e.key === 'ArrowDown') return (e.preventDefault(), setActive((active + 1) % options.length))
                 if (e.key === 'ArrowUp') return (e.preventDefault(), setActive((active - 1 + options.length) % options.length))

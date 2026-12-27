@@ -1,10 +1,14 @@
 // The text of an agents file, written and read without a database
 // (docs/agent-transfer.md). Writing names each field that goes, so a column added
-// to an agent or a skill later stays home until someone adds it here. Reading
-// takes the file for what it is, text from anywhere: each value passes the rules
-// an agent made here does, and nothing in it is a path, an id or an address.
-import { AGENT_FILE } from "../../shared/agent-transfer";
-import type { AgentFileLeft } from "../../shared/agent-transfer";
+// to an agent, a skill, a channel or a routine later stays home until someone adds
+// it here. Reading takes the file for what it is, text from anywhere: each value
+// passes the rules of what is made here, and nothing in it is a path, an id or an
+// address.
+import { AGENT_FILE, AGENT_FILE_STAYS } from "../../shared/agent-transfer";
+import type {
+  AgentFileLeft,
+  AgentFileStays,
+} from "../../shared/agent-transfer";
 import {
   AGENT_LIMITS,
   AgentRefusal,
@@ -15,16 +19,27 @@ import {
 import type { AgentLook, AgentRecord } from "../../shared/agents";
 import { L } from "../../shared/lang";
 import { cleanName } from "../../shared/names";
-import type { Skill } from "../../shared/types";
+import { CHANNEL_ANSWERS, channelName } from "../../shared/types";
+import type {
+  ChannelAnswers,
+  RoutineInput,
+  Schedule,
+  Skill,
+} from "../../shared/types";
 import { isRecord } from "../ai/service";
 import { identityOf } from "./agent-identity";
 import type { Identity } from "./agent-identity";
 import { Refusal } from "./refusal";
+import { cleanRoutine } from "./routine-rules";
 import { skillName, skillRecipe } from "./skills";
 
 const FORMAT = "popos-agents";
+// The second one adds the routines and the channels. A file with neither is still
+// of the first, which an installation from before them reads.
 const VERSION = 1;
+const TEAM_VERSION = 2;
 const FILE_FIELDS = ["agents", "format", "skills", "version"];
+const TEAM_FIELDS = [...FILE_FIELDS, "channels", "routines"];
 const AGENT_FIELDS = [
   "effort",
   "handle",
@@ -34,6 +49,28 @@ const AGENT_FIELDS = [
   "role",
 ];
 const SKILL_FIELDS = ["agents", "body", "description", "name"];
+const CHANNEL_FIELDS = [
+  "agents",
+  "answers",
+  "label",
+  "lead",
+  "name",
+  "threads",
+  "topic",
+];
+const ROUTINE_FIELDS = [
+  "agent",
+  "channel",
+  "name",
+  "prompt",
+  "schedule",
+  "shared",
+];
+const SCHEDULE_FIELDS = ["date", "days", "monthDay", "once", "time", "times"];
+// The most a channel here has of each (rpc-shapes.ts).
+const CHANNEL_TEXT = { label: 200, topic: 500 } as const;
+// Times that no rule refuses, to tell what is wrong with a routine.
+const DAILY: Schedule = { days: [0], time: "00:00" };
 const IDENTITY = ["effort", "instructions", "look", "role"] as const;
 const FALLBACK_HANDLE = "agent";
 
@@ -49,10 +86,45 @@ export interface FileAgent extends Identity {
 // `agents`: keys, one at least.
 export type FileSkill = Pick<Skill, "agents" | "body" | "description" | "name">;
 
+// `key`: what the file's routines call it by. `agents` and `lead`: keys. The lead
+// is one of the agents.
+export interface FileChannel {
+  agents: string[];
+  answers?: ChannelAnswers;
+  key: string;
+  label: string;
+  lead?: string;
+  name: string;
+  threads: boolean;
+  topic: string;
+}
+
+// `agent` and `channel`: keys. The agent is one of the channel's. Without a
+// channel, it answers in the private conversation.
+export interface FileRoutine {
+  agent: string;
+  channel?: string;
+  name: string;
+  prompt: string;
+  schedule: Schedule;
+  shared: boolean;
+}
+
+// `left`: what the file has that an import may not bring. `stays`: what of its
+// routines and channels can't come, whoever asks.
 export interface AgentsRead {
   agents: FileAgent[];
+  channels: FileChannel[];
   left: AgentFileLeft[];
+  routines: FileRoutine[];
   skills: FileSkill[];
+  stays: AgentFileStays[];
+}
+
+// One that stays: what its list calls it, and why.
+export interface Staying {
+  name: string;
+  why: AgentFileStays["why"];
 }
 
 const refuse = (
@@ -73,13 +145,70 @@ const badAgent = (n: number, part: string): never =>
   refuse("core.agentTransfer.badAgent", { n, part });
 const badSkill = (n: number, part: string): never =>
   refuse("core.agentTransfer.badSkill", { n, part });
+const badChannel = (n: number, part: string): never =>
+  refuse("core.agentTransfer.badChannel", { n, part });
+const badRoutine = (n: number, part: string): never =>
+  refuse("core.agentTransfer.badRoutine", { n, part });
 
 export const tooMany = (): never =>
   refuse("core.agentTransfer.tooMany", {
     agents: AGENT_FILE.agents,
     skills: AGENT_FILE.skills,
   });
+export const tooMuchTeam = (): never =>
+  refuse("core.agentTransfer.tooMuchTeam", {
+    channels: AGENT_FILE.channels,
+    routines: AGENT_FILE.routines,
+  });
 export const tooLong = (): never => refuse("shared.agentTransfer.tooLong");
+
+// By reason, in the order of the list, each name once.
+export const stayingBy = (all: readonly Staying[]): AgentFileStays[] =>
+  AGENT_FILE_STAYS.flatMap((why) => {
+    const names = all.filter((one) => one.why === why).map(({ name }) => name);
+    return names.length === 0 ? [] : [{ names: [...new Set(names)], why }];
+  });
+
+// What may have been written on several lines, on one.
+const oneLine = (value: unknown): string =>
+  typeof value === "string"
+    ? cleanName(seenText(value).replaceAll(/\s+/gu, " "))
+    : "";
+
+// A routine's name, request and times by the rule of one made here, or nothing
+// when it breaks it. The rest of that rule is of a person and a place, asked when
+// they are known. It is off, so a date that passed is no reason to refuse it. The
+// name is measured as it is read, which can make it longer: one that fits here and
+// wouldn't fit there stays, instead of having the whole file refused.
+export function routineWork(
+  name: unknown,
+  prompt: unknown,
+  schedule: unknown
+): Pick<RoutineInput, "name" | "prompt" | "schedule"> | undefined {
+  if (typeof prompt !== "string" || !isRecord(schedule)) {
+    return undefined;
+  }
+  try {
+    const clean = cleanRoutine(
+      {
+        agentId: "agent",
+        conversationId: "conversation",
+        enabled: false,
+        name: oneLine(name),
+        prompt: seenText(prompt),
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the rule checks each part of it
+        schedule: schedule as unknown as Schedule,
+      },
+      0
+    );
+    return { name: clean.name, prompt: clean.prompt, schedule: clean.schedule };
+  } catch (error) {
+    if (error instanceof Refusal) {
+      return undefined;
+    }
+    throw error;
+  }
+}
 
 // ---------- Writing ----------
 
@@ -95,12 +224,37 @@ const lookToFile = ({
   ...(customColor === undefined ? {} : { customColor }),
 });
 
+const scheduleToFile = ({
+  date,
+  days,
+  monthDay,
+  once,
+  time,
+  times,
+}: Schedule): Schedule => ({
+  ...(date === undefined ? {} : { date }),
+  days,
+  ...(monthDay === undefined ? {} : { monthDay }),
+  ...(once === undefined ? {} : { once }),
+  time,
+  ...(times === undefined ? {} : { times }),
+});
+
+interface FileTeam {
+  channels: readonly FileChannel[];
+  routines: readonly FileRoutine[];
+}
+const NO_FILE_TEAM: FileTeam = { channels: [], routines: [] };
+
 // `skills`: with the ids of their agents, or none when every agent has them. The
 // file says which of its own agents use each, and nothing of the others.
+// `team`: channels and routines of these agents, by their handles.
 export function writeAgentFile(
   agents: readonly AgentRecord[],
-  skills: readonly FileSkill[]
+  skills: readonly FileSkill[],
+  team: FileTeam = NO_FILE_TEAM
 ): string {
+  const hasTeam = team.channels.length + team.routines.length > 0;
   const text = JSON.stringify(
     {
       agents: agents.map((a) => ({
@@ -111,7 +265,32 @@ export function writeAgentFile(
         name: a.name,
         role: a.role ?? "",
       })),
+      ...(hasTeam
+        ? {
+            channels: team.channels.map((ch) => ({
+              agents: ch.agents,
+              ...(ch.answers === undefined ? {} : { answers: ch.answers }),
+              label: ch.label,
+              ...(ch.lead === undefined ? {} : { lead: ch.lead }),
+              name: ch.key,
+              threads: ch.threads,
+              topic: ch.topic,
+            })),
+          }
+        : {}),
       format: FORMAT,
+      ...(hasTeam
+        ? {
+            routines: team.routines.map((r) => ({
+              agent: r.agent,
+              ...(r.channel === undefined ? {} : { channel: r.channel }),
+              name: r.name,
+              prompt: r.prompt,
+              schedule: scheduleToFile(r.schedule),
+              shared: r.shared,
+            })),
+          }
+        : {}),
       skills: skills.map((k) => ({
         agents: agents
           .filter((a) => k.agents.length === 0 || k.agents.includes(a.id))
@@ -120,7 +299,7 @@ export function writeAgentFile(
         description: k.description,
         name: k.name,
       })),
-      version: VERSION,
+      version: hasTeam ? TEAM_VERSION : VERSION,
     },
     null,
     2
@@ -163,11 +342,12 @@ const parsed = (text: string): Record<string, unknown> => {
   return isRecord(value) ? value : broken();
 };
 
-const checkVersion = (version: unknown): void => {
-  if (version === VERSION) {
+// `last`: the newest that this kind of file has.
+const checkVersion = (version: unknown, last: number): void => {
+  if (version === VERSION || version === last) {
     return;
   }
-  if (typeof version === "number" && version > VERSION) {
+  if (typeof version === "number" && version > last) {
     refuse("core.agentTransfer.newer");
   }
   broken();
@@ -186,9 +366,13 @@ const onlyFields = (
       });
 };
 
-const listOf = (value: unknown, most: number): unknown[] => {
+const listOf = (
+  value: unknown,
+  most: number,
+  over: () => never = tooMany
+): unknown[] => {
   const list = Array.isArray(value) ? value : broken();
-  return list.length > most ? tooMany() : list;
+  return list.length > most ? over() : list;
 };
 
 const oneName = (value: unknown): string =>
@@ -253,6 +437,100 @@ const skillFrom = (
   });
 };
 
+// What a channel says of itself, on one line each.
+const channelText = (
+  value: Record<string, unknown>
+): Pick<FileChannel, "label" | "topic"> => ({
+  label: cut(oneLine(value.label), CHANNEL_TEXT.label),
+  topic: cut(oneLine(value.topic), CHANNEL_TEXT.topic),
+});
+
+const answersOf = (value: unknown): ChannelAnswers | undefined =>
+  CHANNEL_ANSWERS.find((one) => one === value);
+
+function channelFrom(
+  value: unknown,
+  n: number,
+  keys: ReadonlySet<string>
+): FileChannel {
+  const ch = onlyFields(value, CHANNEL_FIELDS);
+  const key = typeof ch.name === "string" ? ch.name : badChannel(n, "name");
+  const name = channelName(key) || badChannel(n, "name");
+  for (const part of ["label", "topic"] as const) {
+    if (typeof ch[part] !== "string") {
+      badChannel(n, part);
+    }
+  }
+  const threads =
+    typeof ch.threads === "boolean" ? ch.threads : badChannel(n, "threads");
+  const agents = [...new Set(listOf(ch.agents, AGENT_FILE.agents))].map(
+    (agent) =>
+      typeof agent === "string" && keys.has(agent)
+        ? agent
+        : badChannel(n, "agents")
+  );
+  const answers = answersOf(ch.answers);
+  if (ch.answers !== undefined && answers === undefined) {
+    badChannel(n, "answers");
+  }
+  const lead = agents.find((agent) => agent === ch.lead);
+  if ((answers === "lead") !== (lead !== undefined) || ch.lead !== lead) {
+    badChannel(n, "lead");
+  }
+  return {
+    agents,
+    ...(answers === undefined ? {} : { answers }),
+    key,
+    ...channelText(ch),
+    ...(lead === undefined ? {} : { lead }),
+    name,
+    threads,
+  };
+}
+
+function routineFrom(
+  value: unknown,
+  n: number,
+  keys: ReadonlySet<string>,
+  channels: readonly FileChannel[]
+): FileRoutine {
+  const r = onlyFields(value, ROUTINE_FIELDS);
+  const agent =
+    typeof r.agent === "string" && keys.has(r.agent)
+      ? r.agent
+      : badRoutine(n, "agent");
+  const channel = channels.find(
+    ({ agents, key }) => key === r.channel && agents.includes(agent)
+  );
+  if (r.channel !== undefined && channel === undefined) {
+    badRoutine(n, "channel");
+  }
+  // Only a channel has routines of its own.
+  const shared =
+    typeof r.shared === "boolean" && !(r.shared && channel === undefined)
+      ? r.shared
+      : badRoutine(n, "shared");
+  const schedule = isRecord(r.schedule)
+    ? r.schedule
+    : badRoutine(n, "schedule");
+  onlyFields(schedule, SCHEDULE_FIELDS);
+  // One part at a time, to say which one is wrong.
+  if (routineWork(r.name, "Work.", DAILY) === undefined) {
+    badRoutine(n, "name");
+  }
+  if (routineWork(r.name, r.prompt, DAILY) === undefined) {
+    badRoutine(n, "prompt");
+  }
+  const work =
+    routineWork(r.name, r.prompt, schedule) ?? badRoutine(n, "schedule");
+  return {
+    agent,
+    ...(channel === undefined ? {} : { channel: channel.key }),
+    ...work,
+    shared,
+  };
+}
+
 const checkOnce = (names: string[], key: string): void => {
   const twice = names.find((name, i) => names.indexOf(name) !== i);
   if (twice !== undefined) {
@@ -260,13 +538,20 @@ const checkOnce = (names: string[], key: string): void => {
   }
 };
 
+// What only someone who is shown it may bring.
+const teamLeft = (routines: boolean, channels: boolean): AgentFileLeft[] => [
+  ...(routines ? (["routines"] as const) : []),
+  ...(channels ? (["channels"] as const) : []),
+];
+
 function readOwn(text: string): AgentsRead {
   const raw = parsed(text);
   if (raw.format !== FORMAT) {
     refuse("core.agentTransfer.notOne");
   }
-  checkVersion(raw.version);
-  const file = onlyFields(raw, FILE_FIELDS);
+  checkVersion(raw.version, TEAM_VERSION);
+  const hasTeam = raw.version === TEAM_VERSION;
+  const file = onlyFields(raw, hasTeam ? TEAM_FIELDS : FILE_FIELDS);
   const agents = listOf(file.agents, AGENT_FILE.agents).map((a, i) =>
     agentFrom(a, i + 1)
   );
@@ -283,7 +568,24 @@ function readOwn(text: string): AgentsRead {
       ? badSkill(i + 1, "agents")
       : skillFrom(k, i + 1, of);
   });
-  return { agents, left: [], skills };
+  const channels = hasTeam
+    ? listOf(file.channels, AGENT_FILE.channels, tooMuchTeam).map((ch, i) =>
+        channelFrom(ch, i + 1, keys)
+      )
+    : [];
+  const routines = hasTeam
+    ? listOf(file.routines, AGENT_FILE.routines, tooMuchTeam).map((r, i) =>
+        routineFrom(r, i + 1, keys, channels)
+      )
+    : [];
+  return {
+    agents,
+    channels,
+    left: teamLeft(routines.length > 0, channels.length > 0),
+    routines,
+    skills,
+    stays: [],
+  };
 }
 
 // ---------- Tucano's team file ----------
@@ -362,9 +664,95 @@ const tucanoLeft = (
   return left.flatMap(([what, there]) => (there ? [what] : []));
 };
 
+// Its channels, by the rules of the ones made here. One that breaks them stays, by
+// its name, and refuses nothing else of the file.
+function tucanoChannels(
+  listed: unknown[],
+  keys: ReadonlySet<string>,
+  staying: Staying[]
+): FileChannel[] {
+  const channels: FileChannel[] = [];
+  for (const [i, value] of listed.entries()) {
+    const ch = isRecord(value) ? value : {};
+    const key = typeof ch.name === "string" ? ch.name : "";
+    const name = channelName(key);
+    if (
+      name === "" ||
+      channels.length === AGENT_FILE.channels ||
+      channels.some((other) => other.key === key)
+    ) {
+      staying.push({ name: `#${quoted(key) || i + 1}`, why: "unfit" });
+    } else {
+      const members = listIn(ch.members);
+      channels.push({
+        agents: [...keys].filter((agent) => members.includes(agent)),
+        key,
+        ...channelText(ch),
+        name,
+        threads: false,
+      });
+    }
+  }
+  return channels;
+}
+
+// One of its routines, or nothing for one that breaks the rules here.
+function tucanoRoutine(
+  r: Record<string, unknown>,
+  keys: ReadonlySet<string>,
+  channels: readonly FileChannel[]
+): FileRoutine | undefined {
+  const agent = typeof r.agent === "string" ? r.agent : "";
+  const channel = channels.find(({ key }) => r.where === `#${key}`);
+  const work = routineWork(r.name, r.prompt, r.schedule);
+  return work === undefined ||
+    !keys.has(agent) ||
+    (r.where !== "dm" && channel === undefined)
+    ? undefined
+    : {
+        agent,
+        ...(channel === undefined ? {} : { channel: channel.key }),
+        ...work,
+        shared: false,
+      };
+}
+
+// Its channels and routines. A routine that starts from outside stays: its address
+// and its secret are of the installation it was made in.
+function tucanoTeam(
+  team: Record<string, unknown>,
+  keys: ReadonlySet<string>
+): Pick<AgentsRead, "channels" | "routines" | "stays"> {
+  const staying: Staying[] = [];
+  const channels = tucanoChannels(listIn(team.channels), keys, staying);
+  const routines: FileRoutine[] = [];
+  for (const [i, value] of listIn(team.routines).entries()) {
+    const r = isRecord(value) ? value : {};
+    const triggered = r.trigger !== undefined && r.trigger !== null;
+    const routine =
+      triggered || routines.length === AGENT_FILE.routines
+        ? undefined
+        : tucanoRoutine(r, keys, channels);
+    if (routine === undefined) {
+      staying.push({
+        name: quoted(oneLine(r.name)) || String(i + 1),
+        why: triggered ? "trigger" : "unfit",
+      });
+    } else {
+      // There, an agent posts in a channel it isn't one of. Here it has to be.
+      const channel = channels.find(({ key }) => key === routine.channel);
+      if (channel !== undefined && !channel.agents.includes(routine.agent)) {
+        channel.agents.push(routine.agent);
+      }
+      routines.push(routine);
+    }
+  }
+  return { channels, routines, stays: stayingBy(staying) };
+}
+
 function readTucano(json: string): AgentsRead {
   const team = parsed(json);
-  checkVersion(team.version);
+  checkVersion(team.version, VERSION);
   const listed = listOf(team.agents, AGENT_FILE.agents);
   const agents = listed.map((a, i) => tucanoAgent(a, i + 1));
   const keys = agents.map((a) => a.key);
@@ -383,7 +771,12 @@ function readTucano(json: string): AgentsRead {
         : [skillFrom(described ? k : { ...k, description: k.name }, i + 1, of)];
     }
   );
-  return { agents, left: tucanoLeft(team, listed.filter(isRecord)), skills };
+  return {
+    agents,
+    left: tucanoLeft(team, listed.filter(isRecord)),
+    skills,
+    ...tucanoTeam(team, new Set(keys)),
+  };
 }
 
 // What a file holds, or a Refusal that says what is wrong with it.
@@ -414,6 +807,10 @@ export function readAgentFile(file: string): AgentsRead {
   checkOnce(
     read.skills.map((k) => k.name),
     "core.agentTransfer.sameSkill"
+  );
+  checkOnce(
+    read.channels.map((ch) => ch.key),
+    "core.agentTransfer.sameChannel"
   );
   return read;
 }

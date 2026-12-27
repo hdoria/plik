@@ -201,6 +201,14 @@
   gap: 10px;
   overflow-wrap: anywhere;
 }
+.agent-transfer__team {
+  display: grid;
+  gap: 12px;
+  margin: 8px 0 14px;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
 .agent-transfer__text summary {
   padding: 6px 0;
   color: var(--text-2);

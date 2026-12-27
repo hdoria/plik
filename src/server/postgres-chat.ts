@@ -35,7 +35,7 @@ import { documentReader, linkReader, readersWaitOn, serverReadings } from './doc
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
-import { paramsError } from '../shared/rpc-shapes'
+import { paramsError, withoutNulls } from '../shared/rpc-shapes'
 import { expireQuestions } from '../core/postgres/agent-questions'
 import { dismissJoinedNotice, inboxFor } from '../core/postgres/inbox'
 import { readNotices } from '../core/postgres/notices-to-read'
@@ -241,7 +241,7 @@ const PHONE_WAIT_MS = 40_000
 const LAST_ANSWERS_MS = 2000
 
 export class PostgresChatPages {
-  // Cap file parsing across documents and wiki uploads together.
+  // Cap file parsing across documents, wiki uploads and what is sent to agents together.
   readonly extractDocument = documentReader()
   private readonly skills: ReturnType<typeof serveSkills>
   private readonly routines: ReturnType<typeof serveRoutines>
@@ -316,6 +316,7 @@ export class PostgresChatPages {
       ...(o.agents?.computers ? { computers: o.agents.computers } : {}),
       // A reader of its own: the wiki's links and the pages agents open don't wait for each other.
       readPage: o.agents?.readPage ?? linkReader(),
+      extract: this.extractDocument,
       search: o.agents?.search,
       receiptFailed: (e) => this.log('reply-receipt', e),
       fileFailed: (e) => {
@@ -964,10 +965,12 @@ export class PostgresChatPages {
     }
   }
 
-  private async answer(person: Person, method: string, params: unknown, device?: string): Promise<unknown> {
+  private async answer(person: Person, method: string, sent: unknown, device?: string): Promise<unknown> {
     if (this.stopping) throw new Error('Server shutting down')
-    const answer = this.methods.get(method as Method)
+    const asked = method as Method
+    const answer = this.methods.get(asked)
     if (!answer) return Promise.reject(new Refusal(`${method} is not available on PostgreSQL yet`))
+    const params = withoutNulls(asked, sent)
     // The HTTP call has already returned 204. Drain its work before releasing the database.
     const pending = Promise.resolve().then(() => answer({ person, params, now: Date.now(), stopped: this.stopped.signal, ...(device !== undefined ? { device } : {}) }))
     this.active.add(pending)
