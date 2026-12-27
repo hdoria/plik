@@ -27,6 +27,7 @@ import { serviceFor } from "../src/core/ai/providers";
 import type { Transport } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
+import type { AttachmentRoom } from "../src/core/postgres/attachment-room";
 import { PostgresChannels } from "../src/core/postgres/channels";
 import { ComputerUse } from "../src/core/postgres/computer-use";
 import { PostgresComputers } from "../src/core/postgres/computers";
@@ -186,6 +187,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       o: {
         extract?: Extract;
         limits?: Partial<AgentLimits>;
+        room?: AttachmentRoom;
         search?: PostgresWebSearch;
         with?: PostgresComputers;
       } = {}
@@ -214,6 +216,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         throw new Error("No such model");
       }
       const wired = agentChat(pool, {
+        ...(o.room === undefined ? {} : { attachmentRoom: o.room }),
         computers: o.with ?? computers,
         connectors,
         deliver: () => {},
@@ -923,6 +926,46 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // The next answer has none of them.
       await d.ask([say("Nothing more")]);
       await expect(sentFiles(d.dm.id)).resolves.toHaveLength(2);
+    }, 60_000);
+
+    it("says that they didn't go when there is no room for them", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/sums.csv", Buffer.from("city,total\n"));
+      const s = await server({ room: { person: 1024 ** 3, team: 0 } });
+      const d = await desk(s);
+      const reply = await d.ask([
+        runs("make", "sums.csv"),
+        say("The sums are attached"),
+      ]);
+      expect(reply).toMatchObject({ status: "done" });
+      await expect(sentFiles(d.dm.id)).resolves.toStrictEqual([]);
+      const { rows } = await sql.query<{ text: string }>(
+        "SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent'",
+        [d.dm.id]
+      );
+      expect(rows).toStrictEqual([
+        {
+          text: `The sums are attached\n\n${L("core.postgresMadeFiles.notKept")}`,
+        },
+      ]);
+    }, 60_000);
+
+    it("says it before the words of a cut answer, which goes on from where they end", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/sums.csv", Buffer.from("city,total\n"));
+      const s = await server({ room: { person: 1024 ** 3, team: 0 } });
+      const d = await desk(s);
+      await d.ask([
+        runs("make", "sums.csv"),
+        () => ({ end: "cut", text: "The sums are" }),
+      ]);
+      const { rows } = await sql.query<{ text: string }>(
+        "SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent'",
+        [d.dm.id]
+      );
+      expect(rows).toStrictEqual([
+        { text: `${L("core.postgresMadeFiles.notKept")}\n\nThe sums are` },
+      ]);
     }, 60_000);
 
     it("sends none when the answer never goes out", async () => {

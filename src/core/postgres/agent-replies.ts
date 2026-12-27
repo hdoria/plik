@@ -381,6 +381,17 @@ const privately = (memory: string, said: { text: string } | undefined): { backgr
 const notDone = (row: ReplyRow, refused: ProposalRefusal, found?: boolean): string =>
   row.by_routine ? routineRunNote(refused, found) : proposalRefusalNote(refused, Date.now(), found)
 
+// What an answer says when there is no room to keep its files (attachment-room.ts).
+const unkept = ({ truncated, withoutFiles }: { truncated?: boolean; withoutFiles?: string }, text: string, limit: number): string => {
+  const note = L('core.postgresMadeFiles.notKept')
+  if (withoutFiles !== undefined || truncated !== true) {
+    return withoutFiles ?? answerWithNote(text, note, limit)
+  }
+  // Cut, its words come last, as in refuseProposal.
+  const room = limit - note.length - 2
+  return `${note}\n\n${text.length > room ? `${cut(text, room - 1).text.trimEnd()}…` : text}`
+}
+
 // Files of the message in what the agent is sent, or on its computer.
 const carriesFiles = (row: Pick<ReplyRow, 'shares_any_file' | 'shares_files'>): boolean => row.shares_files || row.shares_any_file
 
@@ -2018,8 +2029,9 @@ export class AgentReplies implements ChatAgents {
         if (made.error !== undefined) {
           this.options.fileFailed?.(made.error)
         }
+        const also = missed === '' ? '' : `\n\n${missed}`
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await this.answer(row, missed === '' ? made.text : `${made.text}\n\n${missed}`, 'done', undefined, Date.now(), { file: made.file, inFile: `${JSON.stringify(state.file)}\n${outcome.text}`, reads: state.results, recalled, uses: state.uses, state })
+        await this.answer(row, made.text + also, 'done', undefined, Date.now(), { file: made.file, withoutFiles: made.withoutFile + also, inFile: `${JSON.stringify(state.file)}\n${outcome.text}`, reads: state.results, recalled, uses: state.uses, state })
       } else {
         const text = outcome.text.length > this.limits.answer ? `${cut(outcome.text, this.limits.answer - 1).text.trimEnd()}…` : outcome.text
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
@@ -2119,7 +2131,7 @@ export class AgentReplies implements ChatAgents {
   // With a question, only in their DM, and the question is written with the message. With its `state`, an answer that only
   // an edited wiki page keeps from going out says so there and goes on, for startOver. A `quiet` one passes the same
   // checks and ends without the message.
-  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean; quiet?: boolean } = {}): Promise<void> {
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean; quiet?: boolean } = {}): Promise<void> {
     const { proposal, question, state } = carries
     // It starts over once they approve the internet, and makes them then.
     const made = proposal?.tool === 'use_network' ? [] : state?.computer?.attached ?? []
@@ -2166,7 +2178,7 @@ export class AgentReplies implements ChatAgents {
     const chat = this.chat!
     const written = carries.quiet === true
       ? await endQuietly(chat, { conversationId: row.conversation_id, requestId: row.request_id }, gate, async (c) => { await ended(c, null) })
-      : (await chat.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, attachments, ...(row.thread_id ? { threadId: row.thread_id } : {}), ...(row.picked === null || row.picked === 'choosing' ? {} : { picked: row.picked }), ...(row.picked_why === null ? {} : { pickedWhy: row.picked_why }), failed: status === 'failed', asked: question !== undefined }, gate, now)) !== undefined
+      : (await chat.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, attachments, withoutFiles: unkept(carries, text, this.limits.answer), ...(row.thread_id ? { threadId: row.thread_id } : {}), ...(row.picked === null || row.picked === 'choosing' ? {} : { picked: row.picked }), ...(row.picked_why === null ? {} : { pickedWhy: row.picked_why }), failed: status === 'failed', asked: question !== undefined }, gate, now)) !== undefined
     if (!written && state?.edited === true) {
       return
     }
