@@ -210,6 +210,8 @@ const routineOf = async (
     },
   });
 
+const many = <T>(n: number, one: (i: number) => T): T[] =>
+  Array.from({ length: n }, (_, i) => one(i));
 const make = async (boss: Page, name: string): Promise<Agent> =>
   await boss.call<Agent>("createAgent", {
     instructions: `Be ${name}.`,
@@ -1460,6 +1462,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const inner = await room(boss, "partners", [faro.id], [keeper.id]);
         const hidden = await room(other, "layoffs", [faro.id], []);
         await room(boss, "of-lia", [lia.id]);
+        await boss.call("deleteConversation", {
+          id: await room(boss, "put-away", [faro.id]),
+        });
         const place = { agentId: faro.id, conversationId: sales };
         await routineOf(boss, {
           ...place,
@@ -1547,7 +1552,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(JSON.stringify(out.findings)).not.toContain("tr0ub4dor");
         const said = JSON.stringify(out);
         for (const never of [
-          /layoffs|severance|keeper|of-lia|lia\b/iu,
+          /layoffs|severance|keeper|of-lia|put-away|lia\b/iu,
           /Said in the channel|Pomar/u,
           ...[owner, keeper, member].map(({ id }) => new RegExp(id, "u")),
           ...[sales, inner, hidden, dm, faro.id].map(
@@ -1745,7 +1750,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           )
         ).resolves.toStrictEqual([
           {
-            text: L("core.agentTransfer.channelCameIn", { names: "Faro, Lia" }),
+            text: `${L("core.agentTransfer.channelCameIn", { names: "Faro, Lia" })} ${L("core.agentTransfer.channelRoutines")}`,
           },
         ]);
         // Nobody else hears a word of any.
@@ -2027,6 +2032,64 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           holder.release();
         }
       });
+
+      it("says a routine's name as the other installation reads it, and leaves what wouldn't fit", async () => {
+        const boss = await pageOf(owner);
+        const faro = await make(boss, "Faro");
+        const conversationId = await boss.call<string>("openDm", {
+          agentId: faro.id,
+        });
+        const long = `${"a".repeat(79)}…`;
+        for (const name of ["Orders…", long]) {
+          await routineOf(boss, { agentId: faro.id, conversationId, name });
+        }
+        const out = await boss.call<AgentFileExport>("exportAgents", {
+          agentIds: [faro.id],
+          routines: true,
+        });
+        expect(out.stays).toStrictEqual([{ names: [long], why: "unfit" }]);
+        await expect(
+          boss.call("previewAgentFile", { text: out.text, whole })
+        ).resolves.toMatchObject({ routines: [{ name: "Orders..." }] });
+      });
+
+      it("speaks of routines in a new channel only when one answers there", async () => {
+        const boss = await pageOf(owner);
+        await boss.call("importAgentFile", {
+          text: teamFile(
+            ["Faro"],
+            [roomIn("sales", ["faro"])],
+            [workIn("Alone", "faro")]
+          ),
+          whole,
+        });
+        await expect(
+          table("SELECT text FROM messages WHERE author_kind = 'system'")
+        ).resolves.toStrictEqual([
+          { text: L("core.agentTransfer.channelCameIn", { names: "Faro" }) },
+        ]);
+      });
+
+      it("brings as many as a file holds", async () => {
+        const boss = await pageOf(owner);
+        await expect(
+          boss.call("importAgentFile", {
+            text: teamFile(
+              ["Faro"],
+              many(AGENT_FILE.channels, (i) => roomIn(`room-${i}`, ["faro"])),
+              many(AGENT_FILE.routines, (i) =>
+                workIn(`Work ${i}`, "faro", {
+                  channel: `room-${i % AGENT_FILE.channels}`,
+                })
+              )
+            ),
+            whole,
+          })
+        ).resolves.toMatchObject({
+          channels: AGENT_FILE.channels,
+          routines: AGENT_FILE.routines,
+        });
+      }, 60_000);
 
       it("takes out no more than a file holds", async () => {
         const boss = await pageOf(owner);

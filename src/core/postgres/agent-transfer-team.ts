@@ -351,9 +351,13 @@ export async function bringTeam(
     );
     rooms.set(key, made.id);
     if (ch.agents.length > 0) {
-      const text = L("core.agentTransfer.channelCameIn", {
-        names: ch.agents.map((agent) => agentAt(agent).name).join(", "),
-      });
+      const names = ch.agents.map((agent) => agentAt(agent).name).join(", ");
+      const text = [
+        L("core.agentTransfer.channelCameIn", { names }),
+        ...(work.some(({ channel }) => channel === key)
+          ? [L("core.agentTransfer.channelRoutines")]
+          : []),
+      ].join(" ");
       const message = await systemLine(c, made.id, text, now);
       made.events.push({ event: { message, type: "message" }, to: person.id });
     }

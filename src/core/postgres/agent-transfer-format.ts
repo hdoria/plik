@@ -169,11 +169,19 @@ export const stayingBy = (all: readonly Staying[]): AgentFileStays[] =>
     return names.length === 0 ? [] : [{ names: [...new Set(names)], why }];
   });
 
+// What may have been written on several lines, on one.
+const oneLine = (value: unknown): string =>
+  typeof value === "string"
+    ? cleanName(seenText(value).replaceAll(/\s+/gu, " "))
+    : "";
+
 // A routine's name, request and times by the rule of one made here, or nothing
 // when it breaks it. The rest of that rule is of a person and a place, asked when
-// they are known. It is off, so a date that passed is no reason to refuse it.
+// they are known. It is off, so a date that passed is no reason to refuse it. The
+// name is measured as it is read, which can make it longer: one that fits here and
+// wouldn't fit there stays, instead of having the whole file refused.
 export function routineWork(
-  name: string,
+  name: unknown,
   prompt: unknown,
   schedule: unknown
 ): Pick<RoutineInput, "name" | "prompt" | "schedule"> | undefined {
@@ -186,7 +194,7 @@ export function routineWork(
         agentId: "agent",
         conversationId: "conversation",
         enabled: false,
-        name,
+        name: oneLine(name),
         prompt: seenText(prompt),
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the rule checks each part of it
         schedule: schedule as unknown as Schedule,
@@ -370,10 +378,6 @@ const listOf = (
 const oneName = (value: unknown): string =>
   typeof value === "string" ? cleanName(value) : "";
 
-// What may have been written on several lines, on one.
-const oneLine = (value: unknown): string =>
-  typeof value === "string" ? oneName(value.replaceAll(/\s+/gu, " ")) : "";
-
 // `undefined` for what an agent here could not have.
 const identityPart = (
   part: keyof Identity,
@@ -510,16 +514,15 @@ function routineFrom(
     ? r.schedule
     : badRoutine(n, "schedule");
   onlyFields(schedule, SCHEDULE_FIELDS);
-  const name = oneLine(r.name);
   // One part at a time, to say which one is wrong.
-  if (routineWork(name, "Work.", DAILY) === undefined) {
+  if (routineWork(r.name, "Work.", DAILY) === undefined) {
     badRoutine(n, "name");
   }
-  if (routineWork(name, r.prompt, DAILY) === undefined) {
+  if (routineWork(r.name, r.prompt, DAILY) === undefined) {
     badRoutine(n, "prompt");
   }
   const work =
-    routineWork(name, r.prompt, schedule) ?? badRoutine(n, "schedule");
+    routineWork(r.name, r.prompt, schedule) ?? badRoutine(n, "schedule");
   return {
     agent,
     ...(channel === undefined ? {} : { channel: channel.key }),
@@ -701,7 +704,7 @@ function tucanoRoutine(
 ): FileRoutine | undefined {
   const agent = typeof r.agent === "string" ? r.agent : "";
   const channel = channels.find(({ key }) => r.where === `#${key}`);
-  const work = routineWork(oneLine(r.name), r.prompt, r.schedule);
+  const work = routineWork(r.name, r.prompt, r.schedule);
   return work === undefined ||
     !keys.has(agent) ||
     (r.where !== "dm" && channel === undefined)
