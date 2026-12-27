@@ -327,6 +327,24 @@ describe("a way out that was taken over", () => {
     expect(one.told()).toStrictEqual([{ place: "site.test", why: "much" }]);
   });
 
+  it("says so to each call that comes once too much was sent", async () => {
+    does.read = (link) => {
+      link.write(lineOf(PLACE));
+      endless(link, Buffer.alloc(10_000));
+    };
+    open({ most: 1_000_000 });
+    const heard = await code();
+    heard.resume();
+    await once(heard, "end");
+    // Longer than between two counts, as on a busy machine.
+    does.read = (link) => {
+      setTimeout(() => {
+        link.end(lineOf(PLACE));
+      }, 350);
+    };
+    await expect(hears()).resolves.toContain("403");
+  });
+
   it("holds little of what it sends while the code reads nothing", async () => {
     let sent = 0;
     does.read = (link) => {

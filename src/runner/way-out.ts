@@ -113,6 +113,8 @@ export class WayOut {
     this.atOnce = AT_ONCE[o.out.kind];
     this.counting = setInterval(() => {
       if (this.isSpent()) {
+        // Once: those that come after are told why they go nowhere.
+        clearInterval(this.counting);
         this.cut();
       }
     }, COUNT_MS);
