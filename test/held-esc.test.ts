@@ -59,6 +59,10 @@ describe("an Esc held down", () => {
     // With nothing being composed, no other is taken for the same one.
     expect(pressAt(20)).toBeTruthy();
     expect(hears).toHaveBeenCalledTimes(3);
+    // And so with the next accent.
+    expect(pressAt(30, true)).toBeTruthy();
+    expect(pressAt(30)).toBeFalsy();
+    expect(hears).toHaveBeenCalledTimes(4);
   });
 
   it.each(["ArrowDown", "Backspace", "Enter", " ", "a"])(

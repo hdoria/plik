@@ -7,7 +7,7 @@
 //
 // On a Mac, the Esc that gives up on an accent is said twice, though pressed once: to
 // what is being composed, and then as any other Esc, at the very same time. The first
-// is the keyboard's, and each field leaves it alone. The second is for nobody.
+// is the keyboard's, for the field to leave alone. The second is for nobody.
 //
 // It has to be the first on the page to hear a key. A window (Modal), a sheet and a
 // thread pay no heed to a repeated Esc either, each on its own. A page inside this
