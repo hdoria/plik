@@ -373,6 +373,14 @@ describe('the link for several people, in Pessoas', () => {
     expect(phone.store.problem).toBe('Não pode')
   })
 
+  test('turned off with its answer lost: with the link still there it is a doubt, and no refusal', async () => {
+    const ask = await off()
+    answers.closeSharedInvite = no(true)
+    ask.onConfirm()
+    await shown()
+    expect(phone.store.problem).toBe('Não deu para saber se deu certo. Confira a lista antes de tentar de novo.')
+  })
+
   test.each([
     ['maker', /quem o criou não pode mais convidar/],
     ['person-gone', /alguém saiu, foi suspenso ou foi removido/],
@@ -465,11 +473,29 @@ describe('the open invites', () => {
     expect(only(all, 'SoftButton', 'Cancelar convite').props.enabled).toBe(true)
   })
 
+  const DOUBT = 'Não deu para saber se deu certo. Confira a lista antes de tentar de novo.'
+
+  test('cancelled with its answer lost: off the list, nothing is said', async () => {
+    answers.openInvites = [[row('A')], [row('A')], []] as unknown as Answer[]
+    answers.revokeInvite = no(true)
+    confirm(await cancel())
+    expect(texts(await shown())).toContain('Nenhum convite pendente.')
+    expect(phone.store.problem).toBeNull()
+  })
+
+  test('with the list lost too, it is a doubt', async () => {
+    answers.openInvites = [[row('A')], [row('A')], no(true)] as unknown as Answer[]
+    answers.revokeInvite = no(true)
+    confirm(await cancel())
+    await shown()
+    expect(phone.store.problem).toBe(DOUBT)
+  })
+
   test('cancelled again after a lost answer: it is closed, and no one says that nothing was cancelled', async () => {
     answers.revokeInvite = [no(true), no(false, 'not-found')]
     confirm(await cancel())
     await shown()
-    expect(phone.store.problem).toBe('Sem conexão')
+    expect(phone.store.problem).toBe(DOUBT)
     confirm(await cancel())
     await shown()
     expect(phone.store.problem).toMatch(/^Este convite já não está aberto/)

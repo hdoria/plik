@@ -12,6 +12,9 @@ export type SharedInviteBlock = "choices" | "mail" | "rights" | "unread";
 /** What the sheet shows, as of an invite for one person (InviteFace). */
 export type SharedInviteFace = "form" | "taken" | "waiting" | MadeInvite;
 
+/** How turning it off ended. `unsure`: the answer never came, and what is there now doesn't show it off, or can't be read. */
+export type TurnedOff = "done" | "unsure";
+
 /**
  * The link that lets several people in: what became of the last one, making another and turning it off. The owner's and
  * administrators' alone. The screens draw what it says; `changed` tells them to. (SharedInviteDesk.swift)
@@ -173,11 +176,12 @@ export class SharedInviteDesk {
 
   /**
    * Turns off the link on screen, and reads what became of it. A no, or an answer that never came, says nothing by itself:
-   * with no link there any more it is off. Throws it otherwise.
+   * with no link there any more it is off. Otherwise it throws the no, and a lost answer leaves it in doubt. null when one
+   * is on its way.
    */
-  async turnOff(link: SharedInvite): Promise<void> {
+  async turnOff(link: SharedInvite): Promise<TurnedOff | null> {
     if (this.closing) {
-      return;
+      return null;
     }
     const { session } = this;
     let failure: { readonly error: unknown } | null = null;
@@ -189,20 +193,24 @@ export class SharedInviteDesk {
       failure = { error };
     }
     if (session !== this.session) {
-      return;
+      return null;
     }
     if (failure === null && this.state?.link?.id === link.id) {
       this.state = this.state.off;
     }
     await this.read();
     if (session !== this.session) {
-      return;
+      return null;
     }
     this.closing = false;
     this.changed();
-    if (failure !== null && (this.lost || this.state?.link !== null)) {
+    if (failure === null || this.state?.link === null) {
+      return "done";
+    }
+    if (refused(failure.error)) {
       throw failure.error;
     }
+    return "unsure";
   }
 
   /** What became of the link, one reading at a time: an answer from before the latest news is not shown. */

@@ -72,6 +72,9 @@ function useClosedOut(close: () => void): void {
 /** The server's no in its words; anything else, an answer that can't be read. */
 const words = (e: unknown, unread = t('O servidor não devolveu o convite.')): string => (e instanceof Refusal ? e.why : unread)
 
+/** Cancelled or turned off, with no way to know if it went. */
+const doubt = (): string => t('Não deu para saber se deu certo. Confira a lista antes de tentar de novo.')
+
 const roleName = (r: InviteRole): string => (r === 'admin' ? t('Admin') : t('Membro'))
 
 const said = ({ role, about, sees, teams }: InviteSummary): string =>
@@ -454,9 +457,14 @@ export function SharedInviteCard({ rights }: { rights: InviteRights }) {
   const status = { open: t('Valendo'), full: t('Completo'), expired: t('Vencido'), stale: t('Parado') }
   const stopped = state?.ended ?? null
   const turnOff = (l: SharedInvite) =>
-    void desk.turnOff(l).catch((e) => {
-      store.problem = words(e, t('Não deu pra carregar agora.'))
-    })
+    void desk.turnOff(l).then(
+      (end) => {
+        if (end === 'unsure') store.problem = doubt()
+      },
+      (e) => {
+        store.problem = words(e, t('Não deu pra carregar agora.'))
+      },
+    )
 
   if (!rights.shares || (state === null ? !lost : state.available && link === null && stopped === null && !lost)) return null
   return (
@@ -515,6 +523,7 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
       (end) => {
         if (end === 'gone') store.problem = t('Nada foi cancelado: este convite já não está aberto. Se alguém gerou outro link pra ele, cancele o novo na lista.')
         if (end === 'closed') store.problem = t('Este convite já não está aberto. Se alguém gerou outro link pra ele, o novo está na lista.')
+        if (end === 'unsure') store.problem = doubt()
       },
       (e) => {
         store.problem = words(e, t('Não deu pra carregar agora.'))
