@@ -13,7 +13,7 @@ The runner gives agents an isolated place to run code, convert files and work on
 | `out-1`, `out-2` | Take what the code of one box sends to the internet, only with [the profile `network`](#start-the-ways-out) | One of its own each |
 | `end-1`, `end-2` | End a way out when its environment ends, only with the same profile | None |
 
-Nothing in it holds the Docker socket, and only the link has the runner's key. A box has Python with pandas, openpyxl, python-docx, pypdf, matplotlib and requests, Node, curl, LibreOffice, Poppler and SQLite. It can't install anything else while it has no network.
+Nothing in it holds the Docker socket, and only the link has the runner's key. A box has Python with pandas, openpyxl, python-docx, pypdf, matplotlib and requests, Node, curl, git, LibreOffice, Poppler and SQLite. It can't install anything else while it has no network.
 
 A box shares the kernel with the machine, so keep the machine's kernel up to date. If that is not enough for you, run the runner on a machine of its own.
 
@@ -167,7 +167,7 @@ docker compose --env-file runner.env --profile network --file deploy/runner.yaml
 | Another public address of the runner's machine or of your network | The same |
 | A redirect | It is a new connection, so it is checked as one |
 
-The programs in the box find the way out in their usual variables (`HTTPS_PROXY` and the like). curl, pip, npm, Python and Node read them. A program that doesn't has no network. Only TCP goes out: no UDP, and no ping.
+The programs in the box find the way out in their usual variables (`HTTPS_PROXY` and the like). curl, git, pip, npm, Python and Node read them. A program that doesn't has no network. Only TCP goes out: no UDP, and no ping.
 
 | Limit of an environment | Value |
 | --- | --- |
@@ -179,6 +179,7 @@ The programs in the box find the way out in their usual variables (`HTTPS_PROXY`
 | Time after the site has said it all | With `https`, 10 seconds with nothing said by the code. With plain `http`, half a second, since the one request has its answer. Then the connection is closed in the same way |
 | Time to send the head of a request | 10 seconds. The answer has no other limit of its own |
 
+- **What git reaches.** `git clone` works for a public repository over `https`. When git is sent on to another place, or a submodule is there, that is a new connection and is checked as one. A private repository fails at once, since the box has no password to give and nobody to ask. So does one over `ssh`, which the box doesn't have. A clone has to fit in [the disk of the environment](#limits), history and all. One that doesn't, or that the limit of bytes cuts, fails and leaves nothing behind. `--depth 1` brings only the last version.
 - **What isn't checked.** The way out knows the site's name and nothing of what goes over `https`. A site that serves others from the same address can take the code to one of those. Over port 443 any protocol passes, not only the web's, so someone outside can keep a live terminal in the box while a script runs.
 - **Whoever stops talking early.** A program that closes its side of the connection right after it asks, as `nc -N` does, may get a 502: the link takes it for one that left.
 - **When the list changes.** A connection already open goes on until the script ends or the environment does. The next one follows the new list.
@@ -311,7 +312,7 @@ Don't change `security_opt` to a seccomp profile that allows more than Docker's 
 
 ## The proof
 
-`test/runner-docker.test.ts` builds the images, starts the published Compose file and tries, from inside a box, to reach another container, the internet and the metadata address, with and without a way out, to become another user, to stop the box, and to use up its memory, processes and disk. It does the same from inside a way out, ends one in the middle of a download, swaps what is in its folder, and fills one with programs that refuse to end before the next environment. It runs in CI on two kernels. To run it here:
+`test/runner-docker.test.ts` builds the images, starts the published Compose file and tries, from inside a box, to reach another container, the internet and the metadata address, with and without a way out, to become another user, to stop the box, and to use up its memory, processes and disk. It does the same from inside a way out, ends one in the middle of a download, swaps what is in its folder, and fills one with programs that refuse to end before the next environment. It also clones with git, from a place it may not reach, past the disk and past the limit of bytes. It runs in CI on two kernels. To run it here:
 
 ```sh
 RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
