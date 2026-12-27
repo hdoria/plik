@@ -285,7 +285,11 @@ export function BoardPage(): ReactNode {
     try {
       return await call('saveTask', { task })
     } catch (e) {
-      toast(e instanceof Error ? e.message : L('ui.board.couldntSaveTheTask'))
+      // Leaving a field saves it, and so does the click that left it: refused twice, it is said once.
+      const why = e instanceof Error ? e.message : L('ui.board.couldntSaveTheTask')
+      if (!getState().toasts.some((said) => said.text === why && said.leaving !== true)) {
+        toast(why)
+      }
       return undefined
     }
   }

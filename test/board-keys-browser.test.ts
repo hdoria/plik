@@ -964,6 +964,24 @@ describe.skipIf(!browser)("the keys of the board", () => {
       });
     });
 
+    it.each([".bd-go", ".bd-c-title"])(
+      "says once that the words could not be saved, with a click as slow as a person's on %s",
+      async (part) => {
+        await visit("pg", async (page) => {
+          await page.evaluate(() => {
+            window.board?.refuse("Not now", "saveTask");
+          });
+          await write(page, "buy", WORDS);
+          await page.locator(`${WATER} ${part}`).click({ delay: 100 });
+          await saysNotSaved(page);
+          await isWritten(page, "buy");
+          await expect(
+            page.evaluate(() => window.board?.said())
+          ).resolves.toStrictEqual(["Not now"]);
+        });
+      }
+    );
+
     it("is none with S, and the words stay", async () => {
       await visit("pg", async (page) => {
         await page.evaluate(() => {
