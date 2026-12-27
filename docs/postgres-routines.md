@@ -105,7 +105,7 @@ Each keeps the rules it has when a person asks for it. So a to-do and a document
 - **The same checks as the text.** While the agent writes the file, someone who loses access, a source that goes, or a routine that is [changed, turned off or deleted](#changed-while-it-runs) ends the run with neither the message nor the file. If a wiki page it read is edited, the run [starts over](postgres-agents.md#a-page-edited-meanwhile). If the server stops, there is no file, and the agent's note says that the run was interrupted.
 - **Nothing new, no file.** A run that finds [nothing new](#a-run-with-nothing-new) ends without a message and without a file. One that already called for the file doesn't end quietly.
 - **Room.** Each file counts in [the team's room for files](server.md#sending-files-and-retrying-a-message) and, in a DM, in its owner's too. A routine makes one at every run, and nothing deletes the old ones by itself. With no room left the run doesn't fail: its message says so and brings the text written for the file, as far as a message holds.
-- **A new attempt** at a routine's answer makes no file, like any other new attempt.
+- **A new attempt** at a routine's answer makes no file, like any other new attempt, and neither does a run with no time left for one. The agent is [told so](postgres-agents.md#files-the-agent-makes).
 
 ## A run with nothing new
 

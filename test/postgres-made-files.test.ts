@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import type { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -30,9 +31,11 @@ import {
   FILE_TOOL,
   MADE_BEFORE_RULE,
   MADE_FILES,
+  NO_FILE_RULE,
   writingRule,
 } from "../src/shared/agent-made-files";
 import { AGENT_LIMITS, routineFailureNote } from "../src/shared/agents";
+import type { AgentLimits } from "../src/shared/agents";
 import { noAccess } from "../src/shared/docs";
 import { L, setLang } from "../src/shared/lang";
 import type { Message, RoutineInput } from "../src/shared/types";
@@ -68,6 +71,14 @@ const Sent = z.object({
 type Body = z.infer<typeof Sent>;
 type Step = () => unknown;
 
+// An answer the service stopped halfway.
+class CutShort {
+  readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
 let serial = 0;
 const says = (text: string) => ({
   content: [{ text, type: "output_text" }],
@@ -100,6 +111,10 @@ const looksUp = (name: string, args: object) => {
   };
 };
 const opensPage = () => looksUp("wiki_read", { page: PAGE });
+const slowly = async () => {
+  await delay(100);
+  return opensPage();
+};
 const names = (body: Body | undefined): string[] =>
   body?.tools?.map((tool) => tool.name) ?? [];
 
@@ -118,12 +133,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let nears = 0;
 
     // The server, as it starts: `steps` are what the model answers next, then "Done." for ever.
-    const start = async (): Promise<void> => {
+    const start = async (limits: Partial<AgentLimits> = {}): Promise<void> => {
       const service = openAiService(
         { TUCANO_OPENAI_API_KEY: "sk-test-not-a-real-key-0000" },
         async (_url, init) => {
           bodies.push(Sent.parse(JSON.parse(init.body)));
           const out = await (steps.shift() ?? (() => says("Done.")))();
+          if (out instanceof CutShort) {
+            const cut = { output: [says(out.text)], status: "incomplete" };
+            return {
+              json: async () => await Promise.resolve(cut),
+              status: 200,
+            };
+          }
           return {
             json: async () =>
               await Promise.resolve({
@@ -142,7 +164,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         fileFailed: (error) => {
           failures.push(error);
         },
-        limits: { timeoutMs: 5000 },
+        limits: { timeoutMs: 5000, ...limits },
         revocations: revocationsOf(alpha),
         roomNear: () => {
           nears += 1;
@@ -208,11 +230,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await server.replies.idle();
         await server.chat.idle();
       };
-      const ask = async (conversationId = dm, text = "Make me a file") => {
-        await answerRpc(server.chat, { id: actor }, "sendMessage", {
-          conversationId,
-          text,
-        });
+      // Its last answer, once all of them ended.
+      const latest = async () => {
         await settle();
         const { rows } = await pool.query<{
           id: string;
@@ -228,6 +247,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           throw new Error("No reply");
         }
         return reply;
+      };
+      const ask = async (conversationId = dm, text = "Make me a file") => {
+        await answerRpc(server.chat, { id: actor }, "sendMessage", {
+          conversationId,
+          text,
+        });
+        return await latest();
       };
       // What the agent said there, oldest first, as this person reads it.
       const said = async (
@@ -247,7 +273,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
         return rows[0]?.id ?? "";
       };
-      return { actor, agent, ask, dm, running, said, settle };
+      return { actor, agent, ask, dm, latest, running, said, settle };
     };
 
     // Every file kept in the conversation, whoever reads it.
@@ -325,6 +351,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         output: FILE_CALLED,
         type: "function_call_output",
       });
+      // Neither hears that no file goes.
+      expect(first?.instructions).not.toContain(NO_FILE_RULE);
+      expect(second?.instructions).not.toContain(NO_FILE_RULE);
       const { rows } = await pool.query(
         "SELECT tool, status FROM reply_receipts WHERE reply_id = $1 ORDER BY round",
         [reply.id]
@@ -738,6 +767,89 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         title: PAGE,
       });
     };
+
+    describe("when it isn't offered one", () => {
+      const PLACES = ["a DM", "a channel", "a routine"] as const;
+      const WHYS = ["another try", "the rest of it", "no time left"] as const;
+      // Room for a file in the first round, and none for one after `slowly`.
+      const LITTLE = { timeoutMs: 5000, workMs: 10_050 };
+
+      it.each(PLACES.flatMap((place) => WHYS.map((why) => ({ place, why }))))(
+        "tells the agent that no file goes, in $place with $why",
+        async ({ place, why }) => {
+          await edit("seven calls wait");
+          serial += 1;
+          const handle = `no-file-${serial}`;
+          const d = await setup(handle);
+          await server.agents.update(owner, d.agent.id, { wiki: "read" });
+          if (why === "no time left") {
+            await server.replies.stop();
+            await start(LITTLE);
+          }
+          const prompt = "Give me the open calls as a spreadsheet";
+          const asks = {
+            "a DM": async () => await d.ask(d.dm, prompt),
+            "a channel": async () => {
+              const id = await new PostgresChannels(
+                pool,
+                server.chat
+              ).createChannel(
+                { id: owner },
+                { name: handle, people: [d.actor] }
+              );
+              return await d.ask(id, `@${handle} ${prompt}`);
+            },
+            "a routine": async () => {
+              const { id } = await new PostgresRoutines(pool).save(d.actor, {
+                agentId: d.agent.id,
+                conversationId: d.dm,
+                enabled: true,
+                name: "Calls",
+                prompt,
+                schedule: { days: [1], time: "09:00" },
+                scope: "me",
+              });
+              await server.chat.runRoutine({ id: d.actor }, id);
+              return await d.latest();
+            },
+          };
+          steps = [
+            {
+              "another try": () => says(""),
+              "no time left": slowly,
+              "the rest of it": () => new CutShort("The calls are"),
+            }[why],
+          ];
+          const { id } = await asks[place]();
+          if (why === "another try") {
+            await server.replies.retry(d.actor, id);
+          } else if (why === "the rest of it") {
+            await server.replies.continue(d.actor, id);
+          }
+          await expect(d.latest()).resolves.toMatchObject({ status: "done" });
+
+          expect(bodies).toHaveLength(2);
+          const [offered, last] = bodies;
+          expect(names(offered)).toContain(FILE_TOOL);
+          expect(offered?.instructions).not.toContain(NO_FILE_RULE);
+          expect(names(last)).toStrictEqual([]);
+          expect(last?.instructions).toContain(NO_FILE_RULE);
+        },
+        60_000
+      );
+
+      it("says so after what it is told of its earlier files, which it can't make again there", async () => {
+        const { actor, ask, dm, latest } = await setup("no-file-again");
+        steps = [() => makes(), () => says("The plan"), () => says("")];
+        await ask();
+        const { id } = await ask(dm, "Now shorter");
+        await server.replies.retry(actor, id);
+        await expect(latest()).resolves.toMatchObject({ status: "done" });
+        const told = bodies.at(-1)?.instructions.split(MADE_BEFORE_RULE);
+        expect(told).toHaveLength(2);
+        expect(told?.[1]).toContain(NO_FILE_RULE);
+      }, 60_000);
+    });
 
     describe("in a routine", () => {
       const QUIET = "Nothing new.";

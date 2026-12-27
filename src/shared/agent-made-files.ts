@@ -111,3 +111,8 @@ export const FILE_CALLED = "Accepted. What goes in the file comes next.";
 
 // What goes with the instructions once the agent attached files to its earlier answers in the conversation.
 export const MADE_BEFORE_RULE = `You attached files to earlier answers here, and you can't open them again, except one that came along with this message. To change any other, make it again in full from what this conversation says, and ask for what is missing. Never say a file is attached without calling ${FILE_TOOL}, or attaching it from your computer when you have one.`;
+
+// What goes with the instructions of a round that isn't offered the tool, when no file goes with the answer by another
+// way either: another attempt, or no time left to make one. It comes after the rule above, and holds over it.
+export const NO_FILE_RULE =
+  "\nNo file goes with this answer: you can't make one for it or attach one to it now, nor change one from before, whatever is said above. If they asked for a file and you have what goes in it, say in their language that this answer has no file, and write that in the message instead. Never say that a file is attached to this answer or on its way.";
