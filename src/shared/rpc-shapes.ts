@@ -479,18 +479,22 @@ const EITHER: Partial<Record<Method, [string[], string[]]>> = {
   setChannelPeople: [['people'], ['add', 'remove']]
 }
 
-// What limits a call: whom an invite is for and what they see, the copy a change was made on, the card or the file
-// meant. Left out, the call checks less or reaches more, so null there is a value someone lost, and it is refused.
+// What limits a call: whom an invite is for and what they see, the copy a change was made on, the card, the file or the
+// folder meant, whether a folder asks for approval, a secret. Left out, the call checks less or reaches more, so null
+// there is a value someone lost, and it is refused.
 const NEVER_NULL: Partial<Record<Method, string[]>> = {
   addFromStore: ['version'],
   applyProposal: ['index'],
+  connectCompanySignIn: ['clientSecret'],
   createInvite: ['email', 'access'],
   createSharedInvite: ['access'],
   dismissProposal: ['index'],
   docAddVersion: ['audience'],
   docAsk: ['folderId', 'docId'],
+  docFolderSave: ['id', 'needsApproval'],
   docRestoreVersion: ['expectedVersion', 'folderId', 'audience'],
   invitePerson: ['email', 'access'],
+  renewInvite: ['email'],
   reviewFromStore: ['version'],
   undoProposal: ['index'],
   wikiRemove: ['expectedHash'],

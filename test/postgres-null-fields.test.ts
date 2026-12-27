@@ -223,7 +223,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(page.body.trim()).toBe("Plums.");
     }, 60_000);
 
-    it("refuses it where it would open an invite to anyone or delete a page unread", async () => {
+    it("refuses it where it would open an invite to anyone, ask for no approval or delete a page unread", async () => {
       const made = await invitesIn(pool);
       await expect(
         boss.call("invitePerson", { access: null, role: "member" })
@@ -235,6 +235,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         boss.call("invitePerson", { email: null, role: "member" })
       ).rejects.toThrow("(email)");
       await expect(invitesIn(pool)).resolves.toBe(made);
+
+      const folder = { name: "Contracts", parentId: null, rule: "" };
+      await expect(
+        boss.call("docFolderSave", { ...folder, needsApproval: null })
+      ).rejects.toThrow("(needsApproval)");
 
       await boss.call("wikiSave", { body: "Pears.", title: "Orchard" });
       for (const call of [
