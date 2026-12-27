@@ -130,6 +130,12 @@ Nothing changes on the server before **Save**, which is there on every tab while
 
 Whoever goes to another screen before the answer is told there: a note at the bottom names the agent, says why and leads back to it. The page then shows the reason beside what is still to save, until that is changed, discarded or saved again. The reason goes with the account and with the agent. It doesn't last through a reload, unlike what is still to save. The app reloads by itself when its line to the server comes back, so a save whose answer was lost with that line has no note, and what it sent may still show as not saved. If the agent's page is closed to them by the time of the answer, the note doesn't name the agent and has no way back.
 
+### Two people on the same agent
+
+`was` holds the fields a call changes, as the agent came to whoever changes them. The server compares each one with what is there now and writes in one transaction. If someone else changed one of them, it writes nothing, not even the other fields, and refuses with the code `changed`, which says nothing of the agent. Changes to different fields go through together, and so does the same change sent twice, by whoever never got the first answer. Turning the web off takes the search away with it, so a call that does it may also say what it had read of `webSearch`. A field without its `was`, from a page or an app from before this, goes over whatever is there. A field the server doesn't know is left out, and one of the wrong kind is refused with `invalid`.
+
+Its channels need none of this. Each one is a call of its own, [`setChannelMembers` with who comes in and who goes out](postgres-channels.md#fixed-agents), applied to whoever is in the channel by then.
+
 The address of an archived agent shows it as it is, with the button to reactivate it.
 
 The page adds no server method. It asks what the other screens ask, so the server applies the same access rules:
@@ -669,7 +675,7 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | `createAgent({ name, handle?, role?, look?, instructions?, wiki?, ai?, testing? })` | Makes an agent, [in test](#testing-before-the-team-sees-it) with `testing: true` | `manage_agents` |
 | `releaseAgent({ id })` | Releases an agent in test to the team. On a released one it changes nothing | `manage_agents` |
 | `draftAgent({ job, ai? })` | Writes instructions, a role and suggested accesses from a description, and saves nothing | `manage_agents` |
-| `updateAgent({ id, name?, handle?, role?, look?, instructions?, wiki?, web?, webSearch?, ai? })` | Changes what the call names. `look: null` goes back to the color from its ID | `manage_agents`; `web` and `webSearch`, the owner or an administrator |
+| `updateAgent({ id, was?, name?, handle?, role?, look?, effort?, instructions?, wiki?, web?, webSearch?, ai? })` | Changes what the call names. `look: null` goes back to the color from its ID. `was`: what the page had [read of those fields](#two-people-on-the-same-agent) | `manage_agents`; `web` and `webSearch`, the owner or an administrator |
 | `webSearch({})`, `setWebSearchKey({ key })`, `checkWebSearchKey({})`, `removeWebSearchKey({})` | Reads, puts, checks and takes away the key agents [search the web](#searching-the-web) with | Owner or administrator |
 | `archiveAgent({ id, archived })` | Archives a visible agent with `true`, restores it with `false` | `manage_agents` |
 | `deleteAgent({ id })` | Permanently deletes an archived agent, keeping its authorship | Owner or administrator |

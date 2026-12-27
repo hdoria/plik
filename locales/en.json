@@ -3281,6 +3281,7 @@
   "server.postgresAgents.notFound": "That agent is not available.",
   "server.postgresAgents.nameTaken": "That name or handle is already in use.",
   "server.postgresAgents.archiveFirst": "Archive the agent before deleting it.",
+  "server.postgresAgents.changed": "This changed after you opened the page. Nothing was saved. See what it is now and save again.",
   "server.postgresAgents.invalid": "That request is not valid.",
   "server.postgresAgents.noSearch": "An agent searches the web only while it may read web pages and there is a search key here. One of the two is missing now.",
   "server.postgresAgents.tooLong": "That is too long.",
