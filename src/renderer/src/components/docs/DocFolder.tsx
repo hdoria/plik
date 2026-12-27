@@ -6,7 +6,7 @@ import { approvalNeeded, effectiveAccess } from '../../../../shared/doc-access'
 import type { DocFolder, DocsTree } from '../../../../shared/docs'
 import { call } from '../../rpc'
 import { onPostgres, serves } from '../../served'
-import { amAdmin, navigate, toast, useStore } from '../../store'
+import { amAdmin, getState, navigate, toast, useStore } from '../../store'
 import { message } from '../Invite'
 import { confirmDialog, ContextMenu, type MenuItem, type MenuState } from '../Dialogs'
 import { Modal } from '../Modal'
@@ -26,7 +26,8 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
   const [menu, setMenu] = useState<MenuState>(null)
   const [naming, setNaming] = useState(false)
   const [access, setAccess] = useState(false)
-  const [renaming, setRenaming] = useState(false)
+  // The name it has as the window to change it opens.
+  const [renaming, setRenaming] = useState<string | null>(null)
   const [dropping, setDropping] = useState(0)
   const [query, setQuery] = useState('')
   const asking = useAsk({ folder })
@@ -57,13 +58,23 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
   }
   // Only a folder the person can change and that isn't a personal root gets the menu.
   const canMenu = may && !(folder.privateTo && !folder.parentId)
-  // The open menu keeps this from when it opened, and someone else may have renamed, filled, emptied, moved or deleted
-  // the folder since: it is read again. Gone: the page says so, and there is nothing to ask.
+  // The open menu keeps its items from when it opened, and someone else may have renamed, filled, emptied, moved or
+  // deleted the folder since: what is picked there reads it again.
+  const renameFolder = async (): Promise<void> => {
+    try {
+      setRenaming(folderOf(await treeNow(), folder.id)?.name ?? null)
+    } catch {
+      // The page says that the documents couldn't be read.
+      setRenaming(null)
+    }
+  }
   const removeFolder = async (): Promise<void> => {
     try {
       const latest = await treeNow()
       const now = folderOf(latest, folder.id)
-      if (!now) {
+      const { view } = getState()
+      // Gone, and the page says so; or the person left the page meanwhile, and the question would come up on another.
+      if (!now || view?.kind !== 'documents' || view.folder !== now.id) {
         return
       }
       if (docsIn(latest, now.id).length || childFolders(latest, now.id).length) {
@@ -82,31 +93,39 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
   }
   // Owner and admins: a folder asks for approval of what the agents keep in it. When a folder above already asks,
   // this one follows it (even if it is set here too), so there is nothing to switch here.
-  const fromAbove = (): boolean => {
+  const fromAbove = (now: DocsTree): boolean => {
     const seen = new Set<string>()
-    for (let id: string | null = folder.parentId; id && !seen.has(id); ) {
+    for (let id = folderOf(now, folder.id)?.parentId ?? null; id && !seen.has(id); ) {
       seen.add(id)
-      const f = tree.folders.find((x) => x.id === id)
+      const f = now.folders.find((x) => x.id === id)
       if (!f || f.privateTo) return false
       if (f.needsApproval) return true
       id = f.parentId
     }
     return false
   }
+  const switchApproval = async (on: boolean): Promise<void> => {
+    try {
+      // A folder above began to ask while the menu was open: nothing to switch here any more, and the page says so.
+      if (fromAbove(await treeNow())) {
+        return
+      }
+      await call('docFolderSave', { id: folder.id, needsApproval: on })
+      toast(onPostgres()
+        ? (on ? L('ui.docs.docFolder.approvalOn') : L('ui.docs.docFolder.approvalOff'))
+        : on ? L('ui.docs.docFolder.doneWhatAgentsSaveHereNow') : L('ui.docs.docFolder.doneWhatAgentsSaveHereNo'))
+    } catch (e) {
+      toast(`${L('ui.docs.docFolder.iCouldntChangeThat')} ${message(e)}`.trim())
+    }
+  }
   const approvalItem = (): MenuItem[] => {
-    if (!admin || !serves('docDecide') || folder.privateTo || fromAbove()) return []
+    if (!admin || !serves('docDecide') || folder.privateTo || fromAbove(tree)) return []
     const on = folder.needsApproval
     return [
       {
         label: on ? L('ui.docs.docFolder.stopAskingForApproval') : L('ui.docs.docFolder.askForApprovalInThisFolder'),
         icon: 'check' as const,
-        onClick: () =>
-          void call('docFolderSave', { id: folder.id, needsApproval: !on }).then(
-            () => toast(onPostgres()
-              ? (on ? L('ui.docs.docFolder.approvalOff') : L('ui.docs.docFolder.approvalOn'))
-              : on ? L('ui.docs.docFolder.doneWhatAgentsSaveHereNo') : L('ui.docs.docFolder.doneWhatAgentsSaveHereNow')),
-            (e: unknown) => toast(`${L('ui.docs.docFolder.iCouldntChangeThat')} ${message(e)}`.trim())
-          )
+        onClick: () => { void switchApproval(!on) }
       }
     ]
   }
@@ -146,7 +165,7 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
             <span className="chip dc-chip">{L('ui.docs.docFolder.readOnly')}</span>
           )}
           {canMenu && (
-            <button className="icon-btn" title={L('ui.docs.docFolder.moreFolderOptions')} aria-label={L('ui.docs.docFolder.moreFolderOptions')} onClick={(e) => setMenu(menuAt(e, [{ label: L('ui.docs.docFolder.renameFolder'), icon: 'edit' as const, onClick: () => setRenaming(true) }, ...approvalItem(), { label: L('ui.docs.docFolder.deleteFolder'), icon: 'trash' as const, danger: true, onClick: () => void removeFolder() }]))}>
+            <button className="icon-btn" title={L('ui.docs.docFolder.moreFolderOptions')} aria-label={L('ui.docs.docFolder.moreFolderOptions')} onClick={(e) => setMenu(menuAt(e, [{ label: L('ui.docs.docFolder.renameFolder'), icon: 'edit' as const, onClick: () => { void renameFolder() } }, ...approvalItem(), { label: L('ui.docs.docFolder.deleteFolder'), icon: 'trash' as const, danger: true, onClick: () => { void removeFolder() } }]))}>
               <Icon name="more" size={16} />
             </button>
           )}
@@ -233,18 +252,18 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
       <input ref={input} type="file" multiple hidden accept={ACCEPT} onChange={(e) => (keep([...(e.target.files ?? [])]), (e.target.value = ''))} />
       {actions.dialogs}
       {naming && <NameDialog title={L('ui.docs.docFolder.newFolderInName', { name: folder.name })} label={L('ui.docs.docFolder.folderName')} confirm={L('ui.docs.docFolder.createFolder')} onSubmit={newFolder} onClose={() => setNaming(false)} />}
-      {renaming && (
+      {renaming !== null && (
         <NameDialog
           title={L('ui.docs.docFolder.renameFolder')}
           label={L('ui.docs.docFolder.folderName')}
-          initial={folder.name}
+          initial={renaming}
           confirm={L('ui.docs.docFolder.rename')}
           onSubmit={async (name) => {
             // Only the name in the save: the folder keeps its place, what it is for and who sees it, as they are by then.
             await call('docFolderSave', { id: folder.id, name })
             toast(L('ui.docs.docFolder.renamed'))
           }}
-          onClose={() => setRenaming(false)}
+          onClose={() => setRenaming(null)}
         />
       )}
       {access && (admin ? <DocAccessDialog folder={folder} tree={tree} onClose={() => setAccess(false)} /> : <AccessInfo folder={folder} words={words} onClose={() => setAccess(false)} />)}

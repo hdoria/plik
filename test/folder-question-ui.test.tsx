@@ -1,6 +1,7 @@
-// What Documents asks before deleting a folder goes by the folder of now. Its open menu keeps what it had when it opened,
-// and someone else can rename the folder, put something in it, empty it or take it away before the person picks. The
-// page, its menu, its question and the store are the real ones; only the server is simulated.
+// What the menu of a folder in Documents does goes by the folder of now, the question before deleting it above all. An
+// open menu keeps what it had when it opened, and someone else can rename the folder, put something in it, empty it or
+// take it away before the person picks. The page, its menu, its question and the store are the real ones; only the
+// server is simulated.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -133,6 +134,7 @@ const treeOf = (folders: DocFolder[], docs: Doc[] = []): DocsTree => ({
   forAll: [],
 });
 const POSTGRES: Method[] = [
+  "docDecide",
   "docFolderRemove",
   "docFolderSave",
   "docs",
@@ -176,14 +178,15 @@ const click = async (label: string): Promise<void> => {
     button(label)!.click();
   });
 };
-// Deleting is picked before the page reads what changed.
+// An item is picked before the page reads what changed.
 const pickThen = async (
+  label: string,
   settle: (answer: Deferred<DocsTree>) => void
 ): Promise<void> => {
   const answer = deferred<DocsTree>();
   await openMenu(treeOf([FINANCE, INVOICES]));
   await change(async () => await answer.promise);
-  await click("Delete folder");
+  await click(label);
   await act(async () => {
     settle(answer);
   });
@@ -285,6 +288,29 @@ describe("when the folder changes with its menu open", () => {
   });
 });
 
+describe("when approval changes with the menu open", () => {
+  const ASKING = { ...INVOICES, needsApproval: true };
+
+  it("does what the menu said, also when someone else just did it", async () => {
+    await openMenu(treeOf([FINANCE, INVOICES]));
+    await change(async () => treeOf([FINANCE, ASKING]));
+    await click("Ask for approval in this folder");
+    expect(asked.mock.calls).toStrictEqual([
+      ["docFolderSave", { id: "f2", needsApproval: true }],
+    ]);
+  });
+
+  it("doesn't say that it stopped once the folder above asks", async () => {
+    await openMenu(treeOf([FINANCE, ASKING]));
+    await change(async () =>
+      treeOf([{ ...FINANCE, needsApproval: true }, ASKING])
+    );
+    await click("Stop asking for approval");
+    expect(asked).not.toHaveBeenCalled();
+    expect(told()).toStrictEqual([]);
+  });
+});
+
 describe("when the folder leaves with its menu open", () => {
   it("closes the menu with the page", async () => {
     await openMenu(treeOf([FINANCE, INVOICES]));
@@ -295,22 +321,37 @@ describe("when the folder leaves with its menu open", () => {
 
 describe("when it is picked while the page still reads the change", () => {
   it("asks by the new name", async () => {
-    await pickThen(({ resolve }) => {
+    await pickThen("Delete folder", ({ resolve }) => {
       resolve(treeOf([FINANCE, { ...INVOICES, name: "Receipts" }]));
     });
     expect(question()?.textContent).toContain('Delete the folder "Receipts"?');
   });
 
   it("asks nothing about a folder that is gone", async () => {
-    await pickThen(({ resolve }) => {
+    await pickThen("Delete folder", ({ resolve }) => {
       resolve(treeOf([FINANCE]));
     });
     expect(question()).toBeNull();
     expect(told()).toStrictEqual([]);
   });
 
+  it("asks nothing once the person left the page", async () => {
+    await pickThen("Delete folder", ({ resolve }) => {
+      store.navigate({ folder: "f1", kind: "documents" });
+      resolve(treeOf([FINANCE, INVOICES]));
+    });
+    expect(question()).toBeNull();
+  });
+
+  it("opens to rename with the new name", async () => {
+    await pickThen("Rename folder", ({ resolve }) => {
+      resolve(treeOf([FINANCE, { ...INVOICES, name: "Receipts" }]));
+    });
+    expect(question()?.querySelector("input")?.value).toBe("Receipts");
+  });
+
   it("asks nothing when the documents can't be read, and says so", async () => {
-    await pickThen(({ reject }) => {
+    await pickThen("Delete folder", ({ reject }) => {
       reject(new Error("The server didn't answer."));
     });
     expect(question()).toBeNull();
