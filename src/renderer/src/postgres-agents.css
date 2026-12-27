@@ -460,10 +460,18 @@
 .agent-page__pick .toggle {
   flex: none;
 }
+/* A level takes the room its longest text needs. Where that leaves the name less than this, it goes under the name. */
+.agent-page__pick:has(select) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.agent-page__pick:has(select) > .agent-page__pick-name {
+  flex-basis: 100px;
+}
 .agent-page__pick select {
   flex: none;
   width: auto;
-  max-width: 60%;
+  max-width: 100%;
   min-height: 44px;
   margin-block: 6px;
 }
