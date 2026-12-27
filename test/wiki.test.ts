@@ -149,8 +149,9 @@ describe('the agents and the wiki', () => {
   })
 
   it('splits a long page for the search without parting, losing or repeating an emoji', () => {
-    // A part has 1500 characters: the emoji starts a little before, at and after its last place.
-    for (let at = 1495; at < 1503; at += 1) {
+    // A part has 1500 characters, and the page is kept with a line break before its body: the emoji ends before the
+    // cut, right at it, falls in it and starts after it. Farther than this, the cut would part one of the words.
+    for (let at = 1496; at < 1500; at += 1) {
       const w = fresh()
       w.save({ title: 'Longa', body: `${'a '.repeat(700)}${'b'.repeat(at - 1404)} fim😀 reforma ${'c '.repeat(600)}`, ...by })
       const found = ['fim', 'reforma'].map((q) => w.search(q)[0]!.snippet).join('')
