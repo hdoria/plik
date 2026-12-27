@@ -173,7 +173,6 @@ vi.mock("../../screens/Team", () =>
 );
 vi.mock("../../screens/Chats", () => named("ChatsScreen"));
 vi.mock("../../screens/More", () => named("MoreScreen"));
-vi.mock("../../screens/Advanced", () => ({}));
 vi.mock("../../screens/AgentPanels", () => named("SummarySheet"));
 vi.mock("../../screens/AgentTest", () => named("AgentInTest"));
 vi.mock("../../screens/AiAccounts", () => ({}));

@@ -103,7 +103,7 @@ describe('trying the looks on', () => {
     expect(document.querySelector('.looks-stage')!.textContent).toContain('vendas')
     expect(document.querySelector('.looks-stage')!.textContent).toContain('Lia')
     expect(document.querySelector('.looks-stage')!.textContent).not.toContain('ana:bia')
-    expect(document.querySelectorAll('.looks .skins__one')).toHaveLength(8)
+    expect(document.querySelectorAll('.looks .skins__one')).toHaveLength(9)
     await click(document.querySelectorAll('.looks .skins__one')[6]!)
     expect(worn()).toBe('olinda')
     expect(button('Ficar com Olinda')).toBeTruthy()

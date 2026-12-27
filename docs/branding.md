@@ -62,6 +62,8 @@ BRAND_DIR/
 | `name` | Required. Up to 40 characters: letters, digits, spaces and `. , & ' ( ) + ! · _ -`. |
 | `shortName` | Up to 12 characters, same rule. Used by the web manifest. |
 | `theme.light`, `theme.dark` | Each side takes `accent` with `accentText`, and `button` with `buttonText`, as `#rrggbb`. Text on the accent needs 3:1 contrast, text on a button 4.5:1. A side you leave out keeps the native colors. |
+| `defaultSkin` | Optional initial look for chat. One of `mata`, `praia`, `ipe`, `sertao`, `serra`, `cidade`, `olinda`, `papel` or `delta`. Defaults to `papel`. |
+| `defaultTheme` | Optional color mode. One of `light`, `dark` or `system`. Defaults to `system`. |
 | `icon` | A path inside `art/`, ending in `.png`. |
 | `support.url` | An `https` address with no user or password in it. |
 | `support.email` | An e-mail address. |
@@ -79,7 +81,11 @@ Everything in `BRAND_DIR` is public: it's served before sign-in. On Docker, moun
 
 The app keeps its light, dark and automatic themes. The brand changes the accent (badges, the focused option, Leve's main button) and the buttons on the side it sets. Where the accent is used as text (links, toasts, the invite's links), the server makes a darker shade of it for the light side and a lighter one for the dark side, just enough to read at 4.5:1 on that side's surfaces; an accent that already reads stays as it is. Tucano's Christmas decoration, which turns the accent red, never comes on in PopOS (`src/shared/holiday.ts`).
 
-A brand's colors dress Paper, the look everyone starts in. Someone who picks [another look](postgres-administration.md#your-display-preferences) sees that look's colors instead, on their own account only. The name and the icon stay the company's in every look.
+Set `"defaultSkin": "praia", "defaultTheme": "light"` for Beach in light mode, or `"defaultSkin": "delta", "defaultTheme": "system"` for Delta following the device. Add these fields alongside `name` in the installation's `brand.json` after upgrading. Remove them before rolling back to a server that doesn't recognize them.
+
+Each default applies to new and existing accounts until the person chooses that setting. Choosing System explicitly keeps following the device even if the installation defaults to Light. Changing an installation's defaults leaves saved preferences intact.
+
+A brand's accent and button colors dress Paper. Someone who picks [another look](postgres-administration.md#your-display-preferences) sees that look's colors instead, on their own account only. The name and the icon stay the company's in every look.
 
 The icon sits on a light plate on the pairing, no-access and invite pages, so a dark logo stays visible in the dark. The opening screen, shown while the app loads, has it on the same plate; without an `icon` in `brand.json`, it shows the toucan.
 

@@ -15,7 +15,6 @@ import { describe, expect, it } from 'vitest'
  * absent method fails here, and so does one that no longer belongs: each issue takes its own out.
  */
 const EXCEPTIONS: Record<string, string[]> = {
-  '#495 integrations': ['checkTrigger', 'setGithubToken', 'setJevKey', 'setTelegramToken', 'unpairTelegram'],
   '#150 push notifications': ['setPush'],
 }
 
@@ -664,6 +663,12 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /func runs\(_ r: Routine\) -> Bool \{ canEdit\(r\) && agentsOff == nil \}/],
     ['Store.swift', /func run\(_ r: Routine\) async \{\s+await asking\.run\(r\.id\) \{ await perform\(\.runRoutine\(r\.id\), failed: String\(localized: "Não consegui rodar a rotina\."\)\) \}\s+\}/],
     ['Screens.swift', /\n( *)if store\.runs\(r\) \{\n\s+Button\("Rodar agora"[^\n]*store\.run\(r\)[^\n]*\n\1\}/],
+  ],
+  // What it keeps is the Core's to say (RoutineFormTests.swift).
+  'a routine is asked for at set times only, and one that something else starts shows none and keeps what starts it': [
+    ['RoutineEditor.swift', /if form\.keepsSchedule \{\s+Section\("Quando"\) \{\s+Text\("Este agendamento avançado será mantido\.[^\n]*\n[^\n]*\n\s+\}\n\s+\} else \{\s+Section\("Quando"\) \{\s+DatePicker\("Hora", selection: time, /],
+    ['RoutineEditor.swift', /^(?:(?!\.segmented)[\s\S])*$/],
+    ['RoutineEditor.swift', /request\(\.saveRoutine\(form\.routine\(f, in: conversation, by: clock\)\)\)/],
   ],
   // What is kept and which message opens are the Core's to say (ReadingPlacesTests.swift, ReturnPlaceTests.swift); on Android the
   // Store has these in Leaving.test.ts, the notice in Notices.test.ts and the list in ReadingPlace.test.ts.
