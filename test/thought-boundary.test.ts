@@ -1,41 +1,34 @@
 import { existsSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createServer } from 'vite'
 import { chromium } from 'playwright'
-import { expect, it } from 'vitest'
+import type { Browser } from 'playwright'
+import { expect, it, vi } from 'vitest'
+import { FIXTURE_PAGE, fixturePage, untilReady } from './helpers/fixture-page'
 
-// Layout needs a browser, and the CI runners have none installed: Playwright's own binary is not on
-// them, which is why `thought-line`, `thinking-scroll` and `sidebar-layout` skip here too. Without
-// the guard this one launched anyway and failed on all three platforms with "Executable doesn't
-// exist", so the file never once ran in CI — it only ever went red for a reason that had nothing to
-// do with the reasoning it checks. It runs on a machine that has the browser, as it does locally.
-it.skipIf(!existsSync(chromium.executablePath()))('preserves a retained passage across prefix eviction without changing folding or following', async () => {
-  // The HTML below lives in middleware. Scan its real entry before loading it, so a dependency
-  // discovered mid-test cannot reload the page. Each test run owns its temporary cache.
-  const server = await createServer({
-    configFile: false,
-    cacheDir: join(tmpdir(), 'thought-boundary-vite'),
-    server: { host: '127.0.0.1', port: 0, hmr: false },
-    appType: 'custom',
-    oxc: { jsx: { runtime: 'automatic' } },
-    optimizeDeps: { entries: ['test/fixtures/thought-boundary.tsx'], include: ['react/jsx-runtime', 'react/jsx-dev-runtime'] },
-    resolve: { dedupe: ['react', 'react-dom'] }
-  })
-  server.middlewares.use((req, res, next) => {
-    if (req.url !== '/') return next()
-    res.setHeader('Content-Type', 'text/html')
-    res.end('<html><body><div id="root"></div><script type="module" src="/test/fixtures/thought-boundary.tsx"></script></body></html>')
-  })
-  await server.listen()
-  const address = server.httpServer!.address() as { port: number }
-  const browser = await chromium.launch({ headless: true, ...(process.env.TUCANO_BROWSER_CHANNEL ? { channel: process.env.TUCANO_BROWSER_CHANNEL } : {}) })
+// Layout needs a real browser: the one TUCANO_BROWSER_CHANNEL names, otherwise Playwright's Chromium when this machine
+// has it, otherwise the Chrome installed; with none, skipped.
+const launch = async (): Promise<Browser | undefined> => {
+  const installed = existsSync(chromium.executablePath()) ? undefined : 'chrome'
+  const channel = process.env.TUCANO_BROWSER_CHANNEL ?? installed
   try {
-    const page = await browser.newPage({ viewport: { width: 900, height: 880 } })
+    return await chromium.launch(channel === undefined ? {} : { channel })
+  } catch {
+    return undefined
+  }
+}
+const browser = await launch()
+vi.setConfig({ expect: { poll: { timeout: 10_000 } }, testTimeout: 120_000 })
+
+it.skipIf(!browser)('preserves a retained passage across prefix eviction without changing folding or following', async () => {
+  try {
+    const serve = await fixturePage('test/fixtures/thought-boundary.tsx', code => `<html><body><div id="root"></div>${code}</body></html>`)
+    const page = await browser!.newPage({ viewport: { width: 900, height: 880 } })
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.goto(`http://127.0.0.1:${address.port}/`)
-    await page.waitForFunction(() => typeof (window as any).emitThought === 'function')
+    await serve(page.context())
+    await untilReady(page, 'window.emitThought', async () => {
+      await page.goto(FIXTURE_PAGE)
+      await page.waitForFunction(() => typeof (window as any).emitThought === 'function')
+    })
     await page.evaluate(() => (window as any).emitThought(Array.from({ length: 1000 }, (_, i) => `${String(i).padStart(4, '0')} retained line.\n`).join('')))
     const box = page.locator('.thought__text')
     await expect.poll(() => box.textContent()).toContain('0999 retained line.')
@@ -85,7 +78,6 @@ it.skipIf(!existsSync(chromium.executablePath()))('preserves a retained passage 
     await expect.poll(() => page.locator('.thought').count()).toBe(0)
     expect(errors).toEqual([])
   } finally {
-    await browser.close()
-    await server.close()
+    await browser!.close()
   }
 })
