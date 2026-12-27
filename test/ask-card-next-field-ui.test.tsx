@@ -3,8 +3,9 @@
 // one before it isn't over yet: the key is still down, and wrote in the field, or
 // there is a second click to come, and it fell on the microphone, which records as
 // soon as it is pressed, or offers to turn dictation on when it is off. And the
-// keys that compose a character in that field, which are the keyboard's. The real
-// card and dictation, with the microphone itself and the server replaced.
+// keys that compose a character in that field, which are the keyboard's, as are
+// those of dictation where the server has none. The real card and dictation, with
+// the microphone itself and the server replaced.
 import { setImmediate as settled } from "node:timers/promises";
 
 import { parseHTML } from "linkedom";
@@ -138,6 +139,8 @@ vi.mock(import("../src/renderer/src/voice"), async (original) => ({
 
 const { createRoot } = await import("react-dom/client");
 const { AskCard } = await import("../src/renderer/src/components/Decisions");
+const { setServed } = await import("../src/renderer/src/served");
+const { getState } = await import("../src/renderer/src/store");
 
 type Find = () => Element | undefined;
 const all = (selector: string): Element[] => [
@@ -578,6 +581,55 @@ describe("A character being composed in the field of an answer", () => {
     await expect(dictate()).resolves.toBeTruthy();
     expect(record).toHaveBeenCalledOnce();
   });
+});
+
+describe.each([
+  { held: { altKey: true }, platform: "mac" },
+  { held: { altKey: false, ctrlKey: true }, platform: "windows" },
+])("The keys of dictation, on $platform", ({ held, platform }) => {
+  const methods: Method[] = ["answerDecision", "submitDecisions"];
+  beforeEach(() => {
+    Object.assign(getState(), { platform });
+  });
+  afterEach(() => {
+    Object.assign(getState(), { platform: "mac" });
+    setServed({});
+  });
+
+  it.each([
+    { from: field, question: REASON, what: "in writing" },
+    { from: other, question: COLOR, what: "Something else" },
+  ])(
+    "are left alone until the server transcribes: $what",
+    async ({ from, question }) => {
+      setServed({ postgres: { methods } });
+      await show(card(question));
+      await tap(from);
+      const into = field();
+      await write("Look:");
+      await expect(dictate(held)).resolves.toBeFalsy();
+      expect(active()).toBe(into);
+      await focus(body());
+      await expect(dictate(held)).resolves.toBeFalsy();
+      expect(active()).toBe(body());
+      expect(field()).toBe(into);
+      expect(all(".ask__note")).toHaveLength(0);
+      expect(record).not.toHaveBeenCalled();
+      expect(told).not.toHaveBeenCalled();
+
+      // The same card, once it does.
+      setServed({
+        postgres: { methods: [...methods, "transcribe", "voiceStatus"] },
+      });
+      await focus(into);
+      await expect(dictate(held)).resolves.toBeTruthy();
+      expect(record).toHaveBeenCalledOnce();
+      now += 400;
+      await expect(dictate(held)).resolves.toBeTruthy();
+      expect(finished).toHaveBeenCalledOnce();
+      expect(written()).toBe("Look: It rains");
+    }
+  );
 });
 
 describe("The second click of a double click on the microphone", () => {
