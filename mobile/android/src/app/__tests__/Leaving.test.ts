@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { beforeEach, describe, expect, type MockInstance, test, vi } from 'vitest'
 import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
 import { type Place, placeName } from '../../core/ReadingPlaces'
 import { Incoming } from '../../core/Wire'
@@ -394,6 +394,72 @@ describe('a conversation this person lost', () => {
     await settled()
     expect([new Offline('s').draft('c', null).docs.length, new Offline('s').draft('d', null).docs.length]).toEqual([0, 1])
     expect(asked('sendMessage').map((p) => p.text)).toEqual(['fine'])
+  })
+})
+
+describe('the copy on the phone, as messages are taken back', () => {
+  let copies: MockInstance<(name: string) => void>
+  const writes = (): number => copies.mock.calls.filter(([name]) => name === 'recent').length
+  const takenBack = (id: string, conversationId: string): Promise<void> =>
+    news({ type: 'message_changed', message: message(id, conversationId, 11, { text: '', deletedAt: 20 }) })
+  const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
+  beforeEach(() => {
+    copies = vi.spyOn(Offline.prototype as unknown as { write(name: string): void }, 'write')
+    return () => copies.mockRestore()
+  })
+
+  test('is written again soon, once for all of them', async () => {
+    await takenBack('c1', 'c')
+    await takenBack('d1', 'd')
+    await news({ type: 'messages_removed', ids: ['c2'] })
+    expect(writes()).toBe(0)
+    await wait(700)
+    expect(writes()).toBe(1)
+    expect(offline()?.messages.map((m) => [m.id, m.deleted]).sort()).toEqual([['c1', true], ['d1', true]])
+    expect(written()).not.toMatch(/words of/)
+  })
+
+  test('is not for one that only changed, or that is not here', async () => {
+    await news({ type: 'message_changed', message: message('c1', 'c', 11, { text: 'better' }) })
+    await takenBack('old', 'c')
+    await wait(700)
+    expect(writes()).toBe(0)
+  })
+
+  test.each([
+    ['goes away', () => store.pause()],
+    ['opens another server', () => store.close()],
+  ])('is written at once when the app %s', async (_, go) => {
+    await takenBack('c1', 'c')
+    go()
+    expect(offline()?.messages.find((m) => m.id === 'c1')?.deleted).toBe(true)
+    await wait(700)
+    expect(writes()).toBe(1)
+  })
+
+  test.each([
+    ['signing out', () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })],
+    ['this server leaving the phone', () => { eraseOffline('s'); store.close() }],
+  ])('does not come back after %s', async (_, go) => {
+    await takenBack('c1', 'c')
+    await go()
+    await wait(700)
+    expect([writes(), offline()]).toEqual([0, null])
+  })
+
+  test('is the only write when a conversation goes right after', async () => {
+    await takenBack('d1', 'd')
+    await news({ type: 'conversation_removed', id: 'c' })
+    await wait(700)
+    expect(writes()).toBe(1)
+    expect(offline()?.messages.map((m) => [m.id, m.deleted])).toEqual([['d1', true]])
+  })
+
+  test('goes when it cannot be written: it would still have the words', async () => {
+    copies.mockImplementation(() => { throw new Error('disk full') })
+    await takenBack('c1', 'c')
+    await wait(700)
+    expect(offline()).toBeNull()
   })
 })
 

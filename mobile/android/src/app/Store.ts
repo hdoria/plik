@@ -6,6 +6,7 @@ import { Link } from '../core/Link'
 import { comesBack, contentOf, conversationOf, filesWithout, foundWithout, revives, withoutManaging } from '../core/Access'
 import { History } from '../core/History'
 import { pushHandle } from '../core/Push'
+import { OneWrite } from '../core/OneWrite'
 import { Outgoing, mayRepeat, type SendEnd, afterSend } from '../core/Outgoing'
 import { SameSend } from '../core/SameSend'
 import {
@@ -230,6 +231,7 @@ export class Store {
   set phase(v: Phase) {
     this.set('phase', v)
     if (v === 'signedOut') {
+      this.copying.drop()
       eraseOffline(this.server.id)
       this.offline.reset()
       this.places.left()
@@ -505,6 +507,7 @@ export class Store {
   }
 
   stop(): void {
+    this.copying.now()
     this.stopTokens?.()
     this.stopTokens = null
     this.pushJob?.abort()
@@ -586,6 +589,7 @@ export class Store {
   /** The app went away: nothing is on screen for the server. */
   pause(): void {
     this.foreground = false
+    this.copying.now()
     if (Notifications.liveServer === this.server.id) Notifications.liveServer = null
     this.pausedAt = Date.now()
     this.elapsed.away()
@@ -750,7 +754,10 @@ export class Store {
           this.artifacts = this.artifacts.filter((a) => a.messageId !== m.id)
           void this.readInbox()
         }
-        if (this.history.changed(m)) this.bump()
+        if (this.history.changed(m)) {
+          this.bump()
+          if (m.deleted) this.copying.soon()
+        }
         break
       }
       case 'threadSummary': if (this.history.summed(e.rootId, e.text, e.at)) this.bump(); break
@@ -791,6 +798,7 @@ export class Store {
       case 'messagesRemoved':
         this.history.removed(e.ids)
         this.bump()
+        this.copying.soon()
         break
       case 'routine': this.routines = upsert(this.routines, e.routine, (x) => x.id); break
       case 'routineRemoved': this.routines = this.routines.filter((r) => r.id !== e.id); break
@@ -920,8 +928,12 @@ export class Store {
     for (const id of lost) this.lose(id)
   }
 
+  /** The copy again, soon: something in it went. With no copy (this server left the phone meanwhile), there is nothing to take out. */
+  private readonly copying = new OneWrite(() => { if (this.offline.hasCopy) this.keepCopy() })
+
   /** What is here now, for the next time the app opens without a line. */
   private keepCopy(): void {
+    this.copying.drop()
     try {
       this.offline.cache({ you: this.you, people: this.people, agents: this.agents, conversations: this.conversations, served: this.s.served, messages: this.stored.values() })
     } catch { /* The connection remains usable without the disk. */ }

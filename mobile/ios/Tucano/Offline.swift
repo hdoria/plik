@@ -118,6 +118,7 @@ final class Offline {
         if let kept, (try? write(kept, "places")) != nil { return }
         try? FileManager.default.removeItem(at: folder.appending(path: "places"))
     }
+    var hasCopy: Bool { FileManager.default.fileExists(atPath: folder.appending(path: "recent").path) }
     func recent() -> Snapshot? {
         try? JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: folder.appending(path: "recent")))
     }

@@ -84,6 +84,7 @@ final class Store: PreferenceKeeper {
                 agents = []
                 revision += 1
                 loaded = false
+                copying.drop()
             }
         }
     }
@@ -263,6 +264,7 @@ final class Store: PreferenceKeeper {
     /// The app went away: nothing is on screen for the server.
     func pause() {
         pausedAt = Date()
+        copying.now()
         Task { await link.viewing(nil) }
     }
     @ObservationIgnored private var pausedAt: Date?
@@ -278,6 +280,7 @@ final class Store: PreferenceKeeper {
 
     func stop() {
         stopped = true
+        copying.now()
         pushTask?.cancel()
         pushTask = nil
         if PushCenter.shared.liveServer == server.id.uuidString { PushCenter.shared.liveServer = nil }
@@ -433,7 +436,10 @@ final class Store: PreferenceKeeper {
                 artifacts.removeAll { $0.messageId == m.id }
                 readInboxAgain()
             }
-            if history.changed(m) { bump() }
+            if history.changed(m) {
+                bump()
+                if m.deleted { copying.soon() }
+            }
         case .threadSummary(let id, let text, let at):
             if history.summed(id, text, at: at) { bump() }
         case .agent(let a):
@@ -467,6 +473,7 @@ final class Store: PreferenceKeeper {
         case .messagesRemoved(let ids):
             history.removed(ids)
             bump()
+            copying.soon()
         case .routine(let r): upsert(&routines, r)
         case .routineRemoved(let id): routines.removeAll { $0.id == id }
         case .routinesChanged:
@@ -585,8 +592,15 @@ final class Store: PreferenceKeeper {
         for id in left.lost { lose(id) }
     }
 
+    /// The copy again, soon: something in it went. With no copy (this server left the phone meanwhile), there is nothing to take out.
+    @ObservationIgnored private lazy var copying = OneWrite { [weak self] in
+        guard let self, offline.hasCopy else { return }
+        keepCopy()
+    }
+
     /// What is here now, for the next time the app opens without a line.
     private func keepCopy() {
+        copying.drop()
         offline.cache(you: you, people: people, agents: agents, conversations: conversations, messages: Array(stored.values), served: served)
     }
 
