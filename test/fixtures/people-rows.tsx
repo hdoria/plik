@@ -110,6 +110,34 @@ const changes: Partial<Record<Method, (id: string) => unknown>> = {
   setPersonAccess: () => null,
 };
 const answers = {
+  aiSettings: () => ({
+    accounts: [
+      {
+        agents: 1,
+        answers: "everyone",
+        id: "plan",
+        mine: true,
+        name: "Claude da equipe",
+        owner: "Sam Fictício",
+        plan: "max",
+        provider: "anthropic",
+        signedInAt: 1,
+        signingIn: false,
+        state: "ready",
+      },
+    ],
+    connections: [
+      {
+        agents: 0,
+        checkedAt: 1,
+        last4: "0000",
+        provider: "openai",
+        source: "settings",
+        state: "ready",
+      },
+    ],
+    default: { account: "plan", model: "sonnet", provider: "anthropic" },
+  }),
   myDevices: () => [
     { createdAt: 1, current: true, id: "laptop", label: "Notebook" },
     { createdAt: 1, id: "phone", label: "iPhone" },

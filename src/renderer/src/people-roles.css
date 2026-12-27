@@ -82,18 +82,20 @@
     padding-left: 0;
   }
 }
-/* As icons, what can be done with a team or a role fits beside its name on a narrow window too. */
+/* As icons, what can be done with a team or a role fits beside its name on a narrow window too. Only as icons: a row
+   with choices and written buttons, as an AI account's, still needs the whole line to wrap in. */
 @media (max-width: 560px) and (hover: hover) and (pointer: fine) {
-  .people-roles__role-row .people-roles__actions {
+  .people-roles__role-row > .people-roles__actions:has(> .row-action) {
     width: auto;
   }
 }
-/* On a touch screen the actions are written out: they take a line of their own before they squeeze the name. */
+/* On a touch screen the icons are written out: they take a line of their own before they squeeze the name, which stays
+   beside its picture. */
 @media (hover: none), (pointer: coarse) {
-  .people-roles .table__row > .person-row__who {
-    flex-basis: 240px;
+  .people-roles .table__row:has(.row-action) > .person-row__who {
+    flex-basis: min(240px, calc(100% - 42px));
   }
-  .people-roles .table__row > .people-roles__actions {
+  .people-roles .table__row > .people-roles__actions:has(> .row-action) {
     margin-left: auto;
   }
 }
@@ -252,7 +254,7 @@
   align-self: flex-start;
 }
 .ai-accounts__row > .person-row__who {
-  flex: 1 1 220px;
+  flex: 1 1 min(220px, calc(100% - 48px));
   gap: 2px;
 }
 .ai-accounts__row > .people-roles__actions {

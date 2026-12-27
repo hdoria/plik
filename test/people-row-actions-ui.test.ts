@@ -68,6 +68,7 @@ const visit = async (
     await page.locator('[data-person="Ana Fictícia"]').waitFor();
     await page.locator('[data-team="Vendas"]').waitFor();
     await page.getByTestId("shared-invite").waitFor();
+    await page.locator('[data-account="Claude da equipe"]').waitFor();
     await check(page);
     expect(errors).toStrictEqual([]);
   } finally {
@@ -115,7 +116,11 @@ const NAMES = [
 ];
 
 interface Fit {
+  // Rows whose picture lost its place beside the name.
+  apart: string[];
   height: number;
+  // Rows whose actions, icons or not, go past what the row holds.
+  loose: string[];
   // Past an edge of its row, or of the window.
   out: string[];
   sideways: boolean;
@@ -128,7 +133,33 @@ const fit = async (page: Page): Promise<Fit> =>
       name: el.getAttribute("aria-label") ?? el.textContent,
       row: (el.closest(".table__row") ?? el).getBoundingClientRect(),
     }));
+    const rows = [
+      ...document.querySelectorAll<HTMLElement>(".people-roles .table__row"),
+    ].map((el) => ({
+      actions: el.querySelector(":scope > .people-roles__actions"),
+      end:
+        el.getBoundingClientRect().right -
+        Number(getComputedStyle(el).paddingRight.replace("px", "")),
+      name: el.querySelector("strong")?.textContent ?? "",
+      picture: el.querySelector(":scope > :first-child:not(.person-row__who)"),
+      who: el.querySelector(":scope > .person-row__who"),
+    }));
     return {
+      apart: rows
+        .filter(
+          ({ picture, who }) =>
+            picture !== null &&
+            who !== null &&
+            who.getBoundingClientRect().left <
+              picture.getBoundingClientRect().right
+        )
+        .map(({ name }) => name),
+      loose: rows
+        .filter(
+          ({ actions, end }) =>
+            actions !== null && actions.getBoundingClientRect().right > end + 1
+        )
+        .map(({ name }) => name),
       // The browser measures in fractions of a pixel.
       height: Math.round(Math.min(...boxes.map(({ box }) => box.height))),
       out: boxes
@@ -405,8 +436,10 @@ describe.skipIf(!browser)("the actions of each row", () => {
           // oxlint-disable-next-line no-await-in-loop -- one width after the other, on one page
           await page.setViewportSize({ height: 844, width });
           // oxlint-disable-next-line no-await-in-loop -- as above
-          const { height, out, sideways } = await fit(page);
-          expect({ out, sideways, width }).toStrictEqual({
+          const { apart, height, loose, out, sideways } = await fit(page);
+          expect({ apart, loose, out, sideways, width }).toStrictEqual({
+            apart: [],
+            loose: [],
             out: [],
             sideways: false,
             width,

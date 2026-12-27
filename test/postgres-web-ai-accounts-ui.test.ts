@@ -144,7 +144,7 @@ const shot = async (page: Page, name: string): Promise<void> => {
   }
 };
 // What goes past the right edge of the window: the page itself, with whatever takes it there, or a part of an account or
-// of a dialog. Said by name, for a failure to tell its cause.
+// of a dialog. And what goes past the row of its account. Said by name, for a failure to tell its cause.
 const pastTheEdge = async (page: Page): Promise<string[]> =>
   await page.evaluate(() => {
     const edge = window.innerWidth + 1;
@@ -162,9 +162,27 @@ const pastTheEdge = async (page: Page): Promise<string[]> =>
       const says = e.textContent.trim().slice(0, 40);
       return `${e.tagName} ${e.getAttribute("class") ?? ""} "${says}" to ${Math.round(right)}`;
     });
-    return wide > edge
-      ? [`the page: ${wide} in ${window.innerWidth}`, ...out]
-      : out;
+    // What can be done with an account stays inside its row, even where the row still leaves room before the window ends:
+    // how far it goes past depends on the machine's fonts.
+    const loose = [
+      ...document.querySelectorAll<HTMLElement>("[data-account]"),
+    ].flatMap((row) => {
+      const actions = row.querySelector(":scope > .people-roles__actions");
+      const end =
+        row.getBoundingClientRect().right -
+        Number(getComputedStyle(row).paddingRight.replace("px", ""));
+      const right = actions?.getBoundingClientRect().right ?? 0;
+      return right > end + 1
+        ? [
+            `the actions of ${row.dataset.account}: ${Math.round(right)} in ${Math.round(end)}`,
+          ]
+        : [];
+    });
+    return [
+      ...(wide > edge ? [`the page: ${wide} in ${window.innerWidth}`] : []),
+      ...out,
+      ...loose,
+    ];
   });
 const both = async (
   page: Page,
