@@ -16,6 +16,8 @@
 }
 .icon-btn.row-action--danger:hover {
   background: var(--danger-soft);
+  /* Again, or .icon-btn:hover would win: styles.css may load after this file. */
+  color: var(--danger);
 }
 .row-action[aria-disabled="true"] {
   opacity: 0.4;

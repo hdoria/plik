@@ -225,6 +225,28 @@ describe.skipIf(!browser)("the actions of each row", () => {
     });
   });
 
+  it("keep the red of what takes away under the mouse, whichever style comes last", async () => {
+    await visit(WIDE, async (page) => {
+      // The build may put the icons' own styles before the app's, as here.
+      const moved = await page.evaluate(() => {
+        const own = [...document.querySelectorAll("style")].filter((el) =>
+          (el.dataset.viteDevId ?? "").endsWith("/row-action.css")
+        );
+        document.head.prepend(...own);
+        return own.length;
+      });
+      expect(moved).toBe(1);
+      await page.addStyleTag({ content: "* { transition: none !important }" });
+      const remove = action(page, "Remover Ana Fictícia");
+      const color = async (): Promise<string> =>
+        await remove.evaluate((el) => getComputedStyle(el).color);
+      const red = await color();
+      await remove.hover();
+      await tip(page).waitFor();
+      await expect(color()).resolves.toBe(red);
+    });
+  });
+
   it("show their name to the mouse, inside the window, until it leaves", async () => {
     await visit(WIDE, async (page) => {
       const remove = action(page, "Remover Ana Fictícia");
@@ -267,6 +289,12 @@ describe.skipIf(!browser)("the actions of each row", () => {
           .poll(async () => await tip(page).allInnerTexts())
           .toEqual([label]);
       }
+      // The mouse passing by doesn't take it from the keyboard.
+      await action(page, "Remover Ana Fictícia").hover();
+      await page.mouse.move(2, 2);
+      await expect(tip(page).allInnerTexts()).resolves.toStrictEqual([
+        "Remover",
+      ]);
       await page.keyboard.press("Escape");
       await expect.poll(async () => await tip(page).count()).toBe(0);
       await expect(isAt(page, "Remover Ana Fictícia")).resolves.toBeTruthy();

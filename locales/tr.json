@@ -7581,6 +7581,7 @@
   "ui.peopleRoles.editRoles": "Rolleri düzenle",
   "ui.peopleRoles.editRolesOf": "Rolleri düzenle: {name}",
   "ui.peopleRoles.editTheRole": "Düzenle: {name}",
+  "ui.sharedInvite.many": "Birden çok kişi için bağlantı",
   "ui.sharedInvite.turnOff": "Bağlantıyı kapat",
   "ui.sharedInvite.turnOffMany": "Bağlantıyı kapat: birden çok kişi için",
   "ui.suspension.suspend": "Askıya al",

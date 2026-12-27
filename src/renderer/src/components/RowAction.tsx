@@ -113,7 +113,12 @@ export function RowAction({
             setOver(currentTarget);
           }
         }}
-        onPointerLeave={hide}
+        onPointerLeave={({ currentTarget }) => {
+          // The keyboard is still there.
+          if (!currentTarget.matches(":focus-visible")) {
+            hide();
+          }
+        }}
         type="button"
       >
         <Icon name={icon} />
