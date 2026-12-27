@@ -1092,6 +1092,48 @@ describe('a reply in a thread whose first message went', () => {
     expect([asked('sendMessage').length, reply()]).toEqual([1, []])
   })
 
+  // The whole state doesn't go back to it, and the pages from before that state can't be read again.
+  const older = (): void => {
+    state.since = { c: 20, d: 10 }
+    state.messages = [message('c9', 'c', 21), message('d1', 'd', 13)]
+    const others = line.call
+    line.call = (method, params) => {
+      if (method === 'olderMessages') throw new Error('no answer')
+      return others(method, params)
+    }
+  }
+
+  test('stays when its first message is from an older page and the server fails, and goes once it answers', async () => {
+    await away()
+    older()
+    thread = () => { throw new Error('no answer') }
+    await back()
+    expect([asked('threadMessages'), asked('sendMessage')]).toEqual([[{ rootId: 'c1' }], []])
+    expect([reply(), store.problem]).toEqual([[['late reply', 'failed']], 'Não consegui enviar a mensagem.'])
+    expect(store.threadStanding('c', 'c1')).toBe('here') // the screen still shows the thread
+    thread = () => [message('c1', 'c', 1)]
+    store.retryPending(store.offline.pending[0]!)
+    await settled()
+    expect([asked('sendMessage').map((p) => p.threadId), reply()]).toEqual([['c1'], []])
+  })
+
+  test('stays when each answer about such a message comes after another whole state', async () => {
+    await away()
+    older()
+    thread = async () => { await store.reload(); return [message('c1', 'c', 1)] }
+    await back()
+    expect([asked('threadMessages').length, asked('sendMessage')]).toEqual([3, []])
+    expect([store.messageById('c1')?.id, reply()]).toEqual(['c1', [['late reply', 'failed']]])
+  })
+
+  test('goes when the server answers about such a message', async () => {
+    await away()
+    older()
+    thread = () => [message('c1', 'c', 1)]
+    await back()
+    expect([asked('threadMessages').length, asked('sendMessage').map((p) => p.threadId), reply()]).toEqual([1, ['c1'], []])
+  })
+
   test('waits when the line goes as it is asked', async () => {
     await away()
     state.messages = [message('d1', 'd', 13)]

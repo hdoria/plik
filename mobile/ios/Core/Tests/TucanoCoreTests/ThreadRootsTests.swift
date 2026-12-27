@@ -141,4 +141,71 @@ struct ThreadRootsTests {
         _ = join(&h, try [message("r")])
         #expect(h.sure("r"))
     }
+
+    /// A reply that waited, with its first message from a page older than the whole state: what the Store does with each
+    /// answer, or with none (nil). Where the reply may go, where the screen has the thread, and how many times it asked.
+    private func reply(_ h: inout History, _ answer: @escaping @MainActor (inout History) throws -> [Message]) async -> Sent {
+        let phone = Phone(h)
+        var asked = 0
+        let goes = await ThreadRoots.forReply(sure: { phone.history.sure("r") }, look: {
+            await self.roots.look("r") {
+                asked += 1
+                let when = phone.history.asking()
+                let thread = try answer(&phone.history)
+                guard phone.history.counts("c", asked: when) else { return .stale }
+                return phone.history.joinThread("c", "r", asked: when, thread) ? .here : .gone
+            }
+            return self.standing(phone.history.messages["r"])
+        })
+        h = phone.history
+        return Sent(goes: goes, shown: standing(h.messages["r"]), asked: asked)
+    }
+    private struct Sent: Equatable { let goes: ThreadStanding, shown: ThreadStanding, asked: Int }
+    @MainActor private final class Phone {
+        var history: History
+        init(_ history: History) { self.history = history }
+    }
+    private func older() throws -> History {
+        var h = try opened()
+        _ = join(&h, try [message("r")])
+        try again(&h)
+        return h
+    }
+    private func again(_ h: inout History) throws {
+        let asked = h.asking()
+        h.open(try whole(), asked: asked, keep: true)
+    }
+
+    @Test("a reply that waited stays when the server fails, with the thread still on the screen")
+    func replyFails() async throws {
+        var h = try older()
+        let end = await reply(&h) { _ in throw Lost() }
+        #expect(end == Sent(goes: .unsure, shown: .here, asked: 1))
+    }
+
+    @Test("a reply that waited stays when another whole state comes before each answer")
+    func replyLate() async throws {
+        var h = try older()
+        let end = await reply(&h) { now in
+            try again(&now)
+            return try [message("r")]
+        }
+        #expect(end == Sent(goes: .unsure, shown: .here, asked: 3))
+    }
+
+    @Test("a reply that waited goes once the server answers, and asks nothing more")
+    func replyGoes() async throws {
+        var h = try older()
+        let end = await reply(&h) { _ in try [message("r")] }
+        #expect(end == Sent(goes: .here, shown: .here, asked: 1))
+        let next = await reply(&h) { _ in throw Lost() }
+        #expect(next == Sent(goes: .here, shown: .here, asked: 0))
+    }
+
+    @Test("a reply that waited stays when the server no longer has the first message")
+    func replyGone() async throws {
+        var h = try older()
+        let end = await reply(&h) { _ in [] }
+        #expect(end == Sent(goes: .gone, shown: .gone, asked: 1))
+    }
 }

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { History } from "../History";
 import { MessageIndex } from "../MessageIndex";
 import { Message, Snapshot } from "../Models";
-import { ThreadRoots } from "../ThreadRoots";
+import { threadForReply, ThreadRoots } from "../ThreadRoots";
 import type { ThreadLook, ThreadStanding } from "../ThreadRoots";
 
 const message = (id: string, at: number, more: object = {}): Message =>
@@ -202,5 +202,74 @@ describe("a thread read on its own", () => {
     ]);
     history.joinThread("c", "r", history.asking(), [root]);
     expect(history.sure("r")).toBe(true);
+  });
+});
+
+describe("a reply that waited, with its first message from an older page", () => {
+  const whole = Snapshot.decode({
+    conversations: [{ id: "c", kind: "channel", name: "c" }],
+    messages: [],
+    since: { c: 10 },
+    you: "me",
+  } as never);
+  let history: History;
+  let roots: ThreadRoots;
+
+  beforeEach(() => {
+    history = new History();
+    roots = new ThreadRoots();
+    history.open(whole, history.asking(), false);
+    history.joinThread("c", "r", history.asking(), [root]);
+    history.open(whole, history.asking(), true);
+  });
+
+  /** As the Store does: what each question to the server brings, or that it fails. */
+  const go = async (
+    answer: () => readonly Message[]
+  ): Promise<[ThreadStanding, ThreadStanding]> => {
+    const shown = (): ThreadStanding =>
+      roots.standing("r", "c", history.messages.get("r") ?? null, true);
+    const found = await threadForReply(
+      () => history.sure("r"),
+      async () => {
+        await roots.look("r", async () => {
+          const asked = history.asking();
+          const thread = await Promise.resolve(answer());
+          if (!history.counts({ asked, conversationId: "c" })) {
+            return "stale";
+          }
+          return history.joinThread("c", "r", asked, thread) ? "here" : "gone";
+        });
+        return shown();
+      }
+    );
+    return [found, shown()];
+  };
+
+  test("stays when the server fails, with the thread still on the screen", async () => {
+    const failed = await go(() => {
+      throw new Error("no answer");
+    });
+    expect(failed).toStrictEqual(["unsure", "here"]);
+  });
+
+  test("stays when another whole state comes before each answer", async () => {
+    const answer = vi.fn<() => Message[]>(() => {
+      history.open(whole, history.asking(), true);
+      return [root];
+    });
+    await expect(go(answer)).resolves.toStrictEqual(["unsure", "here"]);
+    expect(answer).toHaveBeenCalledTimes(3);
+  });
+
+  test("goes once the server answers, and asks nothing more", async () => {
+    const answer = vi.fn<() => Message[]>(() => [root]);
+    await expect(go(answer)).resolves.toStrictEqual(["here", "here"]);
+    await expect(go(answer)).resolves.toStrictEqual(["here", "here"]);
+    expect(answer).toHaveBeenCalledTimes(1);
+  });
+
+  test("stays when the server no longer has it", async () => {
+    await expect(go(() => [])).resolves.toStrictEqual(["gone", "gone"]);
   });
 });

@@ -30,6 +30,15 @@ public final class ThreadRoots {
         }
     }
 
+    /// Where a reply that waited may go. `sure`: the first message is here as the server has it (History.sure). One from an
+    /// older page may have been deleted since: the server is asked, and until it answers the reply stays, even with the
+    /// thread on the screen.
+    public static func forReply(sure: @MainActor () -> Bool, look: @MainActor () async -> ThreadStanding) async -> ThreadStanding {
+        if sure() { return .here }
+        let found = await look()
+        return found == .here && !sure() ? .unsure : found
+    }
+
     /// Deleted for good, the server said.
     public func removed(_ ids: [String]) {
         for id in ids { told[id] = .gone }

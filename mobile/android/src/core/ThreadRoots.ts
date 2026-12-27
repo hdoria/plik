@@ -13,6 +13,22 @@ export type ThreadLook = "gone" | "here" | "stale" | "unsure";
 const MOST_ASKED = 3;
 
 /**
+ * Where a reply that waited may go. `sure`: the first message is here as the server has it (History.sure). One from an
+ * older page may have been deleted since: the server is asked, and until it answers the reply stays, even with the
+ * thread on the screen.
+ */
+export const threadForReply = async (
+  sure: () => boolean,
+  look: () => Promise<ThreadStanding>
+): Promise<ThreadStanding> => {
+  if (sure()) {
+    return "here";
+  }
+  const found = await look();
+  return found === "here" && !sure() ? "unsure" : found;
+};
+
+/**
  * The first messages of threads that are not on this phone, and what the server said of them. A thread without its first
  * message shows nothing in its place, and takes no reply: the server would write it in the channel. Only the server
  * says that one is gone. The Store asks, and the screens show it.

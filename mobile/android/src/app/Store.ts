@@ -59,7 +59,7 @@ import { type Area, Served } from '../core/Served'
 import { nameTaken } from '../core/SignInDesk'
 import { SkillBook, type SkillChange, SkillDesk, SkillLibrary } from '../core/Skills'
 import { ChannelSummary, OpenSummary } from '../core/Summaries'
-import { type ThreadStanding, ThreadRoots } from '../core/ThreadRoots'
+import { type ThreadStanding, threadForReply, ThreadRoots } from '../core/ThreadRoots'
 import { Turns } from '../core/Turns'
 import { WikiDesk } from '../core/WikiDesk'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
@@ -440,8 +440,9 @@ export class Store {
           continue
         }
         // While it waited, the thread's first message may have been deleted: without it, the server would write the reply in the channel.
-        if(item.thread!==null && !this.history.sure(item.thread)){
-          const thread=await this.lookForThread(item.conversation,item.thread)
+        const root=item.thread
+        if(root!==null){
+          const thread=await threadForReply(()=>this.history.sure(root),()=>this.lookForThread(item.conversation,root))
           if(this.closed) return
           if(this.phase!=='live' || !this.offline.pending.includes(item)) continue
           if(thread!=='here'){
