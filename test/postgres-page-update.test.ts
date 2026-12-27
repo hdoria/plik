@@ -8,9 +8,8 @@
 // longer has is in test/postgres-lost-app.test.ts.
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import type { Server, ServerResponse } from "node:http";
 import path from "node:path";
-import { json } from "node:stream/consumers";
 
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
@@ -45,6 +44,19 @@ const LOST_APP = readFileSync(
   "utf-8"
 );
 
+// What the bridge asks the server for goes to it by `askServer`, and not by the
+// network. When the network loses the request for the opening, the bridge loads
+// the page again (startOver in WEB): the page is then of the next version, and
+// no case could look at one of the version before.
+const ASKS = `(() => {
+  const overNetwork = window.fetch;
+  window.fetch = async (to, init) => {
+    if (!to.startsWith("./rpc?")) return await overNetwork(to, init);
+    await window.askServer(init.body);
+    return new Response(null, { status: 204 });
+  };
+})();`;
+
 // As src/renderer/src/rpc.ts does: once all its files are here it asks the
 // bridge for its port, and gets it once the line is up, to ask for the opening.
 // The bridge asks for the line by itself, so only the words on the page say that
@@ -72,8 +84,14 @@ let loads = 0;
 const cut = new Set<number>();
 const wholeLoads = (): number => loads - cut.size;
 
+// What the server does with what the page asks it for.
+const nobody = (): void => {
+  throw new Error("Nobody is at the address");
+};
+let take: (asked: unknown) => void = nobody;
+
 const listen = async (
-  answer: (at: string, res: ServerResponse, req: IncomingMessage) => void
+  answer: (at: string, res: ServerResponse) => void
 ): Promise<void> => {
   const next = createServer((req, res) => {
     const { pathname } = new URL(req.url ?? "/", "http://site");
@@ -83,7 +101,7 @@ const listen = async (
     if (pathname === "/events") {
       lines += 1;
     }
-    answer(pathname, res, req);
+    answer(pathname, res);
   });
   await new Promise<void>((resolve, reject) => {
     next.once("error", reject);
@@ -98,6 +116,7 @@ const listen = async (
 const stop = async (): Promise<void> => {
   const last = server;
   server = undefined;
+  take = nobody;
   if (last !== undefined) {
     const closed = new Promise((resolve) => {
       last.close(resolve);
@@ -115,25 +134,20 @@ const serve = async (version: string, stopping = false): Promise<void> => {
   const files = new Map([
     [
       "/",
-      `<!doctype html><script>${LOST_APP}</script><script src="./tucano-web.js"></script><script type="module" src="./assets/index-${version}.js"></script><div id="root"></div>`,
+      `<!doctype html><script>${LOST_APP}</script><script>${ASKS}</script><script src="./tucano-web.js"></script><script type="module" src="./assets/index-${version}.js"></script><div id="root"></div>`,
     ],
     ["/tucano-web.js", BRIDGE],
     [`/assets/index-${version}.js`, appOf(version)],
   ]);
   // Whatever the page asks, by the number it gave it.
-  const answer = async (
-    req: IncomingMessage,
-    res: ServerResponse
-  ): Promise<void> => {
-    const asked = await json(req);
-    res.writeHead(204).end();
+  take = (asked) => {
     if (typeof asked === "object" && asked !== null && "id" in asked) {
       line?.write(
         `data: ${JSON.stringify({ id: asked.id, result: version })}\n\n`
       );
     }
   };
-  await listen((at, res, req) => {
+  await listen((at, res) => {
     if (at === "/events") {
       res.writeHead(200, { "content-type": "text/event-stream" });
       if (stopping) {
@@ -142,10 +156,6 @@ const serve = async (version: string, stopping = false): Promise<void> => {
       }
       line = res;
       res.write("event: hello\ndata: line\n\n");
-      return;
-    }
-    if (at === "/rpc") {
-      void answer(req, res);
       return;
     }
     const file = files.get(at);
@@ -225,8 +235,11 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await browser.close();
     });
 
-    // `losing`: what the network loses the first time that the page asks for it.
-    const open = async (losing: string[] = []): Promise<Page> => {
+    // What the network loses the first time that the page asks for it.
+    const open = async ({
+      files = [],
+      opening = false,
+    }: { files?: string[]; opening?: boolean } = {}): Promise<Page> => {
       const page = await browser.newPage();
       page.setDefaultTimeout(30_000);
       page.on("requestfailed", (request) => {
@@ -239,7 +252,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         }
       });
       await Promise.all(
-        losing.map(async (file) => {
+        files.map(async (file) => {
           await page.route(
             `**${file}`,
             async (route) => {
@@ -249,6 +262,14 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
           );
         })
       );
+      let losesOpening = opening;
+      await page.exposeFunction("askServer", (asked: string) => {
+        if (losesOpening) {
+          losesOpening = false;
+          throw new Error("Lost by the network");
+        }
+        take(JSON.parse(asked));
+      });
       const goto: Page["goto"] = async (url) => {
         // A first try that the network lost isn't a load.
         loads = 0;
@@ -288,10 +309,9 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
 
       it("does the same when the network loses the app once in each version", async () => {
         await serve("old", true);
-        const page = await open([
-          "/assets/index-old.js",
-          "/assets/index-new.js",
-        ]);
+        const page = await open({
+          files: ["/assets/index-old.js", "/assets/index-new.js"],
+        });
         await says(page, "page old");
         await isAsked();
         await update(page, "new", behindProxy);
@@ -302,6 +322,16 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         expect(wholeLoads()).toBe(2);
         // With the one that made up for each loss, and any that CI added.
         expect(loads).toBeGreaterThanOrEqual(4);
+      });
+
+      it("loads itself again when it had its files and the network loses its opening", async () => {
+        await serve("old", true);
+        const page = await open({ opening: true });
+        await says(page, "page old");
+        await isAsked();
+        await update(page, "new", behindProxy);
+        await says(page, "page new, opening new");
+        expect(wholeLoads()).toBe(2);
       });
     });
 
