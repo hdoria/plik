@@ -403,6 +403,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setAiLimitOf: { of: 's', id: 's', tokens: 'n|null' },
   dismissAiLimit: { of: 's', id: 's?', limit: 'n' },
   attachmentRoom: {},
+  dismissAttachmentRoom: { since: 'n' },
   releaseAttachmentRoom: { personId: 's?', until: 'n', mark: 's' },
   myAttachmentRoom: {},
   connectAiAccount: { provider: PLAN_PROVIDER, name: 's' },

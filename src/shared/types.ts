@@ -677,6 +677,8 @@ export interface Inbox {
   moreNotices?: true
   // The month's limits on AI use that are near, for the owner and administrators, each until they dismiss it (PostgreSQL).
   limits?: InboxLimit[]
+  // The team's room for files, nearly full, for the same people and in the same way (PostgreSQL).
+  fileRoom?: InboxFileRoom
   joined?: { personId: string; at: number; restored?: boolean }[] // whoever came in with an invite I made, in the last 14 days, until I dismiss it
 }
 
@@ -700,6 +702,13 @@ export interface InboxLimit {
   limit: number
   used: number
   short?: true
+}
+
+// 80% or more of the room for files is taken: `used` of `limit` bytes, since it rose to that at `since`.
+export interface InboxFileRoom {
+  limit: number
+  since: number
+  used: number
 }
 
 // A Tuca card a member couldn't apply, sent to the admins: the card alone, not the DM it came from.

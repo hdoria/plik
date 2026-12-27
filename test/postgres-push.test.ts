@@ -359,6 +359,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await device.subscribe(level);
       return device;
     };
+    // A message with one file of this size, as anyone sends it.
+    const sendsFile = async (from: Device, size: number): Promise<void> => {
+      await say(from, FIXTURE.general, "words", {
+        files: [
+          {
+            data: Buffer.alloc(size, "a").toString("base64"),
+            name: "a.txt",
+          },
+        ],
+      });
+    };
+    const freeFiles = async (): Promise<void> => {
+      await sql.query("DELETE FROM message_attachments");
+    };
     const notesOf = (device: Device): unknown[] =>
       got
         .filter(({ endpoint }) => endpoint === device.endpoint)
@@ -372,6 +386,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const DIRECT = "You have a new direct message.";
     const DOCUMENT = "A document is waiting for your approval.";
     const LIMIT = "A monthly AI limit is almost used up.";
+    const ROOM = "The room for files is almost used up.";
 
     beforeAll(async () => {
       root = path.join(mkdtempSync(path.join(tmpdir(), "pg-push-")), "proof");
@@ -408,7 +423,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       pages = new PostgresChatPages(pool, revocationsOf(alpha), {
         arrived: push.arrived,
+        attachmentRoom: { person: 1000, team: 1000 },
         installation: { name: "Pomar" },
+        roomNear: push.room,
         waits: push.waits,
         log: (line) => {
           logged.push(line);
@@ -1192,6 +1209,92 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           { limit: 1000, of: "installation" },
         ]);
         await expect(told(boss)).resolves.toStrictEqual([[]]);
+      });
+    });
+
+    describe("the room for files nearly full", () => {
+      beforeEach(async () => {
+        await sql.query("DELETE FROM push_devices");
+        await sql.query("DELETE FROM attachment_room_near");
+        await freeFiles();
+      });
+      afterEach(freeFiles);
+
+      it("tells the owner and administrators once, on both levels, and nobody else", async () => {
+        const [bia, caio, dora] = [
+          await newcomer(),
+          await admin(),
+          await admin(),
+        ];
+        await boss.subscribe("mine");
+        const member = await on(bia, "mine");
+        const mine = await on(caio, "mine");
+        const none = await on(dora, "off");
+        const before = boss.page.events().length;
+        await sendsFile(member, 799);
+        await expect(told(boss, mine, member, none)).resolves.toStrictEqual([
+          [],
+          [],
+          [],
+          [],
+        ]);
+        await sendsFile(member, 1);
+        await sendsFile(member, 1);
+        await expect(told(boss, mine, member, none)).resolves.toStrictEqual([
+          [ROOM],
+          [ROOM],
+          [],
+          [],
+        ]);
+        // Their open pages hear that there is something "For you".
+        const news = boss.page
+          .events()
+          .slice(before)
+          .filter((e) => e.type === "inbox");
+        expect(news).toHaveLength(1);
+        await expect(boss.page.call("inbox")).resolves.toMatchObject({
+          fileRoom: { limit: 1000, used: 801 },
+        });
+      });
+
+      it("says neither whose nor how much, in the language of the device", async () => {
+        await boss.subscribe("mine", { lang: "pt" });
+        await sendsFile(boss, 900);
+        expect(notesOf(boss)).toStrictEqual([
+          {
+            again: true,
+            body: "O espaço dos arquivos está acabando.",
+            page: "approvals",
+            tag: "room",
+            title: "Pomar",
+          },
+        ]);
+      });
+
+      it.each<[string, (id: string, phone: Device) => Promise<unknown>]>([
+        [
+          "they are no longer an administrator",
+          async (id) => await boss.page.call("setRole", { id, role: "member" }),
+        ],
+        [
+          "they turned the device off",
+          async (_, phone) => await phone.subscribe("off"),
+        ],
+        [
+          "they dismissed it",
+          async (id) =>
+            await sql.query("UPDATE attachment_room_near SET seen_by = $1", [
+              [id],
+            ]),
+        ],
+        ["some of it was freed", freeFiles],
+      ])("waits for another try and %s: leaves once", async (_, change) => {
+        const id = await admin();
+        const phone = await on(id, "mine");
+        const went = meanwhile(phone, async () => await change(id, phone));
+        await sendsFile(boss, 900);
+        await expect(told(phone)).resolves.toStrictEqual([[ROOM]]);
+        expect(went()).toBe("ok");
       });
     });
 

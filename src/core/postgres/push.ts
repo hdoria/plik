@@ -1,9 +1,9 @@
 // Telling a person's devices of what arrived while the app is closed
 // (docs/postgres-push.md). It hears of a message once it is written, of a file
-// once it waits for approval and of a month's limit on AI use once it is near,
-// finds in the database who is told and why, and sends each device one generic
-// line. It never holds the chat, Documentos or an answer, and a failure here
-// changes nothing there.
+// once it waits for approval, and of a month's limit on AI use and of the room
+// for files once they are near, finds in the database who is told and why, and
+// sends each device one generic line. It never holds the chat, Documentos or an
+// answer, and a failure here changes nothing there.
 import type { LimitWarning } from "../../shared/ai-limit";
 import type { Lang } from "../../shared/lang";
 import { inLang, L } from "../../shared/lang";
@@ -47,6 +47,7 @@ const SAYS: Record<PushWhy, () => string> = {
   message: () => L("core.push.message"),
   question: () => L("core.push.question"),
   reply: () => L("core.push.reply"),
+  room: () => L("core.push.room"),
 };
 
 // Files have one place for all of them, and there a newer one is quiet: someone
@@ -111,7 +112,16 @@ export class PostgresPush {
     this.#tell({
       opens: { page: "approvals" },
       still: async (target) => await this.#devices.stillNear(warnings, target),
-      targets: async () => await this.#devices.administering(),
+      targets: async () => await this.#devices.administering("limit"),
+    });
+  }
+
+  // The team's room for files is nearly full.
+  room(): void {
+    this.#tell({
+      opens: { page: "approvals" },
+      still: async (target) => await this.#devices.stillNearRoom(target),
+      targets: async () => await this.#devices.administering("room"),
     });
   }
 

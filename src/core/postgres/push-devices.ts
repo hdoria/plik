@@ -13,6 +13,7 @@ import type { NewMessage } from "../message-routing";
 import type { PushAddress } from "../web-push/send";
 import { ownerIdIn, presentPerson } from "./agents";
 import { limitsNear, sameLimit } from "./ai-limit-warnings";
+import { roomNear } from "./attachment-room-near";
 import { conversationAt } from "./chat";
 import { deviceIdFromHash } from "./devices";
 import { loadWorld, seen } from "./document-access";
@@ -160,18 +161,21 @@ async function decidingOf(
 
 // The devices of whoever runs the installation, whatever else each is told of.
 // All of them, or the one named.
-const ADMINISTERING = `SELECT d.key_hash, d.endpoint, d.p256dh, d.auth, d.lang, k.person_id, 'limit' AS why
+const ADMINISTERING = `SELECT d.key_hash, d.endpoint, d.p256dh, d.auth, d.lang, k.person_id, $2::text AS why
   FROM people p
   JOIN person_keys k ON k.person_id = p.id
   JOIN push_devices d ON d.key_hash = k.hash
  WHERE p.active AND p.role IN ('owner', 'admin') AND ($1::text IS NULL OR d.key_hash = $1)
  ORDER BY d.key_hash`;
 
+type AdminsWhy = PushWhy & ("limit" | "room");
+
 async function administeringOf(
   c: Pool | PoolClient,
+  why: AdminsWhy,
   keyHash: string | null
 ): Promise<PushTarget[]> {
-  const { rows } = await c.query<TargetRow>(ADMINISTERING, [keyHash]);
+  const { rows } = await c.query<TargetRow>(ADMINISTERING, [keyHash, why]);
   return rows.map(targetOf);
 }
 
@@ -298,9 +302,10 @@ export class PostgresPushDevices {
     );
   }
 
-  // Of whoever runs the installation, the devices to tell of a limit.
-  async administering(): Promise<PushTarget[]> {
-    return await administeringOf(this.#pool, null);
+  // Of whoever runs the installation, the devices to tell of a limit, or of the
+  // room for files.
+  async administering(why: AdminsWhy): Promise<PushTarget[]> {
+    return await administeringOf(this.#pool, why, null);
   }
 
   // The same device, if it is still to be told of one of these limits, asked
@@ -309,20 +314,34 @@ export class PostgresPushDevices {
   // month that turned: read again as their inbox does.
   async stillNear(
     warnings: LimitWarning[],
-    { keyHash, personId, to }: PushTarget
+    target: PushTarget
+  ): Promise<PushTarget | undefined> {
+    return await this.#stillTold("limit", target, async (c) => {
+      const near = await limitsNear(c, target.personId, Date.now());
+      return near.some((n) => warnings.some((w) => sameLimit(n, w)));
+    });
+  }
+
+  // The same of the room for files: they may have freed some of it, too.
+  async stillNearRoom(target: PushTarget): Promise<PushTarget | undefined> {
+    return await this.#stillTold(
+      "room",
+      target,
+      async (c) => (await roomNear(c, target.personId)) !== undefined
+    );
+  }
+
+  async #stillTold(
+    why: AdminsWhy,
+    { keyHash, to }: PushTarget,
+    stands: (c: PoolClient) => Promise<boolean>
   ): Promise<PushTarget | undefined> {
     return await transaction(
       this.#pool,
       async (c): Promise<PushTarget | undefined> => {
-        const targets = await administeringOf(c, keyHash);
+        const targets = await administeringOf(c, why, keyHash);
         const now = targets.find((o) => o.to.endpoint === to.endpoint);
-        if (now === undefined) {
-          return undefined;
-        }
-        const near = await limitsNear(c, personId, Date.now());
-        return near.some((n) => warnings.some((w) => sameLimit(n, w)))
-          ? now
-          : undefined;
+        return now !== undefined && (await stands(c)) ? now : undefined;
       },
       READ
     );
