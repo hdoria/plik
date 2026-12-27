@@ -153,6 +153,9 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
     } finally {
       await server.stop();
       await server.start(settings());
+      // Her line fell twice in a moment, and each fall like that makes the app wait longer: she opens it again.
+      ana.stop();
+      ana = await phone(anasKey);
     }
   };
 
