@@ -32,12 +32,12 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
   const [query, setQuery] = useState('')
   const asking = useAsk({ folder })
   const input = useRef<HTMLInputElement>(null)
-  const actions = useDocActions()
   const subs = childFolders(tree, folder.id)
   const files = docsIn(tree, folder.id)
   const color = folderColor(tree, folder.id)
   const asks = approvalNeeded(tree.folders, folder.id)
   const search = query.trim()
+  const actions = useDocActions(undefined, search)
   const path = trail(tree, folder.id)
 
   const keep = (list: File[]): void => {
