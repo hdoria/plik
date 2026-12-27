@@ -377,11 +377,9 @@ final class Store: PreferenceKeeper {
             // What an access took goes from the phone too: while this was on its way, while there was no line, or with the
             // app closed, when all that says so is what was left here.
             let here = Set(conversations.map(\.id))
-            let kept = Set(before.conversations.map(\.id)).union((Array(drafts.keys) + openDrafts.keys).map(Access.conversation(ofDraft:)))
-                .union(offline.pending.map(\.conversation))
-            for id in kept.subtracting(here) {
+            for id in Leaving.lost(having: here, before: before.conversations, drafts: Array(drafts.keys) + openDrafts.keys, waiting: offline.pending) {
                 history.leave(id)
-                clearPhone(id, Set(before.messages.values.filter { $0.conversationId == id }.map(\.id)))
+                clearPhone(id, Leaving.messages(of: id, in: before.messages.values))
             }
             offline.keepDrafts(of: here)
             places.opened(snap.you, here)
@@ -571,14 +569,14 @@ final class Store: PreferenceKeeper {
             typedWords[proposal] = nil
         }
         if serves("agentMemories") { for shelf in shelves.allObjects { Task { await shelf.left(id) } } }
-        let typed = Access.drafts(drafts.keys, of: id)
-        for key in Access.drafts(openDrafts.keys, of: id) {
+        let left = Leaving(id, messages: messages, typed: drafts.keys, open: openDrafts.keys, waiting: offline.pending)
+        for key in left.open {
             openDrafts[key]?.clear()
             openDrafts[key] = nil
         }
-        for key in typed { drafts[key] = nil }
-        if !typed.isEmpty { UserDefaults.standard.set(drafts, forKey: draftsKey) }
-        offline.leave(id, drafts: typed + [id + "|"] + messages.map { id + "|" + $0 })
+        for key in left.typed { drafts[key] = nil }
+        if !left.typed.isEmpty { UserDefaults.standard.set(drafts, forKey: draftsKey) }
+        offline.leave(id, left)
         places.forget(id)
     }
 
@@ -840,7 +838,7 @@ final class Store: PreferenceKeeper {
         guard let asked = history.older(conversationId) else { return .nothing }
         var gone: Older { stopped || phase == .signedOut || history.gone(conversationId) ? .lost : .stale }
         do {
-            let page = try await readPage(asked, through: through)
+            let page = try await readPage(asked.conversationId, before: asked.before, through: through)
             guard history.counts(asked) else { return gone }
             try history.join(asked, page.messages, since: page.since)
             revision += 1
@@ -852,8 +850,8 @@ final class Store: PreferenceKeeper {
         }
     }
 
-    private func readPage(_ page: History.Page, through: String?) async throws -> (messages: [Message], since: Double?) {
-        let answer = try await link.call(.olderMessages(page.conversationId, before: page.before, through: through))
+    private func readPage(_ conversationId: String, before: Double, through: String?) async throws -> (messages: [Message], since: Double?) {
+        let answer = try await link.call(.olderMessages(conversationId, before: before, through: through))
         guard case .object(let o)? = answer, let messages = try o["messages"]?.decode([Message].self) else { throw URLError(.cannotParseResponse) }
         let since: Double? = if case .number(let at)? = o["since"] { at } else { nil }
         return (messages, since)
@@ -867,7 +865,7 @@ final class Store: PreferenceKeeper {
         let mine = renewals, open = openConversation
         for id in history.stale.sorted(by: { a, b in a == open && b != open }) {
             while let page = history.again(id) {
-                let now = try? await readPage(page, through: page.through)
+                let now = try? await readPage(id, before: page.before, through: page.through)
                 if stopped || mine != renewals { return }
                 guard let now, history.counts(page), (try? history.renew(page, now.messages, since: now.since)) != nil else { break }
                 revision += 1

@@ -74,15 +74,14 @@ final class Offline {
         try FileManager.default.removeItem(at: folder.appending(path: "send-" + item.id.uuidString))
         pending.removeAll { $0.id == item.id }
     }
-    /// This person lost a conversation: nothing kept for it stays. One being sent ends where it is (flushQueue).
-    /// `drafts`: the keys its drafts may have, for the files from before each said whose it is.
-    func leave(_ conversation: String, drafts: [String]) {
-        let old = Set(drafts.map(Self.oldName))
+    /// This person lost a conversation: nothing kept for it stays.
+    func leave(_ conversation: String, _ left: Leaving) {
+        let old = Set(left.files.map(Self.oldName))
         let mine = Self.prefix(of: conversation)
         for file in mediaFiles where file.lastPathComponent.hasPrefix(mine) || old.contains(file.lastPathComponent) {
             try? FileManager.default.removeItem(at: file)
         }
-        for item in pending where item.conversation == conversation && item.state != .sending { try? discard(item) }
+        for item in left.sends { try? discard(item) }
     }
     /// The conversations this person has: no other one keeps the files of a draft here.
     func keepDrafts(of conversations: Set<String>) {

@@ -632,7 +632,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Offline.swift', /func savePlaces\(_ kept: Data\?\) \{\n {8}if let kept, \(try\? write\(kept, "places"\)\) != nil \{ return \}\n {8}try\? FileManager\.default\.removeItem\(at: folder\.appending\(path: "places"\)\)\n/],
     ['Store.swift', /\n {8}places = ReadingPlaces\(server: server\.id\.uuidString, kept: local\.places\(\), person: recent\?\.you\) \{ local\.savePlaces\(\$0\) \}\n/],
     ['Store.swift', /\n {12}offline\.keepDrafts\(of: here\)\n {12}places\.opened\(snap\.you, here\)\n/],
-    ['Store.swift', /\n {8}offline\.leave\(id, drafts: [^\n]*\n {8}places\.forget\(id\)\n/],
+    ['Store.swift', /\n {8}offline\.leave\(id, left\)\n {8}places\.forget\(id\)\n/],
   ],
   'where the person stopped reading is kept as they leave the list, its tab or the app, and only by the visit that read it': [
     ['Chat.swift', /\.onAppear \{ if reading\.visit == nil \{ reading\.visit = store\.places\.visit\(name\) \} \}\n/],
@@ -744,7 +744,14 @@ const LOST: Record<string, [string, RegExp][]> = {
   ],
   'the pages from before a whole state are read again': [
     ['Store.swift', /loaded = true\n {12}phase = \.live\n(?:(?! {12}return true\n)[\s\S])*\n {12}Task \{ await renewPages\(\) \}\n/],
-    ['Store.swift', /for id in history\.stale\.sorted\(by: \{ a, b in a == open && b != open \}\) \{\s+while let page = history\.again\(id\) \{\s+let now = try\? await readPage\(page, through: page\.through\)\s+if stopped \|\| mine != renewals \{ return \}\s+guard let now, history\.counts\(page\), \(try\? history\.renew\(page, now\.messages, since: now\.since\)\) != nil else \{ break \}\s+revision \+= 1\s+copying\.soon\(\)/],
+    ['Store.swift', /for id in history\.stale\.sorted\(by: \{ a, b in a == open && b != open \}\) \{\s+while let page = history\.again\(id\) \{\s+let now = try\? await readPage\(id, before: page\.before, through: page\.through\)\s+if stopped \|\| mine != renewals \{ return \}\s+guard let now, history\.counts\(page\), \(try\? history\.renew\(page, now\.messages, since: now\.since\)\) != nil else \{ break \}\s+revision \+= 1\s+copying\.soon\(\)/],
+  ],
+  'what was being written in a lost conversation goes': [
+    // A whole state, with what is left of the ones it doesn't have; and one lost, with the messages that went.
+    ['Store.swift', /let here = Set\(conversations\.map\(\\\.id\)\)\n {12}for id in Leaving\.lost\(having: here, before: before\.conversations, drafts: Array\(drafts\.keys\) \+ openDrafts\.keys, waiting: offline\.pending\) \{\s+history\.leave\(id\)\s+clearPhone\(id, Leaving\.messages\(of: id, in: before\.messages\.values\)\)\s+\}\n {12}offline\.keepDrafts\(of: here\)\n/],
+    ['Store.swift', /func lose\(_ id: String\) \{\n {8}let messages = history\.leave\(id\)\n {8}conversations\.removeAll \{ \$0\.id == id \}\n {8}artifacts = Access\.files\(artifacts, without: id, messages\)\n {8}clearPhone\(id, messages\)\n/],
+    ['Store.swift', /let left = Leaving\(id, messages: messages, typed: drafts\.keys, open: openDrafts\.keys, waiting: offline\.pending\)\n {8}for key in left\.open \{\n {12}openDrafts\[key\]\?\.clear\(\)\n {12}openDrafts\[key\] = nil\n {8}\}\n {8}for key in left\.typed \{ drafts\[key\] = nil \}\n {8}if !left\.typed\.isEmpty \{ UserDefaults\.standard\.set\(drafts, forKey: draftsKey\) \}\n {8}offline\.leave\(id, left\)\n {8}places\.forget\(id\)\n/],
+    ['Offline.swift', /func leave\(_ conversation: String, _ left: Leaving\) \{\n {8}let old = Set\(left\.files\.map\(Self\.oldName\)\)\n(?:(?!\n {4}\}\n)[\s\S])*\n {8}for item in left\.sends \{ try\? discard\(item\) \}\n/],
   ],
   'an open search shows nothing of it': [
     ['Store.swift', /func found\(_ hits: \[MessageHit\]\) -> \[MessageHit\] \{\s+_ = revision [^\n]*\n\s+return Access\.found\(hits, without: history\.gone\)/],
