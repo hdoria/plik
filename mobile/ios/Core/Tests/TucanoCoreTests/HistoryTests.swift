@@ -183,6 +183,16 @@ struct HistoryTests {
         #expect(["c|", "c|c1"].map(Access.conversation(ofDraft:)) == ["c", "c"])
     }
 
+    @Test("what an open search found in a conversation goes with it, and only that")
+    func found() throws {
+        var h = try opened()
+        let hits = try make([MessageHit].self, #"[{"messageId":"c1","conversationId":"c","snippet":"x","author":"Ana","at":1,"where":"c"},{"messageId":"d1","conversationId":"d","snippet":"x","author":"Ana","at":1,"where":"d"},{"messageId":"e1","conversationId":"e","snippet":"x","author":"Ana","at":1,"where":"e"}]"#)
+        #expect(Access.found(hits, without: h.gone).map(\.id) == ["c1", "d1", "e1"])
+        h.leave("c")
+        // One the app doesn't know of may be this person's: only a loss takes it.
+        #expect(Access.found(hits, without: h.gone).map(\.id) == ["d1", "e1"])
+    }
+
     @Test("without managing agents, the ones in test go with their direct conversations, and the others lose their instructions")
     func withoutManaging() throws {
         let agents = try make([Agent].self, #"[{"id":"a","name":"Ana","instructions":"Be brief","ai":{"provider":"x"}},{"id":"t","name":"Teo","instructions":"Plan","testing":true}]"#)

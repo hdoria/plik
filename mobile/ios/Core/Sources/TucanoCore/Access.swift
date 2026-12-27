@@ -19,6 +19,11 @@ public enum Access {
         files.filter { $0.conversationId != conversationId && !($0.messageId.map(messages.contains) ?? false) }
     }
 
+    /// What a search found, but for what is in a conversation this person lost since.
+    public static func found(_ hits: [MessageHit], without gone: (String) -> Bool) -> [MessageHit] {
+        hits.filter { !gone($0.conversationId) }
+    }
+
     /// The keys of the drafts of a conversation, its threads' too (Store.draft).
     public static func drafts(_ keys: some Sequence<String>, of conversationId: String) -> [String] {
         keys.filter { conversation(ofDraft: $0) == conversationId }

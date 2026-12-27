@@ -299,6 +299,19 @@ describe('a conversation this person lost', () => {
     expect(asked).toBe(2)
   })
 
+  test('takes what an open search found there, until it comes back', async () => {
+    const hits = ['c', 'd', 'unknown'].map((conversationId) => ({ conversationId }))
+    const found = (): string[] => store.found(hits).map((h) => h.conversationId)
+    expect(found()).toEqual(['c', 'd', 'unknown'])
+    await news({ type: 'conversation_removed', id: 'c' })
+    expect(found()).toEqual(['d', 'unknown'])
+    state = { ...state, conversations: [channel('d')] }
+    await store.reload()
+    expect(found()).toEqual(['d', 'unknown'])
+    await news({ type: 'conversation', conversation: channel('c') })
+    expect(found()).toEqual(['c', 'd', 'unknown'])
+  })
+
   test('stays out when the whole state on its way is from before', async () => {
     const answers = held('snapshot')
     void store.reload()

@@ -1234,6 +1234,12 @@ final class Store: PreferenceKeeper {
         return try await link.call(.wikiSearch(q), as: [WikiHit].self)
     }
 
+    /// The open search shows nothing of a conversation this person lost since.
+    func found(_ hits: [MessageHit]) -> [MessageHit] {
+        _ = revision // goes up as a conversation goes, and the history isn't observed
+        return Access.found(hits, without: history.gone)
+    }
+
     var focusMessage: String?
     func openResult(_ m: Message) {
         focusMessage = m.id

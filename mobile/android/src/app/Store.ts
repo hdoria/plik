@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { delay } from '../core/L'
 import { Link } from '../core/Link'
-import { comesBack, contentOf, conversationOf, filesWithout, revives, withoutManaging } from '../core/Access'
+import { comesBack, contentOf, conversationOf, filesWithout, foundWithout, revives, withoutManaging } from '../core/Access'
 import { History } from '../core/History'
 import { pushHandle } from '../core/Push'
 import { Outgoing, mayRepeat, type SendEnd, afterSend } from '../core/Outgoing'
@@ -1609,6 +1609,9 @@ export class Store {
   wiki(): Promise<WikiIndex> { return this.request('wiki', {}, WikiIndex) }
   wikiPage(title: string): Promise<WikiPage> { return this.request('wikiPage', { title }, WikiPage) }
   async wikiSearch(q: string): Promise<WikiHit[]> { return this.has('wiki') ? this.request('wikiSearch', { q }, WikiHit.list) : [] }
+
+  /** The open search shows nothing of a conversation this person lost since. */
+  found<T extends { readonly conversationId: string }>(hits: readonly T[]): T[] { return foundWithout(hits, (id) => this.history.gone(id)) }
 
   focusMessage: string | null = null
   openResult(m: Message): void {
