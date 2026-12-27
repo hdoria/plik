@@ -3,7 +3,7 @@
 // before it is lost, what was typed stays, and a save whose answer was lost is
 // nobody else's change. With the real store and the server's own rule.
 import { parseHTML } from "linkedom";
-import { act } from "react";
+import { act, useLayoutEffect } from "react";
 import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -154,6 +154,7 @@ const { discardEdits, editAgent, editsOf, fieldsOf } =
 const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
 const { PostgresAgentPage } =
   await import("../src/renderer/src/components/PostgresAgentPage");
+const { useSeen } = await import("../src/renderer/src/components/AgentChanged");
 const { Toasts } = await import("../src/renderer/src/components/Toast");
 
 const at = document.querySelector<HTMLElement>("#root");
@@ -482,5 +483,34 @@ describe("two people changing the same agent, on the page of one", () => {
     await hear({ agent: { ...desk, instructions: "" }, type: "agent" });
     expect(button(OVER)).toBeUndefined();
     expect(sent).toStrictEqual([]);
+  });
+
+  it("calls a model that left the list by the name it came with", async () => {
+    await edit({ ai: { model: "claude-sonnet-5-6", provider: "anthropic" } });
+    await otherSaves({ ai: { model: "gone-1", provider: "openai" } });
+    expect(theirs()).toStrictEqual(["gone-1"]);
+    await otherSaves({ ai: { model: "gone-2", provider: "openai" } });
+    await otherSaves({ ai: undefined });
+    expect(theirs()).toStrictEqual([]);
+  });
+
+  it("counts from before what changed is on the screen", async () => {
+    const answers: boolean[] = [];
+    const Probe = ({ now }: { now: string }): ReactNode => {
+      const seen = useSeen([{ field: "role", now }]);
+      // As late as anything runs before the browser paints.
+      useLayoutEffect(() => {
+        answers.push(seen());
+      });
+      return null;
+    };
+    await settle(() => {
+      root.render(<Probe now="Buys" />);
+    });
+    read();
+    await settle(() => {
+      root.render(<Probe now="Counts" />);
+    });
+    expect(answers).toStrictEqual([false, false]);
   });
 });

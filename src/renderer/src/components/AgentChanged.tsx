@@ -1,7 +1,7 @@
 // What someone else made of a field this person is changing on an agent's page
 // (agent-edits.ts), beside what is still to save: they choose between the two.
 // Nothing here says who it was, which this page isn't told.
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { ReactNode, RefObject } from "react";
 
 import { aiChoice } from "../../../shared/ai-providers";
@@ -40,7 +40,8 @@ const stampOf = (changed: readonly ChangedField[]): string =>
 export const useSeen = (changed: readonly ChangedField[]): (() => boolean) => {
   const stamp = stampOf(changed);
   const since = useRef(0);
-  useEffect(() => {
+  // Before it is on the screen, and so before any click on it.
+  useLayoutEffect(() => {
     since.current = performance.now();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- it says that something else is shown
   }, [stamp]);
@@ -48,10 +49,18 @@ export const useSeen = (changed: readonly ChangedField[]): (() => boolean) => {
     changed.length === 0 || performance.now() - since.current >= READ_MS;
 };
 
+const unlisted = (v: unknown): string | undefined =>
+  typeof v === "object" && v !== null && "model" in v
+    ? String(v.model)
+    : undefined;
+
 const wordsOf = ({ field, now }: ChangedField): string => {
   if (field === "ai") {
     const choice = aiChoice(now);
-    return choice === undefined ? L("ui.pages.default") : modelName(choice);
+    // One that left the list goes by the name it came with.
+    return choice === undefined
+      ? (unlisted(now) ?? L("ui.pages.default"))
+      : modelName(choice);
   }
   const effort = AGENT_EFFORTS.find((e) => field === "effort" && e === now);
   if (effort !== undefined) {
