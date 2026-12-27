@@ -216,7 +216,7 @@ export async function voiceOn(livekit: LiveKit): Promise<Voice> {
         return;
       }
       const run = `import uvicorn; from agentes_voice.api import create_app; uvicorn.run(create_app(), host='127.0.0.1', port=${port}, log_level='error')`;
-      program = spawn(path.join(real, ".venv/bin/python"), ["-c", run], {
+      const started = spawn(path.join(real, ".venv/bin/python"), ["-c", run], {
         cwd: real,
         env: {
           ...livekit.env,
@@ -226,9 +226,14 @@ export async function voiceOn(livekit: LiveKit): Promise<Voice> {
         },
         stdio: "inherit",
       });
+      program = started;
       await waitFor(
         "the voice service's start",
         async () => {
+          const how = end(started);
+          if (how !== null) {
+            throw new Error(`It ended by itself (${how})`);
+          }
           try {
             const res = await fetch(`${url}/v1/health`);
             return res.ok;

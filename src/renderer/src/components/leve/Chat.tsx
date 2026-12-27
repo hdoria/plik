@@ -6,7 +6,7 @@ import { newestDraft } from '../../tuca-screen'
 import { STORE } from '../../../../shared/store'
 import { L } from '../../../../shared/lang'
 import { isTeam, type Agent, type Conversation } from '../../../../shared/types'
-import { amAdmin, ensureTuca, getState, loadOlder, markRead, messagesIn, navigate, sendMessage, useStore } from '../../store'
+import { amAdmin, ensureTuca, getState, markRead, messagesIn, navigate, sendMessage, useStore } from '../../store'
 import { lastSaid, tucaConversations, tucaOf, tucaTitle } from '../../tuca-conversations'
 import { Composer, MessageList } from '../Conversation'
 import { AgentAvatar, Icon, TucaMark } from '../ui'
@@ -101,16 +101,16 @@ export function LeveConversation({ id, focus }: { id: string; focus?: string }):
   const colleague = useStore((s) => (conv?.kind === 'dm' && !isTuca ? s.agents.find((a) => conv.members.includes(a.id) && isTeam(a)) : undefined))
   useEffect(() => markRead(id), [id, messages.length])
   // Opened on a message from before what's here (found by ⌘K, say): it's fetched backwards, as in Completo.
-  const focusHere = !!focus && messages.some((m) => m.id === focus)
-  useEffect(() => {
-    if (focus && !focusHere) void loadOlder(id, focus)
-  }, [id, focus, focusHere])
+  const further = !!focus && !messages.some((m) => m.id === focus)
+  const chosenAt = useStore((s) => s.chosenAt)
   // The Tuca's hello opens every new request; once something was asked, it's only in the way.
   const opening = isTuca && messages.length > 1 && messages[0]?.author.kind === 'agent' && !messages[0].run ? messages.slice(1) : messages
   // A colleague's study (src/core/specialty.ts) has a page of its own: its thread stays out of the conversation,
   // which gets only what came of it (the instructions it wrote, to approve).
   const study = colleague?.specialty?.threadId
   const shown = study ? opening.filter((m) => m.id !== study && m.threadId !== study) : opening
+  // Studying and nothing said yet: no "write what you need" over a field that isn't there.
+  const bare = colleague !== undefined && isStudying(colleague) && shown.length === 0
   if (!conv)
     return (
       <div className="lv-page lv-narrow">
@@ -143,8 +143,8 @@ export function LeveConversation({ id, focus }: { id: string; focus?: string }):
         )}
       </header>
       <div className="lv-chat__body">
-        {/* Studying and nothing said yet: no "write what you need" over a field that isn't there. */}
-        {!(colleague && isStudying(colleague) && shown.length === 0) && <MessageList messages={shown} conversationId={id} focus={focus} />}
+        {/* The message someone came for is asked for by the list, also with nothing in it. */}
+        {(!bare || further) && <MessageList messages={shown} conversationId={id} bare={bare} focus={focus} focusKey={chosenAt} further={further} />}
       </div>
       <div className="lv-chat__compose">
         {/* Still studying: they answer no one until it's done, so there's nothing to write yet (src/core/specialty.ts). */}

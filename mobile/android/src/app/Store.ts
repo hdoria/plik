@@ -59,6 +59,7 @@ import { type Area, Served } from '../core/Served'
 import { nameTaken } from '../core/SignInDesk'
 import { SkillBook, type SkillChange, SkillDesk, SkillLibrary } from '../core/Skills'
 import { ChannelSummary, OpenSummary } from '../core/Summaries'
+import { type ThreadStanding, threadForReply, ThreadRoots } from '../core/ThreadRoots'
 import { Turns } from '../core/Turns'
 import { WikiDesk } from '../core/WikiDesk'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
@@ -278,6 +279,7 @@ export class Store {
       for (const shelf of this.sources) shelf.forget()
       this.loaded = false
       this.history.clear()
+      this.threadRoots.opened()
       this.drafts.clear()
     }
   }
@@ -341,6 +343,7 @@ export class Store {
   // LiveText, not every screen that lists messages; the other changes come together at most ten
   // times a second (bump). The screens stay still while agents write.
   private readonly history = new History()
+  private readonly threadRoots = new ThreadRoots()
   private get index(): History['here'] { return this.history.here }
   private get stored(): ReadonlyMap<string, Message> { return this.history.messages }
   get messages(): ReadonlyMap<string, Message> { return this.stored }
@@ -435,6 +438,19 @@ export class Store {
           this.problem=t('A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos.')
           this.changed()
           continue
+        }
+        // While it waited, the thread's first message may have been deleted: without it, the server would write the reply in the channel.
+        const root=item.thread
+        if(root!==null){
+          const thread=await threadForReply(()=>this.history.sure(root),()=>this.lookForThread(item.conversation,root))
+          if(this.closed) return
+          if(this.phase!=='live' || !this.offline.pending.includes(item)) continue
+          if(thread!=='here'){
+            this.offline.setState(item,{state:'failed'})
+            this.problem=thread==='gone'?t('A thread não está mais aqui, e a resposta não foi enviada.'):t('Não consegui enviar a mensagem.')
+            this.changed()
+            continue
+          }
         }
         this.offline.setState(item,{state:'sending'})
         this.changed()
@@ -668,6 +684,7 @@ export class Store {
       this.arrivalReads.told()
       this.s.served = snap.served
       this.history.open(snap, asked, this.loaded, this.tabs.conversations)
+      this.threadRoots.opened()
       this.s.agentAccess = this.accessMeanwhile ?? snap.agentAccess
       this.s.agents = snap.agents
       const before = this.conversations
@@ -799,6 +816,7 @@ export class Store {
         break
       case 'messagesRemoved':
         this.history.removed(e.ids)
+        this.threadRoots.removed(e.ids)
         this.bump()
         this.copying.soon()
         break
@@ -1019,6 +1037,11 @@ export class Store {
     return this.index.timeline(conversationId, flat)
   }
 
+  /** What a conversation's screen shows, or a thread's. */
+  rows(conversationId: string, threadRootId: string | null): Message[] {
+    return this.index.rows(conversationId, threadRootId, this.conversation(conversationId)?.isChannel === false)
+  }
+
   /** The latest reply in a thread, for the chip that opens it. */
   lastReply(rootId: string): Message | null { return this.index.lastReply(rootId) }
   thread(rootId: string): Message[] { return this.index.thread(rootId) }
@@ -1161,6 +1184,34 @@ export class Store {
       this.problem = t('Não consegui trazer as mensagens anteriores.')
       return 'lost'
     }
+  }
+
+  /** Where the first message of a thread is, as far as this phone knows. */
+  threadStanding(conversationId: string, rootId: string): ThreadStanding {
+    return this.threadRoots.standing(rootId, conversationId, this.messageById(rootId), this.phase !== 'offline')
+  }
+
+  /** A screen that looks for a thread asks again when this changes (ThreadRoots.round). */
+  get threadRound(): number { return this.threadRoots.round }
+
+  /** Asks the server for a thread whose first message isn't here, or may not be there any more. */
+  async lookForThread(conversationId: string, rootId: string): Promise<ThreadStanding> {
+    const look = this.threadRoots.look(rootId, async () => {
+      const asked = this.history.asking()
+      const counts = (): boolean => this.history.counts({ conversationId, asked })
+      try {
+        const thread = await this.link.call('threadMessages', { rootId })
+        if (!Array.isArray(thread)) throw new Error('Invalid thread')
+        if (counts()) return this.history.joinThread(conversationId, rootId, asked, Message.list(thread)) ? 'here' : 'gone'
+      } catch (e) {
+        if (counts()) throw e
+      }
+      return this.closed || this.phase === 'signedOut' || this.history.gone(conversationId) ? 'unsure' : 'stale'
+    })
+    this.changed()
+    await look
+    this.bumpRevision()
+    return this.threadStanding(conversationId, rootId)
   }
 
   private async readPage(page: OlderPage, through = page.through): Promise<{ messages: Message[]; since: number | null }> {

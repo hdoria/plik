@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { app } from 'electron'
 import electronUpdater from 'electron-updater'
 import { offline } from '../shared/errors'
+import { IDENTITY } from '../shared/identity'
 import { L } from '../shared/lang'
 import type { UpdateState } from '../shared/types'
 
@@ -23,7 +24,9 @@ export class Updates {
 
   constructor(private readonly onChange: (s: UpdateState) => void) {
     const feed = process.env['TUCANO_UPDATE_URL']?.trim()
-    this.state = { version: app.getVersion(), status: feed ? 'idle' : 'off' }
+    // A company's own app (docs/desktop-client.md) isn't on PopOS's releases page. Said here because a server's page,
+    // which shows this, has only the server's names and can't tell which app it is in.
+    this.state = { version: app.getVersion(), status: feed ? 'idle' : 'off', onReleases: IDENTITY.name === 'PopOS' }
     if (!feed) return
     this.updater.setFeedURL({ provider: 'generic', url: feed })
     this.updater.logger = null

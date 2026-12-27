@@ -49,7 +49,7 @@ import { catalogueMaterial, decideDate, keepProposal, personalRoot, startCatalog
 import { documentArrivals, documentAttachments, documentEvents, documentFolderAccess, documentFolderAgentAccess, documentFolders, documents } from './documents-schema'
 import { changeAsked, changedAccess, fieldsAsked } from './folder-save'
 import { documentContains, documentSnippet } from './document-search'
-import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, notAKind, notAllowed, notShared, onlyAdmin, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere } from './documents-rules'
+import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, notAKind, notAllowed, notShared, onlyAdmin, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere, writtenText } from './documents-rules'
 import type { Extract } from './documents-rules'
 import { drizzleOn, type Tx } from './drizzle'
 import { archiveCurrent, archivedContent, checkFormat, checkRevision, archivedBytes, validVersion, versionHistory, versionUpload } from './document-versions'
@@ -858,12 +858,12 @@ export class PostgresDocuments {
       if (version !== undefined && version !== d.version) {
         const prior = await archivedContent(db, id, version, actorId)
         if (!prior) return docGone()
-        if (rawText) return { text: prior.data.toString('utf8') }
+        if (rawText) return { text: writtenText(prior.data) }
         return prior.body ? { text: prior.body } : refuse(L('core.postgresDocuments.noText'))
       }
       if (rawText) {
         const [raw] = await db.select({ data: documents.data }).from(documents).where(eq(documents.id, d.id))
-        return { text: raw!.data.toString('utf8') }
+        return { text: writtenText(raw!.data) }
       }
       const [row] = await db.select({ body: documents.body }).from(documents).where(eq(documents.id, d.id))
       return row?.body ? { text: row.body } : refuse(L('core.postgresDocuments.noText'))

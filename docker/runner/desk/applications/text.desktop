@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Text
+Icon=org.xfce.mousepad
+Exec=/usr/bin/mousepad --disable-server %F
+MimeType=text/plain;application/json;application/xml;text/markdown;text/x-log;application/x-shellscript;text/x-python;application/x-executable;
+StartupNotify=false

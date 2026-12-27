@@ -500,4 +500,35 @@ describe("the news after an update, on PostgreSQL", () => {
     await arrive();
     expect(news()?.querySelector("a")?.getAttribute("href")).toBe(PAGE);
   });
+
+  it("have no way to PopOS's releases in a company's own app, nor has the version that is ready there", async () => {
+    comes(`${HISTORY}\n[0.9.0]: ${PAGE}\n`);
+    await open({ seenVersion: "0.8.0" });
+    const ready = {
+      next: "0.10.0",
+      status: "ready",
+      version: "0.9.0",
+    } as const;
+    await act(async () => {
+      updated({ ...ready, onReleases: false });
+      await Promise.resolve();
+    });
+    await arrive();
+    expect(news()?.textContent).toContain("Now. What this server brought.");
+    expect(document.querySelector(".update-note")?.textContent).toContain(
+      "0.10.0 is ready"
+    );
+    const releases = '.whats-new a, .update-note a, a[href*="releases"]';
+    expect(document.querySelectorAll(releases)).toHaveLength(0);
+    // The same page in PopOS has both.
+    await act(async () => {
+      updated({ ...ready, onReleases: true });
+      await Promise.resolve();
+    });
+    expect(
+      [...document.querySelectorAll(releases)].map((link) =>
+        link.getAttribute("href")
+      )
+    ).toStrictEqual([PAGE.replace("0.9.0", "0.10.0"), PAGE]);
+  });
 });

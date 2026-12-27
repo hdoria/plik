@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { PRODUCT } from '../../../../shared/product'
-import { RELEASES, notes, status, useUpdate, useWorking, workingNote } from '../Update'
+import { links, status, useUpdate, useWorking, workingNote } from '../Update'
 import { Icon } from '../ui'
 import { productName } from '../../brand'
 
@@ -13,6 +13,7 @@ export function NewVersionCard(): ReactNode {
   const update = useUpdate()
   const working = useWorking()
   if (update?.status !== 'ready') return null
+  const { notes } = links(update)
   return (
     <div className="lv-card lv-update" role="status">
       <div className="lv-update__head">
@@ -25,9 +26,11 @@ export function NewVersionCard(): ReactNode {
             {working > 0 ? (
               workingNote(working)
             ) : (
-              <a href={notes(update.next)} target="_blank" rel="noreferrer">
-                {L('ui.leve.newVersion.whatChanged')}
-              </a>
+              notes !== undefined && (
+                <a href={notes} target="_blank" rel="noreferrer">
+                  {L('ui.leve.newVersion.whatChanged')}
+                </a>
+              )
             )}
           </small>
         </span>
@@ -45,6 +48,7 @@ export function VersionRow(): ReactNode {
   if (!update) return null
   const ready = update.status === 'ready'
   const busy = update.status === 'checking' || update.status === 'downloading'
+  const { download } = links(update)
   return (
     <div className="lv-set__row">
       <span className="lv-set__icon" style={{ background: 'var(--lv-mark)' }}>
@@ -61,15 +65,15 @@ export function VersionRow(): ReactNode {
         <button className={`lv-btn lv-btn--small ${working > 0 ? '' : 'lv-btn--go'}`} onClick={restart}>
           {working > 0 ? L('ui.leve.newVersion.restartAnyway') : L('ui.leve.newVersion.restart')}
         </button>
-      ) : update.status === 'error' && update.errorKind === 'other' ? (
-        // It can't update by itself: the way out is downloading it again, as the status says.
-        <a className="lv-btn lv-btn--small lv-btn--go" href={`${RELEASES}/latest`} target="_blank" rel="noreferrer">
-          {L('ui.leve.newVersion.download')}
-        </a>
-      ) : (
+      ) : download === undefined ? (
         <button className="lv-btn lv-btn--small" disabled={update.status === 'off' || busy} onClick={() => window.tucano.checkUpdates()}>
           {L('ui.leve.newVersion.check')}
         </button>
+      ) : (
+        // It can't update by itself: the way out is downloading it again, as the status says.
+        <a className="lv-btn lv-btn--small lv-btn--go" href={download} target="_blank" rel="noreferrer">
+          {L('ui.leve.newVersion.download')}
+        </a>
       )}
     </div>
   )

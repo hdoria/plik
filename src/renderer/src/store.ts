@@ -94,7 +94,7 @@ import type { FilesLeave } from './files-choice'
 import { newsOf } from './reread'
 import { call, connect, disconnect } from './rpc'
 import type { PeopleChange } from './channel-choice'
-import { Refused } from './rpc-errors'
+import { FailedError, NoAnswer, Refused } from './rpc-errors'
 import { onPostgres, serves, setServed } from './served'
 import { refreshPush } from './push'
 import { heardMessage, heardTyping } from './typists'
@@ -232,6 +232,8 @@ export interface State {
   dialog: Dialog | null // a small window: a channel's members, name or topic; archived agents; new channel; search
   // How many times openDialog ran: two asks for the same window look alike in useStore.
   dialogAsks: number
+  // When a message was last chosen, from a search or a link, also the one already chosen.
+  chosenAt: number
   tabs: Record<string, string> // the open tab of each page with tabs, kept while the app is open
   demoServer?: { command: string; args: string[] }
   toasts: Toast[] // short notes at the bottom: an action that didn't go through
@@ -352,6 +354,7 @@ let state: State = {
   panelUnder: null,
   dialog: null,
   dialogAsks: 0,
+  chosenAt: 0,
   tabs: {},
   toasts: [],
   coreDown: false,
@@ -644,22 +647,23 @@ const withdrawn = (id: string): boolean => removedAt.has(id) && !state.conversat
 
 // Older messages, a page at a time as the scroll gets there, or back to `through` (a message to show). Whether they
 // came: with no answer, what is further back is not known. `reopening`: `through` is only where the person stopped, and
-// nothing comes when it is too far back ('far').
-const loadingOlder = new Map<string, { answer: Promise<boolean | 'far'>; reopening: boolean }>()
-export function loadOlder(conversationId: string, through?: string, reopening = false): Promise<boolean | 'far'> {
+// nothing comes when it is too far back ('far'). 'refused': the server said no.
+const loadingOlder = new Map<string, { answer: Promise<boolean | 'far' | 'refused'>; page: boolean }>()
+const lostOrRefused = (error: unknown): false | 'refused' => (error instanceof NoAnswer || error instanceof FailedError ? false : 'refused')
+export function loadOlder(conversationId: string, through?: string, reopening = false): Promise<boolean | 'far' | 'refused'> {
   const read = conversationRevision(conversationId)
   const busy = loadingOlder.get(conversationId)
   if (busy) {
     // A page on its way already is the one this wants.
-    if (through === undefined && !busy.reopening) {
+    if (through === undefined && busy.page) {
       return busy.answer
     }
     return busy.answer.then((came) => {
       if (read !== conversationRevision(conversationId)) {
         return false
       }
-      // Nothing came of a place too far back: whoever wanted the page before still asks for it.
-      return through || came === 'far' ? loadOlder(conversationId, through, reopening) : came
+      // Nothing came of a place too far back, or of a message refused: whoever wanted the page before still asks for it.
+      return through || came === 'far' || came === 'refused' ? loadOlder(conversationId, through, reopening) : came
     })
   }
   const before = state.history[conversationId]
@@ -678,11 +682,11 @@ export function loadOlder(conversationId: string, through?: string, reopening = 
       })
       return true
     })
-    .catch(() => false) // the next scroll asks again
+    .catch(lostOrRefused) // the next scroll asks again
     .finally(() => {
       if (loadingOlder.get(conversationId)?.answer === p) loadingOlder.delete(conversationId)
     })
-  loadingOlder.set(conversationId, { answer: p, reopening })
+  loadingOlder.set(conversationId, { answer: p, page: through === undefined })
   return p
 }
 
@@ -731,12 +735,18 @@ export async function setServiceLevel(id: string, agentId: string, level: Connec
 }
 
 // A thread from before what's here (a notification about it, say): the message that started it, and its replies.
-export async function loadThread(rootId: string): Promise<void> {
+// False when there was no answer: whether it is there is still not known.
+export async function loadThread(rootId: string): Promise<boolean> {
   const read = historyClock
-  const list = asReacted(asChanged(await call('threadMessages', { rootId }).catch((): Message[] => []), read), read)
+  const came = await call('threadMessages', { rootId }).catch(lostOrRefused)
+  if (came === false) {
+    return false
+  }
+  const list = asReacted(asChanged(came === 'refused' ? [] : came, read), read)
   const id = list[0]?.conversationId
-  if (!id || read < conversationRevision(id) || !state.conversations.some(c => c.id === id)) return
+  if (!id || read < conversationRevision(id) || !state.conversations.some(c => c.id === id)) return true
   set((s) => ({ ...s, messages: { ...s.messages, [id]: mergeMessages(messagesIn(s, id), list.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, list) }))
+  return true
 }
 
 // Whether runs of routines from `from` on aren't here, by what the opening brought: one that a conversation's older
@@ -1878,6 +1888,8 @@ const sameView = (a: View | null, b: View): boolean => {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
+const chosenIn = (view: View, before: number): number => (view.kind === 'conversation' && view.message !== undefined ? Date.now() : before)
+
 const NAV_STEPS = 50 // how far back the history goes
 
 // A view as it goes into the history: without the "scroll to this message" cue, so going
@@ -1902,6 +1914,7 @@ export const navigate = (view: View): void =>
       ...s,
       view,
       navOpen: false,
+      chosenAt: chosenIn(view, s.chosenAt),
       navBack: push ? [...s.navBack, cleanView(push)].slice(-NAV_STEPS) : s.navBack,
       navForward: opening || returning || same ? s.navForward : [],
       ...(same ? {} : { panel: null, panelWide: false }),

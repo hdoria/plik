@@ -15,6 +15,7 @@ struct ServerCallTests {
         try goes(.sendMessage("Hi", to: "c", id: "x1"), "sendMessage", #"{"conversationId":"c","text":"Hi","clientId":"x1"}"#)
         try goes(.olderMessages("c", before: 5, through: nil), "olderMessages", #"{"conversationId":"c","before":5}"#)
         try goes(.olderMessages("c", before: 5, through: "m1"), "olderMessages", #"{"conversationId":"c","before":5,"through":"m1"}"#)
+        try goes(.threadMessages("m1"), "threadMessages", #"{"rootId":"m1"}"#)
         try goes(.markRead("c"), "markRead", #"{"conversationId":"c"}"#)
         try goes(.searchMessages("price"), "searchMessages", #"{"q":"price"}"#)
     }

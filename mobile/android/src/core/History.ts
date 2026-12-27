@@ -201,7 +201,7 @@ export class History {
   }
 
   /** The page still counts: this person didn't lose the conversation since, even for a moment, and no snapshot came. */
-  counts(page: OlderPage): boolean {
+  counts(page: Pick<OlderPage, 'asked' | 'conversationId'>): boolean {
     return page.asked > Math.max(this.opened, this.left.get(page.conversationId) ?? 0)
   }
 
@@ -213,6 +213,25 @@ export class History {
     else this.cursors.set(page.conversationId, next)
     this.settle(page, messages, since)
   }
+
+  /**
+   * A thread as the server has it, asked for on its own. Without its first message, that one was deleted for good, or is
+   * not this person's to read, and leaves this phone too. True when it is here.
+   */
+  joinThread(conversationId: string, rootId: string, asked: number, messages: readonly Message[]): boolean {
+    const fresh = this.kept.get(conversationId)?.ids
+    for (const old of messages) {
+      const m = old.conversationId === conversationId ? this.asNow(old, asked) : null
+      if (m === null) continue
+      this.index.put(this.visible(m))
+      fresh?.delete(m.id)
+    }
+    if (!messages.some((m) => m.id === rootId) && (this.changes.get(rootId)?.at ?? 0) <= asked) this.removed([rootId])
+    return this.messages.has(rootId)
+  }
+
+  /** It is here, and as the server has it: not from a page still to be read again. */
+  sure(id: string): boolean { return this.messages.has(id) && ![...this.kept.values()].some((page) => page.ids.has(id)) }
 
   /** The conversations with pages from before the snapshot, still to read again. */
   get stale(): string[] { return [...this.kept.keys()] }

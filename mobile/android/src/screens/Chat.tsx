@@ -13,6 +13,7 @@ import {
   Platform,
   Pressable,
   RefreshControl,
+  ScrollView,
   Text,
   View,
   useWindowDimensions,
@@ -31,6 +32,7 @@ import { FollowsEnd } from '../core/FollowsEnd';
 import { Author, deepEqual, type Agent, type Conversation, type Message, type Routine } from '../core/Models';
 import { placeName, placeOn } from '../core/ReadingPlaces';
 import { Returning, newTakesToEnd, rowsBackTo } from '../core/ReturnPlace';
+import type { ThreadStanding } from '../core/ThreadRoots';
 import { Help } from '../app/Help';
 import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
@@ -249,9 +251,15 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
   const [favorites, showFavorites] = useState(false);
   const [summary, setSummary] = useState(false);
 
-  // The thread's first message as it is now.
-  const threadRoot = threadRootId != null ? store.messageById(threadRootId) : null;
-  const all = threadRoot != null ? [threadRoot, ...store.thread(threadRoot.id)] : store.timeline(conversationId);
+  // The thread's first message as it is now. Without it there is no thread to show, and the channel never takes its place.
+  const standing = threadRootId != null ? store.threadStanding(conversationId, threadRootId) : 'here';
+  const here = standing === 'here';
+  const threadRoot = threadRootId != null && here ? store.messageById(threadRootId) : null;
+  const all = store.rows(conversationId, threadRootId);
+  const looks = threadRootId != null && standing === 'looking' && store.phase === 'live' ? store.threadRound : null;
+  useEffect(() => {
+    if (looks !== null && threadRootId != null) store.launch(async () => { await store.lookForThread(conversationId, threadRootId); });
+  }, [store, conversationId, threadRootId, looks]);
   const conversation = store.conversation(conversationId);
 
   // On screen: its notifications quiet, read on the server. (Every screen stays alive here: only
@@ -274,10 +282,10 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
 
   // A soft tap when a message arrives, a success one when it's an agent's answer (only on screen).
   const haptic = useHapticFeedback();
-  const seenCount = useRef(all.length);
+  const seenCount = useRef(here ? all.length : Infinity); // a thread that comes whole is no news
   useEffect(() => {
     if (shownNow && all.length > seenCount.current) haptic.performHapticFeedback(all[all.length - 1]?.isAnswer === true ? 'confirm' : 'contextClick');
-    seenCount.current = all.length;
+    seenCount.current = here ? all.length : Infinity;
   }, [all.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The bar's color: a DM's agent's, soft; a channel's, the panel.
@@ -297,7 +305,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
             {threadRootId == null && conversation != null ? (
               <MoreMenu openGallery={() => showGallery(true)} openFavorites={() => showFavorites(true)} c={conversation} agent={dmAgent} openChannel={() => setChannelSettings(true)} openSummary={() => setSummary(true)} />
             ) : null}
-            {threadRootId != null && !store.hidesSummary(threadRootId) ? (
+            {threadRoot != null && !store.hidesSummary(threadRoot.id) ? (
               <Pressable
                 onPress={() => setSummary(true)}
                 accessibilityRole="button"
@@ -312,21 +320,49 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
         }
       />
       <View style={{ flex: 1, alignSelf: 'stretch' }}>
-        <MessageList key={`${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} all={all} />
+        {here || threadRootId == null ? (
+          <MessageList key={`${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} all={all} />
+        ) : (
+          <NoThread standing={standing} live={store.phase === 'live'} retry={() => store.launch(async () => { await store.lookForThread(conversationId, threadRootId); })} />
+        )}
       </View>
       {reading && <Pressable accessibilityRole="button" onPress={stopReading} style={{alignSelf:'center', padding:12}}>
         <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Parar leitura')}</Text>
       </Pressable>}
       {dmAgent != null && shownInTest(dmAgent) ? <View style={{ marginHorizontal: 12, marginBottom: 8 }}><AgentInTest agent={dmAgent} /></View> : null}
-      <ChatProposal conversationId={conversationId} threadRootId={threadRootId} />
-      <PausedOver conversationId={conversationId} threadRootId={threadRootId} />
-      <ReplyAttempts key={`attempts|${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} />
-      <Composer key={conversationId + '|' + threadRootId} conversationId={conversationId} thread={threadRootId} />
+      {here ? (
+        <>
+          <ChatProposal conversationId={conversationId} threadRootId={threadRootId} />
+          <PausedOver conversationId={conversationId} threadRootId={threadRootId} />
+          <ReplyAttempts key={`attempts|${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} />
+        </>
+      ) : null}
+      <Composer key={conversationId + '|' + threadRootId} conversationId={conversationId} thread={threadRootId} standing={standing} />
       {channelSettings ? <ChannelSettings id={conversationId} onDismiss={() => setChannelSettings(false)} /> : null}
       {gallery && <GalleryPanel chat={conversationId} close={() => showGallery(false)} />}
       {favorites && <FavoritesPanel chat={conversationId} close={() => showFavorites(false)} />}
-      {summary ? <SummarySheet conversationId={conversationId} threadRoot={threadRoot} onDismiss={() => setSummary(false)} /> : null}
+      {summary && here ? <SummarySheet conversationId={conversationId} threadRoot={threadRoot} onDismiss={() => setSummary(false)} /> : null}
     </View>
+  );
+}
+
+/** In the place of a thread whose first message isn't here: that it is gone, once the server said so, or that nobody knows yet. */
+function NoThread({ standing, live, retry }: { standing: ThreadStanding; live: boolean; retry: () => void }) {
+  const T = useTheme();
+  const words = standing === 'gone' ? t('Essa mensagem não está mais aqui.') : t('Não consegui abrir esta thread.');
+  return (
+    <ScrollView contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 6, padding: 24 }} keyboardShouldPersistTaps="handled">
+      {standing === 'looking' ? (
+        <ActivityIndicator color={T.text2} accessibilityLabel={t('Carregando…')} />
+      ) : (
+        <Text accessibilityLiveRegion="polite" style={[body(15), { color: T.text2, textAlign: 'center' }]}>{words}</Text>
+      )}
+      {standing === 'unsure' && live ? (
+        <Pressable onPress={retry} accessibilityRole="button" style={{ minHeight: 44, paddingHorizontal: 14, justifyContent: 'center' }}>
+          <Text style={[body(15, 'semibold'), { color: T.actionText, textAlign: 'center' }]}>{t('Tentar novamente')}</Text>
+        </Pressable>
+      ) : null}
+    </ScrollView>
   );
 }
 

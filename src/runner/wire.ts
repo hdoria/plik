@@ -63,7 +63,7 @@ export interface BoxState {
   standing: BoxStanding;
 }
 
-export type JobRequest = Exclude<BoxRequest, { op: "close" | "out" }>;
+export type JobRequest = Exclude<BoxRequest, { op: "close" | "out" | "probe" }>;
 export type Job = JobRequest & { id: string; kind: BoxKind };
 
 // hold: every environment that should still be open. The link ends any other,
@@ -170,7 +170,8 @@ const jobOf = (v: unknown): Job | undefined => {
     isBoxKind(v.kind) &&
     request !== undefined &&
     request.op !== "close" &&
-    request.op !== "out"
+    request.op !== "out" &&
+    request.op !== "probe"
     ? { ...request, id: v.id, kind: v.kind }
     : undefined;
 };

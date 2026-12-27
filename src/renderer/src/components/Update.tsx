@@ -17,7 +17,7 @@ import { useLooksDue } from './Looks'
 import { Modal } from './Modal'
 import { ago, Icon } from './ui'
 
-export const RELEASES = 'https://github.com/hdoria/popos/releases'
+const RELEASES = 'https://github.com/hdoria/popos/releases'
 
 let current: UpdateState | null = null
 const listeners = new Set<() => void>()
@@ -46,7 +46,27 @@ export function useUpdate(): UpdateState | null {
   )
 }
 
-export const notes = (version?: string): string => (version ? `${RELEASES}/tag/v${version}` : RELEASES)
+const notes = (version?: string): string => (version ? `${RELEASES}/tag/v${version}` : RELEASES)
+
+// Whether PopOS's releases page is this app's: a version's page there, notes included, has PopOS to download. Only the app
+// can say, since the names this page was built with are the server's. A browser says nothing, and neither does an app from
+// before this: that one is PopOS, because a company's own app (docs/desktop-client.md) had not come out in any version yet.
+const onReleases = (u: UpdateState | null): boolean => u?.onReleases !== false
+
+// A newer version that the app couldn't put in. Without one it only failed to look, and there is none to get.
+const notPutIn = (u: UpdateState): boolean => u.status === 'error' && u.errorKind === 'other' && u.next !== undefined
+
+// What to link to there: the version to get by hand, and the notes of the one that is ready or running.
+export const links = (u: UpdateState): { download: string | undefined; notes: string | undefined } => ({
+  download: onReleases(u) && notPutIn(u) ? `${RELEASES}/latest` : undefined,
+  notes: onReleases(u) ? notes(u.status === 'ready' ? u.next : u.version) : undefined
+})
+
+// The page there with the full notes of a version, the server's, once the history has it.
+const fullNotes = (u: UpdateState | null, history: string | undefined, version: string): string | undefined => {
+  const page = notes(version)
+  return onReleases(u) && history !== undefined && hasPage(history, version, page) ? page : undefined
+}
 
 // How many agents are in the middle of a reply: restarting now would cut them off.
 export const useWorking = (): number => useStore((s) => workingAgents(s).size)
@@ -57,6 +77,7 @@ export function UpdateNote(): ReactNode {
   const u = useUpdate()
   const working = useWorking()
   if (u?.status !== 'ready') return null
+  const { notes: changes } = links(u)
   return (
     <div className="update-note">
       <div className="update-note__text">
@@ -64,9 +85,11 @@ export function UpdateNote(): ReactNode {
         {working > 0 ? (
           <span className="muted small">{workingNote(working)}</span>
         ) : (
-          <a href={notes(u.next)} target="_blank" rel="noreferrer">
-            {L('ui.update.changed')}
-          </a>
+          changes !== undefined && (
+            <a href={changes} target="_blank" rel="noreferrer">
+              {L('ui.update.changed')}
+            </a>
+          )
         )}
       </div>
       <button className={`btn btn--sm ${working > 0 ? '' : 'btn--primary'}`} onClick={() => window.tucano.installUpdate()}>
@@ -87,11 +110,10 @@ export function status(u: UpdateState): string {
     case 'ready':
       return L('ui.update.tucanoNextIsReadyRestart', { app: PRODUCT.displayName, next: u.next })
     case 'error':
-      return u.errorKind === 'other'
-        ? L('ui.update.couldntUpdateOnItsOwnDownload')
-        : u.errorKind === 'offline'
-          ? L('ui.update.noInternetConnectionTucano', { app: PRODUCT.displayName })
-          : L('ui.update.couldntCheckForUpdatesTry')
+      if (notPutIn(u)) {
+        return onReleases(u) ? L('ui.update.couldntUpdateOnItsOwnDownload') : L('ui.update.couldntUpdateOnItsOwnAsk')
+      }
+      return u.errorKind === 'offline' ? L('ui.update.noInternetConnectionTucano', { app: PRODUCT.displayName }) : L('ui.update.couldntCheckForUpdatesTry')
     default:
       return u.checkedAt
         ? L('ui.update.itsTheLatestVersionChecked', { ago: ago(u.checkedAt) })
@@ -104,6 +126,7 @@ export function UpdateSettings(): ReactNode {
   const working = useWorking()
   if (!u) return null
   const busy = u.status === 'checking' || u.status === 'downloading'
+  const { download, notes: changes } = links(u)
   return (
     <div className="field">
       <span className="hint">
@@ -121,14 +144,16 @@ export function UpdateSettings(): ReactNode {
             {L('ui.update.checkForUpdates')}
           </button>
         )}
-        {u.status === 'error' && u.errorKind === 'other' && (
-          <a className="btn btn--sm btn--primary" href={`${RELEASES}/latest`} target="_blank" rel="noreferrer">
+        {download !== undefined && (
+          <a className="btn btn--sm btn--primary" href={download} target="_blank" rel="noreferrer">
             {L('ui.update.downloadFromReleases')}
           </a>
         )}
-        <a className="link" href={notes(u.status === 'ready' ? u.next : u.version)} target="_blank" rel="noreferrer">
-          {L('ui.update.releaseNotes')}
-        </a>
+        {changes !== undefined && (
+          <a className="link" href={changes} target="_blank" rel="noreferrer">
+            {L('ui.update.releaseNotes')}
+          </a>
+        )}
       </div>
     </div>
   )
@@ -146,7 +171,8 @@ const inline = (md: string): ReactNode => (
 )
 
 // One page of the news: a few topics of one version (its summary in Portuguese, the first sentence
-// of each item otherwise). The full notes are on GitHub, once the version has its page there.
+// of each item otherwise). The full notes are on GitHub, once the version has its page there. A company's own
+// app has no link to them.
 function NewsPageView({ p, titled }: { p: NewsPage; titled: boolean }): ReactNode {
   return (
     <section className="whats-new__release">
@@ -186,6 +212,7 @@ function News({ version, seen, onClose }: { version: string; seen: string | unde
   const postgres = onPostgres()
   const pt = lang() === 'pt'
   const { found, retry, said, times } = useReadAgain(readChangelog, version)
+  const full = fullNotes(useUpdate(), found, version)
   const news = useMemo(() => (found === undefined ? undefined : newsSince(found, version, seen, { postgres, pt })), [found, version, seen, postgres, pt])
   const pages = useMemo(() => newsPages(news ?? [], pt), [news, pt])
   const turn = useTurn(postgres && pages.length > 0, 0)
@@ -230,8 +257,8 @@ function News({ version, seen, onClose }: { version: string; seen: string | unde
         {shown && <NewsPageView p={shown} titled={(news?.length ?? 0) > 1} />}
       </div>
       <footer className="modal__foot">
-        {found !== undefined && hasPage(found, version, notes(version)) && (
-          <a className="link" href={notes(version)} target="_blank" rel="noreferrer">
+        {full !== undefined && (
+          <a className="link" href={full} target="_blank" rel="noreferrer">
             {L('ui.update.seeTheFullNotes')}
           </a>
         )}

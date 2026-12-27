@@ -259,6 +259,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(view.reaches).toBeTruthy();
     }, 60_000);
 
+    it("counts among the places for code none of a desktop's", async () => {
+      const { key } = await computers.add(owner, "Main");
+      door.link(key, [new FakeBox("1"), new FakeBox("1", "desk")]);
+      await vi.waitFor(async () => {
+        const { runners: seen } = await computers.list(owner);
+        expect(seen).toMatchObject([{ connected: true, ready: 1, silent: 0 }]);
+      });
+    }, 60_000);
+
     it("says a key once and keeps only what proves it", async () => {
       const { boxes, id, key } = await connected("Main");
       const { rows } = await sql.query("SELECT * FROM runners");

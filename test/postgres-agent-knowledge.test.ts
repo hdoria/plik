@@ -23,6 +23,7 @@ import { AGENT_LIMITS } from '../src/shared/agents'
 import { MAX_DOC_NAME, MAX_FOLDER_DEPTH, noAccess } from '../src/shared/docs'
 import { L } from '../src/shared/lang'
 import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
+import { windowsFile } from './helpers/windows-file'
 
 const owner = FIXTURE.owner
 const data = (text: string) => Buffer.from(text).toString('base64')
@@ -198,6 +199,17 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
       expect(result(bodies[1]!)).toEqual({ name: s.name, text: s.body, truncated: false })
     })
+  })
+
+  it('finds and reads a file in the letters of Windows with its accents', async () => {
+    const { ask, folder } = await setup('cashier')
+    const f = await folder()
+    const text = 'Cliente;Preço\r\nSão João;R$ 1.234,56\r\n“AÇAÍ DO CAFÉ”;à vista'
+    const d = await docs.add(owner, { folderId: f.id, name: 'prices.csv', data: windowsFile(text).toString('base64') })
+    steps.push(() => read('docs_search', { folder: f.id, query: 'São João' }), () => read('docs_read', { document: d.id }))
+    await expect(ask()).resolves.toMatchObject({ status: 'done' })
+    expect(result(bodies[1]!)).toMatchObject({ documents: [{ id: d.id }] })
+    expect(result(bodies[2]!)).toMatchObject({ id: d.id, text })
   })
 
   it('matches, summarizes and reads only the official version, even when a newer draft contains the search term', async () => {

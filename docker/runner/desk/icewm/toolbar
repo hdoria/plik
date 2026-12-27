@@ -1,0 +1,8 @@
+# What the bar offers. The names of a kind of file are in ../applications.
+prog "Files" /usr/share/icons/Adwaita/scalable/places/folder.svg /usr/bin/pcmanfm
+prog "Documents" libreoffice-writer /usr/lib/libreoffice/program/oosplash --norestore --nologo --writer
+prog "Spreadsheets" libreoffice-calc /usr/lib/libreoffice/program/oosplash --norestore --nologo --calc
+prog "Slides" libreoffice-impress /usr/lib/libreoffice/program/oosplash --norestore --nologo --impress
+prog "Text" org.xfce.mousepad /usr/bin/mousepad --disable-server
+prog "PDF" qpdfview /usr/bin/qpdfview
+prog "Images" org.xfce.ristretto /usr/bin/ristretto

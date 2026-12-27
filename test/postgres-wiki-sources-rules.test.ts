@@ -7,6 +7,7 @@ import type { PostgresMethod } from '../src/server/postgres-chat'
 import { serveWikiSources, WIKI_SOURCE_METHODS } from '../src/server/postgres-wiki-sources'
 import { L, setLang } from '../src/shared/lang'
 import type { Method } from '../src/shared/rpc'
+import { windowsFile } from './helpers/windows-file'
 
 setLang('en')
 const upload = (name: string, data: string | Buffer) => ({ name, data: Buffer.from(data).toString('base64') })
@@ -61,6 +62,13 @@ describe('explicit wiki sources', () => {
     expect(file.data?.length).toBe(10 * 1024 * 1024)
     expect(file.body).toBe('Leitura.')
     expect(extract).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads a CSV in the letters of Windows, as Excel saves it, and keeps the file as it came', async () => {
+    const bytes = windowsFile('Preço;Condição\r\nR$ 1.234,56;“à vista”')
+    const file = await wikiFile(upload('preços.csv', bytes), async () => await Promise.resolve(''))
+    expect(file).toMatchObject({ kind: 'file', title: 'preços.csv', body: 'Preço;Condição\r\nR$ 1.234,56;“à vista”' })
+    expect(file.data).toStrictEqual(bytes)
   })
 
   it('counts both UTF-8 text and original bytes against the shared quota', async () => {
