@@ -37,6 +37,22 @@ x-code: &code
     - /tmp:size=128m,mode=1777
   logging: *logging
 
+# An agent's desktop (docs/adr/0021), only with the profile "desk", and nothing in PopOS uses it yet. As closed as a box
+# for code. Nothing can be run from the folders it writes in, and its screen is in one its user can't open.
+x-desk: &desk
+  <<: *code
+  image: ${POPOS_RUNNER_DESK_IMAGE:-popos-runner-desk}
+  profiles: [desk]
+  cpus: ${POPOS_DESK_CPUS:-1}
+  mem_limit: ${POPOS_DESK_MEMORY:-1536m}
+  memswap_limit: ${POPOS_DESK_MEMORY:-1536m}
+  ulimits:
+    core: 0
+  tmpfs:
+    - /work:size=${POPOS_DESK_DISK:-512m},uid=10005,gid=10005,mode=0700,noexec
+    - /tmp:size=128m,mode=1777,noexec
+    - /screen:size=16m,uid=10004,gid=0,mode=0750,noexec
+
 # Reads what a box's code sends out and connects to where it asked for. It meets whatever is on the internet, so it has
 # no key, no box's folder and a network that nothing else is on. Whoever ends it (below) does so with the environment.
 x-out: &out
@@ -114,7 +130,8 @@ services:
     volumes:
       - code-1:/boxes/code/1
       - code-2:/boxes/code/2
-      # Empty without the profile.
+      # Empty without their profiles.
+      - desk-1:/boxes/desk/1
       - out-1:/outs/code/1
       - out-2:/outs/code/2
       - end-1:/enders/code/1
@@ -128,6 +145,10 @@ services:
   code-2:
     <<: *code
     volumes: ["code-2:/link:nocopy"]
+
+  desk-1:
+    <<: *desk
+    volumes: ["desk-1:/link:nocopy"]
 
   out-1:
     <<: *out
@@ -173,6 +194,7 @@ x-out-door: &out-door
 volumes:
   code-1: *door
   code-2: *door
+  desk-1: *door
   end-1: *door
   end-2: *door
   out-1: *out-door

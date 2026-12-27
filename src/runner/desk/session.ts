@@ -1,0 +1,240 @@
+// The screen, what is always on it and the programs opened there: the steps of
+// a desktop's handover (passing.ts), done for real.
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import { setTimeout } from "node:timers/promises";
+
+import { endAll } from "../holder.ts";
+import { LET_GO } from "./acts.ts";
+import { did } from "./did.ts";
+import { Hands } from "./hands.ts";
+import type { Steps } from "./passing.ts";
+import { Pictures, SIZE } from "./picture.ts";
+import { FILES, SCREEN, STATE, USER } from "./programs.ts";
+
+const HERE = import.meta.dirname;
+
+// -ac: whoever can call it is in this container and is let in. It is what the
+// desktop's user is there for.
+const XVFB =
+  `:0 -screen 0 ${SIZE.width}x${SIZE.height}x24 -fbdir /screen -nolisten tcp -ac -noreset`.split(
+    " "
+  );
+// What is seen behind the windows.
+const BEHIND = "#3d4a5c";
+const START_MS = 20_000;
+const LOOK_MS = 150;
+const SHORT_MS = 5000;
+const TIDY_MS = 15_000;
+
+const SCREEN_ENV = { DISPLAY: ":0", LANG: "C.UTF-8", PATH: "/usr/bin" };
+// Everything the programs get from here.
+const ENV = {
+  ...SCREEN_ENV,
+  // Kept for as long as the program is open. Nothing of it stays anyway.
+  GSETTINGS_BACKEND: "memory",
+  HOME: FILES,
+  // Its settings are these, and nobody's own are looked for.
+  ICEWM_PRIVCFG: "/opt/desk/icewm",
+  // LibreOffice, with the buttons of the others.
+  SAL_USE_VCLPLUGIN: "gtk3",
+  TMPDIR: "/tmp",
+  XDG_CACHE_HOME: `${STATE}/cache`,
+  XDG_CONFIG_HOME: `${STATE}/config`,
+  XDG_DATA_HOME: `${STATE}/data`,
+  XDG_STATE_HOME: `${STATE}/state`,
+};
+
+const uidOf = (pid: string): number | undefined => {
+  try {
+    const said = readFileSync(`/proc/${pid}/status`, "utf-8");
+    // One that ended and waits to be counted holds nothing.
+    return /^State:\s+[ZX]/mu.test(said)
+      ? undefined
+      : Number(/^Uid:\s+(?<uid>\d+)/mu.exec(said)?.groups?.uid);
+  } catch {
+    // It ended meanwhile.
+    return undefined;
+  }
+};
+
+const isUp = (child: ChildProcess | undefined): boolean =>
+  child?.pid !== undefined &&
+  child.exitCode === null &&
+  child.signalCode === null;
+
+const wait = async (ms: number): Promise<void> => {
+  await setTimeout(ms);
+};
+
+// However it went: the next one may go.
+const over = async (act: Promise<unknown>): Promise<void> => {
+  try {
+    await act;
+  } catch {
+    // Whoever asked for it hears so.
+  }
+};
+
+const inScreen = async (
+  name: string,
+  words: readonly string[]
+): Promise<void> => {
+  await did(`/usr/bin/${name}`, words, {
+    env: SCREEN_ENV,
+    gid: SCREEN,
+    timeout: SHORT_MS,
+    uid: SCREEN,
+  });
+};
+
+// Until the screen has an answer to it.
+const until = async (words: readonly string[], end: number): Promise<void> => {
+  for (;;) {
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- one try after the other
+      await inScreen("xdotool", words);
+      return;
+    } catch (error) {
+      if (Date.now() >= end) {
+        throw error;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await wait(LOOK_MS);
+    }
+  }
+};
+
+const forget = async (): Promise<void> => {
+  // The two there are: what was copied and what was selected.
+  await Promise.all([
+    inScreen("xsel", ["--clear", "--clipboard"]),
+    inScreen("xsel", ["--clear", "--primary"]),
+  ]);
+};
+
+const ask = async (): Promise<void> => {
+  try {
+    await inScreen("icesh", ["-a", "close"]);
+  } catch {
+    // Nothing to ask, or a screen that is gone. They are forced later.
+  }
+};
+
+const tidy = async (): Promise<void> => {
+  for (const uid of [SCREEN, USER]) {
+    // oxlint-disable-next-line no-await-in-loop -- one user after the other
+    await did(process.execPath, [`${HERE}/tidy.ts`, String(uid)], {
+      env: {},
+      timeout: TIDY_MS,
+    });
+  }
+};
+
+// Started as the desktop's user.
+const begin = (name: string): ChildProcess =>
+  spawn(
+    process.execPath,
+    [`${HERE}/begin.ts`, String(USER), `/usr/bin/${name}`],
+    { detached: true, env: ENV, stdio: "ignore" }
+  ).on("error", () => {
+    // It isn't up, which is what is looked at.
+  });
+
+export class Session implements Steps {
+  readonly pictures = new Pictures();
+  readonly ask = ask;
+  readonly forget = forget;
+  readonly tidy = tidy;
+  readonly wait = wait;
+  // Of the screen that is there now.
+  private hands: Hands | undefined;
+  // What is always there: the screen, and the windows' frames with the bar.
+  private always: ChildProcess[] = [];
+  private act: Promise<void> = Promise.resolve();
+
+  // The acts of whoever has the turn, one after the other.
+  async do(words: readonly string[], goes: () => boolean): Promise<boolean> {
+    const before = this.act;
+    const own = (async (): Promise<boolean> => {
+      await before;
+      for (const some of words) {
+        if (!goes() || this.hands === undefined) {
+          return false;
+        }
+        // oxlint-disable-next-line no-await-in-loop -- one part after the other
+        await this.byHand(this.hands, some);
+      }
+      return true;
+    })();
+    this.act = over(own);
+    return await own;
+  }
+
+  // One that didn't answer may still do so, and that would pass for the answer
+  // to what is asked next.
+  private async byHand(hands: Hands, words: string): Promise<void> {
+    try {
+      await hands.do(words);
+    } catch (error) {
+      hands.end();
+      this.hands = new Hands(SCREEN_ENV);
+      throw error;
+    }
+  }
+
+  readonly blank = (): void => {
+    this.pictures.forget();
+  };
+
+  readonly stands = (): boolean =>
+    this.always.length > 0 && this.always.every(isUp);
+
+  readonly left = (): { all: number; opened: number } => {
+    const always = new Set(this.always.map(({ pid }) => String(pid)));
+    const uids = readdirSync("/proc")
+      .filter((pid) => /^\d+$/u.test(pid))
+      .map((pid) => [pid, uidOf(pid)] as const);
+    return {
+      all: uids.filter(([, uid]) => uid === USER || uid === SCREEN).length,
+      opened: uids.filter(([pid, uid]) => uid === USER && !always.has(pid))
+        .length,
+    };
+  };
+
+  readonly release = async (): Promise<void> => {
+    try {
+      await this.do([LET_GO], this.stands);
+    } catch {
+      // A screen that stands and does nothing is as good as gone: whoever has
+      // it next hears so at their first act.
+    }
+  };
+
+  readonly force = (): void => {
+    this.always = [];
+    this.hands = undefined;
+    endAll();
+  };
+
+  readonly start = async (): Promise<void> => {
+    const end = Date.now() + START_MS;
+    const screen = spawn("/usr/bin/Xvfb", XVFB, {
+      env: SCREEN_ENV,
+      gid: SCREEN,
+      stdio: "ignore",
+      uid: SCREEN,
+    });
+    this.always = [screen];
+    await until(["getdisplaygeometry"], end);
+    await inScreen("xsetroot", ["-solid", BEHIND]);
+    this.always.push(begin("icewm"));
+    const bar = ["search", "--onlyvisible", "--name", "TaskBar"];
+    await until(bar, end);
+    if (!this.stands()) {
+      throw new Error("The desktop didn't stay up");
+    }
+    this.hands = new Hands(SCREEN_ENV);
+  };
+}

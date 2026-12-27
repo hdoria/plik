@@ -307,7 +307,9 @@ export class RunnerLine {
     asked.reject(new JobError(code));
     const { op } = asked.job;
     const ended = op === "attach" ? NONE_LEFT : ENDED;
-    if (op === "open" || ended.has(code)) {
+    // A desktop that couldn't be passed on may show what the one before left.
+    const isLost = op === "pass" && code !== "invalid";
+    if (op === "open" || isLost || ended.has(code)) {
       this.close(asked.job.env);
     }
   }

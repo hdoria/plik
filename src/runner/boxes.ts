@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import { BoxError } from "./box-error.ts";
-import { doorAt, foldersIn, tell } from "./door.ts";
+import { doorAt, foldersIn, hasDoor, tell } from "./door.ts";
 import type { Door } from "./door.ts";
 import { BOX_LIMITS, Counted, ranOf } from "./protocol.ts";
 import type { BoxKind, BoxRequest, Ran } from "./protocol.ts";
@@ -16,10 +16,14 @@ import type { BoxKind, BoxRequest, Ran } from "./protocol.ts";
 const GRACE_MS = 10_000;
 const SHORT_MS = 10_000;
 const FILE_MS = 60_000;
+const PROBE_MS = 15_000;
+// For what was open to end, and a new screen to come up (desk/passing.ts).
+const PASS_MS = 60_000;
 
 export class Box {
   readonly kind: BoxKind;
   readonly name: string;
+  private readonly at: string;
   private readonly door: Door;
   // The connection an environment lasts as long as.
   private lease: { env: string; link: Socket } | undefined;
@@ -27,6 +31,7 @@ export class Box {
   constructor(kind: BoxKind, name: string, socket: string) {
     this.kind = kind;
     this.name = name;
+    this.at = socket;
     this.door = doorAt(socket);
   }
 
@@ -60,6 +65,28 @@ export class Box {
   // A line to what goes by that name in the box. Whoever gets it ends it.
   async attach(env: string, to: string): Promise<Socket> {
     return await this.lineTo({ env, op: "attach", to }, SHORT_MS);
+  }
+
+  // The desktop is this turn's and nobody else's. When this fails, whatever is
+  // on it is nobody's: the environment has to end.
+  async pass(env: string, turn: number, fresh: boolean): Promise<void> {
+    await tell(this.door, { env, fresh, op: "pass", turn }, PASS_MS);
+  }
+
+  // What the check of a desktop finds. Any other runs it as a command.
+  async probe(env: string): Promise<unknown> {
+    const { found } = await tell(
+      this.door,
+      { env, op: "probe" },
+      PROBE_MS + GRACE_MS
+    );
+    return found;
+  }
+
+  // Whether something was ever started there. A company that starts no desktop
+  // still has its folder, with nothing in it.
+  isThere(): boolean {
+    return this.kind === "code" || hasDoor(this.at);
   }
 
   // Ends with everything the command started, also when `signal` stops it.
@@ -166,7 +193,18 @@ export class Box {
 // What the rest of the link uses of a box.
 export type AnyBox = Pick<
   Box,
-  "attach" | "close" | "get" | "kind" | "name" | "open" | "out" | "put" | "run"
+  | "attach"
+  | "close"
+  | "get"
+  | "isThere"
+  | "kind"
+  | "name"
+  | "open"
+  | "out"
+  | "pass"
+  | "probe"
+  | "put"
+  | "run"
 >;
 
 // The boxes mounted under `root`, each at <kind>/<name>/box.sock.

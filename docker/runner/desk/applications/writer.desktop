@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Documents
+Icon=libreoffice-writer
+Exec=/usr/lib/libreoffice/program/oosplash --norestore --nologo --writer %U
+MimeType=application/vnd.oasis.opendocument.text;application/vnd.oasis.opendocument.text-template;application/msword;application/rtf;text/rtf;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.ms-word.document.macroEnabled.12;
+StartupNotify=false

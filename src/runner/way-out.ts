@@ -43,6 +43,8 @@ export interface WayOutOptions {
 // once.
 const AT_ONCE: Record<BoxKind, { asked: number; calls: number }> = {
   code: { asked: 2, calls: 32 },
+  // It has no way out yet (docs/adr/0021).
+  desk: { asked: 0, calls: 0 },
 };
 // Calls left waiting in the box.
 const SPARE = 4;

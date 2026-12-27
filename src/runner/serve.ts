@@ -190,7 +190,7 @@ class Link {
 
   // The status, when it is not an answer.
   private async next(): Promise<Next | number> {
-    const boxes: BoxState[] = this.o.boxes.map((box) => ({
+    const boxes: BoxState[] = this.there().map((box) => ({
       kind: box.kind,
       name: box.name,
       standing: this.standings.get(box) ?? "silent",
@@ -276,6 +276,18 @@ class Link {
       const ran = await box.run(env, { command, output, timeoutMs });
       const refused = this.ways.get(env)?.told() ?? [];
       return JSON.stringify({ ok: true, ran, refused });
+    }
+    if (job.op === "pass") {
+      try {
+        await box.pass(job.env, job.turn, job.fresh);
+      } catch (error) {
+        // Whatever is on it is nobody's, unless a later turn has it already.
+        if (problemOf(error) !== "invalid") {
+          this.end(job.env);
+        }
+        throw error;
+      }
+      return JSON.stringify({ ok: true });
     }
     if (job.op === "get") {
       return await box.get(job.env, job.path, job.most);
@@ -553,11 +565,18 @@ class Link {
     }
   }
 
+  // One that was there may only be on its way back.
+  private there(): AnyBox[] {
+    return this.o.boxes.filter(
+      (box) => this.found.has(box) || this.using.has(box) || box.isThere()
+    );
+  }
+
   // Every box before the first environment, then the ones that didn't pass:
   // a busy machine, or a box that is slow to come back, is no reason to leave
   // one out for good. Says how each one is when that changes.
   private async look(): Promise<void> {
-    const left = this.o.boxes.filter(
+    const left = this.there().filter(
       (box) => !this.using.has(box) && this.standings.get(box) !== "closed"
     );
     await Promise.all([

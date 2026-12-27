@@ -6,6 +6,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   openSync,
   readdirSync,
 } from "node:fs";
@@ -60,6 +61,9 @@ export const doorAt =
     });
     return link;
   };
+
+export const hasDoor = (socket: string): boolean =>
+  lstatSync(socket, { throwIfNoEntry: false }) !== undefined;
 
 // What was answered, once it is a yes. The connection ends with it, unless
 // `hand` takes it.
