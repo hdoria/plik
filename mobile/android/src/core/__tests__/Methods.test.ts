@@ -733,6 +733,10 @@ const LOST: Record<string, [string, RegExp][]> = {
     ['Store.swift', /await Notice\.give\(lost: \{ phase == \.signedOut \|\| history\.gone\(conversationId\) \}\) \{\s+try\? await center\.add\(UNNotificationRequest\(identifier: id, /],
     ['Store.swift', /\} take: \{\s+center\.removePendingNotificationRequests\(withIdentifiers: \[id\]\)\s+center\.removeDeliveredNotifications\(withIdentifiers: \[id\]\)\s+\}/],
   ],
+  'the bytes of files are only of the ones there now, however they went': [
+    ['Store.swift', /\n {4}var artifacts: \[Artifact\] = \[\] \{ didSet \{ files\.only\(artifacts\.map\(\\\.path\)\) \} \}\n/],
+    ['Store.swift', /if let d = files\[path\] \{ return d \}\s+let d = try await link\.fetch\(path\)\s+if d\.count < 8_000_000 \{ files\.put\(path, d\) \}\s+return d/],
+  ],
 }
 
 describe.each(Object.entries(LOST))('a conversation lost, on the iPhone: %s', (_, reads) => {

@@ -270,6 +270,35 @@ describe('a conversation this person lost', () => {
     expect(await read()).toEqual([files[0]])
   })
 
+  test.each([
+    ['news of it', () => news({ type: 'conversation_removed', id: 'c' })],
+    ['a whole state without it', () => { state = { ...state, conversations: [channel('d')], messages: [message('d1', 'd', 13)], artifacts: [file('f2', 'd', 'd1')] }; return store.reload() }],
+    ['signing out', () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })],
+  ])('leaves no bytes of its files, those still coming too: %s', async (_, go) => {
+    const others = line.call
+    let asked = 0
+    line.call = (method, params) => (method === 'fetch' ? (asked++, [1]) : others(method, params))
+    state = { ...state, artifacts: [file('f1', 'c', 'c1'), file('f2', 'd', 'd1'), file('f3', 'c', 'c1')] }
+    await store.reload()
+    const [here, , coming] = store.artifacts.map((a) => a.path)
+    const drawn = { uri: 'data:', width: 1, height: 1 }
+    await store.fetch(here!)
+    store.pictures.put(here!, drawn)
+    const late = held('fetch')
+    const read = store.fetch(coming!)
+    await settled()
+    await go()
+    late[0]!([1])
+    expect([...(await read)]).toEqual([1]) // who asked for it before gets it
+    store.pictures.put(coming!, drawn)
+    expect([store.pictures.get(here!), store.pictures.get(coming!)]).toEqual([null, null])
+    asked = 0
+    void store.fetch(here!)
+    void store.fetch(coming!)
+    await settled()
+    expect(asked).toBe(2)
+  })
+
   test('stays out when the whole state on its way is from before', async () => {
     const answers = held('snapshot')
     void store.reload()

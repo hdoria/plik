@@ -46,6 +46,7 @@ import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
+import { KeptFiles } from '../core/KeptFiles'
 import { inSession } from '../core/InSession'
 import { refused } from '../core/InviteDesk'
 import { ReadingPlaces, placeName } from '../core/ReadingPlaces'
@@ -123,6 +124,13 @@ export class LiveText {
 export function useLive(live: LiveText): string {
   return useSyncExternalStore(live.subscribe, live.getText)
 }
+
+/** A picture fetched: as a data URI for expo-image, and its size in pixels (null until known). */
+export type Picture = { readonly uri: string; readonly width: number | null; readonly height: number | null }
+
+/** What the pictures kept may weigh together, and each: drawn, width × height × 4 (the Kotlin's ImageBitmap); its text until then. */
+const PICTURES = 48 * 1024 * 1024
+const weightOf = (p: Picture): number => (p.width != null && p.height != null ? p.width * p.height * 4 : p.uri.length)
 
 export type Phase = 'connecting' | 'live' | 'offline' | 'signedOut'
 
@@ -254,7 +262,7 @@ export class Store {
       this.s.connectors = []
       this.forgetConnections(true)
       this.forgetAi()
-      this.s.artifacts = []
+      this.artifacts = []
       this.s.revision++
       this.replyBook.left()
       this.toldWell = new Told()
@@ -662,7 +670,7 @@ export class Store {
       this.s.memories = snap.memories
       this.s.connectors = snap.connectors
       this.skillBook.opened(snap.skills)
-      this.s.artifacts = snap.artifacts.filter((a) => !this.history.gone(a.conversationId))
+      this.artifacts = snap.artifacts.filter((a) => !this.history.gone(a.conversationId))
       this.s.people = snap.people
       this.s.former = snap.former
       this.s.you = snap.you
@@ -794,7 +802,7 @@ export class Store {
       case 'memoryRemoved': this.memories = this.memories.filter((m) => m.id !== e.id); break
       case 'connector': this.connectors = upsert(this.connectors, e.connector, (x) => x.id); break
       case 'connectorRemoved': this.connectors = this.connectors.filter((c) => c.id !== e.id); break
-      case 'artifact': this.s.artifacts = upsert(this.s.artifacts, e.artifact, (x) => x.id); this.changed(); break
+      case 'artifact': this.artifacts = upsert(this.artifacts, e.artifact, (x) => x.id); break
       case 'agentComputers': this.computers.news(); break
       case 'settings':
         for (const key of Object.keys(e.settings.raw)) this.picks.heard(key)
@@ -881,9 +889,7 @@ export class Store {
   private lose(id: string): void {
     const messages = this.history.leave(id)
     this.conversations = this.conversations.filter((c) => c.id !== id)
-    const files = filesWithout(this.artifacts, id, messages)
-    for (const a of this.artifacts) if (!files.includes(a)) this.fetched.delete(a.path)
-    this.artifacts = files
+    this.artifacts = filesWithout(this.artifacts, id, messages)
     this.clearPhone(id)
     void Notifications.leave(this.server, (shown) => shown === id)
     this.showWords(id)
@@ -1625,16 +1631,23 @@ export class Store {
 
   /** What an agent showed with a message (or, without one, all of them). */
   get artifacts(): Artifact[] { return this.s.artifacts }
-  set artifacts(v: Artifact[]) { this.set('artifacts', v) }
+  set artifacts(v: Artifact[]) {
+    this.set('artifacts', v)
+    const paths = v.map((a) => a.path)
+    this.files.only(paths)
+    this.pictures.only(paths)
+  }
   artifactsOf(messageId: string): Artifact[] { return this.s.artifacts.filter((a) => a.messageId === messageId) }
 
+  private readonly files = new KeptFiles<Uint8Array>()
+  /** The pictures already drawn: scrolling back doesn't decode them again. */
+  readonly pictures = new KeptFiles<Picture>(PICTURES, weightOf)
   /** A file of the server's, signed in; pictures are kept while the app runs. */
-  private fetched = new Map<string, Uint8Array>()
   async fetch(path: string): Promise<Uint8Array> {
-    const kept = this.fetched.get(path)
+    const kept = this.files.get(path)
     if (kept) return kept
     const d = await this.link.fetch(path)
-    if (d.length < 8_000_000) this.fetched.set(path, d)
+    if (d.length < 8_000_000) this.files.put(path, d)
     return d
   }
 

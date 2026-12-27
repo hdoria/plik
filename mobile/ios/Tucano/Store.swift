@@ -105,7 +105,7 @@ final class Store: PreferenceKeeper {
     private(set) var ai: AiHere? // the accounts agents answer through that this person reaches; nil until read
     private(set) var aiUnread = false // the last read of them failed
     private var aiWork = ConnectionWork() // the same, for them: it starts over when what this person reaches changes
-    var artifacts: [Artifact] = []
+    var artifacts: [Artifact] = [] { didSet { files.only(artifacts.map(\.path)) } }
     // People: who has access, who this phone is, and what waits on them. An older server (before
     // people, 0.2.14) sends none of this: it has one person, and everything is theirs.
     var people: [Person] = []
@@ -547,9 +547,7 @@ final class Store: PreferenceKeeper {
     private func lose(_ id: String) {
         let messages = history.leave(id)
         conversations.removeAll { $0.id == id }
-        let files = Access.files(artifacts, without: id, messages)
-        for a in artifacts where !files.contains(a) { fetched[a.path] = nil }
-        artifacts = files
+        artifacts = Access.files(artifacts, without: id, messages)
         clearPhone(id, messages)
         let tag = server.id.uuidString
         Task { await PushCenter.leave(server: tag) { $0 == id } }
@@ -1266,11 +1264,11 @@ final class Store: PreferenceKeeper {
     func artifacts(of messageId: String) -> [Artifact] { artifacts.filter { $0.messageId == messageId } }
 
     /// A file of the server's, signed in; pictures are kept while the app runs.
-    @ObservationIgnored private var fetched: [String: Data] = [:]
+    @ObservationIgnored private var files = KeptFiles()
     func fetch(_ path: String) async throws -> Data {
-        if let d = fetched[path] { return d }
+        if let d = files[path] { return d }
         let d = try await link.fetch(path)
-        if d.count < 8_000_000 { fetched[path] = d }
+        if d.count < 8_000_000 { files.put(path, d) }
         return d
     }
 
