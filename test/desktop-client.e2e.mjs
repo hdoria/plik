@@ -117,7 +117,7 @@ try {
   assert.equal(page.url(), 'popos://desktop/connect')
   assert.equal(await page.textContent('h1'), 'Sign in to PopOS')
   assert.match(await page.textContent('body'), /stays in its folder, untouched/)
-  assert.deepEqual(await page.evaluate(() => [typeof window.tucano, Object.keys(window.tucanoConnect).sort()]), ['undefined', ['back', 'door', 'forget', 'list', 'onChanged', 'open', 'pair']])
+  assert.deepEqual(await page.evaluate(() => [typeof window.tucano, Object.keys(window.tucanoConnect).sort()]), ['undefined', ['back', 'door', 'forget', 'installUpdate', 'list', 'onChanged', 'onUpdate', 'open', 'pair', 'update']])
   ok('starts on the connection page, with only its own bridge')
 
   // The app's name is its keychain entry and its data folder: never Tucano's, which may be on the same computer.

@@ -19,6 +19,7 @@ import { doorAction, markOf, sealsSafely, thisDoor } from './door-parts'
 import { chosenServer } from './server-setting'
 import { keepNoCameraList } from './camera-off'
 import { BUTTONS_IN_BAR, Servers } from './servers'
+import { updateNote } from './update-note'
 import { Updates } from './updates'
 import { placement } from './window-placement'
 
@@ -128,11 +129,40 @@ function showWindow(): void {
   win.focus()
 }
 
-// New versions: a server's page on screen says when one is ready, and restarting puts it in
-// (or it goes in the next time the app quits).
-const updates = new Updates((state) => servers.tell('server:update', state))
-// A server's page reads the state and asks for a look; restarting is always asked of the person here,
-// so a server can't restart this app on its own word.
+// New versions: the page on screen, a server's or the connection page, says when one is ready, and restarting
+// puts it in (or it goes in the next time the app quits). The connection page is only told to read it again.
+const updates = new Updates((state) => {
+  servers.tell('server:update', state)
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('connect:update')
+  }
+})
+// Restarting is always asked of the person here, so no page restarts this app on its own word. One question at a
+// time, whichever page it comes from: a second click finds the first one still open.
+let askingToRestart = false
+const askToRestart = async (): Promise<void> => {
+  const state = updates.get()
+  if (askingToRestart || state.status !== 'ready' || !mainWindow || mainWindow.isDestroyed()) {
+    return
+  }
+  askingToRestart = true
+  try {
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'question',
+      buttons: [L('main.index.restartNow'), L('main.index.later')],
+      defaultId: 0,
+      cancelId: 1,
+      message: L('main.index.restartToInstallTucano', { next: state.next ?? '' }).replace(' ?', '?'),
+      detail: L('main.index.appClosesAndOpensAgainOn')
+    })
+    if (response === 0) {
+      updates.install()
+    }
+  } finally {
+    askingToRestart = false
+  }
+}
+// A server's page reads the state, asks for a look and asks to restart.
 const fromServer = (e: IpcMainEvent | IpcMainInvokeEvent): boolean => {
   const frame = e.senderFrame
   return !!frame && frame === e.sender.mainFrame && !!servers.serverOf(e.sender, frame.url)
@@ -142,17 +172,16 @@ ipcMain.handle('server:update-state', (e) => (fromServer(e) ? updates.get() : nu
 ipcMain.handle('server:closed-since-camera', (e) => !fromServer(e) || servers.closedSinceCamera(e.sender))
 ipcMain.on('server:update-check', (e) => fromServer(e) && updates.check())
 ipcMain.on('server:update-install', (e) => {
-  const state = updates.get()
-  if (!fromServer(e) || state.status !== 'ready' || !mainWindow || mainWindow.isDestroyed()) return
-  const answer = dialog.showMessageBoxSync(mainWindow, {
-    type: 'question',
-    buttons: [L('main.index.restartNow'), L('main.index.later')],
-    defaultId: 0,
-    cancelId: 1,
-    message: L('main.index.restartToInstallTucano', { next: state.next ?? '' }).replace(' ?', '?'),
-    detail: L('main.index.appClosesAndOpensAgainOn')
-  })
-  if (answer === 0) updates.install()
+  if (fromServer(e)) {
+    void askToRestart()
+  }
+})
+// The connection page reads what to say of it, and asks to restart. It never asks for a look: the app looks by itself.
+ipcMain.handle('connect:update', (e) => (fromApp(e) ? updateNote(updates.get()) : null))
+ipcMain.on('connect:update-install', (e) => {
+  if (fromApp(e)) {
+    void askToRestart()
+  }
 })
 
 function createWindow(): BrowserWindow {

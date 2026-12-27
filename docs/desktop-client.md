@@ -12,7 +12,10 @@ session.
    app's own protocol handler with a strict Content Security Policy, and gets only `src/preload/connect.ts`.
 2. Restores the paired servers from `servers.json` (`src/main/servers.ts`). The server that was on screen at the last
    quit comes back on screen. The others load off screen, so their notifications arrive.
-3. Starts the tray and the menu. The app checks for updates only with an explicit `TUCANO_UPDATE_URL`.
+3. Starts the tray and the menu. The app checks for updates only with an explicit `TUCANO_UPDATE_URL`
+   ([A newer version](#a-newer-version)).
+
+With `--background` the window shows without taking the focus, and a second launch with it leaves the open window as it is.
 
 It never opens or creates `tucano.db`, `workspaces.json` or a workspace folder. It forks no utility process, starts no
 phone link, writes no install file and lends the computer to no server. When the data folder still holds a
@@ -159,10 +162,27 @@ passwords are. That browser may not be signed in to the server, and this app is.
 The link gives access to nothing by itself. Another program that got it has no key, and the code works only with what
 the server kept when the sign-in started. An app from before this link says that it isn't a connection link: update it.
 
+## A newer version
+
+With `TUCANO_UPDATE_URL` set, the app looks 20 seconds after it opens and every 4 hours, and downloads what it finds. The page
+on screen says so, a server's or the connection page:
+
+- While it comes down, and how far it is. A screen reader hears that once, not each percentage.
+- When it is ready, with a button to restart. Otherwise it goes in the next time the app quits.
+- When it couldn't be put in, with a link to the releases page. [A company's own app](#a-companys-own-app) isn't there, so
+  its connection page has no link.
+
+Up to date, without internet or without `TUCANO_UPDATE_URL`, the connection page says nothing. The words come from
+`src/main/update-note.ts`. They come in without moving the focus from what is being typed.
+
+Restarting is always asked in a dialog of the app's own, whichever page the button is on, with one question open at a time. On
+the connection page Enter asks as it is let go, so a key held down doesn't go on to answer it.
+
 ## Isolation
 
-- The connection page reaches main through six calls: `servers:list` (no tokens), `connect:pair`, `connect:door`,
-  `servers:open`, `servers:local` and `connect:forget`. Main checks that each call comes from the window's main frame at exactly
+- The connection page reaches main through eight calls: `servers:list` (no tokens), `connect:pair`, `connect:door`,
+  `servers:open`, `servers:local`, `connect:forget`, `connect:update` (what to say of a newer version) and
+  `connect:update-install` (which only asks the person). Main checks that each call comes from the window's main frame at exactly
   `popos://desktop/connect`.
 - A server's page gets `src/preload/server.ts` only: notifications, update state, the list of servers, moving to
   another server, and saying how this one shows among them (`server:face`: its workspace's name and picture). Every
@@ -237,6 +257,8 @@ the server kept when the sign-in started. An app from before this link says that
 
 - `test/desktop-packaging.test.ts` checks the release scripts and electron-builder's file filters on each target.
 - `test/desktop-client-page.test.ts` runs the connection page's script against a stand-in bridge.
+- `test/desktop-update-page.test.ts` runs that page in a browser with a newer version: where the keyboard stays, what is read
+  aloud and a key held down. `test/app-window.test.ts` checks who may read that and ask to restart.
 - `test/door.test.ts` runs the way in against a stand-in server, and `test/desktop-door-page.test.ts` its page.
 - `test/postgres-email-desktop.test.ts` drives the built app against the built server, PostgreSQL and a stand-in SMTP
   server: by email, by an invite's link and signing in again. It needs a screen, so CI skips it.
@@ -286,10 +308,10 @@ and `seed-no-limit.mjs`, see `scripts/` at `b77583c7`, the last revision before 
 
 ## Limits
 
-- Scripts such as `scripts/qa-background.mjs` that launch `electron .` to drive the local core now get the
-  client. Vitest suites import `src/core` from source to exercise the core directly.
+- No script drives the former local desktop any more. Vitest suites import `src/core` from source to exercise the core
+  directly.
 - The modules of the former local desktop (`workspaces.ts`, `browser.ts`, `home-link.ts`, `home-phone-net.ts`, `self-signed.ts`,
-  `migrate.ts`, `omarchy.ts`, `image-bytes.ts`, `local-file.ts`, `background-qa.ts`, `notification-batch.ts`) and
+  `migrate.ts`, `omarchy.ts`, `image-bytes.ts`, `local-file.ts`, `notification-batch.ts`) and
   `src/preload/index.ts` stay as source for their tests. The entry no longer imports them.
 - The old desktop no longer issues device keys. The PostgreSQL server handles phone and desktop pairing at
   `POST /pair`. The HTTPS transport tests use a fake core. The server tests check key revocation and open streams.

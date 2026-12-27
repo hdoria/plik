@@ -64,6 +64,6 @@ person's name stays in People, and the per-agent overrides stay on the agent's p
 
 - `npm run check:settings` — the placement check plus `test/settings-structure.test.ts` and
   `test/settings-navigation.test.tsx`.
-- `npx vitest run test/page-tabs-layout.test.tsx` — the page in a browser, at 1280, 1024, 900 and
+- `npx vitest run test/page-tabs-layout.test.tsx`: the page in a browser, at 1280, 1024, 900 and
   760 CSS pixels, on every group: nothing scrolls sideways, every link has its subject, and a jump parks
   that subject 16 px under the groups with the subject focused. It also checks the groups on a phone.
