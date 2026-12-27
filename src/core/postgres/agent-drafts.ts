@@ -18,6 +18,7 @@ import { presentPerson } from "./agents";
 import { aiServices, refuseUnanswered, serviceOrRefuse } from "./ai-services";
 import type { AiServices, AiSource } from "./ai-services";
 import { drizzleOn } from "./drizzle";
+import { reopeningsNow } from "./person-suspension";
 import { Refusal } from "./refusal";
 import { still, transaction } from "./transaction";
 
@@ -91,10 +92,10 @@ export function draftFrom(reply: ReplyOutcome): AgentDraft {
 async function authorize(
   c: PoolClient,
   personId: string,
-  askedAt?: number
+  reopenings?: number
 ): Promise<void> {
   await shareAdministration(c);
-  const person = await presentPerson(c, personId, askedAt);
+  const person = await presentPerson(c, personId, reopenings);
   const held = person === undefined ? [] : await permissionsIn(c, person.id);
   if (!held.includes("manage_agents")) {
     refuseAgent("not-allowed");
@@ -135,7 +136,7 @@ export class AgentDrafts {
     }
     this.busy.add(personId);
     try {
-      const askedAt = Date.now();
+      const reopenings = await reopeningsNow(this.pool);
       const service = await transaction(this.pool, async (c) => {
         await authorize(c, personId);
         return await serviceOrRefuse(
@@ -152,7 +153,7 @@ export class AgentDrafts {
           instructions: INSTRUCTIONS,
           maxOutputTokens: AGENT_LIMITS.outputTokens,
           still: still(this.pool, async (c) => {
-            await authorize(c, personId, askedAt);
+            await authorize(c, personId, reopenings);
             return true;
           }),
         },

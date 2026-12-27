@@ -36,7 +36,6 @@ export interface EmailSays {
 interface Row {
   attempts: number;
   code_id: string | null;
-  created_at: string;
   email: string;
   id: string;
   invite_id: string | null;
@@ -120,8 +119,9 @@ async function stands(c: PoolClient, row: Row, now: number): Promise<boolean> {
   const here = await hasPerson(
     c,
     `SELECT 1 FROM person_emails e JOIN people p ON p.id = e.person_id
-      WHERE e.email = $1 AND p.active AND ${openSince("$2")}`,
-    [row.email, row.created_at]
+        JOIN email_codes c ON c.id = $2
+      WHERE e.email = $1 AND p.active AND ${openSince("c.reopenings")}`,
+    [row.email, row.code_id]
   );
   if (here) {
     return true;
@@ -229,7 +229,7 @@ export class EmailOutbox {
         WHERE id = (SELECT id FROM email_outbox WHERE next_at <= $1 AND expires_at > $1 AND attempts < $3
                        AND ($4 OR kind <> 'invite')
                      ORDER BY kind = 'invite', next_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        RETURNING id, kind, email, person_id, code_id, invite_id, lang, sealed, attempts, created_at`,
+        RETURNING id, kind, email, person_id, code_id, invite_id, lang, sealed, attempts`,
       [now, now + TAKEN_MS, MOST_TRIES, sender === "any"]
     );
     return rows[0];

@@ -63,6 +63,7 @@ import {
   openAiService,
   responsesService,
 } from "./openai-responses";
+import { reopeningsNow } from "./person-suspension";
 import { Refusal } from "./refusal";
 import { agents, aiConnections, aiDefault } from "./schema";
 import { still, transaction } from "./transaction";
@@ -388,7 +389,6 @@ export class PostgresAiConnections implements AiServices {
     p: { provider: unknown; key: unknown },
     now = Date.now()
   ): Promise<void> {
-    const askedAt = Date.now();
     const provider = isKeyProvider(p.provider) ? p.provider : refuse("invalid");
     const key = aiKey(p.key);
     if (typeof p.key === "string" && p.key.trim().length > AI_KEY.max) {
@@ -397,6 +397,7 @@ export class PostgresAiConnections implements AiServices {
     if (key === undefined) {
       throw new Refusal(L("core.ai.keyInvalid"));
     }
+    const reopenings = await reopeningsNow(this.pool);
     await transaction(this.pool, async (c) => {
       await administrator(c, actorId);
     });
@@ -425,7 +426,7 @@ export class PostgresAiConnections implements AiServices {
           await note(c, actorId, "ai.default", { at: now, model, provider });
         }
       },
-      askedAt
+      reopenings
     );
   }
 
@@ -437,7 +438,7 @@ export class PostgresAiConnections implements AiServices {
     now = Date.now()
   ): Promise<void> {
     const which = isKeyProvider(provider) ? provider : refuse("invalid");
-    const askedAt = Date.now();
+    const reopenings = await reopeningsNow(this.pool);
     const row = await transaction(this.pool, async (c) => {
       await administrator(c, actorId);
       return (await connectionOf(drizzleOn(c), which)) ?? null;
@@ -465,7 +466,7 @@ export class PostgresAiConnections implements AiServices {
         }
         await note(c, actorId, "ai.checked", { at: now, provider: which });
       },
-      askedAt
+      reopenings
     );
   }
 
@@ -556,11 +557,11 @@ export class PostgresAiConnections implements AiServices {
   private async change(
     actorId: string,
     apply: (c: PoolClient, db: Tx) => Promise<void>,
-    askedAt?: number
+    reopenings?: number
   ): Promise<void> {
     const left = await transaction(this.pool, async (c) => {
       await lockAdministration(c);
-      await administrator(c, actorId, askedAt);
+      await administrator(c, actorId, reopenings);
       const db = drizzleOn(c);
       await apply(c, db);
       return await anyConnected(db);

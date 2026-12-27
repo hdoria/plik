@@ -84,7 +84,7 @@ const paired = async (base: string): Promise<Response> => {
     base,
     codes: {
       peek: () => ({ person: null }),
-      spend: () => ({ madeAt: 1, person: null }),
+      spend: () => ({ person: null, reopenings: 1 }),
     },
     doors: new Doors(),
     mint: async () => "key-1",

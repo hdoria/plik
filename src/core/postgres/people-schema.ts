@@ -29,7 +29,9 @@ export const people = pgTable(
     removedAt: time("removed_at"),
     purgedAt: time("purged_at"),
     suspendedAt: time("suspended_at"),
+    // When that was. Which one it was, among all of the installation, is `reopening` (0106): what decides reads that.
     reactivatedAt: time("reactivated_at"),
+    reopening: time("reopening").notNull().default(0),
     // Neither removed nor suspended: what every check of who may do something reads (0054).
     active: boolean("active")
       .notNull()
@@ -54,6 +56,7 @@ export const people = pgTable(
       "people_purge_requires_removal",
       sql.raw("((purged_at IS NULL) OR (removed_at IS NOT NULL))")
     ),
+    check("people_reopening_check", sql.raw("(reopening >= 0)")),
     check(
       "people_role_check",
       sql.raw(

@@ -13,6 +13,7 @@ import type { AiServices, AiSource } from './ai-services'
 import { aiServices, refuseUnanswered, serviceOrRefuse } from './ai-services'
 import { drizzleOn } from './drizzle'
 import type { ReplyOutcome } from './openai-responses'
+import { reopeningsNow } from './person-suspension'
 import { Refusal } from './refusal'
 import { still, transaction } from './transaction'
 
@@ -76,13 +77,13 @@ export class DocumentQuestions {
   // `stopped`: aborted when the server stops, which lets go of the question.
   async ask(person: string, p: Question, stopped?: AbortSignal): Promise<DocAnswer> {
     const question = questionOf(p)
-    const askedAt = Date.now()
     if (this.services.state() === 'unavailable') throw new Refusal(L('core.docsBrain.answeringQuestionsNeedsA'))
     if (this.busy.has(person)) throw new Refusal(L('core.docsBrain.imStillAnsweringThePrevious'))
     this.busy.add(person)
     const abort = new AbortController()
     const cut = stopped === undefined ? abort.signal : AbortSignal.any([abort.signal, stopped])
     try {
+      const reopenings = await reopeningsNow(this.pool)
       // Start the request under the locks that cover the text. Release them before waiting for an answer.
       const started = await transaction(this.pool, async c => {
         await authorize(c, person)
@@ -96,7 +97,7 @@ export class DocumentQuestions {
           maxOutputTokens: AGENT_LIMITS.outputTokens,
           still: still(this.pool, async again => {
             await authorize(again, person)
-            return await stillReadable(again, person, p, used, askedAt)
+            return await stillReadable(again, person, p, used, reopenings)
           })
         }, cut).catch(() => undefined)
         return { used, response }
@@ -109,7 +110,7 @@ export class DocumentQuestions {
       // Any excerpt might have influenced the result, including one the provider did not cite.
       return await transaction(this.pool, async c => {
         await authorize(c, person)
-        if (!await stillReadable(c, person, p, started.used, askedAt)) throw new Refusal(L('core.documentQuestions.changed'))
+        if (!await stillReadable(c, person, p, started.used, reopenings)) throw new Refusal(L('core.documentQuestions.changed'))
         return answer
       })
     } finally {

@@ -20,6 +20,8 @@ import { DocumentQuestions } from '../src/core/postgres/document-questions'
 import { PostgresDocuments } from '../src/core/postgres/documents'
 import { type HttpAnswer, openAiService } from '../src/core/postgres/openai-responses'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { reopeningsNow } from '../src/core/postgres/person-suspension'
+import { reconcile } from '../src/core/postgres/restore'
 import { PostgresRoutines } from '../src/core/postgres/routines'
 import { answerRpc, answerServer } from '../src/core/postgres/server-messages'
 import { PostgresSkills } from '../src/core/postgres/skills'
@@ -30,6 +32,7 @@ import { PostgresWiki } from '../src/core/postgres/wiki'
 import { PostgresWikiChanges } from '../src/core/postgres/wiki-changes'
 import { PostgresWikiCuration } from '../src/core/postgres/wiki-curation'
 import { PostgresWikiSources } from '../src/core/postgres/wiki-sources'
+import { deferred } from '../src/runner/browser/deferred'
 import { Doors, signIn } from '../src/server/guard'
 import { PairCodes } from '../src/server/pair-codes'
 import { pairPost, type PairDoor } from '../src/server/pair-http'
@@ -45,6 +48,7 @@ import type { CoreEvent, Snapshot } from '../src/shared/rpc'
 import { TUCANO_SCHEME } from '../src/shared/identity'
 import { type PairingLink, pairingLink } from '../src/shared/servers'
 import type { ActivityEntry, PersonAccess } from '../src/shared/types'
+import { clockBack } from './helpers/clock-back'
 import { openPage, type Page, waitFor } from './helpers/postgres-page'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
@@ -84,10 +88,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     })!
     const people = new PostgresPeople(pool)
     const pages = new PostgresChatPages(pool, revocationsOf(alpha), { installation: { name: 'Pomar' }, log: () => undefined, agents: { service } })
-    const codes = new PairCodes(join(mkdtempSync(join(tmpdir(), 'pg-suspend-codes-')), 'pair-codes.json'))
+    const codes = new PairCodes(join(mkdtempSync(join(tmpdir(), 'pg-suspend-codes-')), 'pair-codes.json'), () => Date.now())
     let base = ''
-    const pairing = (person: string, minutes?: number, by?: string): PairingLink => {
-      const { code, expiresAt } = codes.make(person, minutes, by)
+    const pairing = (person: string, minutes: number | undefined, made: { by?: string; reopenings: number }): PairingLink => {
+      const { code, expiresAt } = codes.make(person, minutes, made)
       return { code, link: pairingLink({ origin: base, code }), phone: pairingLink({ origin: base, code }, TUCANO_SCHEME), browser: `${base}/?code=${code}`, expiresAt }
     }
     serveChannels(pages, pool)
@@ -98,8 +102,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     const doors = new Doors()
     const door: PairDoor = {
       base: '/', codes, doors,
-      mint: async (person, label, madeAt, by) => {
-        const answer = await answerServer(people, { type: 'device-key', person, label, madeAt, by })
+      mint: async (person, label, reopenings, by) => {
+        const answer = await answerServer(people, { type: 'device-key', person, label, reopenings, by })
         return answer?.type === 'device-key-result' ? answer.data.key : undefined
       },
       owner: () => 'Ana', nameOf: () => undefined
@@ -136,9 +140,11 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
       await new Promise((resolve) => http.close(resolve))
       await pool.end()
     })
-    const keyOf = async (id: string): Promise<string> => (await people.deviceKey(id, 'test', Date.now(), Date.now()))!.key
+    const keyOf = async (id: string): Promise<string> => (await people.deviceKey(id, 'test', Date.now(), await reopeningsNow(pool)))!.key
+    // A code for someone, made now.
+    const codeFor = async (id: string): Promise<string> => pairing(id, undefined, { reopenings: await reopeningsNow(pool) }).code
     return {
-      pool, people, pages, service, chat: pages.chat, replies: pages.replies, pairing, keyOf,
+      pool, people, pages, service, chat: pages.chat, replies: pages.replies, codeFor, keyOf,
       admin: new PostgresAdministration(pool), teams: new PostgresTeams(pool), agents: new PostgresAgents(pool, pages.chat), channels: new PostgresChannels(pool, pages.chat),
       docs: new PostgresDocuments(pool), routines: new PostgresRoutines(pool), tasks: new PostgresTasks(pool),
       asked: () => asked,
@@ -279,7 +285,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     const open = await s.admin.createInvite(owner, { role: 'member' })
     const [key, other] = [await s.keyOf(b.bia), await s.keyOf(b.bia)]
     const [first, second, mine] = [await s.enter(key), await s.enter(other), await s.enter(await s.keyOf(owner))]
-    const code = s.pairing(b.bia).code
+    const code = await s.codeFor(b.bia)
     for (const path of b.paths) expect(await s.get(key, path), path).toBe(200)
 
     // One approval and one question waiting for her, and one reply being written.
@@ -323,7 +329,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     }
     expect((await one('SELECT count(*)::int AS n FROM person_keys WHERE person_id = $1', [b.bia])).n).toBe(0)
     expect(await s.pair(code)).toBeUndefined()
-    expect(await s.people.deviceKey(b.bia, 'novo', Date.now(), Date.now())).toBeUndefined()
+    expect(await s.people.deviceKey(b.bia, 'novo', Date.now(), await reopeningsNow(s.pool))).toBeUndefined()
     expect(await s.people.join(invite.code, 'Entrou tarde')).toHaveProperty('error')
     expect(await s.people.join(open.code, `Entrou ${++n}`)).not.toHaveProperty('error')
     // A key that some other path left behind opens nothing either.
@@ -390,13 +396,13 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     const b = await equipped(s)
     const mine = await s.enter(await s.keyOf(owner))
     const key = await s.keyOf(b.bia)
-    const old = s.pairing(b.bia).code
+    const old = await s.codeFor(b.bia)
     await mine.call('suspendPerson', { id: b.bia })
     // Meanwhile: the team goes from her, another one gains something for the people already in it, and a role changes.
     const news = await channel(s, 'novidade')
     await s.teams.setGrants(owner, b.sales, { agents: none, channels: { add: [news], remove: [b.shared] } })
     await s.admin.updateRole(owner, b.recruiter, { permissions: ['manage_agents'] })
-    const kept = s.pairing(b.bia).code
+    const kept = await s.codeFor(b.bia)
 
     const link = await mine.call<PairingLink>('reactivatePerson', { id: b.bia })
     expect(link.expiresAt - Date.now()).toBeGreaterThan(23 * 3_600_000)
@@ -449,7 +455,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
         const late = gone
         return !(await fails(s.chat.sendMessage({ id: bia }, { conversationId: room, text: `rodada ${round} ${i}` }))) && late
       })
-      const devices = Array.from({ length: 4 }, () => s.people.deviceKey(bia, 'corrida', Date.now(), Date.now()))
+      const devices = Array.from({ length: 4 }, async () => await s.people.deviceKey(bia, 'corrida', Date.now(), await reopeningsNow(s.pool)))
       await suspension
       expect(await Promise.all(sends)).not.toContain(true)
       // A device paired just before the suspension committed lost its key with the others.
@@ -800,7 +806,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     await during(shareAdministration, async () => {
       open = s.admin.reactivatePerson(owner, bia)
       expect(await stillWaiting(open)).toBe(true)
-      code = s.pairing(bia).code
+      code = await s.codeFor(bia)
       await new Promise((resolve) => setTimeout(resolve, 20))
     })
     await open
@@ -808,7 +814,114 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     expect(await s.people.removedKey(left)).toBe(true)
     expect(await s.get(left, '/events')).toBe(401)
     expect(await s.pair(code)).toBeUndefined()
-    expect(await s.pair(s.pairing(bia).code)).toBeDefined()
+    expect(await s.pair(await s.codeFor(bia))).toBeDefined()
+  }, 60_000)
+
+  // Suspended and open again, all of it by a clock that went back: a time would put it before what is asked now.
+  const setBackAndReopened = async (s: Server, id: string): Promise<void> => {
+    await clockBack(async () => {
+      await s.admin.suspendPerson(owner, id)
+      await s.admin.reactivatePerson(owner, id)
+    })
+  }
+
+  it('keeps nothing asked for before a suspension when the clock was set back meanwhile', async () => {
+    const s = await server()
+    const bia = await newcomer(s, null, 'admin')
+    n += 1
+    const room = await s.channels.createChannel({ id: bia }, { name: `relogio-${n}` })
+    await sendFile(s, bia, room, 'Fechamos com a Turmalina', 'a.txt')
+    const answer = deferred<HttpAnswer>()
+    s.answering(async () => await answer.promise)
+    const before = s.asked()
+    const summary = fails(new ChannelSummaries(s.pool, s.service).generate(bia, room, null))
+    await waitFor('the service to be asked', () => s.asked() === before + 1)
+    await setBackAndReopened(s, bia)
+    answer.resolve(said('Texto atrasado'))
+    await expect(summary).resolves.toBeTruthy()
+    const { rowCount: summaries } = await sql.query('SELECT 1 FROM channel_summaries WHERE channel_id = $1', [room])
+    expect(summaries).toBe(0)
+
+    let read = deferred<string>()
+    let reads = 0
+    const docs = new PostgresDocuments(s.pool, { extract: async () => {
+      read = deferred<string>()
+      reads += 1
+      return await read.promise
+    } })
+    const folder = await folderFor(s, [bia])
+    const adding = async (name: string) => await fails(docs.add(bia, { folderId: folder.id, name, data: b64(`%PDF-1.4 ${name}`) }))
+    const file = adding('antes.pdf')
+    await waitFor('the first read', () => reads === 1)
+    await setBackAndReopened(s, bia)
+    read.resolve('Texto atrasado')
+    await expect(file).resolves.toBeTruthy()
+    // Begun while the account was suspended, and ended with it open.
+    await s.admin.suspendPerson(owner, bia)
+    const meanwhile = adding('durante.pdf')
+    await waitFor('the second read', () => reads === 2)
+    await clockBack(async () => await s.admin.reactivatePerson(owner, bia))
+    read.resolve('Texto atrasado')
+    await expect(meanwhile).resolves.toBeTruthy()
+    const { rowCount: files } = await sql.query('SELECT 1 FROM documents WHERE folder_id = $1', [folder.id])
+    expect(files).toBe(0)
+    // One begun now is kept.
+    const now = adding('depois.pdf')
+    await waitFor('the third read', () => reads === 3)
+    read.resolve('Texto atrasado')
+    await expect(now).resolves.toBeFalsy()
+  }, 60_000)
+
+  it('opens an account to no code from before a suspension when the clock was set back meanwhile, and to a new one', async () => {
+    const s = await server()
+    const bia = await newcomer(s, null)
+    const code = await s.codeFor(bia)
+    await setBackAndReopened(s, bia)
+    await expect(s.pair(code)).resolves.toBeUndefined()
+    // The clock goes back once the account is open: the link made after that is not taken for an old one.
+    await expect(clockBack(async () => await s.pair(await s.codeFor(bia)))).resolves.toBeDefined()
+  }, 60_000)
+
+  it('opens an account ever suspended to no code from an older version, and any other to it', async () => {
+    const s = await server()
+    const [bia, caio] = [await newcomer(s, null), await newcomer(s, null)]
+    await setBackAndReopened(s, bia)
+    await expect(s.people.deviceKey(bia, 'antigo')).resolves.toBeUndefined()
+    await expect(s.people.deviceKey(caio, 'antigo')).resolves.toBeDefined()
+  }, 60_000)
+
+  it('makes a code for whoever asks only while the key they ask with opens something', async () => {
+    const s = await server()
+    const bia = await newcomer(s, null)
+    const key = await s.keyOf(bia)
+    await expect(s.people.reopeningsWith(key)).resolves.toBe(await reopeningsNow(s.pool))
+    await setBackAndReopened(s, bia)
+    await expect(s.people.reopeningsWith(key)).resolves.toBeUndefined()
+    await expect(s.people.reopeningsWith(await s.keyOf(bia))).resolves.toBe(await reopeningsNow(s.pool))
+  }, 60_000)
+
+  it('opens an account to no link from after the copy that was restored, reactivated since or not', async () => {
+    const s = await server()
+    const [bia, caio] = [await newcomer(s, null), await newcomer(s, null)]
+    // Reactivations the copy doesn't have, and a link made after them.
+    await setBackAndReopened(s, caio)
+    await setBackAndReopened(s, caio)
+    const code = await s.codeFor(bia)
+    await sql.query('UPDATE people SET reopening = 0')
+    await reconcile(sql, revocationsOf(alpha), Date.now())
+    await setBackAndReopened(s, bia)
+    await expect(s.pair(code)).resolves.toBeUndefined()
+    await expect(s.pair(await s.codeFor(bia))).resolves.toBeDefined()
+  }, 60_000)
+
+  it('opens an account to no link of someone suspended since when the clock was set back meanwhile', async () => {
+    const s = await server()
+    const [admin, id] = [await newcomer(s, null, 'admin'), await newcomer(s, null)]
+    const page = await s.enter(await s.keyOf(admin))
+    await page.call('suspendPerson', { id })
+    const { code } = await page.call<PairingLink>('reactivatePerson', { id })
+    await setBackAndReopened(s, admin)
+    await expect(s.pair(code)).resolves.toBeUndefined()
   }, 60_000)
 
   it('lets the last active person out of a closed channel, which waits for whoever is suspended', async () => {

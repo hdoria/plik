@@ -81,7 +81,7 @@ interface Put {
 }
 
 export class PostgresWiki {
-  constructor(private readonly pool: Pool) {}
+  constructor(protected readonly pool: Pool) {}
 
   // Read counts in the same snapshot as the pages and history.
   async overview(actorId: string): Promise<WikiOverview> {
@@ -229,27 +229,27 @@ export class PostgresWiki {
   }
 
   // Whoever acts, while they are here.
-  private async actor(c: PoolClient, actorId: string, askedAt?: number): Promise<Person> {
-    return (await presentPerson(c, actorId, askedAt)) ?? notAllowed()
+  private async actor(c: PoolClient, actorId: string, reopenings?: number): Promise<Person> {
+    return (await presentPerson(c, actorId, reopenings)) ?? notAllowed()
   }
 
-  // `askedAt`: see presentPerson.
-  protected read<T>(actorId: string, fn: (db: Tx, person: Person) => Promise<T>, askedAt?: number): Promise<T> {
+  // `reopenings`: see presentPerson.
+  protected read<T>(actorId: string, fn: (db: Tx, person: Person) => Promise<T>, reopenings?: number): Promise<T> {
     return transaction(
       this.pool,
       async (c) => {
-        const person = await this.actor(c, actorId, askedAt)
+        const person = await this.actor(c, actorId, reopenings)
         return fn(drizzleOn(c), person)
       },
       READ
     )
   }
 
-  // One write, in its own transaction, after the ones that came before. `askedAt`: see presentPerson.
-  protected write<T>(actorId: string, fn: (db: Tx, person: Person) => Promise<T>, askedAt?: number): Promise<T> {
+  // One write, in its own transaction, after the ones that came before. `reopenings`: see presentPerson.
+  protected write<T>(actorId: string, fn: (db: Tx, person: Person) => Promise<T>, reopenings?: number): Promise<T> {
     return transaction(this.pool, async (c) => {
       await shareAdministration(c)
-      const person = await this.actor(c, actorId, askedAt)
+      const person = await this.actor(c, actorId, reopenings)
       await c.query('SELECT pg_advisory_xact_lock($1)', [WIKI_LOCK])
       return fn(drizzleOn(c), person)
     })

@@ -25,6 +25,7 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { reconcile } from "../src/core/postgres/restore";
 import { emailText } from "../src/server/sign-in-email";
 import type { Person } from "../src/shared/types";
+import { clockBack } from "./helpers/clock-back";
 import { Gate } from "./helpers/gate";
 import { inviteBeside } from "./helpers/older-invites";
 import { waitFor } from "./helpers/postgres-page";
@@ -1174,6 +1175,44 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         await emptied();
         expect(newer.status).toBe("sent");
         expect(mailsTo(email)).toHaveLength(2);
+      },
+      LATE
+    );
+
+    it(
+      "takes and sends none of those when the clock was set back meanwhile",
+      async () => {
+        const { email, person } = await resident();
+        const reopen = async () => {
+          await admin.reactivatePerson(FIXTURE.owner, person.id);
+        };
+        const flow = await ask(email);
+        const waiting = await quietly().ask(request(email), undefined);
+        await clockBack(async () => {
+          await admin.suspendPerson(FIXTURE.owner, person.id);
+          await reopen();
+        });
+        await emptied();
+        expect(waiting.status).toBe("sent");
+        expect(mailsTo(email)).toHaveLength(1);
+        await expect(
+          signIn.use(flow, lastCode(email), "x")
+        ).resolves.toMatchObject({ status: "wrong" });
+
+        // One asked for while the account was suspended, and read by chance.
+        await admin.suspendPerson(FIXTURE.owner, person.id);
+        const meanwhile = await ask(email);
+        await sameCode([meanwhile], "123456");
+        await clockBack(reopen);
+        await expect(
+          signIn.use(meanwhile, "123456", "x")
+        ).resolves.toMatchObject({ status: "wrong" });
+
+        const newer = await clockBack(async () => {
+          const asked = await ask(email);
+          return await signIn.use(asked, lastCode(email), "x");
+        });
+        expect(newer.status).toBe("in");
       },
       LATE
     );

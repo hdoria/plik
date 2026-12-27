@@ -9,6 +9,7 @@ import { freeHolds } from './browser-holds'
 import { ensureKeeper } from './channel-keeper'
 import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
+import { reopenAllRestored } from './person-suspension'
 import { forgetWordsOf } from './proposal-words'
 import type { RevocationLog } from './revocations'
 import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, browserSessionPeople, browserSessionTeams, callPeople, calls, companyAccounts, companySignIn, computerAccess, connectorAccess, connectors, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routines, runners, skills, toolApprovals, webSearch, whatsappNumbers } from './schema'
@@ -149,6 +150,8 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     await db.delete(companyAccounts)
     await db.delete(companySignIn)
     const keys = await c.query('DELETE FROM person_keys')
+    // A link made on this server after the copy is in its data folder still, and opens nothing either.
+    await reopenAllRestored(c, now)
     // Taken back, not deleted: the first invite still sets the history limit.
     const invites = await c.query('UPDATE invites SET revoked_at = $1, email = NULL WHERE used_at IS NULL AND revoked_at IS NULL', [now])
     const links = await c.query("UPDATE shared_invites SET closed_at = $1, closed_why = 'restored' WHERE closed_at IS NULL", [now])

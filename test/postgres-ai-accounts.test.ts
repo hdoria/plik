@@ -551,7 +551,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await work();
       } finally {
         await sql.query(
-          "UPDATE people SET role = 'member', reactivated_at = NULL WHERE id = $1",
+          "UPDATE people SET role = 'member', reopening = 0 WHERE id = $1",
           [member]
         );
       }
@@ -869,7 +869,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       for (const change of [
         "UPDATE people SET role = 'member' WHERE id = $1",
         // Suspended and back since: whoever gave the code had left.
-        `UPDATE people SET reactivated_at = ${Date.now() + 3_600_000} WHERE id = $1`,
+        "UPDATE people SET reopening = (SELECT max(reopening) + 1 FROM people) WHERE id = $1",
       ]) {
         await besideOwner(async () => {
           await belongsTo(member);

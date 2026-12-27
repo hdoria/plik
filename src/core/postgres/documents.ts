@@ -52,6 +52,7 @@ import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, 
 import type { Extract } from './documents-rules'
 import { drizzleOn, type Tx } from './drizzle'
 import { archiveCurrent, archivedContent, checkFormat, checkRevision, archivedBytes, validVersion, versionHistory, versionUpload } from './document-versions'
+import { reopeningsNow } from './person-suspension'
 import { transaction } from './transaction'
 
 // Every document write takes its turn under this lock, held to the end of its transaction. Whoever must read what
@@ -452,7 +453,6 @@ export class PostgresDocuments {
   // the file where it is, and so does one the server's stop cut short. No
   // suggestion can publish it to a shared folder.
   async arrive(actor: string, p: Params<'docInboxAdd'>, now = Date.now(), stopped?: AbortSignal): Promise<Doc> {
-    const askedAt = Date.now()
     const name = cleanFileName(p.name) || notAKind()
     const data = decodeUpload(p.data)
     const catalogued = p.consent === true && this.services.state() === 'available'
@@ -463,24 +463,25 @@ export class PostgresDocuments {
     const abort = new AbortController()
     const signal = stopped === undefined ? abort.signal : AbortSignal.any([abort.signal, stopped])
     try {
+      const reopenings = await reopeningsNow(this.pool)
       await this.ensureRoot(actor, now)
       const folderId = await this.read(actor, async ({ w }) => personalRoot(w))
       const doc = await this.addFile(actor, folderId, { name, data, arrival: true }, now, stopped)
       if (!catalogued) return doc
       const still = async (sent: unknown): Promise<boolean> => {
         try {
-          const again = await this.write(actor, async ({ c, db, w }) => same(await catalogueMaterial(c, db, w, doc)), undefined, askedAt)
+          const again = await this.write(actor, async ({ c, db, w }) => same(await catalogueMaterial(c, db, w, doc)), undefined, reopenings)
           return isDeepStrictEqual(sent, again.value)
         } catch {
           return false
         }
       }
       const started = await this.write(actor, async ({ c, db, w }) =>
-        same(await startCatalogue(c, db, w, doc, { services: this.services, signal, now, still })), undefined, askedAt)
+        same(await startCatalogue(c, db, w, doc, { services: this.services, signal, now, still })), undefined, reopenings)
       const proposal = await started.value?.response
       if (!proposal) return doc
       const kept = await this.write(actor, async ({ c, db, w }) =>
-        same(await keepProposal(c, db, w, doc, proposal)), undefined, askedAt)
+        same(await keepProposal(c, db, w, doc, proposal)), undefined, reopenings)
       if (kept.value) this.told([actor])
       return doc
     } finally {
@@ -545,9 +546,9 @@ export class PostgresDocuments {
   }
 
   private async addFile(actorId: string, folderId: string, upload: Upload, now: number, stopped?: AbortSignal): Promise<Doc> {
-    const askedAt = Date.now()
+    const reopenings = await reopeningsNow(this.pool)
     const content = await this.readUpload(upload, stopped)
-    return (await this.write(actorId, async (x) => await this.keepFile(x, folderId, upload, content, now), upload.source, askedAt)).value
+    return (await this.write(actorId, async (x) => await this.keepFile(x, folderId, upload, content, now), upload.source, reopenings)).value
   }
 
   protected async readUpload(upload: Upload, stopped?: AbortSignal): Promise<UploadRead> {
@@ -594,9 +595,9 @@ export class PostgresDocuments {
 
   async addVersion(actorId: string, input: Params<'docAddVersion'>, now = Date.now(), stopped?: AbortSignal): Promise<Doc> {
     const id = idOf(input.id) ?? docGone()
-    const askedAt = Date.now()
+    const reopenings = await reopeningsNow(this.pool)
     const upload = await versionUpload(input, this.extract, stopped)
-    return this.revise(actorId, id, now, input, { upload }, askedAt)
+    return this.revise(actorId, id, now, input, { upload }, reopenings)
   }
 
   async restoreVersion(actorId: string, input: Params<'docRestoreVersion'>, now = Date.now()): Promise<Doc> {
@@ -607,7 +608,7 @@ export class PostgresDocuments {
   // Restoring creates another revision, so a mistaken restore never destroys a newer upload.
   private async revise(actorId: string, id: string, now: number,
     expected: { expectedVersion?: number; folderId?: string; audience?: string },
-    source: { upload: Awaited<ReturnType<typeof versionUpload>> } | { n: number }, askedAt?: number): Promise<Doc> {
+    source: { upload: Awaited<ReturnType<typeof versionUpload>> } | { n: number }, reopenings?: number): Promise<Doc> {
     const result = await this.write(actorId, async ({ db, w, me }) => {
       const d = await this.doc(db, w, id, 'edit')
       checkRevision(d, expected.expectedVersion, expected.folderId)
@@ -638,7 +639,7 @@ export class PostgresDocuments {
         action: 'upload' in source ? 'version' : 'reverted', detail: 'upload' in source ? '' : String(source.n)
       })
       return { value: docFromRow(row), touched: [d.folderId] }
-    }, undefined, askedAt)
+    }, undefined, reopenings)
     return result.value
   }
 
@@ -954,8 +955,8 @@ export class PostgresDocuments {
   // ---------- inside ----------
 
   // Whoever acts, while they are here.
-  private async actor(c: PoolClient, actorId: string, askedAt?: number): Promise<Person> {
-    return (await presentPerson(c, actorId, askedAt)) ?? notAllowed()
+  private async actor(c: PoolClient, actorId: string, reopenings?: number): Promise<Person> {
+    return (await presentPerson(c, actorId, reopenings)) ?? notAllowed()
   }
 
   // One read on one snapshot, with the actor's world.
@@ -971,11 +972,11 @@ export class PostgresDocuments {
   }
 
   // One write in its own transaction, after the ones before it; then, once committed, everyone who saw a touched folder
-  // before it or sees one after it is told. `askedAt`: see presentPerson.
-  private async write<T>(actorId: string, fn: (x: Ctx) => Promise<Out<T>>, mode?: 'publish' | 'move' | AttachmentSource, askedAt?: number): Promise<Changed<T>> {
+  // before it or sees one after it is told. `reopenings`: see presentPerson.
+  private async write<T>(actorId: string, fn: (x: Ctx) => Promise<Out<T>>, mode?: 'publish' | 'move' | AttachmentSource, reopenings?: number): Promise<Changed<T>> {
     const done = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
-      const actor = await this.actor(c, actorId, askedAt)
+      const actor = await this.actor(c, actorId, reopenings)
       const db = drizzleOn(c)
       // Same order as agent reads. A join can change the folder or wiki audience.
       if (typeof mode === 'object') await lockSourceConversation(db, mode.conversationId)

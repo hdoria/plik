@@ -62,7 +62,7 @@ import { emailOf, emailTaken, forgetEmailOf } from './person-emails'
 import { pendingInvites } from './pending-invites'
 import { NAME_LOCK, nameTaken } from './person-names'
 import { clearPrivateContext, purgeRemoved } from './person-purge'
-import { openSince, revokeKeysOf, type Stopped, stopEverythingOf, stopWorkOf } from './person-suspension'
+import { openSince, reopen, revokeKeysOf, type Stopped, stopEverythingOf, stopWorkOf } from './person-suspension'
 import { people as peopleTable, workspacePicture } from './schema'
 import { transaction } from './transaction'
 
@@ -218,12 +218,13 @@ async function targetOf(db: Db, id: unknown): Promise<(Named & { suspended: bool
   return row && { ...toHolder(row), suspended: !row.active }
 }
 
-// Whether a link that signs in as `personId`, made by `by` at `madeAt`, still opens anything: its maker kept their access
-// ever since and may still reactivate that person. Called under the administration lock, by whoever spends it.
-export async function linkStands(c: PoolClient, by: unknown, personId: string, madeAt: number): Promise<boolean> {
+// Whether a link that signs in as `personId`, made by `by` when there were `reopenings`, still opens anything: its maker
+// kept their access ever since and may still reactivate that person. Called under the administration lock, by whoever
+// spends it.
+export async function linkStands(c: PoolClient, by: unknown, personId: string, reopenings: number): Promise<boolean> {
   const maker = await holder(c, by)
   if (!maker || reactivationRefusal(maker, await targetOf(c, personId))) return false
-  return !!(await c.query(`SELECT 1 FROM people WHERE id = $1 AND ${openSince('$2')}`, [maker.id, madeAt])).rowCount
+  return !!(await c.query(`SELECT 1 FROM people WHERE id = $1 AND ${openSince('$2')}`, [maker.id, reopenings])).rowCount
 }
 
 // Whoever acts, as they are now: someone removed, suspended or never here may do nothing.
@@ -843,8 +844,8 @@ export class PostgresAdministration {
 
   // The account opens again, by the owner or an admin who may act on it (reactivationRefusal). What they see and may do is read from what they hold now:
   // their teams, roles and selection as others left them meanwhile. No old key, code, invite, reply or routine comes
-  // back; whoever serves the pages hands out a new way in (src/server/postgres-people.ts).
-  reactivatePerson(actorId: string, personId: string, now = Date.now()): Promise<Effects> {
+  // back; whoever serves the pages hands out a new way in (src/server/postgres-people.ts), made with `reopening`.
+  reactivatePerson(actorId: string, personId: string, now = Date.now()): Promise<Effects & { reopening: number }> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
       const target = await targetOf(c, personId)
@@ -852,10 +853,9 @@ export class PostgresAdministration {
       if (!target!.suspended) refuse('changed')
       // The suspension took them all. One written since, by whatever path, does not open the account either.
       await revokeKeysOf(c, personId, now)
-      // The clock once this change's turn came: a code made while it waited is refused with the others.
-      await c.query('UPDATE people SET suspended_at = NULL, reactivated_at = $2 WHERE id = $1', [personId, Math.max(now, Date.now())])
+      const reopening = await reopen(c, personId, now)
       await audit(c, { actor: actor.id, kind: 'person.reactivated', target: personId, at: now })
-      return { notices: [{ type: 'person-changed', id: personId }], invitesRevoked: [], changedChannels: await closedChannelsOf(c, personId) }
+      return { notices: [{ type: 'person-changed', id: personId }], invitesRevoked: [], changedChannels: await closedChannelsOf(c, personId), reopening }
     })
   }
 

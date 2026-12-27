@@ -15,6 +15,7 @@ import type { Extract } from './documents-rules'
 import type { Tx } from './drizzle'
 import type { Reach } from './page-reach'
 import { readWithin } from './page-reach'
+import { reopeningsNow } from './person-suspension'
 import { Refusal } from './refusal'
 import { activity } from './schema'
 import { PostgresWiki, WIKI_LOCK } from './wiki'
@@ -223,16 +224,16 @@ export class PostgresWikiSources extends PostgresWiki {
   // `stopped`, here and below: aborted when the server stops. A file or link still being read ends there, wherever it
   // is; one already read is saved.
   async addFile(actorId: string, input: Params<'wikiAddFile'>, now = Date.now(), stopped?: AbortSignal): Promise<WikiSource> {
-    const askedAt = Date.now()
+    const reopenings = await reopeningsNow(this.pool)
     const file = await wikiFile(input, this.options.extract ?? (async () => ''), stopped)
-    return this.write(actorId, (db, person) => insertSource(db, person, file, now), askedAt)
+    return this.write(actorId, (db, person) => insertSource(db, person, file, now), reopenings)
   }
 
   async addLink(actorId: string, input: Params<'wikiAddLink'>, now = Date.now(), stopped?: AbortSignal): Promise<WikiSource> {
-    const askedAt = Date.now()
     const url = publicLink(input?.url)
+    const reopenings = await reopeningsNow(this.pool)
     const reach: Reach = async () => {
-      const rules = await this.read(actorId, destinationRules, askedAt)
+      const rules = await this.read(actorId, destinationRules, reopenings)
       return leftOut(rules, url) === undefined ? rules : undefined
     }
     // Whoever is not here, or asks for a place left out, is told so now and not once their turn comes. The connection is
@@ -261,7 +262,7 @@ export class PostgresWikiSources extends PostgresWiki {
         return { blocked }
       }
       return source ? await insertSource(db, person, source, now) : refuse(L('core.postgresWiki.pageUnreadable'))
-    }, askedAt)
+    }, reopenings)
     if ('blocked' in saved) {
       throw blockedRefusal(saved.blocked)
     }

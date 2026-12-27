@@ -26,6 +26,8 @@ export interface CodeRow {
   id: string;
   lang: string;
   proven_at: string | null;
+  // How many reactivations there had been when it was asked for (openSince).
+  reopenings: string;
   // The link for several people it was asked from, by its hash.
   shared_invite: string | null;
   unsent: boolean;
@@ -39,7 +41,7 @@ export interface Wrong {
 }
 
 export const CODE_COLUMNS =
-  "id, email, code_hash, lang, attempts, created_at, expires_at, proven_at, unsent, shared_invite";
+  "id, email, code_hash, lang, attempts, created_at, expires_at, proven_at, unsent, shared_invite, reopenings";
 
 // Once the code was right there is no wait for another (EmailSignIn.ask).
 export const pendingOf = (row: CodeRow): PendingEmail => ({
@@ -81,17 +83,17 @@ export async function spendCode(
 export const isSpent = (row: CodeRow): boolean => row.code_hash === "";
 
 // The address a code proved, under an id of its own and with its time from now,
-// by the clock as it is now. It keeps nothing of the code, and takes none: it has
-// no tries.
+// by the clock as it is now. It is still of when the code was asked for
+// (`reopenings`), keeps nothing else of it, and takes none: it has no tries.
 export async function writeProof(
   c: PoolClient,
-  { email, lang, shared_invite: shared }: CodeRow,
+  { email, lang, reopenings, shared_invite: shared }: CodeRow,
   p: { expiresAt: number; id: string; now: number }
 ): Promise<void> {
   await c.query(
-    `INSERT INTO email_codes (id, purpose, email, code_hash, lang, attempts, created_at, expires_at, proven_at, shared_invite)
-     VALUES ($1, 'sign-in', $2, 'proved', $3, $4, $5, $6, $5, $7)`,
-    [p.id, email, lang, MOST_TRIES, p.now, p.expiresAt, shared]
+    `INSERT INTO email_codes (id, purpose, email, code_hash, lang, attempts, created_at, expires_at, proven_at, shared_invite, reopenings)
+     VALUES ($1, 'sign-in', $2, 'proved', $3, $4, $5, $6, $5, $7, $8)`,
+    [p.id, email, lang, MOST_TRIES, p.now, p.expiresAt, shared, reopenings]
   );
 }
 
@@ -148,7 +150,8 @@ export async function queueEmail(
 }
 
 // A new code for this address, and the message that takes it there. `device`:
-// which one asks, from a fixed list, since the message says it.
+// which one asks, from a fixed list, since the message says it. `reopenings`: how
+// many there were when it was asked for, which only signing in reads.
 export async function writeCode(
   c: PoolClient,
   secrets: EmailSecrets,
@@ -159,6 +162,7 @@ export async function writeCode(
     lang: Lang;
     now: number;
     personId?: string;
+    reopenings: number;
     shared?: string | null;
   }
 ): Promise<PendingEmail> {
@@ -166,8 +170,8 @@ export async function writeCode(
   const expiresAt = p.now + CODE_MS;
   const kind = p.personId === undefined ? "sign-in" : "confirm";
   await c.query(
-    `INSERT INTO email_codes (id, purpose, email, person_id, code_hash, lang, created_at, expires_at, shared_invite)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    `INSERT INTO email_codes (id, purpose, email, person_id, code_hash, lang, created_at, expires_at, shared_invite, reopenings)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
     [
       p.id,
       kind,
@@ -178,6 +182,7 @@ export async function writeCode(
       p.now,
       expiresAt,
       p.shared ?? null,
+      p.reopenings,
     ]
   );
   await queueEmail(c, secrets, {

@@ -3,16 +3,45 @@
 // keys: reactivating never brings back anything stopped here. What they had under way (`stopWorkOf`) ends the same
 // when they are removed or leave.
 import { and, eq, inArray } from 'drizzle-orm'
-import type { PoolClient } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { freeHolds } from './browser-holds'
 import { deviceIdFromHash } from './devices'
 import { drizzleOn } from './drizzle'
 import { forgetBrowsers } from './known-browsers'
 import { agentQuestions, agentReplies, emailCodes, routines, toolApprovals } from './schema'
 
-// SQL on `people`: the account was not reactivated since `at`, when something was asked for or a code was made. What
-// began before a suspension stays refused once the account is open again.
-export const openSince = (at: string): string => `(reactivated_at IS NULL OR reactivated_at <= ${at})`
+// SQL on `people`: the account was not reactivated since there were `reopenings`, when something was asked for or a code
+// was made. What began before a suspension, or during it, stays refused once the account is open again. Reactivations
+// are counted across the installation, since a code can be asked for before anyone knows whose account it opens, and
+// never by the time, which comes back when the server's clock is set back.
+export const openSince = (reopenings: string): string => `reopening <= ${reopenings}`
+
+// SQL: how many there have been. One under way counts only once it commits, so nothing asked for while it waits opens
+// the account.
+export const REOPENINGS = '(SELECT coalesce(max(reopening), 0) FROM people)'
+
+// The same, for a request to keep: read before anything else of it.
+export async function reopeningsNow(c: Pool | PoolClient): Promise<number> {
+  const { rows } = await c.query<{ n: string }>(`SELECT ${REOPENINGS} AS n`)
+  return Number(rows[0]?.n)
+}
+
+// The account opens again, as the next one. The caller holds the administration lock alone, so no two get the same.
+export async function reopen(c: PoolClient, id: string, now: number): Promise<number> {
+  const { rows } = await c.query<{ reopening: string }>(
+    'UPDATE people SET suspended_at = NULL, reactivated_at = $2, reopening = (SELECT max(reopening) + 1 FROM people) WHERE id = $1 RETURNING reopening', [id, now])
+  const [row] = rows
+  if (!row) {
+    throw new Error('Nobody to reactivate')
+  }
+  return Number(row.reopening)
+}
+
+// A restored copy counts from where it was made, and a link from after it would read as newer than the next
+// reactivations. Everyone reads as reactivated now, past any number the original server gave: this one jumps to the time.
+export async function reopenAllRestored(c: PoolClient, now: number): Promise<void> {
+  await c.query('UPDATE people SET reopening = (SELECT greatest(max(reopening) + 1, $1) FROM people)', [now])
+}
 
 // What the server ends after the commit: requests of these devices still on their way, and calls to the AI service.
 // Nobody who was removed comes back, so everything of theirs is refused by who they are, whatever the device.

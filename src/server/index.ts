@@ -223,7 +223,7 @@ if (process.argv[2] === 'pair') {
   // An empty name, as from a variable that isn't set, is not the owner's.
   if (!asked && process.argv.length > 4) refuseToStart(new Error('The person\'s name is empty. For the owner\'s link, give only the minutes. No link was made'))
   const person = await personHere(database, asked).catch(refuseToStart)
-  const { code } = pairCodes.make(person.owner ? null : person.id, minutes)
+  const { code } = pairCodes.make(person.owner ? null : person.id, minutes, { reopenings: person.reopenings })
   console.log(`A one-time link for ${person.name}${person.owner ? ', the owner' : ''}, good for ${minutes} minute${minutes === 1 ? '' : 's'}. Whoever opens it is signed in as them:`)
   const { browser, link, phone } = pairingLinks(publicUrl, code)
   // In a folder of an address, only the browser gets there.
@@ -343,7 +343,7 @@ const doors = new Doors()
 const pairDoor: PairDoor = {
   codes: pairCodes,
   doors,
-  mint: async (person, label, madeAt, by) => (await ask<{ key?: string }>({ type: 'device-key', person, label, madeAt, by }))?.key,
+  mint: async (person, label, reopenings, by) => (await ask<{ key?: string }>({ type: 'device-key', person, label, reopenings, by }))?.key,
   owner: () => ownerName,
   nameOf: (person) => names.get(person ?? ownerId ?? ''),
   brand: brand.page,
@@ -648,10 +648,20 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
 }
 
 // A one-time code that signs a device in as this person, as the link the phone opens and as the browser's. `by`: whoever
-// asked for it, when it is for someone else.
-function pairing(personId: string, minutes?: number, by?: string): PairingLink {
-  const { code, expiresAt } = pairCodes.make(personId, minutes, by)
+// asked for it, when it is for someone else. `reopenings`: how many reactivations there had been then.
+function pairing(personId: string, minutes: number | undefined, made: { by?: string; reopenings: number }): PairingLink {
+  const { code, expiresAt } = pairCodes.make(personId, minutes, made)
   return { code, expiresAt, ...pairingLinks(publicUrl, code) }
+}
+
+// One for whoever is signed in here. None once a suspension took the key they asked with.
+async function myPairing(req: IncomingMessage, res: ServerResponse, personId: string): Promise<void> {
+  const reopenings = await postgresPeople?.reopeningsWith(cookieKey(req))
+  if (reopenings === undefined) {
+    res.writeHead(401, BASE_HEADERS).end()
+    return
+  }
+  json(res, 200, pairing(personId, undefined, { reopenings }))
 }
 
 // What a signed-in person reaches: who they are (/session), a pairing code for one more of their devices
@@ -670,7 +680,8 @@ function signedIn(req: IncomingMessage, res: ServerResponse, url: URL, person: P
   // Connecting a phone: a one-time code for whoever asks (their own person), as the link the phone opens and as
   // the browser's.
   if (url.pathname === '/pair/new' && req.method === 'POST') {
-    return json(res, 200, pairing(person.id))
+    myPairing(req, res, person.id).catch(unavailable(req, res))
+    return
   }
   if (url.pathname === '/session' && req.method === 'GET') return json(res, 200, { person: { id: person.id, name: person.name, role: person.role } })
   if (postgresChat?.handles(url.pathname)) return postgresChat.handle(req, res, url, person, deviceIdOf(cookieKey(req)))

@@ -156,7 +156,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     };
 
     const enter = async (personId: string): Promise<Device> => {
-      const made = await people.deviceKey(personId, "test", 1, Date.now());
+      const made = await people.deviceKey(personId, "test", 1);
       const key = made?.key ?? "";
       const page = await openPage(base, { cookie: `tucano=${key}` });
       opened.push(page);

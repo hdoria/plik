@@ -67,6 +67,7 @@ import {
 } from "./destinations";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
+import { reopeningsNow } from "./person-suspension";
 import { Refusal } from "./refusal";
 import { SaidRefusal } from "./said-refusal";
 import {
@@ -127,6 +128,8 @@ interface SignIn {
   id: string;
   personId: string;
   askedAt: number;
+  // How many reactivations there had been then: see presentPerson.
+  reopenings: number;
   wanted: Wanted;
   app?: ConnectionApp;
   // Unset: a connector there already, being signed in to again.
@@ -211,13 +214,13 @@ const typedToken = (p: Record<string, unknown>): string =>
 const entryNamed = (id: unknown): CatalogEntry | undefined =>
   CATALOG.find((e) => e.id === id && e.local === undefined);
 
-// `askedAt`: see presentPerson.
+// `reopenings`: see presentPerson.
 async function administrator(
   c: PoolClient,
   actorId: string,
-  askedAt?: number
+  reopenings?: number
 ): Promise<void> {
-  const here = await presentPerson(c, actorId, askedAt);
+  const here = await presentPerson(c, actorId, reopenings);
   if (here === undefined || !isAdmin(await actorOf(c, actorId))) {
     refuse("not-allowed");
   }
@@ -681,6 +684,7 @@ export class PostgresConnectors {
     p: Record<string, unknown>
   ): Promise<ConnectOutcome> {
     const askedAt = Date.now();
+    const reopenings = await reopeningsNow(this.pool);
     await transaction(this.pool, async (c) => {
       await administrator(c, actorId);
     });
@@ -693,6 +697,7 @@ export class PostgresConnectors {
       return await this.sendToSignIn({
         askedAt,
         personId: actorId,
+        reopenings,
         wanted,
         ...(app === null ? {} : { app }),
       });
@@ -701,7 +706,7 @@ export class PostgresConnectors {
       wanted.auth === "token"
         ? { auth: "token", token: typedToken(p), url: wanted.url }
         : { auth: "none", url: wanted.url };
-    return { id: await this.keep(actorId, askedAt, wanted, secret) };
+    return { id: await this.keep(actorId, reopenings, wanted, secret) };
   }
 
   private wanted(p: Record<string, unknown>): Wanted {
@@ -902,7 +907,8 @@ export class PostgresConnectors {
     signIn: SignIn,
     back: { state: string; code: string | null; iss: string | null }
   ): Promise<{ name: string }> {
-    const { app, askedAt, connectorId, pending, personId, wanted } = signIn;
+    const { app, askedAt, connectorId, pending, personId, reopenings, wanted } =
+      signIn;
     if (Date.now() - askedAt > SIGN_IN_MS) {
       throw new SaidRefusal(() => L("core.remote.signInUnknown"));
     }
@@ -911,7 +917,7 @@ export class PostgresConnectors {
       throw new SaidRefusal(() => L("core.remote.signInDenied"));
     }
     await transaction(this.pool, async (c) => {
-      await administrator(c, personId, askedAt);
+      await administrator(c, personId, reopenings);
     });
     const by = {
       actor: personId,
@@ -932,8 +938,8 @@ export class PostgresConnectors {
       ...(app === undefined ? {} : { app }),
     };
     await (connectorId === undefined
-      ? this.keep(personId, askedAt, wanted, secret)
-      : this.replace(personId, askedAt, connectorId, secret));
+      ? this.keep(personId, reopenings, wanted, secret)
+      : this.replace(personId, reopenings, connectorId, secret));
     const { name } = wanted;
     const { state } = back;
     this.landed.set(signIn.id, { at: Date.now(), name, personId, state });
@@ -943,7 +949,7 @@ export class PostgresConnectors {
   // Lists the service's tools, and only then keeps it.
   private async keep(
     actorId: string,
-    askedAt: number,
+    reopenings: number,
     wanted: Wanted,
     secret: Secret
   ): Promise<string> {
@@ -989,7 +995,7 @@ export class PostgresConnectors {
           target: id,
         });
       },
-      askedAt
+      reopenings
     );
     return id;
   }
@@ -1015,6 +1021,7 @@ export class PostgresConnectors {
     p: Record<string, unknown>
   ): Promise<ConnectOutcome> {
     const askedAt = Date.now();
+    const reopenings = await reopeningsNow(this.pool);
     const row = await this.read(actorId, p.id);
     const kept = this.unseal(row);
     const entry = entryNamed(row.catalog);
@@ -1030,7 +1037,7 @@ export class PostgresConnectors {
         row.auth === "token"
           ? { auth: "token", token: typedToken(p), url }
           : { auth: "none", url };
-      await this.replace(actorId, askedAt, row.id, secret);
+      await this.replace(actorId, reopenings, row.id, secret);
       return { id: row.id };
     }
     const typed = connectionApp(p.app);
@@ -1044,6 +1051,7 @@ export class PostgresConnectors {
         askedAt,
         connectorId: row.id,
         personId: actorId,
+        reopenings,
         wanted: {
           auth: "oauth",
           name: row.name,
@@ -1058,7 +1066,7 @@ export class PostgresConnectors {
 
   private async replace(
     actorId: string,
-    askedAt: number,
+    reopenings: number,
     id: string,
     secret: Secret
   ): Promise<void> {
@@ -1109,7 +1117,7 @@ export class PostgresConnectors {
             personId: toolApprovals.requestedBy,
           });
       },
-      askedAt
+      reopenings
     );
     for (const { conversationId, personId } of ended) {
       this.requestEnded?.(personId, conversationId);
@@ -1119,10 +1127,10 @@ export class PostgresConnectors {
   // Asks the service for its tools again. After a restore, this is what lets
   // agents use it.
   async check(actorId: string, id: unknown): Promise<void> {
-    const askedAt = Date.now();
+    const reopenings = await reopeningsNow(this.pool);
     for (let tries = 0; tries < CHECK_TRIES; tries += 1) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- tried again only after the one before it lost
-      if (await this.checked(actorId, id, askedAt)) {
+      if (await this.checked(actorId, id, reopenings)) {
         return;
       }
     }
@@ -1134,7 +1142,7 @@ export class PostgresConnectors {
   private async checked(
     actorId: string,
     id: unknown,
-    askedAt: number
+    reopenings: number
   ): Promise<boolean> {
     const row = await this.read(actorId, id);
     const { found, used } = await this.withService(
@@ -1170,7 +1178,7 @@ export class PostgresConnectors {
           target: row.id,
         });
       },
-      askedAt
+      reopenings
     );
     return kept;
   }
@@ -1286,11 +1294,11 @@ export class PostgresConnectors {
   private async change(
     actorId: string,
     apply: (c: PoolClient, db: Tx, now: number) => Promise<void>,
-    askedAt?: number
+    reopenings?: number
   ): Promise<void> {
     await transaction(this.pool, async (c) => {
       await lockAdministration(c);
-      await administrator(c, actorId, askedAt);
+      await administrator(c, actorId, reopenings);
       await apply(c, drizzleOn(c), Date.now());
     });
   }

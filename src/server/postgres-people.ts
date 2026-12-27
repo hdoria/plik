@@ -65,7 +65,7 @@ type Answer<M extends Method> = (person: Person, params: Params<M>, now: number)
 export function servePeople(
   pages: PostgresChatPages,
   pool: Pool,
-  pairing?: (personId: string, minutes: number, by: string) => PairingLink,
+  pairing?: (personId: string, minutes: number, made: { by: string; reopenings: number }) => PairingLink,
   subscriptions?: Pick<PostgresAiAccounts, 'follow'>,
   sends?: Pick<Emails, 'invites'>
 ): void {
@@ -184,7 +184,7 @@ export function servePeople(
       const effects = await admin.reactivatePerson(person.id, p.id, now)
       pages.welcomeBack(p.id)
       after(effects)
-      return pairing(p.id, REACTIVATION_MINUTES, person.id)
+      return pairing(p.id, REACTIVATION_MINUTES, { by: person.id, reopenings: effects.reopening })
     })
   }
 

@@ -18,9 +18,9 @@ import { formText } from './too-large'
 export interface PairDoor {
   codes: Pick<PairCodes, 'peek' | 'spend'>
   doors: Doors
-  // The core's key for a new device of this person (null: the owner), or undefined. `madeAt`: when the code was made.
-  // `by`: whoever made it for someone else.
-  mint(person: string | null, label: string, madeAt?: number, by?: string): Promise<string | undefined>
+  // The core's key for a new device of this person (null: the owner), or undefined. `reopenings`: how many there
+  // were when the code was made (pair-codes.ts). `by`: whoever made it for someone else.
+  mint(person: string | null, label: string, reopenings?: number, by?: string): Promise<string | undefined>
   owner(): string // whose server it is, by name ('' before they said it)
   nameOf(person: string | null): string | undefined
   // This server's brand on the pages (src/server/brand.ts); the product's when unset.
@@ -113,7 +113,7 @@ export async function pairPost(door: PairDoor, req: IncomingMessage, res: Server
   }
   const label = form ? deviceLabel(browserName(String(req.headers['user-agent'] ?? '')), 'browser') : deviceLabel(asked?.name, asked?.platform)
   const spent = door.codes.spend(asked?.code)
-  const key = spent ? await door.mint(spent.person, label, spent.madeAt, spent.by) : undefined
+  const key = spent ? await door.mint(spent.person, label, spent.reopenings, spent.by) : undefined
   if (!key) {
     door.doors.fail('join', ip)
     if (form) return htmlPage(res, usedPage(door.brand ?? DEFAULT_PAGE_BRAND), 410)

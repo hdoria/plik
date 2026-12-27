@@ -9,6 +9,8 @@ import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
+import { PostgresPeople } from '../src/core/postgres/people'
+import { reopeningsNow } from '../src/core/postgres/person-suspension'
 import { applyStanding, type Lowered } from '../src/core/postgres/restore'
 import { type AccessList, type FolderGrants, lesser, parseAccessList, permissionsOf, readAccessList, seenBy } from '../src/core/postgres/standing'
 import { PostgresTeams } from '../src/core/postgres/teams'
@@ -380,6 +382,23 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
       const later = { ...list, people: list.people.map((p) => ({ ...p, suspended: p.id === 'ana' })) }
       expect(await applyStanding(scratch.pool, later)).toMatchObject({ suspended: ['Ana Ficticia'], noSuspended: false })
       expect((await scratch.pool.query('SELECT id FROM people WHERE active ORDER BY id')).rows).toEqual([{ id: 'caio' }, { id: 'olga' }])
+    } finally {
+      await scratch.drop()
+    }
+  }, 60_000)
+
+  it('opens to a code from before the update only an account that was never suspended', async () => {
+    const scratch = await scratchDatabase(alpha, original)
+    try {
+      await migrate(scratch.pool, loadMigrations().filter((m) => m.version < 106))
+      await scratch.pool.query("INSERT INTO people (id, name, role, created_at, reactivated_at) VALUES ('olga', 'Olga Ficticia', 'owner', 1, NULL), ('ana', 'Ana Ficticia', 'member', 1, 5), ('caio', 'Caio Ficticia', 'member', 1, NULL)")
+      await migrate(scratch.pool, loadMigrations())
+      const people = new PostgresPeople(scratch.pool)
+      await expect(people.deviceKey('ana', 'antigo')).resolves.toBeUndefined()
+      await expect(people.deviceKey('caio', 'antigo')).resolves.toMatchObject({ person: { id: 'caio' } })
+      // One made since the update opens it.
+      const now = await reopeningsNow(scratch.pool)
+      await expect(people.deviceKey('ana', 'novo', Date.now(), now)).resolves.toMatchObject({ person: { id: 'ana' } })
     } finally {
       await scratch.drop()
     }

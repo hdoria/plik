@@ -20,6 +20,7 @@ import { accessNow } from './member-access'
 import type { ReplyTurn } from './openai-responses'
 import { historyLimit } from './opening'
 import { NAME_LOCK } from './person-names'
+import { reopeningsNow } from './person-suspension'
 import { Refusal } from './refusal'
 import { agentReplies, conversationPeople as cp, conversations, messages, people, toolApprovals } from './schema'
 import { still, transaction } from './transaction'
@@ -36,10 +37,10 @@ function visible(row: Saved, floor: number, join?: Membership): boolean {
   return join.after === null ? row.originAt > join.since : row.originAt >= join.since && row.originSeq > join.after
 }
 
-async function reach(c: PoolClient, actorId: string, id: string, write?: { expectedAt: number | null; generate: boolean }, askedAt?: number) {
+async function reach(c: PoolClient, actorId: string, id: string, write?: { expectedAt: number | null; generate: boolean }, reopenings?: number) {
   if (!id || id.length > 200 || id.includes('\0')) return denied()
   await shareAdministration(c)
-  const person = await presentPerson(c, actorId, askedAt)
+  const person = await presentPerson(c, actorId, reopenings)
   if (!person) return denied()
   const db = drizzleOn(c)
   const [channel] = await db.select({
@@ -150,10 +151,10 @@ export class ChannelSummaries {
   // `stopped`: aborted when the server stops, which lets go of the question.
   async generate(actorId: string, id: string, expectedAt: number | null, stopped?: AbortSignal): Promise<ChannelSummaryView> {
     validateVersion(expectedAt)
-    const askedAt = Date.now()
     if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
     let started = false
     try {
+      const reopenings = await reopeningsNow(this.pool)
       const job = await transaction(this.pool, async c => {
         const channel = await reach(c, actorId, id, { expectedAt, generate: true })
         if (this.busy.has(id)) throw new Refusal(L('core.dmSummary.busy'))
@@ -174,7 +175,7 @@ export class ChannelSummaries {
         const response = askOnce(service, {
           instructions, input, maxOutputTokens: AGENT_LIMITS.outputTokens,
           still: still(this.pool, async (again) => {
-            const now = await reach(again, actorId, id, { expectedAt, generate: true }, askedAt)
+            const now = await reach(again, actorId, id, { expectedAt, generate: true }, reopenings)
             return isDeepStrictEqual(draft, await context(again, now, draft.lines.at(-1)?.seq))
           })
         }, stopped)
@@ -184,18 +185,18 @@ export class ChannelSummaries {
       const result = await job.response
       refuseUnanswered(result, stopped)
       if (!result?.ok || result.cut || result.calls?.length || !result.text.trim()) throw new Refusal(L('core.dmSummary.failed'))
-      return await this.save(actorId, id, result.text, expectedAt, { ...job, askedAt })
+      return await this.save(actorId, id, result.text, expectedAt, { ...job, reopenings })
     } finally {
       if (started) this.busy.delete(id)
     }
   }
 
-  private async save(actorId: string, id: string, text: string, expectedAt: number | null, generated?: { draft: Draft; askedAt: number }): Promise<ChannelSummaryView> {
+  private async save(actorId: string, id: string, text: string, expectedAt: number | null, generated?: { draft: Draft; reopenings: number }): Promise<ChannelSummaryView> {
     const draft = generated?.draft
     validateVersion(expectedAt)
     if (typeof text !== 'string' || text.length > 20_000 || text.includes('\0')) throw new Refusal(L('core.postgresTasks.invalid'))
     const view = await transaction(this.pool, async c => {
-      const channel = await reach(c, actorId, id, { expectedAt, generate: !!draft }, generated?.askedAt)
+      const channel = await reach(c, actorId, id, { expectedAt, generate: !!draft }, generated?.reopenings)
       // Later messages, even in the same millisecond, stay outside this generation.
       if (draft && !isDeepStrictEqual(draft, await context(c, channel, draft.lines.at(-1)!.seq))) {
         throw new Refusal(L('core.dmSummary.sourceChanged'))
