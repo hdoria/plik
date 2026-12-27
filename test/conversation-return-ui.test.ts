@@ -111,6 +111,8 @@ const kept = async (page: Page): Promise<Record<string, unknown>> => {
   );
 };
 const RAVEN = "popos.places./ raven.reading";
+// The simple screen between people: in a group, and with one other person alone.
+const TALKS = ["web&leve&team", "web&leve&pair"];
 // Where the person stopped, too far back when a conversation only goes back 150 messages.
 const FAR = { [RAVEN]: { "chat/long": { id: "long-5" } } };
 // The last hundred messages of the conversation: runs with nothing new, all in one line, but for as many at the end.
@@ -234,6 +236,13 @@ const lookFor = async (page: Page, id: string): Promise<void> => {
   }, id);
   await page.waitForSelector(".messages > [data-id]");
 };
+const searchFor = async (page: Page, words: string): Promise<void> => {
+  await page.evaluate(() => {
+    window.talk?.search();
+  });
+  await page.locator(".search input").fill(words);
+  await page.locator(".search").getByText(words).first().click();
+};
 // The conversation closed, no answer for what is further back, and time that these tests can move.
 const close = async (page: Page): Promise<void> => {
   await open(page, "other");
@@ -246,14 +255,17 @@ const lookLost = async (page: Page): Promise<void> => {
   await lookFor(page, "long-30");
   await expect.poll(async () => await refusals(page)).toBe(1);
 };
-const comesTo = async (page: Page, id: string): Promise<void> => {
-  await page.waitForSelector(`.messages > .is-flash[data-id="${id}"]`);
+const inView = async (page: Page, id: string): Promise<void> => {
   await expect(
     page.locator(`.messages > [data-id="${id}"]`).evaluate((row) => {
       const { bottom, top } = row.getBoundingClientRect();
       return top >= 0 && bottom <= innerHeight;
     })
   ).resolves.toBeTruthy();
+};
+const comesTo = async (page: Page, id: string): Promise<void> => {
+  await page.waitForSelector(`.messages > .is-flash[data-id="${id}"]`);
+  await inView(page, id);
 };
 const found = async (page: Page, id: string): Promise<void> => {
   await expect
@@ -345,6 +357,15 @@ const lookFromStudy = async (page: Page): Promise<void> => {
   });
   await expect.poll(async () => await refusals(page)).toBe(1);
 };
+// The same, in a group whose last page was all deleted.
+const lookFromNothing = async (page: Page): Promise<void> => {
+  await remove(
+    page,
+    Array.from({ length: 100 }, (_, n) => `long-${160 + n}`)
+  );
+  await page.waitForSelector(".group-start");
+  await lookFromStudy(page);
+};
 const endStudy = async (page: Page): Promise<void> => {
   await page.evaluate(() => {
     window.talk?.endStudy();
@@ -354,6 +375,34 @@ const endStudy = async (page: Page): Promise<void> => {
 const messagesOf = async (page: Page): Promise<string[]> => {
   const asks = await asked(page);
   return asks?.filter((ask) => ask !== "refused") ?? [];
+};
+// The ones asked for by name. The page before may come too: a message that was looked for is the first of the list, so the
+// person is at its top. Whether it does goes by when the browser tells of the scroll that took them there.
+const chosenOf = async (page: Page): Promise<string[]> => {
+  const asks = await messagesOf(page);
+  return asks.filter((ask) => ask !== "page");
+};
+// The browser tells of each scroll once what the list did meanwhile is over, as on a busy machine.
+const tellScrollsLate = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    let late = false;
+    window.addEventListener(
+      "scroll",
+      (event) => {
+        const { target } = event;
+        if (late || !target) {
+          return;
+        }
+        event.stopImmediatePropagation();
+        setTimeout(() => {
+          late = true;
+          target.dispatchEvent(new Event("scroll"));
+          late = false;
+        }, 50);
+      },
+      true
+    );
+  });
 };
 
 const threadAsks = async (page: Page): Promise<string[] | undefined> =>
@@ -469,24 +518,44 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     }
   );
 
-  it("goes back to a message that is still there, on this page or on one before it", async () => {
-    await visit("", async (page) => {
-      await readUpTo(page, "long-235");
-      await open(page, "other");
-      await open(page, "long");
-      const same = { offset: -10, row: "long-235" };
-      await expect.poll(async () => await where(page)).toMatchObject(same);
-      await readUpTo(page, "long-130");
-      await open(page, "other");
-      await restart(page);
-      await open(page, "long");
-      await expect
-        .poll(async () => await where(page))
-        .toMatchObject({ offset: -10, row: "long-130" });
-      const asks = await asked(page);
-      expect(asks?.at(0)).toBe("long-130");
-    });
-  });
+  it.each(["", ...TALKS])(
+    "goes back to a message that is still there, on this page or on one before it (%s)",
+    async (mode) => {
+      await visit(mode, async (page) => {
+        await readUpTo(page, "long-235");
+        await open(page, "other");
+        await open(page, "long");
+        const same = { offset: -10, row: "long-235" };
+        await expect.poll(async () => await where(page)).toMatchObject(same);
+        await readUpTo(page, "long-130");
+        await open(page, "other");
+        await restart(page);
+        await open(page, "long");
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ offset: -10, row: "long-130" });
+        const asks = await asked(page);
+        expect(asks?.at(0)).toBe("long-130");
+      });
+    },
+    180_000
+  );
+
+  it.each(TALKS)(
+    "reads on to the first message, a page at a time, and stays where the person is (%s)",
+    async (mode) => {
+      await visit(mode, async (page) => {
+        await readUpTo(page, "long-3");
+        await expect(asked(page)).resolves.toStrictEqual(["page", "page"]);
+        await page.waitForTimeout(500);
+        await expect(where(page)).resolves.toMatchObject({
+          offset: -10,
+          row: "long-3",
+        });
+      });
+    },
+    180_000
+  );
 
   // The whole page rises a few pixels as it opens (.main > * in styles.css), and the page before is asked for meanwhile.
   it("stays on the message when the page before comes after the screen has risen", async () => {
@@ -1551,7 +1620,8 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     });
   });
 
-  // With one line on the screen, which leaves nothing to scroll. The simple screen asks for no page before.
+  // With one line on the screen, which leaves nothing to scroll. In the simple screen, only a talk
+  // between people asks for the page before.
   describe("after the server said no to what is further back", () => {
     const short = `web&quiet=${mostlyRuns(0)}`;
 
@@ -1741,14 +1811,30 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
 
   // A message from before the last page, which a search or a link leads to.
   describe("opening on a message from further back", () => {
-    describe.each(["web", "web&leve"])("on %s", (mode) => {
+    describe.each(["web", "web&leve", ...TALKS])("on %s", (mode) => {
+      it("asks for it, also for another one chosen there, and for none that is on the page", async () => {
+        await visit(mode, async (page) => {
+          await lookFor(page, "long-230");
+          await comesTo(page, "long-230");
+          await expect(asked(page)).resolves.toStrictEqual([]);
+          await lookFor(page, "long-130");
+          await comesTo(page, "long-130");
+          await lookFor(page, "long-5");
+          await comesTo(page, "long-5");
+          await expect(chosenOf(page)).resolves.toStrictEqual([
+            "long-130",
+            "long-5",
+          ]);
+        });
+      }, 180_000);
+
       it("comes to it by itself when the first request had no answer, from a link", async () => {
         await visit(mode, async (page) => {
           await lookLost(page);
           await refuse(page, false);
           await page.clock.fastForward(1000);
           await comesTo(page, "long-30");
-          await expect(messagesOf(page)).resolves.toStrictEqual(["long-30"]);
+          await expect(chosenOf(page)).resolves.toStrictEqual(["long-30"]);
         });
       }, 180_000);
 
@@ -1756,15 +1842,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         await visit(mode, async (page) => {
           await close(page);
           await open(page, "other");
-          await page.evaluate(() => {
-            window.talk?.search();
-          });
-          await page.locator(".search input").fill("Message 30, line 0");
-          await page
-            .locator(".search")
-            .getByText("Message 30, line 0")
-            .first()
-            .click();
+          await searchFor(page, "Message 30, line 0");
           await expect.poll(async () => await refusals(page)).toBe(1);
           await refuse(page, false);
           await page.clock.fastForward(1000);
@@ -1860,7 +1938,8 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await comesTo(page, "long-50");
           await page.clock.fastForward(600_000);
           await page.waitForTimeout(500);
-          await expect(messagesOf(page)).resolves.toStrictEqual(["long-50"]);
+          await expect(chosenOf(page)).resolves.toStrictEqual(["long-50"]);
+          await inView(page, "long-50");
         });
       }, 180_000);
 
@@ -1870,6 +1949,19 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await open(page, "other");
           await nothingMore(page);
           await expect(asked(page)).resolves.toStrictEqual(["refused"]);
+        });
+      }, 180_000);
+
+      it("asks for nothing more once the person loses the conversation", async () => {
+        await visit(mode, async (page) => {
+          await lookLost(page);
+          await page.evaluate(() => {
+            window.talk?.lose("long");
+          });
+          await expect
+            .poll(async () => await page.evaluate(() => window.talk?.shown()))
+            .not.toBe("long");
+          await nothingMore(page);
         });
       }, 180_000);
 
@@ -2033,20 +2125,196 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       }, 180_000);
     });
 
-    it("asks only for the message, and not for the place, when one is chosen while the place is looked for", async () => {
-      await visit("web", async (page) => {
-        await openLost(page);
-        await lookFor(page, "long-50");
-        await expect.poll(async () => await refusals(page)).toBe(2);
-        await giveUp(page);
-        await refuse(page, false);
-        await reconnect(page);
-        await comesTo(page, "long-50");
-        await page.clock.fastForward(600_000);
-        await page.waitForTimeout(500);
-        await expect(messagesOf(page)).resolves.toStrictEqual(["long-50"]);
-      });
-    }, 180_000);
+    it.each(["web", ...TALKS])(
+      "stays on it when the page before comes too, which is asked for once (%s)",
+      async (mode) => {
+        await visit(mode, async (page) => {
+          await open(page, "other");
+          await restart(page);
+          await tellScrollsLate(page);
+          await lookFor(page, "long-50");
+          await comesTo(page, "long-50");
+          const row = page.locator('.messages > [data-id="long-50"]');
+          const before = await row.boundingBox();
+          await found(page, "long-49");
+          await page.waitForTimeout(500);
+          const after = await row.boundingBox();
+          expect(
+            Math.abs((after?.y ?? Number.NaN) - (before?.y ?? Number.NaN))
+          ).toBeLessThan(2);
+          await expect(asked(page)).resolves.toStrictEqual(["long-50", "page"]);
+        });
+      },
+      180_000
+    );
+
+    // Everything of the last page was deleted, and what is before it is not here yet.
+    describe.each(TALKS)("with nothing on the page, on %s", (mode) => {
+      it.each(["wheel", "key", "finger"] as const)(
+        "says nothing while it looks for it, and asks again for a hand on the empty screen (%s)",
+        async (how) => {
+          await visit(mode, async (page) => {
+            await lookFromNothing(page);
+            await expect(says(page)).resolves.toBe("");
+            await giveUp(page);
+            await refuse(page, false);
+            await page.clock.fastForward(5000);
+            await HANDS[how](page, true);
+            await comesTo(page, "long-30");
+            await expect(messagesOf(page)).resolves.toContain("long-30");
+          });
+        },
+        180_000
+      );
+
+      it("says how the conversation starts once the answer is that the message is gone", async () => {
+        await visit(mode, async (page) => {
+          await remove(page, ["long-30"]);
+          await lookFromNothing(page);
+          await remove(
+            page,
+            Array.from({ length: 160 }, (_, n) => `long-${n}`)
+          );
+          await refuse(page, false);
+          await page.clock.fastForward(1000);
+          await page.waitForSelector(".group-start");
+          await page.clock.fastForward(600_000);
+          await page.waitForTimeout(500);
+          await expect(messagesOf(page)).resolves.toStrictEqual(["long-30"]);
+        });
+      }, 180_000);
+    });
+
+    it.each(["web", ...TALKS])(
+      "asks only for the message, and not for the place, when one is chosen while the place is looked for (%s)",
+      async (mode) => {
+        await visit(mode, async (page) => {
+          await openLost(page);
+          await lookFor(page, "long-50");
+          await expect.poll(async () => await refusals(page)).toBe(2);
+          await giveUp(page);
+          await refuse(page, false);
+          await reconnect(page);
+          await comesTo(page, "long-50");
+          await page.clock.fastForward(600_000);
+          await page.waitForTimeout(500);
+          await expect(chosenOf(page)).resolves.toStrictEqual(["long-50"]);
+          await inView(page, "long-50");
+        });
+      },
+      180_000
+    );
+
+    // The message it answers is looked for in the conversation, and brings its replies.
+    it.each(TALKS)(
+      "comes to an old reply found in the search, beside the conversation, also when the first request had no answer (%s)",
+      async (mode) => {
+        await visit(mode, async (page) => {
+          // Wide enough for the replies to be beside the conversation, and not under it.
+          await page.setViewportSize({ height: 800, width: 1280 });
+          await close(page);
+          await open(page, "long");
+          await searchFor(page, "Old reply 2");
+          await expect.poll(async () => await refusals(page)).toBe(1);
+          await refuse(page, false);
+          await page.clock.fastForward(1000);
+          await page.waitForSelector(
+            '.lvt-replies .messages > .is-flash[data-id="old-reply-2"]'
+          );
+          await comesTo(page, "long-20");
+          await expect(messagesOf(page)).resolves.toContain("long-20");
+        });
+      },
+      180_000
+    );
+
+    // They would open under the conversation here, and take the page to them.
+    describe.each(TALKS)(
+      "on a reply whose message comes late, on %s",
+      (mode) => {
+        const replies = ".lvt-replies";
+
+        it.each(["scrolled", "typed", "sent"] as const)(
+          "leaves whoever %s meanwhile where they are, until they choose it again",
+          async (how) => {
+            await visit(mode, async (page) => {
+              await page.evaluate(() => {
+                window.talk?.hold();
+              });
+              await searchFor(page, "Old reply 2");
+              await MEANWHILE[how](page);
+              await page.waitForTimeout(500);
+              const before = await page.locator(".messages").boundingBox();
+              const { offset, row } = await where(page);
+              await page.evaluate(() => {
+                window.talk?.answer();
+              });
+              await found(page, "long-20");
+              await page.waitForTimeout(500);
+              await expect(page.locator(replies).count()).resolves.toBe(0);
+              await expect(where(page)).resolves.toMatchObject({ offset, row });
+              await expect(
+                page.locator(".messages").boundingBox()
+              ).resolves.toStrictEqual(before);
+              await searchFor(page, "Old reply 2");
+              await page.waitForSelector(
+                `${replies} .is-flash[data-id="old-reply-2"]`
+              );
+            });
+          },
+          180_000
+        );
+
+        it("opens no replies for whoever chose another message meanwhile", async () => {
+          await visit(mode, async (page) => {
+            await page.evaluate(() => {
+              window.talk?.hold();
+            });
+            await searchFor(page, "Old reply 2");
+            await lookFor(page, "long-5");
+            await page.evaluate(() => {
+              window.talk?.answer();
+            });
+            await comesTo(page, "long-5");
+            await found(page, "long-20");
+            await page.waitForTimeout(500);
+            await expect(page.locator(replies).count()).resolves.toBe(0);
+          });
+        }, 180_000);
+
+        it("opens no replies for whoever scrolls up to it after the server said no", async () => {
+          await visit(mode, async (page) => {
+            await deny(page);
+            await searchFor(page, "Old reply 2");
+            await expect
+              .poll(async () => await asked(page))
+              .toContain("denied");
+            await page.waitForTimeout(500);
+            await allow(page);
+            await readUpTo(page, "long-20");
+            await expect(page.locator(replies).count()).resolves.toBe(0);
+          });
+        }, 180_000);
+
+        it("keeps the replies that are open for whoever goes elsewhere", async () => {
+          await visit(mode, async (page) => {
+            await searchFor(page, "Old reply 2");
+            await page.waitForSelector(replies);
+            await page.evaluate(() => {
+              window.talk?.hold();
+            });
+            await lookFor(page, "long-5");
+            await composer(page).first().pressSequentially("Hello");
+            await page.evaluate(() => {
+              window.talk?.answer();
+            });
+            await found(page, "long-5");
+            await page.waitForTimeout(500);
+            await expect(page.locator(replies).count()).resolves.toBe(1);
+          });
+        }, 180_000);
+      }
+    );
 
     describe("in a thread", () => {
       it("comes to a reply whose thread had no answer, and doesn't say meanwhile that it is gone", async () => {
