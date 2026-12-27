@@ -77,7 +77,8 @@ Se nenhuma está parada, a resposta entra na espera descrita acima, e ouve a mes
 | O que acontece | O que o PopOS faz |
 | --- | --- |
 | O executor está desconectado | O agente responde que a área está fora do ar. Nada se abre em outro |
-| O executor voltou sem a pasta, ou com uma mais antiga, por uma reinstalação, por exemplo | O servidor sabe o número da última cópia e vê a diferença. A área não abre até quem pode apagá-la confirmar |
+| O executor voltou sem a pasta, por uma reinstalação, por exemplo | O servidor sabe que havia uma. A área não abre até quem pode apagá-la confirmar que ela começa vazia |
+| O executor voltou com uma pasta mais antiga, por uma cópia da máquina, por exemplo | O servidor sabe o número da última cópia e vê a diferença. A área não abre até quem pode apagá-la escolher, numa tela que diz de quando a pasta é: usar essa, sem o que mudou depois dela e com os logins daquele dia, ou começar vazia, o que a apaga. Se usar, o servidor passa a contar a partir do número dela |
 | A pasta do executor é mais nova que o número do servidor | Acontece quando o servidor para antes de anotar a última cópia. Só o elo grava ali, então ela vale, e o servidor anota o número. A exceção é a linha seguinte |
 | O banco foi restaurado de um backup | Nenhuma área abre até o executor ser conectado de novo e quem pode apagá-la confirmar, qualquer que seja o número. A tela diz se o executor ainda tem a pasta, de quando ela é e se é mais nova que o backup. A pessoa escolhe entre usar essa pasta, com os logins que estão nela, e começar vazia, o que a apaga |
 | Alguém decide seguir em outro executor, ou sem a pasta | Quem pode apagar a área confirma, numa tela que diz que ela começa vazia. Apagar a antiga fica na fila até aquele executor voltar |
@@ -89,7 +90,7 @@ Uma pasta só é oferecida à instalação e ao agente que a gravaram.
 
 ## A caixa
 
-A área roda num tipo próprio de caixa, `desk`, com as regras da caixa de código: sem rede, sistema só de leitura, sem privilégios, com limite de memória, processador e processos, e conferida pela sonda antes de cada uso. As provas de que a caixa de código volta vazia continuam valendo para ela. A `desk` tem provas próprias: a pasta de um agente nunca aparece na caixa de outro, e, quando duas pessoas pedem ao mesmo agente, a segunda não começa antes de a internet da primeira fechar nem vê o que a primeira tinha na tela. O mesmo vale para quem pede de novo depois que outra pessoa esteve no controle. Também são provados os fins do controle: por falta de sinal, por perda de acesso, por área fechada e por reinício, a internet da pessoa fecha, e nem a resposta em andamento nem quem assistia vê a tela que ela deixou. Três diferenças:
+A área roda num tipo próprio de caixa, `desk`, com as regras da caixa de código: sem rede, sistema só de leitura, sem privilégios, com limite de memória, processador e processos, e conferida pela sonda antes de cada uso. As provas de que a caixa de código volta vazia continuam valendo para ela. A `desk` tem provas próprias: a pasta de um agente nunca aparece na caixa de outro, e, quando duas pessoas pedem ao mesmo agente, a segunda não começa antes de a internet da primeira fechar nem vê o que a primeira tinha na tela. O mesmo vale para quem pede de novo depois que outra pessoa esteve no controle. Também são provados os fins do controle: por falta de sinal, por perda de acesso, por área fechada e por reinício, a internet da pessoa fecha, e nem a resposta em andamento nem quem assistia vê a tela que ela deixou. E o começo: ninguém recebe o controle antes do fim da internet da resposta. Três diferenças:
 
 - **Dura mais que uma resposta.** A pessoa entra numa conta entre uma resposta e outra. A área fecha depois de 15 minutos sem ninguém ver nem o agente agir, e em 12 horas de qualquer modo, mesmo com alguém no controle. Quando o servidor reinicia ou o elo perde o contato com ele, o elo guarda a pasta e fecha a área. Fechar encerra a internet, o controle e a resposta em andamento.
 - **Guarda uma parte da pasta.** A caixa continua sem volume, porque uma pasta montada passaria de um agente ao outro por engano de configuração, e a sonda a recusa. O elo entrega o pacote guardado daquele agente ao abrir e recebe outro depois. A seção [A pasta guardada](#a-pasta-guardada) diz o que entra e como é gravado.
@@ -162,7 +163,7 @@ Se a medida mostrar que a imagem por pedido é lenta demais, essa escolha volta 
 
 Valem as regras do navegador: um só no controle, um número de turno a cada troca, e o pedido de um turno que passou é recusado. O código de `src/core/browser-control.ts` serve às duas.
 
-- **Ao assumir**, o agente para na hora. Com a pessoa no controle, ele não vê nem age, e as outras pessoas não veem a tela.
+- **Ao assumir**, o agente para na hora, e a internet da resposta fecha se estava aberta. **A pessoa só vê a tela e começa a agir quando o elo confirma o fim dessa saída**, porque até lá ela ainda poderia levar o que a pessoa digitasse. Se ele não confirma, a área fecha. Com a pessoa no controle, o agente não vê nem age, e as outras pessoas não veem a tela.
 - **Ao devolver**, a área de transferência é esvaziada, e o agente precisa olhar de novo antes de agir.
 
 ### Quando o controle termina
@@ -204,7 +205,7 @@ Este é o maior risco do desenho. No ADR 0016 a caixa termina com a resposta e n
 
 **As duas nunca ficam abertas juntas, e nenhuma passa para a outra:**
 
-- Quando alguém assume, a internet da resposta fecha. A pessoa começa sem internet, mesmo que a resposta tivesse aprovação, e decide se abre a sua.
+- Quando alguém assume, a internet da resposta fecha, e o controle só começa [depois que o elo confirma isso](#assumir-e-devolver). A pessoa começa sem internet, mesmo que a resposta tivesse aprovação, e decide se abre a sua.
 - Quando o controle termina, a da pessoa fecha, e nada acontece na área até o elo confirmar isso. Se ele não confirma, a área fecha.
 - Se a pessoa devolveu, a resposta que já tinha aprovação volta a ter internet, numa saída nova. A que não tinha continua sem, e precisa pedir.
 - Se a tela ficou escondida, a internet da resposta também continua fechada até alguém devolver.
