@@ -12,7 +12,9 @@ import pg from 'pg'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { firstNavigation } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
+import { pageErrors } from './helpers/page-errors'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -26,11 +28,11 @@ const FIELD = '.composer__field textarea'
 interface Watch {
   methods: Set<string>
   failed: string[]
-  errors: string[]
+  errors: () => string[]
 }
 
 function watch(page: Page): Watch {
-  const w: Watch = { methods: new Set(), failed: [], errors: [] }
+  const w: Watch = { methods: new Set(), failed: [], errors: pageErrors(page) }
   page.on('request', (r) => {
     if (new URL(r.url()).pathname !== '/rpc') return
     const method = (r.postDataJSON() as { method?: string } | null)?.method
@@ -40,7 +42,6 @@ function watch(page: Page): Watch {
     const path = new URL(r.url()).pathname
     if (r.status() >= 400 && path !== '/favicon.ico') w.failed.push(`${r.status()} ${path}`)
   })
-  page.on('pageerror', (e) => w.errors.push(e.message))
   return w
 }
 
@@ -131,7 +132,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     const owner = await context()
     const ownerWatch = watch(owner)
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await owner.goto(`${url()}/?code=${code}`)
+    await firstNavigation(owner, `${url()}/?code=${code}`)
     await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
     await skipFirstSetup(owner)
     await owner.locator(FIELD).waitFor()
@@ -144,9 +145,10 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     try {
       let attempts = 0
       let loads = 0
-      first.on('load', () => loads++)
+      // Loads of the app's page only: Chromium shows one of its own when a page doesn't come.
+      first.on('load', () => first.url().startsWith(url()) && loads++)
       await first.route('**/events', (route) => ++attempts === 1 ? route.fulfill({ status: 403 }) : route.continue())
-      await first.goto(url())
+      await firstNavigation(first, url())
       await first.locator(FIELD).waitFor()
       expect(attempts).toBe(2)
       expect(loads).toBe(1)
@@ -161,7 +163,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       const invite = await people.createInvite(ownerPerson, { role })
       const page = await context()
       const seen = watch(page)
-      await page.goto(`${url()}/?invite=${invite.code}`)
+      await firstNavigation(page, `${url()}/?invite=${invite.code}`)
       await page.locator('#name').fill(name)
       await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./join"] button').click()])
       await page.locator(FIELD).waitFor()
@@ -213,7 +215,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     for (const [who, page, w] of [['owner', owner, ownerWatch], ['member', member, memberWatch]] as const) {
       expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])
-      expect(w.errors, who).toEqual([])
+      expect(w.errors(), who).toEqual([])
       const sidebar = await page.locator('.sidebar').innerText()
       // The agents' section only for whoever may make one (the owner): a member sees it once there are agents.
       const absent = ['Loja', 'Missões', 'Conectores', 'Cofre', 'Enviar feedback', 'Tuca', ...(who === 'member' ? ['Agentes', 'AGENTES'] : [])]
@@ -229,7 +231,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     const manager = await joinTeam('admin', 'Clara Ficticia')
     await checkSkills(owner, member, manager.page)
     expect(manager.seen.failed).toEqual([])
-    expect(manager.seen.errors).toEqual([])
+    expect(manager.seen.errors()).toEqual([])
     await manager.page.context().close()
 
     // Restarted: both come back to the conversation as it was. Both pages start over by themselves, and that
@@ -289,8 +291,8 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     await checkSkillRestore(owner, member)
     expect([...memberWatch.methods].filter((m) => /skill/i.test(m))).toEqual(['listSkills'])
 
-    expect(ownerWatch.errors).toEqual([])
-    expect(memberWatch.errors).toEqual([])
+    expect(ownerWatch.errors()).toEqual([])
+    expect(memberWatch.errors()).toEqual([])
     expect(readdirSync(data).filter((f) => /\.db(-wal|-shm)?$/.test(f))).toEqual([])
   }, 300_000)
 })

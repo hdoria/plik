@@ -16,8 +16,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { BOOT_SLOW_MS } from "../src/shared/boot-screen";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { Gate } from "./helpers/gate";
+import { pageErrors } from "./helpers/page-errors";
 import { waitFor } from "./helpers/postgres-page";
 
 const LATE = 120_000;
@@ -27,7 +29,7 @@ let server: BuiltServer;
 let browser: Browser;
 let broken = false;
 // What went wrong on the pages.
-const problems: string[] = [];
+const problems: (() => string[])[] = [];
 
 // A table that, on these pages, only the first state reads: out of its place
 // and back in it.
@@ -59,10 +61,8 @@ async function ownerPage(): Promise<{ asked: number[]; page: Page }> {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(20_000);
-  page.on("pageerror", (error) => {
-    problems.push(error.message);
-  });
-  await page.goto(link);
+  problems.push(pageErrors(page));
+  await firstNavigation(page, link);
   await page.locator("form button").first().click();
   await page.locator(APP).waitFor();
   const asked: number[] = [];
@@ -127,7 +127,7 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       await page.locator(APP).waitFor();
       expect(asked.length).toBeGreaterThan(1);
       await expect(tries(page)).resolves.toBeNull();
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );
@@ -147,7 +147,7 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       expect(waits[1]).toBeGreaterThan(1800);
       expect(waits[2]).toBeGreaterThan(3600);
       await expect(tries(page)).resolves.toBeNull();
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );
@@ -169,7 +169,7 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       await page.locator(APP).waitFor();
       expect(asked).toHaveLength(1);
       await expect(tries(page)).resolves.toBeNull();
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );
@@ -191,7 +191,7 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       ).resolves.toBeLessThan(2 * BOOT_SLOW_MS);
       comes.open();
       await page.locator(APP).waitFor();
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );
@@ -224,7 +224,7 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       await app;
       await said.waitFor();
       await expect(page.locator("#root").count()).resolves.toBe(0);
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );
@@ -248,7 +248,7 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       await page.locator(APP).waitFor({ timeout: 60_000 });
       expect(lines).toBe(5);
       expect(loads).toBe(1);
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );

@@ -204,6 +204,12 @@ export async function holders(db: Db): Promise<Map<string, Named>> {
   return new Map(rows.map((r) => [r.id, toHolder(r)]))
 }
 
+// The same with whoever is suspended: who may act on them doesn't change with it.
+export async function everyHolder(db: Db): Promise<Map<string, Named>> {
+  const { rows } = await db.query<HolderRow>(`${HOLDER} WHERE p.removed_at IS NULL`)
+  return new Map(rows.map((r) => [r.id, toHolder(r)]))
+}
+
 export async function holder(db: Db, id: unknown): Promise<Named | undefined> {
   if (typeof id !== 'string') return undefined
   const { rows } = await db.query<HolderRow>(`${HOLDERS} AND p.id = $1`, [id])

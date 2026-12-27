@@ -22,8 +22,10 @@ import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
+import { firstNavigation } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
+import { pageErrors } from "./helpers/page-errors";
 import {
   cleanProof,
   connection,
@@ -142,7 +144,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
   // Everything the server wrote, and everything it sent to any page.
   let output = "";
   let sent = "";
-  const errors: string[] = [];
+  const errors: (() => string[])[] = [];
   const url = (): string => `http://127.0.0.1:${port}`;
 
   const env = (): NodeJS.ProcessEnv => {
@@ -219,7 +221,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
-    page.on("pageerror", (e) => errors.push(e.message));
+    errors.push(pageErrors(page));
     // Every answer and event come down one stream: all of it is kept.
     await page.exposeFunction("heard", (text: string) => {
       sent += text;
@@ -282,7 +284,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     const owner = await open(1280);
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(cli("pair"))?.groups?.code ?? "";
-    await owner.goto(`${url()}/?code=${code}`);
+    await firstNavigation(owner, `${url()}/?code=${code}`);
     await Promise.all([
       owner.waitForURL(`${url()}/`),
       owner.locator('form[action="./pair"] button').click(),
@@ -347,7 +349,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await claude.getByRole("button", { name: "Trocar chave" }).click();
     await key.fill("typed and not sent yet");
     const member = await open(390);
-    await member.goto(`${url()}/?invite=${invite.code}`);
+    await firstNavigation(member, `${url()}/?invite=${invite.code}`);
     await member.locator("#name").fill("Bruno Ficticio");
     await Promise.all([
       member.waitForURL(`${url()}/`),
@@ -520,6 +522,6 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     // What the pages heard was really read: the last characters are there.
     expect(sent).toContain("AA11");
     expect(sent).toContain('"type":"ai"');
-    expect(errors).toStrictEqual([]);
+    expect(errors.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   }, 180_000);
 });

@@ -48,8 +48,10 @@ import { fakeGrok, GROK_CODE, GROK_PAGE } from "./helpers/fake-grok";
 import type { FakeGrok } from "./helpers/fake-grok";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import { firstNavigation } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
+import { pageErrors } from "./helpers/page-errors";
 import {
   cleanProof,
   connection,
@@ -261,7 +263,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
   const failing = new Map<string, FakeAnswer>();
   // Everything the server sent to any page.
   let sent = "";
-  const errors: string[] = [];
+  const errors: (() => string[])[] = [];
   const url = (): string => `http://127.0.0.1:${port}`;
 
   const logs = (): string => {
@@ -386,7 +388,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
-    page.on("pageerror", (e) => errors.push(e.message));
+    errors.push(pageErrors(page));
     // Every answer and event come down one stream: all of it is kept.
     await page.exposeFunction("heard", (heard: string) => {
       sent += heard;
@@ -427,7 +429,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       ...(name === undefined ? [] : ["60", name])
     );
     const code = /\?code=(?<code>[\w-]+)/u.exec(said)?.groups?.code ?? "";
-    await page.goto(`${url()}/?code=${code}`);
+    await firstNavigation(page, `${url()}/?code=${code}`);
     await Promise.all([
       page.waitForURL(`${url()}/`),
       page.locator('form[action="./pair"] button').click(),
@@ -888,7 +890,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       }
       expect(place).not.toContain("raw words of the program");
     }
-    expect(errors).toStrictEqual([]);
+    expect(errors.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   }, 300_000);
 
   // Goes on where the one above ended: Theo answers through Claude de Ana 2, of
@@ -1031,7 +1033,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await hers.getByRole("button", { name: "Remover" }).click();
     await kept.waitFor({ state: "detached" });
     await account(ours, "Claude de Bia").waitFor({ state: "detached" });
-    expect(errors).toStrictEqual([]);
+    expect(errors.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   }, 300_000);
 
   it("connects the owner's own subscription from the first setup, which answers nobody else", async () => {
@@ -1092,7 +1094,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await rui
       .getByText("a assinatura escolhida para mim não atende todo mundo")
       .waitFor();
-    expect(errors).toStrictEqual([]);
+    expect(errors.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   }, 180_000);
 
   it("shows an answer while it is written, once, to whoever asked alone", async () => {
@@ -1175,6 +1177,6 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await expect(
       admin.query("SELECT 1 FROM messages WHERE text LIKE '%Meia resposta%'")
     ).resolves.toMatchObject({ rowCount: 0 });
-    expect(errors).toStrictEqual([]);
+    expect(errors.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   }, 180_000);
 });

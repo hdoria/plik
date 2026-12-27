@@ -19,6 +19,7 @@ Para quem não lê a mensagem, a recusa é a mesma de uma mensagem que nunca exi
 | --- | --- | --- |
 | Texto | O novo no lugar do antigo, com "(editada)" e o horário. O antigo não fica guardado | Sai do banco. No lugar fica "Mensagem apagada", com a conversa que nasceu dela |
 | Fotos e arquivos da mensagem | Ficam | Saem do banco, também para quem tem o endereço deles |
+| Linha dos arquivos [retirados para liberar espaço](server.md#see-the-room-and-free-it) | Fica | Sai, com quantos eram |
 | [Reações](postgres-message-reactions.md) | Ficam | Saem do banco e das páginas abertas. Ninguém reage mais a ela |
 | Busca | Acha o texto novo | Não acha mais |
 | Não lidas | Não muda | Deixa de contar |
@@ -38,6 +39,8 @@ Editar com o mesmo texto não muda nada, e a página não recebe aviso. Apagar d
 Enquanto um agente ainda vai responder à mensagem, ou está respondendo, o texto novo tem o mesmo limite do envio a um agente (`AGENT_LIMITS.input`), e a recusa é a mesma. Depois disso pode passar dele, mas aí a resposta não pode ser tentada de novo nem continuada.
 
 Quando a mesma pessoa edita em dois aparelhos ao mesmo tempo, fica o último texto que chegou. Uma edição que chega depois da remoção é recusada.
+
+Na tela, o campo de **Editar** fecha quando o servidor confirma o que saiu dele, e só se nada foi escrito depois. Quem sai com Esc antes da confirmação e abre **Editar** de novo encontra o último texto que enviou, e a confirmação atrasada não mexe nesse campo. Se o servidor recusar com o campo fechado, a tela avisa, e o texto recusado volta da próxima vez que a pessoa abrir **Editar**. Ele fica só naquela página aberta: recarregar perde o que não foi salvo.
 
 O reenvio de uma mensagem cuja confirmação se perdeu usa o mesmo identificador e não grava nada: a mensagem continua como está agora, editada ou apagada. O recibo do envio guardava um resumo criptográfico (SHA-256) do que foi enviado, e de um texto curto dá para descobrir o original. Por isso, a edição e a remoção o limpam. Daí em diante, o identificador basta para reconhecer o reenvio, sem comparar o conteúdo.
 

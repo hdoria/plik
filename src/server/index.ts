@@ -61,6 +61,7 @@ import { serveWikiChanges } from './postgres-wiki-changes'
 import { serveTeamHistory } from './postgres-team-history'
 import { serveKnowledge } from './postgres-knowledge'
 import { serveMessageReactions } from './postgres-message-reactions'
+import { serveAttachmentRoom, tellOfRoom } from './postgres-attachment-room'
 import { serveMessageEdits } from './postgres-message-edits'
 import { serveTasks } from './postgres-tasks'
 import { serveTeamBoards } from './postgres-team-board'
@@ -1172,6 +1173,7 @@ try {
   await openAccounts(pool, subscriptions)
   const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
   await nothingGoing(pool)
+  await tellOfRoom(pool, push)
   const service = new PostgresAiConnections(pool, {
     keys: aiKeys(key, database.installation.id),
     env: process.env,
@@ -1180,7 +1182,7 @@ try {
     usageFailed: (e) => postgresChat?.aiUsageFailed(e),
     limitNear: (warnings) => {
       push.limits(warnings)
-      void postgresChat?.limitNear()
+      void postgresChat?.tellAdministrators()
     }
   })
   await service.load()
@@ -1196,7 +1198,7 @@ try {
   const search = new PostgresWebSearch(pool, { fetch: remoteFetch(), sealer: sealer(key, database.installation.id, 'web search v1') })
   computers = new PostgresComputers(pool, { network: reachesInternet(process.env), runners, server: publicUrl })
   desks = new PostgresDesks(pool, { runners })
-  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, waits: push.waits, readyTeam: readyTeamFile(dataDir), agents: { service, connectors, computers, search } })
+  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, roomNear: push.room, waits: push.waits, readyTeam: readyTeamFile(dataDir), agents: { service, connectors, computers, search } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
   serveWebSearch(postgresChat, search)
@@ -1207,6 +1209,7 @@ try {
   serveChannels(postgresChat, pool)
   serveMessageReactions(postgresChat, pool)
   serveMessageEdits(postgresChat, pool)
+  serveAttachmentRoom(postgresChat, pool)
   serveTyping(postgresChat, pool)
   servePush(postgresChat, push)
   const pages = postgresChat

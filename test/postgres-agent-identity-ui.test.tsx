@@ -224,6 +224,7 @@ describe("who an agent is and what it does, on its page", () => {
     await expect(save()).resolves.toStrictEqual({
       id: "a1",
       name: "Front desk",
+      was: { name: "Desk" },
     });
     expect(bar()).toBeNull();
   });

@@ -73,7 +73,7 @@ import { cardSend, closed, questionDm, questionFor, type QuestionAnswer } from '
 import { contentHash, isClientId, resend, type SentContent } from './message-receipts'
 import { insertMessage, insertReceipt, messageById, messageReceipt, storedMessage } from './message-store'
 import { addressees, visibleAt, type NewMessage, replyThread, threadIn, threadOf } from '../message-routing'
-import { ATTACHMENT_ROOM, fitsIn, refuseWithoutRoom } from './attachment-room'
+import { ATTACHMENT_ROOM, fitIn, refuseWithoutRoom } from './attachment-room'
 import type { AskedFor, AttachmentRoom } from './attachment-room'
 import { insertAttachments, withAttachments } from './attachment-store'
 import { insertNotices, seeConversation } from './notices'
@@ -155,6 +155,8 @@ export interface PostgresChatOptions {
   // A message was written, after its commit, and who is looking at its conversation. It must not throw, and nothing
   // waits for it (push.ts).
   arrived?: (arrival: Arrival) => void
+  // The files of a message just written took the team's room for them to 80% (attachment-room-near.ts). As `arrived`.
+  roomNear?: () => void
   // Agents that answer in its conversations; unset, people talk and no agent answers.
   agents?: ChatAgents
   // The room for the files of messages. Unset, ATTACHMENT_ROOM.
@@ -652,7 +654,9 @@ export class PostgresChat {
         if (!w) return undefined
         if (w.by === 'sent-before') return { message: w.message, events: [], by: w.by }
         const room = this.options.attachmentRoom ?? ATTACHMENT_ROOM
+        let roomNear = false
         const askedFor = (person?: Person): AskedFor => ({
+          now,
           ownerId: at.ownerId,
           personId: person?.id,
           reads: async (ids) => {
@@ -661,11 +665,14 @@ export class PostgresChat {
           }
         })
         if (w.by === 'person') {
-          await refuseWithoutRoom(c, { ...askedFor(w.person), personId: w.person.id }, w.attachments, room)
+          roomNear = await refuseWithoutRoom(c, { ...askedFor(w.person), personId: w.person.id }, w.attachments, room)
         }
         if (w.by === 'agent') {
           const dmOf = dmOwner(w.conversation, at.ownerId)
-          if (!(await fitsIn(c, askedFor(at.everyone.find((q) => q.id === dmOf)), w.attachments, room))) {
+          const fit = await fitIn(c, askedFor(at.everyone.find((q) => q.id === dmOf)), w.attachments, room)
+          if (fit.full === undefined) {
+            roomNear = fit.near
+          } else {
             w = { ...w, attachments: [], text: w.withoutFiles }
           }
         }
@@ -735,13 +742,16 @@ export class PostgresChat {
         }
         if (to.unread.length) events.push(...(await conversationEvents(c, conv, audience, to.shown)))
         events.push(...noticed.map((id): ChatDelivery => ({ to: id, event: { type: 'inbox' } })))
-        return { message, events, by: w.by }
+        return { message, events, by: w.by, roomNear }
       })
       if (!out) return undefined
       this.post(conversationId, out.events)
       if ((out.by === 'person' || out.by === 'routine') && out.message) this.options.agents?.committed(out.message)
       if (out.by !== 'sent-before') {
         this.options.arrived?.({ message: out.message, viewing: (id) => this.viewing.get(id) === conversationId })
+        if (out.roomNear) {
+          this.options.roomNear?.()
+        }
       }
       return out.message
     })

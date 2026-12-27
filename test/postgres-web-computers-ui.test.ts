@@ -16,8 +16,10 @@ import { serve } from "../src/runner/serve.ts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FakeBox } from "./helpers/fake-box";
+import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
+import { pageErrors } from "./helpers/page-errors";
 
 const LATE = 120_000;
 const SHOTS = process.env.COMPUTERS_SHOTS ?? "";
@@ -29,7 +31,7 @@ let server: BuiltServer;
 let browser: Browser;
 const stop = new AbortController();
 let link: Promise<void> | undefined;
-const problems: string[] = [];
+const problems: (() => string[])[] = [];
 const say = (): void => {};
 
 async function shoot(page: Page, name: string, at?: Locator): Promise<void> {
@@ -121,10 +123,11 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       });
       const page = await context.newPage();
       page.setDefaultTimeout(20_000);
-      page.on("pageerror", (error) => {
-        problems.push(error.message);
-      });
-      await page.goto(/^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "");
+      problems.push(pageErrors(page));
+      await firstNavigation(
+        page,
+        /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
+      );
       await page.locator("form button").first().click();
       await page.locator(FIELD).waitFor();
       await makeAgent(page, "Lia");
@@ -262,7 +265,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       });
       expect(answer.status).toBe(401);
       expect(server.log()).not.toContain(key);
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );

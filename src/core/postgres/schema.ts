@@ -297,9 +297,12 @@ export const messages = pgTable(
     // 0096: the web pages an agent read for its answer.
     webPages: text('web_pages').array(),
     // 0100: what it searched the web for, as it went out.
-    webSearches: text('web_searches').array()
+    webSearches: text('web_searches').array(),
+    // 0110: how many files were taken from it to make room.
+    filesRemoved: integer('files_removed')
   },
   (t) => [
+    check('messages_files_removed_check', sql.raw('(files_removed > 0)')),
     check('messages_deleted', sql.raw(`((deleted_at IS NULL) OR ((text = ''::text) AND (edited_at IS NULL)))`)),
     check('messages_picked_check', sql.raw(`((picked IS NULL) OR ((author_kind = 'agent'::text) AND (picked = ANY (ARRAY['lead'::text, 'auto'::text]))))`)),
     check('messages_picked_why_check', PICKED_WHY_CHECK),
@@ -522,7 +525,7 @@ export const agents = pgTable(
 )
 
 const REPLY_STATUSES = ['pending', 'running', 'done', 'failed', 'refused', 'cancelled'] as const
-const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited', 'approval-late'] as const
+const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited', 'approval-late', 'files-removed'] as const
 
 // 0006, 0034: one first reply per message and agent, then at most one successor per attempt.
 export const agentReplies = pgTable(
@@ -694,6 +697,21 @@ export const messageAttachments = pgTable(
     check('message_attachments_size_check', sql.raw('((size >= 1) AND (size <= 5242880))')),
     check('message_attachments_check', sql.raw('(octet_length(data) = size)')),
     uniqueIndex('message_attachments_by_message').on(t.messageId, t.ordinal)
+  ]
+)
+
+// 0111: the team's room for them is nearly full, and whoever runs the installation was told (attachment-room-near.ts).
+export const attachmentRoomNear = pgTable(
+  'attachment_room_near',
+  {
+    singleton: boolean('singleton').primaryKey().default(true),
+    since: int8('since').notNull(),
+    room: int8('room').notNull(),
+    seenBy: text('seen_by').array().notNull().default(sql.raw(`'{}'::text[]`))
+  },
+  () => [
+    check('attachment_room_near_singleton_check', sql.raw('singleton')),
+    check('attachment_room_near_room_check', sql.raw('(room > 0)'))
   ]
 )
 

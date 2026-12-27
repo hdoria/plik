@@ -6,6 +6,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { amAdmin, ENGINES, getState, isTeam, loadUsage, modelInfo, navigate, receipts, reportAccess, useStore, workingOn, type Agent, type EngineId, type EngineStatus, type UsageReport } from '../store'
 import { onPostgres, serves, serverTimeZone } from '../served'
 import { AiLimit } from './AiLimit'
+import { AttachmentRoom } from './AttachmentRoom'
 import { Executions, toExecutions } from './Executions'
 import { Sheet } from './Pages'
 import { AdminOnly } from './People'
@@ -80,6 +81,7 @@ function ReceiptUsage({ access }: { access: number }): ReactNode {
   const wanted = useStore((s) => s.view?.kind === 'usage' ? s.view.executions : undefined)
   const agents = useStore((s) => s.agents)
   const executions = serves('executions')
+  const runs = useStore(amAdmin)
   const others = u?.others ?? []
   // Whoever changes the month's limit, here or elsewhere, sends the same event as any change to the AI.
   const ai = useStore((s) => s.aiRev)
@@ -111,6 +113,7 @@ function ReceiptUsage({ access }: { access: number }): ReactNode {
           {executions && <button className="btn btn--ghost btn--sm usage-jump" onClick={toExecutions}>{L('ui.usage.seeExecutions')}</button>}
           <Month u={u} />
           {u.limit && <AiLimit {...u.limit} />}
+          {runs && serves('attachmentRoom') && <AttachmentRoom />}
           {(u.replies > 0 || others.length > 0) && (
             <div className="usage-grid">
               {u.replies > 0 && <><section className="read-group usage-card">

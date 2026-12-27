@@ -231,6 +231,8 @@ const snapshot = (): Snapshot => ({
 });
 
 const { port1, port2 } = new MessageChannel();
+// What waits for the test to let a start be answered, while it holds them.
+let held: (() => void)[] | undefined;
 const tell = (event: CoreEvent): void => {
   port2.postMessage({ event });
 };
@@ -301,7 +303,7 @@ const answers: { [M in Method]?: (params: Params<M>) => Result<M> } = {
 const answer = ({ method, params }: Request): unknown =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what this method is asked with (src/shared/rpc.ts)
   (answers[method] as ((p: unknown) => unknown) | undefined)?.(params);
-port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
+const reply = (data: Request): void => {
   try {
     port2.postMessage({ id: data.id, result: answer(data) });
   } catch (error) {
@@ -309,6 +311,15 @@ port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
       error: error instanceof Error ? error.message : "",
       id: data.id,
     });
+  }
+};
+port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
+  if (held && data.method === "startTask") {
+    held.push(() => {
+      reply(data);
+    });
+  } else {
+    reply(data);
   }
 });
 port2.start();
@@ -323,10 +334,28 @@ const board = {
     approvals = [...approvals, approvalOf(id)];
     goesOn(id, { approvalId: id, status: "waiting_approval" });
   },
+  // The to-do has nobody on it.
+  free: (id: string): void => {
+    tasks = tasks.map((t) => (t.id === id ? { ...t, agentId: "" } : t));
+    tell({ for: "raven", type: "tasks" });
+  },
+  // From now on a start waits for its answer, until they are let go.
+  hold: (): void => {
+    held = [];
+  },
+  letGo: (): void => {
+    const waiting = held ?? [];
+    held = undefined;
+    for (const go of waiting) {
+      go();
+    }
+  },
   // From now on what is asked of a to-do is refused, or no longer.
   refuse: (why?: string): void => {
     refusal = why;
   },
+  // What the page told the person at its foot.
+  said: (): string[] => getState().toasts.map(({ text }) => text),
   told,
   view: (): string | undefined => getState().view?.kind,
 };

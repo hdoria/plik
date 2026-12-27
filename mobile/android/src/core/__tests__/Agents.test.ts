@@ -116,9 +116,48 @@ test('a change sends what changed, and nothing when nothing did', async () => {
   expect(sent).toEqual([])
   await store.updateAgent(a, was, { ...was, role: 'Pesquisa', channels: { add: [], remove: ['c1'] } })
   expect(sent).toEqual([
-    ['updateAgent', { id: 'a1', role: 'Pesquisa' }],
+    ['updateAgent', { id: 'a1', role: 'Pesquisa', was: { role: '' } }],
     ['setChannelMembers', { id: 'c1', remove: ['a1'] }],
   ])
+})
+
+const CHANGED = () => { throw new Link.Failure.Refused('That agent changed after you opened it.', 'changed') }
+/** The team, with Lia as someone else left her. */
+const left = (more: Record<string, JSON>): Snapshot => {
+  const now = team(manager)
+  return { ...now, agents: now.agents.map((a) => Agent.decode({ ...a.raw, ...more })) } as Snapshot
+}
+
+test('a save refused because someone else changed the same brings the agent again, and asks', async () => {
+  const { store, sent } = await open(team(manager), { updateAgent: CHANGED }, left({ role: 'Vendas' }))
+  const a = store.agents[0]
+  const was = agentFields(a)
+  const mayBeSaved = vi.fn()
+  const saving = store.updateAgent(a, was, { ...was, role: 'Pesquisa', channels: { add: [], remove: ['c1'] } }, mayBeSaved)
+  await expect(saving).rejects.toMatchObject({ name: 'Overwrite', fields: ['role'], theirs: { role: 'Vendas' } })
+  // Nothing more was sent, not even its channels, and nothing may be saved.
+  expect(sent.map(([method]) => method)).toEqual(['updateAgent'])
+  expect(mayBeSaved).not.toHaveBeenCalled()
+  expect(store.agent('a1')?.role).toBe('Vendas')
+})
+
+test('what the person chose to replace is replaced, and what they had read of it is told', async () => {
+  const { store, sent } = await open(left({ role: 'Vendas' }))
+  const a = store.agents[0]
+  const was = { ...agentFields(a), role: '' }
+  const saved = vi.fn()
+  await store.updateAgent(a, was, { ...was, role: 'Pesquisa' }, saved, [{ role: 'Vendas' }])
+  expect(sent).toEqual([['updateAgent', { id: 'a1', role: 'Pesquisa', was: { role: 'Vendas' } }]])
+  expect(saved.mock.calls).toEqual([[{ role: 'Pesquisa' }]])
+})
+
+test('signed out while the agent is read again, the save is not sent as whoever comes next', async () => {
+  const { store, sent } = await open(team(manager), { updateAgent: CHANGED })
+  const a = store.agents[0]
+  const answer = call.getMockImplementation()!
+  call.mockImplementation(async (...args: unknown[]) => { if (args[0] === 'snapshot') { store.phase = 'signedOut'; store.phase = 'live' } return answer(...args) })
+  await expect(store.updateAgent(a, agentFields(a), { ...agentFields(a), role: 'Pesquisa' })).rejects.toMatchObject({ code: 'changed' })
+  expect(sent).toHaveLength(1)
 })
 
 test('a refusal reaches the form in the words of the server', async () => {
@@ -169,10 +208,30 @@ test.each([
   expect(await store.createAgent({ ...f, role: 'Redatora' }, false)).toBe('novo')
   expect(sent).toEqual([
     ['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: 'Escreva.' }],
-    ['updateAgent', { id: 'novo', role: 'Redatora' }],
+    ['updateAgent', { id: 'novo', role: 'Redatora', was: { role: '' } }],
     ['setChannelMembers', { id: 'c2', add: ['novo'] }],
   ])
   expect(store.madeBefore('Ana')).toBeNull()
+})
+
+test('going on with a lost creation asks about what someone else changed of it, and not about what was sent of it before', async () => {
+  const ana = { id: 'novo', name: 'Ana', handle: 'ana', color: 'teal', instructions: 'Escreva.', role: 'Vendas' }
+  let answers = false
+  const { store, sent } = await open(team(manager), { createAgent: () => { throw new Error('offline') }, updateAgent: () => { if (!answers) throw new Error('offline'); return null } }, joined(ana))
+  const f: AgentFields = { ...newAgent, name: 'Ana', handle: 'ana', instructions: 'Escreva.' }
+  await expect(store.createAgent(f, false)).rejects.toMatchObject({ offline: true })
+  // Made after all, someone else gave it a role before this person tries again.
+  const why = await store.createAgent({ ...f, role: 'Redatora' }, false).catch((e: unknown) => e)
+  expect(why).toMatchObject({ name: 'Overwrite', fields: ['role'], theirs: { role: 'Vendas' } })
+  expect(sent).toHaveLength(1)
+  const known = [{ role: 'Vendas' }]
+  await expect(store.createAgent({ ...f, role: 'Redatora' }, false, false, known)).rejects.toMatchObject({ offline: true })
+  expect(sent.at(-1)).toEqual(['updateAgent', { id: 'novo', role: 'Redatora', was: { role: 'Vendas' } }])
+  // Saved after all: it is this person's own, also for a form opened again, which knows nothing.
+  store.agents = store.agents.map((a) => (a.id === 'novo' ? Agent.decode({ ...ana, role: 'Redatora' }) : a))
+  answers = true
+  expect(await store.createAgent({ ...f, role: 'Revisora' }, false)).toBe('novo')
+  expect(sent.at(-1)).toEqual(['updateAgent', { id: 'novo', role: 'Revisora', was: { role: 'Redatora' } }])
 })
 
 test('one already made that stays where the person took it out of is said in the words of the server, not as left out', async () => {

@@ -38,6 +38,7 @@ import type { Pool } from 'pg'
 import { paramsError, withoutNulls } from '../shared/rpc-shapes'
 import { expireQuestions } from '../core/postgres/agent-questions'
 import { administratorIds } from '../core/postgres/ai-limit-warnings'
+import type { AttachmentRoom } from '../core/postgres/attachment-room'
 import { dismissJoinedNotice, inboxFor } from '../core/postgres/inbox'
 import { readNotices } from '../core/postgres/notices-to-read'
 import { agentChat } from '../core/postgres/agent-chat'
@@ -295,9 +296,10 @@ export class PostgresChatPages {
   constructor(
     private readonly pool: Pool,
     revocations: RevocationLog,
-    // arrived: hears of each message once written, and waits of each file that begins to wait for approval (push.ts). agents: the AI service its agents answer through (unset:
+    // arrived: hears of each message once written, waits of each file that begins to wait for approval, and roomNear once
+    // the room for files is nearly full (push.ts). agents: the AI service its agents answer through (unset:
     // they don't), and limits for tests.
-    private readonly o: { installation: { name: string; appearance?: ServerBrand['appearance'] }; arrived?: PostgresChatOptions['arrived']; waits?: DocumentsOptions['waits']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage; search?: PostgresWebSearch }; readyTeam?: TeamFile; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
+    private readonly o: { installation: { name: string; appearance?: ServerBrand['appearance'] }; arrived?: PostgresChatOptions['arrived']; roomNear?: PostgresChatOptions['roomNear']; attachmentRoom?: AttachmentRoom; waits?: DocumentsOptions['waits']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage; search?: PostgresWebSearch }; readyTeam?: TeamFile; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
   ) {
     this.room = { ...OPENING_ROOM, ...o.openings?.room }
     this.openings = turns(o.openings?.atOnce ?? OPENINGS_AT_ONCE, (who) => mayOpen(this.unsent, this.unsentOf.get(who) ?? 0, this.room))
@@ -318,6 +320,11 @@ export class PostgresChatPages {
         sessions?.deliver(out, batch)
       },
       ...(o.arrived ? { arrived: o.arrived } : {}),
+      attachmentRoom: o.attachmentRoom,
+      roomNear: () => {
+        o.roomNear?.()
+        void this.tellAdministrators()
+      },
       ...(o.agents?.service ? { service: o.agents.service } : {}),
       ...(o.agents?.limits ? { limits: o.agents.limits } : {}),
       ...(o.agents?.connectors ? { connectors: o.agents.connectors } : {}),
@@ -474,15 +481,15 @@ export class PostgresChatPages {
     this.log('ai-usage', error)
   }
 
-  // A month's limit on AI use is near: what is "For you" has one more, for whoever runs the installation. A page not
-  // told reads it when it opens.
-  async limitNear(): Promise<void> {
+  // What is "For you" for whoever runs the installation changed: a month's limit on AI use or the room for files is
+  // near, or some of that room was freed. A page not told reads it when it opens.
+  async tellAdministrators(): Promise<void> {
     try {
       for (const id of await administratorIds(this.pool)) {
         this.tell({ type: 'inbox' }, id)
       }
     } catch (error) {
-      this.log('ai-limit', error)
+      this.log('administrators', error)
     }
   }
 

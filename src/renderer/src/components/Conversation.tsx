@@ -141,7 +141,7 @@ import { PersonFace } from './leve/team/bits'
 import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
 import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
 import { changeable, MessageWords, OwnMessageTools } from './OwnMessage'
-import { editOf, forgetEdit } from '../own-messages'
+import { openEdit, useIsEditing } from '../own-messages'
 import { AgentAvatar, Icon, type IconName, MeAvatar, ago, ownColor, duration, roughly, time, tokens, usd, useJustEnded } from './ui'
 import { WhatsAppBody, WhatsAppTitle } from './WhatsAppApproval'
 import { KeyRequestCard } from './Vault'
@@ -157,7 +157,7 @@ import { describeRoutine, when } from './Routines'
 import { Popover } from './Popover'
 import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reactions'
 import { useKeptLines } from '../routine-lines'
-import { onHand, useLost, useReturn, useReturnOver } from '../return-place'
+import { onHand, useAskAgain, useLost, useReturn, useReturnOver, useStillHand } from '../return-place'
 import { useSought } from '../sought-message'
 import { foundNothing, idsOf, lineRun, runId, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { Proposals } from './Tuca'
@@ -555,7 +555,8 @@ const NOBODY = new Set<string>()
 // `older`: there's more before the first message, loaded as the scroll gets near the top.
 // `focus` / `focusKey`: bring one message into view and flash it, and again every time the key changes
 // (pressing the same drawer row twice moves again instead of doing nothing). `further`: that message is not here, and has
-// to be asked for. `bare`: with nothing in it, it says nothing.
+// to be asked for. `onMissed`: it is not coming, because they went elsewhere or the answer came without it. `bare`: with
+// nothing in it, it says nothing.
 // An empty group with more than one person here (one rule, the same the field's hint and placeholder say):
 // who is in it, and that an agent acts only when called with @, its answer in a thread (in the Leve, right
 // below the message; between two people, in the conversation itself). In the Leve's words: colleagues, groups.
@@ -606,13 +607,13 @@ const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id 
 // How far down its list a row is. Not down the window: the whole page rises a few pixels as it opens.
 const downIn = (list: HTMLElement, row: HTMLElement): number => row.getBoundingClientRect().top - list.getBoundingClientRect().top
 
-type MessageListProps = { bare?: boolean; rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; further?: boolean; lead?: ReactNode; threadOpen?: string }
+type MessageListProps = { bare?: boolean; rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; further?: boolean; onMissed?: () => void; lead?: ReactNode; threadOpen?: string }
 
 export function MessageList(props: MessageListProps): ReactNode {
   return <ConversationRows key={props.conversationId} {...props} />
 }
 
-function ConversationRows({ bare, rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, further, lead, threadOpen }: MessageListProps): ReactNode {
+function ConversationRows({ bare, rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, further, onMissed, lead, threadOpen }: MessageListProps): ReactNode {
   // An answer sent from a decisions card shows on the card, not again as a message (Decisions.asShown).
   const everything = useStore((s) => messagesIn(s, conversationId)) // a list: the store compares a Map as always equal
   const messages = useMemo(() => asShown(all, cardAnswers(everything)), [all, everything])
@@ -678,6 +679,12 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   })
   const filled = messages.length > 0
   const { gone: focusGone, leave: leaveFocus, looking: seeking } = useSought(ref, { conversationId, drawn: filled, id: further ? focus : undefined, mine, chosenAt: focusKey })
+  const missed = further === true && !seeking
+  useEffect(() => {
+    if (missed) {
+      onMissed?.()
+    }
+  }, [missed, onMissed])
   const toEnd = useCallback((): void => {
     leaveFocus()
     cancelAnimationFrame(holding.current)
@@ -719,7 +726,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   // A row that draws nothing is no place to go back to.
   const drawn = useMemo(() => (saved ? shown.filter((row) => !(row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id)))) : shown), [saved, shown, obvious, chain])
   const lostPlace = useLost(ref, filled)
-  const lostPage = useLost(ref, filled)
+  const lostPage = useAskAgain()
   const [pageAsks, setPageAsks] = useState(0)
   useEffect(() => lostPage.watch(() => {
     setPageAsks((n) => n + 1)
@@ -855,6 +862,8 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     if (grown > 0 && Math.abs(el.scrollTop - was.top) < 2) el.scrollTop = was.top + grown
   }, [first, oldest])
 
+  // At once, before `loading` is drawn: a hand says more than one thing meanwhile, and one answer counts once.
+  const asking = useRef(false)
   const more = (el: HTMLDivElement): void => {
     // Still on the way: where someone goes on scrolling to meanwhile is the place to keep.
     const was = before.current
@@ -865,7 +874,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
         was.y = downIn(el, was.row)
       }
     }
-    if (loading || windowed.top || el.scrollTop > NEAR_TOP || (!start && !older)) return
+    if (loading || asking.current || windowed.top || el.scrollTop > NEAR_TOP || (!start && !older)) return
     const top = el.querySelector<HTMLElement>(':scope > [data-id]') ?? undefined
     // An open line grows from inside, above its first run.
     const row = top?.querySelector<HTMLElement>('.no-news__run') ?? top
@@ -875,10 +884,12 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       return
     }
     setLoading(true)
+    asking.current = true
     lostPage.asked()
     const ask = async (): Promise<void> => {
       const came = await loadOlder(conversationId)
       lostPage.answered(came === 'refused' ? came : came !== false)
+      asking.current = false
       setLoading(false)
     }
     void ask()
@@ -886,14 +897,22 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   // Too little to scroll: the page before comes without waiting for a scroll (once per page, and after a failure when
   // it is time to ask again; with enough to scroll, the next scroll asks). Not while it looks for the place to go back
   // to, or for the message someone came for: that asks for its own, and when it is too far back nothing comes of it.
+  const searching = (looking && !over) || seeking
   const tried = useRef<{ first?: string; oldest?: string; asks: number }>({ asks: 0 })
   useEffect(() => {
     const el = ref.current
     const same = tried.current.first === first && tried.current.oldest === oldest
-    if (!el || loading || (looking && !over) || seeking || (same && tried.current.asks === pageAsks)) return
+    if (!el || loading || searching || (same && tried.current.asks === pageAsks)) return
     tried.current = { first, oldest, asks: pageAsks }
     if (!same || el.scrollHeight - el.clientHeight <= NEAR_TOP) {
       more(el)
+    }
+  })
+  // At the top and still going up, the page before is asked for even if nothing was lost: the scroll that took them there
+  // may have been told of while the list was busy, and there is no other.
+  useStillHand(ref, { again: lostPage, drawn: filled }, () => {
+    if (ref.current && !searching && lostPage.ready()) {
+      more(ref.current)
     }
   })
 
@@ -1141,17 +1160,15 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
     reacts: reactable(s, message),
     mine: plain !== true && changeable(s, message)
   }))
-  const [opened, setOpened] = useState(() => editOf(message.id) !== undefined)
+  const opened = useIsEditing(message.id)
   const editing = mine && opened
+  const editAsked = useRef(false)
   const edit = (): void => {
-    setOpened(true)
+    editAsked.current = true
+    openEdit(message)
   }
   // The field takes the focus with it as it closes: it goes back to "Edit", which comes in its place.
   const editFocus = useRequestFocus()
-  const doneEditing = (): void => {
-    forgetEdit(message.id)
-    setOpened(false)
-  }
   const attached = useStore((s) => (message.author.kind === 'routine' ? NO_ATTACHED : attachedTo(s, message.id)))
   const where = useStore((s) => {
     const c = s.conversations.find((c) => c.id === message.conversationId)
@@ -1256,7 +1273,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
       return (
         <div className="lvm lvm--me" data-id={message.id}>
           {resending && <EditMessage message={message} onDone={() => setResending(false)} />}
-          <MessageWords message={message} editing={editing} focus={editFocus} hasFiles={attached.length > 0} onDone={doneEditing}>
+          <MessageWords message={message} editing={editing} focus={editFocus} askedRef={editAsked} hasFiles={attached.length > 0}>
             {own && !resending && (
               <div className="lvm__bubble">
                 <MessageMenu message={message} alone onEdit={() => setResending(true)} />
@@ -1304,7 +1321,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           {working && !handedTo.length && (agent?.kind === 'tuca' || !shownSteps(run) ? !text && <LeveThinking /> : <LeveWork message={message} agent={agent} own />)}
           {/* Decided, the line goes first: the reply after it is what came of the yes (or the no). */}
           {approval && approval.state !== 'pending' && <LeveApproval key={approval.id} approval={approval} agent={agent} />}
-          <MessageWords message={message} editing={editing} focus={editFocus} hasFiles={attached.length > 0} onDone={doneEditing}>
+          <MessageWords message={message} editing={editing} focus={editFocus} askedRef={editAsked} hasFiles={attached.length > 0}>
             {words}
           </MessageWords>
           <SpokenMark message={message} />
@@ -1442,7 +1459,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           </div>
         ) : null}
         {/* A reply that only handed work on doesn't speak: the line under it says what's going on, and what it wrote is in its activity. */}
-        <MessageWords message={message} editing={editing} focus={editFocus} hasFiles={attached.length > 0} onDone={doneEditing}>
+        <MessageWords message={message} editing={editing} focus={editFocus} askedRef={editAsked} hasFiles={attached.length > 0}>
           {resending ? (
             <EditMessage message={message} onDone={() => setResending(false)} />
           ) : text && quiet ? null : text ? (
@@ -1891,7 +1908,11 @@ function TryAgain({ messageId }: { messageId: string }): ReactNode {
             onChange={(e) => setNote(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && typed) retry(typed)
-              if (e.key === 'Escape') setOpen(false)
+              if (e.key === 'Escape') {
+                // A thread's panel closes on Esc too: this one is the field's.
+                e.preventDefault()
+                setOpen(false)
+              }
             }}
           />
           <div className="retry-note__row">
@@ -2540,10 +2561,11 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
     return () => seeThread(rootId)
   }, [rootId, latest])
   useReadThread(rootId, root?.conversationId === conv.id)
-  // Esc closes it, unless something on top (a menu, a window) takes the key first.
+  // Esc closes it, unless something on top (a menu, a window) takes the key first. Held down, that same Esc comes again
+  // once what it closed is gone: only a new press is for the thread.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || e.defaultPrevented || escTakenAbove()) return
+      if (e.key !== 'Escape' || e.repeat || e.defaultPrevented || escTakenAbove()) return
       // Over the whole page, the first Esc brings the conversation back; the next one closes it.
       if (getState().panelWide) widenPanel(false)
       else openPanel(null)
@@ -3696,6 +3718,8 @@ export function RunSteps({ message, initiallyOpen = false }: { message: Message;
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && steerTyped) steer(steerTyped)
                 if (e.key === 'Escape') {
+                  // A thread's panel closes on Esc too: this one is the field's.
+                  e.preventDefault()
                   setSteerOpen(false)
                   setSteerNote('')
                 }
@@ -4991,7 +5015,8 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
                 if (e.key === 'ArrowDown') return (e.preventDefault(), setActive((active + 1) % options.length))
                 if (e.key === 'ArrowUp') return (e.preventDefault(), setActive((active - 1 + options.length) % options.length))
                 if (e.key === 'Enter' || e.key === 'Tab') return (e.preventDefault(), pick(options[active]!))
-                if (e.key === 'Escape') return setMention(null)
+                // The list is gone by the time a thread's panel hears the key: it would close too.
+                if (e.key === 'Escape') return (e.preventDefault(), setMention(null))
               }
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()

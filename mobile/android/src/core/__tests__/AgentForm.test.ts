@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
-  type AgentFields, AgentLimits, JobDraft, agentFields, agreed, askDraft, changes, channelChanges, clip, creation, dropDraft, editsChannel, formProblem, freeHandle, handleFrom, handleProblem,
-  firstAsked, inTest, isReleased, madeAfterAll, mayBeMade, newAgent, openForm, overwritten, readsWiki, savesForm, shownInTest, takeDraft, unseen, wikiChoices, wikiKnown, wikiReading,
+  type AgentFields, AgentLimits, JobDraft, type Known, Overwrite, agentFields, askDraft, changes, channelChanges, clip, creation, dropDraft, editsChannel, formProblem, freeHandle, handleFrom, handleProblem,
+  firstAsked, inTest, isReleased, knownOf, knownSince, madeAfterAll, mayBeMade, newAgent, openForm, overwritten, readsWiki, saveOver, savesForm, shownInTest, takeDraft, unseen, wikiChoices, wikiKnown, wikiReading,
   withAvatar, withColor, withWiki,
 } from '../AgentForm'
 import { AGENT_MEMORY_LIMIT } from '../AgentMemories'
 import { noChoice } from '../ChannelAgents'
-import { Agent, Conversation, Person, parseJSON } from '../Models'
+import { Agent, Conversation, type JSON, Person, deepEqual, parseJSON } from '../Models'
 
 const lia = Agent.decode(parseJSON(`{
   "id": "a1", "name": "Lia", "handle": "lia", "role": "Pesquisa", "color": "teal", "customColor": "#112233",
@@ -19,7 +19,7 @@ const was = agentFields(lia)
 
 test('an agent opens as it is', () => {
   expect(was).toEqual({
-    name: 'Lia', handle: 'lia', role: 'Pesquisa', instructions: 'Pesquise.', effort: 'medium', web: true,
+    name: 'Lia', handle: 'lia', role: 'Pesquisa', instructions: 'Pesquise.', effort: 'medium', web: true, webSearch: false,
     look: { color: 'teal', customColor: '#112233', avatar: { id: 'controller' }, avatarFinish: 'felt' },
     ai: { provider: 'openai', model: 'gpt-6-luna', account: 'c1' },
     channels: noChoice,
@@ -140,7 +140,7 @@ test('a draft fills the form, and what can not be read is left out', () => {
 
 test('a field takes as much as the server does', () => {
   // test/mobile-agent-limits.test.ts, at the root, holds the file to the server.
-  expect({ ...AgentLimits, memory: AGENT_MEMORY_LIMIT }).toEqual(JSON.parse(readFileSync(new URL('../../../../../test/fixtures/agent-limits.json', import.meta.url), 'utf8')))
+  expect({ ...AgentLimits, memory: AGENT_MEMORY_LIMIT }).toEqual(globalThis.JSON.parse(readFileSync(new URL('../../../../../test/fixtures/agent-limits.json', import.meta.url), 'utf8')))
 })
 
 test('an agent in test says so', () => {
@@ -242,7 +242,7 @@ test('saved already, and asked again because a channel did not take it, there is
 })
 
 /** The same table runs on the iPhone's Core, and on the server's own rule (Preferences.test.ts). */
-const names = JSON.parse(readFileSync(new URL('../../../../name-cases.json', import.meta.url), 'utf8')) as { typed: string; kept: string }[]
+const names = globalThis.JSON.parse(readFileSync(new URL('../../../../name-cases.json', import.meta.url), 'utf8')) as { typed: string; kept: string }[]
 
 test.each(names)('$typed, once saved, is not someone else’s: the server keeps it as $kept', ({ typed, kept }) => {
   expect(overwritten(was, now({ name: typed }), theirs({ name: kept }))).toEqual([])
@@ -260,7 +260,7 @@ test('one emoji is not another', () => {
 test('what the person chose to replace is asked no more, and what changed after they chose is', () => {
   const mine = now({ role: 'Meu', instructions: 'As minhas.' })
   const seen = theirs({ role: 'Dela' })
-  const known = agreed(agentFields(seen), ['role'])
+  const known = [knownOf(agentFields(seen), ['role'])]
   expect(overwritten(was, mine, seen, known)).toEqual([])
   expect(overwritten(was, mine, theirs({ role: 'Dela', instructions: 'As dela.' }), known)).toEqual(['instructions'])
   expect(overwritten(was, mine, theirs({ role: 'Outra vez' }), known)).toEqual(['role'])
@@ -272,8 +272,183 @@ test('what the question did not name is still asked about when the person change
   const shown = overwritten(was, mine, current)
   expect(shown).toEqual(['instructions'])
   // Saving failed, and then the role is changed too.
-  const known = agreed(agentFields(current), shown)
-  expect(overwritten(was, { ...mine, role: 'Meu' }, current, known, mine)).toEqual(['role'])
+  const known = [knownOf(agentFields(current), shown), knownOf(mine, shown)]
+  expect(overwritten(was, { ...mine, role: 'Meu' }, current, known)).toEqual(['role'])
+})
+
+/** The refusal of the server's, as the Store throws it. */
+class No extends Error {
+  constructor(readonly code: string | null, readonly offline = false) { super('no') }
+}
+/** A server with Lia, and the phone, which hears of nothing by itself. `takes`: what the server does with each save. */
+function line(...takes: ('answers' | 'loses the answer' | 'is not reached' | 'fails')[]) {
+  const server = { agent: lia as Agent, meanwhile: [] as object[], reads: true }
+  const sent: Record<string, unknown>[] = []
+  const saved: Known[] = []
+  let here = lia
+  const shown = (field: string): JSON => (field === 'ai' ? server.agent.raw.ai ?? null : (agentFields(server.agent) as unknown as Record<string, JSON>)[field]!)
+  return {
+    server, sent, saved,
+    current: () => here,
+    send: async ({ id: _, was: read, ...p }: Record<string, unknown>) => {
+      const take = takes.shift() ?? 'answers'
+      sent.push({ ...p, was: read })
+      if (take === 'is not reached') throw new No(null, true)
+      if (take === 'fails') throw new No('no')
+      const news = server.meanwhile.shift()
+      if (news) server.agent = Agent.decode({ ...(server.agent.raw as object), ...news } as never)
+      // The rule of the server (src/core/postgres/agent-read.ts).
+      for (const [field, value] of Object.entries(read as object)) {
+        const next = field === 'webSearch' ? false : p[field]
+        if (!deepEqual(next, shown(field)) && !deepEqual(value, shown(field))) throw new No('changed')
+      }
+      server.agent = Agent.decode({ ...(server.agent.raw as object), ...p, ...(p.web === false && { webSearch: false }) } as never)
+      if (take === 'loses the answer') throw new No(null, true)
+    },
+    reread: async () => { if (server.reads) here = server.agent; return server.reads },
+    mayBeSaved: (known: Known) => void saved.push(known),
+    hears: () => { here = server.agent },
+  }
+}
+const change = (on: ReturnType<typeof line>, more: object): void => { on.server.agent = Agent.decode({ ...(on.server.agent.raw as object), ...more } as never) }
+const roleOf = (on: ReturnType<typeof line>): string => on.server.agent.role
+const asked = async (saving: Promise<void>): Promise<Overwrite> => {
+  const e = await saving.then(() => null, (x: unknown) => x)
+  expect(e).toBeInstanceOf(Overwrite)
+  return e as Overwrite
+}
+
+test('a change this phone never heard of is asked about, with nothing saved over it', async () => {
+  const on = line()
+  change(on, { role: 'Dela', effort: 'high' })
+  const mine = now({ role: 'Meu', instructions: 'As minhas.' })
+  const why = await asked(saveOver(on, was, mine))
+  expect([why.fields, why.theirs.role]).toEqual([['role'], 'Dela'])
+  expect([roleOf(on), on.saved]).toEqual(['Dela', []])
+  // Changed once more before the person chose: asked again, and then with what they saw.
+  change(on, { role: 'Outra vez' })
+  const known = [knownOf(why.theirs, why.fields)]
+  const again = await asked(saveOver(on, was, mine, known))
+  expect(again.theirs.role).toBe('Outra vez')
+  await saveOver(on, was, mine, [...known, knownOf(again.theirs, again.fields)])
+  expect(on.sent.at(-1)).toEqual({ role: 'Meu', instructions: 'As minhas.', was: { role: 'Outra vez', instructions: 'Pesquise.' } })
+  expect([roleOf(on), on.server.agent.raw.effort]).toEqual(['Meu', 'high'])
+})
+
+test('a save says what was read of only what it changes, as the server wrote it', async () => {
+  const said = async (raw: object, f: Partial<AgentFields>): Promise<unknown> => {
+    const on = line()
+    const a = theirs(raw)
+    on.server.agent = a
+    on.hears()
+    await saveOver(on, agentFields(a), { ...agentFields(a), ...f })
+    expect(on.sent).toHaveLength(1)
+    return on.sent[0]!.was
+  }
+  expect(await said({}, { name: 'Ana', handle: 'ana', role: 'R', instructions: 'I' })).toEqual({ name: 'Lia', handle: 'lia', role: 'Pesquisa', instructions: 'Pesquise.' })
+  expect(await said({}, { look: { color: 'rose' } })).toEqual({ look: { color: 'teal', customColor: '#112233', avatar: { id: 'controller' }, avatarFinish: 'felt' } })
+  expect(await said({ customColor: null, avatar: null, avatarFinish: null }, { look: { color: 'rose' } })).toEqual({ look: { color: 'teal' } })
+  // Null: the installation's default.
+  expect(await said({ ai: null }, { ai: { provider: 'openai', model: 'm' } })).toEqual({ ai: null })
+  const newer = { provider: 'nova', model: 'm-9', account: 'c1', depth: 3 }
+  expect(await said({ ai: newer }, { ai: null })).toEqual({ ai: newer })
+  expect(await said({ wiki: 'write', effort: 'most' }, { wiki: 'none', effort: 'low' })).toEqual({ wiki: 'write', effort: 'most' })
+  // The web takes the search away with it.
+  expect(await said({ webSearch: true }, { web: false })).toEqual({ web: true, webSearch: true })
+  expect(await said({ web: false }, { web: true })).toEqual({ web: false })
+})
+
+test('the search someone else turned on meanwhile is asked about before the web takes it away', async () => {
+  const on = line()
+  change(on, { webSearch: true })
+  const mine = now({ web: false })
+  const why = await asked(saveOver(on, was, mine))
+  expect(why.fields).toEqual(['web'])
+  await saveOver(on, was, mine, [knownOf(why.theirs, why.fields)])
+  expect(on.sent.at(-1)).toEqual({ web: false, was: { web: true, webSearch: true } })
+  // Who turns on what is on already takes nothing from anyone.
+  const off = agentFields(theirs({ web: false }))
+  expect(overwritten(off, { ...off, web: true }, theirs({ web: true, webSearch: true }))).toEqual([])
+})
+
+test('a save whose answer was lost is not someone else’s, even when the person changes it again before the phone hears', async () => {
+  const on = line('loses the answer')
+  await expect(saveOver(on, was, now({ role: 'Meu' }))).rejects.toMatchObject({ offline: true })
+  expect(on.saved).toEqual([{ role: 'Meu' }])
+  await saveOver(on, was, now({ role: 'Outro meu' }), on.saved)
+  expect(on.sent.map((p) => p.was)).toEqual([{ role: 'Pesquisa' }, { role: 'Pesquisa' }, { role: 'Meu' }])
+  expect(roleOf(on)).toBe('Outro meu')
+  // The same again, by who never got the answer, is taken at once.
+  const twice = line('loses the answer')
+  await expect(saveOver(twice, was, now({ role: 'Meu' }))).rejects.toMatchObject({ offline: true })
+  await saveOver(twice, was, now({ role: 'Meu' }), twice.saved)
+  expect([twice.sent.length, roleOf(twice)]).toEqual([2, 'Meu'])
+})
+
+test('someone else’s change that comes as the save goes again is asked about', async () => {
+  const on = line('loses the answer')
+  await expect(saveOver(on, was, now({ role: 'Meu' }))).rejects.toMatchObject({ offline: true })
+  on.server.meanwhile = [{}, { role: 'Dela' }]
+  const why = await asked(saveOver(on, was, now({ role: 'Outro meu' }), on.saved))
+  expect([why.theirs.role, roleOf(on)]).toEqual(['Dela', 'Dela'])
+})
+
+test('what someone else put back as it was is theirs, though the person had read it', async () => {
+  const on = line('loses the answer')
+  await expect(saveOver(on, was, now({ role: 'Meu' }))).rejects.toMatchObject({ offline: true })
+  on.hears()
+  change(on, { role: 'Pesquisa' })
+  const why = await asked(saveOver(on, was, now({ role: 'Outro meu' }), on.saved))
+  expect([why.fields, why.theirs.role, roleOf(on)]).toEqual([['role'], 'Pesquisa', 'Pesquisa'])
+  // Nor is it the person's own when what they want was there, by someone else, and went.
+  const other = line()
+  change(other, { role: 'Meu' })
+  other.hears()
+  change(other, { role: 'Pesquisa', effort: 'low' })
+  expect((await asked(saveOver(other, was, now({ role: 'Meu', effort: 'high' })))).fields).toEqual(['role', 'effort'])
+})
+
+test('a save tells nothing of a field it did not send: someone else’s change to it is still asked about', async () => {
+  const on = line()
+  await saveOver(on, was, now({ role: 'Meu' }))
+  // Of the agent it saved, only the role is the person's.
+  expect(on.saved).toEqual([{ role: 'Meu' }])
+  change(on, { instructions: 'As dela.' })
+  on.hears()
+  const why = await asked(saveOver(on, was, now({ role: 'Meu', instructions: 'As minhas.' }), on.saved))
+  expect(why.fields).toEqual(['instructions'])
+})
+
+test('a refusal is thrown when the agent can’t be read again, and when it says no more than before', async () => {
+  const on = line()
+  change(on, { role: 'Dela' })
+  on.server.reads = false
+  await expect(saveOver(on, was, now({ role: 'Meu' }))).rejects.toMatchObject({ code: 'changed' })
+  expect([on.sent.length, on.saved]).toEqual([1, []])
+  const deaf = { ...line(), send: vi.fn(async () => {}).mockRejectedValueOnce(new No('changed')).mockRejectedValueOnce(new No('changed')) }
+  await expect(saveOver(deaf, was, now({ role: 'Meu' }))).rejects.toMatchObject({ code: 'changed' })
+  expect(deaf.send).toHaveBeenCalledTimes(2)
+})
+
+test('any other refusal is thrown as it came, and only a doubt may be saved', async () => {
+  const no = line('fails')
+  await expect(saveOver(no, was, now({ role: 'Meu' }))).rejects.toMatchObject({ code: 'no' })
+  expect([no.sent.length, no.saved]).toEqual([1, []])
+  const lost = line('is not reached')
+  await expect(saveOver(lost, was, now({ role: 'Meu', web: false }))).rejects.toMatchObject({ offline: true })
+  expect(lost.saved).toEqual([{ role: 'Meu', web: false, webSearch: false }])
+  const none = line()
+  await saveOver(none, was, was)
+  expect([none.sent, none.saved]).toEqual([[], []])
+})
+
+test('what is known of an agent whose creation was asked for again keeps the order it came in', () => {
+  const lost = { asked: was, before: new Set<string>() }
+  const [first, chosen, second, later]: Known[] = [{ role: 'Meu' }, { role: 'Dela' }, { role: 'Outro meu' }, { role: 'Outra vez' }]
+  expect(knownSince(lost, [])).toEqual([])
+  expect(knownSince({ ...lost, since: [first!] }, [chosen!])).toEqual([first, chosen])
+  // The form still knows what it chose before the last was sent.
+  expect(knownSince({ ...lost, since: [first!, chosen!, second!] }, [chosen!, later!])).toEqual([first, chosen, second, later])
 })
 
 test('an agent made by a call whose answer never came is found again', () => {

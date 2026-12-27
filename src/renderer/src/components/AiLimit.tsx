@@ -20,6 +20,32 @@ interface Words {
   title: string;
 }
 
+// How much of a limit is gone, drawn.
+export function Bar({
+  percent,
+  title,
+}: {
+  percent: number;
+  title: string;
+}): ReactNode {
+  return (
+    <span
+      aria-label={title}
+      aria-valuemax={100}
+      aria-valuemin={0}
+      aria-valuenow={percent}
+      className="usage-meter"
+      role="progressbar"
+    >
+      <span className="usage-meter__fill" style={{ width: `${percent}%` }} />
+    </span>
+  );
+}
+
+// Never "100%" while there is still some left.
+export const percentOf = (used: number, limit: number): number =>
+  used >= limit ? 100 : Math.floor((used / limit) * 100);
+
 function Meter({
   limit,
   reached,
@@ -27,22 +53,12 @@ function Meter({
   used,
 }: Words & { limit: number; used: number }): ReactNode {
   const full = limit - used < LEAST_ROOM;
-  // Never "100%" while there is still some left.
-  const percent = used >= limit ? 100 : Math.floor((used / limit) * 100);
+  const percent = percentOf(used, limit);
   return (
     <div
       className={full ? "usage-limit__state is-danger" : "usage-limit__state"}
     >
-      <span
-        aria-label={title}
-        aria-valuemax={100}
-        aria-valuemin={0}
-        aria-valuenow={percent}
-        className="usage-meter"
-        role="progressbar"
-      >
-        <span className="usage-meter__fill" style={{ width: `${percent}%` }} />
-      </span>
+      <Bar percent={percent} title={title} />
       <p className="small">
         {full
           ? reached

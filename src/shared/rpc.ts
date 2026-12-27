@@ -6,6 +6,7 @@ import type { AgentDraft } from './agent-draft'
 import type { AgentFileExport, AgentFileImport, AgentFilePreview } from './agent-transfer'
 import type { AgentMemoryList } from './agent-memories'
 import type { LimitOf, LimitWarning, MonthlyLimit } from './ai-limit'
+import type { AttachmentRoomReport, MyAttachmentRoom, ReleasedRoom } from './attachment-room'
 import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
@@ -32,7 +33,7 @@ export type MiniAppDataOp = { op: 'list' } | { op: 'put'; id: string; value: unk
 export type MiniAppDataChange = { op: 'put'; id: string; value: unknown; by?: string; at: number } | { op: 'remove'; id: string; at: number }
 import type { HermesPreview } from './hermes-import'
 import type { Lang } from './lang'
-import type { AgentLook, AgentReplyView, AgentServiceState, BoardReplyProgress } from './agents'
+import type { AgentLook, AgentReplyView, AgentServiceState, AgentWas, BoardReplyProgress } from './agents'
 import type { ThreadSummary, HookCheck, HookService, RoutineCalls, RoutineSources, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit, Specialty } from './types'
 import type { WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
 import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion, FolderAccess } from './docs'
@@ -204,7 +205,9 @@ export interface Api {
   // clientId: the page's own id for this import, as in sendMessage. Asked again with the same id and the same text, it
   // answers with what the first one made and makes nothing (src/core/postgres/made-once.ts).
   importAgentFile: (p: { text: string; clientId?: string; first?: boolean; whole?: boolean }) => Promise<AgentFileImport>
-  updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; web?: boolean; webSearch?: boolean; ai?: AiChoice | null }): Agent
+  // was: what the page had read of the fields it changes, as the agent came to it. If someone else changed one of them
+  // since, nothing is saved and the refusal's code is 'changed'. Left out, the change goes over anything.
+  updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; web?: boolean; webSearch?: boolean; ai?: AiChoice | null; was?: AgentWas }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   // PostgreSQL: stop every agent at once, or let them work again.
   pauseAgents: (p: { paused: boolean }) => void
@@ -591,6 +594,16 @@ export interface Api {
   setAiLimitOf: (p: { of: LimitOf; id: string; tokens: number | null }) => void
   // A limit that is near leaves what is "For you" (Inbox.limits), for this administrator alone. `limit`: the one it shows.
   dismissAiLimit: (p: { of: LimitWarning['of']; id?: string; limit: number }) => void
+  // The room the files of messages take (src/shared/attachment-room.ts), PostgreSQL's. For the owner and administrators:
+  // how much there is and whose.
+  attachmentRoom: () => AttachmentRoomReport
+  // That it is nearly full leaves what is "For you" (Inbox.fileRoom), for this administrator alone. `since`: the one it shows.
+  dismissAttachmentRoom: (p: { since: number }) => void
+  // Theirs too, and never undone: the files of a person where the caller doesn't read or, without one, what only the team
+  // has. `until` and `mark`: of what they confirmed, from the report above.
+  releaseAttachmentRoom: (p: { personId?: string; until: number; mark: string }) => ReleasedRoom
+  // The caller's own, and the messages whose files take the most.
+  myAttachmentRoom: () => MyAttachmentRoom
   // A subscription to answer through (src/shared/ai-accounts.ts): an account by the name given, and the start of its
   // sign-in on the provider's own page.
   connectAiAccount: (p: { provider: PlanProvider; name: string }) => { id: string; signIn: AiSignIn }

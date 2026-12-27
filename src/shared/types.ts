@@ -49,6 +49,8 @@ export interface UpdateState {
   errorKind?: 'offline' | 'other' // 'other': with `next`, a newer version is there and didn't go in; without, the app only failed to look
   // Whether this app is on PopOS's releases page: a company's own (docs/desktop-client.md) isn't. One from before this doesn't say.
   onReleases?: boolean
+  // The name this app goes by, for people: a company's own has its own. One from before this doesn't say.
+  appName?: string
 }
 
 export interface EngineStatus {
@@ -677,6 +679,8 @@ export interface Inbox {
   moreNotices?: true
   // The month's limits on AI use that are near, for the owner and administrators, each until they dismiss it (PostgreSQL).
   limits?: InboxLimit[]
+  // The team's room for files, nearly full, for the same people and in the same way (PostgreSQL).
+  fileRoom?: InboxFileRoom
   joined?: { personId: string; at: number; restored?: boolean }[] // whoever came in with an invite I made, in the last 14 days, until I dismiss it
 }
 
@@ -700,6 +704,13 @@ export interface InboxLimit {
   limit: number
   used: number
   short?: true
+}
+
+// 80% or more of the room for files is taken: `used` of `limit` bytes, since it rose to that at `since`.
+export interface InboxFileRoom {
+  limit: number
+  since: number
+  used: number
 }
 
 // A Tuca card a member couldn't apply, sent to the admins: the card alone, not the DM it came from.
@@ -795,6 +806,8 @@ export interface Message {
   webPages?: string[]
   // PostgreSQL, on an agent's answer: what it searched the web for, word for word as the server sent it out.
   webSearches?: string[]
+  // PostgreSQL: how many of its files whoever runs the installation took away to make room (docs/server.md).
+  filesRemoved?: number
   // PostgreSQL, on an agent's message: it is the note left in place of an answer it couldn't finish.
   failed?: true
   // PostgreSQL, on an agent's message: it is a question it asked, open or not.

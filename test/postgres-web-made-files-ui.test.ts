@@ -14,8 +14,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
+import { pageErrors } from "./helpers/page-errors";
 
 const LATE = 120_000;
 const SHOTS = process.env.MADE_FILES_SHOTS ?? "";
@@ -25,7 +27,7 @@ const ready = builtServerReady && existsSync(chromium.executablePath());
 
 let server: BuiltServer;
 let browser: Browser;
-const problems: string[] = [];
+const problems: (() => string[])[] = [];
 
 async function shoot(page: Page, name: string): Promise<void> {
   for (const width of [1280, 390]) {
@@ -95,10 +97,11 @@ describe.skipIf(!ready)("a file an agent makes, in the browser", () => {
       });
       const page = await context.newPage();
       page.setDefaultTimeout(20_000);
-      page.on("pageerror", (error) => {
-        problems.push(error.message);
-      });
-      await page.goto(/^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "");
+      problems.push(pageErrors(page));
+      await firstNavigation(
+        page,
+        /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
+      );
       await page.locator("form button").first().click();
       await page.locator(FIELD).waitFor();
       await makeAgent(page, "Lia");
@@ -145,7 +148,7 @@ describe.skipIf(!ready)("a file an agent makes, in the browser", () => {
       await pdf.getByRole("button", { exact: true, name: "Abrir" }).click();
       await page.locator(".side-panel--artifact").waitFor();
       await shoot(page, "open");
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
       expect(server.log()).not.toContain("made-file");
     },
     LATE

@@ -23,7 +23,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import { firstNavigation } from "./helpers/first-navigation";
 import { makeAgent } from "./helpers/make-agent";
+import { pageErrors } from "./helpers/page-errors";
 import {
   cleanProof,
   connection,
@@ -121,7 +123,7 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
   // Everything the server wrote, and everything it sent to any page.
   let output = "";
   let sent = "";
-  const errors: string[] = [];
+  const errors: (() => string[])[] = [];
   const url = (): string => `http://127.0.0.1:${port}`;
 
   const env = (): NodeJS.ProcessEnv => {
@@ -204,7 +206,7 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
-    page.on("pageerror", (e) => errors.push(e.message));
+    errors.push(pageErrors(page));
     // Every answer and event come down one stream: all of it is kept.
     await page.exposeFunction("heard", (heard: string) => {
       sent += heard;
@@ -269,7 +271,7 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
     const page = await open(1280);
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(cli("pair"))?.groups?.code ?? "";
-    await page.goto(`${url()}/?code=${code}`);
+    await firstNavigation(page, `${url()}/?code=${code}`);
     await Promise.all([
       page.waitForURL(`${url()}/`),
       page.locator('form[action="./pair"] button').click(),
@@ -425,6 +427,6 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
       expect(where).not.toContain(TOKEN);
       expect(where).not.toContain("palavras do serviço");
     }
-    expect(errors).toStrictEqual([]);
+    expect(errors.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   }, 180_000);
 });
