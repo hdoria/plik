@@ -48,29 +48,30 @@ struct RoutineSentTests {
 
     @Test func savedOnAClockThatWasNotTheOneTakenForTheServersItGoesOnceMoreUnderTheIdItGot() throws {
         let answer = try json(#"{"id":"new","schedule":{"days":[1],"time":"09:00"},"nextAt":32400000}"#) // the server is on UTC
-        let moved = try #require(form().moved(answer, fields(), by: form().clock([])))
+        let moved = try #require(form().moved(answer, by: form().clock([])))
         #expect(moved == ServerClock(offset: 0, savedID: "new"))
         let again = form().routine(fields(), in: "c", by: moved)
         #expect(again["id"] == .string("new"))
         #expect(try again["schedule"] == json(#"{"days":[1,2,3,4,5],"time":"12:00"}"#))
         // The second time it is where it was picked.
         let settled = try json(#"{"id":"new","schedule":{"time":"12:00"},"nextAt":\#(noon)}"#)
-        #expect(form().moved(settled, fields(), by: moved) == nil)
+        #expect(form().moved(settled, by: moved) == nil)
     }
 
     @Test func itGoesOnceWhenTheClockIsThePhonesOrNothingTellsIt() throws {
         for answer in [#"{"id":"n","schedule":{"time":"09:00"},"nextAt":\#(noon)}"#, #"{"id":"n","schedule":{"time":"09:00"},"nextAt":null}"#, "null"] {
-            #expect(form().moved(try json(answer), fields(), by: form().clock([])) == nil)
+            #expect(form().moved(try json(answer), by: form().clock([])) == nil)
         }
-        #expect(form().moved(nil, fields(), by: form().clock([])) == nil)
+        #expect(form().moved(nil, by: form().clock([])) == nil)
         let other = try json(#"{"id":"n","schedule":{"time":"09:00"},"nextAt":60000}"#)
-        #expect(form().moved(other, fields(), by: form().clock([])) != nil)
-        #expect(form().moved(other, fields { $0.when = .poll }, by: form().clock([])) == nil)
+        #expect(form().moved(other, by: form().clock([])) != nil)
     }
 
     @Test(arguments: [
         #"{"schedule":{"days":[],"time":"08:00","date":"2027-01-05"}}"#, #"{"schedule":{"days":[],"time":"08:00","monthDay":5}}"#,
         #"{"schedule":{"days":[1],"time":"08:00","times":["08:00","18:00"]}}"#, #"{"schedule":null,"trigger":{"kind":"webhook","token":"k"}}"#,
+        #"{"trigger":{"kind":"poll","connectorId":"gh","tool":"issues","args":{"state":"open"},"everyMinutes":15,"seen":["1"]}}"#,
+        #"{"trigger":{"kind":"quiet","minutes":30,"fired":[1]}}"#,
     ])
     func whatAWeeklyTimeCannotSayStaysAsItWas(_ when: String) throws {
         let was = try routine(when), form = form(was)
@@ -81,7 +82,7 @@ struct RoutineSentTests {
         let r = form.routine(f, in: "c", by: form.clock([]))
         #expect(r["schedule"] == was.schedule)
         #expect(r["trigger"] == was.trigger)
-        #expect(form.moved(try json(#"{"id":"r","schedule":{"time":"08:00"},"nextAt":60000}"#), f, by: form.clock([])) == nil)
+        #expect(form.moved(try json(#"{"id":"r","schedule":{"time":"08:00"},"nextAt":60000}"#), by: form.clock([])) == nil)
     }
 
     @Test func turnedOnOrOffItGoesWholeAndWithoutWhatItLacks() throws {
@@ -96,37 +97,6 @@ struct RoutineSentTests {
 
 @Suite("The form of a routine")
 struct RoutineFormTests {
-    private let polling = #"{"trigger":{"kind":"poll","connectorId":"gh","tool":"issues","args":{"state":"open"},"everyMinutes":15,"seen":["1"]}}"#
-
-    @Test func oneThatWaitsForSomethingNewKeepsWhatItSawOfTheSameThingOnly() throws {
-        let form = form(try routine(polling))
-        let f = form.opened(firstAgent: "z", isChannel: isChannel, routines: [])
-        #expect((f.when, f.connectorId, f.tool, f.args, f.every) == (.poll, "gh", "issues", #"{"state":"open"}"#, 15))
-        var g = f
-        g.every = 60
-        #expect(try form.routine(g, in: "c", by: form.clock([]))["trigger"]
-            == json(#"{"kind":"poll","connectorId":"gh","tool":"issues","args":{"state":"open"},"everyMinutes":60,"seen":["1"]}"#))
-        g = f
-        g.tool = "pulls"
-        #expect(try form.routine(g, in: "c", by: form.clock([]))["trigger"]
-            == json(#"{"kind":"poll","connectorId":"gh","tool":"pulls","args":{"state":"open"},"everyMinutes":15}"#))
-        g = f
-        g.when = .time
-        #expect(!form.routine(g, in: "c", by: form.clock([])).keys.contains("trigger"))
-    }
-
-    @Test func theFilterIsAnObjectAndNoneWhenItIsEmpty() throws {
-        #expect(try [" ", #"{"a":1}"#, "[1]", #"{"a""#].map(RoutineForm.args) == [json("{}"), json(#"{"a":1}"#), nil, nil])
-        let form = form(try routine(polling))
-        let f = form.opened(firstAgent: "z", isChannel: isChannel, routines: [])
-        #expect(form.canSave(f))
-        for path in [\RoutineFields.args, \.tool, \.connectorId] {
-            var g = f
-            g[keyPath: path] = path == \.args ? "[1]" : ""
-            #expect(!form.canSave(g))
-        }
-    }
-
     @Test func aNewOneOpensOnTheFirstAgentAndOnWeekdaysAtNine() throws {
         var f = RoutineFields()
         f.agentId = "a"
@@ -138,7 +108,7 @@ struct RoutineFormTests {
     @Test func itOpensOnThePhonesClockWhereItPosts() throws {
         let f = form(try routine(#"{"schedule":{"days":[0,3],"time":"01:30","once":true},"nextAt":5400000}"#)).opened(firstAgent: "z", isChannel: isChannel, routines: [])
         #expect((f.name, f.agentId, f.place, f.prompt) == ("Morning", "a", "c", "Sum up"))
-        #expect((f.enabled, f.once, f.when, f.time, f.days) == (true, true, .time, 22 * 60 + 30, [2, 6]))
+        #expect((f.enabled, f.once, f.time, f.days) == (true, true, 22 * 60 + 30, [2, 6]))
         #expect(form(try routine(#"{"conversationId":"dm-a"}"#)).opened(firstAgent: "z", isChannel: isChannel, routines: []).place == "dm")
     }
 
