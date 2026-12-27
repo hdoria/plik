@@ -109,10 +109,10 @@ describe('maskSecrets: a step never shows a secret', () => {
 
   // The core waits while a step is masked: a long run of word characters (base64, a hash, a minified
   // line) used to take seconds on 40 KB. What gives a slow rule away is how its time grows: how long it takes is
-  // the machine's. So the whole text is timed against the same text in sixteen parts, each longer than any rule
-  // reaches (300 characters). While the rules are bounded both take the same, on any machine; a rule that reads on
-  // to the end from every position takes six to sixteen times as long over the whole. The least of ten turns each
-  // leaves out the turns that waited for the processor.
+  // the machine's. So the whole text is timed against the same text in sixteen parts, each longer than a bounded
+  // rule looks ahead (300 characters). As the rules are, both take the same, on any machine; one that reads on to
+  // the end from every position takes six times as long or more over the whole. The least of ten turns each leaves
+  // out the turns that waited for the processor.
   it.each([
     ['one letter', 'a'.repeat(20_000)],
     ['base64', 'QUJD'.repeat(5000)],
@@ -123,7 +123,7 @@ describe('maskSecrets: a step never shows a secret', () => {
     ['token', 'token'.repeat(4000)],
     ['names that start with token', 'token.'.repeat(3500)],
     ['curl', 'curl '.repeat(4000)],
-    ['private keys', '-----BEGIN PRIVATE KEY-----\n'.repeat(700)],
+    ['private keys', '-----BEGIN PRIVATE KEY-----\n'.repeat(2800)],
     ['pass_', 'pass_'.repeat(4000)]
   ])('masks a long text of %s in about the time its parts take', (_, text) => {
     const size = Math.ceil(text.length / 16)
