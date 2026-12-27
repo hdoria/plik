@@ -235,14 +235,17 @@ const lookLost = async (page: Page): Promise<void> => {
   await lookFor(page, "long-30");
   await expect.poll(async () => await refusals(page)).toBe(1);
 };
-const comesTo = async (page: Page, id: string): Promise<void> => {
-  await page.waitForSelector(`.messages > .is-flash[data-id="${id}"]`);
+const inView = async (page: Page, id: string): Promise<void> => {
   await expect(
     page.locator(`.messages > [data-id="${id}"]`).evaluate((row) => {
       const { bottom, top } = row.getBoundingClientRect();
       return top >= 0 && bottom <= innerHeight;
     })
   ).resolves.toBeTruthy();
+};
+const comesTo = async (page: Page, id: string): Promise<void> => {
+  await page.waitForSelector(`.messages > .is-flash[data-id="${id}"]`);
+  await inView(page, id);
 };
 const found = async (page: Page, id: string): Promise<void> => {
   await expect
@@ -311,6 +314,34 @@ const endStudy = async (page: Page): Promise<void> => {
 const messagesOf = async (page: Page): Promise<string[]> => {
   const asks = await asked(page);
   return asks?.filter((ask) => ask !== "refused") ?? [];
+};
+// The ones asked for by name. The page before may come too: a message that was looked for is the first of the list, so the
+// person is at its top. Whether it does goes by when the browser tells of the scroll that took them there.
+const chosenOf = async (page: Page): Promise<string[]> => {
+  const asks = await messagesOf(page);
+  return asks.filter((ask) => ask !== "page");
+};
+// The browser tells of each scroll once what the list did meanwhile is over, as on a busy machine.
+const tellScrollsLate = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    let late = false;
+    window.addEventListener(
+      "scroll",
+      (event) => {
+        const { target } = event;
+        if (late || !target) {
+          return;
+        }
+        event.stopImmediatePropagation();
+        setTimeout(() => {
+          late = true;
+          target.dispatchEvent(new Event("scroll"));
+          late = false;
+        }, 50);
+      },
+      true
+    );
+  });
 };
 
 const threadAsks = async (page: Page): Promise<string[] | undefined> =>
@@ -1643,8 +1674,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await comesTo(page, "long-130");
           await lookFor(page, "long-5");
           await comesTo(page, "long-5");
-          const asks = await asked(page);
-          expect(asks?.filter((ask) => ask !== "page")).toStrictEqual([
+          await expect(chosenOf(page)).resolves.toStrictEqual([
             "long-130",
             "long-5",
           ]);
@@ -1657,7 +1687,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await refuse(page, false);
           await page.clock.fastForward(1000);
           await comesTo(page, "long-30");
-          await expect(messagesOf(page)).resolves.toStrictEqual(["long-30"]);
+          await expect(chosenOf(page)).resolves.toStrictEqual(["long-30"]);
         });
       }, 180_000);
 
@@ -1761,7 +1791,8 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await comesTo(page, "long-50");
           await page.clock.fastForward(600_000);
           await page.waitForTimeout(500);
-          await expect(messagesOf(page)).resolves.toStrictEqual(["long-50"]);
+          await expect(chosenOf(page)).resolves.toStrictEqual(["long-50"]);
+          await inView(page, "long-50");
         });
       }, 180_000);
 
@@ -1926,6 +1957,29 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       }, 180_000);
     });
 
+    it.each(["web", ...TALKS])(
+      "stays on it when the page before comes too, which is asked for once (%s)",
+      async (mode) => {
+        await visit(mode, async (page) => {
+          await open(page, "other");
+          await restart(page);
+          await tellScrollsLate(page);
+          await lookFor(page, "long-50");
+          await comesTo(page, "long-50");
+          const row = page.locator('.messages > [data-id="long-50"]');
+          const before = await row.boundingBox();
+          await found(page, "long-49");
+          await page.waitForTimeout(500);
+          const after = await row.boundingBox();
+          expect(
+            Math.abs((after?.y ?? Number.NaN) - (before?.y ?? Number.NaN))
+          ).toBeLessThan(2);
+          await expect(asked(page)).resolves.toStrictEqual(["long-50", "page"]);
+        });
+      },
+      180_000
+    );
+
     // Everything of the last page was deleted, and what is before it is not here yet.
     describe.each(TALKS)("with nothing on the page, on %s", (mode) => {
       it.each(["wheel", "key", "finger"] as const)(
@@ -1976,7 +2030,8 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await comesTo(page, "long-50");
           await page.clock.fastForward(600_000);
           await page.waitForTimeout(500);
-          await expect(messagesOf(page)).resolves.toStrictEqual(["long-50"]);
+          await expect(chosenOf(page)).resolves.toStrictEqual(["long-50"]);
+          await inView(page, "long-50");
         });
       },
       180_000
