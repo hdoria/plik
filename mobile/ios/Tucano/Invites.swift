@@ -660,13 +660,27 @@ struct InvitesCard: View {
         if let made { shown = made.id }
     }
 
+    /// The marks go together below a title that leaves no room for them.
+    private func heading(_ i: OpenInvite) -> some View {
+        let name = Text([title(i), i.about.trimmed].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+        let marks = ForEach(i.marks, id: \.self) { Pill(text: mark($0), color: Theme.warn) }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { name; Spacer(minLength: 4); marks }
+            VStack(alignment: .leading, spacing: 8) {
+                name
+                if !i.marks.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { marks }
+                        VStack(alignment: .leading, spacing: 8) { marks }
+                    }
+                }
+            }
+        }
+    }
+
     private func row(_ i: OpenInvite) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text([title(i), i.about.trimmed].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                Spacer(minLength: 4)
-                ForEach(i.marks, id: \.self) { Pill(text: mark($0), color: Theme.warn) }
-            }
+            heading(i)
             Text(line(i)).font(.system(size: 13)).foregroundStyle(Theme.text3)
             if rights.handles(i) {
                 Group {

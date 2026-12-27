@@ -23,7 +23,7 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-qrcode-svg', () => ({ default: 'QRCode' }))
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }))
 vi.mock('../../app/Store', () => ({ Refusal, useStore: () => phone.store }))
-vi.mock('../../ui/Design', () => ({ ...named('BigButton', 'GroupLabel', 'Icon', 'Pill', 'QuietButton', 'SoftButton'), card: () => ({}), Icons: {} }))
+vi.mock('../../ui/Design', () => ({ ...named('BigButton', 'Flow', 'GroupLabel', 'Icon', 'Pill', 'QuietButton', 'SoftButton'), card: () => ({}), Icons: {} }))
 vi.mock('../../ui/L10n', () => ({
   L10n: { locale: 'pt-BR' },
   t: (x: string, ...args: unknown[]) => args.reduce<string>((text, a) => text.replace('%@', String(a)), x),
@@ -593,6 +593,28 @@ describe('the open invites', () => {
     const all = await shown()
     expect(of(all, 'Pill').map((p) => p.props.text)).toEqual(['Vencido', 'Precisa de outro link', 'Vencido', 'Envio não confirmado'])
     expect(texts(all).filter((text) => String(text).includes('confirmar o envio'))).toHaveLength(1)
+  })
+
+  test('the marks go together below a title that leaves no room for them, and are read after it', async () => {
+    const long = 'maria.fernanda.albuquerque@comercial.example.com'
+    answers.openInvites = [row('A', { name: long, expired: true, needsAnother: true })]
+    const all = await shown()
+    const name = only(all.filter((p) => p.type === 'Text' && p.props.children === long), 'Text')
+    const [first, second] = of(all, 'Pill')
+    const marks = first?.within.at(-1)
+    expect(second?.within.at(-1)).toBe(marks)
+    // Both wrap: the marks as one thing beside the title, and one mark after the other where they are.
+    expect([name.within.at(-1)?.type, marks?.type]).toEqual(['Flow', 'Flow'])
+    expect(marks?.within.at(-1)).toBe(name.within.at(-1))
+    // The title asks for the room its words need, so it's the marks that go down, never the words that break to fit beside them.
+    const style = Object.assign({}, ...(name.props.style as object[])) as Record<string, unknown>
+    expect([style.flexGrow, style.flex, style.flexBasis]).toEqual([1, undefined, undefined])
+    expect(all.indexOf(name)).toBeLessThan(all.indexOf(first!))
+  })
+
+  test('one with no marks leaves no empty line under its title', async () => {
+    answers.openInvites = [row('A')]
+    expect(of(await shown(), 'Flow')).toHaveLength(1)
   })
 
   test('signed out, nothing stays: not the list, not a link, not a question', async () => {

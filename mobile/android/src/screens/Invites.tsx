@@ -9,7 +9,7 @@ import { aboutEmail, InviteDesk, MadeInvite } from '../core/InviteDesk'
 import { INVITE_LIMITS, InviteDraft, InviteRights, type InviteMark, type InviteNote, type InviteRole, type InviteSummary, InviteTeam, type OpenInvite, pickable } from '../core/Invites'
 import { SharedInviteDesk } from '../core/SharedInviteDesk'
 import { SHARED_INVITE_MOST, type SharedInvite, type SharedInviteStop } from '../core/SharedInvites'
-import { BigButton, GroupLabel, Icon, Icons, Pill, QuietButton, SoftButton, card } from '../ui/Design'
+import { BigButton, Flow, GroupLabel, Icon, Icons, Pill, QuietButton, SoftButton, card } from '../ui/Design'
 import { L10n, t } from '../ui/L10n'
 import { Confirm, Sheet } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
@@ -577,12 +577,17 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
         {list?.length === 0 ? <Text style={[body(15), { color: T.text3 }]}>{t('Nenhum convite pendente.')}</Text> : null}
         {list?.map((i) => (
           <View key={i.id} style={{ gap: 8 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text style={[body(15, 'semibold'), { color: T.text, flex: 1 }]}>{[title(i), i.about.trim()].filter(Boolean).join(' · ')}</Text>
-              {i.marks.map((mark) => (
-                <Pill key={mark} text={MARKS[mark]()} color={T.warn} />
-              ))}
-            </View>
+            {/* The marks go together below a title that leaves no room for them. */}
+            <Flow style={{ alignItems: 'center' }}>
+              <Text style={[body(15, 'semibold'), { color: T.text, flexGrow: 1 }]}>{[title(i), i.about.trim()].filter(Boolean).join(' · ')}</Text>
+              {i.marks.length > 0 ? (
+                <Flow>
+                  {i.marks.map((mark) => (
+                    <Pill key={mark} text={MARKS[mark]()} color={T.warn} />
+                  ))}
+                </Flow>
+              ) : null}
+            </Flow>
             <Text style={[body(13), { color: T.text3 }]}>{line(i)}</Text>
             {rights.handles(i) ? (
               <View style={{ gap: 8 }}>
