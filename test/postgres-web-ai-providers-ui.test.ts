@@ -550,13 +550,19 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await member.getByRole("dialog").waitFor({ state: "detached" });
     await expect(providers(member).count()).resolves.toBe(0);
 
-    const { rows } = await admin.query<{ provider: string; model: string }>(
-      "select r.provider, r.model from reply_receipts r join agent_replies a on a.id = r.reply_id order by a.finished_at"
+    const { rows } = await admin.query<{
+      provider: string;
+      model: string;
+      status: string;
+    }>(
+      "select r.provider, r.model, r.status from reply_receipts r join agent_replies a on a.id = r.reply_id order by a.finished_at, r.round"
     );
     expect(rows).toStrictEqual([
-      { model: "claude-sonnet-5-6", provider: "anthropic" },
-      { model: "gemini-3.8-flash", provider: "gemini" },
-      { model: "claude-sonnet-5-6", provider: "anthropic" },
+      { model: "claude-sonnet-5-6", provider: "anthropic", status: "ok" },
+      { model: "claude-sonnet-5-6", provider: "anthropic", status: "failed" },
+      { model: "gemini-3.8-flash", provider: "gemini", status: "ok" },
+      { model: "gemini-3.8-flash", provider: "gemini", status: "ok" },
+      { model: "claude-sonnet-5-6", provider: "anthropic", status: "ok" },
     ]);
     const pages = (await owner.content()) + (await member.content());
     for (const secret of KEYS) {
