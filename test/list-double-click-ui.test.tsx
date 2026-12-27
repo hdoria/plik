@@ -1152,7 +1152,8 @@ describe("A card of the board, from the keyboard", () => {
       await show({
         ...board,
         waits: {
-          ...approvals(),
+          // The card shows what was asked first.
+          approvals: IDS.map((id, i) => approval(id, { createdAt: 4 + i * 2 })),
           delegations: IDS.map((id, i) => ({
             conversationId: "dm",
             createdAt: 3 + i * 2,
