@@ -23,4 +23,7 @@ public struct LineWait: Sendable {
         last = min(max(last * 2, shortest), longest)
         return last
     }
+
+    /// For a line opened for another reason than the end of the last one.
+    public mutating func startOver() { last = 0 }
 }

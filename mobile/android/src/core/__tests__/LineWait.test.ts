@@ -51,8 +51,10 @@ class Scripted implements Http {
   readonly ends: number[] = []
   /** (line, method) of each request. */
   readonly asked: [string, string][] = []
-  /** What a request gets: 204, 410, or nothing at all. */
-  taken: number | null = 204
+  /** Whether it no longer has this line: what names it gets a 410. */
+  gone: (line: string) => boolean = () => false
+  /** How long a request takes, in seconds. */
+  takes = 0
   private lines = 0
 
   constructor(private readonly plan: (line: number) => Plan) {}
@@ -83,9 +85,10 @@ class Scripted implements Http {
   }
 
   async request(asked: HttpRequest): Promise<HttpResponse> {
-    this.asked.push([asked.url.split('c=')[1] ?? '', plain(obj(parseJSON(String(asked.body)))?.method) ?? ''])
-    if (this.taken === null) await new Promise(() => {})
-    return { status: this.taken ?? 0, text: '', bytes: new Uint8Array() }
+    const line = asked.url.split('c=')[1] ?? ''
+    this.asked.push([line, plain(obj(parseJSON(String(asked.body)))?.method) ?? ''])
+    if (this.takes > 0) await new Promise((resolve) => setTimeout(resolve, this.takes * 1000))
+    return { status: this.gone(line) ? 410 : 204, text: '', bytes: new Uint8Array() }
   }
 
   /** From each end to the attempt after it, in seconds. */
@@ -198,5 +201,72 @@ describe('the line on the clock', () => {
     await pass(60)
     expect(await call).toEqual([expect.any(Link.Failure.Offline), asked + 5])
     expect(server.asked).toEqual([])
+  })
+
+  /** Asks for the state on each line, as the app does. */
+  const asking = (link: Link, server: Scripted, heard: string[]) => {
+    server.gone = () => true
+    let seen = 0
+    const timer = setInterval(() => {
+      const hellos = heard.filter((kind) => kind === 'hello').length
+      if (hellos > seen) link.call('snapshot').catch(() => {})
+      seen = hellos
+    }, 10)
+    return () => clearInterval(timer)
+  }
+  const gaps = (server: Scripted): number[] => server.tries.slice(1).map((at, i) => Math.round(at - server.tries[i]))
+
+  test('a server that says each new line is gone is tried less and less too', async () => {
+    const { server, link, heard } = opened(() => ({ lasts: 3600 }))
+    const stop = asking(link, server, heard)
+    await pass(60)
+    stop()
+    expect(gaps(server).slice(0, 5)).toEqual([1, 2, 4, 8, 15])
+    expect(heard).toContain('down')
+  })
+
+  test('a request told late that its line is gone does not cut the wait short', async () => {
+    const { server, link, heard } = opened(() => ({ lasts: 0.1 }))
+    server.takes = 0.5
+    const stop = asking(link, server, heard)
+    await pass(60)
+    stop()
+    expect(gaps(server).slice(0, 5)).toEqual([1, 2, 4, 8, 15])
+  })
+
+  test('a request told late that its line is gone leaves the next line alone', async () => {
+    const { server, link } = opened((n) => (n === 1 ? { lasts: 2, closed: true } : { lasts: 3600 }))
+    server.takes = 0.5
+    server.gone = (line) => line === 'c1'
+    await pass(1.9)
+    const call = failure(link.call('wiki'))
+    await pass(10)
+    expect(server.tries).toHaveLength(2)
+    expect((await call)[0]).toBeInstanceOf(Link.Failure.Offline)
+    expect(server.asked).toEqual([['c1', 'wiki']])
+  })
+
+  test('a good line the server no longer has is opened again at once', async () => {
+    const { server, link } = opened(() => ({ lasts: 3600 }))
+    await pass(100)
+    server.gone = (line) => line === 'c1'
+    const call = failure(link.call('wiki'))
+    await pass(0.01)
+    expect(server.tries.map((at) => Math.round(at - server.tries[0]))).toEqual([0, 100])
+    await pass(1)
+    expect(server.asked).toEqual([['c1', 'wiki'], ['c2', 'wiki']])
+    link.stop()
+    await call
+  })
+
+  test('coming back to the app opens a line at once, whatever the wait was', async () => {
+    const { server, link } = opened(() => ({ lasts: 0, hello: false }))
+    await pass(20)
+    const before = server.tries.length
+    link.reconnect()
+    await pass(0.01)
+    expect(server.tries).toHaveLength(before + 1)
+    await pass(1)
+    expect(server.tries).toHaveLength(before + 2)
   })
 })

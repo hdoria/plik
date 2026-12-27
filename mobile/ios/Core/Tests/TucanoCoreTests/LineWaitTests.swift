@@ -19,15 +19,16 @@ final class Planned: @unchecked Sendable {
     private var opened: [Date] = []
     private var ended: [Date] = []
     private var requests: [String] = []
-    private var status = 204
+    private var gone = 0
+    private var late: TimeInterval = 0
     /// Each line asked for, when it was.
     var tries: [Date] { lock.withLock { opened } }
     /// From each end to the attempt after it.
     var waits: [TimeInterval] { lock.withLock { zip(ended, opened.dropFirst()).map { $1.timeIntervalSince($0) } } }
     /// The body of each request, and the line it named before it ("c1 {…}").
     var asked: [String] { lock.withLock { requests } }
-    /// What the next requests get: 204, 410, or 0 for nothing at all.
-    func answers(_ now: Int) { lock.withLock { status = now } }
+    /// The next requests are told, after so many seconds, that the server no longer has the line they name (410).
+    func disowns(_ times: Int = .max, after: TimeInterval = 0) { lock.withLock { gone = times; late = after } }
 
     init(_ plan: @escaping @Sendable (Int) -> LinePlan) throws {
         self.plan = plan
@@ -49,12 +50,15 @@ final class Planned: @unchecked Sendable {
             let length = head.range(of: #"content-length: \d+"#, options: .regularExpression).flatMap { Int(head[$0].dropFirst(16)) } ?? 0
             guard text[end.upperBound...].utf8.count >= length else { return self.take(c, all) }
             let named = text.range(of: #"c=\w+"#, options: .regularExpression).map { String(text[$0].dropFirst(2)) } ?? ""
-            let status = self.lock.withLock {
+            let (status, late) = self.lock.withLock {
                 self.requests.append("\(named) \(text[end.upperBound...])")
-                return self.status
+                guard self.gone > 0 else { return (204, 0.0) }
+                self.gone -= 1
+                return (410, self.late)
             }
-            guard status != 0 else { return }
-            c.send(content: Data("HTTP/1.1 \(status) Said\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in c.cancel() })
+            DispatchQueue.global().asyncAfter(deadline: .now() + late) {
+                c.send(content: Data("HTTP/1.1 \(status) Said\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in c.cancel() })
+            }
         }
     }
 
@@ -91,9 +95,11 @@ final class Planned: @unchecked Sendable {
 private actor Asked {
     private(set) var waits: [TimeInterval] = []
     private let enough: Int
-    init(enough: Int) { self.enough = enough }
+    private let each: TimeInterval // how long each one really takes
+    init(enough: Int, each: TimeInterval = 0) { self.enough = enough; self.each = each }
     func rest(_ seconds: TimeInterval) async {
         waits.append(seconds)
+        try? await Task.sleep(nanoseconds: UInt64(each * 1_000_000_000))
         if waits.count >= enough { try? await Task.sleep(nanoseconds: 60_000_000_000) }
     }
 }
@@ -265,6 +271,73 @@ struct LineWaitTests {
         reading.cancel()
         await link.stop()
         server.stop()
+    }
+
+    /// Asks for the state on each line, as the app does, of a server that no longer has the lines a request names.
+    private func asking(_ times: Int, late: TimeInterval = 0, _ plan: @escaping @Sendable (Int) -> LinePlan) async throws -> [TimeInterval] {
+        let server = try Planned(plan)
+        defer { server.stop() }
+        server.disowns(after: late)
+        let asked = Asked(enough: times, each: late * 3)
+        let link = Link(origin: try await server.start(), token: "k", rest: { await asked.rest($0) })
+        let incoming = await link.incoming()
+        let reading = Task { for await i in incoming { if case .hello = i { Task { try? await link.call("snapshot") } } } }
+        try await until { await asked.waits.count >= times }
+        let waits = await asked.waits
+        reading.cancel()
+        await link.stop()
+        return waits
+    }
+
+    @Test("a server that says each new line is gone is tried less and less too")
+    func disowned() async throws {
+        #expect(try await asking(5) { _ in LinePlan(lasts: 60) } == [1, 2, 4, 8, 15])
+    }
+
+    @Test("a request told late that its line is gone does not cut the wait short")
+    func disownedLate() async throws {
+        #expect(try await asking(5, late: 0.2) { _ in LinePlan(lasts: 0.05) } == [1, 2, 4, 8, 15])
+    }
+
+    @Test("a request told late that its line is gone leaves the next line alone")
+    func disownedAfterTheNext() async throws {
+        let server = try Planned { $0 == 1 ? LinePlan(lasts: 1.5, closed: true) : LinePlan(lasts: 60) }
+        defer { server.stop() }
+        server.disowns(after: 1)
+        let link = Link(origin: try await server.start(), token: "k")
+        let incoming = await link.incoming()
+        let reading = Task { for await _ in incoming {} }
+        try await until { await link.quiet() < .infinity }
+        try await Task.sleep(nanoseconds: 1_100_000_000)
+        #expect(await failure(Task { try await link.call("wiki") }) == .offline)
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        #expect(server.tries.count == 2)
+        #expect(server.asked.count == 1)
+        reading.cancel()
+        await link.stop()
+    }
+
+    @Test("a good line the server no longer has is opened again at once, and so is one when the app comes back")
+    func disownedGood() async throws {
+        let server = try Planned { _ in LinePlan(lasts: 60) }
+        defer { server.stop() }
+        let asked = Asked(enough: 1)
+        let link = Link(origin: try await server.start(), token: "k", rest: { await asked.rest($0) })
+        let incoming = await link.incoming()
+        let reading = Task { for await _ in incoming {} }
+        try await until { await link.quiet() < .infinity }
+        try await Task.sleep(nanoseconds: 1_100_000_000)
+        server.disowns(1)
+        let wiki = Task { try await link.call("wiki") }
+        try await until { server.asked.count == 2 }
+        #expect(server.asked.map { $0.prefix(3) } == ["c1 ", "c2 "])
+        await link.reconnect()
+        try await until { server.tries.count == 3 }
+        #expect(server.tries.count == 3)
+        #expect(await asked.waits.isEmpty)
+        #expect(await failure(wiki) == .offline)
+        reading.cancel()
+        await link.stop()
     }
 }
 

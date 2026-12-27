@@ -51,6 +51,7 @@ public actor Link {
         let (s, c) = AsyncStream<Incoming>.makeStream(bufferingPolicy: .unbounded)
         continuation = c
         generation += 1
+        wait.startOver()
         let g = generation
         stream = Task { await self.run(g) }
         c.onTermination = { _ in Task { await self.stop() } }
@@ -60,8 +61,20 @@ public actor Link {
     /// Opens the line again now, on the same stream: when the app comes back after a while, the
     /// line it had is likely dead, and waiting for the watchdog leaves a minute of stale screens.
     public func reconnect() {
+        wait.startOver()
+        openAgain(after: 0)
+    }
+
+    /// The server no longer has the line that a request named (410): a new one, after the wait of any line that ended. The
+    /// answer may come late, when that line has ended already and another is on its way.
+    private func gone(_ named: String) {
+        if client == named { openAgain(after: wait.after(lasted: lasted(), closed: true)) }
+    }
+
+    private func openAgain(after pause: TimeInterval) {
         guard continuation != nil else { return }
         stream?.cancel()
+        if pause > 0 { continuation?.yield(.down) }
         client = nil
         // The connections it kept may be as dead as the line (the phone slept, the network or a VPN
         // changed under them): the new line opens on a new one, not on one that never answers.
@@ -69,7 +82,7 @@ public actor Link {
         failAll(.offline)
         generation += 1
         let g = generation
-        stream = Task { await self.run(g) }
+        stream = Task { await self.run(g, after: pause) }
     }
 
     /// How long since the server last said anything on the line.
@@ -102,8 +115,11 @@ public actor Link {
         failAll(.offline)
     }
 
-    private func run(_ g: Int) async {
-        var wait = self.wait
+    /// How long this line has been good for, in seconds; nil: it said no hello.
+    private func lasted() -> TimeInterval? { helloAt.map { $0.duration(to: .now) / .seconds(1) } }
+
+    private func run(_ g: Int, after first: TimeInterval = 0) async {
+        if first > 0 { await rest(first) }
         while !Task.isCancelled && g == generation {
             // A computer at home that hasn't answered in a few seconds is out of reach (another
             // Wi-Fi, asleep): said, so the app shows it, while this attempt goes on.
@@ -116,8 +132,7 @@ public actor Link {
             do { try await listen(); closed = true } catch Failure.signedOut { signedOut = true } catch {}
             slow?.cancel()
             guard g == generation else { return }
-            let lasted = helloAt.map { $0.duration(to: .now) / .seconds(1) }
-            let pause = signedOut ? 30 : wait.after(lasted: lasted, closed: closed)
+            let pause = signedOut ? 30 : wait.after(lasted: lasted(), closed: closed)
             // Said, so the app stops showing "connecting" to a server it can't reach.
             if signedOut { continuation?.yield(.notify(title: "", body: "signed-out", conversationId: nil)) } else if pause > 0 { continuation?.yield(.down) }
             // Before the wait: no answer comes down a line that ended, and nothing goes on it any more.
@@ -206,7 +221,7 @@ public actor Link {
     }
     public static let OPENING: TimeInterval = 15
     private let opening: TimeInterval
-    private let wait: LineWait
+    private var wait: LineWait
     private let rest: @Sendable (TimeInterval) async -> Void // waits this many seconds: the tests have their own
     /// How long a call waits for its answer while nothing says it is on its way.
     public static let ANSWER: TimeInterval = 60
@@ -266,7 +281,7 @@ public actor Link {
                     let (_, response) = try await session.data(for: req)
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                     // 410: the line this request named is gone (the app slept): open a new one.
-                    if status == 410 { self.answer(id, .failure(Failure.gone)); self.reconnect(); return }
+                    if status == 410 { self.answer(id, .failure(Failure.gone)); self.gone(client); return }
                     if status != 204 && status != 200 { self.answer(id, .failure(status == 401 ? Failure.signedOut : Failure.offline)) }
                 } catch { self.answer(id, .failure(Failure.offline)) }
             }

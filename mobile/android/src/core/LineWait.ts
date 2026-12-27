@@ -23,4 +23,9 @@ export class LineWait {
     this.last = Math.min(Math.max(this.last * 2, SHORTEST), LONGEST)
     return this.last
   }
+
+  /** For a line opened for another reason than the end of the last one. */
+  startOver(): void {
+    this.last = 0
+  }
 }

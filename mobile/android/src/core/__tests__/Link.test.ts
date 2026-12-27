@@ -273,6 +273,7 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     s.gone.add('c1')
     expect(await l.call('snapshot')).toEqual({ ok: true })
     expect(s.calls.map((c) => c[0])).toEqual(['c2'])
+    expect(await next(events)).toEqual({ kind: 'down' }) // it had just opened: the next one waits a little
     expect(await next(events)).toEqual({ kind: 'hello', client: 'c2' })
     // Gone twice: offline, not a third try.
     s.gone.add('c2')
@@ -290,6 +291,7 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
     s.gone.add('c1')
     expect(await failure(l.call('sendMessage', { text: 'read', shareFiles: true }))).toBeInstanceOf(Link.Failure.Gone)
+    expect(await next(events)).toEqual({ kind: 'down' })
     expect(await next(events)).toEqual({ kind: 'hello', client: 'c2' })
     expect(s.calls).toEqual([])
     // Asked again by whoever checked it, it goes.
