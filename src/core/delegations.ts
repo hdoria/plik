@@ -5,6 +5,7 @@
 // A question left there goes up to the asker instead of to a person: it answers what it knows from
 // its own conversation, and takes the rest to the person itself. Nothing else changes: approvals,
 // limits and what each agent may do stay each agent's own.
+import { cut as cutAt } from '../shared/cut'
 import { L, locale } from '../shared/lang'
 import { bossOf, channelsOf, directReports, entriesOf, headsOf, looseColleaguesOf, peersOf, reportsOf, sectorName, sectorOf, type AskKind } from '../shared/org'
 import type { Agent, Connector, Conversation, Delegation } from '../shared/types'
@@ -109,9 +110,9 @@ export function channelNamed<C extends Pick<Conversation, 'name'>>(channels: C[]
 
 // What was asked, read as the tool's arguments: the hours of a deadline within reason, text cut to size.
 export function parseAsk(args: Record<string, unknown>): { text: string; done?: string; dueAt?: number } | { error: string } {
-  const text = typeof args['request'] === 'string' ? args['request'].trim().slice(0, TEXT_MAX) : ''
+  const text = typeof args['request'] === 'string' ? cutAt(args['request'].trim(), TEXT_MAX).text : ''
   if (!text) return { error: L('core.delegations.sayWhatToDoInPedido') }
-  const done = typeof args['done_when'] === 'string' ? args['done_when'].trim().slice(0, DONE_MAX) : ''
+  const done = typeof args['done_when'] === 'string' ? cutAt(args['done_when'].trim(), DONE_MAX).text : ''
   const hours = typeof args['due_hours'] === 'number' && Number.isFinite(args['due_hours']) && args['due_hours'] > 0 ? Math.min(args['due_hours'], DUE_MAX_HOURS) : 0
   return { text, ...(done ? { done } : {}), ...(hours ? { dueAt: Date.now() + Math.round(hours * 3_600_000) } : {}) }
 }

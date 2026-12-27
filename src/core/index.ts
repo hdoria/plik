@@ -4617,7 +4617,7 @@ const api: Handlers = {
   searchMessages: ({ q, conversationId }, ctx) => searchGate.run(ctx.person.id, () => searchMessagesFor(db, people, ctx.person, q, undefined, conversationId)),
   wikiAddNote: ({ text, title }, ctx) => {
     if (title && /\u0000/.test(title)) throw new Error(L('core.index.thatTitleHasCharactersThat'))
-    const first = cleanTitle(text.trim().split('\n')[0]!.replace(/^#+\s*/, '')).slice(0, 60)
+    const first = cut(cleanTitle(text.trim().split('\n')[0]!.replace(/^#+\s*/, '')), 60).text
     const src = wiki.addSource({ title: cleanTitle(title ?? '') || first || L('core.index.note'), text, kind: 'note', by: ctx.person.id, status: 'reading' })
     bg(curator.ingest(src.id), 'wikiIngest')
     return src

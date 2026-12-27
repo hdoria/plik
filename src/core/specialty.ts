@@ -229,7 +229,7 @@ export class Specializer {
     const short = clean(name, 80) || 'arquivo'
     const text = (await this.deps.extract(short, data)).trim()
     if (text.length < 20) throw new Error(L('core.specialty.fileHasNoText', { name: short }))
-    return this.enqueue(agentId, { title: L('core.specialty.fileTitle', { name: short }), state: 'pending', file: this.deps.files.keep(agentId, text.slice(0, MAX_FILE_TEXT)) }, by)
+    return this.enqueue(agentId, { title: L('core.specialty.fileTitle', { name: short }), state: 'pending', file: this.deps.files.keep(agentId, cutAt(text, MAX_FILE_TEXT).text) }, by)
   }
 
   private sourceTitle(link: string): string {

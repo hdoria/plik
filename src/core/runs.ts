@@ -5157,7 +5157,7 @@ ${note}`,
   // A job set off by the message this reply answers, or by the reply itself when nothing else did.
   private startJob(id: string, conv: Conversation, threadId: string | undefined, replyTo: string | undefined, task: string | undefined): Job {
     const asked = replyTo ? this.deps.db.message(replyTo) : undefined
-    const job = newJob({ id, conversationId: conv.id, text: (asked?.text ?? task ?? '').slice(0, 6_000), ...(threadId ? { threadId } : {}), ...(asked?.author.kind === 'person' ? { requestedBy: asked.author.id } : {}) })
+    const job = newJob({ id, conversationId: conv.id, text: cutAt(asked?.text ?? task ?? '', 6_000).text, ...(threadId ? { threadId } : {}), ...(asked?.author.kind === 'person' ? { requestedBy: asked.author.id } : {}) })
     this.jobs.delete(id)
     this.saveJob(job)
     return job

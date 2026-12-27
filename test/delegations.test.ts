@@ -10,6 +10,7 @@ import { Gateway } from '../src/core/gateway'
 import { Runner } from '../src/core/runs'
 import { exportTeam, importTeam } from '../src/core/team'
 import { People } from '../src/core/people'
+import { keptAt, longAt } from './helpers/cuts'
 
 const ready = { installed: true, loggedIn: true }
 const agent = (id: string, extra: Partial<Agent> = {}): Agent => ({ id, name: id[0]!.toUpperCase() + id.slice(1), handle: id, role: '', color: 'sky', instructions: '', modelId: 'sonnet', effort: 'low', limit: 1_000_000, used: 0, grants: {}, memory: 'auto', computer: false, archived: false, ...extra })
@@ -76,6 +77,13 @@ describe('work handed down the tree', () => {
     expect(said).toBe('@clara, um pedido:\n\nresponda o Gabriel')
     expect(askTask(agent('orion'), 'Edu', ask.done)).toContain('Conta como terminado: rascunho pronto pra revisar.')
     expect(askTask(agent('orion'), 'Edu')).not.toContain('Conta como terminado')
+  })
+
+  it('hands a long request over with no half of an emoji where it is cut', async () => {
+    const { parseAsk } = await import('../src/core/delegations')
+    const [ends, kept] = [longAt(600), keptAt(600)]
+    const asks = longAt(6000).map((request, i) => parseAsk({ to: 'clara', request, done_when: ends[i] }))
+    expect(asks).toStrictEqual(keptAt(6000).map((text, i) => ({ text, done: kept[i] })))
   })
 
   it('keeps who an agent answers to', () => {

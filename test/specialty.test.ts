@@ -224,6 +224,15 @@ describe('a file to study', () => {
     expect(asked.find((a) => a.note === 'Estudando: Arquivo: Traction.pdf')!.task).toContain('os 19 canais de tração')
   })
 
+  it('is kept with no half of an emoji where its text is cut', async () => {
+    const kept: string[] = []
+    const sp = specializer({ extract: async (_, data) => data.toString(), files: { keep: (agentId, text) => `${agentId}/f${kept.push(text)}.txt`, read: () => 'texto' } })
+    sp.start('a1', { area: 'distribuição', topics: ['Lançamentos'], sources: [], by: db.ownerId() })
+    await Promise.all(longAt(80_000).map(async (text, i) => await sp.addFile('a1', `f${i}.txt`, Buffer.from(text), db.ownerId())))
+    expect(kept.map((text, i) => text === keptAt(80_000)[i])).toStrictEqual([true, true, true])
+    await until(() => db.agent('a1')?.specialty?.state === 'done')
+  })
+
   it('says so when the file has no text, and adds nothing', async () => {
     const sp = specializer({ extract: async () => '  ', files: { keep: () => 'x', read: () => undefined } })
     sp.start('a1', { area: 'distribuição', topics: ['Lançamentos'], sources: [], by: db.ownerId() })
