@@ -25,6 +25,7 @@ import { openGroups } from './leve/team/people-data'
 import { Modal } from './Modal'
 import { Card } from './Pages'
 import { PersonAvatar } from './PersonPicture'
+import { RowAction } from './RowAction'
 import { changes, type Delta, flip, found, keptName, NO_CHANGE, onlyFrom, rebase, ticked } from './teams-data'
 import { Icon } from './ui'
 
@@ -141,10 +142,12 @@ export function TeamsCard({ access, people }: { access: AccessView; people: Pers
                     <span className="muted small">{line(t)}</span>
                   </div>
                   <div className="people-roles__actions">
-                    <button className="btn btn--sm" onClick={() => ((expected.current = null), setOpen(t.id))}>
-                      {t.right === 'read' ? L('ui.teams.view') : L('ui.teams.manage')}
-                      <span className="sr-only"> {t.name}</span>
-                    </button>
+                    <RowAction
+                      icon={t.right === 'read' ? 'eye' : 'gear'}
+                      label={t.right === 'read' ? L('ui.teams.view') : L('ui.teams.manage')}
+                      name={t.right === 'read' ? L('ui.teams.viewName', { name: t.name }) : L('ui.teams.manageName', { name: t.name })}
+                      onClick={() => ((expected.current = null), setOpen(t.id))}
+                    />
                   </div>
                 </div>
               ))}

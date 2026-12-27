@@ -13,6 +13,7 @@ import { message } from './Invite'
 import { Modal } from './Modal'
 import { Card } from './Pages'
 import { PersonAvatar } from './PersonPicture'
+import { RowAction } from './RowAction'
 import { Icon } from './ui'
 
 export const suspends = (): boolean => onPostgres() && serves('suspendPerson', 'reactivatePerson')
@@ -60,16 +61,8 @@ export function SuspendedCard({ access, people, remove, onOpen }: { access: Acce
                 <div className="people-roles__actions">
                   <span className="tag tag--warn">{L('ui.suspension.suspended')}</span>
                   <span className="tag">{roleLabel(p.role)}</span>
-                  {mayReactivate(access, p) && (
-                    <button className="btn btn--sm" disabled={busy === p.id} aria-label={L('ui.suspension.reactivateName', { name: p.name })} onClick={() => reactivate(p)}>
-                      {L('ui.dialogs.reactivate')}
-                    </button>
-                  )}
-                  {mayAct(access, p, 'manage_members') && (
-                    <button className="btn btn--ghost btn--sm" disabled={busy === p.id} aria-label={L('ui.people.removeName2', { name: p.name })} onClick={() => remove(p)}>
-                      {L('ui.people.remove')}
-                    </button>
-                  )}
+                  {mayReactivate(access, p) && <RowAction icon="play" label={L('ui.dialogs.reactivate')} name={L('ui.suspension.reactivateName', { name: p.name })} disabled={busy === p.id} onClick={() => reactivate(p)} />}
+                  {mayAct(access, p, 'manage_members') && <RowAction danger icon="trash" label={L('ui.people.remove')} name={L('ui.people.removeName2', { name: p.name })} disabled={busy === p.id} onClick={() => remove(p)} />}
                 </div>
               </div>
             ))}
