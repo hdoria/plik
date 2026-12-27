@@ -8,7 +8,9 @@ import { bootCore } from "./helpers/core";
 import type { Client } from "./helpers/core";
 
 const NOT_YOURS = "Só quem criou o canal ou um admin";
-let [ana, bruno, carla]: Client[] = [];
+let ana: Client;
+let bruno: Client;
+let carla: Client;
 let id = "";
 
 const channel = async (): Promise<Conversation | undefined> => {
