@@ -40,7 +40,7 @@ export interface BoardCard {
   threadId?: string // where it goes on: the thread its replies are in
   requestId?: string // the message that asked
   replies: Message[] // oldest first
-  last?: Message // the latest reply (none yet: a part just handed on)
+  last?: Message // the reply that waits on me, or the latest (none yet: a part just handed on)
   column: Column
   state: CardState
   waitingOn?: string // who it waits on, when it's someone else
@@ -49,8 +49,8 @@ export interface BoardCard {
   parent?: string // the card that handed it on
   parts: string[] // the cards it handed on, in order
   delegation?: Delegation // a part: the request it works on
-  // The approval or the question it waits on me for, and when it was asked. None on PostgreSQL.
-  ask?: { id: string; createdAt: number }
+  // The approval or the question it waits on me for. None on PostgreSQL.
+  ask?: Pick<Inbox['approvals'][number], 'id' | 'createdAt'>
 }
 
 export interface BoardInput {
@@ -85,9 +85,11 @@ export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
   const byId = new Map<string, Message>()
   for (const list of Object.values(messages)) for (const m of list) byId.set(m.id, m)
   const mine = mineIn(inbox)
-  const askOf = (m: Message): BoardCard['ask'] => {
-    const ask = m.run?.status === 'waiting_input' ? inbox.questions.find((q) => q.id === m.id) : inbox.approvals.find((a) => a.id === m.run?.approvalId)
-    return ask && { id: ask.id, createdAt: ask.createdAt }
+  const askOf = ({ id, run }: Message): BoardCard['ask'] => {
+    if (run?.status === 'waiting_input') {
+      return inbox.questions.find((q) => q.id === id)
+    }
+    return run?.status === 'waiting_approval' ? inbox.approvals.find((a) => a.id === run.approvalId) : undefined
   }
   const agentAsker = (id: string): Asker => ({ kind: 'agent', id, name: agents.find((a) => a.id === id)?.name ?? L('ui.board.agent') })
 
@@ -204,7 +206,8 @@ export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
   const out: BoardCard[] = []
   const start = dayStart(now)
   for (const draft of cards.values()) {
-    const last = draft.replies.at(-1)
+    // A reply that waits on me goes on asking with a newer one at work there: someone wrote to the agent, a part came back.
+    const last = draft.replies.find((m) => askOf(m) !== undefined) ?? draft.replies.at(-1)
     const run = last?.run
     const d = draft.delegation
     const kids = parts.get(draft.id) ?? []
@@ -353,7 +356,7 @@ export function tasksOf(cards: BoardCard[], before: BoardTask[] = []): BoardTask
       for (const p of c.parts) walk(byId.get(p), depth + 1)
     }
     walk(top, 0)
-    const waiting = family.filter((c) => c.column === 'you').sort((a, b) => (a.ask?.createdAt ?? a.at) - (b.ask?.createdAt ?? b.at) || a.at - b.at)
+    const waiting = family.filter((c) => c.column === 'you').sort((a, b) => (a.ask?.createdAt ?? a.at) - (b.ask?.createdAt ?? b.at))
     const asking = waiting.find((c) => c.ask !== undefined && shown.has(c.ask.id)) ?? waiting[0]
     const best = new Map<string, CrewState>()
     for (const c of family) {

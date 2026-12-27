@@ -199,8 +199,21 @@ describe('one task, one card', () => {
     expect(asked(tasksOf(parts(approval('theo', NOW - 20 * MIN), approval('nina', NOW - 10 * MIN))))).toStrictEqual(['theo'])
   })
 
-  it('asked at the same time, what comes first is always the same', () => {
-    expect(asked(tasksOf(parts(approval('theo', NOW), approval('nina', NOW))))).toStrictEqual(['theo'])
+  it('goes on asking with a newer reply at work in the same part', () => {
+    const { msgs, d } = split()
+    const waits = partReply('nina', 'd2', NOW - 40 * MIN, approval('nina', NOW - 10 * MIN))
+    const theo = partReply('theo', 'd1', NOW - 50 * MIN, approval('theo', NOW - 5 * MIN))
+    const newer = partReply('nina', 'd2', NOW - MIN, undefined)
+    const tasks = (approvals: Approval[], messages: Message[], page?: ReturnType<typeof tasksOf>): ReturnType<typeof tasksOf> =>
+      tasksOf(boardCards(input([...msgs, ...messages], { delegations: [d('d1', 'theo', 'open'), d('d2', 'nina', 'open')], inbox: { approvals, questions: [] } }), NOW), page)
+    const both = [approval('theo', NOW - 5 * MIN), approval('nina', NOW - 10 * MIN)]
+    const page = tasks(both, [theo, waits])
+    expect(asked(page)).toStrictEqual(['nina'])
+    const written = tasks(both, [theo, waits, newer], page)
+    expect(asked(written)).toStrictEqual(['nina'])
+    // Answered, the part is at work again.
+    expect(asked(tasks(both.slice(0, 1), [theo, waits, newer], written))).toStrictEqual(['theo'])
+    expect(tasks([], [waits, newer]).map((t) => t.column)).toStrictEqual(['doing'])
   })
 
   it('goes on asking what the page shows while it waits on me, and then what waited longest', () => {
