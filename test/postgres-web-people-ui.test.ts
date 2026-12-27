@@ -25,7 +25,7 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
-const SERVED = ['snapshot', 'firstSetup', 'putOffFirstSetup', 'arrival', 'endArrival', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'peopleAndRoles', 'openInvites', 'sharedInvite', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'suspendPerson', 'reactivatePerson', 'setMemberPermissions', 'setMyTheme', 'setMyLanguage', 'setMyFold', 'setMyName', 'setMyPicture', 'setMySeenVersion', 'setWorkspacePicture', 'teams', 'teamLosses', 'effectiveAccess', 'saveTeam', 'deleteTeam', 'setTeamPeople', 'setTeamManagers', 'setTeamGrants', 'aiSettings', 'aiOptions', 'agentComputers', 'connections', 'companySignIn', 'myCompanyAccount', 'webPush', 'webSearch']
+const SERVED = ['snapshot', 'firstSetup', 'putOffFirstSetup', 'arrival', 'endArrival', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'peopleAndRoles', 'aiLimitOf', 'openInvites', 'sharedInvite', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'suspendPerson', 'reactivatePerson', 'setMemberPermissions', 'setMyTheme', 'setMyLanguage', 'setMyFold', 'setMyName', 'setMyPicture', 'setMySeenVersion', 'setWorkspacePicture', 'teams', 'teamLosses', 'effectiveAccess', 'saveTeam', 'deleteTeam', 'setTeamPeople', 'setTeamManagers', 'setTeamGrants', 'aiSettings', 'aiOptions', 'agentComputers', 'connections', 'companySignIn', 'myCompanyAccount', 'webPush', 'webSearch']
 // The one call only a member's page makes: the subscriptions they connected while they ran the installation. It
 // answers with the caller's own alone (test/postgres-ai-audience.test.ts, test/postgres-web-ai-accounts-ui.test.ts).
 const MEMBER_ONLY = ['myAiAccounts']
@@ -442,7 +442,10 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     expect(await adminPage.locator('select.person-row__role').count()).toBe(0)
     expect(await card(adminPage, 'Padrão dos membros').getByLabel('Criar canais').isDisabled()).toBe(true)
     expect(await card(adminPage, 'Pessoas').locator('[data-person="Bruno Ficticio"]').getByRole('button', { name: 'Remover' }).count()).toBe(1)
-    expect(await card(adminPage, 'Pessoas').locator('[data-person="Ana Ficticia"] .people-roles__actions').getByRole('button').count()).toBe(0)
+    // Of the owner, an admin only sets the AI limit.
+    const onOwner = card(adminPage, 'Pessoas').locator('[data-person="Ana Ficticia"] .people-roles__actions').getByRole('button')
+    expect(await onOwner.count()).toBe(1)
+    await expect(onOwner.getAttribute('aria-label')).resolves.toBe('Limite de IA de Ana Ficticia')
 
     // Each person's own theme: the member picks light, the owner stays dark, after a reload too.
     await card(member, 'Aparência').getByRole('radio', { name: 'Claro' }).click()

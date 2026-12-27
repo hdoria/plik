@@ -14,6 +14,7 @@ import type { Pool, PoolClient } from "pg";
 
 import type { AgentServiceState } from "../../shared/agents";
 import { isAiLimit } from "../../shared/ai-limit";
+import type { LimitWarning } from "../../shared/ai-limit";
 import {
   AI_CATALOG,
   AI_KEY,
@@ -53,6 +54,8 @@ import {
 } from "./ai-administration";
 import type { AiKeys } from "./ai-keys";
 import { limited, putLimit } from "./ai-limit";
+import { dismissLimit } from "./ai-limit-warnings";
+import { OwnAiLimits } from "./ai-own-limits";
 import type { AiServices, AskedBy, Unanswered } from "./ai-services";
 import { recordAiUse } from "./ai-usage";
 import type { AiUse } from "./ai-usage";
@@ -97,6 +100,8 @@ export interface AiConnectionsOptions {
   changed?: () => void;
   // Told that what a call spent could not be kept.
   usageFailed?: (error: unknown) => void;
+  // Told of each limit whoever runs the installation is to hear of.
+  limitNear?: (warnings: LimitWarning[]) => void;
 }
 
 const REFUSALS: Record<
@@ -136,7 +141,10 @@ export class PostgresAiConnections implements AiServices {
   private readonly own: { key: string; model: string } | undefined;
   private readonly pool: Pool;
   private readonly usageFailed: ((error: unknown) => void) | undefined;
+  private readonly limitNear: AiConnectionsOptions["limitNear"];
   readonly accounts: PostgresAiAccounts;
+  // Of each agent and each person. The installation's is here (setLimit).
+  readonly limits: OwnAiLimits;
   private connected = false;
   private loading: Promise<void> = Promise.resolve();
 
@@ -146,6 +154,8 @@ export class PostgresAiConnections implements AiServices {
     this.transport = o.transport ?? fetchTransport;
     this.probe = o.probe ?? fetchTransport;
     this.usageFailed = o.usageFailed;
+    this.limitNear = o.limitNear;
+    this.limits = new OwnAiLimits(pool);
     const model = openAiService(o.env ?? {}, this.transport)?.model;
     const key = o.env?.[OPENAI_KEY_ENV]?.trim();
     this.own =
@@ -198,13 +208,14 @@ export class PostgresAiConnections implements AiServices {
       : "unavailable";
   }
 
-  // Whatever answers does it within the month's limit. A call waits for its
+  // Whatever answers does it within the month's limits. A call waits for its
   // room there, so a key is chosen again before it is used: one removed or
   // replaced meanwhile gets nothing.
   async resolve(
     db: Tx,
     choice: AiChoice | null,
-    askedBy: AskedBy
+    askedBy: AskedBy,
+    agentId: string | undefined
   ): Promise<AgentService | Unanswered> {
     const found = await this.chosen(db, choice, askedBy);
     if (typeof found === "string") {
@@ -215,7 +226,14 @@ export class PostgresAiConnections implements AiServices {
       const now = await this.chosen(drizzleOn(c), choice, askedBy);
       return typeof now !== "string" && sameAnswer(found, now);
     });
-    return limited(found.service, this.pool, this.usageFailed, again);
+    return limited(
+      found.service,
+      this.pool,
+      this.usageFailed,
+      again,
+      { agent: agentId, person: askedBy[0] },
+      this.limitNear
+    );
   }
 
   private async chosen(
@@ -545,6 +563,15 @@ export class PostgresAiConnections implements AiServices {
         });
       }
     });
+  }
+
+  // A warning that one is near, read by this administrator.
+  async dismissLimit(
+    actorId: string,
+    asked: { id?: unknown; limit: unknown; of: unknown },
+    now = Date.now()
+  ): Promise<boolean> {
+    return await dismissLimit(this.pool, actorId, asked, now);
   }
 
   private async verify(provider: KeyProvider, key: string): Promise<void> {

@@ -1,8 +1,10 @@
 // Telling a person's devices of what arrived while the app is closed
-// (docs/postgres-push.md). It hears of a message once it is written, and of a
-// file once it waits for approval, finds in the database who is told and why,
-// and sends each device one generic line. It never holds the chat or
-// Documentos, and a failure here changes nothing there.
+// (docs/postgres-push.md). It hears of a message once it is written, of a file
+// once it waits for approval and of a month's limit on AI use once it is near,
+// finds in the database who is told and why, and sends each device one generic
+// line. It never holds the chat, Documentos or an answer, and a failure here
+// changes nothing there.
+import type { LimitWarning } from "../../shared/ai-limit";
 import type { Lang } from "../../shared/lang";
 import { inLang, L } from "../../shared/lang";
 import type { PushNote, PushOpens, PushWhy } from "../../shared/push";
@@ -40,6 +42,7 @@ const SAYS: Record<PushWhy, () => string> = {
   approval: () => L("core.push.approval"),
   direct: () => L("core.push.direct"),
   document: () => L("core.push.document"),
+  limit: () => L("core.push.limit"),
   mention: () => L("core.push.mention"),
   message: () => L("core.push.message"),
   question: () => L("core.push.question"),
@@ -100,6 +103,15 @@ export class PostgresPush {
       opens: { documentId: file.id, folderId: file.folderId },
       still: async (target) => await this.#devices.stillDecides(file, target),
       targets: async () => await this.#devices.deciding(file),
+    });
+  }
+
+  // The ones one call left near: they are read together, "For you".
+  limits(warnings: LimitWarning[]): void {
+    this.#tell({
+      opens: { page: "approvals" },
+      still: async (target) => await this.#devices.stillNear(warnings, target),
+      targets: async () => await this.#devices.administering(),
     });
   }
 

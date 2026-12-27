@@ -129,6 +129,7 @@ import { actionBack, besidesFile, bothRefusals, onlyMemory, proposalRefusal, pro
 import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import type { DocumentRefusal } from '../../shared/document-refusals'
 import type { WikiRefusal } from '../../shared/wiki-refusals'
+import type { LimitOf } from '../../shared/ai-limit'
 import { filesRefusal } from '../../shared/ai-providers'
 import { adminError, isAdmin } from '../policy-people'
 import { mimeOfPicture } from './attachments'
@@ -352,7 +353,9 @@ const weigh = (state: Reading, round: Round): void => {
   state.misread = again ? undefined : misread
 }
 
-// What a routine asks was written by whoever saved it last, not by whoever runs it.
+// What a routine asks was written by whoever saved it last, not by whoever runs it. What it uses counts for the first: on
+// its schedule that is the same person, who keeps it on. Run by hand it counts for whoever did, or one administrator
+// could use up another's month.
 const askedBy = (a: Asked): AskedBy => a.routine ? [a.person.id, a.routine.owner] : [a.person.id]
 
 // Whoever asked, as `stillAsked` says, while whoever wrote the routine still reads every message that went with it.
@@ -420,13 +423,14 @@ interface ReplyRow {
   web_searches: string[] | null
   picked: Picked | null
   picked_why: string | null
+  limit_of: LimitOf | null
   finished_at: string | null
   created_at: string
   // A routine's run (routine-runs.ts), which nobody waits for.
   by_routine: boolean
 }
 
-const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_personal_docs, uses_network, searches_web, web_searches, picked, picked_why, finished_at, created_at, ${BY_ROUTINE} AS by_routine`
+const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_personal_docs, uses_network, searches_web, web_searches, picked, picked_why, limit_of, finished_at, created_at, ${BY_ROUTINE} AS by_routine`
 
 // Whether the pictures and PDFs of its message went to the model with the reply `r`: sent along with any other file, only
 // within AGENT_FILES (filesOf).
@@ -482,6 +486,7 @@ const toView = (r: ReplyRow): AgentReplyView => ({
   ...(r.picked ? { picked: r.picked } : {}),
   ...(unasked(r) && (r.status === 'pending' || r.status === 'running') ? { reading: true } : {}),
   ...(r.reason ? { reason: r.reason } : {}),
+  ...(r.limit_of ? { limitOf: r.limit_of } : {}),
   ...(r.finished_at ? { finishedAt: Number(r.finished_at) } : {}),
   ...(r.answer_id ? { answerId: r.answer_id } : {}),
   ...(r.truncated ? { truncated: true } : {}),
@@ -837,7 +842,7 @@ export class AgentReplies implements ChatAgents {
 
   private async refuseUntakenBy(c: PoolClient, agentId: string, personId: string, files: readonly Artifact[]): Promise<void> {
     const agent = await activeAgent(c, agentId)
-    const service = await this.services.resolve(drizzleOn(c), agent?.ai ?? null, [personId])
+    const service = await this.services.resolve(drizzleOn(c), agent?.ai ?? null, [personId], agent?.id)
     if (typeof service !== 'string') {
       refuseUntaken(service, files, agent?.name ?? '')
     }
@@ -1142,7 +1147,7 @@ export class AgentReplies implements ChatAgents {
       if (!a || row.uses_network && !(await this.mayGoOnline(c, a))) return undefined
       const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
       if (open?.status !== 'running' || this.stopped || call.signal.aborted) return 'ended' as const
-      const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy(a))
+      const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy(a), a.agent.id)
       if (typeof service === 'string') {
         return service
       }
@@ -1164,7 +1169,7 @@ export class AgentReplies implements ChatAgents {
       // had read was edited, it reads the wiki, and only that: the answer comes from the page as it is.
       const again = row.parent_reply_id !== null
       // A routine looks things up as any answer does, and only reads in a connected service (granted, connector-use.ts):
-      // nobody is there to approve, to be asked, to open a file or to answer for a script.
+      // nobody is there to approve, to be asked or to answer for a script.
       const alone = Boolean(a.routine) || again
       const { computers } = this.options
       const who = { agentId: a.agent.id, personId: a.person.id }
@@ -1230,11 +1235,13 @@ export class AgentReplies implements ChatAgents {
       // Neither the notes nor the summary, in a round that may open a page: which address it asks for, and in what order,
       // is told to the sites.
       const personal = state.uses.length || opened || web ? undefined : withheld.background
-      const connected = again || writing || opened || this.options.services === undefined ? [] : await availableServices(c, a)
+      const ready = again || opened || (writing && !row.by_routine) || this.options.services === undefined ? [] : await availableServices(c, a)
+      const connected = writing ? [] : ready
       // A routine it proposes could still read in those that a page it opened put out of this answer.
       const dropped = opened && webOn && dm && this.options.services !== undefined ? await availableServices(c, a) : []
-      // A routine's run hears that something it was given isn't here, and can't end as if it had been looked at.
-      const beyond = row.by_routine ? await outOfReach(c, a, connected.length) : undefined
+      // A routine's run hears that something it was given isn't here, and can't end as if it had been looked at. Writing its
+      // file, it is offered no service, which says nothing of whether one is in reach.
+      const beyond = row.by_routine ? await outOfReach(c, a, ready.length) : undefined
       if (beyond) {
         noteReach(state.missed, beyond)
       }
@@ -1256,9 +1263,9 @@ export class AgentReplies implements ChatAgents {
       const offered: ToolName[] = online ? [...kept, 'use_network'] : kept
       state.scripting = runs
       const over = state.computer && !runs && !writing && (row.shares_any_file || state.computer.used) ? RUN_OVER : ''
-      // Its own answer in another shape, for the same readers: nothing to approve, and no matter what it read.
-      // An answer that carries files of its computer writes none here.
-      const files = !alone && !writing && !this.late(state) && (state.computer?.attached.length ?? 0) === 0
+      // Its own answer in another shape, for the same readers: nothing to approve, and no matter what it read. So a routine's
+      // run makes one too. A new attempt doesn't, nor an answer that carries files of its computer.
+      const files = !again && !writing && !this.late(state) && (state.computer?.attached.length ?? 0) === 0
       const tools = [...toolSpecs(offered, state.contextAt, undefined, { others: places.others || folders.length < places.paths.length, paths: folders }), ...(asks ? [QUESTION_SPEC] : []), ...reads.map(t => READ_TOOLS[t]), ...services.tools.map(t => SERVICE_TOOLS[t]), ...(runs ? [row.uses_network ? RUN_ONLINE_SPEC : RUN_SPEC] : []), ...webTools.map(t => WEB_TOOLS[t]), ...(files ? [FILE_SPEC] : [])]
       const closing = state.last ? LAST_ROUND : ''
       const running = row.uses_network ? runOnlineRule(await networkReason(c, row)) : RUN_RULE + (online ? ASK_NETWORK_RULE : '')
@@ -1316,7 +1323,7 @@ export class AgentReplies implements ChatAgents {
         if (!a) {
           return false
         }
-        const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy(a))
+        const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy(a), a.agent.id)
         if (typeof service === 'string' || answersOf(service) !== state.answers) {
           state.moved = typeof service === 'string' ? service : 'interrupted'
           return false
@@ -1764,7 +1771,7 @@ export class AgentReplies implements ChatAgents {
       return await this.choose(row, call)
     }
     if (!outcome.ok) {
-      await this.fail(row, outcome.reason, Date.now(), outcome.until)
+      await this.fail(row, outcome.reason, Date.now(), outcome)
       return undefined
     }
     const choice = outcome.cut ? undefined : choiceFrom(outcome.text, among)
@@ -1942,7 +1949,7 @@ export class AgentReplies implements ChatAgents {
       if (!outcome.ok) {
         // Turned back over a proposal, it may have nothing more to say.
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await (state.refused && !onlyMemory(state.refused) && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, notDone(row, state.refused, state.found)) : this.fail(row, outcome.reason, Date.now(), outcome.until))
+        await (state.refused && !onlyMemory(state.refused) && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, notDone(row, state.refused, state.found)) : this.fail(row, outcome.reason, Date.now(), outcome))
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
@@ -2119,11 +2126,11 @@ export class AgentReplies implements ChatAgents {
 
   // The agent's note in place of an answer, or nothing where it may no longer go. One nobody mentioned leaves none: only
   // whoever wrote is told, over their field.
-  private fail(row: ReplyRow, reason: Exclude<ReplyFailure, 'revoked'>, now = Date.now(), until?: number): Promise<void> {
+  private fail(row: ReplyRow, reason: Exclude<ReplyFailure, 'revoked'>, now = Date.now(), { limitOf, until }: { limitOf?: LimitOf; until?: number } = {}): Promise<void> {
     if (row.picked) {
-      return this.end(row, 'failed', reason, now)
+      return this.end(row, 'failed', reason, now, limitOf)
     }
-    return this.answer(row, (row.by_routine ? routineFailureNote : failureNote)(reason, until), 'failed', reason, now)
+    return this.answer(row, (row.by_routine ? routineFailureNote : failureNote)(reason, until, limitOf), 'failed', reason, now, { limitOf })
   }
 
   // Writes the agent's message where the reply was asked, if it may still go there; ends the reply either way. With a
@@ -2131,7 +2138,7 @@ export class AgentReplies implements ChatAgents {
   // With a question, only in their DM, and the question is written with the message. With its `state`, an answer that only
   // an edited wiki page keeps from going out says so there and goes on, for startOver. A `quiet` one passes the same
   // checks and ends without the message.
-  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean; quiet?: boolean } = {}): Promise<void> {
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; limitOf?: LimitOf | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean; quiet?: boolean } = {}): Promise<void> {
     const { proposal, question, state } = carries
     // It starts over once they approve the internet, and makes them then.
     const made = proposal?.tool === 'use_network' ? [] : state?.computer?.attached ?? []
@@ -2140,7 +2147,7 @@ export class AgentReplies implements ChatAgents {
     const reply = { id: row.id, agentId: row.agent_id, conversationId: row.conversation_id, requestedBy: row.requested_by }
     let routine: string | undefined
     const ended = async (c: PoolClient, answerId: string | null): Promise<void> => {
-      await c.query('UPDATE agent_replies SET status = $2, reason = $3, answer_id = $4, finished_at = $5, truncated = $6 WHERE id = $1', [row.id, status, reason ?? null, answerId, now, !!carries.truncated])
+      await c.query('UPDATE agent_replies SET status = $2, reason = $3, answer_id = $4, finished_at = $5, truncated = $6, limit_of = $7 WHERE id = $1', [row.id, status, reason ?? null, answerId, now, !!carries.truncated, carries.limitOf ?? null])
       if (routine !== undefined && status === 'done') {
         await keepUsed(c, routine, carries)
       }
@@ -2188,7 +2195,7 @@ export class AgentReplies implements ChatAgents {
 
   // Ends a reply that is still running, without a message. Whatever ended it, when the agent the AI chose went meanwhile
   // whoever wrote is told. `row` may be from before the choice (kick): which agent it has now is read where it is written.
-  private async end(row: ReplyRow, status: 'done' | 'refused' | 'failed', reason?: ReplyFailure, now = Date.now()): Promise<void> {
+  private async end(row: ReplyRow, status: 'done' | 'refused' | 'failed', reason?: ReplyFailure, now = Date.now(), limitOf?: LimitOf): Promise<void> {
     if (status !== 'done' && (row.picked === 'auto' || row.picked === 'choosing')) {
       await transaction(this.pool, async (c) => {
         const left = await candidatesFor(c, row)
@@ -2197,7 +2204,7 @@ export class AgentReplies implements ChatAgents {
         }
       })
     }
-    await this.pool.query(`UPDATE agent_replies SET status = $2, reason = $3, finished_at = $4 WHERE id = $1 AND status = 'running'`, [row.id, status, reason ?? null, now])
+    await this.pool.query(`UPDATE agent_replies SET status = $2, reason = $3, finished_at = $4, limit_of = $5 WHERE id = $1 AND status = 'running'`, [row.id, status, reason ?? null, now, limitOf ?? null])
     this.tell(row.requested_by, row.conversation_id)
   }
 

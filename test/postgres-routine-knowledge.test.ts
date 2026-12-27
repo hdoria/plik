@@ -30,6 +30,7 @@ import { PostgresRoutines } from "../src/core/postgres/routines";
 import { PostgresSkills } from "../src/core/postgres/skills";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { EVERYTHING } from "../src/shared/access";
+import { FILE_TOOL } from "../src/shared/agent-made-files";
 import { failureNote, routineFailureNote } from "../src/shared/agents";
 import { noAccess } from "../src/shared/docs";
 import { routineRunNote } from "../src/shared/proposal-refusals";
@@ -315,7 +316,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
     };
 
-    it("reads what an answer to its person reads, and is offered nothing to propose, ask, make or remember", async () => {
+    it("reads what an answer to its person reads, and is offered a file to make and nothing to propose, ask or remember", async () => {
       const d = await setup(
         open,
         files("violet"),
@@ -353,10 +354,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(reply).toMatchObject({ reason: null, status: "done" });
       expect(reply?.text).toContain("Sort them by age.");
       expect(d.sent.map(tools)).toStrictEqual([
-        [...DOCS, ...SKILLS, "search_threads", ...WIKI].toSorted(),
-        [...DOCS, ...SKILLS, ...WIKI].toSorted(),
-        [...DOCS, ...SKILLS, ...WIKI].toSorted(),
-        [...DOCS, ...SKILLS, ...WIKI].toSorted(),
+        [...DOCS, FILE_TOOL, ...SKILLS, "search_threads", ...WIKI].toSorted(),
+        [...DOCS, FILE_TOOL, ...SKILLS, ...WIKI].toSorted(),
+        [...DOCS, FILE_TOOL, ...SKILLS, ...WIKI].toSorted(),
+        [...DOCS, FILE_TOOL, ...SKILLS, ...WIKI].toSorted(),
       ]);
       const [page, found] = d.sent.at(-1)?.reads ?? [];
       expect(page?.results[0]?.output).toContain(OLD);
@@ -413,7 +414,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         failed: { reason: "unavailable", status: "failed" },
         reply: { status: "done" },
       });
-      expect(tools(d.sent[0])).toStrictEqual([...DOCS, ...WIKI]);
+      expect(tools(d.sent[0])).toStrictEqual([...DOCS, FILE_TOOL, ...WIKI]);
       expect(tools(d.sent[1])).toStrictEqual([]);
 
       const second = await again();
@@ -471,7 +472,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { id: channel, people: [owner, reader, late] }
       );
       await d.run(owner, routine.id);
-      expect(tools(d.sent[2])).toStrictEqual(WIKI);
+      expect(tools(d.sent[2])).toStrictEqual([FILE_TOOL, ...WIKI]);
       await docs.saveFolder(owner, {
         access: {
           ...noAccess(),
@@ -485,7 +486,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       await d.agents.update(owner, d.agent.id, { wiki: "none" });
       await d.run(owner, routine.id);
-      expect(tools(d.sent[3])).toStrictEqual(DOCS);
+      expect(tools(d.sent[3])).toStrictEqual([...DOCS, FILE_TOOL]);
       expect(JSON.stringify(d.sent.slice(2))).not.toContain("for the team");
     }, 60_000);
 
@@ -530,7 +531,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const second = await d.run(owner, routine.id);
         expect(second).toMatchObject({ reason: null, status: "done" });
         expect(d.sent).toHaveLength(3);
-        expect(tools(d.sent[2])).toStrictEqual([]);
+        expect(tools(d.sent[2])).toStrictEqual([FILE_TOOL]);
         expect(JSON.stringify(d.sent[2])).not.toContain(OLD);
         // Nor does it get the channel's messages, once they no longer read them.
         expect(given(d.sent[2])).toStrictEqual(

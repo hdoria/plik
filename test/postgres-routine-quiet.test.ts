@@ -31,6 +31,7 @@ import { PostgresReports } from "../src/core/postgres/operations-reports";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresRoutines } from "../src/core/postgres/routines";
 import { PostgresWiki } from "../src/core/postgres/wiki";
+import { FILE_TOOL } from "../src/shared/agent-made-files";
 import { routineFailureNote } from "../src/shared/agents";
 import { noNewsPhrase } from "../src/shared/routine-news";
 import type { Message, RoutineInput } from "../src/shared/types";
@@ -376,7 +377,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(
         d.sent.map(({ instructions, tools }) => [
           instructions.includes(review),
-          (tools ?? []).length > 0,
+          // To look something up: it may still answer with a file.
+          (tools ?? []).some(({ name }) => name !== FILE_TOOL),
         ])
       ).toStrictEqual([
         [false, true],

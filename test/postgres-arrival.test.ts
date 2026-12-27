@@ -50,9 +50,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     });
     const services: AiServices = {
       ...everyone,
-      resolve: async (db, choice, askedBy) =>
+      resolve: async (db, choice, askedBy, agentId) =>
         choice === null || askedBy.every((id) => id === owner)
-          ? await everyone.resolve(db, null, askedBy)
+          ? await everyone.resolve(db, null, askedBy, agentId)
           : "account-private",
     };
     const agent = async (name: string, own = false): Promise<string> => {
