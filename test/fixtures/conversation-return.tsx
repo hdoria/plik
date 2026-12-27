@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { ConversationView } from "../../src/renderer/src/components/Conversation";
 import { Dialogs } from "../../src/renderer/src/components/Dialogs";
 import { LeveConversation } from "../../src/renderer/src/components/leve/Chat";
+import { GroupTalk } from "../../src/renderer/src/components/leve/team/Group";
 import { placeIn, placeName } from "../../src/renderer/src/reading-places";
 import { closeWithAccess } from "../../src/renderer/src/signed-out";
 import {
@@ -36,12 +37,16 @@ import type {
 
 import "../../src/renderer/src/styles.css";
 import "../../src/renderer/src/leve.css";
+import "../../src/renderer/src/leve-team.css";
 
 const PAGE = 100;
 const MINUTE = 60_000;
 const START = new Date(2027, 2, 10, 8).getTime();
 const query = new URLSearchParams(location.search);
 const leve = query.has("leve");
+// In the simple screen, between people: a group of Raven's and Fern's, or the two of them alone.
+const pair = query.has("pair");
+const team = pair || query.has("team");
 const web = query.has("web");
 // The agent is studying in "long", a conversation of its own, and all that is there of it is that study, from this message
 // on.
@@ -50,8 +55,12 @@ const studying = query.has("studying");
 const conversations: Conversation[] = ["long", "other"].map((id) => ({
   id,
   kind: studying && id === "long" ? "dm" : "channel",
-  members: ["cedar"],
+  members: pair ? [] : ["cedar"],
   name: id,
+  ...(team
+    ? { people: ["raven", "fern"].map((person) => ({ id: person, since: 1 })) }
+    : {}),
+  ...(pair ? { pair: true } : {}),
 }));
 const seeds: Routine = {
   agentId: "cedar",
@@ -138,7 +147,7 @@ const all: Message[] = [
   ),
 ];
 
-// Replies to a message from before the last page, which come only when they are asked for.
+// Replies to a message from before the last page, which come with it, or when they are asked for.
 const OLD_ROOT = "long-20";
 all.push(
   ...[1, 2].map((n) => ({
@@ -179,8 +188,12 @@ const olderMessages = (p: Params<"olderMessages">): Result<"olderMessages"> => {
     return { far: true, messages: [], since: p.before };
   }
   const oldest = messages[0]?.at ?? p.before;
+  const roots = new Set(messages.map((m) => m.id));
+  const replies = here(p.conversationId).filter(
+    (m) => m.threadId !== undefined && roots.has(m.threadId)
+  );
   return {
-    messages,
+    messages: [...messages, ...replies],
     since: before.some((m) => m.at < oldest) ? oldest : 0,
   };
 };
@@ -497,7 +510,8 @@ const talk = {
     const { bottom, top } = list().getBoundingClientRect();
     const row = rows().find((r) => r.getBoundingClientRect().bottom > top + 2);
     return {
-      end: Math.round(list().scrollHeight - list().scrollTop - (bottom - top)),
+      end:
+        Math.round(list().scrollHeight - list().scrollTop - (bottom - top)) + 0,
       offset:
         Math.round(((row?.getBoundingClientRect().top ?? 0) - top) / 5) * 5 + 0,
       row: row?.dataset.id,
@@ -524,6 +538,16 @@ Object.assign(window, {
   ...(web ? { __TUCANO_WEB__: true } : {}),
 });
 
+// The simple screen's own frame, which gives a group its height.
+const Between = ({ focus, id }: { focus?: string; id: string }) => (
+  <div className="app lv" style={{ flex: 1 }}>
+    <nav />
+    <main className="lv-main">
+      <GroupTalk id={id} focus={focus} />
+    </main>
+  </div>
+);
+const Simple = team ? Between : LeveConversation;
 const Screen = () => {
   const id = useStore((s) =>
     s.view?.kind === "conversation" ? s.view.id : undefined
@@ -537,7 +561,7 @@ const Screen = () => {
   return (
     <div style={{ display: "flex", height: "100vh" }}>
       {leve ? (
-        <LeveConversation key={id} id={id} focus={focus} />
+        <Simple key={id} id={id} focus={focus} />
       ) : (
         <ConversationView key={id} id={id} />
       )}
