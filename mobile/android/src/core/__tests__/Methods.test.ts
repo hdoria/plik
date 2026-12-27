@@ -794,7 +794,10 @@ const LOST: Record<string, [string, RegExp][]> = {
     ['Root.swift', /\n {8}\.onChange\(of: paths, initial: true\) \{ store\.openInTabs = paths\.conversations\(\\\.conversation\) \}\n/],
     ['Screens.swift', /var conversation: String\? \{\s+switch self \{\s+case \.chat\(let id\), \.thread\(let id, _\): id\s+default: nil\s+\}/],
     ['Store.swift', /loaded = true\n {12}phase = \.live\n(?:(?! {12}return true\n)[\s\S])*\n {12}Task \{ await renewPages\(\); await settleDraftFiles\(\) \}\n/],
-    ['Store.swift', /for id in history\.stale\.sorted\(by: \{ a, b in a == open && b != open \}\) \{\s+while let page = history\.again\(id\) \{\s+let now = try\? await readPage\(id, before: page\.before, through: page\.through\)\s+if stopped \|\| mine != renewals \{ return \}\s+guard let now, history\.counts\(page\), \(try\? history\.renew\(page, now\.messages, since: now\.since\)\) != nil else \{ break \}\s+revision \+= 1\s+copying\.soon\(\)/],
+    ['Store.swift', /for id in history\.stale\.sorted\(by: \{ a, b in a == open && b != open \}\) \{\s+while let page = history\.again\(id\) \{\s+let now = try\? await readPage\(id, before: page\.before, through: page\.through\)\s+if over \{ return \}\s+guard history\.counts\(page\) else \{ break \}\s+if now\.flatMap\(\{ try\? history\.renew\(page, \$0\.messages, since: \$0\.since\) \}\) == nil \{ history\.putOff\(page\) \}\s+revision \+= 1\s+copying\.soon\(\)\s+\}/],
+    // Each thread on its own once the one before it ended; and nothing more once the line goes, or another whole state comes.
+    ['Store.swift', /\n {12}for root in history\.alone\(id\) where history\.alone\(id\)\.contains\(root\) \{[^\n]*\n\s+await lookForThread\(id, root\)\s+if over \{ return \}\s+copying\.soon\(\)\s+\}/],
+    ['Store.swift', /var over: Bool \{ stopped \|\| mine != renewals \|\| phase != \.live \}/],
   ],
   'a draft file with the name of before has an end': [
     ['Store.swift', /known = Array\(drafts\.keys\) \+ openDrafts\.keys \+ conversations\.map \{ \$0\.id \+ "\|" \} \+ stored\.values\.map \{ \$0\.conversationId \+ "\|" \+ \$0\.id \}\n/],

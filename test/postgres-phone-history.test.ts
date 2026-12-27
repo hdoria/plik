@@ -1,6 +1,7 @@
 // The older messages of a conversation, on the Android app's own Store and Link against the real server and a real
 // PostgreSQL: what was edited, deleted or gone while the phone had no line is there as the server has it once it is back.
-// The iPhone's Store reads the same pages. Only with POSTGRES_PROOF=1.
+// The iPhone's Store reads the same pages, and its Core goes through one of these on a Mac, with IPHONE_PROOF=1. Only with
+// POSTGRES_PROOF=1.
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
@@ -16,8 +17,9 @@ import { hashSecret } from "../src/core/people-rules";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveMessageEdits } from "../src/server/postgres-message-edits";
+import { iphone, isMac } from "./helpers/iphone-core";
 import { phoneApp } from "./helpers/phone-app";
-import type { PhoneApp, PhoneStore } from "./helpers/phone-app";
+import type { PhoneApp, PhoneLink, PhoneStore } from "./helpers/phone-app";
 import {
   cleanProof,
   connection,
@@ -33,6 +35,19 @@ import {
 const PROOF = process.env.POSTGRES_PROOF === "1";
 const SOON = { interval: 50, timeout: 20_000 };
 const CHAT = FIXTURE.general;
+/** A long conversation: only the last hundred come with the opening. */
+const LONG = "conversation-long";
+
+const isLink = (link: unknown): link is PhoneLink =>
+  typeof link === "object" && link !== null && "call" in link;
+
+/** How many messages an answer brought: a page, or a thread. */
+const howMany = (answer: unknown): number => {
+  if (typeof answer === "object" && answer !== null && "messages" in answer) {
+    return howMany(answer.messages);
+  }
+  return Array.isArray(answer) ? answer.length : 0;
+};
 
 const nothing = (): void => {
   // Nobody is told.
@@ -118,6 +133,23 @@ describe.skipIf(!PROOF)("the older messages on a phone", () => {
       `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id)
        SELECT 'reply-' || n, $1, 'person', $2, 'reply ' || n, 1000 + 20 * 10 + n, 'old-20' FROM generate_series(1, 2) n`,
       [CHAT, FIXTURE.owner]
+    );
+    await sql.query(
+      "INSERT INTO conversations (id, kind, name, created_by, created_at) VALUES ($1, 'channel', 'long', $2, 1)",
+      [LONG, FIXTURE.owner]
+    );
+    await sql.query(
+      `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
+       SELECT 'far-' || n, $1, 'person', $2, 'words ' || n, 1000 + n * 10 FROM generate_series(1, 3000) n`,
+      [LONG, FIXTURE.owner]
+    );
+    // An old thread, and enough newer replies for the opening to leave it behind.
+    await sql.query(
+      `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id)
+       SELECT 'far-reply-' || n, $1, 'person', $2, 'reply ' || n, 2000 + n, 'far-100' FROM generate_series(1, 2) n
+       UNION ALL
+       SELECT 'near-reply-' || n, $1, 'person', $2, 'reply ' || n, 40000 + n, 'far-2990' FROM generate_series(1, 120) n`,
+      [LONG, FIXTURE.owner]
     );
   }, 300_000);
 
@@ -245,6 +277,81 @@ describe.skipIf(!PROOF)("the older messages on a phone", () => {
       null,
     ]);
   }, 120_000);
+
+  it("bring only what was here once the line is back: the pages, and the thread on its own", async () => {
+    const [store, other] = [await signedIn(), await signedIn()];
+    await expect(store.loadOlder(LONG)).resolves.toBeTruthy();
+    await expect(store.lookForThread(LONG, "far-100")).resolves.toBe("here");
+    const here = (): number =>
+      [...store.messages.values()].filter((m) => m.conversationId === LONG)
+        .length;
+    // The opening, with its thread, the page and the thread.
+    expect(here()).toBe(100 + 120 + 100 + 3);
+    const link: unknown = Reflect.get(store, "link");
+    if (!isLink(link)) {
+      throw new TypeError("The phone has no link");
+    }
+    const call = vi.spyOn(link, "call");
+
+    await away(store, async () => {
+      await vi.waitUntil(() => other.phase === "live", SOON);
+      for (const messageId of ["far-100", "far-reply-2", "far-2850"]) {
+        // oxlint-disable-next-line no-await-in-loop -- as one person does it
+        await other.request("editMessage", { messageId, text: "better" });
+      }
+      await sql.query("DELETE FROM messages WHERE id = ANY($1)", [
+        ["far-reply-1", "far-2820"],
+      ]);
+    });
+    const text = (id: string): string | undefined =>
+      store.messageById(id)?.text;
+    await vi.waitFor(() => {
+      expect(["far-100", "far-reply-2", "far-2850"].map(text)).toStrictEqual([
+        "better",
+        "better",
+        "better",
+      ]);
+    }, SOON);
+    expect(["far-reply-1", "far-2820"].map(text)).toStrictEqual([
+      undefined,
+      undefined,
+    ]);
+    const read: [string, number][] = [];
+    for (const [i, [method]] of call.mock.calls.entries()) {
+      if (method === "olderMessages" || method === "threadMessages") {
+        // oxlint-disable-next-line no-await-in-loop -- all of them were answered already
+        read.push([method, howMany(await call.mock.results[i]?.value)]);
+      }
+    }
+    // Asked for as one, they would bring all that lies between: 2,801 messages.
+    expect(read).toStrictEqual([
+      ["olderMessages", 99],
+      ["threadMessages", 2],
+    ]);
+    expect([here(), store.problem]).toStrictEqual([321, null]);
+    // What was never here still comes when it is scrolled to.
+    await expect(store.loadOlder(LONG)).resolves.toBeTruthy();
+    expect([text("far-2800"), text("far-2700")]).toStrictEqual([
+      "words 2800",
+      undefined,
+    ]);
+  }, 120_000);
+
+  it.runIf(isMac && process.env.IPHONE_PROOF === "1")(
+    "bring only what was here in the iPhone's Core too",
+    async () => {
+      const store = await signedIn();
+      const said = await iphone("LiveReadAgainTests", {
+        TUCANO_TEST_AGAIN: JSON.stringify({
+          conversation: LONG,
+          link: `${origin}/?token=${keys.get(store)}`,
+          thread: "far-100",
+        }),
+      });
+      expect(said).toContain("Test run with 1 test in 1 suite passed");
+    },
+    330_000
+  );
 
   it("take no reply that waited for a first message no longer there, and one taken back still does", async () => {
     const [store, other] = [await signedIn(), await signedIn()];

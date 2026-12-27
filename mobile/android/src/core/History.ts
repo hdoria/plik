@@ -18,6 +18,29 @@ export interface OlderPage {
  */
 const MOST_KEPT = 1000
 
+/** From one moment to another, the conversation is here without holes. */
+interface Reach { readonly from: number; readonly to: number }
+
+/** Pages without holes between them, to read again from the last message back to the first (`through`). */
+interface Stretch { before: number; readonly from: number; readonly through: string; readonly ids: Set<string>; putOff: boolean }
+
+/**
+ * What stayed of a conversation, and is still to read again: by stretches, and by threads that are here on their own,
+ * with nothing of what was said around them. Read as one, all that lies between them would come too.
+ */
+interface Kept { stretches: Stretch[]; readonly threads: Map<string, Set<string>> }
+
+/** The same reaches, with the ones that touch as one. */
+const joined = (reaches: readonly Reach[]): Reach[] => {
+  const all: Reach[] = []
+  for (const next of [...reaches].sort((a, b) => a.from - b.from)) {
+    const last = all.at(-1)
+    if (last !== undefined && next.from <= last.to) all[all.length - 1] = { from: last.from, to: Math.max(last.to, next.to) }
+    else all.push(next)
+  }
+  return all
+}
+
 /**
  * The messages this person may read, and how far back each conversation goes here. What was asked for before a
  * conversation went, or before a message changed, may come after it: it never undoes either (store.ts loadOlder).
@@ -34,8 +57,10 @@ export class History {
   private readonly left = new Map<string, number>()
   private readonly out = new Set<string>()
   private readonly direct = new Set<string>()
-  /** The pages from before the snapshot that stayed: what changed in them while there was no line, nothing else says. */
-  private readonly kept = new Map<string, { readonly before: number; readonly from: number; readonly through: string; readonly ids: Set<string> }>()
+  /** The pages and threads from before the snapshot that stayed: what changed in them while there was no line, nothing else says. */
+  private readonly kept = new Map<string, Kept>()
+  /** Where each conversation was without holes before the snapshot, which may not meet where it starts now. */
+  private reaches = new Map<string, Reach[]>()
   /** What came or changed since the snapshot, here or not. Null: deleted for good. */
   private readonly changes = new Map<string, { readonly at: number; readonly message: Message | null }>()
   /** The latest summary of each thread since the snapshot, its first message here or not. */
@@ -57,6 +82,7 @@ export class History {
     this.cursors = new Map()
     this.complete = new Set()
     this.kept.clear()
+    this.reaches.clear()
     this.forgetNews(Number.POSITIVE_INFINITY)
     this.out.clear()
     this.floor = 0
@@ -99,19 +125,17 @@ export class History {
       else there.push(m)
     }
     const dropped = new Set([...before].filter(([chat, there]) => there.length > MOST_KEPT && !openInTabs.has(chat)).map(([chat]) => chat))
-    const stayed = [...before].flatMap(([chat, there]) => (dropped.has(chat) ? [] : there.map((m) => this.visible(m))))
-    for (const m of stayed) fresh.set(m.id, m)
     this.kept.clear()
-    for (const m of stayed) {
-      // A page is of messages outside threads, each with its thread.
-      const { at, id } = (m.threadId !== null && fresh.get(m.threadId)) || m
-      const page = this.kept.get(m.conversationId)
-      this.kept.set(m.conversationId, {
-        ids: (page?.ids ?? new Set<string>()).add(m.id),
-        before: Math.max(page?.before ?? 0, at + 1),
-        ...(page === undefined || at < page.from ? { from: at, through: id } : { from: page.from, through: page.through }),
-      })
+    const reaches = new Map<string, Reach[]>()
+    for (const [chat, there] of before) {
+      if (dropped.has(chat)) continue
+      for (const m of there) fresh.set(m.id, this.visible(m))
+      const start = this.complete.has(chat) ? 0 : (this.cursors.get(chat) ?? 0)
+      const again = this.toReadAgain(there, joined([...(this.reaches.get(chat) ?? []), { from: start, to: Infinity }]), fresh)
+      this.kept.set(chat, again.kept)
+      reaches.set(chat, again.reaches)
     }
+    this.reaches = reaches
     const complete = new Set(snap.since ? snap.conversations.map((c) => c.id).filter((id) => !bounds.has(id) && !this.gone(id)) : [])
     // Preserve previously loaded pages only with evidence that both continuous windows overlap.
     if (keep && snap.since) for (const m of snap.messages) {
@@ -125,6 +149,31 @@ export class History {
     this.cursors = bounds
     this.complete = complete
     this.index = new MessageIndex(fresh)
+  }
+
+  /** A page is of messages outside threads, each with its thread: where the thread starts says where a reply is. */
+  private toReadAgain(stayed: readonly Message[], reaches: readonly Reach[], here: ReadonlyMap<string, Message>): { kept: Kept; reaches: Reach[] } {
+    const threads = new Map<string, Set<string>>()
+    const found = reaches.map((): Stretch | null => null)
+    for (const m of stayed) {
+      const start = m.threadId === null ? m : here.get(m.threadId)
+      const i = start === undefined ? -1 : reaches.findIndex((reach) => reach.from <= start.at && start.at <= reach.to)
+      if (start === undefined || i < 0) {
+        const root = m.threadId ?? m.id
+        threads.set(root, (threads.get(root) ?? new Set()).add(m.id))
+        continue
+      }
+      const last = found[i] ?? null
+      const first = last !== null && last.from <= start.at ? last : { from: start.at, through: start.id }
+      found[i] = {
+        putOff: false, from: first.from, through: first.through,
+        before: Math.max(last?.before ?? 0, start.at + 1), ids: (last?.ids ?? new Set<string>()).add(m.id),
+      }
+    }
+    return {
+      kept: { stretches: found.filter((s) => s !== null), threads },
+      reaches: found.flatMap((s, i) => (s === null ? [] : [{ from: reaches[i]!.from, to: s.before - 1 }])),
+    }
   }
 
   private forgetNews(before: number): void {
@@ -152,6 +201,7 @@ export class History {
     this.cursors.delete(conversationId)
     this.complete.delete(conversationId)
     this.kept.delete(conversationId)
+    this.reaches.delete(conversationId)
     for (const [id, change] of this.changes) if (change.message?.conversationId === conversationId) this.changes.delete(id)
     const lost = [...this.messages.values()].filter((m) => m.conversationId === conversationId).map((m) => m.id)
     this.index.remove(lost)
@@ -219,37 +269,90 @@ export class History {
    * not this person's to read, and leaves this phone too. True when it is here.
    */
   joinThread(conversationId: string, rootId: string, asked: number, messages: readonly Message[]): boolean {
-    const fresh = this.kept.get(conversationId)?.ids
+    const there = new Set(messages.map((m) => m.id))
+    const known: string[] = []
+    const lost: string[] = []
+    for (const id of this.doubtful(conversationId)) {
+      if (there.has(id)) known.push(id)
+      else if (this.messages.get(id)?.threadId === rootId) {
+        known.push(id)
+        if ((this.changes.get(id)?.at ?? 0) <= asked) lost.push(id)
+      }
+    }
     for (const old of messages) {
       const m = old.conversationId === conversationId ? this.asNow(old, asked) : null
-      if (m === null) continue
-      this.index.put(this.visible(m))
-      fresh?.delete(m.id)
+      if (m !== null) this.index.put(this.visible(m))
     }
-    if (!messages.some((m) => m.id === rootId) && (this.changes.get(rootId)?.at ?? 0) <= asked) this.removed([rootId])
+    this.index.remove(lost)
+    this.sureOf(conversationId, [rootId, ...known])
+    if (!there.has(rootId) && (this.changes.get(rootId)?.at ?? 0) <= asked) this.removed([rootId])
     return this.messages.has(rootId)
   }
 
-  /** It is here, and as the server has it: not from a page still to be read again. */
-  sure(id: string): boolean { return this.messages.has(id) && ![...this.kept.values()].some((page) => page.ids.has(id)) }
-
-  /** The conversations with pages from before the snapshot, still to read again. */
-  get stale(): string[] { return [...this.kept.keys()] }
-
-  /** To read them again, from the last one. Null: they are as the server has them. */
-  again(conversationId: string): OlderPage | null {
+  /** What stayed of a conversation from before the snapshot, and wasn't read again yet. */
+  private doubtful(conversationId: string): string[] {
     const kept = this.kept.get(conversationId)
-    return kept === undefined ? null : { conversationId, before: kept.before, asked: ++this.clock, through: kept.through }
+    return kept === undefined ? [] : [...kept.stretches.map((s) => s.ids), ...kept.threads.values()].flatMap((ids) => [...ids])
   }
 
-  /** What is there now takes the place of what was. Where the conversation starts here doesn't change. Throws as `join`. */
+  /** These are as the server has them: what has nothing else in doubt isn't read again. */
+  private sureOf(conversationId: string, ids: readonly string[]): void {
+    const kept = this.kept.get(conversationId)
+    if (kept === undefined) return
+    for (const id of ids) {
+      for (const stretch of kept.stretches) stretch.ids.delete(id)
+      for (const thread of kept.threads.values()) thread.delete(id)
+    }
+    kept.stretches = kept.stretches.filter((s) => s.ids.size > 0)
+    for (const [root, left] of kept.threads) if (left.size === 0) kept.threads.delete(root)
+    if (kept.stretches.length === 0 && kept.threads.size === 0) this.kept.delete(conversationId)
+  }
+
+  /** It is here, and as the server has it: not from a page still to be read again. */
+  sure(id: string): boolean {
+    const m = this.messages.get(id)
+    return m !== undefined && !this.doubtful(m.conversationId).includes(id)
+  }
+
+  /** The conversations with something from before the snapshot, still to read again. */
+  get stale(): string[] { return [...this.kept.keys()] }
+
+  /** To read a stretch of pages again, from its last one. Null: none is left, but for the ones put off. */
+  again(conversationId: string): OlderPage | null {
+    const next = this.kept.get(conversationId)?.stretches.find((s) => !s.putOff)
+    return next === undefined ? null : { conversationId, before: next.before, asked: ++this.clock, through: next.through }
+  }
+
+  /** The server didn't say: this stretch waits for the next snapshot, and holds no other. */
+  putOff(page: OlderPage): void {
+    const stretch = this.stretch(page)
+    if (stretch !== undefined) stretch.putOff = true
+  }
+
+  /** The threads here on their own, still to read again: each is asked for by itself (joinThread). */
+  alone(conversationId: string): string[] { return [...(this.kept.get(conversationId)?.threads.keys() ?? [])] }
+
+  /**
+   * What is there now takes the place of what was. Where the conversation starts here doesn't change, and nothing comes
+   * from further back than the stretch: it would be here with a hole after it. Throws as `join`.
+   */
   renew(page: OlderPage, messages: readonly Message[], since: number | null): void {
     if (since === null || since >= page.before) throw new Error('Invalid cursor')
-    const kept = this.kept.get(page.conversationId)
+    const from = this.stretch(page)?.from ?? Infinity
+    const starts = new Map(messages.map((m) => [m.id, m]))
     // Without the message it was to go back to, deleted meanwhile, the server brings only one more page.
-    this.settle(page, messages, since)
-    if (kept !== undefined && since > kept.from) this.kept.set(page.conversationId, { ...kept, before: since })
-    else this.kept.delete(page.conversationId)
+    this.settle(page, messages.filter((m) => {
+      const start = (m.threadId !== null && starts.get(m.threadId)) || m
+      return start.at >= from || this.messages.has(start.id)
+    }), since)
+    const left = this.stretch(page)
+    if (left === undefined) return
+    if (since > left.from) left.before = since
+    else this.sureOf(page.conversationId, [...left.ids])
+  }
+
+  private stretch(page: OlderPage): Stretch | undefined {
+    return this.kept.get(page.conversationId)?.stretches.find((s) => s.through === page.through)
   }
 
   /**
@@ -259,18 +362,23 @@ export class History {
    */
   private settle(page: OlderPage, messages: readonly Message[], since: number | null): void {
     const there = new Set(messages.map((m) => m.id))
+    const known: string[] = []
     const lost: string[] = []
-    if (since !== null) for (const id of this.kept.get(page.conversationId)?.ids ?? []) {
+    for (const id of this.doubtful(page.conversationId)) {
       const m = this.messages.get(id)
-      if (m === undefined || there.has(id) || (this.changes.get(id)?.at ?? 0) > page.asked) continue
+      if (m === undefined || there.has(id) || (this.changes.get(id)?.at ?? 0) > page.asked) {
+        known.push(id)
+        continue
+      }
       const start = m.threadId === null ? m : this.messages.get(m.threadId)
-      if (start !== undefined && start.at < page.before && (since === 0 || start.at > since || there.has(start.id))) lost.push(m.id)
+      if (since !== null && start !== undefined && start.at < page.before && (since === 0 || start.at > since || there.has(start.id))) lost.push(id)
     }
     for (const old of messages) {
       const m = this.asNow(old, page.asked)
       if (m !== null) this.index.put(this.visible(m))
     }
     this.index.remove(lost)
+    this.sureOf(page.conversationId, [...known, ...lost])
   }
 
   /** One that was read, with what changed since it was asked for. Null: deleted for good. */
