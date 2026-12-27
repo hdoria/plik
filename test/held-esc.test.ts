@@ -9,6 +9,15 @@ const press = (key: string, repeat = false): boolean =>
   window.dispatchEvent(
     Object.assign(new Event("keydown", { cancelable: true }), { key, repeat })
   );
+// At this time, as the keyboard says it.
+const pressAt = (timeStamp: number, isComposing = false): boolean =>
+  window.dispatchEvent(
+    Object.defineProperties(new Event("keydown", { cancelable: true }), {
+      isComposing: { value: isComposing },
+      key: { value: "Escape" },
+      timeStamp: { value: timeStamp },
+    })
+  );
 
 describe("an Esc held down", () => {
   beforeEach(() => {
@@ -37,6 +46,19 @@ describe("an Esc held down", () => {
     expect(hears).toHaveBeenCalledOnce();
     expect(press("Escape")).toBeTruthy();
     expect(hears).toHaveBeenCalledTimes(2);
+  });
+
+  it("is one when a Mac says it twice to give up on an accent", () => {
+    // The field hears it, and sees that it is the keyboard's.
+    expect(pressAt(10, true)).toBeTruthy();
+    expect(hears).toHaveBeenCalledOnce();
+    expect(pressAt(10)).toBeFalsy();
+    expect(hears).toHaveBeenCalledOnce();
+    expect(pressAt(20)).toBeTruthy();
+    expect(hears).toHaveBeenCalledTimes(2);
+    // With nothing being composed, no other is taken for the same one.
+    expect(pressAt(20)).toBeTruthy();
+    expect(hears).toHaveBeenCalledTimes(3);
   });
 
   it.each(["ArrowDown", "Backspace", "Enter", " ", "a"])(

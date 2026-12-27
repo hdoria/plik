@@ -88,12 +88,15 @@ const letGo = async (): Promise<void> => {
   await page.keyboard.up("Escape");
 };
 // Pressed again, where the page never knew that it was let go: that was in another program.
-const goDownAgain = async (): Promise<void> => {
+const goDownAgain = async (
+  as: { timestamp?: number; windowsVirtualKeyCode?: number } = {}
+): Promise<void> => {
   await keys.send("Input.dispatchKeyEvent", {
     code: "Escape",
     key: "Escape",
     type: "rawKeyDown",
     windowsVirtualKeyCode: 27,
+    ...as,
   });
 };
 // What is being composed in the field that has the focus: an accent waiting for its letter.
@@ -246,6 +249,24 @@ describe.skipIf(!browser)("an Esc held down", () => {
     await compose("");
     await holdOn();
     await expect(search.inputValue()).resolves.toBe("caf");
+    await letGo();
+    await goDown();
+    await expect.poll(async () => await search.inputValue()).toBe("");
+  });
+
+  it("leaves a search and what is behind it as they are when a Mac says that Esc twice", async () => {
+    await open("settings", ".settings-search", "?sqlite");
+    const search = page.locator(".settings-search input");
+    await search.fill("caf");
+    await compose("´");
+    const timestamp = Date.now() / 1000;
+    await goDownAgain({ timestamp, windowsVirtualKeyCode: 229 });
+    // There, the accent stays: it is written as it is.
+    await keys.send("Input.insertText", { text: "´" });
+    await goDownAgain({ timestamp });
+    await settle();
+    await expect(search.inputValue()).resolves.toBe("caf´");
+    await expect(heard()).resolves.toBe(1);
     await letGo();
     await goDown();
     await expect.poll(async () => await search.inputValue()).toBe("");
