@@ -55,7 +55,7 @@ export const RUN_SPEC = runSpec(
 );
 // The same tool in the answer whose network was approved.
 export const RUN_ONLINE_SPEC = runSpec(
-  "that reaches public sites over http and https, and nothing of the internal network. curl, pip install and npm install work."
+  "that reaches public sites over http and https, and nothing of the internal network. curl, pip install and npm install work, and so does git clone of a public repository over https."
 );
 
 export interface RunCall {
