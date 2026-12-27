@@ -110,6 +110,51 @@ const refuse = async (page: Page, on: boolean): Promise<void> => {
     window.talk?.refuse(yes);
   }, on);
 };
+const refusals = async (page: Page): Promise<number> => {
+  const asks = await asked(page);
+  return asks?.filter((ask) => ask === "refused").length ?? 0;
+};
+// The network goes and comes back, which the browser tells the page.
+const reconnect = async (page: Page): Promise<void> => {
+  await page.context().setOffline(true);
+  await page.context().setOffline(false);
+};
+// Where the person stopped, with a last page that is one line of runs, or that and a few rows. It opens again with no
+// answer for what is further back, and time that these tests can move.
+const openLost = async (page: Page, id = "long-30"): Promise<void> => {
+  await readUpTo(page, id);
+  await open(page, "other");
+  await page.clock.install();
+  await restart(page);
+  await refuse(page, true);
+  await open(page, "long");
+  await expect.poll(async () => await refusals(page)).toBe(1);
+};
+// How far down the screen the first message of the last page is.
+const topOf = async (page: Page): Promise<number> =>
+  await page.evaluate(
+    () =>
+      document
+        .querySelector('.messages > [data-id$="long-160"]')
+        ?.getBoundingClientRect().top ?? Number.NaN
+  );
+// All the times the page asks by itself go by.
+const giveUp = async (page: Page): Promise<void> => {
+  const before = await refusals(page);
+  for (const more of [1, 2, 3, 4, 5]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one wait after the other
+    await page.clock.fastForward(16_000);
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one wait after the other
+    await expect.poll(async () => await refusals(page)).toBe(before + more);
+  }
+};
+// Whatever happens next, the first request was the only one.
+const nothingMore = async (page: Page): Promise<void> => {
+  await page.clock.fastForward(600_000);
+  await reconnect(page);
+  await page.waitForTimeout(500);
+  await expect(refusals(page)).resolves.toBe(1);
+};
 const visit = async (
   search: string,
   check: (page: Page) => Promise<void>
@@ -558,6 +603,257 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         row: "long-200",
       });
     });
+  });
+
+  describe("after what is further back had no answer", () => {
+    const short = `web&quiet=${mostlyRuns(0)}`;
+    const place = { offset: -10, row: "long-30" };
+
+    it.each([
+      ["nothing", 0],
+      ["little", 8],
+    ])(
+      "asks again by itself, and opens where the person stopped, with %s to scroll",
+      async (_, people) => {
+        await visit(`web&quiet=${mostlyRuns(people)}`, async (page) => {
+          await openLost(page);
+          await refuse(page, false);
+          await expect.poll(async () => await where(page)).toMatchObject(place);
+          const asks = await asked(page);
+          expect(asks?.find((ask) => ask !== "refused")).toBe("long-30");
+        });
+      },
+      180_000
+    );
+
+    it("stops asking after a few times, whatever comes, until the connection is back", async () => {
+      await visit(short, async (page) => {
+        await openLost(page);
+        await giveUp(page);
+        await page.clock.fastForward(600_000);
+        for (const n of [260, 262, 264]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one message after the other
+          await arrive(page, n);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one message after the other
+          await page.waitForSelector(`.messages > [data-id="long-${n}"]`);
+        }
+        await page.waitForTimeout(500);
+        await expect(refusals(page)).resolves.toBe(6);
+        // It comes back and drops again before the answer: as many times once more.
+        await reconnect(page);
+        await expect.poll(async () => await refusals(page)).toBe(7);
+        await giveUp(page);
+        await page.clock.fastForward(600_000);
+        await page.waitForTimeout(500);
+        await expect(refusals(page)).resolves.toBe(12);
+        await refuse(page, false);
+        await reconnect(page);
+        await expect.poll(async () => await where(page)).toMatchObject(place);
+      });
+    }, 180_000);
+
+    it("asks again when the person tries to scroll a list that has nothing to scroll", async () => {
+      await visit(short, async (page) => {
+        await openLost(page);
+        await giveUp(page);
+        await refuse(page, false);
+        await page.clock.fastForward(5000);
+        await wheel(page, -100);
+        await expect.poll(async () => await where(page)).toMatchObject(place);
+      });
+    }, 180_000);
+
+    it("still finds the message after the one deleted, for whoever turned the wheel meanwhile", async () => {
+      await visit(short, async (page) => {
+        await readUpTo(page, "long-30");
+        await remove(page, ["long-30"]);
+        await open(page, "other");
+        await page.evaluate(() => {
+          // As kept before it was deleted.
+          localStorage.setItem(
+            "popos.places./ raven.reading",
+            JSON.stringify({
+              "chat/long": { id: "long-30", next: "long-31", offset: -10 },
+            })
+          );
+        });
+        await page.clock.install();
+        await restart(page);
+        await refuse(page, true);
+        await open(page, "long");
+        await expect.poll(async () => await refusals(page)).toBe(1);
+        await giveUp(page);
+        await refuse(page, false);
+        await page.clock.fastForward(5000);
+        await wheel(page, -100);
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ offset: 0, row: "long-31" });
+      });
+    }, 180_000);
+
+    it("brings the page before, and stays at the end, for whoever came for a notice", async () => {
+      await visit(short, async (page) => {
+        await openLost(page);
+        await giveUp(page);
+        await page.evaluate(() => {
+          window.talk?.notice("long");
+        });
+        await expect.poll(async () => await refusals(page)).toBe(7);
+        await giveUp(page);
+        // Nor for each message that comes, now that it is the page before that is missing.
+        for (const n of [260, 262, 264]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one message after the other
+          await arrive(page, n);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one message after the other
+          await page.waitForSelector(`.messages > [data-id="long-${n}"]`);
+        }
+        await page.waitForTimeout(500);
+        await expect(refusals(page)).resolves.toBe(12);
+        await refuse(page, false);
+        await reconnect(page);
+        await expect
+          .poll(
+            async () => await page.evaluate(() => window.talk?.has("long-159"))
+          )
+          .toBe(true);
+        await page.waitForTimeout(500);
+        await expect(where(page)).resolves.toMatchObject({ end: 0 });
+        const asks = await asked(page);
+        expect(asks?.filter((ask) => ask !== "refused")).toStrictEqual([
+          "page",
+        ]);
+      });
+    }, 180_000);
+
+    it("brings the page before for whoever wrote meanwhile, and goes nowhere", async () => {
+      await visit(short, async (page) => {
+        await openLost(page);
+        const field = page.locator(".composer textarea");
+        await field.pressSequentially("Hello");
+        await refuse(page, false);
+        await reconnect(page);
+        await page.clock.fastForward(20_000);
+        await expect
+          .poll(
+            async () => await page.evaluate(() => window.talk?.has("long-159"))
+          )
+          .toBe(true);
+        await page.waitForTimeout(500);
+        // With nothing under it, the line they saw is now at the end, and the page before above it.
+        await expect(where(page)).resolves.toMatchObject({ end: 0 });
+        await expect(field.inputValue()).resolves.toBe("Hello");
+      });
+    }, 180_000);
+
+    it.each(["typed", "sent"])(
+      "leaves whoever %s something meanwhile on what they were reading",
+      async (how) => {
+        await visit("web", async (page) => {
+          await openLost(page);
+          const top = await topOf(page);
+          // Sent: a message of Raven's, with nothing typed here.
+          await (how === "typed"
+            ? page.locator(".composer textarea").pressSequentially("Hello")
+            : arrive(page, 261));
+          await page.waitForTimeout(500);
+          await refuse(page, false);
+          await reconnect(page);
+          await page.clock.fastForward(20_000);
+          await page.waitForTimeout(500);
+          await expect(topOf(page)).resolves.toBeCloseTo(top, -1);
+          await expect(asked(page)).resolves.not.toContain("long-30");
+        });
+      },
+      180_000
+    );
+
+    it("asks for no more with a full screen than if nothing had been lost, and for nothing at the end", async () => {
+      await visit("web", async (page) => {
+        const quietly = async (): Promise<string[] | undefined> => {
+          await expect.poll(async () => await where(page)).toMatchObject(place);
+          await page.clock.fastForward(600_000);
+          await reconnect(page);
+          await page.waitForTimeout(500);
+          return await asked(page);
+        };
+        await openLost(page);
+        await refuse(page, false);
+        await reconnect(page);
+        const asks = await quietly();
+        await open(page, "other");
+        await restart(page);
+        await open(page, "long");
+        await expect(quietly()).resolves.toStrictEqual(asks?.slice(1));
+        await page.locator(".messages__jump-btn").click();
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ end: 0 });
+        await open(page, "other");
+        await restart(page);
+        await open(page, "long");
+        await reconnect(page);
+        await wheel(page, -100);
+        await page.clock.fastForward(600_000);
+        await page.waitForTimeout(500);
+        await expect(asked(page)).resolves.toStrictEqual([]);
+      });
+    }, 180_000);
+
+    it("doesn't ask for a page again by itself when there is a screenful to scroll", async () => {
+      await visit("web", async (page) => {
+        await page.clock.install();
+        await restart(page);
+        await refuse(page, true);
+        await open(page, "long");
+        await readUpTo(page, "long-162");
+        await expect.poll(async () => await refusals(page)).toBeGreaterThan(0);
+        await page.waitForTimeout(500);
+        const tries = await refusals(page);
+        await page.clock.fastForward(600_000);
+        await reconnect(page);
+        await page.waitForTimeout(500);
+        await expect(refusals(page)).resolves.toBe(tries);
+        // The next scroll does.
+        await refuse(page, false);
+        await wheel(page, -100);
+        await expect
+          .poll(
+            async () => await page.evaluate(() => window.talk?.has("long-159"))
+          )
+          .toBe(true);
+      });
+    }, 180_000);
+
+    it("asks for nothing more once the person goes to another conversation, and keeps the place", async () => {
+      await visit(short, async (page) => {
+        await openLost(page);
+        await open(page, "other");
+        await nothingMore(page);
+        await expect(kept(page)).resolves.toMatchObject({
+          [RAVEN]: { "chat/long": { id: "long-30" } },
+        });
+        // Nor does a reload in the middle of it lose the place.
+        await open(page, "long");
+        await expect.poll(async () => await refusals(page)).toBe(2);
+        await page.reload();
+        await expect.poll(async () => await where(page)).toMatchObject(place);
+      });
+    }, 180_000);
+
+    it("asks for nothing more once the person loses the conversation, and drops the place", async () => {
+      await visit(short, async (page) => {
+        await openLost(page);
+        await page.evaluate(() => {
+          window.talk?.lose("long");
+        });
+        await expect
+          .poll(async () => await page.evaluate(() => window.talk?.shown()))
+          .not.toBe("long");
+        await nothingMore(page);
+        await expect(kept(page)).resolves.toStrictEqual({});
+      });
+    }, 180_000);
   });
 
   describe("on a server's page", () => {

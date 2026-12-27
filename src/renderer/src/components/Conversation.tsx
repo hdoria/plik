@@ -157,7 +157,7 @@ import { describeRoutine, when } from './Routines'
 import { Popover } from './Popover'
 import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reactions'
 import { useKeptLines } from '../routine-lines'
-import { onHand, useReturn, useReturnOver } from '../return-place'
+import { onHand, useLost, useReturn, useReturnOver } from '../return-place'
 import { foundNothing, idsOf, lineRun, runId, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { Proposals } from './Tuca'
 import { FoldToggle } from './Fold'
@@ -599,6 +599,8 @@ export function GroupStart({ conversationId }: { conversationId: string }): Reac
 // prepend small batches as the reader approaches the top. A thread keeps its lead
 // contiguous with its replies, and a jump must be able to find its row immediately.
 const MESSAGE_BATCH = 16
+// This close to the top, in pixels, the page before is asked for.
+const NEAR_TOP = 800
 const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id : row.key)
 
 type MessageListProps = { rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; lead?: ReactNode; threadOpen?: string }
@@ -672,7 +674,11 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     before.current = null
     ref.current?.scrollTo({ top: ref.current.scrollHeight })
   }, [])
-  const over = useReturnOver(ref, { focus, looking, name: place, toEnd })
+  const mine = useStore((s) => {
+    const newest = messages.at(-1)
+    return newest?.author.kind === 'person' && newest.author.id === s.you ? newest.id : undefined
+  })
+  const over = useReturnOver(ref, { focus, looking, mine, name: place, toEnd })
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
@@ -704,7 +710,13 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   }, [place, saved, conversationId, over, !!messages.length])
   // A row that draws nothing is no place to go back to.
   const drawn = useMemo(() => (saved ? shown.filter((row) => !(row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id)))) : shown), [saved, shown, obvious, chain])
-  const { far, nearest, place: back } = useReturn(drawn, over ? undefined : saved, { conversationId, older: !!older })
+  const lostPlace = useLost(ref, messages.length > 0)
+  const lostPage = useLost(ref, messages.length > 0)
+  const [pageAsks, setPageAsks] = useState(0)
+  useEffect(() => lostPage.watch(() => {
+    setPageAsks((n) => n + 1)
+  }), [lostPage])
+  const { far, nearest, place: back } = useReturn(drawn, over ? undefined : saved, { conversationId, lost: lostPlace, older: !!older })
   // The list moves by itself too: only a scroll that follows a hand is them moving.
   useEffect(() => {
     const done = new AbortController()
@@ -844,7 +856,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
         was.y = was.row.getBoundingClientRect().top
       }
     }
-    if (loading || windowed.top || el.scrollTop > 800 || (!start && !older)) return
+    if (loading || windowed.top || el.scrollTop > NEAR_TOP || (!start && !older)) return
     const top = el.querySelector<HTMLElement>(':scope > [data-id]') ?? undefined
     // An open line grows from inside, above its first run.
     const row = top?.querySelector<HTMLElement>('.no-news__run') ?? top
@@ -854,17 +866,26 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
       return
     }
     setLoading(true)
-    void loadOlder(conversationId).finally(() => setLoading(false))
+    lostPage.asked()
+    const ask = async (): Promise<void> => {
+      const came = await loadOlder(conversationId)
+      lostPage.answered(came !== false)
+      setLoading(false)
+    }
+    void ask()
   }
-  // Too little to scroll: the page before comes without waiting for a scroll (once per page, so a
-  // failure doesn't ask again and again). Not while it looks for the place to go back to: that asks for its own, and
-  // when it is too far back nothing comes of it.
-  const tried = useRef<{ first?: string; oldest?: string } | null>(null)
+  // Too little to scroll: the page before comes without waiting for a scroll (once per page, and after a failure when
+  // it is time to ask again; with enough to scroll, the next scroll asks). Not while it looks for the place to go back
+  // to: that asks for its own, and when it is too far back nothing comes of it.
+  const tried = useRef<{ first?: string; oldest?: string; asks: number }>({ asks: 0 })
   useEffect(() => {
     const el = ref.current
-    if (!el || loading || (looking && !over) || (tried.current?.first === first && tried.current?.oldest === oldest)) return
-    tried.current = { first, oldest }
-    more(el)
+    const same = tried.current.first === first && tried.current.oldest === oldest
+    if (!el || loading || (looking && !over) || (same && tried.current.asks === pageAsks)) return
+    tried.current = { first, oldest, asks: pageAsks }
+    if (!same || el.scrollHeight - el.clientHeight <= NEAR_TOP) {
+      more(el)
+    }
   })
 
   // A thread opens at its latest message, like Slack: the message that started it is a scroll up.

@@ -52,6 +52,7 @@ The app also shows a version's section after an update: of each item, what is in
 
 ### Fixed
 
+- **A conversation still opens where you stopped after the network fails.** The messages back to that place were asked for only once. If they didn't come, and the last ones didn't fill the screen, the earlier ones never came, and nothing said so. Now the page asks again a few times, when the network is back, and when you try to scroll. Then it opens on the place, unless you already scrolled or wrote something.
 - **A menu opened near the edge of the window no longer jumps.** Part of it showed past the edge for an instant before it moved into place.
 - **On PostgreSQL, the page keeps saying that a memory you are changing was deleted.** With more memories than the page shows at once, the notice went away as soon as the list was read again, and **Save** came back, only to be refused. Now the notice stays until a list has that memory again. What you wrote stays there to be copied, as before.
 - **On PostgreSQL, an email address has one open invite at a time.** Two people who invited the same address together, or a second click on a slow connection, left two open invites for it. Now a second click gets the same link. Whoever invites an address that already has an open invite is told so, and the first link keeps working. To change the role or the access, cancel the invite and make another.
