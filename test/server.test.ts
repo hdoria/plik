@@ -157,8 +157,9 @@ describe('the server on the internet', () => {
     expect(src).toMatch(/void signIn\(\{ cookie: cookieKey\(req\), offered: url\.searchParams\.get\('token'\) \?\? undefined, ip, doors,/) // the sign-in door: see signIn (team-round2.test.ts)
     expect(src).not.toMatch(/guesses\.blocked\(ip\)/)
     expect(src).toMatch(/doors\.fail\('join', ip\)/)
-    // Opening an invite's page with a code that lets no one in counts too (the page shows nothing of the team then).
-    expect(src).toMatch(/if \(!info\.role\) doors\.fail\('join', ip\)/)
+    // Opening an invite's page with a made-up code counts too (the page shows nothing of the team then). The code of an
+    // invite that is over was no guess and doesn't: postgres-invite-link-web.test.ts opens both.
+    expect(src).toMatch(/if \(!info\.role && \(await postgresPeople\?\.madeInvite\(code\)\) !== true\) doors\.fail\('join', ip\)/)
     // Both doors count the address the settings say, not the one the visitor claims.
     expect(src).toMatch(/const addressOf = visitorAddress\(process\.env\)\n/u)
     expect(src).toMatch(/const ip = addressOf\(req\)\n/u)

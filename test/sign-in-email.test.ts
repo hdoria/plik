@@ -8,6 +8,7 @@ import path from "node:path";
 import { parseHTML } from "linkedom";
 import { describe, expect, it } from "vitest";
 
+import { newInviteCode } from "../src/core/people-rules";
 import { networkOf } from "../src/core/postgres/email-limits";
 import { emailSecrets } from "../src/core/postgres/email-secrets";
 import { DEFAULT_PAGE_BRAND } from "../src/server/brand";
@@ -167,6 +168,42 @@ describe("the messages", () => {
     }
   );
 
+  it.each(LANGS)(
+    "carry an invite's link alone on a line, in the folder people open (%s)",
+    (lang) => {
+      for (const site of [
+        "https://popos.example.test/os",
+        "https://popos.example.test/os/",
+      ]) {
+        const { subject, text } = emailText(
+          {
+            code: "012345",
+            device: "Chrome · macOS",
+            invite: "k7Qm_0-x",
+            kind: "invite",
+            lang,
+          },
+          site
+        );
+        const link = "https://popos.example.test/os/?invite=k7Qm_0-x";
+        expect(text.match(/https?:\S+/gu)).toStrictEqual([link]);
+        expect(text.split("\n")).toContain(link);
+        expect(text).not.toMatch(/\b7\b/u);
+        expect(`${subject}${text}`).not.toMatch(/012345|Chrome|[{}<>]/u);
+        // Lock screens show the subject.
+        expect(subject).not.toContain("k7Qm");
+      }
+    }
+  );
+
+  // Apps that find a link in a text may leave its last "-" out.
+  it("never have an invite's link that ends in a sign", () => {
+    const codes = Array.from({ length: 2000 }, newInviteCode);
+    expect(
+      codes.filter((code) => !/^[\w-]{31}[a-z\d]$/iu.test(code))
+    ).toStrictEqual([]);
+  });
+
   it("invite nobody without the address to open, and still carry the codes", () => {
     const write = emailWriter(undefined);
     expect(write({ kind: "invite", lang: "pt" })).toBeUndefined();
@@ -260,6 +297,19 @@ describe("the page", () => {
       const document = page(step, { error: typed });
       expect(document.querySelector("script")).toBeNull();
     }
+  });
+
+  it("has the way in by email for whoever already used the invite", () => {
+    const link = { code: "um-convite", own: true };
+    const document = page({ step: "dead" }, { link });
+    expect(document.querySelector("a.go")?.getAttribute("href")).toBe(
+      "./?lang=en"
+    );
+    expect(document.querySelector("main")?.textContent).toMatch(
+      /already used.*sign in with the email it was sent to/u
+    );
+    const shared = page({ step: "dead" }, { link: { ...link, own: false } });
+    expect(shared.querySelector("a.go")).toBeNull();
   });
 
   // The company's account takes one person's invite, and not the other link.

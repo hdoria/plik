@@ -2,7 +2,7 @@
 
 The owner and administrators connect outside services, and decide what each agent may do with each one. The server talks to a service over remote [MCP](https://modelcontextprotocol.io) (streamable HTTP). The [decision](adr/0011-conectores-remotos.md) explains the choices.
 
-The screen is **People and roles**, under **Connectors**. The code is in `src/core/remote-mcp/` (network, sign-in and one conversation with a service), `src/core/postgres/connectors.ts` and `src/server/postgres-connectors.ts`. The catalog is `src/shared/connector-catalog.ts`, the same one the local app uses, without the services that need a program on someone's computer. Migration `0056_connectors.sql` creates the tables.
+The screen is **People and roles**, under **Connectors**. What one agent may do with each of them is also set on [its own page](postgres-agents.md#its-channels-skills-and-connectors). The code is in `src/core/remote-mcp/` (network, sign-in and one conversation with a service), `src/core/postgres/connectors.ts` and `src/server/postgres-connectors.ts`. The catalog is `src/shared/connector-catalog.ts`, the same one the local app uses, without the services that need a program on someone's computer. Migration `0056_connectors.sql` creates the tables.
 
 ## Connect a service
 

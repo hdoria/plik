@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { ChromeBrowsers, hasChrome } from '../src/core/chrome'
 
 // A page that says where its window is, and whether it still has the profile's cookie: a headless
@@ -46,9 +46,13 @@ describe.skipIf(!hasChrome() || !screen())('a real window, for a site that only 
     chrome = new ChromeBrowsers(mkdtempSync(join(tmpdir(), 'tucano-chrome-')), (id, s) => shown.push(`${id}:${s}`), undefined, undefined, false, undefined, undefined, true)
   })
 
+  // A retry must not inherit the previous attempt's cookies or once-per-site refusal.
+  afterEach(async () => {
+    await Promise.all([chrome.run('a', 'clear'), chrome.run('b', 'clear')])
+    shown.length = 0
+  }, 60_000)
+
   afterAll(async () => {
-    await chrome.run('a', 'close').catch(() => {})
-    await chrome.run('b', 'close').catch(() => {})
     await new Promise((r) => server.close(r))
   })
 
@@ -59,6 +63,11 @@ describe.skipIf(!hasChrome() || !screen())('a real window, for a site that only 
   const where = (title: string): number => Number(/^x:(-?\d+)\|/.exec(title)?.[1] ?? '0')
   const outside = (title: string): boolean => where(title) < 0
   const offScreen = process.platform === 'win32'
+  const openWindow = async (id: string): Promise<void> => {
+    const start = Date.now()
+    const reply = await chrome.run(id, 'headful')
+    expect(reply.headful, `Chrome did not switch to a window after ${String(Date.now() - start)} ms`).toBe(true)
+  }
 
   it('opens the page it is on in a window, keeps the profile, and says so', async () => {
     const headless = await chrome.run('a', 'open', { url })
@@ -66,8 +75,7 @@ describe.skipIf(!hasChrome() || !screen())('a real window, for a site that only 
     expect(outside(headless.title)).toBe(false)
     expect(headless.headful).toBeUndefined()
 
-    const w = await chrome.run('a', 'headful')
-    expect(w.headful).toBe(true)
+    await openWindow('a')
     // The same address and the same cookie, now in a real window — off the screen on Windows, so it
     // never takes the focus from what I'm doing.
     const inWindow = await chrome.run('a', 'frame')
@@ -92,10 +100,17 @@ describe.skipIf(!hasChrome() || !screen())('a real window, for a site that only 
 
   it('goes back to headless on its own, and does not try that site a second time', async () => {
     await chrome.run('b', 'open', { url })
-    expect((await chrome.run('b', 'headful')).headful).toBe(true)
+    await openWindow('b')
 
     await chrome.run('b', 'hide')
-    const back = await chrome.run('b', 'frame')
+    // Chrome can answer on a blank tab before the restored page sets its title.
+    let back = await chrome.run('b', 'frame')
+    await expect.poll(async () => {
+      if (back.title === '') {
+        back = await chrome.run('b', 'frame')
+      }
+      return back.title
+    }, { timeout: 5000, message: 'Headless Chrome answered but the restored page still had no title after 5 s' }).not.toBe('')
     expect(back.headful).toBeUndefined() // headless again, same profile
     expect(outside(back.title)).toBe(false)
     expect(back.title).toContain('c:true')
@@ -105,7 +120,7 @@ describe.skipIf(!hasChrome() || !screen())('a real window, for a site that only 
     expect((await chrome.run('b', 'headful')).headful).toBe(false)
     // Another site is its own question: a different host, even on the same server.
     expect((await chrome.run('b', 'open', { url: other })).url).toBe(other)
-    expect((await chrome.run('b', 'headful')).headful).toBe(true)
+    await openWindow('b')
   }, 120_000)
 
   it('refuses where there is no screen for a window', async () => {

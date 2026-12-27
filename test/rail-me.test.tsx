@@ -1,5 +1,6 @@
 // My own face at the rail's foot (Rail.tsx): my picture or my initials, and a
-// click opens my profile, in Settings or on the people's page.
+// click opens a menu with my profile, in Settings or on the people's page. What
+// else is in it is in sign-out-menu-ui.test.tsx.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -61,10 +62,15 @@ const show = async (who: Person[]): Promise<void> => {
 };
 const face = (): Element | null => document.querySelector(".rail__me");
 const open = async (): Promise<void> => {
-  await act(async () => {
-    face()?.dispatchEvent(new window.Event("click", { bubbles: true }));
-    await vi.dynamicImportSettled();
-  });
+  for (const at of [".rail__me", '[role="menuitem"]']) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one opens the other
+    await act(async () => {
+      document
+        .querySelector(at)
+        ?.dispatchEvent(new window.Event("click", { bubbles: true }));
+      await vi.dynamicImportSettled();
+    });
+  }
 };
 const onPostgres = (methods: Method[]): void => {
   setServed({ postgres: { methods } });
@@ -92,9 +98,7 @@ describe("my face in the rail", () => {
     expect(face()?.querySelector(".rail__label")?.textContent).toBe(
       "Ana Fictícia"
     );
-    expect(face()?.querySelector(".rail__hint")?.textContent).toBe(
-      "Seu perfil"
-    );
+    expect(face()?.querySelector(".rail__hint")?.textContent).toBe("Sua conta");
   });
 
   it("shows my initials while I have no picture", async () => {

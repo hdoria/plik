@@ -13,6 +13,9 @@ type Native = {
   pinWebView(tag: number): Promise<boolean>;
   takeDownloads(tag: number): Promise<boolean>;
   setCookie(url: string, cookie: string): Promise<boolean>;
+  copyLink(link: string): void;
+  copiedLinkSince(): number | null;
+  clearCopiedLink(since: number): void;
   addListener(event: 'onDownload', listener: (e: DownloadEvent) => void): { remove(): void };
 };
 
@@ -82,7 +85,37 @@ export async function setCookie(url: string, cookie: string): Promise<boolean> {
   }
 }
 
+/**
+ * A link that lets someone in, on the clipboard (Android): marked, so the system's preview hides it
+ * and the app knows it again. False where there's nothing native (iOS, web), and nothing was copied.
+ */
+export function copyLink(link: string): boolean {
+  if (!native) return false;
+  try {
+    native.copyLink(link);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** When the link on the clipboard was copied (ms), or null: it's something else, or the system lets no one look now. */
+export function copiedLinkSince(): number | null {
+  try {
+    return native?.copiedLinkSince() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Empties the clipboard, if it still has the link copied then. */
+export function clearCopiedLink(since: number): void {
+  try {
+    native?.clearCopiedLink(since);
+  } catch {}
+}
+
 /** Whether cookies can be set natively here (Android). */
 export const hasNativeCookies = native != null;
 
-export default { setPins, pinWebView, takeDownloads, setCookie, hasNativeCookies };
+export default { setPins, pinWebView, takeDownloads, setCookie, hasNativeCookies, copyLink, copiedLinkSince, clearCopiedLink };

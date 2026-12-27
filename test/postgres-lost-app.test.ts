@@ -22,6 +22,7 @@ import {
 } from "vitest";
 
 import { appFile, versionOf } from "../src/server/app-files";
+import { firstNavigation } from "./helpers/first-navigation";
 
 const RENDERER = path.join(import.meta.dirname, "../src/renderer");
 const PUBLIC = path.join(RENDERER, "public");
@@ -191,7 +192,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
           true
         );
       });
-      await page.goto(origin);
+      await firstNavigation(page, origin);
       await expect
         .poll(
           async () =>
@@ -205,7 +206,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
 
     it("opens as always when nothing is lost", async () => {
       const page = await open();
-      await page.goto(origin);
+      await firstNavigation(page, origin);
       await root(page).getByText("The app, a").waitFor();
       expect(timesOf("/")).toBe(1);
       await expect(triesOf(page)).resolves.toBeNull();
@@ -219,7 +220,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
     ])("opens on its own once %s comes", async (_name, file) => {
       lost = (at) => at === file && timesOf("/") < 3;
       const page = await open();
-      await page.goto(origin);
+      await firstNavigation(page, origin);
       await root(page).getByText("The app, a").waitFor();
       expect(timesOf("/")).toBe(3);
       await expect(message(page).count()).resolves.toBe(0);
@@ -231,7 +232,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
     it("asks for the file it lost before it loads again, and not for the others", async () => {
       lost = (at) => at === "/assets/part-a.js" && !order.includes("HEAD /");
       const page = await open();
-      await page.goto(origin);
+      await firstNavigation(page, origin);
       await root(page).getByText("The app, a").waitFor();
       const after = order.slice(order.indexOf("HEAD /"));
       expect(after.slice(0, 3)).toStrictEqual([
@@ -252,7 +253,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         return at === "/assets/part-a.js";
       };
       const page = await open();
-      await page.goto(origin);
+      await firstNavigation(page, origin);
       await page.getByText("Sign in here").waitFor();
       expect(new URL(page.url()).hostname).toBe("localhost");
     });
@@ -261,7 +262,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
     // page and its bridge: the network can still lose that one.
     it("opens on its own when it loses all that the browser didn't keep", async () => {
       const page = await open();
-      await page.goto(origin);
+      await firstNavigation(page, origin);
       await root(page).getByText("The app, a").waitFor();
       lost = (at) => at !== "/" && timesOf("/") === 2;
       await page.reload();
@@ -275,7 +276,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       // The page is from just before the server moved.
       pageVersion = () => (timesOf("/") === 1 ? "a" : "b");
       const page = await open();
-      await page.goto(origin);
+      await firstNavigation(page, origin);
       await root(page).getByText("The app, b").waitFor();
       expect(timesOf("/")).toBe(2);
     });
@@ -283,7 +284,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
     it("stops after five more loads, says so, and opens when asked", async () => {
       lost = (at) => at === "/assets/part-a.js";
       const page = await open();
-      await page.goto(origin);
+      await firstNavigation(page, origin);
       await message(page).waitFor({ timeout: 60_000 });
       expect(timesOf("/")).toBe(6);
       await expect(message(page).textContent()).resolves.toContain(
@@ -293,7 +294,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       // asked. It isn't closed here: closing a tab as it loads may never end.
       const other = await page.context().newPage();
       other.setDefaultTimeout(20_000);
-      await other.goto(origin);
+      await firstNavigation(other, origin);
       await expect.poll(() => timesOf("/"), SOON).toBeGreaterThanOrEqual(8);
       lost = () => false;
       await root(other).getByText("The app, a").waitFor();
@@ -321,7 +322,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
           },
         });
       });
-      await page.goto(origin);
+      await firstNavigation(page, origin);
       await message(page)
         .getByRole("heading", { name: "Sayfa açılmadı." })
         .waitFor();
@@ -338,7 +339,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         return gone && at !== "/lost-app.js";
       };
       const page = await open({ locale: "pt-BR" });
-      await page.goto(origin);
+      await firstNavigation(page, origin);
       await message(page)
         .getByText("Esperando o servidor responder.")
         .waitFor();

@@ -10,6 +10,7 @@ import { windowNow } from '../../../../shared/quota-window'
 import { windowless, amAdmin, amOwner, browserSessions, isPersonal, myAccountOn, navigate, setMyName, setViewMode, sharesConnectors, teamMode, toast, updateSettings, useStore, vaultLogins, youPerson } from '../../store'
 import { useMyDevices } from '../../use-my-devices'
 import { radioKeys } from '../../radio-keys'
+import { canSignOut, signOutHere } from '../../sign-out-here'
 import { message as errorText } from '../Invite'
 import { Toggle } from '../Pages'
 import { UsageToggle } from '../UsageSetting'
@@ -24,6 +25,7 @@ import { useMyPicture, useWorkspacePicture } from '../PersonPicture'
 import { WorkspaceMark } from '../Workspaces'
 import { SharedDevicesSheet, deviceName } from './team/SharedDevices'
 import { useSheetFocus } from './use-sheet-focus'
+import { EditRow } from './EditRow'
 
 function Row({ icon, color, title, sub, right, onClick }: { icon: IconName; color: string; title: string; sub?: string; right?: ReactNode; onClick?: () => void }): ReactNode {
   const body = (
@@ -48,49 +50,10 @@ function Row({ icon, color, title, sub, right, onClick }: { icon: IconName; colo
   )
 }
 
-// What the team calls you: the name and a chevron; a tap turns it into a field, Enter or leaving keeps it.
+// What the team calls you.
 function NameRow(): ReactNode {
   const name = useStore((s) => s.settings.workspaceName)
-  const [editing, setEditing] = useState(false)
-  const [text, setText] = useState(name)
-  const keep = (): void => {
-    setEditing(false)
-    if (text.trim() && text.trim() !== name) updateSettings({ workspaceName: text.trim() })
-    else setText(name)
-  }
-  const body = (
-    <>
-      <span className="lv-set__icon" style={{ background: '#8e8e93' }}>
-        <Icon name="user" size={16} />
-      </span>
-      <span className="lv-set__text">{L('ui.leve.leveSettings.whatTheTeamCallsYou')}</span>
-    </>
-  )
-  if (editing)
-    return (
-      <div className="lv-set__row">
-        {body}
-        <input
-          className="lv-set__input"
-          autoFocus
-          aria-label={L('ui.leve.leveSettings.whatTheTeamCallsYou')}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={keep}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') keep()
-            if (e.key === 'Escape') (setText(name), setEditing(false))
-          }}
-        />
-      </div>
-    )
-  return (
-    <button className="lv-set__row" onClick={() => (setText(name), setEditing(true))}>
-      {body}
-      <span className="lv-set__value">{name}</span>
-      <Icon name="chevron" size={13} />
-    </button>
-  )
+  return <EditRow icon="user" color="#8e8e93" title={L('ui.leve.leveSettings.whatTheTeamCallsYou')} value={name} save={(text) => updateSettings({ workspaceName: text })} />
 }
 
 // The app's language, and the one the team answers in: the system's own menu over the value.
@@ -344,54 +307,6 @@ function FullSheet({ onClose }: { onClose: () => void }): ReactNode {
 
 // ---------- with a team ----------
 
-// A name and a chevron; a tap turns it into a field, Enter or leaving keeps it.
-function EditRow({ icon, color, title, sub, value, empty, save }: { icon: IconName; color: string; title: string; sub?: string; value: string; empty?: string; save: (text: string) => void }): ReactNode {
-  const [editing, setEditing] = useState(false)
-  const [text, setText] = useState(value)
-  const keep = (): void => {
-    setEditing(false)
-    if (text.trim() && text.trim() !== value) save(text.trim())
-    else setText(value)
-  }
-  const body = (
-    <>
-      <span className="lv-set__icon" style={{ background: color }}>
-        <Icon name={icon} size={16} />
-      </span>
-      <span className="lv-set__text">
-        <span>{title}</span>
-        {sub && <span className="lv-muted lv-small">{sub}</span>}
-      </span>
-    </>
-  )
-  if (editing)
-    return (
-      <div className="lv-set__row">
-        {body}
-        <input
-          className="lv-set__input"
-          autoFocus
-          aria-label={title}
-          value={text}
-          maxLength={60}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={keep}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') keep()
-            if (e.key === 'Escape') (setText(value), setEditing(false))
-          }}
-        />
-      </div>
-    )
-  return (
-    <button className="lv-set__row" onClick={() => (setText(value), setEditing(true))}>
-      {body}
-      <span className="lv-set__value">{value || empty}</span>
-      <Icon name="chevron" size={13} />
-    </button>
-  )
-}
-
 function TeamGroup({ title, lead, only, note, children }: { title: string; lead: string; only?: boolean; note?: string; children: ReactNode }): ReactNode {
   return (
     <section className="lv-set lvt-set">
@@ -470,6 +385,7 @@ function TeamSettings(): ReactNode {
         {!admin && <Row icon="key" color="#6e6e73" title={L('ui.leve.leveSettings.savedLogins')} sub={L('ui.leve.leveSettings.yoursSoTheTeamSignsInToSites')} right={logins?.mine ? <span className="lv-set__value">{logins.mine}</span> : undefined} onClick={openLogins} />}
         <SignedInRow />
         <Row icon="layers" color="var(--text)" title={L('ui.leve.leveSettings.howItLooks')} sub={L('ui.leve.leveSettings.simpleWithoutTheTechnical')} right={<span className="lv-set__value">{L('ui.leve.leveSettings.simple')}</span>} onClick={() => setAsk(true)} />
+        {canSignOut() && <Row icon="exit" color="#48484d" title={L('ui.account.signOut2')} sub={L('ui.signOut.onlyThisDevice')} onClick={signOutHere} />}
       </TeamGroup>
 
       {admin && (

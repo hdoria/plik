@@ -73,6 +73,8 @@ describe("what is not saved on an agent's page", () => {
       look: { ...page.fieldsOf(agent).look, color: "teal" },
       name: "Front",
       role: "Greets",
+      "service:s1": "none",
+      "service:s2": "write",
       "skill:k1": false,
       webSearch: true,
       wiki: "read",
@@ -245,7 +247,7 @@ describe("what is not saved on an agent's page", () => {
       KEY,
       written.replace(
         '{"name":"Front"}',
-        '{"channel:c1":"on","effort":"extreme","look":"blue","name":3,"role":"Ok","skill:k1":null,"webSearch":"on"}'
+        '{"channel:c1":"on","effort":"extreme","look":"blue","name":3,"role":"Ok","service:s1":true,"service:s2":"everything","skill:k1":null,"skill:k2":"read","webSearch":"on"}'
       )
     );
     await reload();

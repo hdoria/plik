@@ -472,7 +472,7 @@ export interface PhoneSharedInviteDesk {
     ended: string | null;
     link: PhoneSharedInvite | null;
   } | null;
-  turnOff: (link: PhoneSharedInvite) => Promise<void>;
+  turnOff: (link: PhoneSharedInvite) => Promise<string | null>;
 }
 
 /** What the server says to someone coming in by an invite. */

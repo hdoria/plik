@@ -26,9 +26,11 @@ Como configurar está em [E-mail](../server.md#signing-in-by-email). O app está
 - **O histórico da equipe registra que a pessoa confirmou ou trocou o e-mail, sem o endereço.**
 - Suspender uma conta mantém o e-mail dela reservado. Remover libera. Restaurar uma cópia apaga todos, porque a cópia pode ter um endereço que a pessoa já trocou por ter perdido a caixa.
 
-**O convite sai por e-mail** quando ele tem um endereço e a instalação tem `TUCANO_URL`. A mensagem diz o nome do produto, onde entrar e que um código vai chegar ali. Ela não leva o link do convite: quem recebe a mensagem entra pelo endereço do PopOS, com o código. Também não diz quem convidou, o papel nem nada que alguém digitou: quem convida escolhe o destinatário, e um texto livre viraria spam em nome da empresa. Sem `TUCANO_URL`, ou com um endereço que só abre no próprio servidor (`127.0.0.1`, que o `docker-compose.yml` preenche, ou `localhost`), só o link existe, como antes. O link continua aparecendo para quem convida, com ou sem e-mail.
+**O convite sai por e-mail** quando ele tem um endereço e a instalação tem `TUCANO_URL`. Desde 26/12/2026, a mensagem leva o link do convite, o mesmo que o painel mostra a quem convida. **O link sozinho não deixa ninguém entrar**: quem o abre ainda precisa do código, que só vai para o endereço do convite. A mensagem diz o nome do produto, o que a página vai pedir e o que fazer quando o link não vale mais. Ela não diz quem convidou, o papel nem nada que alguém digitou: quem convida escolhe o destinatário, e um texto livre viraria spam em nome da empresa. Sem `TUCANO_URL`, ou com um endereço que só abre no próprio servidor (`127.0.0.1`, que o `docker-compose.yml` preenche, ou `localhost`), só o link existe, como antes. O link continua aparecendo para quem convida, com ou sem e-mail.
 
-A lista de convites diz se a mensagem está saindo, se saiu ou se não deu para confirmar o envio. "Saiu" quer dizer que o servidor de e-mail aceitou, e não que alguém leu. "Envio não confirmado" vale para a que foi recusada, para a que o PopOS desistiu de mandar e para a que pode ter chegado: o servidor de e-mail às vezes aceita a mensagem e cai antes de responder. Gerar outro link manda de novo e cancela o anterior. A mensagem só vai se o convite ainda valer na hora do envio: cancelado, usado, vencido ou de um endereço que já é de alguém, ela é descartada. Cancelar, renovar ou usar o convite apaga a mensagem que ainda espera, e o endereço com ela.
+A lista de convites diz se a mensagem está saindo, se saiu ou se não deu para confirmar o envio. "Saiu" quer dizer que o servidor de e-mail aceitou, e não que alguém leu. "Envio não confirmado" vale para a que foi recusada, para a que o PopOS desistiu de mandar e para a que pode ter chegado: o servidor de e-mail às vezes aceita a mensagem e cai antes de responder. Gerar outro link manda de novo e cancela o anterior. A mensagem só vai se o convite ainda valer na hora do envio: cancelado, usado, vencido ou de um endereço que já é de alguém, ela é descartada. Cancelar, renovar ou usar o convite apaga a mensagem que ainda espera, e com ela o endereço e o código do link.
+
+Até 26/12/2026 a mensagem levava só o endereço do PopOS, e a pessoa digitava o e-mail na entrada. Quem recebeu uma dessas continua entrando por ela. A que já estava na fila quando o servidor foi atualizado não tem o link, porque o banco só guarda o hash do código dele, e sai com o texto antigo.
 
 Quem convida é avisado se o endereço já é de alguém da equipe. Isso conta a quem pode convidar que aquele endereço tem conta. Aceitamos, porque a alternativa é um convite que nunca vai funcionar e ninguém sabe por quê. A página pública não conta nada disso.
 
@@ -36,6 +38,11 @@ Quem convida é avisado se o endereço já é de alguém da equipe. Isso conta a
 
 Quem abre o link de um convite com endereço lê quem convidou, com que papel entra e para onde o código vai. Depois recebe o código, diz o nome, que já vem preenchido quando o convite tem um, e entra.
 
+- **O link do e-mail e o copiado do painel são o mesmo**, montados pela mesma função (`invitePageLink`). Gerar outro link, cancelar ou usar o convite acaba com os dois.
+- **Abrir o link não faz nada.** Não gasta o convite, não manda o código e não conta como tentativa errada. Leitores de e-mail e antivírus abrem links sozinhos. Só o botão manda o código.
+- **O convite que acabou diz a mesma coisa em todos os casos**: que foi usado, passou de 7 dias ou foi cancelado. A página não diz qual, porque dizer que foi usado contaria, a quem só tem o link encaminhado, que o endereço é de alguém daqui. Quem já entrou encontra ali o botão para entrar com o e-mail, ou para abrir o PopOS, se ainda está conectado naquele navegador.
+- **Um link que já foi de um convite daqui não conta como palpite**, mesmo depois que ele acaba. As pessoas voltam à mensagem para abrir o PopOS, e um escritório inteiro divide um endereço de rede: 20 cliques em 10 minutos fechariam a página para quem ainda vai aceitar o seu. Um código inventado continua contando.
+- **O código do link nunca termina em `-` nem em `_`.** Alguns apps de e-mail e de conversa deixam o último sinal fora do link.
 - **O código só vai para o endereço do convite.** Não há campo para digitar outro. Um endereço mandado junto no pedido é ignorado.
 - **A página não diz o endereço inteiro.** Quem tem só o link vê `d•••@example.com`: a primeira letra e o domínio. Um nome de até duas letras não mostra nenhuma. Se o endereço não for o da pessoa, a página diz para pedir outro convite a quem a chamou.
 - **Pelo link, o convite é sempre o do link**, mesmo que haja um mais novo para o mesmo endereço. Se ele for cancelado, renovado, vencer ou for usado no meio do caminho, nada é criado, e a tela diz que ele não vale mais.
@@ -43,7 +50,7 @@ Quem abre o link de um convite com endereço lê quem convidou, com que papel en
 - **Cada rede tem uma conta à parte para cada convite**, na tabela de [Os limites](#os-limites). Ela não se mistura com a do e-mail digitado na entrada, porque a página não diz o endereço inteiro. O total por e-mail continua somando os dois caminhos, porque é ele que protege a caixa da pessoa.
 - **Um app que não conhece o código** pede o nome e manda o link. O servidor responde com uma frase que manda abrir o convite no navegador. O convite não é gasto e a resposta não conta como tentativa errada. Os apps de computador e de celular anteriores a esta regra estão nesse caso.
 - **Se a resposta do último passo se perde no celular**, a pessoa pode já ter entrado, e o convite não vale mais. O app só conhece parte do endereço. Então ele pede o e-mail inteiro e manda o código sem o convite, como em qualquer entrada por e-mail: se a conta existe, o código a abre.
-- **Sem envio de e-mail nada muda**: o link pede só o nome. O mesmo vale para um convite sem endereço, até ele vencer. Se a instalação deixa de enviar e-mail, os convites abertos voltam a pedir só o nome. Por isso a documentação manda cancelá-los antes, e a janela de convidar diz, sem envio de e-mail, que quem abrir o link entra só com o nome.
+- **Sem envio de e-mail nada muda**: o link pede só o nome. O mesmo vale para um convite sem endereço, até ele vencer. Se a instalação deixa de enviar e-mail, os convites abertos voltam a pedir só o nome. Isso inclui os links que já foram por e-mail, e quem recebeu a mensagem encaminhada também entraria. Por isso a documentação manda cancelá-los antes, e a janela de convidar diz, sem envio de e-mail, que quem abrir o link entra só com o nome.
 
 O servidor diz tudo isso a um app em JSON. `GET /?invite=<código>` traz `codeTo`, com o endereço em parte, quando o convite pede o código. O app manda `do: "email"` com `invite`, sem `email`, para `POST /sign-in`, e segue com o código e o nome como em qualquer entrada por e-mail.
 
@@ -91,7 +98,7 @@ A mensagem fica no PostgreSQL até sair, então sobrevive a um reinício. São a
 
 Saem até 4 mensagens ao mesmo tempo, os códigos antes dos convites. Os convites ocupam no máximo 3 desses lugares, porque um código vale só 10 minutos: com um servidor de e-mail lento, muitos convites de uma vez não podem segurar a entrada de ninguém.
 
-Para poder reenviar, a fila precisa do código, e não só do HMAC. Ele fica cifrado com a chave do servidor, e a linha sai do banco assim que a mensagem é entregue, desiste ou vence. A outra opção era sortear outro código a cada tentativa. Ela deixaria duas mensagens com códigos diferentes na caixa da pessoa quando o servidor de e-mail aceita a mensagem e cai antes de responder.
+Para poder reenviar, a fila precisa do código, e não só do HMAC. Ele fica cifrado com a chave do servidor, e a linha sai do banco assim que a mensagem é entregue, desiste ou vence. O código do link de um convite espera na fila do mesmo jeito, e some também quando o convite é usado, cancelado ou renovado. A outra opção era sortear outro código a cada tentativa. Ela deixaria duas mensagens com códigos diferentes na caixa da pessoa quando o servidor de e-mail aceita a mensagem e cai antes de responder.
 
 Quando o servidor de e-mail recusa ou não responde, fica sabendo quem está confirmando o próprio endereço, nas configurações, já dentro da conta. A tela diz que não deu para confirmar o envio, sem o motivo técnico, e volta ao normal se uma nova tentativa der certo. Ela não afirma que o código não saiu: o servidor de e-mail pode ter aceitado a mensagem e caído antes de responder, e o código que chegar vale até vencer ou até outro ser pedido. A página de entrada não diz nada: contar que o envio falhou contaria que o endereço tem conta. No convite, a lista diz o mesmo a quem pode convidar, que já vê o endereço.
 
@@ -135,7 +142,7 @@ O app nunca gasta um código que veio de fora sem mostrar o endereço numa caixa
 
 ## O que foi descartado
 
-- **Link no e-mail em vez de código.** Leitores de e-mail e antivírus abrem links sozinhos, e o link abre no navegador do celular quando a pessoa está no computador. Um código também evita ensinar a clicar em links que pedem para entrar.
+- **Link no e-mail em vez de código.** Leitores de e-mail e antivírus abrem links sozinhos, e o link abre no navegador do celular quando a pessoa está no computador. O link que o e-mail do convite leva desde 26/12/2026 não é isso: ele só abre a página do convite, e o código continua obrigatório. A mensagem de quem já tem conta continua levando só o código, para não ensinar a clicar em links que pedem para entrar.
 - **Endereço de e-mail escrito pelo administrador em contas existentes.** Vira tomada de conta.
 - **Servidor de e-mail próprio ou a conta do Tucano.** O PopOS não manda nada por serviço de outros. `TUCANO_ACCOUNT` não é usada.
 - **Limites em memória.** Um reinício os zeraria.
@@ -145,6 +152,7 @@ O app nunca gasta um código que veio de fora sem mostrar o endereço numa caixa
 
 - A migração 62 impede a volta a uma imagem anterior sem restaurar uma cópia.
 - Quem controla a caixa de e-mail entra como a pessoa. É o preço de não ter senha, e vale também para o domínio inteiro da empresa.
+- Quem recebe a mensagem de um convite encaminhada lê, na página, quem convidou, o papel e parte do endereço, como quem recebe o link copiado. Não entra.
 - Quem controla o servidor SMTP lê os códigos. Por isso o TLS é obrigatório fora da própria máquina, e uma restauração não traz a configuração de SMTP da cópia: ela nomeia as variáveis para o administrador pôr de volta.
 - Atrás de um proxy, o servidor precisa de `TUCANO_TRUST_PROXY=1`. Sem isso, todos contam como uma rede só. O `new-client` já configura.
 - A migração 68 também impede a volta. Uma instalação que já tem SMTP e `TUCANO_URL` passa a mandar os convites por e-mail ao atualizar.

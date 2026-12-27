@@ -7,8 +7,8 @@ import { Pairing } from './Pairing'
 
 export type InviteRole = 'member' | 'admin'
 
-/** How much of each field the server's page takes (PeopleRoles.tsx). */
-export const INVITE_LIMITS = { name: 60, about: 200, email: 254 } as const
+/** How much of each field the server's page takes (PeopleRoles.tsx), and how long a copied link stays on the clipboard. */
+export const INVITE_LIMITS = { name: 60, about: 200, email: 254, copiedMinutes: 10 } as const
 
 /** What this person may do about invites (src/shared/people-view.ts), from `myAccess`. */
 export class InviteRights {
