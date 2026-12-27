@@ -75,13 +75,15 @@ describe("what the app says at the door", () => {
 
 describe("what it takes from the answers", () => {
   it.each([
-    [{ owner: "Ana", shared: true }, "stopped"],
-    [{ owner: "Ana", role: "member" }, null],
-    [{ owner: "Ana" }, null],
-  ])("of the link: %o", async (body, shared) => {
+    [{ owner: "Ana", shared: true }, "stopped", null],
+    [{ owner: "Ana", role: "member" }, null, null],
+    // An invite for one that was used, cancelled or is past its time.
+    [{ owner: "Ana" }, null, "stopped"],
+    [{ codeTo: "r•••@example.com", owner: "Ana" }, null, "stopped"],
+  ] as const)("of the link: %o", async (body, shared, own) => {
     const info = await door(200, body).at.read();
     expect(info).toStrictEqual(
-      new Pairing.InviteInfo("Ana", null, shared as null)
+      new Pairing.InviteInfo("Ana", null, shared, own)
     );
   });
 

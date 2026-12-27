@@ -49,9 +49,20 @@ export interface ServeOptions {
   url: URL;
 }
 
+// Who asked for an environment and has none yet.
+interface Asker {
+  env: string;
+  // At a box right now, so it wants no other.
+  isTrying: boolean;
+  kind: BoxKind;
+  network: boolean;
+}
+
 // A box that has just ended takes some seconds to come back.
 const OPEN_MS = 25_000;
 const AGAIN_MS = 500;
+// For what starts with the link, or was ended when it did, to be there.
+const BACK_MS = 5000;
 const CALL_MS = 60_000;
 const REACH_MS = 15_000;
 // For how long an answer is said again. Longer than the server may take to see
@@ -82,6 +93,8 @@ const letsOut = async (out: AnyOut, env: string): Promise<boolean> => {
 };
 
 class Link {
+  // In the order they came.
+  private readonly askers = new Set<Asker>();
   private readonly envs = new Map<string, AnyBox>();
   private readonly found = new Map<AnyBox, string>();
   // The jobs of the last answer it heard, by id.
@@ -290,28 +303,66 @@ class Link {
 
   // ---------- the boxes ----------
 
-  private async open({
-    env,
-    kind,
-    lifeMs,
-    network,
-  }: Job & { op: "open" }): Promise<void> {
-    const until = Date.now() + (this.o.times?.openMs ?? OPEN_MS);
-    if (network === true && !this.hasOut(kind)) {
+  private async open(job: Job & { op: "open" }): Promise<void> {
+    const { env, kind, lifeMs, network = false } = job;
+    if (network && !this.hasOut(kind)) {
       throw new JobError("away");
     }
+    const asker = { env, isTrying: false, kind, network };
+    this.askers.add(asker);
+    try {
+      await this.opened(asker, lifeMs);
+    } finally {
+      this.askers.delete(asker);
+    }
+  }
+
+  // A box goes to who came first among those who can use it now. Who asked for a
+  // network can only once its way out is ready. Meanwhile the box goes to who
+  // needs none and leaves its way out as it was, so nobody is passed over for
+  // good. Without an order, who lets go of a box could take it again each time,
+  // before who waits looks.
+  private isFirst({ env, kind }: Asker, isReady: boolean): boolean {
+    const first = [...this.askers].find(
+      (one) => one.kind === kind && !one.isTrying && (isReady || !one.network)
+    );
+    return first?.env === env;
+  }
+
+  // Whether this box is for this one, and for nobody who came before.
+  private async isFor(asker: Asker, box: AnyBox): Promise<boolean> {
+    // Nobody before it could use one, whatever its way out says.
+    if (!asker.network && this.isFirst(asker, true)) {
+      return true;
+    }
+    const isReady = (await this.outOf(box)?.isReady()) === true;
+    return this.isFirst(asker, isReady);
+  }
+
+  private async opened(asker: Asker, lifeMs: number): Promise<void> {
+    const { env, kind, network } = asker;
+    const until = Date.now() + (this.o.times?.openMs ?? OPEN_MS);
+    // Or the server gave up on it.
+    const isOver = (): boolean =>
+      Date.now() >= until || !this.hold.has(env) || this.o.signal.aborted;
     let refused = 0;
     do {
-      const free = this.free(kind, network === true);
+      const free = this.free(kind, network);
       refused = 0;
       for (const box of free) {
+        // It waits here, and takes no box from the others.
         // oxlint-disable-next-line no-await-in-loop -- one box after the other
-        const got = await this.tried(box, {
-          env,
-          lifeMs,
-          network: network === true,
-          until,
-        });
+        const isFor = await this.isFor(asker, box);
+        if (isOver()) {
+          break;
+        }
+        if (!isFor) {
+          continue;
+        }
+        asker.isTrying = true;
+        // oxlint-disable-next-line no-await-in-loop -- one box after the other
+        const got = await this.tried(box, { env, lifeMs, network });
+        asker.isTrying = false;
         if (got === "open") {
           return;
         }
@@ -322,7 +373,7 @@ class Link {
       }
       // oxlint-disable-next-line no-await-in-loop -- as above
       await this.rest(AGAIN_MS);
-    } while (Date.now() < until && !this.o.signal.aborted);
+    } while (!isOver());
     const busy = [...this.envs.values()].some((box) => box.kind === kind);
     throw new JobError(busy ? "taken" : "away");
   }
@@ -358,9 +409,9 @@ class Link {
 
   private async tried(
     box: AnyBox,
-    o: { env: string; lifeMs: number; network: boolean; until: number }
+    o: { env: string; lifeMs: number; network: boolean }
   ): Promise<"no" | "open" | "unsafe"> {
-    const { env, lifeMs, network, until } = o;
+    const { env, lifeMs, network } = o;
     // Another job took it while this one was at the box before.
     if (this.using.has(box)) {
       return "no";
@@ -385,44 +436,25 @@ class Link {
       throw new JobError("not-open");
     }
     // After the check, which finds the box as closed as any other.
-    if (network && !(await this.letOut(box, env, until))) {
+    if (network && !(await this.letOut(box, env))) {
       this.end(env);
       return "no";
     }
     return "open";
   }
 
-  // As the box, the way out takes some seconds to come back. One that doesn't in
-  // half the time there is leaves the rest of it to another box's.
-  private async letOut(
-    box: AnyBox,
-    env: string,
-    until: number
-  ): Promise<boolean> {
+  private async letOut(box: AnyBox, env: string): Promise<boolean> {
     const out = this.outOf(box);
-    if (out === undefined) {
-      return false;
+    const isOut = out !== undefined && (await letsOut(out, env));
+    // The environment ended meanwhile.
+    if (this.envs.get(env) !== box) {
+      out?.close(env);
+      throw new JobError("not-open");
     }
-    const last = Date.now() + (until - Date.now()) / 2;
-    for (;;) {
-      // oxlint-disable-next-line no-await-in-loop -- one try after the other
-      const there = await letsOut(out, env);
-      // The environment ended meanwhile.
-      if (this.envs.get(env) !== box) {
-        out.close(env);
-        throw new JobError("not-open");
-      }
-      if (there) {
-        this.ways.set(env, this.wayOut(box, out, env));
-        return true;
-      }
-      if (Date.now() >= last) {
-        this.leads(out, false);
-        return false;
-      }
-      // oxlint-disable-next-line no-await-in-loop -- as above
-      await this.rest(AGAIN_MS);
+    if (isOut) {
+      this.ways.set(env, this.wayOut(box, out, env));
     }
+    return isOut;
   }
 
   private wayOut(box: AnyBox, out: AnyOut, env: string): WayOut {
@@ -503,25 +535,32 @@ class Link {
     ]);
   }
 
-  // Each one, in use or not. One that was there may only be coming back.
+  // Each one, in use or not. One that was there may only be coming back, and one
+  // that was just ended is.
   private async lookOut(out: AnyOut): Promise<void> {
     if (this.o.refused === undefined) {
-      if ((await out.isThere()) && !this.warned) {
+      const isThere = await out.isThere();
+      // It serves nobody here, but it may have before.
+      await out.renewed();
+      if (isThere && !this.warned) {
         this.warned = true;
         this.o.say(UNNAMED);
       }
       return;
     }
-    const was = this.leading.has(out);
-    const until = was
-      ? Date.now() + (this.o.times?.openMs ?? OPEN_MS)
-      : Date.now();
-    let is = await out.isThere();
+    const isRenewed = await out.renewed();
+    let is = isRenewed && (await out.isThere());
+    const { openMs = OPEN_MS } = this.o.times ?? {};
+    let comesMs = isRenewed ? BACK_MS : 0;
+    if (this.leading.has(out)) {
+      comesMs = openMs;
+    }
+    const until = Date.now() + comesMs;
     while (!is && Date.now() < until && !this.o.signal.aborted) {
       // oxlint-disable-next-line no-await-in-loop -- one try after the other
       await this.rest(AGAIN_MS);
       // oxlint-disable-next-line no-await-in-loop -- as above
-      is = await out.isThere();
+      is = (await out.renewed()) && (await out.isThere());
     }
     this.leads(out, is);
   }
@@ -536,9 +575,13 @@ class Link {
   }
 
   private async keepLooking(): Promise<void> {
+    const { lookMs = LOOK_MS } = this.o.times ?? {};
+    // What starts together with the link may not have been there yet.
+    let pause = Math.min(lookMs, BACK_MS);
     while (!this.o.signal.aborted) {
       // oxlint-disable-next-line no-await-in-loop -- one look after the other
-      await this.rest(this.o.times?.lookMs ?? LOOK_MS);
+      await this.rest(pause);
+      pause = lookMs;
       if (!this.o.signal.aborted) {
         // oxlint-disable-next-line no-await-in-loop -- as above
         await this.look();

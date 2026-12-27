@@ -54,6 +54,17 @@ const pdfOf = (pages: string[][]): Buffer => {
 const sheetTime = (hours: number, minutes: number, day = Date.UTC(1899, 11, 30)): Date => new Date(day + (hours * 60 + minutes) * 60_000)
 
 describe('reading files and links', () => {
+  it('reads a CSV and a text saved in the letters of Windows, and leaves UTF-8 as it is', async () => {
+    const csv = 'Região;Situação\nSão Paulo;não'
+    const table = '| Região | Situação |\n| --- | --- |\n| São Paulo | não |'
+    await expect(extractFile('a.csv', Buffer.from(csv, 'latin1'))).resolves.toBe(table)
+    await expect(extractFile('a.csv', Buffer.from(csv))).resolves.toBe(table)
+    await expect(extractFile('a.txt', Buffer.from([0x93, 0xe0, 0x94, 0x80]))).resolves.toBe('“à”€')
+    await expect(extractFile('a.txt', Buffer.from([0x49, 0xfe, 0xfd, 0x6b, 0x20, 0xdd, 0xe7]))).resolves.toBe('Işık İç')
+    // One broken character doesn't make the others into something else.
+    await expect(extractFile('a.txt', Buffer.concat([Buffer.from('São '), Buffer.from([0xff])]))).resolves.toBe('São \uFFFD')
+  })
+
   it('keeps readable public pages and refuses binary and unlabelled downloads', async () => {
     const page = (type: string) => extractPublicPage('https://example.com/notes', async () =>
       new Response('A plain text source', { headers: { 'content-type': type } }))

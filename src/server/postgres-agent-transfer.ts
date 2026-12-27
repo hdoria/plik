@@ -1,5 +1,6 @@
-// exportAgents, previewAgentFile and importAgentFile: agents and their skills in
-// a file that goes from one installation to another
+// exportAgents, previewAgentFile and importAgentFile: agents, their skills and,
+// when asked, their routines and channels, in a file that goes from one
+// installation to another
 // (src/core/postgres/agent-transfer.ts).
 import type { Pool } from "pg";
 
@@ -20,25 +21,39 @@ const checked = <M extends Method>(method: M, params: unknown): Params<M> => {
 };
 
 export function serveAgentTransfer(
-  pages: Pick<PostgresChatPages, "register" | "tell">,
+  pages: Pick<PostgresChatPages, "register" | "tell"> & {
+    chat: Pick<PostgresChatPages["chat"], "announce">;
+  },
   pool: Pool,
   agents: PostgresAgents
 ): void {
-  const files = new AgentTransfer(pool, agents, () => {
-    pages.tell({ type: "skills_changed" });
+  const files = new AgentTransfer(pool, agents, {
+    announce: (out, conversationId) => {
+      pages.chat.announce(out, conversationId);
+    },
+    routinesChanged: (personId) => {
+      pages.tell({ type: "routines_changed" }, personId);
+    },
+    skillsChanged: () => {
+      pages.tell({ type: "skills_changed" });
+    },
   });
-  pages.register(
-    "exportAgents",
-    async ({ params, person }) =>
-      await files.export(person.id, checked("exportAgents", params).agentIds)
-  );
-  pages.register(
-    "previewAgentFile",
-    async ({ params, person }) =>
-      await files.preview(person.id, checked("previewAgentFile", params).text)
-  );
+  pages.register("exportAgents", async ({ params, person }) => {
+    const asked = checked("exportAgents", params);
+    return await files.export(person.id, asked.agentIds, {
+      channels: asked.channels === true,
+      routines: asked.routines === true,
+    });
+  });
+  pages.register("previewAgentFile", async ({ params, person }) => {
+    const { text, whole } = checked("previewAgentFile", params);
+    return await files.preview(person.id, text, whole === true);
+  });
   pages.register("importAgentFile", async ({ params, person }) => {
-    const { clientId, text } = checked("importAgentFile", params);
-    return await files.import(person.id, text, clientId ?? undefined);
+    const { clientId, text, whole } = checked("importAgentFile", params);
+    return await files.import(person.id, text, {
+      ...(typeof clientId === "string" ? { clientId } : {}),
+      whole: whole === true,
+    });
   });
 }

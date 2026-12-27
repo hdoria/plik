@@ -24,6 +24,7 @@ import { onPostgres, serves } from '../served'
 import { useChoice, useNextKeeper, usePeopleChoice, useSwitch, useText } from '../channel-choice'
 import { call } from '../rpc'
 import { radioKeys } from '../radio-keys'
+import { ownClick } from '../repeat-click'
 import { answerQuestion, confirmDialog, onQuestion, questionNow } from '../confirm'
 import type { Ask } from '../confirm'
 import type { MessageHit, Person } from '../../../shared/types'
@@ -80,7 +81,7 @@ function ConfirmBody({ ask }: { ask: Ask }): ReactNode {
         <button className="btn btn--ghost btn--sm" autoFocus={ask.danger && !ask.typeToConfirm} onClick={() => answer(false)}>
           {L('ui.dialogs.cancel')}
         </button>
-        <button className={`btn btn--sm ${ask.danger ? 'btn--danger' : 'btn--primary'}`} autoFocus={!ask.danger} disabled={blocked} onClick={() => answer(true)}>
+        <button className={`btn btn--sm ${ask.danger ? 'btn--danger' : 'btn--primary'}`} autoFocus={!ask.danger} disabled={blocked} onClick={ownClick(() => answer(true))}>
           {ask.confirm}
         </button>
       </footer>
@@ -90,6 +91,7 @@ function ConfirmBody({ ask }: { ask: Ask }): ReactNode {
 
 function DialogBody(): ReactNode {
   const dialog = useStore((s) => s.dialog)
+  const dialogAsks = useStore((s) => s.dialogAsks)
   const conv = useStore((s) => (s.dialog && 'id' in s.dialog ? s.conversations.find((c) => c.id === (s.dialog as { id: string }).id) : undefined))
   const close = (): void => openDialog(null)
   if (dialog?.kind === 'workspaces') {
@@ -99,7 +101,8 @@ function DialogBody(): ReactNode {
     return <WorkspaceManager onClose={copy ? () => openDialog({ kind: 'workspaces', edit: copy }) : close} create={dialog.create} copy={copy} />
   }
   if (dialog?.kind === 'shortcuts') return <Shortcuts onClose={close} />
-  if (dialog?.kind === 'search') return <Search key={dialog.conversationId} conversationId={dialog.conversationId} onClose={close} />
+  // Each time it is asked for, it starts over, also in the same conversation: its limit may have been taken off.
+  if (dialog?.kind === 'search') return <Search key={dialogAsks} conversationId={dialog.conversationId} onClose={close} />
   if (dialog?.kind === 'archived') return <Archived onClose={close} />
   if (dialog?.kind === 'oauth') return <OAuthDialog id={dialog.id} url={dialog.url} onClose={close} />
   if (dialog?.kind === 'feedback') return <FeedbackDialog {...(dialog.image ? { image: dialog.image } : {})} {...(dialog.draft ? { draft: dialog.draft } : {})} {...(dialog.from ? { from: dialog.from } : {})} onClose={close} />

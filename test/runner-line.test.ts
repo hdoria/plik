@@ -28,6 +28,7 @@ import {
 import { answerRunner } from "../src/server/runner-door.ts";
 import { FakeBox } from "./helpers/fake-box";
 import { wayOutFor } from "./helpers/runner-way-out.ts";
+import type { Behind } from "./helpers/runner-way-out.ts";
 
 const keyOf = (letter: string): string => `popos-runner-${letter.repeat(43)}`;
 const KEY = keyOf("a");
@@ -79,6 +80,21 @@ const headersOf = (type = "application/json"): Record<string, string> => ({
   [WIRE.who]: "mine",
 });
 
+// None of them is ready until the test says so.
+const cooking = (outs: Out[]): { ready: () => void } => {
+  const waits = outs.map((out) =>
+    vi.spyOn(out, "isReady").mockResolvedValue(false)
+  );
+  return {
+    ready: () => {
+      for (const wait of waits) {
+        wait.mockRestore();
+      }
+    },
+  };
+};
+const noPort: Reach = async () => await Promise.resolve("port");
+
 describe("a runner connected to a server", () => {
   let runners: Runners;
   let server: Server;
@@ -94,6 +110,8 @@ describe("a runner connected to a server", () => {
   let missed: number;
   const stops: { done: Promise<void>; stop: AbortController }[] = [];
   const closes: (() => void)[] = [];
+  // Whoever ends each way out.
+  const enders: Behind[] = [];
 
   const post = async (
     path: string,
@@ -154,6 +172,7 @@ describe("a runner connected to a server", () => {
       boxes.map(async ({ name }) => await wayOutFor(name))
     );
     closes.push(...made.map(({ close }) => close));
+    enders.push(...made.map(({ ender }) => ender));
     return made.map(({ out }) => out);
   };
   const reaching = async (
@@ -223,6 +242,7 @@ describe("a runner connected to a server", () => {
         await done;
       })
     );
+    enders.length = 0;
     for (const close of closes.splice(0)) {
       close();
     }
@@ -1046,21 +1066,303 @@ describe("a runner connected to a server", () => {
       });
     });
 
-    it("waits for a way out that is coming back", async () => {
+    it("waits for a way out that is coming back, and keeps no box from the others", async () => {
+      const outs = await ways();
+      const { ready } = cooking(outs);
+      start(boxes, KEY, { outs });
+      const line = await connected();
+      const request = { ...open("net"), network: true } as const;
+      const waiting = line.ask(request, "code", { ms: 5000, reach: noPort });
+      await ask(line, open("one"));
+      const { ran } = await ask(line, run("one", "still here"));
+      expect(ran?.stdout).toBe("still here");
+      line.close("one");
+      // The two checks, and the one that asked for no network.
+      expect(boxes.flatMap(({ opened }) => opened)).toHaveLength(3);
+      ready();
+      await waiting;
+      const box = boxes.find(({ env }) => env === "net");
+      await expect(box?.wants("example.com:22")).resolves.toBe("403");
+      expect(boxes.flatMap(({ opened }) => opened)).toHaveLength(4);
+    });
+
+    it.each([
+      ["one of those who wait for it", false, "403"],
+      ["who needs no network and came right then", true, undefined],
+    ])(
+      "gives a box to %s, and the others wait no longer than they would",
+      async (_who, plain, way) => {
+        const outs = await ways();
+        // The two hear that it is ready at the same time. Who comes meanwhile
+        // hears that it isn't yet.
+        const heard = new AbortController();
+        const [box] = boxes;
+        const [out] = outs;
+        if (out === undefined) {
+          throw new Error("No way out");
+        }
+        const hearsLate = async (): Promise<boolean> => {
+          await once(heard.signal, "abort");
+          return true;
+        };
+        vi.spyOn(out, "isReady")
+          .mockImplementationOnce(hearsLate)
+          .mockImplementationOnce(hearsLate)
+          .mockImplementation(
+            async () => await Promise.resolve(heard.signal.aborted)
+          );
+        start(boxes.slice(0, 1), KEY, {
+          outs: [out],
+          times: { openMs: 3000 },
+        });
+        const line = await connected();
+        const net = async (env: string): Promise<string> => {
+          const request = { ...open(env), network: true } as const;
+          return await problem(
+            line.ask(request, "code", { ms: 5000, reach: noPort })
+          );
+        };
+        const from = Date.now();
+        const waiting = [net("one"), net("two")];
+        await pause(1000);
+        if (plain) {
+          await ask(line, open("plain"));
+        }
+        heard.abort();
+        const got = await Promise.all(waiting);
+        expect(Date.now() - from).toBeLessThan(3900);
+        expect(got.filter((one) => one === "taken")).toHaveLength(
+          plain ? 2 : 1
+        );
+        // The check, and whoever got it, with what it asked for.
+        expect(box?.opened).toHaveLength(2);
+        expect(box?.network).toBe(!plain);
+        const call = plain ? undefined : box?.wants("example.com:22");
+        await expect(Promise.resolve(call)).resolves.toBe(way);
+      }
+    );
+
+    it("says no after a while, and never opens one without the network it asked for", async () => {
+      const outs = await ways();
+      cooking(outs);
+      start(boxes, KEY, { outs, times: { openMs: 600 } });
+      const line = await connected();
+      const request = { ...open("net"), network: true } as const;
+      await expect(problem(ask(line, request))).resolves.toBe("away");
+      expect(boxes.flatMap(({ opened }) => opened)).toHaveLength(2);
+      expect(boxes.map(({ env }) => env)).toStrictEqual([undefined, undefined]);
+    });
+
+    it.each([
+      ["with a network", [true, true, true, true]],
+      ["without one", [false, false, false, false]],
+      ["with and without one", [true, false, true, false]],
+      ["without and with one", [false, true, false, true]],
+    ])(
+      "gives a box to who has waited the longest, %s",
+      async (_which, networks) => {
+        const outs = await ways();
+        const [box] = boxes;
+        start(boxes.slice(0, 1), KEY, { outs: outs.slice(0, 1) });
+        const line = await connected();
+        const ends = async (env: string, nth: number): Promise<void> => {
+          const network = networks[nth] === true;
+          const job = { ...open(env), ...(network ? { network } : {}) };
+          await line.ask(job, "code", {
+            ms: 5000,
+            reach: noPort,
+          });
+          await pause(120);
+          line.close(env);
+        };
+        await ask(line, open("before"));
+        const first = ends("first", 0);
+        // Who comes later looks for a box more often, and later still.
+        await pause(100);
+        const others = ["second", "third", "fourth"].map(async (env, at) => {
+          await ends(env, at + 1);
+        });
+        line.close("before");
+        await Promise.all([first, ...others]);
+        expect(box?.opened.slice(-4)).toStrictEqual([
+          "first",
+          "second",
+          "third",
+          "fourth",
+        ]);
+      }
+    );
+
+    it("passes over who waits for a way out only while it isn't ready", async () => {
+      const outs = await ways();
+      const { ready } = cooking(outs);
+      const [box] = boxes;
+      start(boxes.slice(0, 1), KEY, { outs: outs.slice(0, 1) });
+      const line = await connected();
+      const request = { ...open("net"), network: true } as const;
+      const net = ask(line, request);
+      await pause(50);
+      await ask(line, open("plain"));
+      const later = ask(line, open("later"));
+      await pause(50);
+      ready();
+      line.close("plain");
+      await net;
+      line.close("net");
+      await later;
+      expect(box?.opened.slice(-3)).toStrictEqual(["plain", "net", "later"]);
+    });
+
+    // As much work of each kind as there can be, for one box.
+    it("leaves nobody out, however many of each kind keep coming", async () => {
+      const outs = await ways();
+      const [box] = boxes;
+      const [out] = outs;
+      if (box === undefined || out === undefined) {
+        throw new Error("No box");
+      }
+      // It comes back slower than the others come and go.
+      let readyAt = 0;
+      vi.spyOn(out, "isReady").mockImplementation(
+        async () => await Promise.resolve(Date.now() >= readyAt)
+      );
+      start([box], KEY, { outs: [out] });
+      const line = await connected();
+      const until = Date.now() + 5000;
+      const keepsComing = async (
+        who: string,
+        network: boolean
+      ): Promise<number> => {
+        let times = 0;
+        while (Date.now() < until) {
+          times += 1;
+          const env = `${who}-${times}`;
+          const job = { ...open(env), ...(network ? { network } : {}) };
+          // oxlint-disable-next-line no-await-in-loop -- one after the other
+          await line.ask(job, "code", { ms: LIFE, reach: noPort });
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          await pause(50);
+          readyAt = network ? Date.now() + 900 : readyAt;
+          line.close(env);
+        }
+        return times;
+      };
+      const times = await Promise.all([
+        keepsComing("net-a", true),
+        keepsComing("plain-a", false),
+        keepsComing("net-b", true),
+        keepsComing("plain-b", false),
+      ]);
+      expect(Math.min(...times)).toBeGreaterThan(1);
+    }, 30_000);
+
+    it("stops waiting for a way out when the server gave up on it", async () => {
+      const outs = await ways();
+      const { ready } = cooking(outs);
+      start(boxes, KEY, { outs });
+      const line = await connected();
+      const request = { ...open("net"), network: true } as const;
+      const waiting = problem(ask(line, request));
+      await ask(line, open("one"));
+      line.close("net");
+      await waiting;
+      await ask(line, run("one", "here"));
+      ready();
+      await pause(700);
+      expect(boxes.flatMap(({ opened }) => opened)).toHaveLength(3);
+    });
+
+    it("opens nothing for who gave up, or ran out of time, while it asked", async () => {
       const outs = await ways();
       for (const out of outs) {
-        const opens = out.open.bind(out);
-        vi.spyOn(out, "open")
-          .mockRejectedValueOnce(new Error("away"))
-          .mockImplementation(opens);
+        vi.spyOn(out, "isReady").mockImplementation(async () => {
+          await pause(400);
+          return true;
+        });
+      }
+      start(boxes, KEY, { outs, times: { openMs: 200 } });
+      const line = await connected();
+      const request = { ...open("net"), network: true } as const;
+      const from = Date.now();
+      await expect(problem(ask(line, request))).resolves.toBe("away");
+      expect(Date.now() - from).toBeLessThan(3000);
+      expect(boxes.flatMap(({ opened }) => opened)).toHaveLength(2);
+    });
+
+    it("finds soon a way out that comes back after it was ended at the start", async () => {
+      const outs = await ways();
+      const from = Date.now();
+      for (const out of outs) {
+        vi.spyOn(out, "isThere").mockImplementation(
+          async () => await Promise.resolve(Date.now() - from > 700)
+        );
       }
       start(boxes, KEY, { outs });
       const line = await connected();
+      expect(line.free("code", true)).toBe(2);
+    });
+
+    it("has each way out ended when it starts, also when it uses none", async () => {
+      const outs = await ways();
+      const renewed = outs.map((out) => vi.spyOn(out, "renewed"));
+      start(boxes, KEY, { outs, refused: undefined });
+      const line = await connected();
+      for (const one of renewed) {
+        expect(one).toHaveBeenCalledOnce();
+      }
+      expect(line.free("code", true)).toBe(0);
+    });
+
+    it("takes a box whose way out is ready, though it isn't the first", async () => {
+      const outs = await ways();
+      cooking(outs.slice(0, 1));
+      start(boxes, KEY, { outs });
+      const line = await connected();
+      const net = { ...open("net"), network: true } as const;
+      await ask(line, net);
+      expect(boxes.map(({ env }) => env)).toStrictEqual([undefined, "net"]);
+    });
+
+    it("has none while nobody can end its way out, and goes on", async () => {
+      const outs = await ways();
+      for (const { close } of enders) {
+        close();
+      }
+      start(boxes, KEY, { outs, times: { openMs: 1000 } });
+      const line = await connected();
       const request = { ...open("one"), network: true } as const;
-      await line.ask(request, "code", { ms: 5000, reach: async () => "port" });
+      await expect(problem(ask(line, request))).resolves.toBe("away");
+      await ask(line, open("two"));
+      const { ran } = await ask(line, run("two", "still here"));
+      expect(ran?.stdout).toBe("still here");
+      expect(line.free("code", true)).toBe(0);
+    });
+
+    it("has none again when nobody says that the one before is over", async () => {
+      const outs = await ways();
+      start(boxes, KEY, { outs, times: { lookMs: 50, openMs: 600 } });
+      const line = await connected();
+      const reach = vi.fn<Reach>(async () => await Promise.resolve("port"));
+      const request = { ...open("one"), network: true } as const;
+      await line.ask(request, "code", { ms: 5000, reach });
       const box = boxes.find(({ env }) => env === "one");
+      const at = boxes.findIndex(({ name }) => name === box?.name);
+      enders[at]?.close();
+      // The one under way keeps what it has.
       await expect(box?.wants("example.com:22")).resolves.toBe("403");
-      expect(boxes.flatMap(({ opened }) => opened)).toHaveLength(3);
+      line.close("one");
+      await soon(() => {
+        expect(said).toContain(`code ${box?.name}: lost its way out`);
+      });
+      // The other's is there still, and this box goes on without.
+      const next = { ...open("two"), network: true } as const;
+      await line.ask(next, "code", { ms: 5000, reach });
+      expect(boxes[at]?.env).not.toBe("two");
+      await ask(line, open("three"));
+      expect(boxes[at]?.env).toBe("three");
+      await soon(() => {
+        expect(line.boxes[at]?.network).toBeUndefined();
+      });
     });
 
     it("goes nowhere while the server doesn't say", async () => {

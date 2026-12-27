@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { State } from "../src/renderer/src/store";
 import { noAccess } from "../src/shared/docs";
-import type { DocFolder } from "../src/shared/docs";
+import type { DocFolder, DocsTree } from "../src/shared/docs";
 import { setLang } from "../src/shared/lang";
 
 const { document, window } = parseHTML(
@@ -25,8 +25,7 @@ Object.assign(globalThis, {
 });
 
 const call = vi.fn<(method: string, params?: unknown) => Promise<unknown>>(
-  // oxlint-disable-next-line typescript/no-empty-function -- the page only waits for the answer
-  async () => {}
+  async (method) => (method === "docs" ? TREE : undefined)
 );
 vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
   ...(await original()),
@@ -88,6 +87,13 @@ const FOLDER: DocFolder = {
   privateTo: null,
   rule: "What goes out",
 };
+const TREE: DocsTree = {
+  can: { f1: "edit" },
+  dates: [],
+  docs: [],
+  folders: [FOLDER],
+  forAll: [],
+};
 
 let root: Root;
 const acting = async (work: () => void): Promise<void> => {
@@ -134,13 +140,7 @@ beforeEach(async () => {
     root.render(
       <DocFolderView
         folder={FOLDER}
-        tree={{
-          can: { f1: "edit" },
-          dates: [],
-          docs: [],
-          folders: [FOLDER],
-          forAll: [],
-        }}
+        tree={TREE}
         upload={{
           dismiss: vi.fn<() => void>(),
           refused: [],

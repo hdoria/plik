@@ -38,14 +38,13 @@ x-code: &code
   logging: *logging
 
 # Reads what a box's code sends out and connects to where it asked for. It meets whatever is on the internet, so it has
-# no key, no box's folder and a network that nothing else is on. It ends with the environment too.
+# no key, no box's folder and a network that nothing else is on. Whoever ends it (below) does so with the environment.
 x-out: &out
   image: ${POPOS_RUNNER_LINK_IMAGE:-popos-runner-link}
   command: ["node", "out.ts"]
   profiles: [network]
   # Neither the link's user nor the code's.
   user: "10003:10003"
-  init: true
   restart: unless-stopped
   stop_grace_period: 2s
   read_only: true
@@ -57,6 +56,35 @@ x-out: &out
   memswap_limit: 384m
   oom_score_adj: 500
   pids_limit: 64
+  logging: *logging
+
+# Ends a way out when its environment does, and tells the link that nothing of it is left. Until then the link gives that
+# box no network. The way out runs in this one's space of processes and can't reach it, whatever it became. It has no
+# network and no key, and reads nothing the way out writes.
+x-end: &end
+  image: ${POPOS_RUNNER_LINK_IMAGE:-popos-runner-link}
+  # The shell takes in what the way out leaves behind, and starts the program again if it ever ends. Were it to end the
+  # container, the way out would go with it, and Docker doesn't try again to start one whose space isn't there yet.
+  command:
+    [
+      "sh",
+      "-c",
+      "trap exit TERM; while :; do node ender.ts & wait; sleep 1; done",
+    ]
+  profiles: [network]
+  # To end another user's processes. It reaches only that way out's.
+  user: root
+  cap_drop: [ALL]
+  cap_add: [KILL]
+  restart: unless-stopped
+  stop_grace_period: 2s
+  network_mode: none
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  cpus: 0.25
+  mem_limit: 128m
+  memswap_limit: 128m
+  pids_limit: 32
   logging: *logging
 
 services:
@@ -89,6 +117,8 @@ services:
       # Empty without the profile.
       - out-1:/outs/code/1
       - out-2:/outs/code/2
+      - end-1:/enders/code/1
+      - end-2:/enders/code/2
     logging: *logging
 
   code-1:
@@ -101,13 +131,23 @@ services:
 
   out-1:
     <<: *out
+    pid: service:end-1
     networks: [out-1]
     volumes: ["out-1:/link:nocopy"]
 
   out-2:
     <<: *out
+    pid: service:end-2
     networks: [out-2]
     volumes: ["out-2:/link:nocopy"]
+
+  end-1:
+    <<: *end
+    volumes: ["end-1:/link:nocopy"]
+
+  end-2:
+    <<: *end
+    volumes: ["end-2:/link:nocopy"]
 
 # One for each, so that they don't see one another, nor anything else that this file or another starts.
 networks:
@@ -133,5 +173,7 @@ x-out-door: &out-door
 volumes:
   code-1: *door
   code-2: *door
+  end-1: *door
+  end-2: *door
   out-1: *out-door
   out-2: *out-door

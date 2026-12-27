@@ -82,12 +82,29 @@ const shortened = (text: string, limit: number): string =>
     ? `${wellFormed(text.slice(0, limit - 1)).trimEnd()}…`
     : text;
 
+// What was written for a file that doesn't go, after why.
+function inWords(
+  why: string,
+  text: string,
+  { format }: AskedFile,
+  limit: number
+): string {
+  const head = `${why}\n\n`;
+  // A table's lines would run together as a paragraph.
+  const table = format === "xlsx" && !text.includes("```");
+  const room = limit - head.length - (table ? 8 : 0);
+  const body = shortened(text, room);
+  return head + (table ? `\`\`\`\n${body}\n\`\`\`` : body);
+}
+
 export interface MadeFile {
   // Why there is no file.
   error?: unknown;
   file?: NewAttachment;
   // What the agent's message says.
   text: string;
+  // And what it says when there is no room to keep the file (attachment-room.ts).
+  withoutFile: string;
 }
 
 // `cut`: the model stopped at its limit. `limit`: characters of a message.
@@ -121,16 +138,16 @@ export async function madeFile(
         name: `${title}.${out.format}`,
       },
       text: shortened(notes.filter((note) => note !== "").join("\n\n"), limit),
+      withoutFile: inWords(
+        L("core.postgresMadeFiles.noRoom"),
+        text,
+        asked,
+        limit
+      ),
     };
   } catch (error) {
-    const head = `${L("core.postgresMadeFiles.failed")}\n\n`;
-    // A table's lines would run together as a paragraph.
-    const table = asked.format === "xlsx" && !text.includes("```");
-    const room = limit - head.length - (table ? 8 : 0);
-    const body = shortened(text, room);
-    return {
-      error,
-      text: head + (table ? `\`\`\`\n${body}\n\`\`\`` : body),
-    };
+    const failed = L("core.postgresMadeFiles.failed");
+    const said = inWords(failed, text, asked, limit);
+    return { error, text: said, withoutFile: said };
   }
 }

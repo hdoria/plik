@@ -76,8 +76,11 @@ export const dayStart = (now: number): number => {
   return d.getTime()
 }
 
-export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
+// `shown`: the cards whose request is on the page. It stays while it waits on me, even if another reply of the
+// same card comes to ask me something older meanwhile: what I answer is what I read.
+export function boardCards(input: BoardInput, now = Date.now(), shown: BoardCard[] = []): BoardCard[] {
   const { you, agents, messages, inbox, name } = input
+  const read = new Set(shown.flatMap((c) => c.ask?.id ?? []))
   // Someone else's private hand-off (an agent going on in its DM with them) is none of my work: no card for it.
   const delegations = input.delegations.filter((d) => !d.private || d.requestedBy === you)
   const team = new Map(agents.filter(isTeam).map((a) => [a.id, a]))
@@ -205,9 +208,16 @@ export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
   const start = dayStart(now)
   for (const draft of cards.values()) {
     // A reply that waits on me goes on asking whatever came after it there: someone wrote to the agent, a part came back.
-    const waits = draft.replies.find((m) => askOf(m) !== undefined)
-    const ask = waits && askOf(waits)
-    const last = waits ?? draft.replies.at(-1)
+    // With more than one, it's the one the page shows, else what was asked first, wherever it is in the conversation.
+    const waiting = draft.replies
+      .flatMap((reply) => {
+        const ask = askOf(reply)
+        return ask ? [{ reply, ask }] : []
+      })
+      .toSorted((a, b) => a.ask.createdAt - b.ask.createdAt)
+    const waits = waiting.find((w) => read.has(w.ask.id)) ?? waiting[0]
+    const ask = waits?.ask
+    const last = waits?.reply ?? draft.replies.at(-1)
     const run = last?.run
     const d = draft.delegation
     const kids = parts.get(draft.id) ?? []
@@ -340,7 +350,9 @@ const crewState = (c: BoardCard): CrewState =>
 // With more than one part waiting on me, it asks what was asked first: what a part asks later waits its turn.
 // `before`: the tasks as the page shows them. What one of them asks stays while it waits on me, even if something
 // older comes to me meanwhile (a question someone else let pass): what I answer is what I read.
-export function tasksOf(cards: BoardCard[], before: BoardTask[] = []): BoardTask[] {
+// `opened`: a part open by itself beside the board. Its request is on the page too, so it's the next of its task, and
+// the first once the part stands alone here (its task left the board): the card open beside it shows that one.
+export function tasksOf(cards: BoardCard[], before: BoardTask[] = [], opened?: BoardCard): BoardTask[] {
   const shown = new Set(before.flatMap((t) => t.asking?.ask?.id ?? []))
   const byId = new Map(cards.map((c) => [c.id, c]))
   const out: BoardTask[] = []
@@ -354,7 +366,9 @@ export function tasksOf(cards: BoardCard[], before: BoardTask[] = []): BoardTask
     }
     walk(top, 0)
     const waiting = family.filter((c) => c.column === 'you').sort((a, b) => (a.ask?.createdAt ?? a.at) - (b.ask?.createdAt ?? b.at))
-    const asking = waiting.find((c) => c.ask !== undefined && shown.has(c.ask.id)) ?? waiting[0]
+    const asks = waiting.find((c) => c.ask !== undefined && shown.has(c.ask.id))
+    const next = waiting.find((c) => c.ask !== undefined && c.ask.id === opened?.ask?.id)
+    const asking = (top.id === opened?.id ? (next ?? asks) : (asks ?? next)) ?? waiting[0]
     const best = new Map<string, CrewState>()
     for (const c of family) {
       // The one who split it and only waits on the parts isn't "on it": the parts' agents are.

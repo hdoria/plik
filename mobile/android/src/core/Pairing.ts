@@ -147,9 +147,11 @@ export class Pairing {
     const owner = o === null ? null : string(o, 'owner') // a Tucano always says whose it is
     if (o === null || owner === null) return null
     const invited = Pairing.Invited.of(o)
-    const shared = at(o, 'shared') !== true ? null : string(o, 'role') === null ? 'stopped' : invited
+    const over = string(o, 'role') === null // what the invite gives is said only while it lets someone in
+    const several = at(o, 'shared') === true
+    const shared = !several ? null : over ? 'stopped' : invited
     const codeTo = string(o, 'codeTo') ?? ''
-    const own = shared !== null || codeTo === '' ? null : { codeTo, invited }
+    const own = several ? null : over ? 'stopped' : codeTo === '' ? null : { codeTo, invited }
     return new Pairing.InviteInfo(owner, invited.name, shared, own)
   }
 
@@ -297,8 +299,11 @@ export namespace Pairing {
       readonly name: string | null,
       /** A link for several people: what it says, or that it lets no one in anymore. Null: an invite for one. */
       readonly shared: Invited | 'stopped' | null = null,
-      /** An invite for one that asks for a code first: the address it goes to, in part, and what the invite says. */
-      readonly own: { readonly codeTo: string; readonly invited: Invited } | null = null,
+      /**
+       * An invite for one that asks for a code first: the address it goes to, in part, and what the invite says.
+       * Or that it lets no one in anymore. Null: it asks only for a name, or it is for several people.
+       */
+      readonly own: { readonly codeTo: string; readonly invited: Invited } | 'stopped' | null = null,
     ) {}
   }
 

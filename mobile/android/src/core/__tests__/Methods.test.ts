@@ -57,6 +57,7 @@ const REACHED: Record<string, string[]> = {
   ],
   'in the memories of an agent, which open with agentMemories': ['editAgentMemory', 'removeAgentMemory'],
   'in the first setup and the arrival, which the server itself opens': ['endArrival', 'putOffFirstSetup'],
+  'read beside the cancelling of an invite, which then only says less': ['peopleAndRoles'],
   'read with no button, and nothing is said when it is refused': ['listSkills', 'myAccess'],
 }
 
@@ -182,7 +183,7 @@ const GUESSED = /\bInviteRights\((?!\))|setOpened\((?!form\))|opened = (?!(?:rig
 
 /** What the iPhone's screens ask of the core, which has the tests: that they ask, and not that they draw it well. Android's are run (Invites.test.ts). */
 const WIRED: Record<string, RegExp> = {
-  'cancelling takes the invite back': /role: \.destructive\) \{ cancel\(i\) \}[\s\S]*func cancel\([^{]*\{\s+Task \{\s+do \{\s+switch try await desk\.revoke\(i\) \{\s+case \.gone: store\.problem = [^\n]*Nada foi cancelado[^\n]*\s+case \.closed: store\.problem = [^\n]*Este convite já não está aberto[^\n]*\s+case \.unsure: store\.problem = doubt\n/,
+  'cancelling takes the invite back': /role: \.destructive\) \{ cancel\(i\) \}[\s\S]*func cancel\([^{]*\{\s+Task \{\s+do \{\s+switch try await desk\.revoke\(i\) \{\s+case \.gone: store\.problem = [^\n]*Nada foi cancelado[^\n]*\s+case \.closed: store\.problem = [^\n]*Este convite já não está aberto[^\n]*\s+case \.unsure: store\.problem = doubt\s+case \.joined\(let names\): store\.problem = [^\n]*Quem entrou depois[^\n]*\\\(names\.joined\(separator: ", "\)\)[^\n]*\n/,
   'cancelling or turning off with no way to know how it ended is said as a doubt': /var doubt: String \{ String\(localized: "Não deu para saber se deu certo\. Confira a lista antes de tentar de novo\."\) \}/,
   'what the person sees is asked': /let scoped = draft\.asksAccess\(opened\)[\s\S]*if scoped \{ access\(/,
   'the address is asked of whoever invites, and the no about it stays beside it': /asksEmail: store\.serves\("myEmail"\)[\s\S]*field\("E-mail", \\\.email[\s\S]*if let emailError \{ Text\(verbatim: emailError\)[\s\S]*if aboutEmail\(error\) \{ emailError = words\(error\) \}/,
@@ -272,6 +273,37 @@ it("the button on an invite's page opens both apps, as the system is told at bui
   expect(said('ios/project.yml')).toMatch(/CFBundleURLSchemes: \[tucano, popos\]/)
 })
 
+// CopiedLink.ts decides by these; the time of day, which the person can set, says nothing of how long it has been there.
+it("on Android, a copied link carries when it was copied by the clock that no one sets, and which start of the phone's", () => {
+  const pin = readFileSync(join(mobile, 'android/modules/tucano-pin/android/src/main/java/sh/tucano/pin/TucanoPinModule.kt'), 'utf8')
+  expect(pin).toMatch(/private fun now\(\) = Moment\(\s+SystemClock\.elapsedRealtime\(\),\s+Settings\.Global\.getInt\([^\n]*Settings\.Global\.BOOT_COUNT, 0\),\s+\)/)
+  expect(pin).toMatch(/putBoolean\(COPIED_LINK, true\)\s+putLong\(COPIED_AT, now\.at\)\s+putInt\(COPIED_BOOT, now\.boot\)/)
+  expect(pin).toMatch(/takeIf \{ it\.getBoolean\(COPIED_LINK\) \}\?\.let \{ Moment\(it\.getLong\(COPIED_AT, -1\), it\.getInt\(COPIED_BOOT, -1\)\) \}/)
+  expect(pin).toMatch(/if \(copiedLink\(\) == Moment\(at\.toLong\(\), boot\)\) \{\s+if [^\n]*clearPrimaryClip\(\)/)
+  expect(pin).not.toMatch(/\.timestamp|currentTimeMillis/)
+})
+
+// Whoever is invited has the phone they have.
+it('both apps ask for the camera of any phone, in every language', () => {
+  const said = (path: string): string => readFileSync(join(mobile, path), 'utf8')
+  const ask = 'Do lado? Peça pra pessoa apontar a câmera do celular aqui.'
+  expect(said('ios/Tucano/Invites.swift')).toContain(`Text("${ask}")`)
+  expect(said('android/src/screens/Invites.tsx')).toContain(`t('${ask}')`)
+  const catalog = said('ios/Tucano/Localizable.xcstrings')
+  expect(Object.keys(JSON.parse(catalog).strings[ask].localizations).sort()).toEqual(['en', 'pt-BR'])
+  expect(catalog).not.toMatch(/câmera do iPhone|iPhone camera/)
+})
+
+// The system asks before what was copied is read, and the person may say no.
+it('on the iPhone, a link the app may not read goes in a field', () => {
+  const home = readFileSync(join(mobile, 'ios/Tucano/Home.swift'), 'utf8')
+  expect(home).toMatch(/return Pasted\(holds: board\.hasURLs \|\| board\.hasStrings\) \{ board\.hasURLs \? board\.url\?\.absoluteString : board\.string \}\n/)
+  expect(home).toMatch(/switch Self\.copied \{[\s\S]*case \.nothing: problem = Problem\([^\n]*Copie o link[^\n]*\n\s+case \.unread:\s+typed = ""\s+typing = true\s+case \.text\(let text\): connect\(text\)/)
+  expect(home).toMatch(/\.alert\("Colar um link", isPresented: \$typing\) \{\s+TextField\("Colar um link", text: \$typed\)\n[^\n]*\n\s+Button\("Conectar"\) \{ connect\(typed\) \}[\s\S]*?message: \{ Text\("O Tucano não pôde ler o que você copiou\. Cole o link neste campo\."\) \}/)
+  // A link from outside takes its place.
+  expect(home).toMatch(/\n {8}problem = nil\n {8}typing = false\n {8}guard let p = Pairing\.parse\(url\.absoluteString\)/)
+})
+
 /** What the iPhone's sheet of an invite asks of the core (JoinDesk). Android's is run (Join.test.ts). */
 const COMING_IN: Record<string, RegExp> = {
   'it opens by reading the invite, and leaving lets go of it': /\n {8}\.task \{ await desk\.open\(\) \}\n {8}\.onDisappear \{ desk\.close\(\) \}\n/,
@@ -286,7 +318,9 @@ const COMING_IN: Record<string, RegExp> = {
   'another code is asked for when the desk says, and the email can be corrected, from the name too':
     /TimelineView\(\.explicit\(\[desk\.resendAt\]\)\)[\s\S]*let may = desk\.mayResend\(\.now\)[\s\S]*await desk\.resend\(\)[^\n]*\n[^\n]*\n\s+\.disabled\(!may \|\| desk\.busy\)\s+\}\s+if desk\.codeTo == nil \{ startAgain \}\s[\s\S]*Button\(desk\.codeTo == nil \? String\(localized: "Usar outro e-mail"\) : String\(localized: "Pedir outro código"\)\) \{ desk\.change\(\) \}\n[^\n]*\n\s+\.disabled\(desk\.busy\)[\s\S]*if desk\.step == \.name \{ startAgain\./,
   'an invite made for an address says where the code goes, and what to do if it is not theirs':
-    /case \.confirm: "\\\(String\(localized: "Vamos enviar um código para \\\(desk\.codeTo \?\? ""\) e confirmar que é você\."\)\) \\\(Self\.notYours\)"[\s\S]*case \.code: desk\.codeTo == nil \? sent : "\\\(sent\) \\\(Self\.notYours\)"\s+case \.stopped:\s+desk\.codeTo == nil \? /,
+    /case \.confirm: "\\\(String\(localized: "Vamos enviar um código para \\\(desk\.codeTo \?\? ""\) e confirmar que é você\."\)\) \\\(Self\.notYours\)"[\s\S]*case \.code: desk\.codeTo == nil \? sent : "\\\(sent\) \\\(Self\.notYours\)"/,
+  'an invite that is over says it as what it was, a link for several people or an invite for one':
+    /case \.stopped:\s+desk\.several \? String\(localized: "O link venceu[^\n]*\n\s+: String\(localized: "Ele já foi usado, /,
   'the code goes from the screen once its step is over': /\n {8}\.onChange\(of: desk\.step\) \{\s+if desk\.step != \.code \{ code = "" \}/,
   'the field of the next step is gone to when that step comes, and at no other time':
     /\n {8}\.onChange\(of: desk\.step\) \{(?:(?!\n {8}\}\n)[\s\S])*switch desk\.next \{\s+case \.email: focus = \.email\s+case \.code: focus = \.code\s+case \.name: focus = \.name\s+case nil: break\s+\}\n {8}\}\n(?![\s\S]*focus = \.)/,

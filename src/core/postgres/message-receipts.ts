@@ -18,7 +18,7 @@ export interface SentContent {
   attachments?: NewAttachment[]
   // Send the pictures and PDFs to the agent (src/shared/agent-files.ts).
   shareFiles?: boolean
-  // And every other file, to its computer (docs/agent-computers.md).
+  // And every other file, to its computer (docs/agent-computers.md) or as text the server read (reply-documents.ts).
   shareAnyFile?: boolean
   sharePersonalDocs?: boolean
   // Let the agent search the web for this answer (src/core/postgres/web-search.ts).

@@ -6,6 +6,7 @@
 // POSTGRES_PROOF=1.
 
 /* oxlint-disable no-await-in-loop -- one installation is shared: its steps go in order */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
@@ -16,15 +17,7 @@ import path from "node:path";
 
 import { Client, Pool } from "pg";
 import type { PoolClient } from "pg";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { CHANNEL_NAMES_LOCK } from "../src/core/postgres/channels";
 import { openAiService } from "../src/core/postgres/openai-responses";
@@ -132,27 +125,34 @@ const stands = async (
     return one.approvalUnavailable === true ? "held" : "offered";
   });
 };
-// How many queries the snapshots of this read take. What else goes on in the server isn't its own.
+// The read being counted, over every query that comes of it. What else goes on in the server isn't its own: a page hears
+// of an answer from a read that nothing waits for, which may still be going.
+const reading = new AsyncLocalStorage<symbol | undefined>();
+let counted: symbol | undefined;
+// How many queries this read takes, whether it asks the server or a page does.
 const queries = async (read: () => Promise<unknown>): Promise<number> => {
-  const spy = vi.spyOn(Client.prototype, "query");
-  try {
-    await read();
-    const { calls, contexts } = spy.mock;
-    const reading = new Set<unknown>();
-    let asked = 0;
-    for (const [at, [query]] of calls.entries()) {
-      const words = typeof query === "string" ? query : "";
-      if (words.endsWith("READ ONLY")) {
-        reading.add(contexts[at]);
-      } else if (words === "COMMIT") {
-        reading.delete(contexts[at]);
-      } else if (reading.has(contexts[at])) {
+  const own = Symbol("read");
+  let asked = 0;
+  const ask: unknown = Reflect.get(Client.prototype, "query");
+  if (typeof ask !== "function") {
+    throw new TypeError("Nothing asks the database");
+  }
+  const counting = new Proxy(ask, {
+    apply: (query, client, args: unknown[]): unknown => {
+      if (reading.getStore() === own) {
         asked += 1;
       }
-    }
+      return Reflect.apply(query, client, args);
+    },
+  });
+  Reflect.set(Client.prototype, "query", counting);
+  counted = own;
+  try {
+    await reading.run(own, read);
     return asked;
   } finally {
-    spy.mockRestore();
+    counted = undefined;
+    Reflect.set(Client.prototype, "query", ask);
   }
 };
 const approve = async (page: Page, id: string): Promise<string> =>
@@ -230,7 +230,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           res.writeHead(401).end();
           return;
         }
-        pages.handle(req, res, url, who);
+        // What a page asks while a read is counted is that read: nothing else asks meanwhile.
+        reading.run(counted, () => {
+          pages.handle(req, res, url, who);
+        });
       });
       http.listen(0, "127.0.0.1");
       await once(http, "listening");

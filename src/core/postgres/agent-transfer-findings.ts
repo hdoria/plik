@@ -1530,7 +1530,7 @@ export function findingsIn(
   const names = namesOf(people);
   let more = false;
   let first = DOUBTED;
-  const found = texts.flatMap(({ text, where }) => {
+  const listed = texts.flatMap(({ text, where }) => {
     const read = masked(text);
     more ||= read.more;
     const { said, secrets, sure } = read;
@@ -1554,6 +1554,12 @@ export function findingsIn(
       }))
     );
   });
+  // Two routines may have the same name, and say the same.
+  const found = [
+    ...new Map(
+      listed.map((one) => [JSON.stringify(one.finding), one])
+    ).values(),
+  ];
   const kinds = found.toSorted(
     (a, b) => order(a.finding.kind, a.place) - order(b.finding.kind, b.place)
   );

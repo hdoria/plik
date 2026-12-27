@@ -8,13 +8,20 @@ struct No: CodedFailure { let offline: Bool; var code: String? = nil }
 /// What leaves in doubt whether something was done: no answer, and a server that failed. Neither is its no.
 let doubts = [No(offline: true), No(offline: false, code: "failed")]
 
+func people(_ names: String...) -> String {
+    #"{"access":{},"roles":[],"people":["# + names.map { #"{"id":"p-\#($0)","name":"\#($0)","role":null}"# }.joined(separator: ",") + "]}"
+}
+
 /// A server whose answers wait until the test gives them.
 @MainActor final class InviteServer: InviteLine {
     struct Asked { let method: String; let params: [String: JSON] }
     private(set) var asked: [Asked] = []
     private var waiting: [Int: CheckedContinuation<JSON?, any Error>] = [:]
+    /// Who is on the team, answered at once and as it is by then: it may change between the questions, which it isn't one of.
+    var team: () async throws -> String = { people("Ana") }
 
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
+        if method == "peopleAndRoles" { return try JSONDecoder().decode(JSON.self, from: Data(try await team().utf8)) }
         let n = asked.count
         asked.append(Asked(method: method, params: params))
         // A call the test didn't expect fails it, instead of holding it forever.
@@ -412,6 +419,104 @@ struct InviteDeskTests {
         desk.close()
         try await server.ok(3, "[]")
         #expect(try await work.value == nil)
+    }
+
+    @Test("its answer lost, and someone came in by it first: the person hears who, and never that it was cancelled", arguments: doubts) func lostUsed(_ why: No) async throws {
+        let (server, desk, a, work) = try await canceled(why)
+        server.team = { people("Ana", "Rui") }
+        try await server.ok(3, rows("B"))
+        #expect(try await work.value == .joined(["Rui"]))
+        let again = Task { try await desk.revoke(a) } // a tap on what was still drawn
+        try await server.ok(4, rows("B"))
+        #expect(try await again.value == .joined(["Rui"]))
+        #expect(server.methods.filter { $0 == "revokeInvite" }.count == 1)
+    }
+
+    @Test("its answer lost, whoever came in while the list was being looked at counts, and one who left does not", arguments: doubts) func lostUsedEarly(_ why: No) async throws {
+        let (server, desk) = try await opened("A")
+        server.team = { people("Ana", "Bia") }
+        let a = try at(desk, "A")
+        let work = Task { try await desk.revoke(a) }
+        _ = try await server.call(1)
+        server.team = { people("Ana", "Rui", "Lia") }
+        try await server.ok(1, rows("A"))
+        try await server.fail(2, why)
+        try await server.ok(3, rows("A2"))
+        #expect(try await work.value == .joined(["Rui", "Lia"]))
+    }
+
+    @Test("its answer lost, someone came in by another one, and this one is still there: no one knows", arguments: doubts) func lostOther(_ why: No) async throws {
+        let (server, _, _, work) = try await canceled(why)
+        server.team = { people("Ana", "Rui") }
+        try await server.ok(3, rows("A"))
+        #expect(try await work.value == .unsure)
+    }
+
+    @Test("its answer lost, and who is on the team unknown, before or after: it is only said to be closed", arguments: doubts, 0..<3)
+    func lostTeam(_ why: No, _ kind: Int) async throws {
+        let unread: () async throws -> String = {
+            if kind == 2 { return #"{"people":"x"}"# }
+            throw kind == 0 ? No(offline: true) : No(offline: false, code: "not-allowed")
+        }
+        let (after, _, _, late) = try await canceled(why)
+        after.team = unread
+        try await after.ok(3, rows("B"))
+        #expect(try await late.value == .closed)
+
+        let (server, desk) = try await opened("A")
+        server.team = unread
+        let a = try at(desk, "A")
+        let work = Task { try await desk.revoke(a) }
+        _ = try await server.call(1)
+        server.team = { people("Ana") }
+        try await server.ok(1, rows("A"))
+        try await server.fail(2, why)
+        try await server.ok(3, "[]")
+        #expect(try await work.value == .closed)
+    }
+
+    @Test("its answer lost, and the list too: whoever came in is said when it is cancelled again", arguments: doubts) func lostUsedLater(_ why: No) async throws {
+        let (server, desk, a, work) = try await canceled(why)
+        try await server.fail(3, offline: true)
+        #expect(try await work.value == .unsure)
+        server.team = { people("Ana", "Rui") }
+        let reading = Task { await desk.read() }
+        try await server.ok(4, rows("A", "B")) // from before it was used
+        await reading.value
+        let again = Task { try await desk.revoke(a) }
+        try await server.ok(5, rows("B"))
+        #expect(try await again.value == .joined(["Rui"]))
+    }
+
+    @Test("cancelled again while it is still open, only who came in since then is said", arguments: doubts) func lostAgain(_ why: No) async throws {
+        let (server, desk, a, work) = try await canceled(why)
+        try await server.ok(3, rows("A", "B"))
+        #expect(try await work.value == .unsure)
+        server.team = { people("Ana", "Rui") } // by another one: this one is open yet
+        let again = Task { try await desk.revoke(a) }
+        try await server.ok(4, rows("A", "B"))
+        try await server.fail(5, why)
+        try await server.ok(6, rows("B"))
+        #expect(try await again.value == .done)
+    }
+
+    @Test("signed out while the team is read, nothing is said, and nothing more is asked", arguments: [true, false]) func signedOutReadingTeam(lost: Bool) async throws {
+        let (server, desk) = try await opened("A")
+        let a = try at(desk, "A")
+        var reads = 0
+        server.team = {
+            reads += 1
+            if reads == (lost ? 2 : 1) { desk.close() }
+            return people("Ana", "Rui")
+        }
+        let work = Task { try await desk.revoke(a) }
+        if lost {
+            try await server.ok(1, rows("A"))
+            try await server.fail(2, offline: true)
+            try await server.ok(3, "[]")
+        }
+        #expect(try await work.value == nil)
+        #expect(server.asked.count == (lost ? 4 : 1))
     }
 
     @Test("cancelled again after a lost answer, and closed by then: no one says that nothing was cancelled", arguments: doubts, [true, false])

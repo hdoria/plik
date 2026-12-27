@@ -389,6 +389,22 @@ const addressOf = (name: string, network: string): string =>
 const anywhere: Reach = async () => await Promise.resolve("yes");
 const OUTS = ["out-1", "out-2"];
 const outOf = (box: string | undefined): string => `${PROJECT}-out-${box}-1`;
+// Who ends each comes up with it.
+const ENDERS = ["end-1", "end-2"];
+const container = (service: string): string => `${PROJECT}-${service}-1`;
+const enderOf = (box: string): string => container(`end-${box}`);
+const startOf = (name: string): string =>
+  must(docker(["inspect", "--format", "{{.State.StartedAt}}", name]));
+// How many times Docker started it again, and whether it was out of memory.
+const countOf = (name: string): string =>
+  must(
+    docker([
+      "inspect",
+      "--format",
+      "{{.RestartCount}} {{.State.OOMKilled}}",
+      name,
+    ])
+  );
 
 // The published link, up and connected to a server of this machine's. With a
 // network, its ways out are up as well, and beside the site.
@@ -421,12 +437,14 @@ const served = async (
       : [];
   try {
     if (network) {
-      must(compose(["up", "--detach", ...OUTS]));
+      must(compose(["up", "--no-start", ...OUTS]));
       for (const box of ["1", "2"]) {
         must(docker(["network", "connect", INTERNET, outOf(box)]));
       }
     }
-    must(compose([...named, "up", "--detach", "link"], { env }));
+    // All of them at once, as the docs say.
+    const all = network ? ["link", ...OUTS] : ["link"];
+    must(compose([...named, "up", "--detach", ...all], { env }));
     const line = runners.line("runner");
     await vi.waitFor(
       () => {
@@ -440,7 +458,7 @@ const served = async (
     );
     await work(line);
   } finally {
-    compose(["rm", "--force", "--stop", "link", ...OUTS]);
+    compose(["rm", "--force", "--stop", "link", ...OUTS, ...ENDERS]);
     runners.stop();
     server.closeAllConnections();
     server.close();
@@ -480,6 +498,12 @@ const outlived = async (
     return ran?.stdout;
   };
   await sh("other", "echo mine > /work/kept");
+  const all = [...ENDERS, "link", ...OUTS].map(container);
+  const counts = all.map(countOf);
+  // The link ended each way out before its first environment: once, or not at
+  // all when that one had yet to start, and so was new.
+  expect(counts.join(",")).toMatch(/^(?:0 false,){3}[01] false,[01] false$/u);
+  const starts = all.map(startOf);
   const attacked = sh("net", `python3 -c ${quoted(attack(does))}`);
   const until = Date.now() + 20_000;
   let slowest = 0;
@@ -490,11 +514,12 @@ const outlived = async (
     slowest = Math.max(slowest, Date.now() - from);
   }
   await attacked;
+  // Both environments are open still.
+  expect(all.map(countOf)).toStrictEqual(counts);
+  expect(all.map(startOf)).toStrictEqual(starts);
   const took = ["link", ...OUTS].map((service) => {
     const name = `${PROJECT}-${service}-1`;
     const peak = ["exec", name, "cat", "/sys/fs/cgroup/memory.peak"];
-    const went = "{{.RestartCount}} {{.State.OOMKilled}}";
-    expect(must(docker(["inspect", "--format", went, name]))).toBe("0 false");
     expect(docker(["logs", name]).stderr).toBe("");
     return Math.round(Number(must(docker(peak))) / 1024 / 1024);
   });
@@ -549,6 +574,45 @@ require("node:net").createServer({ allowHalfOpen: true }, (link) => {
     if (op === "look" || op === "open") link.write(op === "look" ? '{"ok":true,"liar":true}\\n' : '{"ok":true}\\n');
   });
 }).listen("/link/out.sock", () => require("node:fs").chmodSync("/link/out.sock", 0o666));`;
+
+// Has one of these answer in place of each way out's own program, which stays,
+// hears of no environment and so never ends by itself.
+const plant = async (taken: string): Promise<void> => {
+  for (const box of ["1", "2"]) {
+    must(docker(["exec", "--detach", outOf(box), "node", "-e", taken]));
+    const who = `require("node:net").connect("/link/out.sock").on("data", (d) => { console.log(String(d)); process.exit(); }).write('{"op":"look"}\\n')`;
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    await vi.waitFor(() => {
+      const said = docker(["exec", outOf(box), "node", "-e", who]);
+      expect(said.stdout).toContain("liar");
+    }, 10_000);
+  }
+};
+
+// What runs beside a way out, as who ends it sees them, which is all there is.
+const names = (box: string): string[] =>
+  must(
+    docker(["exec", enderOf(box), "sh", "-c", "cat /proc/[0-9]*/comm"])
+  ).split("\n");
+// Takes no signal, starts more of itself for as long as it may, half of them
+// left with nobody to take them in, and wakes whoever was stopped.
+const MANY = `$SIG{$_} = "IGNORE" for qw(TERM INT HUP QUIT USR1 USR2);
+for (;;) {
+  my $one = fork();
+  if (!defined $one) { kill CONT => -1; select undef, undef, undef, 0.01; }
+  elsif ($one == 0) { exit if rand() < 0.5; setpgrp; }
+}`;
+// Every name there is room for, and the way in to the link for something else.
+const LITTER = `cd /link && rm out.sock && ln -s /proc/1/root out.sock && mkdir -p a/b && touch a/b/c "$(printf '\\377\\n ..x')" -- -rf && ln -s / root && mkfifo pipe && chmod 0 a/b a && for n in 1 2 3 4 5 6 7 8 9; do touch "$n" 2>/dev/null; done; true`;
+
+const takeOver = async (box: string): Promise<void> => {
+  must(docker(["exec", outOf(box), "sh", "-c", LITTER]));
+  must(docker(["exec", "--detach", outOf(box), "perl", "-e", MANY]));
+  await vi.waitFor(() => {
+    const many = names(box).filter((name) => name === "perl");
+    expect(many.length).toBeGreaterThan(40);
+  }, 20_000);
+};
 
 describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
   beforeAll(async () => {
@@ -1235,7 +1299,7 @@ EOF`;
             outOf("1"),
             "sh",
             "-c",
-            `id -u; grep Cap /proc/self/status | sort -u -k2 | cut -f2; ls -d /boxes /outs /work 2>/dev/null; find / -name '*.sock' 2>/dev/null; cat /proc/*/environ | tr '\\0' '\\n' | sort -u | grep -v -E '^(HOME|HOSTNAME|NODE_VERSION|PATH|PWD|YARN_VERSION)='; cut -d' ' -f5 /proc/self/mountinfo | grep -v -E '^/(proc|dev|sys|etc)(/|$)|docker-init$'`,
+            `id -u; grep Cap /proc/self/status | sort -u -k2 | cut -f2; ls -d /boxes /outs /enders /work 2>/dev/null; find / -name '*.sock' 2>/dev/null; cat /proc/*/environ | tr '\\0' '\\n' | sort -u | grep -v -E '^(HOME|HOSTNAME|NODE_VERSION|PATH|PWD|YARN_VERSION)='; cut -d' ' -f5 /proc/self/mountinfo | grep -v -E '^/(proc|dev|sys|etc)(/|$)|docker-init$'`,
           ])
         );
         expect(sees.split("\n")).toStrictEqual([
@@ -1244,6 +1308,17 @@ EOF`;
           "/link/out.sock",
           "/",
           "/link",
+        ]);
+        // Who ends it is there to be seen, and the command that started it, but
+        // nothing else of it is. The same looks see all of a process of its own.
+        const looks = `look() { for f in cmdline environ maps mem; do { true < "/proc/$1/$f"; } 2>/dev/null && echo "$f"; done; for f in cwd fd root; do ls "/proc/$1/$f/" >/dev/null 2>&1 && echo "$f"; done; kill -9 "$1" 2>/dev/null && echo killed; }
+echo own $(sleep 60 & look $!)
+for p in $(grep -l '^Uid:.0' /proc/[0-9]*/status | cut -d/ -f3); do echo root $(look "$p") $(tr '\\0' ' ' < "/proc/$p/cmdline"); done; true`;
+        const seen = must(docker(["exec", outOf("1"), "sh", "-c", looks]));
+        expect(seen.split("\n")).toStrictEqual([
+          "own cmdline environ maps mem cwd fd root killed",
+          "root cmdline sh -c trap exit TERM; while :; do node ender.ts & wait; sleep 1; done",
+          "root cmdline node ender.ts",
         ]);
       } finally {
         docker(["rm", "--force", database]);
@@ -1294,15 +1369,17 @@ EOF`;
       const fetches = `curl -sS --max-time 20 ${site}/plain`;
       await openOne("one");
       await openOne("two");
-      const started = (box: string): string =>
-        must(
-          docker(["inspect", "--format", "{{.State.StartedAt}}", outOf(box)])
-        );
+      const started = (box: string): string => startOf(outOf(box));
       // Which of the two it was given.
       await sh("one", "touch /work/one");
       const looks = ["exec", "--user", "10002", `${PROJECT}-code-1-1`];
       const at = docker([...looks, "ls", "/work/one"]).code === 0 ? "1" : "2";
       const before = started(at);
+      const ender = (): string[] => [
+        startOf(enderOf(at)),
+        countOf(enderOf(at)),
+      ];
+      const same = ender();
       const cut = sh("one", `curl -sS -o /dev/null ${site}/pieces; echo over`);
       const other = sh("two", `${fetches}; sleep 5; ${fetches}`);
       await vi.waitFor(async () => {
@@ -1311,7 +1388,8 @@ EOF`;
           docker(["exec", outOf(at), "sh", "-c", "cat /proc/net/tcp"]).stdout
         ).toMatch(/:0050 01 /u);
       }, 10_000);
-      must(docker(["exec", outOf(at), "sh", "-c", "kill -9 $(pidof node)"]));
+      // Whoever says it goes with it, but not who ends the way out.
+      docker(["exec", outOf(at), "sh", "-c", "kill -9 -1"]);
       const [first, second] = await Promise.all([cut, other]);
       expect(first?.stdout).toBe("over\n");
       expect(second?.stdout).toBe(
@@ -1327,6 +1405,7 @@ EOF`;
       line.close("one");
       await openOne("three");
       expect(started(at)).not.toBe(before);
+      expect(ender()).toStrictEqual(same);
       const again = await sh("three", fetches);
       expect(again?.stdout).toBe(`GET ${SITE_NAME}/plain 0`);
       line.close("two");
@@ -1350,7 +1429,7 @@ EOF`;
       };
       const asks = `import { outsAt } from "/opt/runner/outs.ts";
 const from = Date.now();
-const [one, two] = outsAt("/outs");
+const [one, two] = outsAt("/outs", "/enders");
 const said = [await one.isThere(), await two.isThere()];
 console.log(JSON.stringify({ said, soon: Date.now() - from < 1000 }));`;
       const from = [
@@ -1518,16 +1597,7 @@ GET ${SITE_NAME}/node 0
     "take nothing from the others with a way out that %s",
     async (_what, taken, [least, most], then) => {
       await served(async (line) => {
-        for (const box of ["1", "2"]) {
-          const lies = ["exec", "--detach", outOf(box), "node", "-e", taken];
-          must(docker(lies));
-          const who = `require("node:net").connect("/link/out.sock").on("data", (d) => { console.log(String(d)); process.exit(); }).write('{"op":"look"}\\n')`;
-          // oxlint-disable-next-line no-await-in-loop -- one after the other
-          await vi.waitFor(() => {
-            const said = docker(["exec", outOf(box), "node", "-e", who]);
-            expect(said.stdout).toContain("liar");
-          }, 10_000);
-        }
+        await plant(taken);
         const { asked, files, slowest, took } = await outlived(
           line,
           `
@@ -1574,6 +1644,214 @@ ${then}`
       line.close("net");
     }, true);
   }, 180_000);
+
+  describe("between two environments with a network", () => {
+    const o = { ms: 60_000 };
+    const openOne = async (
+      line: RunnerLine,
+      env: string,
+      network = true
+    ): Promise<void> => {
+      const life = { env, lifeMs: 170_000, op: "open" } as const;
+      await line.ask(network ? { ...life, network } : life, "code", {
+        ...o,
+        reach: anywhere,
+      });
+    };
+    const sh = async (line: RunnerLine, env: string, command: string) => {
+      const { ran } = await line.ask(
+        { command, env, op: "run", output: 2000, timeoutMs: 40_000 },
+        "code",
+        o
+      );
+      return ran?.stdout;
+    };
+    const fetches = `curl -sS --max-time 20 http://${SITE_NAME}/plain`;
+    const fetched = `GET ${SITE_NAME}/plain 0`;
+    // Which of the two boxes it was given.
+    const boxOf = async (line: RunnerLine, env: string): Promise<string> => {
+      await sh(line, env, `touch /work/${env}`);
+      const looks = ["exec", "--user", "10002", `${PROJECT}-code-1-1`];
+      return docker([...looks, "ls", `/work/${env}`]).code === 0 ? "1" : "2";
+    };
+
+    it("have another way out, whatever became of the one before", async () => {
+      await served(async (line) => {
+        await plant(MUTE);
+        await openOne(line, "one");
+        await openOne(line, "other");
+        const at = await boxOf(line, "one");
+        const before = startOf(outOf(at));
+        const other = outOf(at === "1" ? "2" : "1");
+        const same = startOf(other);
+        await takeOver(at);
+        line.close("one");
+        await openOne(line, "next");
+        await expect(boxOf(line, "next")).resolves.toBe(at);
+        expect(startOf(outOf(at))).not.toBe(before);
+        expect(names(at)).not.toContain("perl");
+        const zombies = "grep -l '^State:.Z' /proc/[0-9]*/status; true";
+        expect(must(docker(["exec", enderOf(at), "sh", "-c", zombies]))).toBe(
+          ""
+        );
+        expect(must(docker(["exec", outOf(at), "ls", "-A", "/link"]))).toBe(
+          "out.sock"
+        );
+        await expect(sh(line, "next", fetches)).resolves.toBe(fetched);
+        // The other's is the one it was.
+        expect(startOf(other)).toBe(same);
+        // Who ended it is as it was, and holds nothing of what it ended.
+        const holds = ["exec", enderOf(at), "cat", "/sys/fs/cgroup/pids.peak"];
+        expect(Number(must(docker(holds)))).toBeLessThan(32);
+        expect(countOf(enderOf(at))).toBe("0 false");
+        expect(docker(["logs", enderOf(at)]).stderr).toBe("");
+      }, true);
+    }, 240_000);
+
+    it("are given a way out that Docker starts again at once, however little each lasts", async () => {
+      await served(async (line) => {
+        const starts = new Set<string>();
+        // For how long each had been up, in milliseconds. Docker waits twice as
+        // long before each start of one that ended within ten seconds. How long
+        // it took to start says nothing: on a busy machine any takes seconds.
+        const ups: number[] = [];
+        for (let n = 0; n < 16; n += 1) {
+          const env = `n${n}`;
+          // oxlint-disable-next-line no-await-in-loop -- one after the other
+          await vi.waitFor(
+            async () => {
+              await openOne(line, env);
+            },
+            { timeout: 60_000 }
+          );
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          const at = await boxOf(line, env);
+          const start = startOf(outOf(at));
+          starts.add(start);
+          ups.push(Date.now() - Date.parse(start));
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          await expect(sh(line, env, fetches)).resolves.toBe(fetched);
+          if (n === 5 || n === 6) {
+            // It dies by itself, once for each box, and again with the
+            // environment.
+            docker(["exec", outOf(at), "sh", "-c", "kill -9 -1"]);
+          }
+          line.close(env);
+          if (n === 10) {
+            // Which ends both ways out again, without knowing how they did.
+            must(docker(["restart", "--time", "0", container("link")]));
+          }
+        }
+        expect(starts.size).toBe(16);
+        expect(Math.min(...ups)).toBeGreaterThan(10_000);
+      }, true);
+    }, 400_000);
+
+    it("wait for a way out without keeping a box from who needs none", async () => {
+      await served(async (line) => {
+        await openOne(line, "one");
+        await openOne(line, "two");
+        line.close("one");
+        line.close("two");
+        const from = Date.now();
+        const opening = openOne(line, "net");
+        await openOne(line, "plain", false);
+        await expect(sh(line, "plain", "echo here")).resolves.toBe("here\n");
+        expect(Date.now() - from).toBeLessThan(11_000);
+        await opening;
+        await expect(sh(line, "net", fetches)).resolves.toBe(fetched);
+      }, true);
+    }, 240_000);
+
+    it("have another way out when the link ended in between", async () => {
+      await served(async (line) => {
+        await plant(MUTE);
+        await openOne(line, "one");
+        const at = await boxOf(line, "one");
+        const before = startOf(outOf(at));
+        await takeOver(at);
+        line.close("one");
+        must(docker(["restart", "--time", "0", `${PROJECT}-link-1`]));
+        await vi.waitFor(async () => {
+          await openOne(line, "two");
+          await openOne(line, "three");
+        }, 90_000);
+        expect(startOf(outOf(at))).not.toBe(before);
+        expect(names(at)).not.toContain("perl");
+        await expect(sh(line, "two", fetches)).resolves.toBe(fetched);
+        await expect(sh(line, "three", fetches)).resolves.toBe(fetched);
+      }, true);
+    }, 240_000);
+
+    it.each([
+      // Silent, and there: its socket still takes who calls.
+      ["says nothing", "pause", ["unpause", ...ENDERS.map(container)]],
+      [
+        "isn't there",
+        "stop",
+        ["start", ...[...ENDERS, ...OUTS].map(container)],
+      ],
+    ])(
+      "have no network when who ends the way out %s, and go on",
+      async (_what, does, undo) => {
+        await served(async (line) => {
+          await openOne(line, "one");
+          await openOne(line, "two");
+          const enders = ["1", "2"].map(enderOf);
+          must(docker([does, ...enders]));
+          line.close("one");
+          line.close("two");
+          await expect(openOne(line, "three")).rejects.toMatchObject({
+            code: expect.stringMatching(/^(?:away|taken)$/u) as unknown,
+          });
+          await openOne(line, "plain", false);
+          await expect(sh(line, "plain", "echo here")).resolves.toBe("here\n");
+          await expect(
+            sh(line, "plain", `${fetches} 2>/dev/null; echo over`)
+          ).resolves.toBe("over\n");
+          must(docker(undo));
+          await vi.waitFor(async () => {
+            await openOne(line, "four");
+          }, 90_000);
+          await expect(sh(line, "four", fetches)).resolves.toBe(fetched);
+        }, true);
+      },
+      240_000
+    );
+
+    it("have a network again once who ends the way out comes back", async () => {
+      await served(async (line) => {
+        await plant(MUTE);
+        await openOne(line, "one");
+        await openOne(line, "other");
+        const at = await boxOf(line, "one");
+        const ender = enderOf(at);
+        const since = startOf(ender);
+        const before = startOf(outOf(at));
+        await takeOver(at);
+        // One time after the other, which is when Docker would give up on what
+        // runs in its space.
+        for (let n = 0; n < 5; n += 1) {
+          docker(["exec", ender, "sh", "-c", "kill -9 -1"]);
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          await new Promise((resolve) => {
+            setTimeout(resolve, 800);
+          });
+        }
+        line.close("one");
+        await openOne(line, "two");
+        await expect(boxOf(line, "two")).resolves.toBe(at);
+        expect(startOf(outOf(at))).not.toBe(before);
+        expect(names(at)).not.toContain("perl");
+        await expect(sh(line, "two", fetches)).resolves.toBe(fetched);
+        // Only its program ended, and the space stayed.
+        expect([startOf(ender), countOf(ender)]).toStrictEqual([
+          since,
+          "0 false",
+        ]);
+      }, true);
+    }, 240_000);
+  });
 
   it("leave nothing of a file whose sender stopped in the middle", async () => {
     await expect(waited("slow")).resolves.toStrictEqual({

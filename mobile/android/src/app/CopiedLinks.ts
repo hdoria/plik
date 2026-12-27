@@ -3,7 +3,7 @@ import { AppState } from 'react-native'
 import TucanoPin from '../../modules/tucano-pin'
 import { CopiedLink } from '../core/CopiedLink'
 
-const copied = new CopiedLink({ put: TucanoPin.copyLink, since: TucanoPin.copiedLinkSince, clear: TucanoPin.clearCopiedLink })
+const copied = new CopiedLink({ put: TucanoPin.copyLink, copied: TucanoPin.copiedLink, clear: TucanoPin.clearCopiedLink })
 
 /** Copies a link that lets someone in. Whether it leaves the clipboard with its time (CopiedLink), for the screen to say so. */
 export function copyInviteLink(link: string): boolean {

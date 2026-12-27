@@ -464,7 +464,7 @@ private struct InviteReady: View {
                             .accessibilityLabel("QR code do convite")
                             .frame(width: 112, height: 112)
                     }
-                    Text("Do lado? Peça pra pessoa apontar a câmera do iPhone aqui.")
+                    Text("Do lado? Peça pra pessoa apontar a câmera do celular aqui.")
                         .font(.system(size: 14)).foregroundStyle(Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
@@ -719,6 +719,7 @@ struct InvitesCard: View {
                 case .gone: store.problem = String(localized: "Nada foi cancelado: este convite já não está aberto. Se alguém gerou outro link pra ele, cancele o novo na lista.")
                 case .closed: store.problem = String(localized: "Este convite já não está aberto. Se alguém gerou outro link pra ele, o novo está na lista.")
                 case .unsure: store.problem = doubt
+                case .joined(let names): store.problem = String(localized: "Este convite já não está aberto. Quem entrou depois que você pediu para cancelar: \(names.joined(separator: ", ")).")
                 case .done, nil: break
                 }
             } catch { store.problem = words(error, unread: String(localized: "Não deu pra carregar agora.")) }

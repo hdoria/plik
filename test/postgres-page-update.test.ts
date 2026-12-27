@@ -8,15 +8,15 @@
 // longer has is in test/postgres-lost-app.test.ts.
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import type { Server, ServerResponse } from "node:http";
 import path from "node:path";
-import { json } from "node:stream/consumers";
 
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { ACCESS_SHIM, RELOAD_SHIM } from "../src/server/web-shim";
+import { firstNavigation } from "./helpers/first-navigation";
 
 const SOURCE = readFileSync(
   path.join(import.meta.dirname, "../src/server/index.ts"),
@@ -36,8 +36,31 @@ const BRIDGE = String(
   )("", ACCESS_SHIM, RELOAD_SHIM, "0.0.0", 8000)
 );
 
-// As src/renderer/src/rpc.ts does: it asks for the line once all its files are
-// here, and for the opening once the line is up.
+// What brings the page back when the network loses the bridge or the app, as the
+// real page has it. Here it comes in the page itself, as to a browser that kept
+// it from before, so that the network can't lose it too.
+const LOST_APP = readFileSync(
+  path.join(import.meta.dirname, "../src/renderer/public/lost-app.js"),
+  "utf-8"
+);
+
+// The bridge's requests to /rpc reach the server by `askServer`, where the
+// network can't lose them: without its opening, the bridge loads the page again
+// (startOver in WEB), and one of the version before comes back in the next. Not
+// by page.route, which turns off the browser's cache: the last case needs it.
+const ASKS = `(() => {
+  const overNetwork = window.fetch;
+  window.fetch = async (to, init) => {
+    if (!to.startsWith("./rpc?")) return await overNetwork(to, init);
+    await window.askServer(init.body);
+    return new Response(null, { status: 204 });
+  };
+})();`;
+
+// As src/renderer/src/rpc.ts does: once all its files are here it asks the
+// bridge for its port, and gets it once the line is up, to ask for the opening.
+// The bridge asks for the line by itself, so only the words on the page say that
+// the app is here, and last, for they say that the bridge is too.
 const appOf = (version: string): string => `
   window.addEventListener("message", ({ data, ports }) => {
     if (data !== "core:port") return;
@@ -47,7 +70,8 @@ const appOf = (version: string): string => `
     };
     port.postMessage({ id: 1, method: "snapshot", params: {} });
   });
-  window.tucano.connect();`;
+  window.tucano.connect();
+  document.querySelector("#root").textContent = "page ${version}";`;
 
 // What answers at the address, how many times it was asked for the line, and how
 // many times the page was loaded, whoever answered.
@@ -55,9 +79,19 @@ let server: Server | undefined;
 let port = 0;
 let lines = 0;
 let loads = 0;
+// Which of these loads the network left without the bridge or the app: the page
+// makes up for each with one more, which says nothing about the update.
+const cut = new Set<number>();
+const wholeLoads = (): number => loads - cut.size;
+
+// What the server does with what the page asks it for.
+const nobody = (): void => {
+  throw new Error("Nobody is at the address");
+};
+let take: (asked: unknown) => void = nobody;
 
 const listen = async (
-  answer: (at: string, res: ServerResponse, req: IncomingMessage) => void
+  answer: (at: string, res: ServerResponse) => void
 ): Promise<void> => {
   const next = createServer((req, res) => {
     const { pathname } = new URL(req.url ?? "/", "http://site");
@@ -67,7 +101,7 @@ const listen = async (
     if (pathname === "/events") {
       lines += 1;
     }
-    answer(pathname, res, req);
+    answer(pathname, res);
   });
   await new Promise<void>((resolve, reject) => {
     next.once("error", reject);
@@ -82,6 +116,7 @@ const listen = async (
 const stop = async (): Promise<void> => {
   const last = server;
   server = undefined;
+  take = nobody;
   if (last !== undefined) {
     const closed = new Promise((resolve) => {
       last.close(resolve);
@@ -99,25 +134,20 @@ const serve = async (version: string, stopping = false): Promise<void> => {
   const files = new Map([
     [
       "/",
-      `<!doctype html><script src="./tucano-web.js"></script><script type="module" src="./assets/index-${version}.js"></script><div id="root"></div>`,
+      `<!doctype html><script>${LOST_APP}</script><script>${ASKS}</script><script src="./tucano-web.js"></script><script type="module" src="./assets/index-${version}.js"></script><div id="root"></div>`,
     ],
     ["/tucano-web.js", BRIDGE],
     [`/assets/index-${version}.js`, appOf(version)],
   ]);
   // Whatever the page asks, by the number it gave it.
-  const answer = async (
-    req: IncomingMessage,
-    res: ServerResponse
-  ): Promise<void> => {
-    const asked = await json(req);
-    res.writeHead(204).end();
+  take = (asked) => {
     if (typeof asked === "object" && asked !== null && "id" in asked) {
       line?.write(
         `data: ${JSON.stringify({ id: asked.id, result: version })}\n\n`
       );
     }
   };
-  await listen((at, res, req) => {
+  await listen((at, res) => {
     if (at === "/events") {
       res.writeHead(200, { "content-type": "text/event-stream" });
       if (stopping) {
@@ -126,10 +156,6 @@ const serve = async (version: string, stopping = false): Promise<void> => {
       }
       line = res;
       res.write("event: hello\ndata: line\n\n");
-      return;
-    }
-    if (at === "/rpc") {
-      void answer(req, res);
       return;
     }
     const file = files.get(at);
@@ -202,16 +228,55 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await stop();
       port = 0;
       loads = 0;
+      cut.clear();
     });
 
     afterAll(async () => {
       await browser.close();
     });
 
-    const open = async (): Promise<Page> => {
+    // What the network loses the first time that the page asks for it.
+    const open = async ({
+      files = [],
+      opening = false,
+    }: { files?: string[]; opening?: boolean } = {}): Promise<Page> => {
       const page = await browser.newPage();
       page.setDefaultTimeout(30_000);
-      await page.goto(`http://127.0.0.1:${port}`);
+      page.on("requestfailed", (request) => {
+        // Aborted is by the page, as it goes: that load counts.
+        if (
+          request.resourceType() === "script" &&
+          request.failure()?.errorText !== "net::ERR_ABORTED"
+        ) {
+          cut.add(loads);
+        }
+      });
+      await Promise.all(
+        files.map(async (file) => {
+          await page.route(
+            `**${file}`,
+            async (route) => {
+              await route.abort("connectionreset");
+            },
+            { times: 1 }
+          );
+        })
+      );
+      let losesOpening = opening;
+      await page.exposeFunction("askServer", (asked: string) => {
+        if (losesOpening) {
+          losesOpening = false;
+          throw new Error("Lost by the network");
+        }
+        take(JSON.parse(asked));
+      });
+      const goto: Page["goto"] = async (url) => {
+        // A first try that the network lost isn't a load.
+        loads = 0;
+        cut.clear();
+        return await page.goto(url);
+      };
+      await firstNavigation({ goto }, `http://127.0.0.1:${port}`);
       return page;
     };
 
@@ -225,20 +290,48 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         await says(page, "page old, opening old");
         await update(page, "new", behindProxy);
         await says(page, "page new, opening new");
-        expect(loads).toBe(2);
+        expect(wholeLoads()).toBe(2);
       });
 
       // Its first line is the new server's, and to the page nothing dropped.
       it("stays as it came when it had its files and not its line, until the line drops", async () => {
         await serve("old", true);
         const page = await open();
+        await says(page, "page old");
         await isAsked();
         await update(page, "new", behindProxy);
         await says(page, "page old, opening new");
-        expect(loads).toBe(1);
+        expect(wholeLoads()).toBe(1);
         await update(page, "new", behindProxy);
         await says(page, "page new, opening new");
-        expect(loads).toBe(2);
+        expect(wholeLoads()).toBe(2);
+      });
+
+      it("does the same when the network loses the app once in each version", async () => {
+        await serve("old", true);
+        const page = await open({
+          files: ["/assets/index-old.js", "/assets/index-new.js"],
+        });
+        await says(page, "page old");
+        await isAsked();
+        await update(page, "new", behindProxy);
+        await says(page, "page old, opening new");
+        expect(wholeLoads()).toBe(1);
+        await update(page, "new", behindProxy);
+        await says(page, "page new, opening new");
+        expect(wholeLoads()).toBe(2);
+        // With the one that made up for each loss, and any that CI added.
+        expect(loads).toBeGreaterThanOrEqual(4);
+      });
+
+      it("loads itself again when it had its files and the network loses its opening", async () => {
+        await serve("old", true);
+        const page = await open({ opening: true });
+        await says(page, "page old");
+        await isAsked();
+        await update(page, "new", behindProxy);
+        await says(page, "page new, opening new");
+        expect(wholeLoads()).toBe(2);
       });
     });
 
@@ -253,10 +346,10 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await serve("new");
       await page.goBack();
       await says(page, "page old, opening new");
-      expect(loads).toBe(1);
+      expect(wholeLoads()).toBe(1);
       await page.reload();
       await says(page, "page new, opening new");
-      expect(loads).toBe(2);
+      expect(wholeLoads()).toBe(2);
     });
   }
 );

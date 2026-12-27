@@ -30,7 +30,7 @@ export class Updates {
     this.updater.autoDownload = true
     this.updater.autoInstallOnAppQuit = true
     this.updater.on('checking-for-update', () => this.set({ status: 'checking', error: undefined, errorKind: undefined }))
-    this.updater.on('update-not-available', () => this.set({ status: 'latest', checkedAt: Date.now() }))
+    this.updater.on('update-not-available', () => this.set({ status: 'latest', next: undefined, checkedAt: Date.now() }))
     this.updater.on('update-available', (info) => this.set({ status: 'downloading', next: info.version, percent: 0, checkedAt: Date.now() }))
     this.updater.on('download-progress', (p) => this.set({ status: 'downloading', percent: Math.round(p.percent) }))
     this.updater.on('update-downloaded', (info) => {

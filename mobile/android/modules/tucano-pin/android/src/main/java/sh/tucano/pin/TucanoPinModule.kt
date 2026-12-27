@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Build
 import android.os.PersistableBundle
+import android.os.SystemClock
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -18,6 +20,15 @@ private const val SENSITIVE = "android.content.extra.IS_SENSITIVE"
 
 /** What marks a link this app copied (copyLink). */
 private const val COPIED_LINK = "sh.tucano.copied-link"
+
+/** When it was copied (Moment). It goes with the link, so an app that was closed knows it too. */
+private const val COPIED_AT = "sh.tucano.copied-link.at"
+private const val COPIED_BOOT = "sh.tucano.copied-link.boot"
+
+/** How long the phone had been on (ms, asleep too), the `boot`th time it was turned on. The person can't set it, as they can the time of day. */
+private data class Moment(val at: Long, val boot: Int) {
+    fun toMap() = mapOf("at" to at.toDouble(), "boot" to boot)
+}
 
 /** What JS asks of the pins: which places have one, and a WebView that takes them; and of a link on the clipboard. */
 class TucanoPinModule : Module() {
@@ -72,25 +83,28 @@ class TucanoPinModule : Module() {
             true
         }.runOnQueue(Queues.MAIN)
 
-        /** A link that lets someone in, on the clipboard: the system's preview hides it, and `copiedLinkSince` knows it again. */
+        /** A link that lets someone in, on the clipboard: the system's preview hides it, and `copiedLink` knows it again. */
         Function("copyLink") { link: String ->
             val clip = ClipData.newPlainText(null, link)
+            val now = now()
             clip.description.extras = PersistableBundle().apply {
                 putBoolean(SENSITIVE, true)
                 putBoolean(COPIED_LINK, true)
+                putLong(COPIED_AT, now.at)
+                putInt(COPIED_BOOT, now.boot)
             }
             clipboard.setPrimaryClip(clip)
         }
 
         /**
-         * When the link on the clipboard was copied (ms since 1970). null when it's anything else, or this app isn't in
+         * When the link on the clipboard was copied, and now. null when it's anything else, or this app isn't in
          * use (Android 10+). Only the description is read: the system tells no one of a paste, and no text comes.
          */
-        Function("copiedLinkSince") { copiedLinkSince()?.toDouble() }
+        Function("copiedLink") { copiedLink()?.let { mapOf("since" to it.toMap(), "now" to now().toMap()) } }
 
         /** Empties the clipboard, if it still has the link copied then. */
-        Function("clearCopiedLink") { since: Double ->
-            if (copiedLinkSince() == since.toLong()) {
+        Function("clearCopiedLink") { at: Double, boot: Int ->
+            if (copiedLink() == Moment(at.toLong(), boot)) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) clipboard.clearPrimaryClip()
                 else clipboard.setPrimaryClip(ClipData.newPlainText(null, ""))
             }
@@ -100,8 +114,15 @@ class TucanoPinModule : Module() {
     private val clipboard: ClipboardManager
         get() = requireNotNull(appContext.reactContext).getSystemService(ClipboardManager::class.java)
 
-    private fun copiedLinkSince(): Long? =
-        clipboard.primaryClipDescription?.takeIf { it.extras?.getBoolean(COPIED_LINK) == true }?.timestamp
+    /** A phone that doesn't count its restarts is always on its first. */
+    private fun now() = Moment(
+        SystemClock.elapsedRealtime(),
+        Settings.Global.getInt(requireNotNull(appContext.reactContext).contentResolver, Settings.Global.BOOT_COUNT, 0),
+    )
+
+    /** One copied by a version of the app that kept no moment has none of this phone's: -1. */
+    private fun copiedLink(): Moment? =
+        clipboard.primaryClipDescription?.extras?.takeIf { it.getBoolean(COPIED_LINK) }?.let { Moment(it.getLong(COPIED_AT, -1), it.getInt(COPIED_BOOT, -1)) }
 
     private fun find(view: View): RNCWebView? {
         if (view is RNCWebView) return view

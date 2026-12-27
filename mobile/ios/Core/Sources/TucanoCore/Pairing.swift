@@ -152,14 +152,12 @@ public struct Pairing: Equatable, Sendable {
         /// A link for several people: what it says, or that it lets no one in anymore.
         public enum Shared: Equatable, Sendable { case open(Invited), stopped }
         /// An invite for one that asks for a code first: the address it goes to, in part, and what the invite says.
-        public struct Own: Equatable, Sendable {
-            public let codeTo: String
-            public let invited: Invited
-        }
+        /// Or that it lets no one in anymore.
+        public enum Own: Equatable, Sendable { case asks(codeTo: String, invited: Invited), stopped }
         public let owner: String
         public let name: String? // already filled in (someone invited back)
         public let shared: Shared? // nil: an invite for one
-        public let own: Own? // nil: it asks for no code, or it is for several people
+        public let own: Own? // nil: it asks only for a name, or it is for several people
 
         init(owner: String, name: String? = nil, shared: Shared? = nil, own: Own? = nil) {
             self.owner = owner
@@ -206,9 +204,11 @@ public struct Pairing: Equatable, Sendable {
         // A Tucano always says whose it is.
         guard answer.status == 200, let o = answer.body, let owner = o["owner"] as? String else { return .unreachable }
         let invited = Invited(o)
-        let shared: InviteInfo.Shared? = o["shared"] as? Bool != true ? nil : o["role"] is String ? .open(invited) : .stopped
+        let over = !(o["role"] is String) // what the invite gives is said only while it lets someone in
+        let several = o["shared"] as? Bool == true
+        let shared: InviteInfo.Shared? = !several ? nil : over ? .stopped : .open(invited)
         let codeTo = o["codeTo"] as? String ?? ""
-        let own = shared != nil || codeTo.isEmpty ? nil : InviteInfo.Own(codeTo: codeTo, invited: invited)
+        let own: InviteInfo.Own? = several ? nil : over ? .stopped : codeTo.isEmpty ? nil : .asks(codeTo: codeTo, invited: invited)
         return .told(InviteInfo(owner: owner, name: invited.name, shared: shared, own: own))
     }
 

@@ -533,6 +533,7 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
         if (end === 'gone') store.problem = t('Nada foi cancelado: este convite já não está aberto. Se alguém gerou outro link pra ele, cancele o novo na lista.')
         if (end === 'closed') store.problem = t('Este convite já não está aberto. Se alguém gerou outro link pra ele, o novo está na lista.')
         if (end === 'unsure') store.problem = doubt()
+        if (end !== null && typeof end === 'object') store.problem = t('Este convite já não está aberto. Quem entrou depois que você pediu para cancelar: %@.', end.joined.join(', '))
       },
       (e) => {
         store.problem = words(e, t('Não deu pra carregar agora.'))
