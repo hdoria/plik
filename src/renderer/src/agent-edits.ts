@@ -119,10 +119,9 @@ const written = (field: AgentField, value: unknown): unknown => {
     const { avatar, avatarFinish, color, customColor } = value;
     return [color, customColor, avatar?.id, avatarFinish];
   }
-  const choice = field === "ai" ? aiChoice(value) : undefined;
-  return choice === undefined
-    ? value
-    : [choice.provider, choice.model, choice.account];
+  return field === "ai" && isObject(value)
+    ? [value.provider, value.model, value.account]
+    : value;
 };
 
 const isAmong = (
@@ -158,18 +157,18 @@ function readEdits(v: unknown): AgentEdits {
   };
 }
 
-// The same, and only of what is still an edit.
+// Only of what is still an edit, each value as it was read: the server is the
+// one to say whether it is a value, and a model may have left the list since.
 function readKnown(v: unknown, of: AgentEdits): Known {
   const found: Known = {};
   for (const field of FIELDS) {
     const values = isObject(v) ? v[field] : undefined;
-    if (Array.isArray(values) && Object.hasOwn(of, field)) {
-      const read = values.flatMap((value: unknown): unknown[] =>
-        Object.values(readEdits({ [field]: value }))
-      );
-      if (read.length > 0) {
-        found[field] = read;
-      }
+    if (
+      Array.isArray(values) &&
+      values.length > 0 &&
+      Object.hasOwn(of, field)
+    ) {
+      found[field] = values;
     }
   }
   return found;
@@ -194,6 +193,9 @@ export interface Refusal {
   why: string;
 }
 const refusals = new Map<string, Refusal>();
+// The agent this page had as it sent the last save, by id, and what the server
+// answered: until it hears of anything newer, it may still hear of that save.
+const answers = new Map<string, { fields?: AgentFields; shown?: Agent }>();
 // The agents whose bar is on screen, and says why by itself.
 const watched = new Set<string>();
 // The one asked for from elsewhere, until its page shows it.
@@ -226,6 +228,54 @@ function restore(): Map<string, AgentEdits> {
   return new Map();
 }
 
+const knownOf = (id: string): Known => known.get(id) ?? NOTHING;
+
+const keepInTab = (all: Map<string, AgentEdits>): void => {
+  try {
+    if (all.size === 0) {
+      sessionStorage.removeItem(KEY);
+    } else {
+      sessionStorage.setItem(
+        KEY,
+        JSON.stringify({
+          account,
+          edits: Object.fromEntries(all),
+          known: Object.fromEntries(known),
+        })
+      );
+    }
+  } catch {
+    // Storage is off or full: they last while the page is open.
+  }
+};
+
+// Once this page shows a value it knows, the ones before it are in the past: back
+// again, they are someone else's. After a reload too, which may be how it heard.
+function forgetPassed(): void {
+  if (signedOut || account !== accountNow()) {
+    return;
+  }
+  let shorter = false;
+  for (const [id, knows] of known) {
+    const agent = agentById(getState(), id);
+    const fields = agent && fieldsOf(agent);
+    for (const field of FIELDS) {
+      const values = knows[field] ?? [];
+      const at = values.findIndex(
+        (value) =>
+          fields !== undefined && isAmong(field, fields[field], [value])
+      );
+      if (at > 0) {
+        known.set(id, { ...knownOf(id), [field]: values.slice(at) });
+        shorter = true;
+      }
+    }
+  }
+  if (shorter) {
+    keepInTab(edits);
+  }
+}
+
 // Another account in this window starts with none of these.
 function mine(): Map<string, AgentEdits> {
   const now = accountNow();
@@ -235,6 +285,8 @@ function mine(): Map<string, AgentEdits> {
     sending.clear();
     unanswered.clear();
     refusals.clear();
+    answers.clear();
+    forgetPassed();
   }
   return edits;
 }
@@ -256,27 +308,6 @@ const only = (some: Known, keeps: (field: AgentField) => boolean): Known =>
 const tell = (): void => {
   for (const listener of listeners) {
     listener();
-  }
-};
-
-const knownOf = (id: string): Known => known.get(id) ?? NOTHING;
-
-const keepInTab = (all: Map<string, AgentEdits>): void => {
-  try {
-    if (all.size === 0) {
-      sessionStorage.removeItem(KEY);
-    } else {
-      sessionStorage.setItem(
-        KEY,
-        JSON.stringify({
-          account,
-          edits: Object.fromEntries(all),
-          known: Object.fromEntries(known),
-        })
-      );
-    }
-  } catch {
-    // Storage is off or full: they last while the page is open.
   }
 };
 
@@ -310,6 +341,7 @@ export const forgetAgentEdits = (): void => {
   sending.clear();
   unanswered.clear();
   refusals.clear();
+  answers.clear();
   try {
     sessionStorage.removeItem(KEY);
   } catch {
@@ -342,10 +374,15 @@ export const editAgent = (agent: Agent, change: AgentEdits): void => {
   const typed = editsOf(agent.id);
   const next = { ...typed, ...change };
   const fields = fieldsOf(agent);
+  const last = answers.get(agent.id);
+  const unheard =
+    last?.shown === agentById(getState(), agent.id) ? last?.fields : undefined;
   const knows: Known = { ...knownOf(agent.id) };
   for (const field of FIELDS) {
     if (Object.hasOwn(change, field) && !Object.hasOwn(typed, field)) {
-      knows[field] = [fields[field]];
+      knows[field] = unheard
+        ? [fields[field], unheard[field]]
+        : [fields[field]];
     }
   }
   put(agent.id, standing(agent.id, next, serverHas(agent)), knows);
@@ -468,6 +505,7 @@ export const savingEdits = (id: string, sent: AgentEdits): void => {
   const all = mine();
   refusals.delete(id);
   sending.set(id, sent);
+  answers.set(id, { shown: agentById(getState(), id) });
   if (!signedOut) {
     known.set(id, withSent(knownOf(id), sent));
     keepInTab(all);
@@ -530,6 +568,10 @@ export const editsSaved = (
   const ours = answered(saved.id, sent);
   const isDone = (field: string): boolean => Object.hasOwn(done, field);
   if (ours) {
+    answers.set(saved.id, {
+      ...answers.get(saved.id),
+      fields: fieldsOf(saved),
+    });
     settleDoubt(saved.id, done);
     const typed = differing(editsOf(saved.id), done);
     const now = { ...serverHas(saved), ...asPicks(picksOf(done)) };
@@ -601,30 +643,7 @@ export const keepRefusal = (
   return watched.has(id);
 };
 
-// Once the page hears of a save, what was there before is known no more: back
-// again, it is someone else's.
-onStore(() => {
-  for (const [id, knows] of known) {
-    const agent = agentById(getState(), id);
-    const fields = agent && fieldsOf(agent);
-    const heard = FIELDS.filter((field) => {
-      const values = knows[field] ?? [];
-      return (
-        fields !== undefined &&
-        values.length > 1 &&
-        isAmong(field, fields[field], values.slice(-1))
-      );
-    });
-    if (heard.length > 0) {
-      known.set(id, {
-        ...knows,
-        ...Object.fromEntries(
-          heard.map((field) => [field, knows[field]?.slice(-1)])
-        ),
-      });
-    }
-  }
-});
+onStore(forgetPassed);
 
 // An agent that left this person takes its reason, which may name it.
 onStore(() => {

@@ -18,10 +18,27 @@ Object.assign(globalThis, {
 
 let you = "ana";
 let agents: Agent[] = [];
+const listeners = new Set<() => void>();
 vi.mock(import("../src/renderer/src/store"), async (original) => {
   const real = await original();
-  return { ...real, getState: () => ({ ...real.getState(), agents, you }) };
+  return {
+    ...real,
+    getState: () => ({ ...real.getState(), agents, you }),
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
 });
+// The page hears that the agents are these.
+const hears = (...now: Agent[]): void => {
+  agents = now;
+  for (const listener of listeners) {
+    listener();
+  }
+};
 
 const agent: Agent = toAgent(
   {
@@ -43,6 +60,7 @@ let page: Edits;
 // The same tab after a reload: only its storage is left.
 const reload = async (): Promise<void> => {
   vi.resetModules();
+  listeners.clear();
   page = await import("../src/renderer/src/agent-edits");
 };
 
@@ -327,10 +345,132 @@ describe("what is not saved on an agent's page", () => {
     expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({});
     kept.set(
       KEY,
-      older.replace(/\}$/u, ',"known":{"a1":{"name":[3],"role":""}}}')
+      older.replace(/\}$/u, ',"known":{"a1":{"name":[],"role":""}}}')
     );
     await reload();
     expect(page.editsOf("a1")).toStrictEqual({ name: "Front", role: "Greets" });
     expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({});
+  });
+
+  // Someone else puts a field back as it was before this person's own save.
+  it.each(["before", "after"])(
+    "forgets what a field said once it hears of its save, %s a reload",
+    async (when) => {
+      agents = [agent];
+      page.editAgent(agent, { name: "Front" });
+      page.savingEdits("a1", page.editsOf("a1"));
+      page.editAgent(agent, { name: "Front desk" });
+      if (when === "before") {
+        hears({ ...agent, name: "Front" });
+        await reload();
+      } else {
+        await reload();
+        agents = [{ ...agent, name: "Front" }];
+        page.dropOthersEdits();
+      }
+      hears(agent);
+      expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({
+        name: "Front",
+      });
+    }
+  );
+
+  it("keeps its own save as its own when it is undone before it is heard of", () => {
+    agents = [agent];
+    page.editAgent(agent, { name: "Front" });
+    page.savingEdits("a1", page.editsOf("a1"));
+    page.editAgent(agent, { name: "Desk" });
+    page.savingEdits("a1", page.editsOf("a1"));
+    hears({ ...agent, role: "Greets" });
+    page.editAgent(agent, { name: "Front desk" });
+    hears({ ...agent, name: "Front" });
+    expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({
+      name: "Front",
+    });
+  });
+
+  it("writes in the tab only when there is less to know, and never after the sign-out", () => {
+    agents = [agent];
+    page.editAgent(agent, { name: "Front" });
+    page.savingEdits("a1", page.editsOf("a1"));
+    page.editAgent(agent, { name: "Front desk" });
+    const wrote = vi.spyOn(sessionStorage, "setItem");
+    hears({ ...agent, role: "Greets" });
+    hears({ ...agent, role: "Sells" });
+    expect(wrote).not.toHaveBeenCalled();
+    hears({ ...agent, name: "Front" });
+    hears({ ...agent, name: "Front", role: "Sells" });
+    expect(wrote).toHaveBeenCalledOnce();
+    page.forgetAgentEdits();
+    hears(agent);
+    expect(wrote).toHaveBeenCalledOnce();
+    expect(kept.size).toBe(0);
+    wrote.mockRestore();
+  });
+
+  it("knows its own save before the page hears of it", () => {
+    agents = [agent];
+    page.editAgent(agent, { name: "Front" });
+    const sent = page.editsOf("a1");
+    page.savingEdits("a1", sent);
+    page.editsSaved({ ...agent, name: "Front" }, sent);
+    page.editAgent(agent, { name: "Front desk" });
+    hears({ ...agent, name: "Front" });
+    expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({
+      name: "Front",
+    });
+    // Heard: what the page shows is all there is to know.
+    page.discardEdits("a1");
+    hears({ ...agent });
+    page.editAgent(agent, { name: "Welcome" });
+    hears({ ...agent, name: "Front" });
+    expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({
+      name: "Desk",
+    });
+  });
+
+  it("knows no save of its own that someone went over before the answer", () => {
+    agents = [agent];
+    page.editAgent(agent, { name: "Front" });
+    const sent = page.editsOf("a1");
+    page.savingEdits("a1", sent);
+    const till = { ...agent, name: "Till" };
+    hears(till);
+    page.editsSaved({ ...agent, name: "Front" }, sent);
+    page.editAgent(till, { name: "Front desk" });
+    hears({ ...agent, name: "Front" });
+    expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({
+      name: "Till",
+    });
+  });
+
+  it("gives back each value it read, on today's lists or not", async () => {
+    const old: Agent = {
+      ...agent,
+      ai: { model: "gone-1", provider: "openai" },
+    };
+    Reflect.set(old, "color", "beige");
+    page.editAgent(old, {
+      ai: { model: "claude-sonnet-5-6", provider: "anthropic" },
+      effort: "high",
+      look: { ...page.fieldsOf(agent).look, color: "teal" },
+    });
+    const was = page.wasOf(old, page.editsOf("a1"));
+    expect(was).toMatchObject({
+      ai: { model: "gone-1", provider: "openai" },
+      effort: "low",
+      look: { color: "beige" },
+    });
+    await reload();
+    expect(JSON.stringify(page.wasOf(agent, page.editsOf("a1")))).toBe(
+      JSON.stringify(was)
+    );
+    // The default is a value too.
+    page.discardEdits("a1");
+    page.editAgent(agent, {
+      ai: { model: "claude-sonnet-5-6", provider: "anthropic" },
+    });
+    await reload();
+    expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({ ai: null });
   });
 });
