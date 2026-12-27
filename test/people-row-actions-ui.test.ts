@@ -3,6 +3,7 @@
 // test/postgres-web-people-ui.test.ts and test/postgres-suspension-ui.test.ts. Playwright's Chromium when this machine
 // has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 
 import { chromium } from "playwright";
 import type { Browser, BrowserContextOptions, Locator, Page } from "playwright";
@@ -237,15 +238,31 @@ describe.skipIf(!browser)("the actions of each row", () => {
 
   it("keep the red of what takes away under the mouse, whichever style comes last", async () => {
     await visit(WIDE, async (page) => {
-      // The build may put the icons' own styles before the app's, as here.
-      const moved = await page.evaluate(() => {
-        const own = [...document.querySelectorAll("style")].filter((el) =>
-          (el.dataset.viteDevId ?? "").endsWith("/row-action.css")
-        );
-        document.head.prepend(...own);
-        return own.length;
-      });
-      expect(moved).toBe(1);
+      // The build may put the icons' own styles before the app's, as here: out of where they came, and in front.
+      const left = await page.evaluate(
+        (css) => {
+          const alone = new CSSStyleSheet();
+          alone.replaceSync(css);
+          const own = new Set([...alone.cssRules].map((rule) => rule.cssText));
+          for (const all of document.styleSheets) {
+            for (const rule of own) {
+              const at = [...all.cssRules].findIndex(
+                ({ cssText }) => cssText === rule
+              );
+              if (at !== -1) {
+                all.deleteRule(at);
+                own.delete(rule);
+              }
+            }
+          }
+          const first = document.createElement("style");
+          first.textContent = css;
+          document.head.prepend(first);
+          return [...own];
+        },
+        await readFile("src/renderer/src/row-action.css", "utf-8")
+      );
+      expect(left).toStrictEqual([]);
       await page.addStyleTag({ content: "* { transition: none !important }" });
       const remove = action(page, "Remover Ana Fictícia");
       const color = async (): Promise<string> =>

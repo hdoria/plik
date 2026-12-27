@@ -6,8 +6,8 @@ import path from "node:path";
 import type { BrowserContext, Page, Request, Response } from "playwright";
 import { build } from "vite";
 
-// Nobody has this address: whatever isn't answered here goes nowhere. https, as localhost was, for what a browser only
-// lets a safe page do.
+// Nobody has this address: whatever isn't answered here goes nowhere. https, for the browser to take it as a safe page,
+// as it takes one of this machine's.
 export const FIXTURE_PAGE = "https://fixture.test/";
 
 const TYPES: Record<string, string> = {
@@ -126,8 +126,8 @@ export const untilReady = async (
       onTheWay.delete(request);
     },
     failed: (request: Request): void => {
-      onTheWay.delete(request);
-      if (NEEDED.has(request.resourceType())) {
+      // Not one of the page that was there before, which gives up what it asked for as it goes.
+      if (onTheWay.delete(request) && NEEDED.has(request.resourceType())) {
         breaks(
           `${nameOf(request)} didn't come (${request.failure()?.errorText})`
         );

@@ -451,11 +451,11 @@ const visit = async (
   page.on("pageerror", (error) => errors.push(error.message));
   try {
     await serve(page.context());
-    await untilTalk(
-      page,
-      async () => await page.goto(`${FIXTURE_PAGE}?${search}`)
-    );
-    await open(page, search.includes("studying") ? "other" : "long");
+    await untilReady(page, "conversation", async () => {
+      await page.goto(`${FIXTURE_PAGE}?${search}`);
+      await page.waitForFunction(() => window.talk !== undefined);
+      await open(page, search.includes("studying") ? "other" : "long");
+    });
     await check(page);
     expect(errors).toStrictEqual([]);
   } finally {
@@ -1269,7 +1269,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         // Nor does a reload in the middle of it lose the place.
         await open(page, "long");
         await expect.poll(async () => await refusals(page)).toBe(2);
-        await page.reload();
+        await restart(page);
         await expect.poll(async () => await where(page)).toMatchObject(place);
       });
     }, 180_000);
@@ -1295,7 +1295,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       async (mode) => {
         await visit(mode, async (page) => {
           await readUpTo(page, "long-200");
-          await page.reload();
+          await restart(page);
           await expect
             .poll(async () => await where(page))
             .toMatchObject({ offset: -10, row: "long-200" });
@@ -1315,7 +1315,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await expect
             .poll(async () => await where(page))
             .toMatchObject({ end: 0 });
-          await page.reload();
+          await restart(page);
           await expect
             .poll(async () => await where(page))
             .toMatchObject({ end: 0 });
@@ -1327,7 +1327,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     it("goes back to a message on a page still to come", async () => {
       await visit("web", async (page) => {
         await readUpTo(page, "long-40");
-        await page.reload();
+        await restart(page);
         await expect
           .poll(async () => await where(page))
           .toMatchObject({ offset: -10, row: "long-40" });
@@ -1425,7 +1425,10 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           .toMatchObject({ end: 0 });
         await readUpTo(page, "long-200");
         await page.goto("about:blank");
-        await page.goto(`${FIXTURE_PAGE}?web#/c/long/latest`);
+        await untilTalk(
+          page,
+          async () => await page.goto(`${FIXTURE_PAGE}?web#/c/long/latest`)
+        );
         await page.waitForSelector(".messages > [data-id]");
         await expect
           .poll(async () => await where(page))
@@ -1433,7 +1436,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         // From here on it is an address as any other.
         await readUpTo(page, "long-210");
         expect(new URL(page.url()).hash).toBe("#/c/long");
-        await page.reload();
+        await restart(page);
         await expect
           .poll(async () => await where(page))
           .toMatchObject({ offset: -10, row: "long-210" });
