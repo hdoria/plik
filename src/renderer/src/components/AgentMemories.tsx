@@ -186,7 +186,8 @@ const EditMemory = ({
           setText(e.target.value);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Escape" && !busy) {
+          // Not the one that gives up on an accent: that is the keyboard's.
+          if (e.key === "Escape" && !e.nativeEvent.isComposing && !busy) {
             onCancel();
           }
         }}
