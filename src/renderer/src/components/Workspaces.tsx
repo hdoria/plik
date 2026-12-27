@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { sortWorkspaces, workspaceLabel, type WorkspaceList } from '../../../shared/workspaces'
 import { amAdmin, amOwner, getState, navigate, openDialog, pauseAgents, teamMode, updateSettings, useStore, windowless, type State } from '../store'
@@ -9,6 +9,7 @@ import { useSidebarParts } from './Missions'
 import { openFeedback } from './Feedback'
 import { setChannelHidden, topLabel, setHidden, useAvailable, useHidden, useHiddenChannels } from './sidebar-top'
 import { followOmarchy, useOmarchy } from '../omarchy'
+import { followEnter } from '../held-enter'
 import { onPostgres, serves } from '../served'
 
 export function useWorkspaceList(): { list: WorkspaceList | null; error: string } {
@@ -126,6 +127,7 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
   const api = window.tucano.workspaces
   // On a server, someone who can't pause the agents may have nothing here: then it's only the name.
   const opens = [leve, api, places && !inRail, pauses, omarchy, missionsHidden].some(Boolean)
+  useLayoutEffect(() => (open ? followEnter() : undefined), [open])
   useEffect(() => {
     if (!open) return
     const outside = (event: MouseEvent): void => { if (!root.current?.contains(event.target as Node)) setOpen(false) }

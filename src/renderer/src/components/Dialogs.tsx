@@ -5,6 +5,7 @@ import { L } from '../../../shared/lang'
 import { Fragment, useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
 import { pairOther, personName, openPair, conversationRevision, conversationTitle, agentById, amAdmin, reportAdmin, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isReleased, isTeam, keepsChannel, leaveChannel, passChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, saveChannel, setChannelMembers, shortcut, teamMode, threadsChoice, useStore, type Agent, type Conversation, type State, type View } from '../store'
 import { AgentAvatar, Icon, MeAvatar, type IconName } from './ui'
+import { followEnter, isHeldOrComposing } from '../held-enter'
 import { searchClosed, used } from '../usage'
 import { WorkspaceManager } from './WorkspaceManager'
 import { WorkspacePage } from './WorkspacePage'
@@ -789,6 +790,7 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   const near = (query ? [...quick, ...all].filter((h) => fold(`${h.label} ${h.detail}`).includes(query)).sort((a, b) => Number(!fold(a.label).replace(/^#/, '').startsWith(query)) - Number(!fold(b.label).replace(/^#/, '').startsWith(query))) : [...recent.slice(0, 5), ...quick.map((h) => ({ ...h, group: L('ui.desktop.actions') })), ...all.filter((h) => !recent.some((r) => r.key === 'recent-' + h.key)).map((h) => ({ ...h, group: h.group ?? L('ui.dialogs.goTo') }))]).slice(0, query && found.length ? 8 : 12)
   const list = scopeId ? found : query ? [...near, ...found] : near
   const input = useRef<HTMLInputElement>(null)
+  useLayoutEffect(followEnter, [])
   useLayoutEffect(() => {
     const previous = document.activeElement as HTMLElement | null
     input.current?.focus()
@@ -833,6 +835,9 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
               setAt(0)
             }}
             onKeyDown={(e) => {
+              if (isHeldOrComposing(e.nativeEvent)) {
+                return
+              }
               if (e.key === 'Backspace' && !q && scopeId) setScopeId(undefined)
               else if (e.key === 'ArrowDown') setAt(Math.max(0, Math.min(at + 1, list.length - 1)))
               else if (e.key === 'ArrowUp') setAt(Math.max(at - 1, 0))
@@ -903,6 +908,9 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
       window.removeEventListener('keydown', esc)
     }
   }, [menu, onClose])
+  // It stays on the page while closed.
+  const isOpen = menu !== null
+  useLayoutEffect(() => (isOpen ? followEnter() : undefined), [isOpen])
   // Apart from the above, which runs again with each `onClose`: the focus would go back to the first item.
   useEffect(() => {
     if (menu?.from) {
