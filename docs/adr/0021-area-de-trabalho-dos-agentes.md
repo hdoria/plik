@@ -49,16 +49,30 @@ Consequências, que a tela precisa dizer a quem vai entrar numa conta:
 
 A segunda resposta espera a vez, por ordem de chegada e por até 10 minutos. A conversa mostra que ela está esperando, e dá para parar. Passado esse tempo, o agente responde que a área está em uso, sem dizer com quem nem para quê. Cada pessoa tem uma resposta por vez em áreas de trabalho, como no computador que roda código.
 
-Entre uma resposta e outra, nesta ordem:
+### A troca de quem usa a tela
 
-1. A internet fecha, tenha sido aberta pela resposta ou por alguém no controle. A seguinte só começa depois que o elo confirma o fim da saída, como no ADR 0016. Uma aprovação nunca passa adiante.
-2. Quem pediu a anterior deixa de ver a tela.
-3. **Se quem usou a tela por último não é quem pede agora, todos os programas são fechados** e a área de transferência é esvaziada. Eles têm até 15 segundos para isso, e o que não foi salvo se perde. A tela começa vazia.
-4. Se é a mesma pessoa, na mesma conversa, as janelas continuam abertas, para que ela possa seguir o trabalho.
+**Toda troca de quem usa a tela espera a confirmação de que a saída anterior acabou.** Usa a tela uma resposta ou a pessoa no controle. A ordem é sempre a mesma:
+
+1. Quem estava usando para na hora.
+2. A internet que estava aberta fecha, seja da resposta ou da pessoa. A página diz que está fechando a internet.
+3. O elo confirma que aquela saída acabou, como no ADR 0016. **Até lá, ninguém recebe a tela nem as mãos, e nenhuma internet é aberta.** Se ele não confirma, a área fecha.
+4. Só então a tela passa a quem vem depois, e a internet de antes não vem junto. Uma saída nova só se abre [para quem tem direito a ela](#internet-e-contas-abertas-ao-mesmo-tempo).
+
+Isso vale para [assumir](#assumir-e-devolver), devolver, [a tela escondida](#quando-o-controle-termina) e a resposta seguinte. Quando não havia internet aberta, não há o que esperar.
+
+**Uma troca em andamento conta como uso.** A área já está reservada para quem vai receber a tela: não cede lugar, não fecha por estar parada, e ninguém mais assume nem começa uma resposta.
+
+### De uma resposta para a outra
+
+Além da regra acima, nesta ordem:
+
+1. Quem pediu a anterior deixa de ver a tela.
+2. **Se quem usou a tela por último não é quem pede agora, todos os programas são fechados** e a área de transferência é esvaziada. Eles têm até 15 segundos para isso, e o que não foi salvo se perde. A tela começa vazia.
+3. Se é a mesma pessoa, na mesma conversa, as janelas continuam abertas, para que ela possa seguir o trabalho.
 
 **Assumir o controle conta como usar.** Se a Ana pede algo, um administrador assume, abre uma conta e devolve, o próximo pedido da Ana começa com a tela vazia. Senão ela veria o que o administrador deixou aberto. Se foi durante uma resposta que alguém assumiu e devolveu, ela continua com a tela como está, e quem devolve é avisado de que quem pediu o trabalho vai ver.
 
-Também vale o item 3 quando o pedido vem de outra conversa ou quando a tela está escondida porque o controle terminou sem que a pessoa devolvesse.
+Também vale o item 2 quando o pedido vem de outra conversa ou quando a tela está escondida porque o controle terminou sem que a pessoa devolvesse.
 
 O que passa de uma pessoa à outra são os arquivos e os logins, que são do agente. A tela avisa isso no primeiro uso.
 
@@ -66,7 +80,7 @@ O que passa de uma pessoa à outra são os arquivos e os logins, que são do age
 
 As caixas são serviços fixos do Compose, então **a quantidade de caixas `desk` é a de áreas abertas ao mesmo tempo**. A instalação traz uma, num perfil desligado. Quem tem memória para mais acrescenta outras. A medida de custo pode mudar esse número.
 
-**Uma área parada cede lugar.** Parada é a que não tem resposta em andamento nem alguém no controle. Só assistir não a segura. Cede a que está parada há mais tempo: ela guarda a pasta, fecha e a caixa volta vazia para o outro agente. Quem assistia é avisado do motivo. Se a pasta não pôde ser guardada, ela não cede.
+**Uma área parada cede lugar.** Parada é a que não tem resposta em andamento, alguém no controle nem [uma troca](#a-troca-de-quem-usa-a-tela) entre os dois. Só assistir não a segura. Cede a que está parada há mais tempo: ela guarda a pasta, fecha e a caixa volta vazia para o outro agente. Quem assistia é avisado do motivo. Se a pasta não pôde ser guardada, ela não cede.
 
 Se nenhuma está parada, a resposta entra na espera descrita acima, e ouve a mesma coisa se o tempo acabar.
 
@@ -77,12 +91,20 @@ Se nenhuma está parada, a resposta entra na espera descrita acima, e ouve a mes
 | O que acontece | O que o PopOS faz |
 | --- | --- |
 | O executor está desconectado | O agente responde que a área está fora do ar. Nada se abre em outro |
-| O executor voltou sem a pasta, por uma reinstalação, por exemplo | O servidor sabe que havia uma. A área não abre até quem pode apagá-la confirmar que ela começa vazia |
-| O executor voltou com uma pasta mais antiga, por uma cópia da máquina, por exemplo | O servidor sabe o número da última cópia e vê a diferença. A área não abre até quem pode apagá-la escolher, numa tela que diz de quando a pasta é: usar essa, sem o que mudou depois dela e com os logins daquele dia, ou começar vazia, o que a apaga. Se usar, o servidor passa a contar a partir do número dela |
-| A pasta do executor é mais nova que o número do servidor | Acontece quando o servidor para antes de anotar a última cópia. Só o elo grava ali, então ela vale, e o servidor anota o número. A exceção é a linha seguinte |
+| O executor voltou sem a pasta, por uma reinstalação, por exemplo | O servidor sabe que havia uma. A área não abre até quem pode apagá-la confirmar que ela começa vazia, que é a única escolha |
+| O executor voltou com uma pasta mais antiga, por uma cópia da máquina, por exemplo | O servidor sabe o número da última cópia e vê a diferença. A área não abre até quem pode apagá-la escolher, numa tela que diz de quando a pasta é: usar essa, sem o que mudou depois dela e com os logins daquele dia, ou começar vazia, o que a apaga |
+| A pasta do executor é mais nova que o número do servidor, na mesma série | Acontece quando o servidor para antes de anotar a última cópia. Só o elo grava ali, então ela vale, e o servidor anota o número. A exceção é a linha seguinte |
 | O banco foi restaurado de um backup | Nenhuma área abre até o executor ser conectado de novo e quem pode apagá-la confirmar, qualquer que seja o número. A tela diz se o executor ainda tem a pasta, de quando ela é e se é mais nova que o backup. A pessoa escolhe entre usar essa pasta, com os logins que estão nela, e começar vazia, o que a apaga |
 | Alguém decide seguir em outro executor, ou sem a pasta | Quem pode apagar a área confirma, numa tela que diz que ela começa vazia. Apagar a antiga fica na fila até aquele executor voltar |
 | Um administrador remove o executor do PopOS | A tela lista os agentes que perdem a área. Com ele conectado, as pastas são apagadas antes. Sem ele, a tela diz que elas continuam naquela máquina e como apagá-las lá |
+
+**A escolha vale daí em diante, e a pergunta não volta na abertura seguinte.** Cada cópia leva, além do número, a série a que pertence, e o servidor guarda a série atual e o último número dela. Toda escolha desta tabela, usar uma pasta ou começar vazia, abre uma série nova, com a contagem do início:
+
+- Se a pessoa usa a pasta que está lá, ela passa a ser a primeira cópia da série nova.
+- Se começa vazia, o servidor anota que a série ainda não tem cópia. Abrir de novo antes da primeira não pergunta nada.
+- Uma pasta de outra série que apareça depois, mesmo com número maior, nunca é aberta. Ela já foi recusada por alguém, e é apagada.
+
+As comparações de mais antiga e mais nova só valem dentro da mesma série. Depois de restaurar o banco, a série dele também pode ser antiga, e por isso aquela linha pergunta sempre.
 
 Uma pasta só é oferecida à instalação e ao agente que a gravaram.
 
@@ -90,9 +112,9 @@ Uma pasta só é oferecida à instalação e ao agente que a gravaram.
 
 ## A caixa
 
-A área roda num tipo próprio de caixa, `desk`, com as regras da caixa de código: sem rede, sistema só de leitura, sem privilégios, com limite de memória, processador e processos, e conferida pela sonda antes de cada uso. As provas de que a caixa de código volta vazia continuam valendo para ela. A `desk` tem provas próprias: a pasta de um agente nunca aparece na caixa de outro, e, quando duas pessoas pedem ao mesmo agente, a segunda não começa antes de a internet da primeira fechar nem vê o que a primeira tinha na tela. O mesmo vale para quem pede de novo depois que outra pessoa esteve no controle. Também são provados os fins do controle: por falta de sinal, por perda de acesso, por área fechada e por reinício, a internet da pessoa fecha, e nem a resposta em andamento nem quem assistia vê a tela que ela deixou. E o começo: ninguém recebe o controle antes do fim da internet da resposta. Três diferenças:
+A área roda num tipo próprio de caixa, `desk`, com as regras da caixa de código: sem rede, sistema só de leitura, sem privilégios, com limite de memória, processador e processos, e conferida pela sonda antes de cada uso. As provas de que a caixa de código volta vazia continuam valendo para ela. A `desk` tem provas próprias: a pasta de um agente nunca aparece na caixa de outro, e, quando duas pessoas pedem ao mesmo agente, a segunda não começa antes de a internet da primeira fechar nem vê o que a primeira tinha na tela. O mesmo vale para quem pede de novo depois que outra pessoa esteve no controle. Também são provados os fins do controle: por falta de sinal, por perda de acesso, por área fechada e por reinício, a internet da pessoa fecha, e nem a resposta em andamento nem quem assistia vê a tela que ela deixou. E o começo: quem assume com a internet da resposta aberta não recebe a tela nem as mãos antes de ela acabar. Três diferenças:
 
-- **Dura mais que uma resposta.** A pessoa entra numa conta entre uma resposta e outra. A área fecha depois de 15 minutos sem ninguém ver nem o agente agir, e em 12 horas de qualquer modo, mesmo com alguém no controle. Quando o servidor reinicia ou o elo perde o contato com ele, o elo guarda a pasta e fecha a área. Fechar encerra a internet, o controle e a resposta em andamento.
+- **Dura mais que uma resposta.** A pessoa entra numa conta entre uma resposta e outra. A área fecha depois de 15 minutos sem ninguém ver nem o agente agir, fora de uma troca, e em 12 horas de qualquer modo, mesmo com alguém no controle. Quando o servidor reinicia ou o elo perde o contato com ele, o elo guarda a pasta e fecha a área. Fechar encerra a internet, o controle e a resposta em andamento.
 - **Guarda uma parte da pasta.** A caixa continua sem volume, porque uma pasta montada passaria de um agente ao outro por engano de configuração, e a sonda a recusa. O elo entrega o pacote guardado daquele agente ao abrir e recebe outro depois. A seção [A pasta guardada](#a-pasta-guardada) diz o que entra e como é gravado.
 - **Só executa o que está numa lista.** É a seção seguinte.
 
@@ -125,7 +147,7 @@ Um documento malicioso guardado ali continua sendo malicioso quando alguém o ab
 **Como é gravada:**
 
 - **Quando:** ao fechar, ao fim de cada resposta, quando o controle termina e a cada 10 minutos de uso. Ao fechar, os programas têm até 15 segundos para terminar antes. Nas outras vezes eles ficam parados enquanto a cópia é feita, para que ela seja de um momento só. Ainda assim, um arquivo que estava sendo salvo pode ficar pela metade, como numa queda de luz.
-- **A nova só substitui a anterior quando está completa.** O elo grava ao lado, confere o tamanho e o resumo que a caixa disse, garante que está no disco e só então troca de uma vez. Se algo falha no meio, vale a anterior. Cada cópia tem um número, que o servidor guarda.
+- **A nova só substitui a anterior quando está completa.** O elo grava ao lado, confere o tamanho e o resumo que a caixa disse, garante que está no disco e só então troca de uma vez. Se algo falha no meio, vale a anterior. Cada cópia tem uma série e um número, que o servidor guarda ([em qual executor ela mora](#em-qual-executor-ela-mora)).
 - **Tamanho:** a pasta da área tem o mesmo limite do pacote. Quando ela enche, o programa diz que não há espaço, como num disco cheio, e a tela avisa antes disso. Se mesmo assim chega um pacote maior, o elo o recusa, a cópia anterior fica, e a tela diz que as últimas mudanças não foram guardadas.
 - **Caminho:** o pacote tem um próprio entre a caixa e o elo, porque os arquivos de hoje têm no máximo 32 MB. O elo o trata como bytes e não o abre.
 - **Sem cifra.** O pacote fica legível num volume que só o elo monta. Quem é administrador daquela máquina consegue ler os arquivos e usar os logins. Cifrar com uma chave guardada ao lado não mudaria isso. Quem quer essa proteção cifra o disco da máquina.
@@ -163,12 +185,12 @@ Se a medida mostrar que a imagem por pedido é lenta demais, essa escolha volta 
 
 Valem as regras do navegador: um só no controle, um número de turno a cada troca, e o pedido de um turno que passou é recusado. O código de `src/core/browser-control.ts` serve às duas.
 
-- **Ao assumir**, o agente para na hora, e a internet da resposta fecha se estava aberta. **A pessoa só vê a tela e começa a agir quando o elo confirma o fim dessa saída**, porque até lá ela ainda poderia levar o que a pessoa digitasse. Se ele não confirma, a área fecha. Com a pessoa no controle, o agente não vê nem age, e as outras pessoas não veem a tela.
-- **Ao devolver**, a área de transferência é esvaziada, e o agente precisa olhar de novo antes de agir.
+- **Ao assumir**, vale [a regra da troca](#a-troca-de-quem-usa-a-tela): o agente para na hora, e a pessoa só recebe a tela e as mãos quando a internet da resposta acabou. Antes disso, essa saída ainda poderia levar o que ela digitasse. Com a pessoa no controle, o agente não vê nem age, e as outras pessoas não veem a tela.
+- **Ao devolver**, vale a mesma regra. A área de transferência é esvaziada, e o agente precisa olhar de novo antes de agir.
 
 ### Quando o controle termina
 
-O controle termina quando a pessoa devolve, mas também sem ela querer. **Só devolver mostra a tela aos outros**, porque só aí a pessoa conferiu o que ficou nela.
+O controle termina quando a pessoa devolve, mas também sem ela querer. **Só devolver mostra a tela aos outros**, porque só aí a pessoa conferiu o que ficou nela. Em todos os casos vale [a regra da troca](#a-troca-de-quem-usa-a-tela).
 
 | Como termina | A tela | A internet que a pessoa abriu | A resposta em andamento |
 | --- | --- | --- | --- |
@@ -205,8 +227,9 @@ Este é o maior risco do desenho. No ADR 0016 a caixa termina com a resposta e n
 
 **As duas nunca ficam abertas juntas, e nenhuma passa para a outra:**
 
-- Quando alguém assume, a internet da resposta fecha, e o controle só começa [depois que o elo confirma isso](#assumir-e-devolver). A pessoa começa sem internet, mesmo que a resposta tivesse aprovação, e decide se abre a sua.
-- Quando o controle termina, a da pessoa fecha, e nada acontece na área até o elo confirmar isso. Se ele não confirma, a área fecha.
+- Quando alguém assume, a internet da resposta fecha. A pessoa começa sem internet, mesmo que a resposta tivesse aprovação, e decide se abre a sua.
+- Quando o controle termina, a da pessoa fecha.
+- Entre uma e outra, vale [a regra da troca](#a-troca-de-quem-usa-a-tela): nada se abre até o elo confirmar que a anterior acabou.
 - Se a pessoa devolveu, a resposta que já tinha aprovação volta a ter internet, numa saída nova. A que não tinha continua sem, e precisa pedir.
 - Se a tela ficou escondida, a internet da resposta também continua fechada até alguém devolver.
 
@@ -226,7 +249,7 @@ Cliques em botões que dizem enviar, pagar, publicar ou apagar pedem aprovação
 
 Rotina e resposta que ninguém pediu não usam a área.
 
-**A área só pode ser ligada com internet depois de um teste de ataque independente**, que inclua as contas abertas, o que volta com a pasta guardada, os interpretadores que um arquivo poderia alcançar, duas pessoas usando o mesmo agente e cada jeito de o controle terminar, com a internet da pessoa aberta e uma senha à vista.
+**A área só pode ser ligada com internet depois de um teste de ataque independente**, que inclua as contas abertas, o que volta com a pasta guardada, os interpretadores que um arquivo poderia alcançar, duas pessoas usando o mesmo agente, assumir com a internet da resposta aberta e cada jeito de o controle terminar, com a internet da pessoa aberta e uma senha à vista.
 
 **O Chrome só entra na área depois da #529 e desse teste.** Ele precisa de um perfil de seccomp próprio e, dentro da área, não passa pela trava de envios do ADR 0017. Para trabalho num site, o navegador dos agentes continua sendo o caminho recomendado.
 
