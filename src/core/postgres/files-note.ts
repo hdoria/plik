@@ -10,6 +10,12 @@ const WORDS: Record<AttachmentKind, readonly [one: string, many: string]> = {
   text: ["text file", "text files"],
 };
 
+// The same of files taken away since to make room (attachment-release.ts): a message that was only a file is not empty.
+export const removedNote = (count: number): string =>
+  count > 0
+    ? `[Came with this message, and was removed from the chat since: ${count} ${count === 1 ? "file" : "files"}]`
+    : "";
+
 // The line that goes under the message's own words. None for a message without any.
 export function filesNote(kinds: readonly AttachmentKind[]): string {
   const said = [...new Set(kinds)].map((kind) => {

@@ -28,6 +28,8 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'ai.limit': ['tokens', 'was'],
   'ai.agent_limit': ['agent', 'tokens', 'was'],
   'person.ai_limit': ['tokens', 'was'],
+  'files.removed': ['bytes', 'files'],
+  'person.files_removed': ['bytes', 'files'],
   'ai.account_connected': ['name'],
   'ai.account_signed_in': ['name'],
   'ai.account_sign_in_undone': ['name'],
@@ -64,9 +66,9 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'shared_invite.closed': ['reason']
 }
 
-// What a limit was and is: numbers, where everything else is text.
-const LIMITS = new Set(['ai.limit', 'ai.agent_limit', 'person.ai_limit'])
-const shows = (kind: string, key: string, value: unknown): boolean => typeof value === (LIMITS.has(kind) && key !== 'agent' ? 'number' : 'string')
+// What a limit was and is, and what files took: numbers, where everything else is text.
+const NUMBERS = new Set(['ai.limit', 'ai.agent_limit', 'person.ai_limit', 'files.removed', 'person.files_removed'])
+const shows = (kind: string, key: string, value: unknown): boolean => typeof value === (NUMBERS.has(kind) && key !== 'agent' ? 'number' : 'string')
 
 // Whether someone joined by the link for several people.
 const byLink = (kind: string, detail: object): { shared?: true } => (kind === 'person.joined' && 'shared' in detail && detail.shared === true ? { shared: true } : {})
