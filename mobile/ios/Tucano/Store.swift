@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Observation
 import TucanoCore
 import UIKit
@@ -252,6 +253,7 @@ final class Store: PreferenceKeeper {
     func resume() {
         let away = pausedAt.map { Date().timeIntervalSince($0) }
         pausedAt = nil
+        watchNetwork()
         if phase != .live || Link.stale(away: away ?? 0, quiet: 0) { return comeBack(away) }
         Task {
             if Link.stale(away: away ?? 0, quiet: await link.quiet()) { return comeBack(away) }
@@ -274,9 +276,26 @@ final class Store: PreferenceKeeper {
     func pause() {
         pausedAt = Date()
         copying.now()
+        leaveNetwork()
         Task { await link.viewing(nil) }
     }
     @ObservationIgnored private var pausedAt: Date?
+
+    /// The line hears which network the phone is on (the interface that goes first), while there is one to keep and the app is
+    /// in sight. Back in it, the next try goes at once anyway.
+    private func watchNetwork() {
+        guard network == nil, task != nil, pausedAt == nil else { return }
+        network = Task { [link] in
+            for await path in NWPathMonitor() {
+                await link.network(path.status == .satisfied ? path.availableInterfaces.first?.name ?? "" : nil)
+            }
+        }
+    }
+    private func leaveNetwork() {
+        network?.cancel()
+        network = nil
+    }
+    @ObservationIgnored private var network: Task<Void, Never>?
 
     func start() {
         stopped = false
@@ -285,6 +304,7 @@ final class Store: PreferenceKeeper {
             guard let self else { return }
             for await incoming in await link.incoming() { await self.handle(incoming) }
         }
+        watchNetwork()
     }
 
     func stop() {
@@ -297,6 +317,7 @@ final class Store: PreferenceKeeper {
         inboxTimer = nil
         task?.cancel()
         task = nil
+        leaveNetwork()
         Task { await link.stop() }
     }
 
