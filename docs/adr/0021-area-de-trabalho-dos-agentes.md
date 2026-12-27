@@ -13,7 +13,7 @@ Vem desligada. Nada aqui muda a caixa que roda código nem o [navegador dos agen
 | Internet | A regra do computador que roda código: um sim por resposta |
 | De quem é o que fica guardado | A regra do agentes.chat, descrita abaixo |
 
-O agentes.chat é referência de comportamento. A licença dele não permite copiar código para este projeto, e nada dele é copiado.
+O agentes.chat é referência de comportamento. Nada do código dele é copiado aqui.
 
 ## De quem é
 
@@ -35,21 +35,91 @@ Pedir trabalho exige também o que o computador que roda código já exige: a es
 Consequências, que a tela precisa dizer a quem vai entrar numa conta:
 
 - **Quem pede trabalho ao agente faz ele agir com as contas abertas ali**, mesmo sem poder assumir. Uma conta pessoal não deve ser aberta num agente que outras pessoas usam.
-- **Dono e administradores veem a tela** enquanto o agente trabalha para outra pessoa. Isso é mais do que veem hoje, porque não entram em conversas privadas alheias. A pessoa é avisada antes do primeiro uso, e cada vez que alguém assiste ou assume entra no histórico da equipe.
+- **Dono e administradores veem a tela** enquanto o agente trabalha para outra pessoa. Isso é mais do que veem hoje, porque não entram em conversas privadas alheias. A pessoa é avisada antes do primeiro uso. **A própria tela mostra quem está assistindo naquele momento**, e cada vez que alguém assiste ou assume entra no histórico da equipe.
 
 **Quem perde o acesso** (removido, suspenso, sem a permissão ou sem ver o agente) para de ver e de controlar na hora. As contas que essa pessoa abriu **continuam na área**, porque são do agente. O PopOS não consegue sair delas no site. A tela de remoção lembra disso e oferece apagar a área.
 
 **Apagar** é do dono, dos administradores e de quem criou o agente. Apaga tudo: arquivos, logins e programas abertos. Arquivar o agente fecha a área, e excluí-lo apaga. Se o executor está desconectado, o pedido fica na fila, e a tela diz que ainda não foi apagado.
 
+## Uma resposta por vez
+
+**A área atende uma resposta de cada vez.** Com uma tela só, o sim de internet de uma pessoa valeria para o trabalho da outra, e uma veria o que a outra pediu. Enquanto alguém está no controle, nenhuma resposta começa.
+
+A segunda resposta espera a vez, por ordem de chegada e por até 10 minutos. A conversa mostra que ela está esperando, e dá para parar. Passado esse tempo, o agente responde que a área está em uso, sem dizer com quem nem para quê. Cada pessoa tem uma resposta por vez em áreas de trabalho, como no computador que roda código.
+
+Entre uma resposta e outra, nesta ordem:
+
+1. A internet fecha. A seguinte só começa depois que o elo confirma o fim da saída, como no ADR 0016. Uma aprovação nunca passa adiante.
+2. Quem pediu a anterior deixa de ver a tela.
+3. **Se a seguinte é de outra pessoa, todos os programas são fechados** e a área de transferência é esvaziada. Eles têm até 15 segundos para isso, e o que não foi salvo se perde. A tela começa vazia.
+4. Se é da mesma pessoa, na mesma conversa, as janelas continuam abertas, para que ela possa seguir o trabalho. Em outra conversa, vale o item 3. Vale também quando a tela está escondida porque alguém saiu sem devolver.
+
+O que passa de uma pessoa à outra são os arquivos e os logins, que são do agente. A tela avisa isso no primeiro uso.
+
+## Quantas áreas cabem
+
+As caixas são serviços fixos do Compose, então **a quantidade de caixas `desk` é a de áreas abertas ao mesmo tempo**. A instalação traz uma, num perfil desligado. Quem tem memória para mais acrescenta outras. A medida de custo pode mudar esse número.
+
+**Uma área parada cede lugar.** Parada é a que não tem resposta em andamento nem alguém no controle. Só assistir não a segura. Cede a que está parada há mais tempo: ela guarda a pasta, fecha e a caixa volta vazia para o outro agente. Quem assistia é avisado do motivo. Se a pasta não pôde ser guardada, ela não cede.
+
+Se nenhuma está parada, a resposta entra na espera descrita acima, e ouve a mesma coisa se o tempo acabar.
+
+## Em qual executor ela mora
+
+**A área de um agente mora num executor só**, escolhido na primeira abertura e gravado no banco. É lá que está a pasta guardada, que nunca passa pelo servidor. O agente volta sempre a ele, mesmo que outro tenha caixa livre.
+
+| O que acontece | O que o PopOS faz |
+| --- | --- |
+| O executor está desconectado | O agente responde que a área está fora do ar. Nada se abre em outro |
+| O executor voltou sem a pasta, por uma reinstalação, por exemplo | O servidor sabe o número da última cópia e vê que ela falta ou é mais antiga. A área não abre, e quem pode assumir é avisado |
+| Alguém decide seguir em outro executor, ou sem a pasta | Quem pode apagar a área confirma, numa tela que diz que ela começa vazia. Apagar a antiga fica na fila até aquele executor voltar |
+| Um administrador remove o executor do PopOS | A tela lista os agentes que perdem a área. Com ele conectado, as pastas são apagadas antes. Sem ele, a tela diz que elas continuam naquela máquina e como apagá-las lá |
+
+**O PopOS nunca abre uma área vazia no lugar de outra sem alguém confirmar.** Levar a pasta de um executor para outro fica para depois.
+
 ## A caixa
 
-A área roda num tipo próprio de caixa, `desk`, com as regras da caixa de código: sem rede, sistema só de leitura, sem privilégios, com limite de memória, processador e processos, e conferida pela sonda antes de cada uso. As provas de que a caixa de código volta vazia continuam valendo para ela. A `desk` tem provas próprias: a pasta de um agente nunca aparece na caixa de outro. Três diferenças:
+A área roda num tipo próprio de caixa, `desk`, com as regras da caixa de código: sem rede, sistema só de leitura, sem privilégios, com limite de memória, processador e processos, e conferida pela sonda antes de cada uso. As provas de que a caixa de código volta vazia continuam valendo para ela. A `desk` tem provas próprias: a pasta de um agente nunca aparece na caixa de outro, e, quando duas pessoas pedem ao mesmo agente, a segunda não começa antes de a internet da primeira fechar nem vê o que a primeira tinha na tela. Três diferenças:
 
 - **Dura mais que uma resposta.** A pessoa entra numa conta entre uma resposta e outra. A área fecha depois de 15 minutos sem ninguém ver nem o agente agir, e em 12 horas de qualquer modo. Um reinício do servidor também a fecha.
-- **Guarda a pasta da pessoa.** A caixa continua sem volume, porque uma pasta montada passaria de um agente ao outro por engano de configuração, e a sonda a recusa. Ao abrir, o elo entrega à caixa o pacote guardado daquele agente. Ao fechar, e de tempos em tempos, recebe outro. O elo trata o pacote como bytes: não o abre. Ele fica num volume que só o elo alcança, com tamanho máximo por agente, sem os caches dos programas. Vai e volta por um caminho próprio, porque os arquivos de hoje têm no máximo 32 MB. Os programas têm até 15 segundos para fechar antes da cópia.
-- **Não tem terminal, interpretador nem compilador para o agente.** As pastas em que se grava não deixam executar (`noexec`). Quem precisa rodar código usa a outra caixa. Sem isso, um programa deixado ali leria as teclas da pessoa: no X11, um programa da mesma sessão enxerga os outros.
+- **Guarda uma parte da pasta.** A caixa continua sem volume, porque uma pasta montada passaria de um agente ao outro por engano de configuração, e a sonda a recusa. O elo entrega o pacote guardado daquele agente ao abrir e recebe outro depois. A seção [A pasta guardada](#a-pasta-guardada) diz o que entra e como é gravado.
+- **Só executa o que está numa lista.** É a seção seguinte.
 
-Se a caixa morre sem fechar, perde-se o que mudou desde o último pacote guardado. O pacote fica fora do backup, como o perfil do navegador, e a restauração começa com a área vazia.
+### Os programas
+
+No X11, um programa enxerga os outros da mesma sessão. Um programa deixado na área leria as teclas da pessoa. Montar as pastas com `noexec` impede que um arquivo baixado seja executado direto, mas **não impede que um programa da imagem o interprete**: uma macro do LibreOffice, um script lido por `sh` ou Python, um atalho `.desktop`. Por isso:
+
+- **A imagem tem poucos programas:** gerenciador de janelas, painel, gerenciador de arquivos, LibreOffice, editor de texto e leitores de PDF e de imagem. Outro só entra por revisão.
+- **O usuário da área não executa interpretador nenhum.** Terminal, `sh`, Python, Perl, Java e compiladores ficam fora da imagem ou sem permissão para ele. Isso inclui o Python do LibreOffice e o Node do programa que segura a caixa. Os lançadores abrem os programas direto, sem `sh`.
+- **As macros ficam desligadas** pela configuração do sistema, travada para que a da pasta não a mude.
+- **Atalhos `.desktop` só valem os da imagem.** O gerenciador de arquivos não abre os que estiverem na pasta.
+- **A sonda confere pela lista, não por nomes conhecidos.** Como o usuário da área, ela procura tudo o que ele consegue executar. Qualquer coisa fora da lista da imagem recusa a caixa. Ela também confere que a configuração das macros está travada.
+
+O que isso não segura: uma falha num desses programas, explorada por um arquivo, roda código dentro dele. Quem precisa rodar código usa a outra caixa.
+
+## A pasta guardada
+
+**Volta só o que está numa lista, nunca a pasta inteira.** Assim o que um ataque deixou não religa sozinho.
+
+| Volta na próxima abertura | Nunca volta |
+| --- | --- |
+| A pasta de arquivos da área | Início automático, atalhos, menus e configuração da sessão |
+| Os logins de cada programa, por caminhos escritos na imagem. No começo não há nenhum: eles chegam com o Chrome | Configuração, modelos, macros e extensões dos programas |
+|  | Caches, área de transferência e o que não foi salvo |
+
+Tudo da coluna da direita começa como na imagem. O custo é que uma preferência mudada num programa não fica. Na pasta de arquivos só entram arquivos comuns e pastas: atalhos do sistema de arquivos, arquivos especiais, nomes ocultos e permissão de executar ficam de fora. A caixa aplica essas regras ao guardar e **de novo ao abrir**, porque o pacote pode ter sido feito por uma caixa dominada.
+
+Um documento malicioso guardado ali continua sendo malicioso quando alguém o abre. O que a regra evita é ele agir sem ninguém abrir.
+
+**Como é gravada:**
+
+- **Quando:** ao fechar, ao fim de cada resposta, quando a pessoa devolve o controle e a cada 10 minutos de uso. Ao fechar, os programas têm até 15 segundos para terminar antes. Nas outras vezes eles ficam parados enquanto a cópia é feita, para que ela seja de um momento só. Ainda assim, um arquivo que estava sendo salvo pode ficar pela metade, como numa queda de luz.
+- **A nova só substitui a anterior quando está completa.** O elo grava ao lado, confere o tamanho e o resumo que a caixa disse, garante que está no disco e só então troca de uma vez. Se algo falha no meio, vale a anterior. Cada cópia tem um número, que o servidor guarda.
+- **Tamanho:** a pasta da área tem o mesmo limite do pacote. Quando ela enche, o programa diz que não há espaço, como num disco cheio, e a tela avisa antes disso. Se mesmo assim chega um pacote maior, o elo o recusa, a cópia anterior fica, e a tela diz que as últimas mudanças não foram guardadas.
+- **Caminho:** o pacote tem um próprio entre a caixa e o elo, porque os arquivos de hoje têm no máximo 32 MB. O elo o trata como bytes e não o abre.
+- **Sem cifra.** O pacote fica legível num volume que só o elo monta. Quem é administrador daquela máquina consegue ler os arquivos e usar os logins. Cifrar com uma chave guardada ao lado não mudaria isso. Quem quer essa proteção cifra o disco da máquina.
+
+Se a caixa morre sem fechar, perde-se o que mudou desde a última cópia. O pacote fica fora do backup, como o perfil do navegador, e a restauração começa com a área vazia, com o aviso da seção anterior.
 
 ## O canal ao vivo
 
@@ -58,6 +128,7 @@ Hoje o servidor pede um trabalho e espera o resultado. Ver e controlar pede uma 
 **O servidor pede, o elo liga.** A resposta de `/runner/next` traz um pedido de linha (_attach_) para um ambiente aberto. O elo faz uma conexão nova ao servidor, com a chave do executor e o número daquele pedido, que vale uma vez e por 30 segundos. Do outro lado, ele abre uma conexão com a caixa. Depois disso só repassa bytes, nos dois sentidos, sem ler. Nenhuma porta se abre na máquina do executor.
 
 - **É um WebSocket**, porque túneis e intermediários comuns passam esse tipo de conexão. O elo usa o cliente do próprio Node, que envia a chave no cabeçalho. O servidor precisa de uma biblioteca (`ws`).
+- **O servidor confere antes de aceitar.** A chave é conferida antes de a conexão virar WebSocket. O número do pedido só vale para o executor e o ambiente para os quais foi feito, uma vez. As mensagens têm tamanho máximo, e a compressão fica desligada.
 - **Várias linhas por ambiente.** O pedido de imagem espera a próxima mudança, e o clique da pessoa não pode ficar na fila atrás dele. Então imagem e mãos têm linhas separadas.
 - **Cada lado segura o outro.** Se um não consegue receber, o outro para de mandar. Nada se acumula sem limite.
 - **Queda é dita logo.** Uma linha que cai fecha a outra ponta, e o que estava em andamento falha. **Nada é repetido sozinho:** um clique sem resposta não é refeito.
@@ -67,7 +138,7 @@ O navegador (#187) usa o mesmo canal, sem mudança: ele também só precisa de b
 
 ## A imagem
 
-**Uma imagem por pedido, sempre a mais nova**, como no navegador. A página pede, recebe um JPEG e só então pede outro. O servidor confere o acesso no pedido e de novo antes de entregar. Uma linha lenta recebe menos imagens, nunca imagens atrasadas. Nada é gravado.
+**Uma imagem por pedido, sempre a mais nova**, como no navegador. A página pede, recebe um JPEG e só então pede outro. O servidor confere o acesso no pedido e de novo antes de entregar. A imagem vem de uma caixa em que não se confia, então ele também confere o tamanho e que é mesmo um JPEG, e a serve com `nosniff`. Uma linha lenta recebe menos imagens, nunca imagens atrasadas. Nada é gravado.
 
 A alternativa era repassar o protocolo VNC até a página, com uma biblioteca pronta. Rola melhor e gasta menos processador. Ficou de fora por três motivos:
 
@@ -110,8 +181,8 @@ Este é o maior risco do desenho. No ADR 0016 a caixa termina com a resposta e n
 | --- | --- |
 | Fora da resposta aprovada, nada sai | Durante ela, um texto lido na tela pode convencer o agente a agir com uma conta aberta |
 | A resposta que usa a área não lê wiki, documentos, memórias nem serviços conectados, então isso não vaza por ela | O que está na área pode vazar: arquivos e conteúdo das contas |
-| Sem terminal nem execução, um arquivo baixado não vira programa | Uma falha num programa da área pode ser explorada por um arquivo ou uma página |
-| Apagar a área volta ao começo | Até apagar, o que um ataque deixou na pasta volta na próxima abertura |
+| Um arquivo baixado não é executado, e a imagem não tem interpretador para ele | Uma falha num programa da área pode ser explorada por um arquivo ou uma página |
+| Configuração, início automático e extensões não voltam. Apagar a área volta ao começo | Até apagar, um arquivo malicioso continua na pasta, e as contas continuam abertas |
 | A pessoa vê ao vivo e pode parar a resposta | Só se estiver olhando |
 | A instalação pode limitar os [destinos](../postgres-destinations.md) | A lista vem desligada |
 
@@ -119,13 +190,13 @@ Cliques em botões que dizem enviar, pagar, publicar ou apagar pedem aprovação
 
 Rotina e resposta que ninguém pediu não usam a área.
 
-**A área só pode ser ligada com internet depois de um teste de ataque independente**, que inclua a pasta guardada e as contas abertas.
+**A área só pode ser ligada com internet depois de um teste de ataque independente**, que inclua as contas abertas, o que volta com a pasta guardada, os interpretadores que um arquivo poderia alcançar e duas pessoas usando o mesmo agente.
 
 **O Chrome só entra na área depois da #529 e desse teste.** Ele precisa de um perfil de seccomp próprio e, dentro da área, não passa pela trava de envios do ADR 0017. Para trabalho num site, o navegador dos agentes continua sendo o caminho recomendado.
 
 ## O custo
 
-**Por medir, fora do servidor do piloto**, antes do PR da imagem: memória parada e com um programa aberto, processador por pessoa vendo, tamanho do pacote guardado, tempo para abrir e fechar, banda e idade da imagem. Os limites deste texto (15 minutos, 12 horas, tamanho do pacote) saem dessa medida.
+**Por medir, fora do servidor do piloto**, antes do PR da imagem: memória parada e com um programa aberto, processador por pessoa vendo, tamanho do pacote guardado, tempo para abrir e fechar, banda e idade da imagem. Os limites deste texto (15 minutos, 12 horas, 10 minutos de espera, tamanho do pacote e número de caixas) saem dessa medida.
 
 Só como referência, o agentes.chat publicou para o desenho dele de 150 a 190 MB com a área parada e cerca de 780 MB com um navegador de duas abas. Como a pasta gravável daqui fica em memória, o pacote guardado soma a esse número.
 
@@ -134,9 +205,9 @@ Só como referência, o agentes.chat publicou para o desenho dele de 150 a 190 M
 Cada parte é um PR, desligado até a última:
 
 1. O canal ao vivo, com uma caixa de teste. Serve também ao #187.
-2. A caixa `desk`: imagem, tela, mãos e sonda, com prova em contêiner.
-3. Quem pode, turnos e histórico no banco, e a tela de ver, assumir e devolver.
-4. A pasta guardada e o apagar.
+2. A caixa `desk`: imagem com a lista de programas, tela, mãos e sonda, com prova em contêiner.
+3. Quem pode, a vez de cada resposta, turnos e histórico no banco, e a tela de ver, assumir e devolver.
+4. A pasta guardada, o executor de cada área e o apagar.
 5. O uso pelo agente, por texto.
 6. A internet com aprovação, depois da #529 e do teste de ataque.
 7. O Chrome na área e a leitura por imagem, cada um com sua revisão.
