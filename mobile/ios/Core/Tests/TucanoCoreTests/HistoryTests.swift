@@ -232,6 +232,44 @@ struct HistoryTests {
         #expect(h.stale.isEmpty && !h.counts(page))
     }
 
+    /// `many` messages of c from before the state that comes, half of them in one thread. It meets the one before: with
+    /// them, nothing would be missing.
+    private func longer(_ many: Int, onScreen: [String] = [], since: Double = 0) throws -> History {
+        var h = try opened()
+        var rows = [try message("root", at: 2)]
+        for i in 0..<(many - 1) { rows.append(try message("o\(i)", at: 2 + Double(i + 1) / 2000, i % 2 == 1 ? #","threadId":"root""# : "")) }
+        try h.join(older(&h, "c"), rows, since: since)
+        try h.join(older(&h, "d"), [message("p1", "d", at: 3)], since: 0)
+        h.open(try make(Snapshot.self, opening), asked: h.asking(), keep: true, onScreen: onScreen)
+        return h
+    }
+
+    @Test("pages stay up to a thousand messages in a conversation off the screen, replies too")
+    func pagesUpToTheMost() throws {
+        let h = try longer(1000)
+        #expect(h.messages.count == 1004 && h.stale.sorted() == ["c", "d"] && h.whole.contains("c"))
+    }
+
+    @Test("pages all go with one more, and come again from where the new state starts, with no hole")
+    func pagesPastTheMost() throws {
+        for since in [0, 1] as [Double] {
+            var h = try longer(1001, since: since)
+            #expect(ids(h) == ["c1", "c2", "d1", "p1"] && h.stale == ["d"]) // the other conversation keeps its own
+            let none = h.again("c")
+            #expect(!h.whole.contains("c") && h.whole.contains("d") && none == nil)
+            let next = try older(&h, "c")
+            #expect(next.before == 10)
+            try h.join(next, [message("root", at: 2), message("o1", at: 3, #","threadId":"root""#)], since: 0)
+            #expect(ids(h) == ["c1", "c2", "d1", "o1", "p1", "root"] && h.whole.contains("c"))
+        }
+    }
+
+    @Test("pages of a conversation on screen all stay, also under another one")
+    func pagesOnScreen() throws {
+        let h = try longer(1001, onScreen: ["c", "d"])
+        #expect(h.messages.count == 1005 && h.stale.sorted() == ["c", "d"] && h.whole.contains("c"))
+    }
+
     @Test("older messages that are here already come as they are now")
     func pagesOverOnesHere() throws {
         // The windows don't meet: what is here from before is not where the next page starts.

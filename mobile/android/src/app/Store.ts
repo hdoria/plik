@@ -666,7 +666,7 @@ export class Store {
       this.s.arrival = snap.arrival
       this.arrivalReads.told()
       this.s.served = snap.served
-      this.history.open(snap, asked, this.loaded)
+      this.history.open(snap, asked, this.loaded, this.onScreen)
       this.s.agentAccess = this.accessMeanwhile ?? snap.agentAccess
       this.s.agents = snap.agents
       const before = this.conversations

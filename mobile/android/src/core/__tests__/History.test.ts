@@ -108,6 +108,41 @@ describe('the pages from before a whole state', () => {
     expect([h.stale, h.counts(page)]).toEqual([[], false])
   })
 
+  // `many` messages of c from before the state that comes, half of them in one thread. It meets the one before: with
+  // them, nothing would be missing.
+  const longer = (many: number, onScreen: string[] = [], since = 0): void => {
+    const rows = Array.from({ length: many - 1 }, (_, i) => message(`o${i}`, 2 + (i + 1) / 2000, i % 2 === 1 ? { threadId: 'root' } : {}))
+    h.open(opening(['c', 'd'], { since: { c: 9, d: 10 } }), h.asking(), false)
+    h.join(h.older('c')!, [message('root', 2), ...rows], since)
+    h.join(h.older('d')!, [message('p1', 3, { conversationId: 'd' })], 0)
+    h.open(opening(['c', 'd'], { since: { c: 9, d: 10 } }), h.asking(), true, onScreen)
+  }
+
+  test('stay up to a thousand in a conversation off the screen, replies too', () => {
+    longer(1000)
+    expect([h.messages.size, h.stale.sort(), h.whole.has('c')]).toEqual([1003, ['c', 'd'], true])
+  })
+
+  test('all go with one more, and come again from where the new state starts, with no hole', () => {
+    longer(1001)
+    expect([ids(), h.stale]).toEqual([['c1', 'd1', 'p1'], ['d']]) // the other conversation keeps its own
+    expect([h.whole.has('c'), h.whole.has('d'), h.again('c')]).toEqual([false, true, null])
+    const page = h.older('c')!
+    expect(page.before).toBe(9)
+    h.join(page, [message('root', 2), message('o1', 3, { threadId: 'root' })], 0)
+    expect([ids(), h.whole.has('c')]).toEqual([['c1', 'd1', 'o1', 'p1', 'root'], true])
+  })
+
+  test('also go when more of the conversation was still on the server', () => {
+    longer(1001, [], 2)
+    expect([ids(), h.older('c')?.before]).toEqual([['c1', 'd1', 'p1'], 9])
+  })
+
+  test('of a conversation on screen all stay, also under another one', () => {
+    longer(1001, ['c', 'd'])
+    expect([h.messages.size, h.stale.sort(), h.whole.has('c')]).toEqual([1004, ['c', 'd'], true])
+  })
+
   test('older ones that are here already come as they are now', () => {
     // The windows don't meet: what is here from before is not where the next page starts.
     h.join(h.older('c')!, [message('o1', 3), message('o2', 5)], 1)

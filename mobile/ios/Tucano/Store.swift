@@ -350,7 +350,7 @@ final class Store: PreferenceKeeper {
             arrivalReads.told()
             served = snap.served
             let before = (conversations: conversations, messages: stored)
-            history.open(snap, asked: asked, keep: loaded)
+            history.open(snap, asked: asked, keep: loaded, onScreen: onScreen)
             agentAccess = accessMeanwhile ?? snap.agentAccess
             agents = snap.agents
             conversations = snap.conversations.filter { !history.gone($0.id) }

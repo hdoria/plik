@@ -11,6 +11,12 @@ export interface OlderPage {
 }
 
 /**
+ * How many messages from before a whole state a conversation off the screen keeps, replies too: keeping them is reading
+ * them again, with every new line, on mobile data. With more, all of them go, and come again when they are scrolled to.
+ */
+const MOST_KEPT = 1000
+
+/**
  * The messages this person may read, and how far back each conversation goes here. What was asked for before a
  * conversation went, or before a message changed, may come after it: it never undoes either (store.ts loadOlder).
  */
@@ -63,9 +69,10 @@ export class History {
 
   /**
    * The snapshot takes the place of what is here. `keep`: what is here came from the server too, and the pages before
-   * the snapshot's stay. A conversation lost while it was on its way stays out.
+   * the snapshot's stay, but for the ones of a conversation with too many and not `onScreen`. A conversation lost while
+   * it was on its way stays out.
    */
-  open(snap: Snapshot, asked: number, keep: boolean): void {
+  open(snap: Snapshot, asked: number, keep: boolean, onScreen: readonly string[] = []): void {
     this.forgetNews(asked)
     this.opened = ++this.clock
     this.floor = snap.summaryFloor
@@ -82,8 +89,15 @@ export class History {
     const bounds = new Map(Object.entries(snap.since ?? {}))
     if (!snap.since) for (const m of snap.messages) bounds.set(m.conversationId, Math.min(bounds.get(m.conversationId) ?? Infinity, m.at))
     for (const id of this.out) bounds.delete(id)
-    const stayed: Message[] = []
-    if (keep) for (const m of this.messages.values()) if (!fresh.has(m.id) && m.at < (bounds.get(m.conversationId) ?? -Infinity)) stayed.push(this.visible(m))
+    const before = new Map<string, Message[]>()
+    if (keep) for (const m of this.messages.values()) {
+      if (fresh.has(m.id) || m.at >= (bounds.get(m.conversationId) ?? -Infinity)) continue
+      const there = before.get(m.conversationId)
+      if (there === undefined) before.set(m.conversationId, [m])
+      else there.push(m)
+    }
+    const dropped = new Set([...before].filter(([chat, there]) => there.length > MOST_KEPT && !onScreen.includes(chat)).map(([chat]) => chat))
+    const stayed = [...before].flatMap(([chat, there]) => (dropped.has(chat) ? [] : there.map((m) => this.visible(m))))
     for (const m of stayed) fresh.set(m.id, m)
     this.kept.clear()
     for (const m of stayed) {
@@ -101,7 +115,7 @@ export class History {
     if (keep && snap.since) for (const m of snap.messages) {
       const chat = m.conversationId
       const start = bounds.get(chat)
-      if (start == null || m.at < start || !this.messages.has(m.id)) continue
+      if (start == null || m.at < start || !this.messages.has(m.id) || dropped.has(chat)) continue
       const prior = this.cursors.get(chat)
       if (this.complete.has(chat)) complete.add(chat)
       else if (prior != null && m.at >= prior) bounds.set(chat, Math.min(start, prior))

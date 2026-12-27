@@ -605,6 +605,29 @@ describe('older messages changed or deleted while there was no line', () => {
     expect([store.messageById('o1')?.text, store.messageById('p1')?.text]).toEqual(['best', 'better'])
   })
 
+  test('are not read again when they are too many and off the screen: they come when asked for, and the place is kept', async () => {
+    const many = Array.from({ length: 1001 }, (_, i) => message(`m${i}`, 'c', 1 + i / 1001))
+    pages.c = { messages: many, since: 0 }
+    await store.loadOlder('c')
+    expect(store.wholeHistory.has('c')).toBe(true)
+    const place: Place = { at: 1, id: 'm0', next: 'm1', offset: -20 }
+    store.places.keep(store.places.visit(placeName('c', null)), place)
+
+    store.opened('c')
+    store.opened('d')
+    await back()
+    expect(asked('olderMessages')).toEqual([{ conversationId: 'c', before: 8, through: 'm0' }])
+    expect([texts().length, store.wholeHistory.has('c')]).toEqual([1004, true])
+
+    store.closedConversation('c')
+    await back()
+    expect([asked('olderMessages'), texts()]).toEqual([[], ['c1', 'c2', 'd1']])
+    expect([store.wholeHistory.has('c'), store.places.of(placeName('c', null))]).toEqual([false, place])
+    expect(await store.loadBackTo('c', 'm0')).toBe(true)
+    expect(asked('olderMessages')).toEqual([{ conversationId: 'c', before: 10, through: 'm0' }])
+    expect([texts().length, store.wholeHistory.has('c')]).toEqual([1004, true])
+  })
+
   test('bring nothing of a conversation that went meanwhile, and a second whole state asks once for each', async () => {
     const answers = held('olderMessages')
     await back()

@@ -11,6 +11,10 @@ public struct History: Sendable {
         /// Back to this message, for a page already here that is read again.
         public var through: String? = nil
     }
+    /// How many messages from before a whole state a conversation off the screen keeps, replies too: keeping them is
+    /// reading them again, with every new line, on mobile data. With more, all of them go, and come again when they are
+    /// scrolled to.
+    private static let mostKept = 1000
     private struct Kept { var before: Double; var from: Double; var through: String, ids: Set<String> = [] }
     private struct Change { let at: Int; let message: Message? } // nil: deleted for good
     private struct Summary { let at: Int; let text: String; let written: Double }
@@ -61,8 +65,9 @@ public struct History: Sendable {
     public mutating func asking() -> Int { tick() }
 
     /// The snapshot takes the place of what is here. `keep`: what is here came from the server too, and the pages before
-    /// the snapshot's stay. A conversation lost while it was on its way stays out.
-    public mutating func open(_ snap: Snapshot, asked: Int, keep: Bool) {
+    /// the snapshot's stay, but for the ones of a conversation with too many and not `onScreen`. A conversation lost
+    /// while it was on its way stays out.
+    public mutating func open(_ snap: Snapshot, asked: Int, keep: Bool, onScreen: [String] = []) {
         forgetNews(before: asked)
         opened = tick()
         floor = snap.summaryFloor
@@ -81,8 +86,11 @@ public struct History: Sendable {
         }
         for id in out { bounds[id] = nil }
         kept = [:]
+        var dropped: Set<String> = []
         if keep {
-            let stayed = messages.values.filter { $0.at < (bounds[$0.conversationId] ?? -.infinity) && fresh[$0.id] == nil }.map(visible)
+            let before = Dictionary(grouping: messages.values.filter { $0.at < (bounds[$0.conversationId] ?? -.infinity) && fresh[$0.id] == nil }, by: \.conversationId)
+            dropped = Set(before.filter { $0.value.count > Self.mostKept && !onScreen.contains($0.key) }.keys)
+            let stayed = before.filter { !dropped.contains($0.key) }.values.joined().map(visible)
             for m in stayed { fresh[m.id] = m }
             for m in stayed {
                 // A page is of messages outside threads, each with its thread.
@@ -100,7 +108,7 @@ public struct History: Sendable {
         if keep, snap.since != nil {
             for m in snap.messages {
                 let chat = m.conversationId
-                guard let start = bounds[chat], m.at >= start, messages[m.id] != nil else { continue }
+                guard let start = bounds[chat], m.at >= start, messages[m.id] != nil, !dropped.contains(chat) else { continue }
                 if whole.contains(chat) { complete.insert(chat) }
                 else if let prior = cursors[chat], m.at >= prior { bounds[chat] = min(start, prior) }
             }
