@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import { L } from '../../../shared/lang'
+import { isRepeat } from '../repeat-click'
 import { cancelTranscribe, transcribe, useStore, voiceStatus } from '../store'
 import { canRecord, NoSound, record, type Recording } from '../voice'
 import { useVoice, VoicePopover } from './VoiceSetup'
@@ -171,7 +172,8 @@ export function VoiceButton({ controls, state, clock = true, ignores }: { contro
   const status = useVoice()
   const [open, setOpen] = useState(false)
   // Whether the press that a click comes from is one to ignore. Enter, Space and a screen reader click with no press.
-  // A finger already down as the button comes up tells it of no press either, only of the mouse events that follow.
+  // A finger that was down before the button came up, or that fell beside it, tells it only of the mouse events that
+  // follow: of those, a second tap is the one to ignore.
   const pressIgnored = useRef(false)
   // Once it's turned on from the balloon, the balloon says how to use it, then gets out of the way.
   if (!canRecord() || hidden || !status) return null // no secure context, or the person hid it
@@ -187,7 +189,7 @@ export function VoiceButton({ controls, state, clock = true, ignores }: { contro
             pressIgnored.current = !open && ignores?.(e) === true
           }}
           onMouseDown={(e) => {
-            pressIgnored.current ||= !open && ignores?.(e) === true
+            pressIgnored.current ||= !open && isRepeat(e) && ignores?.(e) === true
             if (pressIgnored.current) {
               e.preventDefault()
             }

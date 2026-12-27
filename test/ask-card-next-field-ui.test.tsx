@@ -18,6 +18,7 @@ import type { Decision } from "../src/shared/questions";
 import type { Method, Params, Result } from "../src/shared/rpc";
 import { focusShows } from "./helpers/focus-shows";
 import { keyboardOf } from "./helpers/keyboard";
+import { latch } from "./helpers/latch";
 
 const noop = (): void => {};
 const { document, window } = parseHTML(
@@ -90,8 +91,9 @@ const PLACE: Decision = { kind: "text", question: "Where?" };
 type Answers = {
   [M in Method]?: (params: Params<M>) => Result<M>;
 };
-// Whether the person has turned dictation on.
+// Whether the person has turned dictation on, and when the server says so.
 let isOn = true;
+let voiceKnown = Promise.resolve();
 // What the server was told.
 const told = vi.fn<(method: Method) => void>();
 const answers: Answers = {
@@ -114,6 +116,9 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
     const answer: Answers[M] = answers[method];
     if (answer === undefined) {
       throw new Error(`Nothing answers ${method}`);
+    }
+    if (method === "voiceStatus") {
+      await voiceKnown;
     }
     return await Promise.resolve(answer(params!));
   },
@@ -292,6 +297,7 @@ beforeEach(() => {
   run += 1;
   now += 60_000;
   isOn = true;
+  voiceKnown = Promise.resolve();
   places = new Map();
   vi.spyOn(Date, "now").mockImplementation(() => now);
   setLang("pt");
@@ -712,13 +718,29 @@ describe("A microphone still to turn on", () => {
 
   it("offers nothing to a finger that was down before it came up", async () => {
     await show(card(COLOR, REASON));
+    const { open, opened } = latch();
+    voiceKnown = opened;
     await tap(option("Red"), { pointerType: "touch" });
     now += 200;
     const at = { clientX: across, clientY: 100, detail: 1, timeStamp: now };
     await hear(field()!, "pointerdown", { ...at, pointerType: "touch" });
+    expect(mic()).toBeUndefined();
+    await act(async () => {
+      open();
+      await settled();
+    });
     // Chrome on Android looks for what is under the finger only as it goes up.
     await hear(mic()!, "mousedown", at);
     await hear(mic()!, "click", at);
     expect(isOffered()).toBeFalsy();
+  });
+
+  it("offers it to one tap beside it, which Safari gives to it", async () => {
+    await show(card(REASON));
+    const at = { clientX: across, clientY: 100, detail: 1, timeStamp: now };
+    await hear(body()!, "pointerdown", { ...at, pointerType: "touch" });
+    await hear(mic()!, "mousedown", at);
+    await hear(mic()!, "click", at);
+    expect(isOffered()).toBeTruthy();
   });
 });
