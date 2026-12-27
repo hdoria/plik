@@ -33,6 +33,7 @@ Object.assign(window.HTMLElement.prototype, {
 Object.assign(globalThis, {
   Element: window.Element,
   HTMLElement: window.HTMLElement,
+  HTMLInputElement: window.HTMLInputElement,
   HTMLTextAreaElement: window.HTMLTextAreaElement,
   IS_REACT_ACT_ENVIRONMENT: true,
   Node: window.Node,

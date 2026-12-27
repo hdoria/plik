@@ -32,6 +32,23 @@ Object.assign(document, {
     )?.[0] ?? null,
   oninput: null,
 });
+// What follows the presses on the page hears each one before what it falls on, as
+// in a browser. linkedom would tell it last.
+const hearsFirst: ((event: Event) => void)[] = [];
+const listen = document.addEventListener.bind(document);
+Object.assign(document, {
+  addEventListener: (
+    type: string,
+    listener: (event: Event) => void,
+    options?: AddEventListenerOptions
+  ) => {
+    if (type === "pointerdown" && options?.capture === true) {
+      hearsFirst.push(listener);
+    } else {
+      listen(type, listener, options);
+    }
+  },
+});
 Object.assign(window, { getSelection: () => ({ rangeCount: 0 }) });
 Object.assign(window.HTMLElement.prototype, {
   getBoundingClientRect(this: Element) {
@@ -175,6 +192,12 @@ const hear = async (
     more
   );
   await act(async () => {
+    if (type === "pointerdown") {
+      Object.assign(event, { target: el });
+      for (const tell of hearsFirst) {
+        tell(event);
+      }
+    }
     el.dispatchEvent(event);
     await settled();
   });
@@ -244,13 +267,24 @@ const tap = async (
     pointerType,
     timeStamp: now,
   };
-  await hear(el!, "pointerdown", at);
   // What is pressed takes the focus.
-  if (await hear(el!, "mousedown", { ...at, detail: count })) {
-    await focus(el);
+  const mouseDown = async (): Promise<void> => {
+    if (
+      await hear(el!, "mousedown", { ...at, detail: count, timeStamp: now })
+    ) {
+      await focus(el);
+    }
+  };
+  await hear(el!, "pointerdown", at);
+  if (pointerType === "mouse") {
+    await mouseDown();
   }
   now += held;
   await hear(el!, "pointerup", { ...at, timeStamp: now });
+  // Of a finger, the browser tells it only once it is up.
+  if (pointerType === "touch") {
+    await mouseDown();
+  }
   await hear(el!, "click", { ...at, detail: count, timeStamp: now });
 };
 
@@ -673,6 +707,18 @@ describe("A microphone still to turn on", () => {
     await hear(mic()!, "click", click);
     expect(isOffered()).toBeTruthy();
     await hear(mic()!, "click", click);
+    expect(isOffered()).toBeFalsy();
+  });
+
+  it("offers nothing to a finger that was down before it came up", async () => {
+    await show(card(COLOR, REASON));
+    await tap(option("Red"), { pointerType: "touch" });
+    now += 200;
+    const at = { clientX: across, clientY: 100, detail: 1, timeStamp: now };
+    await hear(field()!, "pointerdown", { ...at, pointerType: "touch" });
+    // Chrome on Android looks for what is under the finger only as it goes up.
+    await hear(mic()!, "mousedown", at);
+    await hear(mic()!, "click", at);
     expect(isOffered()).toBeFalsy();
   });
 });

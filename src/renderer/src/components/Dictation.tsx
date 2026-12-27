@@ -171,6 +171,7 @@ export function VoiceButton({ controls, state, clock = true, ignores }: { contro
   const status = useVoice()
   const [open, setOpen] = useState(false)
   // Whether the press that a click comes from is one to ignore. Enter, Space and a screen reader click with no press.
+  // A finger already down as the button comes up tells it of no press either, only of the mouse events that follow.
   const pressIgnored = useRef(false)
   // Once it's turned on from the balloon, the balloon says how to use it, then gets out of the way.
   if (!canRecord() || hidden || !status) return null // no secure context, or the person hid it
@@ -186,6 +187,7 @@ export function VoiceButton({ controls, state, clock = true, ignores }: { contro
             pressIgnored.current = !open && ignores?.(e) === true
           }}
           onMouseDown={(e) => {
+            pressIgnored.current ||= !open && ignores?.(e) === true
             if (pressIgnored.current) {
               e.preventDefault()
             }
