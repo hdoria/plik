@@ -44,10 +44,10 @@ const LOST_APP = readFileSync(
   "utf-8"
 );
 
-// What the bridge asks the server for goes to it by `askServer`, and not by the
-// network. When the network loses the request for the opening, the bridge loads
-// the page again (startOver in WEB): the page is then of the next version, and
-// no case could look at one of the version before.
+// The bridge's requests to /rpc reach the server by `askServer`, where the
+// network can't lose them: without its opening, the bridge loads the page again
+// (startOver in WEB), and one of the version before comes back in the next. Not
+// by page.route, which turns off the browser's cache: the last case needs it.
 const ASKS = `(() => {
   const overNetwork = window.fetch;
   window.fetch = async (to, init) => {
