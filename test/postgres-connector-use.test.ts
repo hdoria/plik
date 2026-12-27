@@ -2979,6 +2979,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         }
       };
       await both(true);
+      // Nothing goes to a service after a look in other threads, and the run is told so.
+      await sql.query(
+        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id) VALUES
+           ('pears-before', $1, 'person', $2, 'The pears of last week', $3, NULL),
+           ('pears-answer', $1, 'person', $2, 'All of them eaten', $3, 'pears-before')`,
+        [d.dm.id, d.actor, Date.now()]
+      );
+      await run([
+        calling("search_threads", { query: "pears" }),
+        say("Two pears"),
+      ]);
+      expect(s.sent[0]).toContain("before you look anything up");
+      expect(s.sent[1]).not.toContain('"name":"service_propose"');
+      expect(s.sent[1]).toContain(
+        "Nothing can be asked for in this run any more"
+      );
       await run([propose()]);
       const first = await askedOf(d);
       await both(false);
