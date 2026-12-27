@@ -571,23 +571,23 @@ export class Store {
 
   /**
    * The app came back: after more than a moment away the line is likely dead (the system froze
-   * it, and a quiet line says nothing either way for up to 25 s), so a new one now. After a moment
-   * only, the open conversation counts as seen again, and a server that doesn't take that has
-   * lost the line too.
+   * it, and a quiet line says nothing either way for up to 25 s), so a new one now, as when there
+   * was none. After a moment only, the open conversation counts as seen again, and a server that
+   * doesn't take that has lost the line too.
    */
   resume(): void {
     this.foreground = true
-    const away = this.pausedAt !== null ? (Date.now() - this.pausedAt) / 1000 : 0
+    const away = this.pausedAt !== null ? (Date.now() - this.pausedAt) / 1000 : null
     this.pausedAt = null
     this.elapsed.back()
     if (this.phase !== 'live') {
       this.lookAtInbox()
-      this.launch(() => this.catchUp())
+      this.comeBack(away)
       return
     }
     this.registerPush()
-    const stale = Link.stale(away, this.link.quiet())
-    if (stale) this.startOver()
+    const stale = Link.stale(away ?? 0, this.link.quiet())
+    if (stale) this.comeBack(away)
     this.lookAtInbox() // after that: nothing is read through a line that is likely dead
     if (stale) return
     void (async () => {
@@ -595,6 +595,12 @@ export class Store {
       if (top !== null) this.markRead(top)
       if (!(await this.link.viewing(top, true))) this.startOver()
     })()
+  }
+
+  /** The state again, on the line there is or with the next one: what is here may be old until then. */
+  private comeBack(away: number | null): void {
+    if (this.phase === 'live') this.phase = 'connecting'
+    if (this.link.comeBack(away)) this.launch(() => this.catchUp())
   }
 
   /** A new line. What is here may be old until its state comes: nothing waiting goes before that. */

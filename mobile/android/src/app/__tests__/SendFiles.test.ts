@@ -13,6 +13,7 @@ const { line, Refused, Offline, Gone } = vi.hoisted(() => ({
     hear: (_: unknown): unknown => null,
     there: true,
     reconnect: (): void => {},
+    comeBack: (_away: number | null): boolean => false,
   },
   Refused: class extends Error {
     readonly offline = false
@@ -35,6 +36,7 @@ vi.mock('../../core/Link', () => ({
     static stale = (away: number, quiet: number) => away > 5 || quiet > 25
     quiet = () => 0
     reconnect = () => line.reconnect()
+    comeBack = (away: number | null) => line.comeBack(away)
     incoming = (hear: (i: unknown) => unknown) => {
       line.hear = hear
       return () => {}
@@ -83,6 +85,7 @@ beforeEach(async () => {
   sent = []
   line.there = true
   line.reconnect = vi.fn()
+  line.comeBack = vi.fn(() => false)
   line.call = (method, params) => {
     if (method === 'snapshot') return { you: 'me', people: [{ id: 'me', name: 'Me', role }], agents, conversations, postgres }
     if (method === 'agentsWithComputer') return computing
@@ -177,7 +180,7 @@ describe('a message with files', () => {
       vi.setSystemTime(Date.now() + 3_600_000)
       others()
       store.resume()
-      expect(line.reconnect).toHaveBeenCalledTimes(1)
+      expect(line.comeBack).toHaveBeenCalledExactlyOnceWith(3_600)
       store.enqueue('c', null, 'read', media, leave)
       await settled()
       expect(sent).toEqual([])
