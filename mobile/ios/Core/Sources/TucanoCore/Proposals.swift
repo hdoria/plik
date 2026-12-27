@@ -40,7 +40,7 @@ extension String {
 /// What this app says of it before it is decided.
 public enum CardNote: Sendable {
     case channelOnlyYou, taskByAgent, taskUnassigned, taskOnlyYou, routineHere, routineOnlyYou, pageRest, pageEveryone
-    case documentNoFolder, documentWaits, documentReaders, memoryHere, serviceAccount, serviceExactly, serviceAfterCode, serviceAfterReading, serviceAfterBoth
+    case documentNoFolder, documentWaits, documentReaders, memoryHere, fromRoutine, serviceAccount, serviceExactly, serviceAfterCode, serviceAfterReading, serviceAfterBoth
 }
 
 public struct ProposalCard: Hashable, Sendable {
@@ -68,6 +68,7 @@ public enum Ending: Sendable {
     case expiredCreated, expiredSaved, expiredKept, expiredSent
     case revokedCreated, revokedSaved, revokedKept, revokedSent
     case pageChanged, documentChanged, serviceChanged, serviceRunning, serviceUnknown, serviceReconnected, serviceBlocked
+    case routineExpiredSaved, routineExpiredSent, routineRevokedSaved, routineRevokedSent
     case unseen // this phone can't say how
 }
 
@@ -79,6 +80,7 @@ public struct ToolProposal: Decodable, Identifiable, Hashable, Sendable {
     public let edited: Bool // whoever asked changed its words before approving
     public internal(set) var what: Proposed? // nil when this phone can't show all of it
     let editable: JSON? // what the server takes other words for, as it sent it
+    public let routine: String? // whose run asked for it, by its name then: nobody was there to ask
 
     public init(from d: Decoder) throws {
         let o: [String: JSON] = if case .object(let o) = try JSON(from: d) { o } else { [:] }
@@ -91,6 +93,7 @@ public struct ToolProposal: Decodable, Identifiable, Hashable, Sendable {
         editable = o["editable"]
         f.skip("id", "tool", "status", "state", "result", "createdAt", "expiresAt", "decidedAt", "edited", "editable")
         let read = proposed(o["tool"]?.string ?? "", &f)
+        routine = f.maybe("routine")
         what = f.whole ? read : nil
     }
 
@@ -128,6 +131,11 @@ public struct ToolProposal: Decodable, Identifiable, Hashable, Sendable {
         case ("failed", .remember): return .memoryFailed
         case ("failed", .servicePropose): return .serviceFailed
         case ("refused", _): return what.nothing(.refusedCreated, .refusedSaved, .refusedKept, .refusedSent)
+        // One that a routine asked for ends this way for other reasons too.
+        case ("expired", .servicePropose) where routine != nil: return .routineExpiredSent
+        case ("revoked", .servicePropose) where routine != nil: return .routineRevokedSent
+        case ("expired", _) where routine != nil: return .routineExpiredSaved
+        case ("revoked", _) where routine != nil: return .routineRevokedSaved
         case ("expired", _): return what.nothing(.expiredCreated, .expiredSaved, .expiredKept, .expiredSent)
         case ("revoked", _): return what.nothing(.revokedCreated, .revokedSaved, .revokedKept, .revokedSent)
         case ("changed", .editWikiPage): return .pageChanged
@@ -149,7 +157,10 @@ public struct ToolProposal: Decodable, Identifiable, Hashable, Sendable {
 
     /// All a card shows of what it would do. Nil when this phone can't show all of it.
     public var card: ProposalCard? {
-        guard let (fields, notes) = what?.shown else { return nil }
+        guard let shown = what?.shown else { return nil }
+        // Right before the notes, of which the first says who may approve what it asked for.
+        let fields = shown.0 + (routine.map { [.text(.routine, $0)] } ?? [])
+        let notes = (routine == nil ? [] : [.fromRoutine]) + shown.1
         let said = fields.map { if case .text(_, let text) = $0 { text } else { "" } }.joined(separator: "\n")
         return ProposalCard(fields: fields, notes: waits ? notes : [], long: said.utf16.count > 280 || said.utf8.count { $0 == 0x0A } > 6, words: Data(String(reflecting: fields).utf8), brief: fields.first?.brief ?? "")
     }

@@ -98,14 +98,25 @@ describe('team history for a signed-in page', () => {
     ])
   })
 
-  it('says that a routine read a service or was kept from it, and never which', async () => {
+  it('says that a routine read a service, asked for a change there or was kept from it, and never which', async () => {
     const { call } = scripted([['owner']], [
+      ['3', '3', 'a', 'connector.action', 'c', '{"agent":"Clio","name":"Linear","outcome":"done","tool":"create_issue","routine":"yes","routineId":"secret"}'],
       ['2', '2', 'a', 'connector.used', 'c', '{"agent":"Clio","name":"Linear","tool":"search","routine":"yes","prompt":"secret"}'],
       ['1', '1', 'a', 'destination.refused', 'c', '{"agent":"Clio","destination":"mcp.linear.app","name":"Linear","routine":"yes","routineId":"secret"}']
     ])
     await expect(call('activity')).resolves.toStrictEqual([
+      { id: '3', at: 3, personId: 'a', kind: 'connector.action', detail: { agent: 'Clio', name: 'Linear', outcome: 'done', tool: 'create_issue', routine: 'yes' } },
       { id: '2', at: 2, personId: 'a', kind: 'connector.used', detail: { agent: 'Clio', name: 'Linear', tool: 'search', routine: 'yes' } },
       { id: '1', at: 1, personId: 'a', kind: 'destination.refused', detail: { agent: 'Clio', destination: 'mcp.linear.app', name: 'Linear', routine: 'yes' } }
+    ])
+  })
+
+  it('says that a routine asked for what somebody approved of an agent, and never which', async () => {
+    const { call } = scripted([['owner']], [
+      ['1', '1', 'a', 'agent.proposal', 'c', '{"agent":"Clio","tool":"create_task","edited":"yes","routine":"yes","routineId":"secret","title":"secret"}']
+    ])
+    await expect(call('activity')).resolves.toStrictEqual([
+      { id: '1', at: 1, personId: 'a', kind: 'agent.proposal', detail: { agent: 'Clio', edited: 'yes', routine: 'yes', tool: 'create_task' } }
     ])
   })
 

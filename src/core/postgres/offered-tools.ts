@@ -8,12 +8,21 @@ import type { Places, ToolName } from "../../shared/tool-approvals";
 import { permissionsIn } from "./administration";
 import type { Asked } from "./agent-access";
 import { placesFor } from "./document-proposals";
+import { mayPropose } from "./routine-requests";
 
-type Where = Pick<Asked, "agent" | "conversation">;
+type Where = Pick<Asked, "agent" | "conversation" | "person" | "routine">;
 
-// None they couldn't run. A routine is theirs in their own conversation with the agent. Everyone writes in the wiki, and
-// an agent only proposes to if it reads it. `places`: the folders a document may go in (placesFor).
-export const toolsWith = (
+// What a routine's run may ask whoever saved it last to approve, besides a change in a connected service.
+const IN_ROUTINE: ReadonlySet<ToolName> = new Set([
+  "create_document",
+  "create_task",
+  "create_wiki_page",
+  "edit_wiki_page",
+]);
+export const askable = (asked: Where, tool: ToolName): boolean =>
+  asked.routine === undefined || (IN_ROUTINE.has(tool) && mayPropose(asked));
+
+const everyTool = (
   permissions: readonly Permission[],
   { agent, conversation }: Where,
   { others, paths }: Places
@@ -30,9 +39,18 @@ export const toolsWith = (
   "remember",
 ];
 
+// None they couldn't run. A routine is theirs in their own conversation with the agent. Everyone writes in the wiki, and
+// an agent only proposes to if it reads it. `places`: the folders a document may go in (placesFor).
+export const toolsWith = (
+  permissions: readonly Permission[],
+  asked: Where,
+  places: Places
+): ToolName[] =>
+  everyTool(permissions, asked, places).filter((tool) => askable(asked, tool));
+
 export const offeredTools = async (
   c: PoolClient,
-  asked: Pick<Asked, "person"> & Where,
+  asked: Where,
   places: Places
 ): Promise<ToolName[]> =>
   toolsWith(await permissionsIn(c, asked.person.id), asked, places);

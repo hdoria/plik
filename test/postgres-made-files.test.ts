@@ -855,7 +855,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         () => says("call,days\n1,3"),
       ];
 
-      it("goes out in its person's conversation, on the clock and with Run now, and nothing else is offered", async () => {
+      it("goes out in its person's conversation, on the clock and with Run now, and nothing runs or asks a question", async () => {
         const d = await desk("routine-dm");
         for (const due of [true, false]) {
           // oxlint-disable-next-line eslint/no-await-in-loop -- one run after the other
@@ -865,8 +865,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             status: "done",
             text: "Here is the plan.",
           });
-          // It still proposes, asks and runs nothing, and writes the file with nothing to call.
+          // Besides the file, only what waits for their approval. It writes the file with nothing to call.
           expect(names(bodies[0])).toStrictEqual([
+            "create_task",
+            "create_wiki_page",
             "wiki_index",
             "wiki_search",
             "wiki_read",
