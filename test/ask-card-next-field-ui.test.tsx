@@ -26,6 +26,15 @@ const { document, window } = parseHTML(
 Object.assign(document, { oninput: null });
 Object.assign(window, { getSelection: () => ({ rangeCount: 0 }) });
 Object.assign(window.HTMLElement.prototype, { setPointerCapture: noop });
+// What a field opens with, which linkedom doesn't show in it.
+Object.defineProperty(window.HTMLTextAreaElement.prototype, "defaultValue", {
+  get(this: Element) {
+    return this.textContent;
+  },
+  set(this: Element, text: string) {
+    this.textContent = text;
+  },
+});
 Object.assign(globalThis, {
   Element: window.Element,
   HTMLButtonElement: window.HTMLButtonElement,
@@ -291,6 +300,7 @@ describe("A key held down as the field of an answer comes up", () => {
     await type("Backspace");
     await tap(forward);
     expect(active()).toBe(field());
+    expect(written()).toBe("ab");
     await hold("Backspace");
     expect(written()).toBe("ab");
     await type("Backspace");
