@@ -1891,7 +1891,11 @@ function TryAgain({ messageId }: { messageId: string }): ReactNode {
             onChange={(e) => setNote(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && typed) retry(typed)
-              if (e.key === 'Escape') setOpen(false)
+              if (e.key === 'Escape') {
+                // A thread's panel closes on Esc too: this one is the field's.
+                e.preventDefault()
+                setOpen(false)
+              }
             }}
           />
           <div className="retry-note__row">
@@ -2540,10 +2544,11 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
     return () => seeThread(rootId)
   }, [rootId, latest])
   useReadThread(rootId, root?.conversationId === conv.id)
-  // Esc closes it, unless something on top (a menu, a window) takes the key first.
+  // Esc closes it, unless something on top (a menu, a window) takes the key first. Held down, that same Esc comes again
+  // once what it closed is gone: only a new press is for the thread.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || e.defaultPrevented || escTakenAbove()) return
+      if (e.key !== 'Escape' || e.repeat || e.defaultPrevented || escTakenAbove()) return
       // Over the whole page, the first Esc brings the conversation back; the next one closes it.
       if (getState().panelWide) widenPanel(false)
       else openPanel(null)
@@ -3696,6 +3701,8 @@ export function RunSteps({ message, initiallyOpen = false }: { message: Message;
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && steerTyped) steer(steerTyped)
                 if (e.key === 'Escape') {
+                  // A thread's panel closes on Esc too: this one is the field's.
+                  e.preventDefault()
                   setSteerOpen(false)
                   setSteerNote('')
                 }
@@ -4991,7 +4998,8 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
                 if (e.key === 'ArrowDown') return (e.preventDefault(), setActive((active + 1) % options.length))
                 if (e.key === 'ArrowUp') return (e.preventDefault(), setActive((active - 1 + options.length) % options.length))
                 if (e.key === 'Enter' || e.key === 'Tab') return (e.preventDefault(), pick(options[active]!))
-                if (e.key === 'Escape') return setMention(null)
+                // The list is gone by the time a thread's panel hears the key: it would close too.
+                if (e.key === 'Escape') return (e.preventDefault(), setMention(null))
               }
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
