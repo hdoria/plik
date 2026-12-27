@@ -254,6 +254,9 @@ export function Sheet({
       onPanResponderTerminate: () => settle(),
     }),
   ).current;
+  // A Modal takes each touch that nothing in it wants, and after that nothing in it is asked about the move. So the bar
+  // takes its own touches, for the pull around it to be asked. Not while busy: the sheet stays where it is.
+  const holdsTouch = () => !busy;
 
   return (
     <Modal
@@ -279,14 +282,14 @@ export function Sheet({
         }}
       >
         <View {...pan.panHandlers}>
-          <View style={{ alignSelf: 'stretch', paddingTop: 8, alignItems: 'center' }}>
+          <View onStartShouldSetResponder={holdsTouch} style={{ alignSelf: 'stretch', paddingTop: 8, alignItems: 'center' }}>
             <View style={{ width: 36, height: 5, borderRadius: 2.5, backgroundColor: T.track }} />
           </View>
           {/*
             The actions keep their words whole and the title takes what is left. When that is less than TITLE_ROOM, the
             second goes to a line of its own. Where there is no action, the title stops 12 before the end, as their words do.
           */}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', alignContent: 'center', minHeight: 52, paddingHorizontal: 4 }}>
+          <View onStartShouldSetResponder={holdsTouch} style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', alignContent: 'center', minHeight: 52, paddingHorizontal: 4 }}>
             <View onLayout={(e) => setCancelWidth(e.nativeEvent.layout.width)} style={{ minWidth: 12 }}>
               {cancelWord != null ? <BarAction title={cancelWord} enabled={!busy} color={T.actionText} onClick={cancelNow} /> : null}
             </View>
