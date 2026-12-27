@@ -7,9 +7,12 @@ import type { Attach } from "./desk-line";
 // More than the longest text takes to be typed.
 const ACT_MS = 60_000;
 
-// In the order they came, and never twice.
+// In the order they came, and never twice. What waited behind one that failed
+// isn't done: a password goes where the click before it would have put it.
 export class DeskHands {
   private last: Promise<unknown> = Promise.resolve();
+  // Those that came since the last one that failed.
+  private together = { isLost: false };
   private readonly line: DeskLine;
   private readonly most: number;
   private readonly turn: number;
@@ -31,8 +34,7 @@ export class DeskHands {
       throw new JobError("crowded");
     }
     this.waiting += 1;
-    const { last } = this;
-    const mine = this.after(last, all, may);
+    const mine = this.after(this.last, all, may);
     this.last = mine.catch(() => null);
     try {
       await mine;
@@ -46,8 +48,22 @@ export class DeskHands {
     all: readonly Act[],
     may: () => Promise<void>
   ): Promise<void> {
+    const { together } = this;
     await last;
-    await may();
+    if (together.isLost) {
+      throw new JobError("broken");
+    }
+    try {
+      await may();
+      await this.each(all);
+    } catch (error) {
+      together.isLost = true;
+      this.together = { isLost: false };
+      throw error;
+    }
+  }
+
+  private async each(all: readonly Act[]): Promise<void> {
     for (const act of all) {
       // oxlint-disable-next-line no-await-in-loop -- in their order
       await this.line.ask(

@@ -213,6 +213,40 @@ describe("what a hand does on a desktop", () => {
     expect(desk.asked).toMatchObject([{ key: "a" }, { key: "c" }]);
   });
 
+  it.each([
+    ["the line broke", undefined],
+    ["it wasn't done", { error: "turn", ok: false }],
+  ])(
+    "isn't done when what it waited for failed because %s",
+    async (_what, said) => {
+      const desk = await box();
+      const hands = new DeskHands(desk.attach, { most: 3, turn: 3 });
+      const click = code(hands.do([press("a")], may));
+      // What was meant for where the click would have put it.
+      const text = code(hands.do([press("b")], may));
+      const more = code(hands.do([press("c")], may));
+      await desk.until(1);
+      if (said === undefined) {
+        desk.lines[0]?.destroy();
+      } else {
+        desk.says(said);
+      }
+      await expect(Promise.all([click, text, more])).resolves.toStrictEqual([
+        "broken",
+        "broken",
+        "broken",
+      ]);
+      expect(desk.asked).toMatchObject([{ key: "a" }]);
+
+      // Whoever asks from here on knows that it failed.
+      const next = hands.do([press("d")], may);
+      await desk.until(2);
+      desk.says({ ok: true });
+      await next;
+      expect(desk.asked).toMatchObject([{ key: "a" }, { key: "d" }]);
+    }
+  );
+
   it("isn't done for whoever may not when its turn comes", async () => {
     const desk = await box();
     const hands = new DeskHands(desk.attach, { most: 2, turn: 3 });
