@@ -113,6 +113,18 @@ describe('trying again and continuing a reply on PostgreSQL', () => {
     expect(document.body.textContent).not.toContain('Desk')
   })
 
+  it.each([
+    [undefined, 'ui.postgresAgents.failSpendingLimit'],
+    ['agent', 'ui.postgresAgents.failAgentLimit'],
+    ['person', 'ui.postgresAgents.failPersonLimit']
+  ] as const)('says whose limit of the month had no room for it: %s', async (limitOf, key) => {
+    await open([reply('r1', 'failed', { reason: 'spending-limit', ...(limitOf ? { limitOf } : {}) })])
+    expect(document.body.textContent).toContain(L(key, { name: 'Desk' }))
+    // To whoever chooses who answers in the channel, too.
+    await news(reply('r1', 'failed', { leadOut: true, reason: 'spending-limit', ...(limitOf ? { limitOf } : {}) }))
+    expect(document.body.textContent).toContain(`${L(key, { name: 'Desk' })} ${L('ui.channelAnswers.out')}`)
+  })
+
   it.each(['empty', 'incomplete', 'interrupted'] as const)('says no agent was chosen when the choice ended %s', async (reason) => {
     await open([reply('r1', 'failed', { picked: 'choosing', reason })])
     expect(document.body.textContent).toContain(L('ui.channelAnswers.notChosen'))

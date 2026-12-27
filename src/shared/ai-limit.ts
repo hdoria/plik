@@ -1,8 +1,15 @@
 import { AGENT_LIMITS } from "./agents";
 import { EFFORT_NEEDS } from "./effort";
 
+// Whose a limit is, when it isn't the installation's.
+export const LIMITS_OF = ["agent", "person"] as const;
+export type LimitOf = (typeof LIMITS_OF)[number];
+export const isLimitOf = (v: unknown): v is LimitOf =>
+  LIMITS_OF.some((of) => of === v);
+
 // The month's limit on what AI services may use here, in tokens
-// (docs/postgres-reports.md, PostgreSQL's).
+// (docs/postgres-reports.md, PostgreSQL's): the installation's, one agent's or
+// one person's.
 export interface MonthlyLimit {
   // Null: no limit. Zero stops every call.
   limit: number | null;

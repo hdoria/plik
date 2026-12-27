@@ -113,7 +113,12 @@ const asked = async (p: Promise<unknown>): Promise<string> => {
   return said === "ok" ? "answered" : says(said);
 };
 const REFUSED = "account-private: said";
-const LIMIT = "core.ai.spendingLimit";
+// What says that a limit of the month has no room: on the page and in a note.
+const LIMITS = {
+  agent: ["core.ai.agentLimit", "core.agentNotes.agentLimit"],
+  installation: ["core.ai.spendingLimit", "core.agentNotes.spendingLimit"],
+  person: ["core.ai.personLimit", "core.agentNotes.personLimit"],
+} as const;
 const DRAFTED = "Answers about leave";
 
 // In the place of the providers' programs: every sign-in works at once, and while
@@ -195,6 +200,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let sql: Pool;
     let programs: Programs;
     let made = 0;
+    // Whether each agent made has a limit of zero from the start.
+    let idleAgents = false;
     const ends: (() => Promise<unknown>)[] = [];
 
     const server = async () => {
@@ -275,11 +282,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       const agent = async (ai_: AiChoice | null) => {
         made += 1;
-        return await agents.create(owner, {
+        const created = await agents.create(owner, {
           ai: ai_,
           handle: `aud-${made}`,
           name: `Aud${made}`,
         });
+        if (idleAgents) {
+          await ai.limits.set(owner, {
+            id: created.id,
+            of: "agent",
+            tokens: 0,
+          });
+        }
+        return created;
       };
       // The last reply there, once nothing is running.
       const last = async (person: string, conversationId: string) => {
@@ -369,16 +384,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     // Every way a person gets the model to work here. Each gives what came of
     // it: "answered", or the words of its refusal. What is not an agent's answer
-    // counts for a purpose of its own.
+    // counts for a purpose of its own. `agent`: one's own AI does it, within its
+    // limit too.
     const PATHS: Record<
       string,
       {
+        agent?: true;
         no: string;
         purpose?: string;
         run: (s: Server, person: string) => Promise<string>;
       }
     > = {
       "a channel's mention": {
+        agent: true,
         no: REFUSED,
         run: async (s, person) => {
           const { handle, id } = await s.agent(null);
@@ -408,6 +426,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
       },
       "a DM": {
+        agent: true,
         no: REFUSED,
         run: async (s, person) => {
           const { id } = await s.agent(null);
@@ -425,6 +444,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
       },
       "a DM's summary": {
+        agent: true,
         no: L(PAGE),
         purpose: "dm-summary",
         run: async (s, person) => {
@@ -440,6 +460,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
       },
       "a new try of what could not be answered": {
+        agent: true,
         no: REFUSED,
         run: async (s, person) => {
           const { id } = await s.agent(null);
@@ -473,7 +494,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             new PostgresWikiCuration(s.pool, s.ai).generate(person, source.id)
           );
           // What it makes of the answer is not at stake here.
-          return [L(PAGE), L(LIMIT)].includes(said) ? says(said) : "answered";
+          const full = Object.values(LIMITS).map(([page]) => L(page));
+          return [L(PAGE), ...full].includes(said) ? says(said) : "answered";
         },
       },
       "a question about documents": {
@@ -495,6 +517,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
               docId: doc.id,
               q: "transit",
             })
+          );
+        },
+      },
+      "a summary of a thread in a DM": {
+        agent: true,
+        no: L(PAGE),
+        purpose: "thread-summary",
+        run: async (s, person) => {
+          const { id } = await s.agent(null);
+          const dm = await s.agents.openDm(person, id);
+          const first = `root-${(made += 1)}`;
+          for (const [message, thread] of [
+            [first, null],
+            [`${first}-reply`, first],
+          ]) {
+            await sql.query(
+              "INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id) VALUES ($1, $2, 'person', $3, 'A word', 1, $4)",
+              [message, dm.id, person, thread]
+            );
+          }
+          return await asked(
+            new ThreadSummaries(s.pool, s.ai).summarize(person, first)
           );
         },
       },
@@ -624,31 +668,60 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     // The limit itself: postgres-ai-limit.
     it.each(Object.entries(PATHS))(
-      "asks nothing past the month's limit, through %s",
-      async (_name, { no, run }) => {
+      "asks nothing past any of the month's limits, and counts in each, through %s",
+      async (_name, { agent, no, run }) => {
         const s = await server();
         await s.connect("everyone");
-        await sql.query("DELETE FROM ai_usage; DELETE FROM ai_months");
-        await s.ai.setLimit(owner, 0);
+        const months = [
+          "ai_months",
+          "ai_agent_months",
+          "ai_person_months",
+        ] as const;
+        const none = months.map((m) => `DELETE FROM ${m}`).join("; ");
+        await sql.query(`DELETE FROM ai_usage; ${none}`);
+        const full = ([page, note]: readonly [string, string]): string =>
+          new Map([
+            [L(PAGE), L(page)],
+            [REFUSED, `spending-limit: ${L(note)}`],
+          ]).get(no) ?? no;
+        const mine = { id: owner, of: "person" };
         try {
-          await expect(run(s, owner)).resolves.toBe(
-            new Map([
-              [L(PAGE), L(LIMIT)],
-              [
-                REFUSED,
-                `spending-limit: ${L("core.agentNotes.spendingLimit")}`,
-              ],
-            ]).get(no) ?? no
-          );
-        } finally {
+          await s.ai.setLimit(owner, 0);
+          await expect(run(s, owner)).resolves.toBe(full(LIMITS.installation));
           await s.ai.setLimit(owner, null);
+          await s.ai.limits.set(owner, { ...mine, tokens: 0 });
+          await expect(run(s, owner)).resolves.toBe(full(LIMITS.person));
+          expect(programs.asked).toStrictEqual([]);
+          // Not a use of any AI: nothing is counted.
+          const { rows } = await sql.query(
+            `SELECT purpose FROM ai_usage ${months.map((m) => `UNION ALL SELECT month FROM ${m}`).join(" ")}`
+          );
+          expect(rows).toStrictEqual([]);
+
+          await s.ai.limits.set(owner, { ...mine, tokens: null });
+          idleAgents = true;
+          await expect(run(s, owner)).resolves.toBe(
+            agent ? full(LIMITS.agent) : "answered"
+          );
+          expect(programs.asked).toHaveLength(agent ? 0 : 1);
+        } finally {
+          idleAgents = false;
+          await s.ai.setLimit(owner, null);
+          await s.ai.limits.set(owner, { ...mine, tokens: null });
         }
-        expect(programs.asked).toStrictEqual([]);
-        // Not a use of any AI: nothing is counted.
-        const { rows } = await sql.query(
-          "SELECT purpose FROM ai_usage UNION ALL SELECT month FROM ai_months"
+        await sql.query(none);
+        await expect(run(s, owner)).resolves.toBe("answered");
+        const { rows: counted } = await sql.query<{ tokens: number }>(
+          months
+            .map(
+              (m) => `SELECT coalesce(sum(tokens), 0)::int AS tokens FROM ${m}`
+            )
+            .join(" UNION ALL ")
         );
-        expect(rows).toStrictEqual([]);
+        const [all, ofAgents, ofPeople] = counted.map((r) => r.tokens);
+        expect(all).toBeGreaterThan(0);
+        expect(ofPeople).toBe(all);
+        expect(ofAgents).toBe(agent ? all : 0);
       },
       60_000
     );
@@ -1213,7 +1286,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const id = await s.connect("everyone");
       const found = await transaction(
         s.pool,
-        async (c) => await s.ai.resolve(drizzleOn(c), through(id), [member])
+        async (c) =>
+          await s.ai.resolve(drizzleOn(c), through(id), [member], undefined)
       );
       if (typeof found === "string") {
         throw new TypeError(found);

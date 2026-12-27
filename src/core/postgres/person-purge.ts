@@ -4,6 +4,7 @@ import type { PoolClient } from 'pg'
 import { AdministrationRefusal } from '../../shared/administration'
 import { L } from '../../shared/lang'
 import { freeHolds } from './browser-holds'
+import { forgetLimitOf } from './ai-limit'
 import { forgetCompanyAccount } from './company-accounts'
 import { drizzleOn } from './drizzle'
 import { forgetEmailOf } from './person-emails'
@@ -59,6 +60,7 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await clearPersonalItems(c, id)
   // What the installation spent stays, without whom it was for.
   await db.update(aiUsage).set({ personId: null }).where(eq(aiUsage.personId, id))
+  await forgetLimitOf(db, id)
   // So do the cards of a team's board, without who was on them or wrote them.
   await db.update(teamCards).set({ personId: null }).where(eq(teamCards.personId, id))
   await db.update(teamCards).set({ createdBy: null }).where(eq(teamCards.createdBy, id))

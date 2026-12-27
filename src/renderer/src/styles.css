@@ -9127,6 +9127,11 @@ kbd {
 .usage-limit__state.is-danger p {
   color: var(--danger);
 }
+.usage-limit__one {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 .usage-limit__form {
   display: flex;
   flex-direction: column;

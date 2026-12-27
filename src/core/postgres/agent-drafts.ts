@@ -147,7 +147,7 @@ export class AgentDrafts {
               this.services,
               drizzleOn(c),
               { personId, purpose: "agent-draft" },
-              ai
+              { ai }
             ),
           };
         }

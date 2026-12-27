@@ -16,7 +16,7 @@ import { SERVICE_TOOL_NAMES } from '../../shared/agent-service-tools'
 import { SHARED_INVITE_ENDS } from '../../shared/shared-invite'
 import { PROPOSAL_STATUSES } from '../../shared/tool-approvals'
 import type { Proposal } from '../../shared/tool-approvals'
-import { AI_MODEL_CHECK, oneOfProviders } from './ai-schema'
+import { AI_MODEL_CHECK, oneOfProviders, ownLimits, ownMonths } from './ai-schema'
 import { connectors } from './connectors-schema'
 import { people } from './people-schema'
 import { sql } from 'drizzle-orm'
@@ -554,6 +554,8 @@ export const agentReplies = pgTable(
     // 0079, 0090: why this agent, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto', 'choosing'] }),
     pickedWhy: text('picked_why'),
+    // 0108: whose limit ended it, when not the installation's (ai-limit.ts).
+    limitOf: text('limit_of', { enum: ['agent', 'person'] }),
     createdAt: int8('created_at').notNull(),
     startedAt: int8('started_at'),
     finishedAt: int8('finished_at')
@@ -568,6 +570,7 @@ export const agentReplies = pgTable(
     foreignKey({ columns: [t.parentReplyId], foreignColumns: [t.id] }).onDelete('cascade'),
     check('agent_replies_picked_check', sql.raw(`(picked = ANY (ARRAY['lead'::text, 'auto'::text, 'choosing'::text]))`)),
     check('agent_replies_picked_why_check', PICKED_WHY_CHECK),
+    check('agent_replies_limit_of_check', sql.raw(`(limit_of = ANY (ARRAY['agent'::text, 'person'::text]))`)),
     check('agent_replies_parent_check', sql.raw('(parent_reply_id <> id)')),
     check('agent_replies_truncated_check', sql.raw(`((NOT truncated) OR (status = 'done'::text))`)),
     check('agent_replies_retry_note_check', sql.raw('((retry_note IS NULL) OR ((parent_reply_id IS NOT NULL) AND ((length(retry_note) >= 1) AND (length(retry_note) <= 1000))))')),
@@ -856,7 +859,10 @@ export { wikiSources, wikiInstructions } from './wiki-sources-schema'
 export { wikiChanges } from './wiki-changes-schema'
 export { wikiReviewState, wikiFindings } from './wiki-review-schema'
 
-export { aiAccounts, aiConnections, aiDefault, aiLimit, aiMonths, aiUsage } from './ai-schema'
+export { aiAccounts, aiConnections, aiDefault, aiLimit, aiMonths, aiPersonLimits, aiPersonMonths, aiUsage } from './ai-schema'
+// 0108: those of one agent.
+export const aiAgentLimits = ownLimits('ai_agent_limits', 'agent_id', () => agents.id)
+export const aiAgentMonths = ownMonths('ai_agent_months', 'agent_id', () => agents.id)
 export { connectors, connectorTools } from './connectors-schema'
 export { runners } from './computers-schema'
 export { webSearch } from './web-search-schema'

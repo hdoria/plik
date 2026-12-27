@@ -252,6 +252,27 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       }
       return typeof was === 'number' ? L('ui.teamHistory.changedAiLimit', { limit: tokens(limit), was: tokens(was) }) : L('ui.teamHistory.setAiLimit', { limit: tokens(limit) })
     }
+    case 'ai.agent_limit': {
+      const { agent, tokens: limit, was } = e.detail ?? {}
+      if (typeof agent !== 'string') {
+        return L('ui.teamHistory.updated')
+      }
+      if (typeof limit !== 'number') {
+        return L('ui.teamHistory.removedAgentAiLimit', { agent })
+      }
+      return typeof was === 'number'
+        ? L('ui.teamHistory.changedAgentAiLimit', { agent, limit: tokens(limit), was: tokens(was) })
+        : L('ui.teamHistory.setAgentAiLimit', { agent, limit: tokens(limit) })
+    }
+    case 'person.ai_limit': {
+      const { tokens: limit, was } = e.detail ?? {}
+      if (typeof limit !== 'number') {
+        return L('ui.teamHistory.removedPersonAiLimit', { who })
+      }
+      return typeof was === 'number'
+        ? L('ui.teamHistory.changedPersonAiLimit', { limit: tokens(limit), was: tokens(was), who })
+        : L('ui.teamHistory.setPersonAiLimit', { limit: tokens(limit), who })
+    }
     case 'ai.account_connected': {
       return name === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.connectedAiAccount', { name })
     }

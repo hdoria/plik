@@ -1,11 +1,13 @@
-// The month's limit on what AI services may use here, in tokens (0070,
-// docs/postgres-reports.md). A call takes its room before it leaves and gives
-// back what it didn't use, so calls at the same time can't pass the limit
-// together. Without a limit the month is counted all the same.
-import { eq } from "drizzle-orm";
-import type { Pool } from "pg";
+// The month's limits on what AI services may use here, in tokens: the
+// installation's (0070), each agent's and each person's (0108,
+// docs/postgres-reports.md). A call takes its room before it leaves, in every
+// month it counts in or in none, and gives back what it didn't use, so calls at
+// the same time can't pass a limit together. Without a limit the month is
+// counted all the same.
+import { and, eq } from "drizzle-orm";
+import type { Pool, PoolClient } from "pg";
 
-import type { MonthlyLimit } from "../../shared/ai-limit";
+import type { LimitOf, MonthlyLimit } from "../../shared/ai-limit";
 import { roomyLimit } from "../ai/service";
 import type {
   AgentService,
@@ -13,8 +15,16 @@ import type {
   ReplyRequest,
   ServiceFailure,
 } from "../ai/service";
-import { aiLimit, aiMonths } from "./ai-schema";
 import type { Tx } from "./drizzle";
+import {
+  aiAgentLimits,
+  aiAgentMonths,
+  aiLimit,
+  aiMonths,
+  aiPersonLimits,
+  aiPersonMonths,
+} from "./schema";
+import { transaction } from "./transaction";
 
 // The month on this server's clock, as the usage page has it (usageWindow).
 export function monthOf(at: number): string {
@@ -86,29 +96,99 @@ export function usedBy(outcome: ReplyOutcome, room: number): number {
   return tokens ?? (UNUSED.has(outcome.reason) ? 0 : room);
 }
 
-// All of the room is held until the call ends, and what no count vouches for
-// stays held. One statement: of two calls that arrive together, the second reads what the
-// first took.
-async function take(pool: Pool, month: string, room: number): Promise<boolean> {
-  const { rowCount } = await pool.query(
-    `INSERT INTO ai_months AS m (month, tokens, held)
-     SELECT $1, $2::bigint, $2::bigint WHERE NOT EXISTS (SELECT 1 FROM ai_limit WHERE tokens < $2::bigint)
-     ON CONFLICT (month) DO UPDATE SET tokens = m.tokens + excluded.tokens, held = m.held + excluded.held
-      WHERE m.tokens + excluded.tokens <= coalesce((SELECT tokens FROM ai_limit), 9223372036854775807)`,
-    [month, room]
-  );
+// Whom a call counts for, besides the installation: the agent that answers, if
+// any, and whoever set it going.
+export type CountsFor = Partial<Record<LimitOf, string | undefined>>;
+
+// The order the months are taken in, the installation's last. Always the same,
+// so that two calls never wait for each other, and that one waiting for a person
+// or an agent doesn't hold back everyone else's.
+const ORDER = ["person", "agent"] as const satisfies readonly LimitOf[];
+
+const NO_LIMIT = "9223372036854775807";
+
+// A purge under way takes the person's rows: this waits for it, and then finds
+// nobody.
+const here = (of: LimitOf, id: "$1" | "$2"): string =>
+  of === "agent"
+    ? `SELECT id FROM agents WHERE id = ${id}`
+    : `SELECT id FROM people WHERE id = ${id} AND purged_at IS NULL FOR SHARE`;
+
+// One statement for each month: of two calls that arrive together, the second
+// reads what the first took.
+const TAKE_ALL = `INSERT INTO ai_months AS m (month, tokens, held)
+  SELECT $1, $2::bigint, $2::bigint WHERE NOT EXISTS (SELECT 1 FROM ai_limit WHERE tokens < $2::bigint)
+  ON CONFLICT (month) DO UPDATE SET tokens = m.tokens + excluded.tokens, held = m.held + excluded.held
+   WHERE m.tokens + excluded.tokens <= coalesce((SELECT tokens FROM ai_limit), ${NO_LIMIT})`;
+const takeOwn = (of: LimitOf): string =>
+  `INSERT INTO ai_${of}_months AS m (month, ${of}_id, tokens, held)
+  SELECT $1, h.id, $3::bigint, $3::bigint FROM (${here(of, "$2")}) h
+   WHERE NOT EXISTS (SELECT 1 FROM ai_${of}_limits l WHERE l.${of}_id = h.id AND l.tokens < $3::bigint)
+  ON CONFLICT (${of}_id, month) DO UPDATE SET tokens = m.tokens + excluded.tokens, held = m.held + excluded.held
+   WHERE m.tokens + excluded.tokens <= coalesce((SELECT l.tokens FROM ai_${of}_limits l WHERE l.${of}_id = m.${of}_id), ${NO_LIMIT})`;
+
+interface Call {
+  counts: CountsFor;
+  month: string;
+}
+
+async function took(
+  c: PoolClient,
+  sql: string,
+  values: unknown[]
+): Promise<boolean> {
+  const { rowCount } = await c.query(sql, values);
   return rowCount === 1;
+}
+
+// All of the room is held until the call ends, and what no count vouches for
+// stays held. Says whose month had no room, or that whoever it counts for is
+// gone: then nothing was taken in any.
+async function take(
+  pool: Pool,
+  { counts, month }: Call,
+  room: number
+): Promise<LimitOf | "installation" | "gone" | undefined> {
+  // What it says takes back all of it (transaction.ts).
+  return await transaction(pool, async (c) => {
+    for (const of of ORDER) {
+      const id = counts[of];
+      if (id !== undefined) {
+        // oxlint-disable-next-line no-await-in-loop -- in that order, on one connection
+        const fits = await took(c, takeOwn(of), [month, id, room]);
+        if (!fits) {
+          // oxlint-disable-next-line no-await-in-loop -- the last one asked
+          return (await took(c, here(of, "$1"), [id])) ? of : "gone";
+        }
+      }
+    }
+    return (await took(c, TAKE_ALL, [month, room]))
+      ? undefined
+      : "installation";
+  });
 }
 
 async function giveBack(
   pool: Pool,
-  month: string,
+  { counts, month }: Call,
   { held, tokens }: { held: number; tokens: number }
 ): Promise<void> {
-  await pool.query(
-    "UPDATE ai_months SET tokens = tokens - $2, held = held - $3 WHERE month = $1",
-    [month, tokens, held]
-  );
+  const less = "SET tokens = tokens - $2, held = held - $3 WHERE month = $1";
+  await transaction(pool, async (c) => {
+    for (const of of ORDER) {
+      const id = counts[of];
+      if (id !== undefined) {
+        // oxlint-disable-next-line no-await-in-loop -- in the order they were taken
+        await c.query(`UPDATE ai_${of}_months ${less} AND ${of}_id = $4`, [
+          month,
+          tokens,
+          held,
+          id,
+        ]);
+      }
+    }
+    await c.query(`UPDATE ai_months ${less}`, [month, tokens, held]);
+  });
 }
 
 // Taking the room is a wait, outside the locks the call was made under: what
@@ -126,15 +206,17 @@ async function mayGo(
   return stands && !signal.aborted;
 }
 
-// The same service, within the month's limit. `failed` hears of a count that
+// The same service, within the month's limits. `failed` hears of a count that
 // could not be kept: before a call, nothing is sent; after it, the call goes on
 // counting for all the room it took. `chosen`: whether this is still the
-// service that would answer; a subscription is not asked.
+// service that would answer; a subscription is not asked. `counts`: whose limits
+// its calls meet, besides the installation's.
 export function limited(
   service: AgentService,
   pool: Pool,
   failed?: (error: unknown) => void,
-  chosen = async (): Promise<boolean> => await Promise.resolve(true)
+  chosen = async (): Promise<boolean> => await Promise.resolve(true),
+  counts: CountsFor = {}
 ): AgentService {
   return {
     ...service,
@@ -142,11 +224,20 @@ export function limited(
       if (signal.aborted) {
         return { ok: false, reason: "timeout", unsent: true };
       }
-      const month = monthOf(Date.now());
+      const call = { counts, month: monthOf(Date.now()) };
       const room = roomFor(request, service.asks);
       try {
-        if (!(await take(pool, month, room))) {
-          return { ok: false, reason: "spending-limit", unsent: true };
+        const full = await take(pool, call, room);
+        if (full === "gone") {
+          return { ok: false, reason: "unavailable", unsent: true };
+        }
+        if (full !== undefined) {
+          return {
+            ok: false,
+            reason: "spending-limit",
+            unsent: true,
+            ...(full === "installation" ? {} : { limitOf: full }),
+          };
         }
       } catch (error) {
         failed?.(error);
@@ -168,7 +259,7 @@ export function limited(
       const held = Math.max(0, spent - (outcome.tokens ?? 0));
       if (spent !== room || held !== room) {
         try {
-          await giveBack(pool, month, {
+          await giveBack(pool, call, {
             held: room - held,
             tokens: room - spent,
           });
@@ -193,6 +284,59 @@ export async function monthlyLimit(db: Tx, now: number): Promise<MonthlyLimit> {
     limit: limit?.tokens ?? null,
     used: month?.tokens ?? 0,
   };
+}
+
+const OWN = {
+  agent: { limits: aiAgentLimits, months: aiAgentMonths },
+  person: { limits: aiPersonLimits, months: aiPersonMonths },
+} satisfies Record<LimitOf, unknown>;
+
+// The same for one agent or one person.
+export async function monthlyLimitOf(
+  db: Tx,
+  { id, of }: { id: string; of: LimitOf },
+  now: number
+): Promise<MonthlyLimit> {
+  const { limits, months } = OWN[of];
+  const [limit] = await db
+    .select({ tokens: limits.tokens })
+    .from(limits)
+    .where(eq(limits.id, id));
+  const [month] = await db
+    .select({ held: months.held, tokens: months.tokens })
+    .from(months)
+    .where(and(eq(months.id, id), eq(months.month, monthOf(now))));
+  return {
+    held: month?.held ?? 0,
+    limit: limit?.tokens ?? null,
+    used: month?.tokens ?? 0,
+  };
+}
+
+export async function putLimitOf(
+  db: Tx,
+  { id, of }: { id: string; of: LimitOf },
+  tokens: number | null
+): Promise<number | null> {
+  const { limits } = OWN[of];
+  const [was] = await db
+    .select({ tokens: limits.tokens })
+    .from(limits)
+    .where(eq(limits.id, id));
+  await (tokens === null
+    ? db.delete(limits).where(eq(limits.id, id))
+    : db
+        .insert(limits)
+        .values({ id, tokens })
+        .onConflictDoUpdate({ set: { tokens }, target: limits.id }));
+  return was?.tokens ?? null;
+}
+
+// Whoever is purged leaves no limit and no count of their own. The
+// installation's month keeps what they used.
+export async function forgetLimitOf(db: Tx, personId: string): Promise<void> {
+  await db.delete(aiPersonLimits).where(eq(aiPersonLimits.id, personId));
+  await db.delete(aiPersonMonths).where(eq(aiPersonMonths.id, personId));
 }
 
 // Null: no limit. Returns the one there was.

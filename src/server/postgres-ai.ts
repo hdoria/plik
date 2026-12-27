@@ -56,7 +56,13 @@ export function serveAi(pages: Pages, ai: PostgresAiConnections): void {
     pages.aiChanged();
   });
 
-  const { accounts } = ai;
+  const { accounts, limits } = ai;
+  on("aiLimitOf", async (actorId, p) => await limits.read(actorId, p));
+  on("setAiLimitOf", async (actorId, p) => {
+    await limits.set(actorId, p);
+    pages.aiChanged();
+  });
+
   on("myAiAccounts", async (actorId) => await accounts.mine(actorId));
   on("connectAiAccount", async (actorId, p) => {
     const made = await accounts.connect(actorId, p);

@@ -35,7 +35,7 @@ public struct Served: Equatable, Sendable {
     /// the Android app's Methods.test.ts compares). Such a server always sends its list, so one without a list answers none.
     private static let listedOnly: Set<String> = [
         "addRunner", "agentComputers", "agentMemories", "agentReplies", "agentsWithComputer", "aiAccountSignIn",
-        "aiOptions", "aiSettings", "arrival", "askMyEmail", "cancelAgentReply", "cancelAiAccount",
+        "aiLimitOf", "aiOptions", "aiSettings", "arrival", "askMyEmail", "cancelAgentReply", "cancelAiAccount",
         "channelSummary", "checkAiProvider", "checkConnection", "checkRunner", "closeSharedInvite", "companySignIn", "confirmMyEmail",
         "connectAiAccount", "connectAiProvider", "connectCompanySignIn", "connectService", "connectionTools",
         "connections", "continueAgentReply", "createAgent", "createSharedInvite", "declineCall", "deleteRole", "deleteTeam",
@@ -48,7 +48,7 @@ public struct Served: Equatable, Sendable {
         "removeRunner", "removeTeamCard", "removeTeamCardComment", "renameAiAccount", "renameConnection",
         "retryAgentReply", "routineRuns", "routineSources", "saveRole", "saveTeam", "saveTeamCard",
         "saveTeamCardComment",
-        "setAiAccountAudience", "setAiDefault", "setAiLimit", "setChannelAnswers", "setComputerAccess",
+        "setAiAccountAudience", "setAiDefault", "setAiLimit", "setAiLimitOf", "setChannelAnswers", "setComputerAccess",
         "setConnectionAccess", "setDestinations", "setMemberPermissions", "setMyFold", "setMyLanguage",
         "setMySkin", "setMyTheme", "setMyTyping", "setPersonRoles", "setTeamColumns", "setTeamGrants",
         "setTeamManagers", "setTeamPeople", "setWebPush", "setWorkspacePicture", "sharedInvite", "signInAiAccount", "startCall",
