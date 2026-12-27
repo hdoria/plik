@@ -137,7 +137,7 @@ describe('what a proposal shows before it is decided', () => {
     const p = proposal(tool, { routine: 'Morning issues' })
     const alone = proposal(tool)
     expect(p.decidable).toBe(true)
-    expect(fields(p)).toEqual([...fields(alone), ['routine', 'Morning issues']])
+    expect(fields(p)).toEqual([...fields(alone)!, ['routine', 'Morning issues']])
     expect(cardOf(p)?.notes).toEqual(['fromRoutine', ...(cardOf(alone)?.notes ?? [])])
     expect(cardOf(p)?.brief).toBe(cardOf(alone)?.brief)
     expect(proposal(tool, { routine: 7 }).decidable).toBe(false)
