@@ -2,10 +2,9 @@
 // the page is told what Safari on an iPhone tells it: that each one is a first click.
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { setTimeout as wait } from "node:timers/promises";
 
 import { chromium } from "playwright";
-import type { Browser, Page } from "playwright";
+import type { Browser, CDPSession, Page } from "playwright";
 import { build } from "vite";
 import {
   afterAll,
@@ -29,8 +28,10 @@ const launch = async (): Promise<Browser | undefined> => {
 const browser = await launch();
 vi.setConfig({ hookTimeout: 60_000, testTimeout: 30_000 });
 
-// Longer than the time between the two taps of a double one.
-const PAUSE = 700;
+// How long after the last tap each one comes: soon, as in a double tap, or after a pause. The browser is told, so that
+// a slow machine doesn't make two taps of a double one.
+const SOON_MS = 100;
+const PAUSE_MS = 700;
 const PAGE = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   body { margin: 0 }
@@ -42,6 +43,8 @@ const PAGE = `<!doctype html><meta name="viewport" content="width=device-width, 
 
 let code: string;
 let page: Page;
+let touches: CDPSession;
+let clock = 0;
 beforeAll(async () => {
   if (!browser) {
     return;
@@ -67,6 +70,8 @@ beforeEach(async () => {
     isMobile: true,
     viewport: { height: 800, width: 390 },
   });
+  touches = await page.context().newCDPSession(page);
+  clock = Date.now();
   await page.setContent(PAGE);
   await page.addScriptTag({
     content: `addEventListener("click", (event) => {
@@ -95,12 +100,28 @@ afterAll(async () => {
 
 const tapAt = async (...places: [across: number, row: number][]) => {
   for (const [across, row] of places) {
+    clock += SOON_MS;
+    const timestamp = clock / 1000;
+    const touchPoints = [{ x: across, y: row * 36 + 14 }];
     // oxlint-disable-next-line no-await-in-loop -- One tap after the other, as the person's.
-    await page.touchscreen.tap(across, row * 36 + 14);
+    await touches.send("Input.dispatchTouchEvent", {
+      timestamp,
+      touchPoints,
+      type: "touchStart",
+    });
+    // oxlint-disable-next-line no-await-in-loop -- The finger goes up after it went down.
+    await touches.send("Input.dispatchTouchEvent", {
+      timestamp,
+      touchPoints: [],
+      type: "touchEnd",
+    });
   }
 };
 const tap = async (...rows: number[]): Promise<void> => {
   await tapAt(...rows.map((row): [number, number] => [195, row]));
+};
+const pause = (): void => {
+  clock += PAUSE_MS;
 };
 const answered = async (): Promise<unknown> =>
   await page.evaluate("window.answered");
@@ -112,7 +133,7 @@ describe.skipIf(!browser)("a double tap in a browser", () => {
     );
     await tap(0, 0);
     await expect(answered()).resolves.toStrictEqual(["a"]);
-    await wait(PAUSE);
+    pause();
     await tap(0);
     await expect(answered()).resolves.toStrictEqual(["a", "b"]);
   });
@@ -140,10 +161,10 @@ describe.skipIf(!browser)("a double tap in a browser", () => {
     );
     await tap(0, 1);
     await expect(answered()).resolves.toStrictEqual(["open"]);
-    await wait(PAUSE);
+    pause();
     await tap(0, 1);
     await expect(answered()).resolves.toStrictEqual(["open", "close"]);
-    await wait(PAUSE);
+    pause();
     await tap(1);
     await expect(answered()).resolves.toStrictEqual(["open", "close", "under"]);
   });
@@ -158,7 +179,7 @@ describe.skipIf(!browser)("a double tap in a browser", () => {
     );
     await tapAt([170, 0], [170, 1]);
     await expect(answered()).resolves.toStrictEqual(["pick"]);
-    await wait(PAUSE);
+    pause();
     await tapAt([170, 1]);
     await expect(answered()).resolves.toStrictEqual(["pick", "under"]);
   });
@@ -171,7 +192,7 @@ describe.skipIf(!browser)("a double tap in a browser", () => {
     const box = page.locator("input");
     await tapAt([44, 0], [12, 0]);
     await expect(box.isChecked()).resolves.toBeTruthy();
-    await wait(PAUSE);
+    pause();
     await tapAt([12, 0]);
     await expect(box.isChecked()).resolves.toBeFalsy();
   });
