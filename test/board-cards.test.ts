@@ -242,6 +242,22 @@ describe('one task, one card', () => {
     expect(asked(tasksOf(cards, tasksOf(cards), nina))).toStrictEqual(['theo'])
   })
 
+  it('a part open by itself goes on asking what it shows once its task leaves the board', () => {
+    const { msgs, d } = split()
+    const nina = partReply('nina', 'd2', NOW - 40 * MIN, approval('nina', NOW - 10 * MIN))
+    // Nina handed a part of hers to Theo, who asked before her.
+    const theo = partReply('theo', 'd3', NOW - 30 * MIN, approval('theo', NOW - 20 * MIN))
+    const delegations = [d('d2', 'nina', 'open'), { ...d('d3', 'theo', 'open'), originMessageId: nina.id }]
+    const cards = (messages: Message[]): ReturnType<typeof boardCards> =>
+      boardCards(input(messages, { delegations, inbox: { approvals: [approval('nina', NOW - 10 * MIN), approval('theo', NOW - 20 * MIN)], questions: [] } }), NOW)
+    const whole = cards([...msgs, nina, theo])
+    const page = tasksOf(whole)
+    const opened = whole.find((c) => c.agentId === 'nina')
+    expect(asked(page)).toStrictEqual(['theo'])
+    expect(asked(tasksOf(whole, page, opened))).toStrictEqual(['theo'])
+    expect(asked(tasksOf(cards([nina, theo]), page, opened))).toStrictEqual(['nina'])
+  })
+
   it('a part that asks again once answered waits its turn', () => {
     const page = tasksOf(parts(approval('theo', NOW - 20 * MIN), approval('nina', NOW - 10 * MIN)))
     expect(asked(page)).toStrictEqual(['theo'])
