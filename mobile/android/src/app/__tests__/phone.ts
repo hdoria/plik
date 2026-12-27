@@ -38,6 +38,9 @@ export class File {
   get path(): string {
     return this.folder.path + '/' + this.name
   }
+  get uri(): string {
+    return 'file:///' + this.path
+  }
   get exists(): boolean {
     return disk.has(this.path)
   }
@@ -51,8 +54,9 @@ export class File {
     return { size: provider.size, close: () => void (provider.open -= 1) }
   }
   create(): void {}
-  /** As the phone's: it gives control back before the file has anything. */
+  /** The worst the phone's does: it gives control back with the file there and nothing in it yet. */
   async write(value: string): Promise<void> {
+    disk.set(this.path, '')
     await new Promise((done) => setTimeout(done))
     this.writeSync(value)
   }
@@ -65,7 +69,7 @@ export class File {
     return text
   }
   moveSync(other: File): void {
-    other.writeSync(this.textSync())
+    disk.set(other.path, this.textSync())
     this.delete()
     this.name = other.name
   }
