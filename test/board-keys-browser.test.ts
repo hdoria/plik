@@ -498,6 +498,8 @@ describe.skipIf(!browser)("the keys of the board", () => {
       await expect
         .poll(async () => await told(page))
         .toStrictEqual(["start water"]);
+      // On again once the refusal is back. Until then, S asks for nothing.
+      await page.waitForSelector('[data-card="t:water"] .bd-go:enabled');
       // Off meanwhile, the button lost the keyboard to nothing else. The to-do may be open beside the board (#883).
       await press(page, "Escape");
       await isOn(page, "t:water");

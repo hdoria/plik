@@ -15,6 +15,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isAbsolute, join, sep } from 'node:path'
 import { brandCss, brandPageCss, checkBrandFile, defaultBrand, LEGAL_DOCS, type LegalDoc, type PublicBrand } from '../shared/brand'
 import { parseProduct, PRODUCT, publicIconName, type ProductManifest } from '../shared/product'
+import type { Settings } from '../shared/types'
 import { BASE_HEADERS } from './guard'
 
 export class BrandError extends Error {
@@ -35,6 +36,7 @@ interface Icon {
 
 export interface ServerBrand {
   public: PublicBrand
+  appearance?: Partial<Pick<Settings, 'skin' | 'theme'>>
   // styles.css's variables for this brand (src/shared/brand.ts brandCss), '' for the native theme.
   appCss: string
   page: PageBrand
@@ -166,7 +168,11 @@ export function loadServerBrand(o: { brandDir?: string | undefined; product?: Pr
     support: { ...file.support },
     legal: Object.fromEntries([...legal.keys()].map((doc) => [doc, `/brand/legal/${doc}`]))
   }
-  return assemble(pub, icon, legal)
+  const brand = assemble(pub, icon, legal)
+  if (file.defaultSkin || file.defaultTheme) {
+    brand.appearance = { skin: file.defaultSkin, theme: file.defaultTheme }
+  }
+  return brand
 }
 
 function pngSideOrNone(body: Buffer): number | undefined {

@@ -56,7 +56,10 @@ export function checkBrand(path: string, repo: string): CheckedBrand {
     return (stat.mode & needed) !== needed
   })
   if (closed.length) throw new Error(`The server's user cannot read ${closed.join(', ')}. Everything in a brand is public: run chmod -R a+rX on the brand folder`)
-  const digest = createHash('sha256').update(JSON.stringify([brand.public, [...brand.legal].map(([doc, body]) => [doc, body.toString('base64')])])).digest('hex').slice(0, 16)
+  const legal = [...brand.legal].map(([doc, body]) => [doc, body.toString('base64')])
+  // Keep the old digest when there are no appearance defaults.
+  const parts = [brand.public, legal, ...(brand.appearance ? [brand.appearance] : [])]
+  const digest = createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16)
   return { dir, name: brand.public.name, digest }
 }
 

@@ -3229,22 +3229,6 @@
         }
       }
     },
-    "%@, falta parear": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@, not paired yet"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@, falta parear"
-          }
-        }
-      }
-    },
     "%@, mensagens novas": {
       "localizations": {
         "en": {
@@ -3373,22 +3357,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld ligadas"
-          }
-        }
-      }
-    },
-    "%lld min": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld min"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld min"
           }
         }
       }
@@ -3761,22 +3729,6 @@
         }
       }
     },
-    "1 hora": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 hour"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 hora"
-          }
-        }
-      }
-    },
     "1 resposta": {
       "localizations": {
         "en": {
@@ -3848,22 +3800,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Você diz o que ele faz e como trabalha"
-          }
-        }
-      }
-    },
-    "A chave da TypeSafe, pro Jev rotear e achar o que clicar.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The TypeSafe key, so Jev can route and find what to click."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A chave da TypeSafe, pro Jev rotear e achar o que clicar."
           }
         }
       }
@@ -5185,22 +5121,6 @@
         }
       }
     },
-    "Chave da TypeSafe": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "TypeSafe key"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chave da TypeSafe"
-          }
-        }
-      }
-    },
     "Citada em": {
       "localizations": {
         "en": {
@@ -5283,22 +5203,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Colar um link"
-          }
-        }
-      }
-    },
-    "Com ele o Tucano faz push e abre PRs. Use um token com acesso aos repositórios que o time mexe.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "With it, Tucano pushes and opens PRs. Use a token with access to the repositories the team works on."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Com ele o Tucano faz push e abre PRs. Use um token com acesso aos repositórios que o time mexe."
           }
         }
       }
@@ -5967,22 +5871,6 @@
         }
       }
     },
-    "Crie um bot com o @BotFather e cole o token. Depois mande /start com o código que aparece.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Create a bot with @BotFather and paste the token. Then send /start with the code that shows up."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Crie um bot com o @BotFather e cole o token. Depois mande /start com o código que aparece."
-          }
-        }
-      }
-    },
     "Daqui a pouco dá para pedir outro": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "You can ask for another one shortly"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Daqui a pouco dá para pedir outro"}}}},
     "De %@": {
       "localizations": {
@@ -6140,38 +6028,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Descartar as mudanças?"
-          }
-        }
-      }
-    },
-    "Desconectar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Disconnect"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Desconectar"
-          }
-        }
-      }
-    },
-    "Desconectar %@?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Disconnect %@?"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Desconectar %@?"
           }
         }
       }
@@ -6515,22 +6371,6 @@
         }
       }
     },
-    "Em horários": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "At set times"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Em horários"
-          }
-        }
-      }
-    },
     "Em outro app": {
       "localizations": {
         "en": {
@@ -6699,22 +6539,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Enviar"
-          }
-        }
-      }
-    },
-    "Escolha": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pick"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Escolha"
           }
         }
       }
@@ -7271,22 +7095,6 @@
         }
       }
     },
-    "Ferramenta de leitura": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read tool"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ferramenta de leitura"
-          }
-        }
-      }
-    },
     "Ferramentas": {
       "localizations": {
         "en": {
@@ -7315,22 +7123,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fica no histórico; dá pra voltar."
-          }
-        }
-      }
-    },
-    "Filtro (JSON)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Filter (JSON)"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Filtro (JSON)"
           }
         }
       }
@@ -7398,17 +7190,6 @@
           }
         }
       }
-    },
-    "GitHub": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub"
-          }
-        }
-      },
-      "shouldTranslate": false
     },
     "Guardar na wiki": {
       "localizations": {
@@ -7521,49 +7302,6 @@
           }
         }
       }
-    },
-    "Integrações": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Integrations"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Integrações"
-          }
-        }
-      }
-    },
-    "JSON inválido: use um objeto, ex.: {\"state\": \"Todo\"}": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid JSON: use an object, e.g. {\"state\": \"Todo\"}"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JSON inválido: use um objeto, ex.: {\"state\": \"Todo\"}"
-          }
-        }
-      }
-    },
-    "Jev": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jev"
-          }
-        }
-      },
-      "shouldTranslate": false
     },
     "Lanterna": {
       "localizations": {
@@ -9500,22 +9238,6 @@
         }
       }
     },
-    "Não consegui desconectar. %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't disconnect. %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui desconectar. %@"
-          }
-        }
-      }
-    },
     "Não consegui desfazer.": {
       "localizations": {
         "en": {
@@ -10221,22 +9943,6 @@
         }
       }
     },
-    "O Tucano olha o conector de tempos em tempos; cada item novo vira um pedido pro agente.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tucano checks the connector every so often; each new item becomes a request to the agent."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O Tucano olha o conector de tempos em tempos; cada item novo vira um pedido pro agente."
-          }
-        }
-      }
-    },
     "O acesso a este Tucano não vale mais": {
       "localizations": {
         "en": {
@@ -10685,22 +10391,6 @@
         }
       }
     },
-    "O token salvo é apagado. Pra conectar de novo, cole outro.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The saved token is deleted. To connect again, paste a new one."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O token salvo é apagado. Pra conectar de novo, cole outro."
-          }
-        }
-      }
-    },
     "OK": {
       "localizations": {
         "en": {
@@ -10809,38 +10499,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Oi, %@! Seu Tucano está no ar, mas o time ainda está vazio."
-          }
-        }
-      }
-    },
-    "Olhando…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checking…"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Olhando…"
-          }
-        }
-      }
-    },
-    "Olhar a cada": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check every"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Olhar a cada"
           }
         }
       }
@@ -11647,22 +11305,6 @@
         }
       }
     },
-    "Pra parear, mande /start %@ pro bot.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "To pair, send /start %@ to the bot."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pra parear, mande /start %@ pro bot."
-          }
-        }
-      }
-    },
     "Precisa de você": {
       "localizations": {
         "en": {
@@ -12043,22 +11685,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Quando acontecer"
-          }
-        }
-      }
-    },
-    "Quando algo acontecer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When something happens"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quando algo acontecer"
           }
         }
       }
@@ -13329,17 +12955,6 @@
         }
       }
     },
-    "Telegram": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Telegram"
-          }
-        }
-      },
-      "shouldTranslate": false
-    },
     "Tenho um convite": {
       "localizations": {
         "en": {
@@ -13384,22 +12999,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tentativas demais. Espere uns minutos e tente de novo."
-          }
-        }
-      }
-    },
-    "Testar agora": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Test now"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Testar agora"
           }
         }
       }
@@ -13548,38 +13147,6 @@
         }
       }
     },
-    "Token do GitHub": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub token"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Token do GitHub"
-          }
-        }
-      }
-    },
-    "Token do bot (do @BotFather)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bot token (from @BotFather)"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Token do bot (do @BotFather)"
-          }
-        }
-      }
-    },
     "Tokens": {
       "localizations": {
         "en": {
@@ -13689,22 +13256,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Trazer de volta pro time"
-          }
-        }
-      }
-    },
-    "Trocar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Change"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trocar"
           }
         }
       }
@@ -14659,22 +14210,6 @@
         }
       }
     },
-    "chave salva": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "key saved"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "chave salva"
-          }
-        }
-      }
-    },
     "coberto por %@": {
       "localizations": {
         "en": {
@@ -14687,22 +14222,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "coberto por %@"
-          }
-        }
-      }
-    },
-    "com %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "with %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "com %@"
           }
         }
       }
@@ -15103,22 +14622,6 @@
         }
       }
     },
-    "não conectado": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "not connected"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "não conectado"
-          }
-        }
-      }
-    },
     "ontem": {
       "localizations": {
         "en": {
@@ -15486,22 +14989,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "você guardou"
-          }
-        }
-      }
-    },
-    "{\"label\": \"agente\"}": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{\"label\": \"agent\"}"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{\"label\": \"agente\"}"
           }
         }
       }

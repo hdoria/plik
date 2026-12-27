@@ -2,20 +2,14 @@ import Foundation
 
 /// What the form of a routine holds, with the days and the time on the phone's clock.
 public struct RoutineFields: Hashable, Sendable {
-    public enum When: Hashable, Sendable { case time, poll }
     public var name = ""
     public var agentId = ""
     public var place = "dm" // a channel's id, or "dm"
     public var prompt = ""
-    public var when = When.time
-    public var connectorId = ""
-    public var tool = ""
-    public var args = "{}" // the filter of what is looked at, as it is typed
     public var enabled = true
     public var once = false
     public var time = 9 * 60 // minutes since midnight
     public var days: Set<Int> = [1, 2, 3, 4, 5]
-    public var every = 5
     public init() {}
 }
 
@@ -50,44 +44,19 @@ public struct RoutineForm: Sendable {
             }
             f.once = s["once"] == .bool(true)
         }
-        if let t = oldPoll {
-            f.when = .poll
-            f.connectorId = t["connectorId"]?.plain ?? ""
-            f.tool = t["tool"]?.plain ?? ""
-            if let n = t["everyMinutes"]?.plain.flatMap(Int.init) { f.every = n }
-            if let a = t["args"], let data = try? JSONEncoder().encode(a) { f.args = String(data: data, encoding: .utf8) ?? "{}" }
-        }
         return f
     }
 
     private var schedule: [String: JSON]? { if case .object(let s)? = existing?.schedule { s } else { nil } }
-    private var oldTrigger: [String: JSON]? { if case .object(let t)? = existing?.trigger { t } else { nil } }
-    private var oldPoll: [String: JSON]? { oldTrigger?["kind"]?.plain == "poll" ? oldTrigger : nil }
 
-    /// A single weekly time can't stand for a calendar date, a monthly run or several times a day, nor a webhook have one: those stay as they are.
+    /// A single weekly time can't stand for a calendar date, a monthly run or several times a day, nor for what isn't a time (a trigger): those stay as they are.
     public var keepsSchedule: Bool {
-        oldTrigger?["kind"]?.plain == "webhook" || ["date", "monthDay", "times"].contains { schedule?[$0] != nil }
-    }
-
-    /// The filter, or nil when it isn't an object.
-    public static func args(_ typed: String) -> JSON? {
-        if let read = try? JSONDecoder().decode(JSON.self, from: Data(typed.utf8)), case .object = read { return read }
-        return typed.trimmingCharacters(in: .whitespaces).isEmpty ? .object([:]) : nil
-    }
-
-    /// What starts it when something new shows up, or nil while something is missing.
-    public func trigger(_ f: RoutineFields) -> JSON? {
-        guard f.when == .poll, !f.connectorId.isEmpty, !f.tool.isEmpty, let args = Self.args(f.args) else { return nil }
-        var t: [String: JSON] = [:]
-        if let old = oldPoll, old["connectorId"]?.plain == f.connectorId, old["tool"]?.plain == f.tool { t = old } // of the same thing, it keeps what it already saw
-        t["kind"] = .string("poll"); t["connectorId"] = .string(f.connectorId); t["tool"] = .string(f.tool)
-        t["args"] = args; t["everyMinutes"] = .number(Double(f.every))
-        return .object(t)
+        existing?.trigger != nil || ["date", "monthDay", "times"].contains { schedule?[$0] != nil }
     }
 
     public func canSave(_ f: RoutineFields) -> Bool {
         !f.name.trimmingCharacters(in: .whitespaces).isEmpty && !f.agentId.isEmpty && !f.prompt.trimmingCharacters(in: .whitespaces).isEmpty
-            && (keepsSchedule || (f.when == .time ? !f.days.isEmpty : trigger(f) != nil))
+            && (keepsSchedule || !f.days.isEmpty)
     }
 
     /// Where it posts, or nil for this person's direct conversation with its agent. Its own direct conversation stays: an
@@ -127,15 +96,14 @@ public struct RoutineForm: Sendable {
             var s: [String: JSON] = ["days": .array(there.days.sorted().map { .number(Double($0)) }), "time": .string(RoutineClock.time(there.minutes))]
             if f.once { s["once"] = .bool(true) }
             r["schedule"] = .object(s)
-            r["trigger"] = trigger(f)
         }
         return r
     }
 
     /// The answer of a save tells another clock than the one it went by: it goes once more by this one, for it to run when
     /// it was picked here.
-    public func moved(_ answer: JSON?, _ f: RoutineFields, by clock: ServerClock) -> ServerClock? {
-        guard !keepsSchedule, f.when == .time, case .object(let back)? = answer, let id = back["id"]?.plain,
+    public func moved(_ answer: JSON?, by clock: ServerClock) -> ServerClock? {
+        guard !keepsSchedule, case .object(let back)? = answer, let id = back["id"]?.plain,
               case .object(let s)? = back["schedule"], let time = s["time"]?.plain, case .number(let at)? = back["nextAt"],
               let offset = RoutineClock.serverOffset(time: time, nextAt: at), offset != clock.offset else { return nil }
         return ServerClock(offset: offset, savedID: id)
