@@ -4541,8 +4541,9 @@ function useInSight(field: RefObject<HTMLElement | null>, selector: string | und
   return seen
 }
 
-// Enter still held is the press that opened this conversation, on a draft not read again yet, or that picked someone in
-// the list of @: only a new one sends or picks, as with Tab in that list. With Shift it goes on breaking the line.
+// Enter still held may be the press that opened this conversation, on a draft not read again yet, or that picked someone
+// in the list of @: only a new one sends. In that list (`listed`), only a new Enter or Tab picks. With the list closed,
+// Shift+Enter goes on breaking the line.
 const isStillHeld = ({ key, repeat, shiftKey }: Pick<KeyboardEvent, 'key' | 'repeat' | 'shiftKey'>, listed: boolean): boolean =>
   repeat && (key === 'Enter' ? listed || !shiftKey : listed && key === 'Tab')
 

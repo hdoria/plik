@@ -307,6 +307,7 @@ describe.each(WAYS)("the Enter that opened $what", (way) => {
   it("sends it once when it is pressed again, however long it is held", async () => {
     await enter(way);
     await holdOn("Enter");
+    expect(sent).not.toHaveBeenCalled();
     await expect(hit("Enter")).resolves.toBeTruthy();
     await expect(holdOn("Enter")).resolves.toStrictEqual(TAKEN);
     expect(sent.mock.calls).toStrictEqual([[DRAFT, way.threadId]]);
