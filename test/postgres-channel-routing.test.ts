@@ -43,6 +43,7 @@ import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveMessageEdits } from "../src/server/postgres-message-edits";
 import type { AgentReplyView } from "../src/shared/agents";
+import type { LimitOf } from "../src/shared/ai-limit";
 import { L } from "../src/shared/lang";
 import type { Snapshot } from "../src/shared/rpc";
 import type {
@@ -434,24 +435,30 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       if (service === undefined) {
         throw new Error("No such model");
       }
-      const counted = limited(service, pool);
-      const services = aiServices({
-        ...counted,
-        reply: async (request, signal) => {
-          line.turns += 1;
-          await waitFor("its turn", () => !line.busy);
-          return await counted.reply(request, signal);
-        },
-      });
+      const services = aiServices(service);
       const served = new PostgresChatPages(pool, revocationsOf(alpha), {
         agents: {
           limits: { input: LONGEST, running, timeoutMs: 30_000 },
           service: {
             ...services,
-            resolve: async (db, choice, askedBy) =>
-              askedBy.some((id) => leftOut.has(id))
-                ? "account-private"
-                : await services.resolve(db, choice, askedBy),
+            resolve: async (_db, _choice, askedBy, agentId) => {
+              await Promise.resolve();
+              if (askedBy.some((id) => leftOut.has(id))) {
+                return "account-private";
+              }
+              const counted = limited(service, pool, undefined, undefined, {
+                agent: agentId,
+                person: askedBy[0],
+              });
+              return {
+                ...counted,
+                reply: async (request, signal) => {
+                  line.turns += 1;
+                  await waitFor("its turn", () => !line.busy);
+                  return await counted.reply(request, signal);
+                },
+              };
+            },
             spent: async (use) => {
               await recordAiUse(pool, use);
             },
@@ -1398,6 +1405,64 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(replies(id)).resolves.toMatchObject([
         { picked: "choosing", reason: "spending-limit", status: "failed" },
       ]);
+    });
+
+    // Someone with a limit of their own that has no room for a call, and what they used.
+    const ownLimit = async (of: LimitOf, whose: string): Promise<void> => {
+      await sql.query(
+        `INSERT INTO ai_${of}_limits (${of}_id, tokens) VALUES ($1, 1)`,
+        [whose]
+      );
+    };
+    const used = async (of: LimitOf, whose: string): Promise<number> => {
+      const { rows } = await sql.query<{ tokens: number }>(
+        `SELECT coalesce(sum(tokens), 0)::int AS tokens FROM ai_${of}_months WHERE ${of}_id = $1`,
+        [whose]
+      );
+      return rows[0]?.tokens ?? 0;
+    };
+
+    it("spends the choice from the month of whoever wrote, never from an agent's, and tells nobody of their limit", async () => {
+      const boss = await pageOf(owner);
+      const bia = await pageOf(member);
+      const chosen = await make(boss);
+      const id = await room(boss, [await make(boss), chosen], "auto");
+      try {
+        await ownLimit("person", member.id);
+        const before = line.calls;
+        await say(bia, id, "Quem abre amanhã?");
+        expect(line.calls).toBe(before);
+        await expect(replies(id)).resolves.toMatchObject([
+          { picked: "choosing", reason: "spending-limit", status: "failed" },
+        ]);
+        await expect(views(boss, id)).resolves.toStrictEqual([]);
+        await expect(said(id)).resolves.toStrictEqual([]);
+        await sql.query("DELETE FROM ai_person_limits");
+
+        // The choice still goes when the one it chooses has no room to answer,
+        // and whoever chooses who answers there hears which it was.
+        await ownLimit("agent", chosen.id);
+        const spentBy = await used("person", member.id);
+        line.choice = pick(chosen);
+        await say(bia, id, "E quem fecha?");
+        expect(line.calls).toBe(before + 1);
+        await expect(used("person", member.id)).resolves.toBeGreaterThan(
+          spentBy
+        );
+        await expect(used("agent", chosen.id)).resolves.toBe(0);
+        await expect(views(boss, id)).resolves.toMatchObject([
+          {
+            agentId: chosen.id,
+            leadOut: true,
+            limitOf: "agent",
+            reason: "spending-limit",
+          },
+        ]);
+      } finally {
+        await sql.query(
+          "DELETE FROM ai_person_limits; DELETE FROM ai_agent_limits"
+        );
+      }
     });
 
     // A question in a channel of those agents, with this done while the AI chooses who answers it.

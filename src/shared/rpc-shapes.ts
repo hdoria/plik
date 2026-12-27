@@ -399,6 +399,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   removeAiProvider: { provider: KEY_PROVIDER },
   setAiDefault: { choice: 'o|null' },
   setAiLimit: { tokens: 'n|null' },
+  aiLimitOf: { of: 's', id: 's' },
+  setAiLimitOf: { of: 's', id: 's', tokens: 'n|null' },
   connectAiAccount: { provider: PLAN_PROVIDER, name: 's' },
   signInAiAccount: { id: 's' },
   myAiAccounts: {},

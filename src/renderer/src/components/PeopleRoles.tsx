@@ -22,6 +22,7 @@ import { radioKeys } from '../radio-keys'
 import { AccessOriginsButton, LoadFailed } from './AccessOrigins'
 import { AgentComputersCard } from './AgentComputers'
 import { MyAiAccountsCard } from './AiAccounts'
+import { MyAiUse, PersonAiLimitDialog, readsAiLimits, setsAiLimits } from './AiLimitOf'
 import { AiProvidersCard } from './AiProviders'
 import { CompanySignInCard, MyCompanyAccountRow } from './CompanySignIn'
 import { ConnectionsCard } from './Connections'
@@ -260,6 +261,7 @@ function YouCard({ access, canLeave }: { access: AccessView; canLeave: boolean }
           ))}
         </p>
         <Permissions list={access.permissions} />
+        {readsAiLimits() && <MyAiUse key={access.id} id={access.id} />}
       </div>
     </Card>
   )
@@ -288,6 +290,9 @@ const confirmRemoval = (p: PersonView): void =>
 // `profiles`: the people whose selection this reader may edit. `seen`: those whose access the server sent them.
 function PeopleCard({ access, view, profiles, seen, onSuspended }: { access: AccessView; view: PeopleAndRoles; profiles: Person[]; seen: Person[]; onSuspended: (id: string) => void }): ReactNode {
   const [editing, setEditing] = useState<string | null>(null)
+  const [limiting, setLimiting] = useState<string | null>(null)
+  const limits = (access.role === 'owner' || access.role === 'admin') && setsAiLimits()
+  const limited = limits ? view.people.find((p) => p.id === limiting) : undefined
   const members = new Map(profiles.filter((p) => p.role === 'member').map((p) => [p.id, p]))
   const roleName = (id: string): string | undefined => view.roles.find((r) => r.id === id)?.name
   const target = view.people.find((p) => p.id === editing)
@@ -321,6 +326,7 @@ function PeopleCard({ access, view, profiles, seen, onSuspended }: { access: Acc
                 )}
                 {member && <MemberAccessButton person={member} />}
                 {editRoles && <RowAction icon="shield" label={L('ui.peopleRoles.editRoles')} name={L('ui.peopleRoles.editRolesOf', { name: p.name })} onClick={() => setEditing(p.id)} />}
+                {limits && <RowAction icon="gauge" label={L('ui.aiLimit.person')} name={L('ui.aiLimit.personOf', { name: p.name })} onClick={() => { setLimiting(p.id) }} />}
                 {suspends() && mayAct(access, p, 'manage_members') && (
                   <RowAction icon="pause" label={L('ui.suspension.suspend')} name={L('ui.suspension.suspendName', { name: p.name })} onClick={() => void suspend(access, p).then((done) => done && onSuspended(p.id))} />
                 )}
@@ -331,6 +337,7 @@ function PeopleCard({ access, view, profiles, seen, onSuspended }: { access: Acc
         })}
       </div>
       {target && <PersonRolesDialog key={target.id} access={access} person={target} roles={view.roles} onClose={() => setEditing(null)} />}
+      {limited && <PersonAiLimitDialog key={limited.id} person={limited} onClose={() => { setLimiting(null) }} />}
     </Card>
   )
 }

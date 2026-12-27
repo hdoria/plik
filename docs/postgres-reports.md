@@ -49,11 +49,37 @@ The comparison covers the prior month up to the equivalent day and minute, cappe
 
 ### Monthly limit
 
-An owner or administrator can set how many tokens the AI services may use here each calendar month, in Usage or with `setAiLimit({ tokens })`. Without a limit nothing stops, and the month is counted all the same. Zero stops every call. `null` takes the limit away. Each change leaves an entry in the [team history](postgres-team-history.md), with the value before and after.
+An owner or administrator can set how many tokens the AI services may use each calendar month:
+
+| Whose limit | Where it is set | With |
+| --- | --- | --- |
+| The whole installation | Usage | `setAiLimit({ tokens })` |
+| One agent | The agent's page | `setAiLimitOf({ of: "agent", id, tokens })` |
+| One person | The person's row in People and roles | `setAiLimitOf({ of: "person", id, tokens })` |
+
+Without a limit nothing stops, and the month is counted all the same. Zero stops every call. `null` takes the limit away. Each change leaves an entry in the [team history](postgres-team-history.md), with the value before and after. A call only leaves when it fits in all three.
 
 It covers every call to an AI service on the installation: replies, a reply's later rounds, routines, summaries, the wiki, questions about documents, the reading of a file that arrived, drafts of agents and choosing who answers in a channel. It doesn't matter who asked or whether a key or a subscription answers. Checking a key or signing in to a subscription doesn't count. `usage().limit` carries the limit, the month's count and how much of it is only held. That count covers everyone, so it can be higher than `total`, and it names nobody.
 
-Before a call leaves, one statement adds to [`ai_months`](../db/migrations/0070_ai_limit.sql) the most the call may use: about one token for every three bytes of what it sends, the longest answer it may give, and an allowance per file. A Grok subscription may ask its model up to three times in a call that offers a tool, and takes room for all three. If that would pass the limit, nothing is sent, so calls made at the same time can't pass it together. When the call ends, the count drops to what it really used.
+**Whose month a call counts in.** Every call counts for the installation, and for these:
+
+| The call | The person | The agent |
+| --- | --- | --- |
+| A reply, its later rounds and a new try | Whoever asked | The one that answers |
+| An answer in a call | Whoever is in the call with the agent | The one that answers |
+| A routine at its time | Its owner | The one that runs it |
+| A routine run by hand | Whoever pressed **Run now** | The one that runs it |
+| The summary of a DM with an agent, or of a thread in it | Whoever asked for it | The one in the DM, whose AI writes it |
+| Choosing who answers in a channel | Whoever wrote the message | None |
+| The summary of a channel or of a thread in one, the wiki, a question about documents, the reading of a file that arrived, a draft of an agent | Whoever asked for it | None |
+
+A routine counts for whoever set it going, because that person decided to spend. Its owner turned it on, and keeps it on, so what it uses at its time is theirs. Anyone in the channel may run it by hand, and one person must not be able to spend another's month that way. When the owner has no room left, the routine leaves a note and tries again at its next time.
+
+**Who reads them.** `aiLimitOf({ of, id })` answers the same three numbers as `usage().limit`. The owner and administrators ask it of any agent and any person. Everyone else asks it only of themselves, and sees it under **Your access** in People and roles. The server reads the role again on each request, and inside the lock of the change itself. A refusal says the same whether or not there is such an agent or person.
+
+**Where the counts begin.** Migration [`0108`](../db/migrations/0108_ai_limit_per_agent_and_person.sql) starts each agent and each person from the counts already kept, in the month of each. It can't see a conversation deleted before it, a call that ended without a count, or which agent's AI wrote a summary. That part is in the installation's month alone, so in the first month the sum of the others can be lower than it.
+
+Before a call leaves, one transaction adds to [`ai_months`](../db/migrations/0070_ai_limit.sql), `ai_agent_months` and `ai_person_months` the most the call may use: about one token for every three bytes of what it sends, the longest answer it may give, and an allowance per file. A Grok subscription may ask its model up to three times in a call that offers a tool, and takes room for all three. If that would pass any of the three limits, nothing is added to any of them and nothing is sent, so calls made at the same time can't pass one together. When the call ends, all three drop to what it really used. The person's row is always taken first, then the agent's, then the installation's, so two calls never wait for each other.
 
 The allowance is an estimate: 5,000 tokens per picture, and for a PDF one per 20 bytes with a minimum of 5,000. A long PDF with only words in it can use more than its room. The month then ends above the limit by that much, and the next call stops.
 
@@ -67,11 +93,11 @@ The allowance is an estimate: 5,000 tokens per picture, and for a PDF one per 20
 
 A call that waits its turn in a subscription holds its room while it waits. This is why calls can stop a little before the limit, and why connections lost over and over can use it up. An administrator can raise the limit at any time.
 
-`usage().limit.held` is the part of the count that is only room: of calls in progress, and of those that ended without a final count. The card shows it apart from the total. One person can fill the month this way, by sending large files and stopping each reply: a PDF of 8 MB holds about 420,000 tokens. The card shows that this happened but not who did it, and there is no limit per person yet.
+`usage().limit.held` is the part of the count that is only room: of calls in progress, and of those that ended without a final count. The card shows it apart from the total. One person can fill the month this way, by sending large files and stopping each reply: a PDF of 8 MB holds about 420,000 tokens. The card shows that this happened but not who did it. That person's own limit stops it.
 
-At the limit, a reply ends as `spending-limit` with a note from the agent, and summaries, the wiki, questions and drafts of agents say the same to whoever asked. A file still arrives, without a suggestion. Nothing is tried again by itself: once the limit goes up or the month turns, whoever asked can try again.
+At a limit, a reply ends as `spending-limit` with a note from the agent, and summaries, the wiki, questions and drafts of agents say the same to whoever asked. `agent_replies.limit_of` is `agent` or `person` when it wasn't the installation's. Everyone in the conversation reads the note, so it says which kind of limit it was and gives no number. When a channel's lead or its automatic choice stops at the limit of whoever wrote, whoever manages the channel isn't told: that is between the person and who runs the installation. If more than one has no room, the note names the person's before the agent's, and the agent's before the installation's. A file still arrives, without a suggestion. Nothing is tried again by itself: once the limit goes up or the month turns, whoever asked can try again.
 
-The count belongs to the month in which the call left, by the server's clock. Deleting a conversation or purging a person doesn't lower it. If the count can't be read, nothing is sent and the call fails as `unavailable`. If it can't be corrected afterwards, the answer goes out and the whole room stays counted. A restored backup comes back with the limit and the count it had.
+The count belongs to the month in which the call left, by the server's clock. Deleting a conversation or an agent, or purging a person, doesn't lower the installation's. An agent's and a person's don't drop with a deleted conversation either. A purge deletes the person's count and limit. If the count can't be read, nothing is sent and the call fails as `unavailable`. If it can't be corrected afterwards, the answer goes out and the whole room stays counted. A restored backup comes back with the limits and the counts it had.
 
 On an installation already in use, the count starts from the tokens recorded so far.
 
@@ -87,4 +113,4 @@ Pass the row ID as `messageId` to `executionSteps`. The ID is the answer’s mes
 
 ## Verification
 
-Run `npm test -- test/postgres-operations-reports.test.ts` for the rules, and `test/postgres-ai-limit.test.ts` for the monthly limit. With Docker available, run `POSTGRES_PROOF=1 npm test -- test/postgres-operations-reports.test.ts` for the [two-installation proof](postgres-proof.md), including revocation, membership boundaries, tied pages, partial usage and private decisions.
+Run `npm test -- test/postgres-operations-reports.test.ts` for the rules, and `test/postgres-ai-limit.test.ts` for the monthly limits. With Docker available, run `POSTGRES_PROOF=1 npm test -- test/postgres-operations-reports.test.ts` for the [two-installation proof](postgres-proof.md), including revocation, membership boundaries, tied pages, partial usage and private decisions.

@@ -112,6 +112,7 @@ const routine = (id: string, agentId: string, enabled = true): Routine => ({
 
 const TALKS = ["post", "talk_to_agents"];
 const answers: Record<string, object> = {
+  aiLimitOf: { held: 0, limit: null, used: 0 },
   connections: {
     callback: "",
     connections: [
@@ -317,6 +318,7 @@ const click = async (text: string): Promise<void> => {
 };
 
 const text = (): string => document.body.textContent ?? "";
+const limits = (): boolean => text().includes(L("ui.aiLimit.agentAbout"));
 const top = (): (string | null)[] =>
   [...document.querySelectorAll(".agent-hero input")].map((i) =>
     i.getAttribute("value")
@@ -628,6 +630,28 @@ describe("an agent's page", () => {
     await open("ferramentas");
     expect(search()).toBeNull();
     expect(text()).toContain(L("ui.agentPage.searchesWeb"));
+  });
+
+  it("shows the month's AI limit to whoever runs the installation, where there is one and the agent works", async () => {
+    await open();
+    // A server from before it.
+    expect(limits()).toBeFalsy();
+    setServed({
+      postgres: { methods: [...METHODS, "aiLimitOf", "setAiLimitOf"] },
+    });
+    await open();
+    expect(limits()).toBeTruthy();
+    expect(asked).toContain("aiLimitOf");
+    asked = [];
+    // Whoever manages agents and doesn't run the installation.
+    you = "quiet";
+    await open();
+    expect(limits()).toBeFalsy();
+    you = "owner";
+    desk = { archived: true };
+    await open();
+    expect(limits()).toBeFalsy();
+    expect(asked).not.toContain("aiLimitOf");
   });
 
   it("opens the screen of each thing", async () => {

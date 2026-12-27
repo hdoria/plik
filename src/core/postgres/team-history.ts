@@ -26,6 +26,8 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'ai.removed': ['provider'],
   'ai.default': ['provider', 'model'],
   'ai.limit': ['tokens', 'was'],
+  'ai.agent_limit': ['agent', 'tokens', 'was'],
+  'person.ai_limit': ['tokens', 'was'],
   'ai.account_connected': ['name'],
   'ai.account_signed_in': ['name'],
   'ai.account_sign_in_undone': ['name'],
@@ -62,8 +64,9 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'shared_invite.closed': ['reason']
 }
 
-// What the limit was and is: numbers, where every other kind shows text.
-const shows = (kind: string, value: unknown): boolean => typeof value === (kind === 'ai.limit' ? 'number' : 'string')
+// What a limit was and is: numbers, where everything else is text.
+const LIMITS = new Set(['ai.limit', 'ai.agent_limit', 'person.ai_limit'])
+const shows = (kind: string, key: string, value: unknown): boolean => typeof value === (LIMITS.has(kind) && key !== 'agent' ? 'number' : 'string')
 
 // Whether someone joined by the link for several people.
 const byLink = (kind: string, detail: object): { shared?: true } => (kind === 'person.joined' && 'shared' in detail && detail.shared === true ? { shared: true } : {})
@@ -81,7 +84,7 @@ function publicDetail(kind: string, raw: string | null): ActivityEntry['detail']
     return
   }
   if (!detail || typeof detail !== 'object') return
-  if (texts) return Object.fromEntries(Object.entries(detail).filter(([key, value]) => texts.includes(key) && shows(kind, value)))
+  if (texts) return Object.fromEntries(Object.entries(detail).filter(([key, value]) => texts.includes(key) && shows(kind, key, value)))
   if (routine) return 'scope' in detail && (detail.scope === 'me' || detail.scope === 'channel') ? { scope: detail.scope } : undefined
   if (kind === 'person.role') {
     if ('to' in detail && isRole(detail.to)) return { to: detail.to, ...('from' in detail && isRole(detail.from) ? { from: detail.from } : {}) }

@@ -21,6 +21,13 @@
   padding: 0;
   list-style: none;
 }
+.people-roles__ai-use {
+  margin-top: 16px;
+}
+.people-roles__ai-use h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
 .people-roles__perms li {
   padding: 3px 9px;
   border-radius: 99px;

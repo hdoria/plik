@@ -70,7 +70,7 @@ export class DmSummaries {
         if (!input.length) throw new Refusal(L('core.dmSummary.empty'))
         // What was said to this agent goes only to the provider the agent itself uses.
         const agent = await activeAgent(c, dm.name)
-        const service = await serviceOrRefuse(this.services, drizzleOn(c), { personId: owner, purpose: 'dm-summary' }, agent?.ai)
+        const service = await serviceOrRefuse(this.services, drizzleOn(c), { personId: owner, purpose: 'dm-summary' }, agent)
         return {
           version: dm.summaryAt ?? null,
           read: { input, last },

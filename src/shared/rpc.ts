@@ -5,6 +5,7 @@ import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-account
 import type { AgentDraft } from './agent-draft'
 import type { AgentFileExport, AgentFileImport, AgentFilePreview } from './agent-transfer'
 import type { AgentMemoryList } from './agent-memories'
+import type { LimitOf, MonthlyLimit } from './ai-limit'
 import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
@@ -583,6 +584,9 @@ export interface Api {
   setAiDefault: (p: { choice: AiChoice | null }) => void
   // What AI services may use here in a month, in tokens; null: no limit. usage() says where it is.
   setAiLimit: (p: { tokens: number | null }) => void
+  // The same for one agent or one person. The owner and administrators ask of any of them, everyone else only of themselves.
+  aiLimitOf: (p: { of: LimitOf; id: string }) => MonthlyLimit
+  setAiLimitOf: (p: { of: LimitOf; id: string; tokens: number | null }) => void
   // A subscription to answer through (src/shared/ai-accounts.ts): an account by the name given, and the start of its
   // sign-in on the provider's own page.
   connectAiAccount: (p: { provider: PlanProvider; name: string }) => { id: string; signIn: AiSignIn }

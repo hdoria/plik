@@ -9,6 +9,7 @@ import type { Permission } from './administration'
 import { L, locale } from './lang'
 import { MENTION } from './mention-text'
 import type { AgentQuestionView } from './agent-questions'
+import type { LimitOf } from './ai-limit'
 import type { AiChoice } from './ai-providers'
 import type { AgentEffort } from './effort'
 import type { ToolProposalView } from './tool-approvals'
@@ -161,12 +162,24 @@ const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'page-edited': 'core.agentNotes.pageEdited',
   'approval-late': 'core.agentNotes.approvalLate'
 }
+// Which limit it was, and never how much: everyone in the conversation reads the note.
+const LIMIT_NOTES: Record<LimitOf, string> = {
+  agent: 'core.agentNotes.agentLimit',
+  person: 'core.agentNotes.personLimit'
+}
 const PLAN_LIMIT_UNTIL = 'core.agentNotes.planLimitUntil'
+// Of the one it ran for: nobody is there to be told of "whoever asked".
+const ROUTINE_PERSON_LIMIT = 'core.agentNotes.routinePersonLimit'
 // `until`: when the plan's limit renews. In UTC, since the note is everyone's and nobody's clock is the server's.
-export const failureNote = (reason: Exclude<ReplyFailure, 'revoked'>, until?: number): string =>
-  reason === 'plan-limit' && until !== undefined
+// `limitOf`: whose limit of the month had no room for it, when not the installation's.
+export const failureNote = (reason: Exclude<ReplyFailure, 'revoked'>, until?: number, limitOf?: LimitOf): string => {
+  if (reason === 'spending-limit' && limitOf !== undefined) {
+    return L(LIMIT_NOTES[limitOf])
+  }
+  return reason === 'plan-limit' && until !== undefined
     ? L(PLAN_LIMIT_UNTIL, { when: new Date(until).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }) })
     : L(FAILURE_NOTES[reason])
+}
 
 // After a routine's run nobody is there to ask again: those that would tell them to say what happened, and how the
 // routine runs once more. The others already speak to whoever reads them.
@@ -183,9 +196,12 @@ const ROUTINE_NOTES: Partial<Record<ReplyFailure, readonly string[]>> = {
   'plan-limit': ['core.agentNotes.routinePlanLimit'],
   'account-private': ['core.agentNotes.routineAccountPrivate']
 }
-export const routineFailureNote = (reason: Exclude<ReplyFailure, 'revoked'>, until?: number): string => {
+export const routineFailureNote = (reason: Exclude<ReplyFailure, 'revoked'>, until?: number, limitOf?: LimitOf): string => {
+  if (reason === 'spending-limit' && limitOf === 'person') {
+    return L(ROUTINE_PERSON_LIMIT)
+  }
   const own = reason === 'plan-limit' && until !== undefined ? undefined : ROUTINE_NOTES[reason]
-  return own?.map((key) => L(key)).join(' ') ?? failureNote(reason, until)
+  return own?.map((key) => L(key)).join(' ') ?? failureNote(reason, until, limitOf)
 }
 
 // The board uses only the progress of requests the person can already read in the chat.
@@ -229,6 +245,8 @@ export interface AgentReplyView {
   // Its words so far, only while it is written and only when it looked nothing up (docs/adr/0006).
   draft?: string
   reason?: ReplyFailure
+  // Of a `spending-limit`: whose, when it wasn't the installation's.
+  limitOf?: LimitOf
   answerId?: string // the agent's message, once written
   attemptUnavailable?: true // the latest request no longer meets the access checks
   truncated?: boolean // the last text answer stopped at the token or character limit

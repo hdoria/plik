@@ -78,7 +78,8 @@ interface LeftOut {
 // The reply where what nobody asked for last failed in a way that stays, for whoever may choose who answers there: the
 // channel's lead or, where the AI chooses, that choice or one of the agents it chose. It goes once the same works there
 // again. A subscription that serves only some may answer the others meanwhile, so that one is read as it is now: it goes
-// once the last person left out is served, or no longer reads the channel.
+// once the last person left out is served, or no longer reads the channel. The limit of whoever wrote is theirs to hear
+// of, and nobody else's.
 export async function leadOut(
   c: PoolClient,
   person: Person,
@@ -106,7 +107,7 @@ export async function leadOut(
               id, agent_id, picked = 'choosing' AS choosing, reason = 'account-private' AS personal, requested_by, finished_at
          FROM agent_replies
         WHERE conversation_id = $1 AND (picked = 'lead') = $3 AND (picked = 'choosing' OR agent_id = ANY ($2::text[]))
-          AND ${UNASKED} AND status = 'failed' AND reason IN (${LASTING})
+          AND ${UNASKED} AND status = 'failed' AND reason IN (${LASTING}) AND limit_of IS DISTINCT FROM 'person'
         ORDER BY picked = 'choosing', CASE WHEN picked <> 'choosing' THEN agent_id END, reason = 'account-private', finished_at DESC, id) AS f
       WHERE f.personal OR NOT EXISTS (
         SELECT 1 FROM agent_replies d
@@ -130,7 +131,12 @@ export async function leadOut(
     }
     // The AI that chooses is the installation's own.
     const ai = left.choosing ? null : (agent?.ai ?? null);
-    const now = await o.services.resolve(drizzleOn(c), ai, [who.id]);
+    const now = await o.services.resolve(
+      drizzleOn(c),
+      ai,
+      [who.id],
+      left.choosing ? undefined : agent?.id
+    );
     return now === "account-private";
   };
   const newest = async ([left, ...older]: LeftOut[]): Promise<

@@ -4920,6 +4920,8 @@ const api: Handlers = {
   removeAiProvider: postgresOnly,
   setAiDefault: postgresOnly,
   setAiLimit: postgresOnly,
+  aiLimitOf: postgresOnly,
+  setAiLimitOf: postgresOnly,
   connectAiAccount: postgresOnly,
   signInAiAccount: postgresOnly,
   myAiAccounts: postgresOnly,

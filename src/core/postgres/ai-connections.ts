@@ -53,6 +53,7 @@ import {
 } from "./ai-administration";
 import type { AiKeys } from "./ai-keys";
 import { limited, putLimit } from "./ai-limit";
+import { OwnAiLimits } from "./ai-own-limits";
 import type { AiServices, AskedBy, Unanswered } from "./ai-services";
 import { recordAiUse } from "./ai-usage";
 import type { AiUse } from "./ai-usage";
@@ -137,6 +138,8 @@ export class PostgresAiConnections implements AiServices {
   private readonly pool: Pool;
   private readonly usageFailed: ((error: unknown) => void) | undefined;
   readonly accounts: PostgresAiAccounts;
+  // Of each agent and each person. The installation's is here (setLimit).
+  readonly limits: OwnAiLimits;
   private connected = false;
   private loading: Promise<void> = Promise.resolve();
 
@@ -146,6 +149,7 @@ export class PostgresAiConnections implements AiServices {
     this.transport = o.transport ?? fetchTransport;
     this.probe = o.probe ?? fetchTransport;
     this.usageFailed = o.usageFailed;
+    this.limits = new OwnAiLimits(pool);
     const model = openAiService(o.env ?? {}, this.transport)?.model;
     const key = o.env?.[OPENAI_KEY_ENV]?.trim();
     this.own =
@@ -198,13 +202,14 @@ export class PostgresAiConnections implements AiServices {
       : "unavailable";
   }
 
-  // Whatever answers does it within the month's limit. A call waits for its
+  // Whatever answers does it within the month's limits. A call waits for its
   // room there, so a key is chosen again before it is used: one removed or
   // replaced meanwhile gets nothing.
   async resolve(
     db: Tx,
     choice: AiChoice | null,
-    askedBy: AskedBy
+    askedBy: AskedBy,
+    agentId: string | undefined
   ): Promise<AgentService | Unanswered> {
     const found = await this.chosen(db, choice, askedBy);
     if (typeof found === "string") {
@@ -215,7 +220,10 @@ export class PostgresAiConnections implements AiServices {
       const now = await this.chosen(drizzleOn(c), choice, askedBy);
       return typeof now !== "string" && sameAnswer(found, now);
     });
-    return limited(found.service, this.pool, this.usageFailed, again);
+    return limited(found.service, this.pool, this.usageFailed, again, {
+      agent: agentId,
+      person: askedBy[0],
+    });
   }
 
   private async chosen(
