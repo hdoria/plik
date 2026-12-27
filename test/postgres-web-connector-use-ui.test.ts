@@ -26,6 +26,7 @@ import type { FakeRemote } from "./helpers/fake-remote-mcp";
 import { firstNavigation } from "./helpers/first-navigation";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
 import {
   cleanProof,
   connection,
@@ -87,14 +88,11 @@ const shot = async (page: Page, name: string): Promise<void> => {
     });
   }
 };
-const fits = async (page: Page): Promise<boolean> =>
-  await page.evaluate(
-    () =>
-      document.documentElement.scrollWidth <= window.innerWidth + 1 &&
-      ![
-        ...document.querySelectorAll("[data-proposal], [data-proposal] *"),
-      ].some((e) => e.getBoundingClientRect().right > window.innerWidth + 1)
-  );
+const fits = async (page: Page): Promise<void> => {
+  await expect(
+    pastTheEdge(page, { parts: "[data-proposal], [data-proposal] *" })
+  ).resolves.toStrictEqual([]);
+};
 // How much taller than its place the one card on a phone is, over the field, once the wheel over it, as a person turns
 // it, brought Approve, Edit and Refuse whole into that place with nothing on them.
 const PHONES = [
@@ -106,7 +104,7 @@ const overOnPhone = async (
   phone: { height: number; width: number }
 ): Promise<number> => {
   await page.setViewportSize(phone);
-  await expect(fits(page)).resolves.toBeTruthy();
+  await fits(page);
   const place = page.locator(".tool-proposals--stack");
   await expect(place.locator("[data-proposal]").count()).resolves.toBe(1);
   const over = await place.evaluate((e) => {
@@ -396,7 +394,7 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
     expect(wrote()).toBe(0);
     for (const width of [1280, 390]) {
       await page.setViewportSize({ height: 860, width });
-      await expect(fits(page)).resolves.toBeTruthy();
+      await fits(page);
       await shot(page, `use-approval-${width}`);
     }
     for (const phone of PHONES) {
@@ -445,7 +443,7 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
     await last.getByText("O resultado é desconhecido").waitFor();
     for (const width of [1280, 390]) {
       await page.setViewportSize({ height: 860, width });
-      await expect(fits(page)).resolves.toBeTruthy();
+      await fits(page);
       await shot(page, `use-unknown-${width}`);
     }
     await wide();
@@ -514,7 +512,7 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
       await page.getByRole("heading", { exact: true, name: title }).waitFor();
       await openDm();
       await pending.getByRole("button", { name: approve }).waitFor();
-      await expect(fits(page)).resolves.toBeTruthy();
+      await fits(page);
       await shot(page, `use-approval-${language}-1280`);
     }
 

@@ -26,6 +26,7 @@ import { firstNavigation } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
 import {
   cleanProof,
   connection,
@@ -71,10 +72,9 @@ const shot = async (page: Page, name: string): Promise<void> => {
     });
   }
 };
-const fits = async (page: Page): Promise<boolean> =>
-  await page.evaluate(
-    () => document.documentElement.scrollWidth <= window.innerWidth + 1
-  );
+const fits = async (page: Page): Promise<void> => {
+  await expect(pastTheEdge(page)).resolves.toStrictEqual([]);
+};
 const providers = (page: Page): Locator =>
   page.locator(".card").filter({
     has: page.getByRole("heading", { exact: true, name: "Contas de IA" }),
@@ -392,7 +392,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     for (const width of [1280, 390]) {
       await owner.setViewportSize({ height: 860, width });
       await effort.scrollIntoViewIfNeeded();
-      await expect(fits(owner)).resolves.toBeTruthy();
+      await fits(owner);
       await shot(owner, `ai-agent-effort-${width}`);
     }
     await owner.setViewportSize({ height: 860, width: 1280 });
@@ -421,20 +421,25 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     for (const width of [1280, 390]) {
       await owner.setViewportSize({ height: 860, width });
       await card.scrollIntoViewIfNeeded();
-      await expect(fits(owner)).resolves.toBeTruthy();
+      await fits(owner);
       const past = await card.evaluate((element) =>
-        [...element.querySelectorAll("*")].some(
-          (e) => e.getBoundingClientRect().right > window.innerWidth + 1
-        )
+        [...element.querySelectorAll("*")]
+          .filter(
+            (e) => e.getBoundingClientRect().right > window.innerWidth + 1
+          )
+          .map(
+            (e) =>
+              `${e.tagName} ${e.getAttribute("class") ?? ""}: ${Math.round(e.getBoundingClientRect().right)} in ${window.innerWidth}`
+          )
       );
-      expect(past).toBeFalsy();
+      expect(past).toStrictEqual([]);
       await shot(owner, `ai-providers-${width}`);
     }
     await row(owner, "anthropic")
       .getByRole("button", { name: "Trocar chave" })
       .click();
     await owner.getByRole("dialog").waitFor();
-    await expect(fits(owner)).resolves.toBeTruthy();
+    await fits(owner);
     await shot(owner, "ai-key-390");
     await owner.keyboard.press("Escape");
     await owner.setViewportSize({ height: 860, width: 1280 });
@@ -450,7 +455,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await member.getByText("o provedor de IA não está conectado").waitFor();
     // The agent's own note, in the language of the installation.
     await member.getByText("o provedor de IA que eu uso não está").waitFor();
-    await expect(fits(member)).resolves.toBeTruthy();
+    await fits(member);
     await shot(member, "ai-stopped-390");
     await openAgent(owner);
     await profile.getByText("O provedor deste agente não está").waitFor();

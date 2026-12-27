@@ -17,6 +17,7 @@ import { FakeOidc } from "./helpers/fake-oidc";
 import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { pageErrors } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
 
 const LATE = 120_000;
 const SHOTS = process.env.COMPANY_SHOTS ?? "";
@@ -66,10 +67,8 @@ async function shoot(page: Page, name: string): Promise<void> {
       moving.map(async ({ finished }) => await finished)
     );
   });
-  const fits = await page.evaluate(
-    () => document.documentElement.scrollWidth <= window.innerWidth + 1
-  );
-  expect({ fits, name }).toStrictEqual({ fits: true, name });
+  const past = await pastTheEdge(page);
+  expect({ name, past }).toStrictEqual({ name, past: [] });
   if (SHOTS !== "") {
     await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
   }

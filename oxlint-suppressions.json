@@ -49808,9 +49808,6 @@
     "typescript/dot-notation": {
       "count": 6
     },
-    "typescript/no-confusing-void-expression": {
-      "count": 1
-    },
     "typescript/no-unsafe-type-assertion": {
       "count": 1
     },
@@ -50851,7 +50848,7 @@
       "count": 1
     },
     "typescript/promise-function-async": {
-      "count": 9
+      "count": 8
     },
     "typescript/restrict-template-expressions": {
       "count": 1
@@ -50881,7 +50878,7 @@
       "count": 1
     },
     "vitest/prefer-expect-resolves": {
-      "count": 23
+      "count": 18
     },
     "vitest/prefer-strict-equal": {
       "count": 8
@@ -50890,7 +50887,7 @@
       "count": 1
     },
     "vitest/prefer-to-be-truthy": {
-      "count": 7
+      "count": 2
     },
     "vitest/valid-expect": {
       "count": 4
@@ -51710,7 +51707,7 @@
       "count": 1
     },
     "vitest/prefer-expect-resolves": {
-      "count": 52
+      "count": 51
     },
     "vitest/prefer-strict-equal": {
       "count": 8
@@ -51719,10 +51716,10 @@
       "count": 5
     },
     "vitest/prefer-to-be-truthy": {
-      "count": 11
+      "count": 9
     },
     "vitest/valid-expect": {
-      "count": 5
+      "count": 4
     }
   },
   "test/postgres-web-people.test.ts": {

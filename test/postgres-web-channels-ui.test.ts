@@ -18,6 +18,7 @@ import { MEMBER_DEFAULTS } from '../src/shared/administration'
 import { firstNavigation } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
+import { pastTheEdge } from './helpers/past-the-edge'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -141,6 +142,7 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     }
     // Nothing wider than the screen: no sideways scroll, and a dialog within it.
     const fits = async (page: Page): Promise<void> => {
+      await expect(pastTheEdge(page)).resolves.toStrictEqual([])
       const { width, scroll } = await page.evaluate(() => ({ width: window.innerWidth, scroll: document.documentElement.scrollWidth }))
       expect(scroll).toBeLessThanOrEqual(width)
       const box = (await page.locator('.modal__card').count()) ? await page.locator('.modal__card').first().boundingBox() : null

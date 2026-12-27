@@ -17,6 +17,7 @@ import { firstNavigation } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
 
 const FIELD = ".composer__field textarea";
 const COMPUTER = { viewport: { height: 860, width: 1280 } };
@@ -153,11 +154,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       ).resolves.toContain("Papel");
       await shoot(bruno, "changed-1280");
       await bruno.setViewportSize(PHONE);
-      await expect(
-        bruno.evaluate(
-          () => document.documentElement.scrollWidth <= window.innerWidth + 1
-        )
-      ).resolves.toBeTruthy();
+      await expect(pastTheEdge(bruno)).resolves.toStrictEqual([]);
       await shoot(bruno, "changed-390");
       await bruno.setViewportSize(COMPUTER.viewport);
 
