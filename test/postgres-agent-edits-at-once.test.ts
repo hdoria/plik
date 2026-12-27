@@ -304,7 +304,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("tells of a change to any field", async () => {
-      // Never the color made from the id, which is drawn with it: `look: null` would change nothing, and be taken.
+      // Never the color the random id gives: `look: null` goes back to that one, so it would change nothing, and be taken.
       const look = { color: colorOf(id) === "rose" ? "amber" : "rose" };
       const model = { model: "claude-sonnet-5-6", provider: "anthropic" };
       await sql.query(
