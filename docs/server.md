@@ -254,9 +254,9 @@ kubectl -n tucano exec -i tucano-tucano-0 -- node out/main/server.js agents < te
 tucano-server agents < team.json                                    # the package in flake.nix
 ```
 
-Run it as the user that runs Tucano, with the same settings. It checks the whole file, keeps it in the data directory and says how many agents, skills, channels and routines it has, never what is in it. Nothing comes in then: the owner sees all of it on [their first entry](first-setup.md#a-team-that-came-with-the-installation) and confirms, also on a server that has `TUCANO_OPENAI_API_KEY`.
+Run it as the user that runs Tucano, with the same settings: the server can't read a file that another user left, and says so only in its log. It checks the whole file, keeps it in the data directory and says how many agents, skills, channels and routines it has, never what is in it. Nothing comes in then: the owner sees all of it on [their first entry](first-setup.md#a-team-that-came-with-the-installation) and confirms, also on a server that has `TUCANO_OPENAI_API_KEY`.
 
-It exits with `0` and keeps nothing when the installation has or had an agent, or when the owner turned that same file down, and says which. It exits with `1` when it refuses the file. A version from before this command doesn't know it and tries to start another server, which the [lock](#one-server-per-installation) refuses.
+It exits with `0` and keeps nothing when the installation has or had an agent, or when this is the last file the owner turned down, and says which. It exits with `1` when it refuses the file. A version from before this command doesn't know it and tries to start another server, which the [lock](#one-server-per-installation) refuses.
 
 ## On a phone
 

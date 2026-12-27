@@ -11,8 +11,18 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { setTimeout } from "node:timers/promises";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import { checkAgentsText } from "../ops/agents-file";
 import { readAgentFile } from "../src/core/postgres/agent-transfer-format";
@@ -23,6 +33,7 @@ import {
   givenTeam,
   READY_TEAM_FILE,
   readyTeamFile,
+  teamText,
 } from "../src/server/ready-team-file";
 import { AGENT_FILE } from "../src/shared/agent-transfer";
 import { L } from "../src/shared/lang";
@@ -35,6 +46,45 @@ const why = (look: (text: string) => unknown, text: string): string => {
     return error instanceof Error ? error.message : "no reason";
   }
 };
+
+const payroll = {
+  agents: ["lia"],
+  body: "x",
+  description: "y",
+  name: "payroll",
+};
+// What comes on the standard input, one part after the other, as in a pipe.
+const comes = (parts: string[]): void => {
+  const slow = async function* slow(): AsyncGenerator<Buffer> {
+    for (const part of parts) {
+      // oxlint-disable-next-line no-await-in-loop -- one part after the other, as in a pipe
+      await setTimeout(5);
+      yield Buffer.from(part);
+    }
+  };
+  Object.defineProperty(process, "stdin", {
+    configurable: true,
+    value: Readable.from(slow()),
+  });
+};
+const fileWith = (more: object): Buffer =>
+  Buffer.from(
+    JSON.stringify({
+      agents: [
+        {
+          effort: "low",
+          handle: "lia",
+          instructions: "",
+          name: "Lia",
+          role: "",
+        },
+      ],
+      format: "popos-agents",
+      skills: [],
+      version: 1,
+      ...more,
+    })
+  );
 
 let data = "";
 let file = "";
@@ -112,8 +162,35 @@ describe("the file where a team waits", () => {
     );
   });
 
-  it("takes the file on the standard input only, never its name", () => {
-    expect(() => givenTeam(["agents.json"])).toThrow("on the standard input");
+  it("takes the file on the standard input only, never its name", async () => {
+    await expect(givenTeam(["agents.json"])).rejects.toThrow(
+      "on the standard input"
+    );
+  });
+
+  it("reads all of the input as it comes, and stops at one too long", async () => {
+    const real = Object.getOwnPropertyDescriptor(process, "stdin") ?? {};
+    onTestFinished(() => {
+      Object.defineProperty(process, "stdin", real);
+    });
+    const parts = ["a", "ç", "b"].map((letter) => letter.repeat(60_000));
+    comes(parts);
+    const given = await givenTeam([]);
+    expect(agentFileText(given)).toBe(parts.join(""));
+    comes(Array.from({ length: 9 }, () => "a".repeat(AGENT_FILE_BYTES / 4)));
+    const long = await givenTeam([]);
+    expect(long).toHaveLength((AGENT_FILE_BYTES / 4) * 5);
+    expect(() => teamText(long)).toThrow(L("shared.agentTransfer.tooLong"));
+  });
+
+  it("says what is wrong without a name that is in the file", () => {
+    expect(teamText(fileWith({ skills: [payroll] }))).toContain("payroll");
+    expect(() => teamText(fileWith({ skills: [payroll, payroll] }))).toThrow(
+      L("core.agentTransfer.sameSkill", { name: "(not shown)" })
+    );
+    expect(() => teamText(fileWith({ payroll: 1 }))).toThrow(
+      L("core.agentTransfer.unknownPart", { part: "(not shown)" })
+    );
   });
 });
 

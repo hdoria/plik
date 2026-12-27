@@ -16,7 +16,10 @@ import path from "node:path";
 
 import type { Pool } from "pg";
 
-import { readAgentFile } from "../core/postgres/agent-transfer-format";
+import {
+  NamingRefusal,
+  readAgentFile,
+} from "../core/postgres/agent-transfer-format";
 import { keepReadyTeam, teamId } from "../core/postgres/ready-team";
 import type { KeptTeam, TeamFile } from "../core/postgres/ready-team";
 import { AGENT_FILE } from "../shared/agent-transfer";
@@ -99,15 +102,36 @@ export function readyTeamFile(dataDir: string): TeamFile {
   };
 }
 
-// What `server.js agents` was given, checked before anything opens the database.
-export function givenTeam(asked: readonly string[]): string {
+// What `server.js agents` was given. Read as it comes: a pipe holds less than a
+// file may have, and one read all at once fails where the pipe is empty for a while.
+export async function givenTeam(asked: readonly string[]): Promise<Buffer> {
   if (asked.length > 0 || process.stdin.isTTY) {
     throw new Error(
       "Give the file on the standard input: node out/main/server.js agents < agents.json"
     );
   }
-  const text = agentFileText(readFileSync(0));
-  readAgentFile(text);
+  const parts: Buffer[] = [];
+  let bytes = 0;
+  const input: AsyncIterable<Buffer> = process.stdin;
+  for await (const part of input) {
+    parts.push(part);
+    bytes += part.length;
+    if (bytes > AGENT_FILE_BYTES) {
+      break;
+    }
+  }
+  return Buffer.concat(parts);
+}
+
+// Its text, checked before anything opens the database. What is wrong is said
+// without a name that is in it: this goes to whoever installs, and to their log.
+export function teamText(given: Uint8Array): string {
+  const text = agentFileText(given);
+  try {
+    readAgentFile(text);
+  } catch (error) {
+    throw error instanceof NamingRefusal ? new Error(error.unnamed) : error;
+  }
   return text;
 }
 

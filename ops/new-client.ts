@@ -297,6 +297,8 @@ export interface Deps {
   warn?: (line: string) => void
   // How long HTTPS may take to get its certificate.
   httpsWaitMs?: number
+  // What is wrong with an installation's site, asked over HTTPS. Only a test gives another.
+  siteProblem?: typeof askHttps
 }
 
 // True when everything answers. False when only HTTPS doesn't yet, or the server refused the agents file: the
@@ -329,7 +331,7 @@ async function handOver(client: (args: string[], input?: string) => Promise<stri
 }
 
 // `down` gets what to say last: each other installation that is left without the proxy, and an agents file refused.
-async function bringUp(options: Options, root: string, { docker: run, say, httpsWaitMs = 90_000 }: Deps, down: string[]): Promise<boolean> {
+async function bringUp(options: Options, root: string, { docker: run, say, httpsWaitMs = 90_000, siteProblem = askHttps }: Deps, down: string[]): Promise<boolean> {
   const { slug } = options
   const layout = layoutOf(root, slug)
   const project = `popos-${slug}`
@@ -514,7 +516,7 @@ async function bringUp(options: Options, root: string, { docker: run, say, https
   const deadline = Date.now() + httpsWaitMs
   for (;;) {
     const ca = tls === 'internal' ? await proxy(['exec', '-T', 'caddy', 'cat', '/data/caddy/pki/authorities/local/root.crt']).catch(() => undefined) : undefined
-    const problem = await askHttps({ ...https, domain, name: brand.name, ca })
+    const problem = await siteProblem({ ...https, domain, name: brand.name, ca })
     if (!problem) {
       if (tunnel) {
         say(`The proxy answers for ${domain} on this host with the brand ${brand.name}. ${url} was not tried`)

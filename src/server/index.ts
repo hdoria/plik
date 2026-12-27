@@ -46,7 +46,7 @@ import { serveMyEmail } from './postgres-my-email'
 import { forgettingPage } from './forget-texts'
 import { linkPage, signInDoorPage, signInHello, signInPost } from './sign-in-http'
 import type { SignInDoor, Visit } from './sign-in-http'
-import { givenTeam, leaveTeam, readyTeamFile } from './ready-team-file'
+import { givenTeam, leaveTeam, readyTeamFile, teamText } from './ready-team-file'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
 import { servePush, startPush } from './postgres-push'
@@ -255,7 +255,8 @@ if (process.argv[2] === 'owner') {
 if (process.argv[2] === 'agents') {
   try {
     // An operator reads this, as they read the rest of what this program says.
-    const text = inLang('en', () => givenTeam(process.argv.slice(3)))
+    const given = await givenTeam(process.argv.slice(3))
+    const text = inLang('en', () => teamText(given))
     const said = await leaveTeam(await startPostgres(database, { dataDir, key, migrations }), dataDir, text)
     // oxlint-disable-next-line no-console -- what the command says
     console.log(said)

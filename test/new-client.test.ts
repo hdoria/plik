@@ -59,6 +59,11 @@ it("keeps the operator's lines in a settings file", () => {
   expect(parseEnv(text)).toEqual({ POPOS_SERVER_MEMORY: '2g', POPOS_DOMAIN: 'b.com', POPOS_IMAGE: 'x' })
 })
 
+// The site answers, as far as new-client can tell.
+const nothingWrong: Parameters<typeof newClient>[1]['siteProblem'] = async () => {
+  await Promise.resolve()
+}
+
 // Compose obeys `export NAME=…` and `NAME: …`, so passing over a line it reads would run what nobody checked.
 it('refuses a settings file with a line that Compose would read and this would not, without repeating it', () => {
   const lines = ['export POPOS_BRAND_DIR=/', 'POPOS_BRAND_DIR: /', 'POPOS_BRAND_DIR =/', ' POPOS_BRAND_DIR=/', 'POPOS_BRAND_DIR', "A='x' # note", 'A=x # note', 'A=$HOME', 'A="${HOME}"', "A='one", "A=it's", 'A=a b', 'a=1', 'POPOS_DOMAIN=twice', '\ufeffA=1', 'A=1\u2028export B=2']
@@ -399,11 +404,19 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
 
     it('finishes the installation when the server takes none, and says so last', async () => {
       team = new Error('docker compose exec failed: The agents file was not kept: Agent 1 in the file cannot come in')
-      await expect(install('--agents', file, '--owner', 'Ana Ficticia')).resolves.toBeFalsy()
+      const asked = parseOptions(['acme', '--domain', 'chat.acme.com', '--brand', brand, '--root', root, '--agents', file, '--owner', 'Ana Ficticia'])
+      const say = (line: string): void => {
+        said.push(line)
+      }
+      const bring = async (): Promise<boolean> => await newClient(asked, { docker, say, siteProblem: nothingWrong })
+      await expect(bring()).resolves.toBeFalsy()
       expect(said.join('\n')).toContain('Owner activated: Ana Ficticia')
       expect(said.at(-2)).toContain('Agent 1 in the file cannot come in')
       expect(said.at(-1)).toContain('npm run update -- acme')
       expect(said.at(-1)).toContain(root)
+      // The same command, once it is solved.
+      team = 'The agents file waits for the owner: 2 agents'
+      await expect(bring()).resolves.toBeTruthy()
     })
   })
 

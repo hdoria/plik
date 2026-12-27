@@ -74,7 +74,7 @@ Nothing in the file comes in by itself. The owner sees all of it and confirms, a
 
 - A file that isn't there, is too long, was cut short, comes from a newer version or isn't an agents file is refused before anything is written, on a `--dry-run` too. The server reads the rest. If it refuses the file then, the installation stays whole, the last lines say why, and the exit code is `1`. Solve it and run the command again.
 - The command says how many agents, skills, channels and routines the file has, and never what is in it.
-- Run again with `--agents`, another file takes the place of one still waiting. Once the installation has or had an agent, or the owner turned that same file down, nothing is kept and the command says so. The owner can still import it from **New agent**.
+- Run again with `--agents`, another file takes the place of one still waiting. Once the installation has or had an agent, or when this is the last file the owner turned down, nothing is kept and the command says so. The owner can still import it from **New agent**.
 - An installation keeps its image, and a server from before this option takes no file: [move it to another version](#move-to-another-version) first.
 - A [restore](backup.md) doesn't bring back a file that was still waiting. Run the command again with it.
 

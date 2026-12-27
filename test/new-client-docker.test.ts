@@ -235,8 +235,9 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
   }, 900_000)
 
   it('installs a second company beside it and activates its owner later', async () => {
+    // More than a pipe holds at once.
     const team = join(base, 'team.json')
-    const work = { effort: 'medium', instructions: `Never said ${tag}`, look: { color: 'teal' }, role: 'Support' }
+    const work = { effort: 'medium', instructions: `Never said ${tag} ${'ç'.repeat(45_000)}`, look: { color: 'teal' }, role: 'Support' }
     const agents = [{ ...work, handle: 'lia', name: 'Lia' }, { ...work, handle: 'teo', name: 'Teo' }]
     writeFileSync(team, JSON.stringify({ agents, format: 'popos-agents', skills: [], version: 1 }))
     const first = await newClient(install(beta, '--image', image, '--agents', team))
