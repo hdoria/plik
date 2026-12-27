@@ -22,6 +22,7 @@ import type {
   Proposal,
 } from "../src/shared/types";
 import { keyboardOf } from "./helpers/keyboard";
+import { latch } from "./helpers/latch";
 
 const { document, window } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
@@ -88,12 +89,16 @@ const SENDS = new Set<Method>([
   "setPersonEmail",
 ]);
 let refuses = false;
+let waits = false;
 async function fakeCall<M extends Method>(
   method: M,
   ...[params]: Params<M> extends undefined ? [] : [Params<M>]
 ): Promise<Result<M>> {
   if (SENDS.has(method)) {
     asked.push([method, params]);
+    if (waits) {
+      await latch().opened;
+    }
     if (refuses) {
       throw new Error("Not now.");
     }
@@ -209,6 +214,7 @@ beforeEach(() => {
   setLang("pt");
   asked.length = 0;
   refuses = false;
+  waits = false;
   const real = getState();
   const { engines } = real.settings;
   state = {
@@ -479,6 +485,16 @@ describe("what must change in a file that waits, on its page", () => {
         { id: "ata", note: "Falta a data.", ok: false, version: 1 },
       ],
     ]);
+    expect(field().value).toBe("Falta a data.");
+  });
+
+  it("gets no blank line from the Enter that sent it, still held down on the way", async () => {
+    waits = true;
+    await click(change);
+    await write("Falta a data.");
+    await enter();
+    await enter(true);
+    expect(asked).toHaveLength(1);
     expect(field().value).toBe("Falta a data.");
   });
 });

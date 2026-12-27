@@ -60,7 +60,7 @@ function AskChanges({ busy, onSend, onCancel }: { busy: boolean; onSend: (note: 
         onChange={(e) => setNote(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Escape') onCancel()
-          else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && ready) (e.preventDefault(), !e.repeat && onSend(note.trim()))
+          else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (ready || busy)) (e.preventDefault(), ready && !e.repeat && onSend(note.trim()))
         }}
       />
       <div className="dc-ask-changes__acts">
