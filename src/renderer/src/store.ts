@@ -2242,8 +2242,8 @@ export async function settleFirstSetup(made?: string): Promise<void> {
   }
   madeAgent = made ?? madeAgent
   if (settling) {
-    // Whoever started it says what went wrong.
-    await Promise.allSettled([settling])
+    // Whoever started it says what went wrong. Whoever made an agent hears it too, to read again: nothing here has it yet.
+    await (made === undefined ? Promise.allSettled([settling]) : settling)
     return
   }
   settling = readFirstSetup()

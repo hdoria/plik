@@ -256,13 +256,14 @@ const click = async (words: string): Promise<void> => {
     found.dispatchEvent(Object.assign(event, { detail: 1 }));
   });
 };
-// What is on the screen, one moment after the other, until the second question.
-const untilAi = async (left = 20): Promise<(string | null)[]> => {
+// What is on the screen, one moment after the other, until nothing is being read.
+let reading = 0;
+const untilRead = async (still = 0, left = 400): Promise<(string | null)[]> => {
   await settle(noop);
   const now = title();
-  return left === 0 || now === aiTitle()
+  return left === 0 || still === 3
     ? [now]
-    : [now, ...(await untilAi(left - 1))];
+    : [now, ...(await untilRead(reading === 0 ? still + 1 : 0, left - 1))];
 };
 const submit = async (): Promise<void> => {
   await settle(() => {
@@ -272,6 +273,41 @@ const submit = async (): Promise<void> => {
         new window.Event("submit", { bubbles: true, cancelable: true })
       );
   });
+};
+// What is missing takes longer to come than the answer to the choice, which asks
+// for it after the news did. Gives what was on the screen meanwhile. The first
+// ones may get lost.
+const slowSetup = (lost = 0): (string | null)[] => {
+  const titles: (string | null)[] = [];
+  let reads = 0;
+  answers.firstSetup = async () => {
+    reads += 1;
+    const read = reads;
+    reading += 1;
+    titles.push(title());
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+    titles.push(title());
+    reading -= 1;
+    if (read <= lost) {
+      throw new Error("Lost");
+    }
+    return missing;
+  };
+  return titles;
+};
+// The page hears of the team before the choice has its answer.
+const answerAfterNews = (then: () => void = noop): void => {
+  const { bringReadyTeam } = answers;
+  answers.bringReadyTeam = async () => {
+    const made = (await bringReadyTeam?.()) ?? null;
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    then();
+    return made;
+  };
 };
 const asked = (method: Method): unknown[] =>
   calls.filter(([m]) => m === method).map(([, p]) => p);
@@ -308,28 +344,13 @@ describe("the team that came with the installation", () => {
     }
     expect(asked("bringReadyTeam")).toStrictEqual([]);
     // Nothing of the jobs shows between the news and the answer.
-    const titles: (string | null)[] = [];
-    const { bringReadyTeam } = answers;
-    answers.firstSetup = async () => {
+    const titles = slowSetup();
+    answerAfterNews(() => {
       titles.push(title());
-      // Longer than the answer to the choice: the news asked for it first.
-      await new Promise((resolve) => {
-        setTimeout(resolve, 20);
-      });
-      titles.push(title());
-      return missing;
-    };
-    answers.bringReadyTeam = async () => {
-      const made = (await bringReadyTeam?.()) ?? null;
-      await new Promise((resolve) => {
-        setTimeout(resolve, 0);
-      });
-      titles.push(title());
-      return made;
-    };
+    });
     await submit();
     await submit();
-    titles.push(...(await untilAi()));
+    titles.push(...(await untilRead()));
     expect(asked("bringReadyTeam")).toStrictEqual([{ id: "id-Zoe" }]);
     expect(titles).not.toContain(jobTitle());
     expect(title()).toBe(aiTitle());
@@ -344,9 +365,24 @@ describe("the team that came with the installation", () => {
       came();
       throw new Error("Lost");
     };
+    const titles = slowSetup();
     await submit();
-    await expect(untilAi()).resolves.not.toContain(jobTitle());
+    titles.push(...(await untilRead()));
+    expect(titles).not.toContain(jobTitle());
     expect(title()).toBe(aiTitle());
+    expect(asked("bringReadyTeam")).toHaveLength(1);
+  });
+
+  it("reads again what is missing when that failed after the team came in", async () => {
+    await show({ later: false }, waitsFor("Zoe"));
+    // What the news asked for, and then what the answer to the choice did.
+    slowSetup(2);
+    answerAfterNews();
+    await submit();
+    await untilRead();
+    expect(title()).toBe(aiTitle());
+    expect(where()).toBe("dm-zoe");
+    expect(asked("firstSetup")).toHaveLength(3);
     expect(asked("bringReadyTeam")).toHaveLength(1);
   });
 

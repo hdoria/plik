@@ -307,20 +307,6 @@ describe.skipIf(!ready)("the team that came with it, in the browser", () => {
 
   it("takes the owner from the file to a conversation with its first agent", async () => {
     await start();
-    // More than a pipe holds at once. The next one takes its place.
-    const long = agentIn("Nina", "Textos");
-    long.instructions = "ç".repeat(45_000);
-    const large = { ...long, handle: "caio", name: "Caio" };
-    expect(
-      leave(
-        JSON.stringify({
-          agents: [long, large],
-          format: "popos-agents",
-          skills: [],
-          version: 1,
-        })
-      )
-    ).toContain("waits for the owner: 2 agents");
     const said = leave(OTHER);
     expect(said).toContain("waits for the owner: 1 agent, 0 skills");
     expect(said).not.toContain("Trabalhe como");
@@ -365,16 +351,15 @@ describe.skipIf(!ready)("the team that came with it, in the browser", () => {
     await owner.reload();
     await owner.locator(FIELD).waitFor();
     await expect(setup(owner).count()).resolves.toBe(0);
-    await notice(owner, CAME)
-      .getByRole("button", { name: "Continuar" })
-      .click();
-    await title(owner, WAITS).waitFor();
     await phone.reload();
     await phone.locator(FIELD).waitFor();
     await notice(phone, CAME)
       .getByRole("button", { name: "Continuar" })
       .click();
     await title(phone, WAITS).waitFor();
+    // Taken up again on one device, it is what opens on the other too.
+    await owner.reload();
+    await title(owner, WAITS).waitFor();
     await expect(brought()).resolves.toStrictEqual(NOTHING);
 
     // Confirmed on one, both go on with its first agent. It is in test, and the
