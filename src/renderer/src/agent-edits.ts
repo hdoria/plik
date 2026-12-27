@@ -13,8 +13,8 @@ import { AGENT_EFFORTS } from "../../shared/effort";
 import type { AgentEffort } from "../../shared/effort";
 import { TAB_TEXTS } from "../../shared/tab-texts";
 import type { Agent } from "../../shared/types";
-import { isPick, picksNow, picksOf } from "./agent-picks";
-import type { PickKey, PickRow, Picks } from "./agent-picks";
+import { asPicks, isPick, isService, picksNow, picksOf } from "./agent-picks";
+import type { AnyRow, PickKey, Picks } from "./agent-picks";
 import { lookOf } from "./components/AgentIdentityFields";
 import { sessionScope } from "./session";
 import { agentById, getState, subscribe as onStore } from "./store";
@@ -32,7 +32,8 @@ export interface AgentFields {
   webSearch: boolean;
   wiki: "none" | "read";
 }
-// With the channels and skills it gets or loses, one key each (agent-picks.ts).
+// With the channels and skills it gets or loses, and what it may do with each
+// connected service, one key each (agent-picks.ts).
 export type AgentEdits = Partial<AgentFields> & Picks;
 
 const KEY = TAB_TEXTS.agentEdits;
@@ -105,7 +106,7 @@ function readEdits(v: unknown): AgentEdits {
     ...(typeof v.web === "boolean" ? { web: v.web } : {}),
     ...(typeof v.webSearch === "boolean" ? { webSearch: v.webSearch } : {}),
     ...(v.wiki === "read" || v.wiki === "none" ? { wiki: v.wiki } : {}),
-    ...Object.fromEntries(picksOf(v)),
+    ...asPicks(picksOf(v)),
   };
 }
 
@@ -245,17 +246,20 @@ export const editAgent = (agent: Agent, change: AgentEdits): void => {
 };
 
 // Without the picks that change nothing any more, by the `rows` on the page: a
-// channel or a skill that went away, or that someone else settled. One on its
-// way stays, whatever its row says before the answer.
+// channel, a skill or a service that went away, or that someone else settled. One
+// on its way stays, whatever its row says before the answer, and so does every
+// service while `waits`: what is connected didn't come yet.
 export const editsStanding = (
   id: string,
   some: AgentEdits,
-  rows: PickRow[]
+  rows: AnyRow[],
+  waits = false
 ): AgentEdits =>
   editsWhere(
     some,
     (field, on) =>
       !isPick(field) ||
+      (waits && isService(field)) ||
       rows.some(
         (row) =>
           row.key === field && row.may && (row.on !== on || unsure(id, field))
@@ -264,21 +268,27 @@ export const editsStanding = (
 
 // A pick someone else settled is done with: it doesn't come back if they undo
 // it later. One whose row is only missing stays, as its list may be on its way
-// again.
-export const dropSettled = (id: string, rows: PickRow[]): void => {
+// again. Not a service once `all` that are connected are in `rows`: it was
+// removed, and it goes too, unless its refusal is still there to be read.
+export const dropSettled = (id: string, rows: AnyRow[], all = false): void => {
+  const gone = (field: string): boolean =>
+    all &&
+    isService(field) &&
+    !refusals.has(id) &&
+    !rows.some((row) => row.key === field);
   const shows = (field: string, on: unknown): boolean =>
-    rows.some((row) => row.key === field && row.on === on);
+    gone(field) || rows.some((row) => row.key === field && row.on === on);
   // The server had it after all.
   unanswered.set(
     id,
     editsWhere(unansweredPicks(id), (key, on) => !shows(key, on))
   );
-  const all = editsOf(id);
+  const typed = editsOf(id);
   const left = editsWhere(
-    all,
+    typed,
     (field, on) => unsure(id, field) || !shows(field, on)
   );
-  if (Object.keys(left).length < Object.keys(all).length) {
+  if (Object.keys(left).length < Object.keys(typed).length) {
     put(id, left);
   }
 };
@@ -324,7 +334,7 @@ export const editsSaved = (
   if (ours) {
     settleDoubt(saved.id, done);
     const typed = differing(editsOf(saved.id), done);
-    const now = { ...serverHas(saved), ...Object.fromEntries(picksOf(done)) };
+    const now = { ...serverHas(saved), ...asPicks(picksOf(done)) };
     put(saved.id, standing(saved.id, typed, now));
   }
   return ours;
@@ -351,17 +361,17 @@ export const editsUnanswered = (
   const ours = answered(agent.id, sent);
   if (ours) {
     settleDoubt(agent.id, done);
+    const now = picksNow(agentById(getState(), agent.id) ?? agent);
     if (lost !== undefined) {
-      // One lost twice keeps what was sent first: the page shows the opposite,
-      // and knows more only once it shows that.
-      unanswered.set(agent.id, {
-        [lost]: sent[lost],
-        ...unansweredPicks(agent.id),
-      });
+      const doubt = unansweredPicks(agent.id);
+      // One lost twice keeps the last that the page doesn't show: only what it
+      // starts to show says which of them the server had.
+      if (!Object.hasOwn(doubt, lost) || !same(sent[lost], now[lost])) {
+        unanswered.set(agent.id, { ...doubt, [lost]: sent[lost] });
+      }
     }
-    const now = agentById(getState(), agent.id) ?? agent;
     const typed = differing(editsOf(agent.id), done);
-    put(agent.id, standing(agent.id, typed, picksNow(now)));
+    put(agent.id, standing(agent.id, typed, now));
   }
   return ours;
 };
