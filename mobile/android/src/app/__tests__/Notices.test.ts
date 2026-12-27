@@ -107,7 +107,6 @@ vi.mock("../../ui/Scaffolds", () => ({
   SheetOverlay: { Provider: "Overlay" },
 }));
 vi.mock("../../ui/Theme", () => ({ alpha: () => "", useTheme: () => ({}) }));
-vi.mock("../../screens/Advanced", () => ({}));
 vi.mock("../../screens/AiAccounts", () => ({}));
 vi.mock("../../screens/Computers", () => ({}));
 vi.mock("../../screens/Approvals", () => ({}));

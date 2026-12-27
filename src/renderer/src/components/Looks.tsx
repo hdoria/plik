@@ -1,5 +1,5 @@
 // Shown once to whoever had Tucano before it had looks: this Tucano, small, with its own channels and agents,
-// and the eight looks beside it. A click tries one on, the whole app behind included, and only "keep" saves it.
+// and the looks beside it. A click tries one on, the whole app behind included, and only "keep" saves it.
 // Then the way back to it in Settings, for whenever they want another.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { productName } from '../brand'
