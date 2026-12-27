@@ -58,6 +58,7 @@ vi.mock('../../core/Link', () => ({
       return () => {}
     }
     viewing = async () => true
+    comeBack = () => false
     stop() {}
     finishSignIn = async (back: unknown) => line.call('GET connectors/callback', back)
     async call(method: string, a?: unknown, b?: DecodableLike<unknown>) {

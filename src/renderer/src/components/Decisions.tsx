@@ -358,21 +358,24 @@ function DecisionStep({ draftId, question, answer, last, takeFocus, onAnswer, re
   const skip = (): void => onAnswer({ skipped: true })
 
   const keys = (e: KeyboardEvent): void => {
-    if (speaks && e.code === 'Space' && (platform === 'mac' ? e.altKey : e.ctrlKey) && canRecord()) {
+    // The keyboard's own key: it may only end a character, choose another or give up on it.
+    const composing = e.nativeEvent.isComposing
+    if (!composing && speaks && e.code === 'Space' && (platform === 'mac' ? e.altKey : e.ctrlKey) && canRecord()) {
       e.preventDefault()
       if (!e.repeat) voiceControls.press()
       return
     }
-    if (e.key === 'Escape' && voice !== 'idle') return voiceControls.cancel() // Esc drops the recording first, the card stays
+    if (!composing && !e.repeat && e.key === 'Escape' && voice !== 'idle') return voiceControls.cancel() // Esc drops the recording first, the card stays
     const action = decisionKey(
-      { key: e.key, shift: e.shiftKey, modifier: e.metaKey || e.ctrlKey || e.altKey, composing: e.nativeEvent.isComposing, inField: inField(e), onBody: e.target === e.currentTarget },
+      { key: e.key, shift: e.shiftKey, modifier: e.metaKey || e.ctrlKey || e.altKey, composing, inField: inField(e), onBody: e.target === e.currentTarget },
       focus,
       options.length
     )
     if (!action) return
     e.preventDefault()
-    // Held down, a key answers once: when it repeats, the next decision may be the one here.
-    if (e.repeat && (action.kind === 'confirm' || action.kind === 'other' || action.kind === 'pick')) {
+    // Held down, only an arrow goes on. A key answers once: when it repeats, the next decision may be the one
+    // here. And Esc still held may be the press that gave up on a character.
+    if (e.repeat && action.kind !== 'focus') {
       return
     }
     if (action.kind === 'dismiss') {

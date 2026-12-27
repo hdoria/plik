@@ -28,7 +28,7 @@ const launch = async (): Promise<Browser | undefined> => {
   }
 };
 const browser = await launch();
-vi.setConfig({ hookTimeout: 60_000, testTimeout: 30_000 });
+vi.setConfig({ hookTimeout: 120_000, testTimeout: 120_000 });
 
 // The page's code, in one piece.
 const bundled = async (): Promise<string> => {
@@ -63,7 +63,9 @@ describe.skipIf(!browser)("a row that turns into a field", () => {
   });
   beforeEach(async () => {
     page = await browser!.newPage();
-    page.setDefaultTimeout(5000);
+    // What a page takes here is under a second, but on a busy machine it went over five without drawing. Less than the
+    // test has, to say what was being waited for.
+    page.setDefaultTimeout(60_000);
     await page.setContent('<div id="root"></div>');
     await page.addScriptTag({ content: code, type: "module" });
     await page.locator("button.lv-set__row").waitFor();

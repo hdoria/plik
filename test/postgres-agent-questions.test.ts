@@ -19,6 +19,7 @@ import type { ChatDelivery } from '../src/core/postgres/chat'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { Refusal } from '../src/core/postgres/refusal'
+import { answerRpc } from '../src/core/postgres/server-messages'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
 import { questionClientId } from '../src/shared/agent-questions'
 import { L } from '../src/shared/lang'
@@ -328,6 +329,27 @@ describe.skipIf(!PROOF)('an agent question in a DM on PostgreSQL', () => {
     expect(fake.sent[1]!.body.input.map((turn) => turn.content)).toEqual(['Run the report', 'Which month?\n- June', 'June'])
     expect((await s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'June', clientId }))?.id).toBe(answer!.id)
     expect(fake.sent).toHaveLength(2)
+  }, 60_000)
+
+  it('keeps a message with a file of the conversation where it was written, and the question of a thread waiting', async () => {
+    const fake = fakeService((_call, i) => i === 1 ? asking('Which month?', ['June']) : text('Done.'))
+    const s = await server({ service: fake.service })
+    const ana = await newcomer(s)
+    const agent = await s.agents.create(FIXTURE.owner, { name: 'Question and file', handle: 'question-and-file' })
+    const dm = await s.agents.openDm(ana, agent.id)
+    await sql.query('UPDATE conversations SET threads = true WHERE id = $1', [dm.id])
+    const pdf = Buffer.from('%PDF-1.4 made up').toString('base64')
+    await answerRpc(s.chat, { id: ana }, 'sendMessage', { conversationId: dm.id, text: '', files: [{ name: 'months.pdf', data: pdf }] })
+    const { rows: files } = await sql.query<{ id: string }>('SELECT id FROM message_attachments WHERE message_id IN (SELECT id FROM messages WHERE conversation_id = $1)', [dm.id])
+    await s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'Run the report' })
+    await s.settle()
+    const asked = await s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'Read this', chosenFiles: files.map((f) => f.id), shareFilesWith: [agent.id] })
+    expect(asked).toBeDefined()
+    expect(asked?.threadId).toBeUndefined()
+    const { rows: questions } = await sql.query('SELECT status FROM agent_questions WHERE conversation_id = $1', [dm.id])
+    expect(questions).toStrictEqual([{ status: 'open' }])
+    await s.settle()
+    expect(JSON.stringify(fake.sent[1]?.body.input)).toContain(pdf)
   }, 60_000)
 
   it('keeps a late question out of the next exchange and rejects a card addressed to a channel', async () => {

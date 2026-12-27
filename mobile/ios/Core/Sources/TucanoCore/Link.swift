@@ -8,6 +8,9 @@ public actor Link {
     /// `code`: which refusal it is, when the app does something about it.
     public enum Failure: Error, Equatable { case offline, refused(String, code: String? = nil), timeout, signedOut, gone }
 
+    /// What goes on while there is no line. `refused`: the wait of a key the server no longer takes.
+    private enum Doing { case opening, waiting, refused }
+
     public nonisolated let origin: URL
     private let token: String
     private let home: Bool // a computer at home (pinned): reached on its Wi-Fi only, or not at all
@@ -18,6 +21,8 @@ public actor Link {
     private var stream: Task<Void, Never>?
     private var heard = Date()
     private var helloAt: ContinuousClock.Instant? // since when this line is good; nil: it said no hello yet
+    private var doing = Doing.opening
+    private var triedAt = ContinuousClock.now // when the last try began
     private var movedAt = Date.distantPast // a piece of a large answer came down: whatever else is asked comes behind it
     private var waitedAt = Date.distantPast // the server said that this line's snapshot waits its turn there
     private var continuation: AsyncStream<Incoming>.Continuation?
@@ -65,6 +70,29 @@ public actor Link {
         openAgain(after: 0)
     }
 
+    /// The person came back to the app, and what it has may be old. True: the line is good, and the state can be asked for on
+    /// it. False: the state comes with the next line. `away`: for how long the app was out of sight, in seconds; nil when it
+    /// never was (the Control Center or a system alert over it), and then nothing is hurried.
+    ///
+    /// A try that is on its way is left alone, unless the system may have frozen it: the time it spent with the app out of
+    /// sight is at most its own age. A wait is cut short, but not the one of a key that the server refused: it did answer.
+    public func comeBack(away: TimeInterval?) -> Bool {
+        guard continuation != nil else { return false }
+        if client != nil {
+            if !Self.stale(away: away ?? 0, quiet: quiet()) { return true }
+            reconnect()
+            return false
+        }
+        guard let away else { return false }
+        let tried = triedAt.duration(to: .now) / .seconds(1)
+        switch doing {
+        case .waiting: openAgain(after: wait.cutShort(tried: tried))
+        case .opening: if Self.stale(away: min(away, tried), quiet: 0) { openAgain(after: 0) }
+        case .refused: break
+        }
+        return false
+    }
+
     /// The server no longer has the line that a request named (410): a new one, after the wait of any line that ended. The
     /// answer may come late, when that line has ended already and another is on its way.
     private func gone(_ named: String) {
@@ -75,6 +103,7 @@ public actor Link {
         guard continuation != nil else { return }
         stream?.cancel()
         if pause > 0 { continuation?.yield(.down) }
+        doing = pause > 0 ? .waiting : .opening
         client = nil
         // The connections it kept may be as dead as the line (the phone slept, the network or a VPN
         // changed under them): the new line opens on a new one, not on one that never answers.
@@ -91,7 +120,8 @@ public actor Link {
     /// The conversation this phone has open (or nil): the server keeps it read and its
     /// notifications quiet, as for its own page. False when the server didn't take it: it no longer
     /// has this line (410), or didn't answer in time. Coming back to the app, that is the sign to
-    /// open a new line now instead of waiting for the watchdog.
+    /// open a new line now instead of waiting for the watchdog. An answer about a line that ended
+    /// meanwhile is no such sign: another is on its way, or here.
     @discardableResult
     public func viewing(_ conversationId: String?, timeout: TimeInterval = 20) async -> Bool {
         guard let client, var c = URLComponents(string: "viewing") else { return false }
@@ -103,8 +133,8 @@ public actor Link {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONEncoder().encode(["conversationId": conversationId.map(JSON.string) ?? .null])
         req.timeoutInterval = timeout
-        guard let (_, response) = try? await session.data(for: req) else { return false }
-        return (response as? HTTPURLResponse)?.statusCode == 204
+        let answer = try? await session.data(for: req)
+        return (answer?.1 as? HTTPURLResponse)?.statusCode == 204 || self.client != client
     }
 
     public func stop() {
@@ -128,6 +158,8 @@ public actor Link {
                 if !Task.isCancelled { await self?.stillConnecting() }
             } : nil
             helloAt = nil
+            doing = .opening
+            triedAt = .now
             var signedOut = false, closed = false
             do { try await listen(); closed = true } catch Failure.signedOut { signedOut = true } catch {}
             slow?.cancel()
@@ -137,6 +169,7 @@ public actor Link {
             if signedOut { continuation?.yield(.notify(title: "", body: "signed-out", conversationId: nil)) } else if pause > 0 { continuation?.yield(.down) }
             // Before the wait: no answer comes down a line that ended, and nothing goes on it any more.
             client = nil
+            doing = signedOut ? .refused : .waiting
             failAll(.offline)
             if pause > 0 { await rest(pause) }
         }

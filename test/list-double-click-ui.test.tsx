@@ -733,8 +733,14 @@ const refused: List["says"] = ["decideApproval", "refused"];
 const approved: List["says"] = ["decideApproval", "approved"];
 const always: List["says"] = ["decideApproval", "always"];
 // The board puts first what has waited longest.
+const boardAge = (id: (typeof IDS)[number]): number => 1 + IDS.indexOf(id) * 2;
+const boardApprovals = (more?: Partial<Approval>): Partial<Waiting> => ({
+  approvals: IDS.map((id) =>
+    approval(id, { createdAt: boardAge(id) + 1, ...more })
+  ),
+});
 const waitingReply = (status: "waiting_approval" | "waiting_input") =>
-  IDS.flatMap((id, i) => asked(id, 1 + i * 2, { approvalId: id, status }));
+  IDS.flatMap((id) => asked(id, boardAge(id), { approvalId: id, status }));
 // And, of what stopped, the last to stop.
 const stopped = (status: "failed" | "paused"): Partial<Waiting> => ({
   messages: IDS.flatMap((id, i) =>
@@ -1015,14 +1021,14 @@ const completo: List[] = [
     answer: () => L("ui.board.approve"),
     page: <BoardPage />,
     says: approved,
-    waits: { ...approvals(), messages: waitingReply("waiting_approval") },
+    waits: { ...boardApprovals(), messages: waitingReply("waiting_approval") },
     what: "Approving on the board",
   },
   {
     answer: () => L("ui.board.refuse"),
     page: <BoardPage />,
     says: refused,
-    waits: { ...approvals(), messages: waitingReply("waiting_approval") },
+    waits: { ...boardApprovals(), messages: waitingReply("waiting_approval") },
     what: "Refusing on the board",
   },
   {
@@ -1030,7 +1036,7 @@ const completo: List[] = [
     page: <BoardPage />,
     says: refused,
     waits: {
-      ...approvals({ account: "ana", tool: CONNECT_ACCOUNT }),
+      ...boardApprovals({ account: "ana", tool: CONNECT_ACCOUNT }),
       messages: waitingReply("waiting_approval"),
     },
     what: "Leaving an account for later on the board",
@@ -1042,7 +1048,12 @@ const completo: List[] = [
     waits: {
       messages: waitingReply("waiting_input"),
       questions: IDS.map((id) =>
-        question(id, { askedTo: "ana", confirm: "yes", decisions: DECISIONS })
+        question(id, {
+          askedTo: "ana",
+          confirm: "yes",
+          createdAt: boardAge(id) + 1,
+          decisions: DECISIONS,
+        })
       ),
     },
     what: "Cancelling a question on the board",

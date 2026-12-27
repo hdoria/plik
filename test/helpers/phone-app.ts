@@ -385,6 +385,8 @@ export interface PhoneStore {
   ) => "paused" | "service" | null;
   /** This conversation came on screen. */
   opened: (conversationId: string) => void;
+  /** The app goes out of sight. */
+  pause: () => void;
   paused: boolean;
   phase: string;
   problem: string | null;
@@ -406,6 +408,8 @@ export interface PhoneStore {
     method: string,
     params?: Record<string, unknown>
   ) => Promise<unknown>;
+  /** The person comes back to the app. */
+  resume: () => void;
   retryPending: (item: PhoneSend) => void;
   /** What a conversation's screen shows, or a thread's. */
   rows: (conversationId: string, thread: string | null) => PhoneMessage[];

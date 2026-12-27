@@ -184,6 +184,8 @@ const { ConversationView } =
   await import("../src/renderer/src/components/Conversation");
 const { ContextMenu } = await import("../src/renderer/src/components/Dialogs");
 const { Lightbox } = await import("../src/renderer/src/components/Lightbox");
+const { GroupTalk } =
+  await import("../src/renderer/src/components/leve/team/Group");
 
 function Page({ id = "seeds" }: { id?: string }): ReactNode {
   const [isOpen, setIsOpen] = useState(false);
@@ -562,5 +564,21 @@ describe("a list of who to mention with only agents from outside", () => {
     await expect(press("Enter")).resolves.toBeTruthy();
     await doing(noop);
     expect(sent).toHaveBeenCalledExactlyOnceWith("@da");
+  });
+});
+
+const replies = (): Element | null =>
+  document.querySelector(".lvt-replies textarea");
+describe("the replies at the side of a group in Leve", () => {
+  it("stay as a character is given up on, held too, and close with another Esc", async () => {
+    await doing(() => {
+      root.render(<GroupTalk id="seeds" />);
+    });
+    await focus(replies()!);
+    await giveUp();
+    await holdOn();
+    expect(replies()).not.toBeNull();
+    await esc();
+    expect(replies()).toBeNull();
   });
 });

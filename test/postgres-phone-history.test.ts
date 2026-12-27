@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { Pool } from "pg";
 import {
@@ -72,6 +73,8 @@ describe.skipIf(!PROOF)("the older messages on a phone", () => {
   let origin = "";
   /** The key of the phone that has no line now. */
   let cut: string | null = null;
+  /** When it tried to open one meanwhile, in milliseconds. */
+  let tries: number[] = [];
   const stores: PhoneStore[] = [];
   const keys = new Map<PhoneStore, string>();
 
@@ -116,6 +119,9 @@ describe.skipIf(!PROOF)("the older messages on a phone", () => {
       const key = /tucano=(?<key>[^;]+)/u.exec(req.headers.cookie ?? "")?.groups
         ?.key;
       if (key !== undefined && key === cut) {
+        if (url.pathname === "/events") {
+          tries.push(performance.now());
+        }
         req.socket.destroy();
         return;
       }
@@ -390,6 +396,35 @@ describe.skipIf(!PROOF)("the older messages on a phone", () => {
     await vi.waitUntil(() => line.asked("olderMessages") - reads === 3, SOON);
     expect([...store.messages.keys()].toSorted()).toStrictEqual(here);
     expect([store.phase, store.problem]).toStrictEqual(["live", null]);
+  }, 120_000);
+
+  it("are as the server has them as soon as the person comes back, without waiting for the next try", async () => {
+    const [store, other] = [await signedIn(), await signedIn()];
+    onTestFinished(() => {
+      cut = null;
+    });
+    tries = [];
+    cut = keys.get(store) ?? null;
+    http.closeAllConnections();
+    await vi.waitUntil(() => other.phase === "live", SOON);
+    // After 1, 2 and 4 seconds, the phone waits 8.
+    await vi.waitUntil(() => tries.length === 3, SOON);
+    store.pause();
+    await other.request("editMessage", {
+      messageId: "old-440",
+      text: "while away",
+    });
+    await delay(1500);
+    expect([store.phase, tries.length]).toStrictEqual(["offline", 3]);
+    cut = null;
+    const back = performance.now();
+    store.resume();
+    await vi.waitUntil(() => store.phase === "live", SOON);
+    const took = performance.now() - back;
+    expect(store.messageById("old-440")?.text).toBe("while away");
+    // Of the 8 seconds, more than 6 were left. On a slow machine, the opening alone takes a while.
+    expect(took).toBeLessThan(4000);
+    expect(store.problem).toBeNull();
   }, 120_000);
 
   it.runIf(isMac && process.env.IPHONE_PROOF === "1")(

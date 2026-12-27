@@ -246,19 +246,24 @@ final class Store: PreferenceKeeper {
     }
 
     /// The app came back: after more than a moment away the line is likely dead (iOS froze it, and
-    /// a quiet line says nothing either way for up to 25 s), so a new one now. After a moment only,
-    /// the open conversation counts as seen again, and a server that doesn't take that has lost the
-    /// line too.
+    /// a quiet line says nothing either way for up to 25 s), so a new one now, as when there was none.
+    /// After a moment only, the open conversation counts as seen again, and a server that doesn't take
+    /// that has lost the line too.
     func resume() {
-        let away = pausedAt.map { Date().timeIntervalSince($0) } ?? 0
+        let away = pausedAt.map { Date().timeIntervalSince($0) }
         pausedAt = nil
-        if Link.stale(away: away, quiet: 0) { return startOver() }
+        if phase != .live || Link.stale(away: away ?? 0, quiet: 0) { return comeBack(away) }
         Task {
-            if Link.stale(away: away, quiet: await link.quiet()) { return startOver() }
+            if Link.stale(away: away ?? 0, quiet: await link.quiet()) { return comeBack(away) }
             let top = openConversation
             if let top { markRead(top) }
             if await !link.viewing(top, timeout: 5) { startOver() }
         }
+    }
+    /// The state again, on the line there is or with the next one: what is here may be old until then.
+    private func comeBack(_ away: TimeInterval?) {
+        if phase == .live { phase = .connecting }
+        Task { if await link.comeBack(away: away) { await catchUp() } }
     }
     /// A new line. What is here may be old until its state comes: nothing waiting goes before that.
     private func startOver() {
