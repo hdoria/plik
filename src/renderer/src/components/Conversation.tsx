@@ -4613,11 +4613,11 @@ function useInSight(field: RefObject<HTMLElement | null>, selector: string | und
 }
 
 // Enter still held may be the press that opened this conversation, on a draft not read again yet, or that picked someone
-// in the list of @: only a new one sends. In that list (`listed`), only a new Enter or Tab picks. With the list closed,
+// in the list of @: only a new one sends. With someone to pick there (`canPick`), only a new Enter or Tab picks; without,
 // Shift+Enter goes on breaking the line. Esc still held may be the press that gave up on a character being composed: only
-// a new one closes the list.
-const isStillHeld = ({ key, repeat, shiftKey }: Pick<KeyboardEvent, 'key' | 'repeat' | 'shiftKey'>, listed: boolean): boolean =>
-  repeat && (key === 'Enter' ? listed || !shiftKey : key === 'Escape' || (listed && key === 'Tab'))
+// a new one does anything.
+const isStillHeld = ({ key, repeat, shiftKey }: Pick<KeyboardEvent, 'key' | 'repeat' | 'shiftKey'>, canPick: boolean): boolean =>
+  repeat && (key === 'Enter' ? canPick || !shiftKey : key === 'Escape' || (canPick && key === 'Tab'))
 
 // `threadId`: it answers in the thread that message started, not in the conversation.
 // `tools`: a screen's own control in the bar (the Tuca's model, on his builder screen), in place of the hint.

@@ -485,7 +485,7 @@ describe("a character being composed", () => {
     }
   );
 
-  it.each(OVER.filter((over) => over.takesKey))(
+  it.each(OVER.filter((over) => over.isWritten))(
     "closes nothing given up on with Esc held down: $what",
     async ({ open, shown }) => {
       await open();
@@ -545,10 +545,20 @@ describe("a list of who to mention with only agents from outside", () => {
     expect(thread()).toBe("open");
   });
 
-  it("leaves the other keys to the field: Enter sends", async () => {
+  it.each([
+    { key: "ArrowDown" },
+    { key: "ArrowUp" },
+    { key: "Tab" },
+    { key: "Tab", repeat: true },
+    { key: "Enter", shiftKey: true },
+    { key: "Enter", repeat: true, shiftKey: true },
+  ])("leaves the other keys to the field: $key", async ({ key, ...held }) => {
     expect(listed()).toBe("outsiders");
-    await expect(press("ArrowDown")).resolves.toBeFalsy();
-    await expect(press("ArrowUp")).resolves.toBeFalsy();
+    await expect(press(key, held)).resolves.toBeFalsy();
+  });
+
+  it("sends with Enter", async () => {
+    expect(listed()).toBe("outsiders");
     await expect(press("Enter")).resolves.toBeTruthy();
     await doing(noop);
     expect(sent).toHaveBeenCalledExactlyOnceWith("@da");
