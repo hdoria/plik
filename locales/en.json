@@ -3237,6 +3237,7 @@
   "main.servers.youShareAt": "Sharing in the call at {server}",
   "main.updates.downloadFromReleases": "Download from Releases",
   "main.updates.downloadingNext": "Downloading {product} {next}…",
+  "main.updates.iCouldntUpdateOnMyOwnAsk": "I couldn’t update on my own. Ask whoever gave you this app for the new version.",
   "main.updates.iCouldntUpdateOnMyOwnDownload": "I couldn’t update on my own. Download the new version from the {product} releases page.",
   "main.updates.nextIsReady": "{product} {next} is ready. Restart or quit to install.",
   "main.updates.noInternetToLookForANewVersion": "No internet to look for a new version. I’ll try again later.",

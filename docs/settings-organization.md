@@ -66,4 +66,5 @@ person's name stays in People, and the per-agent overrides stay on the agent's p
   `test/settings-navigation.test.tsx`.
 - `npx vitest run test/page-tabs-layout.test.tsx`: the page in a browser, at 1280, 1024, 900 and
   760 CSS pixels, on every group: nothing scrolls sideways, every link has its subject, and a jump parks
-  that subject 16 px under the groups with the subject focused. It also checks the groups on a phone.
+  that subject 16 px under the groups with the subject focused. It also checks the groups on a phone. The
+  subjects have sample content, not each pane's own, so a pane that is too wide by itself doesn't fail it.

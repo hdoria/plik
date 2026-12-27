@@ -1387,6 +1387,7 @@
   "main.servers.thisLinkGivesAccessToATucano": "Bu bağlantı, bir {product} sunucusuna erişim verir: elinde olan oradaki ajanları yönetir. Yalnızca o sunucuyu sen kurduysan ya da bağlantıyı gönderene güveniyorsan bağlan.",
   "main.updates.downloadFromReleases": "Sürümler sayfasından indir",
   "main.updates.downloadingNext": "{product} {next} indiriliyor…",
+  "main.updates.iCouldntUpdateOnMyOwnAsk": "Kendi kendime güncelleyemedim. Yeni sürümü bu uygulamayı sana verenden iste.",
   "main.updates.iCouldntUpdateOnMyOwnDownload": "Kendi kendime güncelleyemedim. Yeni sürümü {product} sürümler sayfasından indir.",
   "main.updates.nextIsReady": "{product} {next} hazır. Kurmak için yeniden başlat ya da çık.",
   "main.updates.noInternetToLookForANewVersion": "Yeni sürümü aramak için internet yok. Daha sonra yeniden deneyeceğim.",

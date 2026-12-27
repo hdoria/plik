@@ -164,16 +164,16 @@ the server kept when the sign-in started. An app from before this link says that
 
 ## A newer version
 
-With `TUCANO_UPDATE_URL` set, the app looks 20 seconds after it opens and every 4 hours, and downloads what it finds. The page
-on screen says so, a server's or the connection page:
+With `TUCANO_UPDATE_URL` set, the app looks 20 seconds after it opens and every 4 hours, and downloads what it finds. A server's
+page shows by itself only that it is ready, and the rest in Settings. The connection page has no settings, so it shows:
 
-- While it comes down, and how far it is. A screen reader hears that once, not each percentage.
-- When it is ready, with a button to restart. Otherwise it goes in the next time the app quits.
-- When it couldn't be put in, with a link to the releases page. [A company's own app](#a-companys-own-app) isn't there, so
-  its connection page has no link.
+- While it comes down, how far it is. A screen reader hears that once, not each percentage.
+- When it is ready, a button to restart. Otherwise it goes in the next time the app quits.
+- When it couldn't be put in, a link to the releases page. [A company's own app](#a-companys-own-app) isn't there, so its
+  page says to ask whoever gave it out.
 
-Up to date, without internet or without `TUCANO_UPDATE_URL`, the connection page says nothing. The words come from
-`src/main/update-note.ts`. They come in without moving the focus from what is being typed.
+Up to date, without internet, when it only failed to look, or without `TUCANO_UPDATE_URL`, the connection page says nothing.
+The words come from `src/main/update-note.ts`. They come in without moving the focus from what is being typed.
 
 Restarting is always asked in a dialog of the app's own, whichever page the button is on, with one question open at a time. On
 the connection page Enter asks as it is let go, so a key held down doesn't go on to answer it.

@@ -17,7 +17,8 @@ export interface UpdateNote {
 }
 
 const LATEST = "https://github.com/hdoria/popos/releases/latest";
-// A company's own app (docs/desktop-client.md) isn't on that page.
+// A company's own app (docs/desktop-client.md) isn't on that page: whoever gave
+// it out has the new one.
 const isThere = IDENTITY.name === "PopOS";
 
 export function updateNote(state: UpdateState): UpdateNote | null {
@@ -35,10 +36,21 @@ export function updateNote(state: UpdateState): UpdateNote | null {
       text: L("main.updates.nextIsReady", { next }),
     };
   }
-  if (state.status === "error" && state.errorKind === "other") {
-    const text = L("main.updates.iCouldntUpdateOnMyOwnDownload");
-    const label = L("main.updates.downloadFromReleases");
-    return isThere ? { download: { label, url: LATEST }, text } : { text };
+  // Without a newer version it only failed to look, and there is none to get.
+  if (
+    state.status === "error" &&
+    state.errorKind === "other" &&
+    state.next !== undefined
+  ) {
+    return isThere
+      ? {
+          download: {
+            label: L("main.updates.downloadFromReleases"),
+            url: LATEST,
+          },
+          text: L("main.updates.iCouldntUpdateOnMyOwnDownload"),
+        }
+      : { text: L("main.updates.iCouldntUpdateOnMyOwnAsk") };
   }
   return null;
 }

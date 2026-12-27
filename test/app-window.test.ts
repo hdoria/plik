@@ -414,6 +414,19 @@ describe("a newer version of the app", () => {
     await answers(LATER);
   });
 
+  it("asks again after the window closed under the question, which nobody then answers", async () => {
+    asks(ownPage());
+    expect(fake.asked).toHaveLength(1);
+    windows.at(-1)?.say("closed");
+    app.say("activate");
+    await setTimeout(0);
+    expect(fake.installed).not.toHaveBeenCalled();
+    asks(ownPage());
+    expect(fake.asked).toHaveLength(2);
+    await answers(RESTART);
+    expect(fake.installed).toHaveBeenCalledOnce();
+  });
+
   it("asks nothing before it is ready", () => {
     now({ next: "2.0.0", percent: 99, status: "downloading" });
     asks(ownPage());

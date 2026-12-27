@@ -2,7 +2,7 @@
 // connection page (connect-page.ts), and a paired server's page goes over it in a view of its own
 // (servers.ts). Nothing of a local Tucano runs here: no core, no database, no workspaces, no agents,
 // and nothing a server's page could use to reach this computer.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, Menu, nativeImage, type NativeImage, Notification, powerMonitor, protocol, safeStorage, screen, session, shell, Tray } from 'electron'
+import { app, BrowserWindow, clipboard, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, Menu, nativeImage, type NativeImage, Notification, powerMonitor, protocol, safeStorage, screen, session, shell, Tray } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,6 +13,7 @@ import { chirpOf } from '../shared/types'
 import { isOutsideLink } from '../shared/links'
 import { pairProblem, placeOf, serverFace, serverNote, type DesktopPlaces } from '../shared/servers'
 import { electronPasswordStore, onPath } from '../core/platform'
+import { askOver } from './ask-over'
 import { CONNECT_CSP, CONNECT_URL, connectPage } from './connect-page'
 import { Door } from './door'
 import { doorAction, markOf, sealsSafely, thisDoor } from './door-parts'
@@ -147,7 +148,7 @@ const askToRestart = async (): Promise<void> => {
   }
   askingToRestart = true
   try {
-    const { response } = await dialog.showMessageBox(mainWindow, {
+    const response = await askOver(mainWindow, {
       type: 'question',
       buttons: [L('main.index.restartNow'), L('main.index.later')],
       defaultId: 0,

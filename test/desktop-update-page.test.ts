@@ -21,7 +21,7 @@ const DOWNLOADING = {
   status: "downloading",
 } as const;
 const READY = { next: "2.0.0", status: "ready" } as const;
-const FAILED = { errorKind: "other", status: "error" } as const;
+const FAILED = { errorKind: "other", next: "2.0.0", status: "error" } as const;
 
 describe("what the app's own page says of a newer version", () => {
   it.each([
@@ -30,6 +30,7 @@ describe("what the app's own page says of a newer version", () => {
     ["it is looking", { status: "checking" }],
     ["it is the latest", { status: "latest" }],
     ["there is no internet", { errorKind: "offline", status: "error" }],
+    ["it only failed to look", { errorKind: "other", status: "error" }],
   ] as const)("is nothing when %s", (_, state) => {
     expect(say(state)).toBeNull();
   });
@@ -53,6 +54,25 @@ describe("what the app's own page says of a newer version", () => {
       },
       text: "I couldn’t update on my own. Download the new version from the PopOS releases page.",
     });
+  });
+
+  it("sends the person to whoever gave out a company's own app, never to PopOS", async () => {
+    vi.resetModules();
+    vi.doMock(import("../src/shared/identity"), async (original) => {
+      const real = await original();
+      return { ...real, IDENTITY: { ...real.IDENTITY, name: "Acme Works" } };
+    });
+    const lang = await import("../src/shared/lang");
+    const company = await import("../src/main/update-note");
+    expect(
+      lang.inLang("en", () =>
+        company.updateNote({ version: "1.0.0", ...FAILED })
+      )
+    ).toStrictEqual({
+      text: "I couldn’t update on my own. Ask whoever gave you this app for the new version.",
+    });
+    vi.doUnmock("../src/shared/identity");
+    vi.resetModules();
   });
 });
 
