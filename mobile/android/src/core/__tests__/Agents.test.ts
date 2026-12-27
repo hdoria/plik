@@ -18,6 +18,8 @@ vi.mock('../../app/Offline', () => ({
     chatPins = () => new Set<string>()
     favorites = () => []
     muted = () => []
+    places = () => null
+    savePlaces() {}
     recent = () => null
     cache() {}
     reset() {}

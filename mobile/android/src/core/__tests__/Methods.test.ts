@@ -624,6 +624,16 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /func run\(_ r: Routine\) async \{\s+await asking\.run\(r\.id\) \{ await perform\(\.runRoutine\(r\.id\), failed: String\(localized: "Não consegui rodar a rotina\."\)\) \}\s+\}/],
     ['Screens.swift', /\n( *)if store\.runs\(r\) \{\n\s+Button\("Rodar agora"[^\n]*store\.run\(r\)[^\n]*\n\1\}/],
   ],
+  // What is kept and which message opens are the Core's to say (ReadingPlacesTests.swift, ReturnPlaceTests.swift); on Android the
+  // Store has these in Leaving.test.ts, the notice in Notices.test.ts and the list in ReadingPlace.test.ts.
+  'where the person stopped reading goes with who signed out, and with a conversation they lost': [
+    ['Store.swift', /if phase == \.signedOut \{\s+Offline\.erase\(server\.id\)(?:(?!\n {12}\}\n)[\s\S])*\n {16}places\.left\(\)\n/],
+    ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}ReadingPlaces\.erase\(id\.uuidString\)\n/],
+    ['Offline.swift', /func savePlaces\(_ kept: Data\?\) \{\n {8}if let kept, \(try\? write\(kept, "places"\)\) != nil \{ return \}\n {8}try\? FileManager\.default\.removeItem\(at: folder\.appending\(path: "places"\)\)\n/],
+    ['Store.swift', /\n {8}places = ReadingPlaces\(server: server\.id\.uuidString, kept: local\.places\(\), person: recent\?\.you\) \{ local\.savePlaces\(\$0\) \}\n/],
+    ['Store.swift', /\n {12}offline\.keepDrafts\(of: here\)\n {12}places\.opened\(snap\.you, here\)\n/],
+    ['Store.swift', /\n {8}offline\.leave\(id, drafts: [^\n]*\n {8}places\.forget\(id\)\n/],
+  ],
   // One at a time for each is the Core's to say (Turns, ProposalsTests.swift).
   'a routine asked to run is off until the answer comes, and only that one': [
     ['Store.swift', /func isAsking\(_ r: Routine\) -> Bool \{ asking\.has\(r\.id\) \}/],

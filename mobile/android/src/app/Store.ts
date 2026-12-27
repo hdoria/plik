@@ -48,6 +48,7 @@ import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
 import { inSession } from '../core/InSession'
 import { refused } from '../core/InviteDesk'
+import { ReadingPlaces, placeName } from '../core/ReadingPlaces'
 import { Reread } from '../core/Reread'
 import { type AskedOfState, stateShows } from '../core/StateDoubt'
 import { turned } from '../core/RoutineForm'
@@ -207,6 +208,7 @@ export class Store {
     problem: null as string | null, // an action that didn't go through, for a banner
     notice: null as string | null, // something that went well, for a moment
     page: null as string | null, // a page of the server's to open in the app
+    latest: null as { readonly name: string } | null, // the list a notice is about: one on screen already goes to its end
     revision: 0,
   }
 
@@ -222,6 +224,7 @@ export class Store {
     if (v === 'signedOut') {
       eraseOffline(this.server.id)
       this.offline.reset()
+      this.places.left()
       this.chatPins = new Set()
       this.favorites = []
       this.muted = []
@@ -317,6 +320,7 @@ export class Store {
   set notice(v: string | null) { this.set('notice', v) }
   get page(): string | null { return this.s.page }
   set page(v: string | null) { this.set('page', v) }
+  get latest(): { readonly name: string } | null { return this.s.latest }
   /** Conversations whose whole history is here (the snapshot brings only the latest). */
   get wholeHistory(): ReadonlySet<string> { return this.history.whole }
   /** Bumped when messages change (not while a reply is written: that's its LiveText). */
@@ -348,11 +352,12 @@ export class Store {
 
   constructor(readonly server: Server, token: string) {
     this.offline = new Offline(server.id)
+    const cached = this.offline.recent()
+    this.places = new ReadingPlaces(server.id, { kept: this.offline.places(), person: cached?.you ?? null, save: (kept) => this.offline.savePlaces(kept) })
     this.chatPins = this.offline.chatPins()
     this.favorites = this.offline.favorites()
     this.muted = this.offline.muted()
     this.link = new Link(server.origin, token, server.pin)
-    const cached = this.offline.recent()
     if (cached) {
       this.s.agents = cached.agents
       this.s.conversations = cached.conversations
@@ -366,6 +371,8 @@ export class Store {
   }
 
   readonly offline: Offline
+  /** Where this person stopped reading each conversation. The lists on screen keep it, and go back to it. */
+  readonly places: ReadingPlaces
   private flushingQueue = false
   enqueue(chat:string,thread:string|null,text:string,media:MediaDraft,leave:FileLeave|null=null):boolean {
     if (this.phase === 'signedOut' || this.history.gone(chat)) return false
@@ -678,6 +685,7 @@ export class Store {
         this.history.leave(id)
         this.clearPhone(id)
       }
+      this.places.opened(snap.you, new Set(this.conversations.map((c) => c.id)))
       void Notifications.leave(this.server, (id) => this.conversation(id) === null)
       if (this.accessMeanwhile !== null && !this.s.agentAccess.manage) this.stopManaging()
       this.s.revision++
@@ -893,6 +901,7 @@ export class Store {
     let had = false
     for (const key of [...this.drafts.keys()]) if (conversationOf(key) === id) had = this.drafts.delete(key)
     if (had) this.saveDrafts()
+    this.places.forget(id)
     try { this.offline.leave(id) } catch { this.problem = t('Não consegui remover o envio.') }
   }
 
@@ -1103,20 +1112,35 @@ export class Store {
 
   /** Earlier messages of a conversation, from the server, before what's here. False when there are none. */
   async loadOlder(conversationId: string, through?: string): Promise<boolean> {
+    return (await this.askOlder(conversationId, through)) === 'came'
+  }
+
+  /** Whether the server answered with the messages back to this one, or had none left to bring. With no answer, what is further back is not known. */
+  async loadBackTo(conversationId: string, through: string): Promise<boolean> {
+    let end = await this.askOlder(conversationId, through)
+    // The whole state came first, and the page was from before it: only that, and it may be asked again.
+    for (let more = 2; end === 'stale' && more > 0; more--) end = await this.askOlder(conversationId, through)
+    return end === 'came' || end === 'none'
+  }
+
+  /** `stale`: the page doesn't count any more, for a whole state came meanwhile. */
+  private async askOlder(conversationId: string, through?: string): Promise<'came' | 'none' | 'stale' | 'lost'> {
     const asked = this.history.older(conversationId)
-    if (asked === null) return false
+    if (asked === null) return 'none'
+    const over = (): 'stale' | 'lost' => (this.closed || this.phase === 'signedOut' || this.history.gone(conversationId) ? 'lost' : 'stale')
     try {
       const o = obj(await this.link.call('olderMessages', { conversationId, before: asked.before, ...(through ? { through } : {}) }))
-      if (!this.history.counts(asked)) return false
+      if (!this.history.counts(asked)) return over()
       if (!Array.isArray(o?.messages)) throw new Error('Invalid history')
       const page = Message.list(o.messages)
       this.history.join(asked, page, num(o.since) ?? null)
       this.bumpRevision()
-      return page.length > 0
+      return page.length > 0 ? 'came' : 'none'
     } catch (e) {
       if (isCancel(e)) throw e
-      if (this.history.counts(asked)) this.problem = t('Não consegui trazer as mensagens anteriores.')
-      return false
+      if (!this.history.counts(asked)) return over()
+      this.problem = t('Não consegui trazer as mensagens anteriores.')
+      return 'lost'
     }
   }
 
@@ -1591,6 +1615,12 @@ export class Store {
     else this.problem = t('Mensagem indisponível. Atualize a conversa.')
   }
   go(r: Route): void { this.route = r }
+
+  /** Before a notice opens its conversation, or its thread: it opens at its end, and one on screen already goes there. */
+  openForNotice(conversationId: string, rootId: string | null): void {
+    this.places.notice(conversationId, rootId)
+    this.set('latest', { name: placeName(conversationId, rootId) })
+  }
 
   /** What an agent showed with a message (or, without one, all of them). */
   get artifacts(): Artifact[] { return this.s.artifacts }
