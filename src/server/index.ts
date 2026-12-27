@@ -92,8 +92,10 @@ import { nobodyHere, serveConnectors, signedInAtService } from './postgres-conne
 import { serveWebSearch } from './postgres-web-search'
 import { CONNECTOR_CALLBACK, signInReturnLink } from '../shared/sign-in-return'
 import { PostgresComputers } from '../core/postgres/computers'
+import { PostgresDesks } from '../core/postgres/desks'
 import { Runners } from '../core/runners/runners.ts'
 import { reachesInternet, serveComputers } from './postgres-computers'
+import { serveDesks } from './postgres-desks'
 import { EarlyAnswers } from './early-answer'
 import { LastRequests } from './last-requests'
 import { formText } from './too-large'
@@ -289,6 +291,7 @@ let connectors: PostgresConnectors | undefined
 // The runners agents' code goes to, and what each was asked (docs/agent-computers.md).
 const runners = new Runners()
 let computers: PostgresComputers | undefined
+let desks: PostgresDesks | undefined
 let emails: Emails | undefined
 // Calls, on a server with somewhere for their media to go.
 let calls: Calls | undefined
@@ -1204,6 +1207,7 @@ try {
     },
     server: publicUrl
   })
+  desks = new PostgresDesks(pool, { runners })
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, roomNear: push.room, waits: push.waits, readyTeam: readyTeamFile(dataDir), agents: { service, connectors, computers, search } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
@@ -1213,6 +1217,7 @@ try {
     computers?.look()
   }
   serveComputers(postgresChat, computers)
+  serveDesks(postgresChat, desks)
   await postgresChat.start()
   serveChannels(postgresChat, pool)
   serveMessageReactions(postgresChat, pool)
@@ -1289,6 +1294,7 @@ try {
     const timeout = setTimeout(() => process.exit(1), 20_000)
     timeout.unref()
     // Their links hold a request open.
+    desks?.stop()
     runners.stop()
     lastRequests.stop()
     const closed = new Promise<void>((resolve) => server.close(() => resolve()))

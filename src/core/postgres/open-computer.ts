@@ -9,7 +9,8 @@ import { setTimeout } from "node:timers/promises";
 import { eq } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
-import type { Ran } from "../../runner/protocol.ts";
+import { BOX_LIMITS } from "../../runner/protocol.ts";
+import type { BoxKind, Ran } from "../../runner/protocol.ts";
 import { JobError, WIRE } from "../../runner/wire.ts";
 import type { JobRequest, Refused, RefusedFor } from "../../runner/wire.ts";
 import type { Done, RunnerLine } from "../runners/line.ts";
@@ -40,6 +41,7 @@ export type Network = (
 
 export class Computer {
   private readonly env: string;
+  private readonly kind: BoxKind;
   // The one it was opened on: a removed runner's is never asked for again.
   private readonly line: RunnerLine;
   private readonly network: Network | undefined;
@@ -55,10 +57,11 @@ export class Computer {
     this.close();
   };
 
-  // signal: ends it. closed: told each time close is called. network: unset, it
-  // has none.
+  // kind: of a box, one for code unless it says. signal: ends it. closed: told
+  // each time close is called. network: unset, it has none.
   constructor(o: {
     env: string;
+    kind?: BoxKind;
     line: RunnerLine;
     network?: Network | undefined;
     permit: Permit;
@@ -68,6 +71,7 @@ export class Computer {
     closed?: ((computer: Computer) => void) | undefined;
   }) {
     this.env = o.env;
+    this.kind = o.kind ?? CODE;
     this.line = o.line;
     this.network = o.network;
     this.permit = o.permit;
@@ -127,6 +131,15 @@ export class Computer {
       throw new JobError("broken");
     }
     return file;
+  }
+
+  // A desktop goes to another turn, and with `fresh` everything on it is closed
+  // first. One that isn't passed on ends, so ask for one at a time.
+  async pass(turn: number, fresh: boolean): Promise<void> {
+    await this.step(
+      { env: this.env, fresh, op: "pass", turn },
+      { ms: BOX_LIMITS.passMs + GRACE_MS }
+    );
   }
 
   // A line to something that goes on there. The checks above cut it with the
@@ -202,7 +215,7 @@ export class Computer {
       if (!(await this.allowed(c))) {
         refuse("not-allowed");
       }
-      const asked = this.line.ask(request, CODE, o);
+      const asked = this.line.ask(request, this.kind, o);
       // Told by whoever waits for it below, also if the commit fails first.
       asked.catch(() => null);
       return { answer: asked };

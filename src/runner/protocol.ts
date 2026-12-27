@@ -210,7 +210,7 @@ const NEWLINE = 10;
 const LINE_START = 1024;
 
 // Something to read, or its end.
-async function readable(stream: Readable): Promise<void> {
+export async function readable(stream: Readable): Promise<void> {
   if (stream.destroyed || stream.readableEnded) {
     throw new Error("The line ended before it was whole");
   }
