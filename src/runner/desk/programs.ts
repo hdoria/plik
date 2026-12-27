@@ -44,6 +44,7 @@ export const SCREEN_PROGRAMS = [
   "/usr/bin/dash",
   "/usr/bin/icesh",
   "/usr/bin/xkbcomp",
+  "/usr/bin/xmodmap",
   "/usr/bin/xdotool",
   "/usr/bin/xsel",
   "/usr/bin/xsetroot",

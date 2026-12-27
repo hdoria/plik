@@ -6,13 +6,15 @@ import { readdirSync, readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 
 import { endAll } from "../holder.ts";
-import { LET_GO } from "./acts.ts";
+import { LET_GO, rareWord } from "./acts.ts";
+import type { Step } from "./acts.ts";
 import { did } from "./did.ts";
 import { Hands } from "./hands.ts";
 import { PASSING } from "./passing.ts";
 import type { Steps } from "./passing.ts";
 import { Pictures, SIZE } from "./picture.ts";
 import { FILES, KEYBOARD, SCREEN, STATE, USER } from "./programs.ts";
+import { SpareKeys } from "./spare.ts";
 
 const HERE = import.meta.dirname;
 
@@ -104,11 +106,13 @@ const now = (): number => performance.now();
 const inScreen = async (
   name: string,
   words: readonly string[],
-  end = Number.POSITIVE_INFINITY
+  end = Number.POSITIVE_INFINITY,
+  input?: string
 ): Promise<void> => {
   await did(`/usr/bin/${name}`, words, {
     env: SCREEN_ENV,
     gid: SCREEN,
+    input,
     // None at all is what 0 would be.
     timeout: Math.max(1, Math.min(PASSING.toolMs, Math.ceil(end - now()))),
     uid: SCREEN,
@@ -130,6 +134,16 @@ const until = async (words: readonly string[], end: number): Promise<void> => {
       await wait(LOOK_MS);
     }
   }
+};
+
+// Twice, or the screen would have it be the small letter, and this one with shift.
+const lend = async (key: number, code: string): Promise<void> => {
+  await inScreen(
+    "xmodmap",
+    ["-"],
+    undefined,
+    `keycode ${key} = ${code} ${code}\n`
+  );
 };
 
 const forget = async (): Promise<void> => {
@@ -178,21 +192,22 @@ export class Session implements Steps {
   readonly wait = wait;
   // Of the screen that is there now.
   private hands: Hands | undefined;
+  private spare = new SpareKeys(lend);
   // What is always there: the screen, and the windows' frames with the bar.
   private always: ChildProcess[] = [];
   private act: Promise<void> = Promise.resolve();
 
   // The acts of whoever has the turn, one after the other.
-  async do(words: readonly string[], goes: () => boolean): Promise<boolean> {
+  async do(steps: readonly Step[], goes: () => boolean): Promise<boolean> {
     const before = this.act;
     const own = (async (): Promise<boolean> => {
       await before;
-      for (const some of words) {
+      for (const step of steps) {
         if (!goes() || this.hands === undefined) {
           return false;
         }
         // oxlint-disable-next-line no-await-in-loop -- one part after the other
-        await this.byHand(this.hands, some);
+        await this.byHand(this.hands, step);
       }
       return true;
     })();
@@ -202,9 +217,13 @@ export class Session implements Steps {
 
   // One that didn't answer may still do so, and that would pass for the answer
   // to what is asked next.
-  private async byHand(hands: Hands, words: string): Promise<void> {
+  private async byHand(hands: Hands, step: Step): Promise<void> {
     try {
-      await hands.do(words);
+      await hands.do(
+        typeof step === "string"
+          ? step
+          : rareWord(await this.spare.of(step.rare))
+      );
     } catch (error) {
       hands.end();
       this.hands = new Hands(SCREEN_ENV);
@@ -259,6 +278,7 @@ export class Session implements Steps {
       uid: SCREEN,
     });
     this.always = [screen];
+    this.spare = new SpareKeys(lend);
     await until(["getdisplaygeometry"], end);
     // Before anything reads it: the hands do so only once, when they start. What
     // it says of keys no program here knows is no reason to stop.

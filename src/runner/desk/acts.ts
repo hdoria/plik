@@ -71,18 +71,17 @@ const isWhole = (v: unknown, least: number, most: number): v is number =>
 const buttonOf = (v: unknown): Button | undefined =>
   (["left", "middle", "right"] as const).find((one) => one === v);
 
+// What a text goes on with after a line or a column.
+const ENDS: ReadonlyMap<string, string> = new Map([
+  ["\n", "Return"],
+  ["\t", "Tab"],
+]);
+
 // A character of a text, or undefined when no key makes it.
-const keyOf = (character: string): string | undefined => {
-  if (character === "\n") {
-    return "Return";
-  }
-  if (character === "\t") {
-    return "Tab";
-  }
-  return /[\p{Cc}\p{Cs}\p{Co}\p{Cn}]/u.test(character)
-    ? undefined
+const keyOf = (character: string): string | undefined =>
+  /[\p{Cc}\p{Cs}\p{Co}\p{Cn}]/u.test(character)
+    ? ENDS.get(character)
     : codeOf(character);
-};
 
 const keyAct = (v: Record<string, unknown>): Act | undefined => {
   const { key, with: held = [] } = v;
@@ -154,12 +153,17 @@ const toPlace = ({ x, y }: Place): string =>
 // Let go one by one, a few milliseconds apart: a program may miss a key that
 // comes and goes at once.
 const KEY = "key --delay 4";
-// One that isn't quick (letters.ts). What no key has is put on one for as long as
-// it is down, and a program that looks later finds nothing there.
+// One that isn't quick (letters.ts).
 const SLOW_KEY = "key --delay 60";
 const CLICK = "click --delay 60 --repeat";
 // Of a text at a time, so that whoever loses the turn stops soon.
 const PART = 25;
+
+// What is done next: something in the hands' words, or a character that no key
+// has, which is lent one first (spare.ts).
+export type Step = string | { rare: string };
+
+export const rareWord = (key: number): string => `${SLOW_KEY} ${key}`;
 
 const wordOf = (act: Exclude<Act, { do: "type" }>): string => {
   if (act.do === "key") {
@@ -181,24 +185,32 @@ const wordOf = (act: Exclude<Act, { do: "type" }>): string => {
   return `${place} ${act.do === "press" ? "mousedown" : "mouseup"} ${button}`;
 };
 
+// How a character of a text is typed. Nothing: it has to be lent a key.
+const wordFor = (character: string): string | undefined => {
+  if (isQuick(character)) {
+    return KEY;
+  }
+  return ENDS.has(character) ? SLOW_KEY : undefined;
+};
+
 // One after the other.
-export function wordsOf(act: Act): string[] {
+export function stepsOf(act: Act): Step[] {
   if (act.do !== "type") {
     return [wordOf(act)];
   }
-  const parts: { keys: string[]; quick: boolean }[] = [];
+  const parts: { keys: string[]; word: string | undefined }[] = [];
   for (const character of act.text) {
-    const key = keyOf(character);
-    const quick = isQuick(character);
+    const key = keyOf(character) ?? "";
+    const word = wordFor(character);
     const last = parts.at(-1);
-    if (key !== undefined && last?.quick === quick && last.keys.length < PART) {
+    if (word !== undefined && last?.word === word && last.keys.length < PART) {
       last.keys.push(key);
-    } else if (key !== undefined) {
-      parts.push({ keys: [key], quick });
+    } else {
+      parts.push({ keys: [key], word });
     }
   }
-  return parts.map(({ keys, quick }) =>
-    [quick ? KEY : SLOW_KEY, ...keys].join(" ")
+  return parts.map(({ keys, word }) =>
+    word === undefined ? { rare: keys.join("") } : [word, ...keys].join(" ")
   );
 }
 

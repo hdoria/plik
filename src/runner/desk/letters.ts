@@ -1,7 +1,8 @@
 // The letters and signs the screen's keyboard has beyond those of an American
-// one. One that no key has is put on a spare key by the hands, pressed, and
+// one. Left to the hands, one that no key has is put on a spare key, pressed, and
 // taken off again: a program that is a little late finds the key empty, and the
-// letter is lost. These have a key of their own, so nothing has to change.
+// letter is lost. These have a key of their own, so nothing has to change. What
+// isn't here is lent one (spare.ts).
 
 const range = (first: number, last: number): string[] =>
   Array.from({ length: last - first + 1 }, (_none, n) =>
@@ -21,7 +22,7 @@ const numbered = (name: string, first: number, last: number): string[] =>
   Array.from({ length: last - first + 1 }, (_none, n) => `${name}${first + n}`);
 
 // The names of the keys no keyboard on a desk has, two letters each: the second
-// with shift. More stay free, since the hands need one for what isn't here.
+// with shift. Others stay free, to be lent.
 const SPARE = [
   ...numbered("I", 147, 190),
   ...numbered("I", 208, 255),
@@ -36,9 +37,10 @@ export const codeOf = (character: string): string =>
 
 const OWN = new Set(LETTERS);
 
-// Whether it can be typed as quickly as the hands go. What no key has can't, nor
-// can what ends a line or skips to a column: LibreOffice, when the box is busy,
-// puts those after letters that came later.
+// Whether it can be typed as quickly as the hands go. What is lent a key can't:
+// the key goes to another one later. Nor can what ends a line or skips to a
+// column: LibreOffice, when the box is busy, puts those after letters that came
+// later.
 export const isQuick = (character: string): boolean =>
   /^[\u{20}-\u{7E}]$/u.test(character) || OWN.has(character);
 

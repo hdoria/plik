@@ -7,6 +7,8 @@ const MOST = 1_000_000;
 export interface As {
   env: Record<string, string>;
   gid?: number;
+  // For what no other process should see among its words.
+  input?: string | undefined;
   timeout: number;
   uid?: number;
 }
@@ -14,7 +16,7 @@ export interface As {
 export async function did(
   program: string,
   words: readonly string[],
-  as: As
+  { input, ...as }: As
 ): Promise<string> {
   // oxlint-disable-next-line promise/avoid-new -- a process has events, not promises
   return await new Promise((resolve, reject) => {
@@ -26,12 +28,18 @@ export async function did(
       killSignal: "SIGKILL",
       maxBuffer: MOST,
     } as const;
-    execFile(program, words, o, (error, said) => {
+    const child = execFile(program, words, o, (error, said) => {
       if (error === null) {
         resolve(said);
       } else {
         reject(new Error(`${program} failed`));
       }
     });
+    if (input !== undefined) {
+      child.stdin?.on("error", () => {
+        // One that ended before it read all of it: how it ended says the rest.
+      });
+      child.stdin?.end(input);
+    }
   });
 }

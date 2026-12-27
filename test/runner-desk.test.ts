@@ -23,8 +23,9 @@ import {
   ACT_LIMITS,
   askingOf,
   LET_GO,
-  wordsOf,
+  stepsOf,
 } from "../src/runner/desk/acts.ts";
+import type { Step } from "../src/runner/desk/acts.ts";
 import { empty, keepFiles, remove } from "../src/runner/desk/files.ts";
 import { isQuick, keyboard, LETTERS } from "../src/runner/desk/letters.ts";
 import { linesOf } from "../src/runner/desk/lines.ts";
@@ -38,6 +39,7 @@ import {
   SIZE,
 } from "../src/runner/desk/picture.ts";
 import { isExpected, isProgram, runs } from "../src/runner/desk/programs.ts";
+import { SPARE_KEYS, SpareKeys } from "../src/runner/desk/spare.ts";
 import { BOX_LIMITS, boxRequest, firstLine } from "../src/runner/protocol.ts";
 import { CLOSED, CLOSED_DESK, mount } from "./helpers/fake-box";
 
@@ -55,9 +57,9 @@ const gate = (): { open: () => void; wait: Promise<void> } => {
   return { open: () => open?.(), wait };
 };
 
-const words = (act: Record<string, unknown>): string[] | undefined => {
+const stepsFor = (act: Record<string, unknown>): Step[] | undefined => {
   const asking = askingOf({ turn: 1, ...act });
-  return asking && wordsOf(asking.act);
+  return asking && stepsOf(asking.act);
 };
 
 // A screen that is only a list of what was done to it.
@@ -325,7 +327,7 @@ describe("what a hand may do", () => {
     [{ do: "key", key: "s", with: ["ctrl"] }, "key --delay 4 ctrl+U0073"],
     [{ do: "type", text: "é" }, "key --delay 4 U00e9"],
   ])("is said in the hands' own words: %j", (act, said) => {
-    expect(words(act)).toStrictEqual([said]);
+    expect(stepsFor(act)).toStrictEqual([said]);
   });
 
   it.each([
@@ -346,7 +348,7 @@ describe("what a hand may do", () => {
     [{ do: "type", text: "a", turn: 0 }],
     [{ do: "type", text: "a", turn: "1" }],
   ])("is nothing else: %j", (act) => {
-    expect(words(act)).toBeUndefined();
+    expect(stepsFor(act)).toBeUndefined();
   });
 
   it("ends with every button and held key let go", () => {
@@ -356,9 +358,10 @@ describe("what a hand may do", () => {
   });
 
   it("takes its time only with what no key has and with a line's end", () => {
-    expect(words({ do: "type", text: "Ação 漢字!\n\t" })).toStrictEqual([
+    expect(stepsFor({ do: "type", text: "Ação 漢字!\n\t" })).toStrictEqual([
       "key --delay 4 U0041 U00e7 U00e3 U006f U0020",
-      "key --delay 60 U6f22 U5b57",
+      { rare: "U6f22" },
+      { rare: "U5b57" },
       "key --delay 4 U0021",
       "key --delay 60 Return Tab",
     ]);
@@ -366,12 +369,12 @@ describe("what a hand may do", () => {
 
   it("never carries a text as it came, and says it in parts", () => {
     const text = "key exec sh -c ls; ".repeat(4);
-    const said = words({ do: "type", text }) ?? [];
+    const said = stepsFor({ do: "type", text }) ?? [];
     expect(said.length).toBeGreaterThan(1);
     for (const part of said) {
       expect(part).toMatch(/^key --delay 4(?: U[\da-f]{4,6})+$/u);
     }
-    expect(said.join(" ").match(/ U/gu)).toHaveLength(text.length);
+    expect(said.map(String).join(" ").match(/ U/gu)).toHaveLength(text.length);
   });
 });
 
@@ -390,6 +393,51 @@ describe("the desktop's keyboard", () => {
 
   it.each(["漢", "Ж", "😀", "\n", "\t"])("has none for %j", (one) => {
     expect(isQuick(one)).toBeFalsy();
+  });
+});
+
+describe("the keys lent to what has none", () => {
+  it("leave each character where it was until all the others had their turn", async () => {
+    const put: string[] = [];
+    const spare = new SpareKeys(async (key, code) => {
+      await Promise.resolve();
+      put.push(`${key} ${code}`);
+    });
+    const typed: number[] = [];
+    // One more than there are keys, with the first one again in the middle.
+    const codes = SPARE_KEYS.map((_key, n) => `U${n}`);
+    for (const code of [...codes, "U0", "Unew", "U0", "U2", "U1"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      typed.push(await spare.of(code));
+    }
+    const [first, second, third] = SPARE_KEYS;
+    // The new one takes the second's, which was used longest ago, and the
+    // second then takes the fourth's.
+    expect(typed).toStrictEqual([
+      ...SPARE_KEYS,
+      first,
+      second,
+      first,
+      third,
+      SPARE_KEYS[3],
+    ]);
+    expect(put.slice(SPARE_KEYS.length)).toStrictEqual([
+      `${second} Unew`,
+      `${SPARE_KEYS[3]} U1`,
+    ]);
+  });
+
+  it("forget one that couldn't be put there", async () => {
+    let fails = true;
+    const spare = new SpareKeys(async () => {
+      await Promise.resolve();
+      if (fails) {
+        throw new Error("no");
+      }
+    });
+    await expect(spare.of("U1")).rejects.toThrow("no");
+    fails = false;
+    await expect(spare.of("U1")).resolves.toBe(SPARE_KEYS[0]);
   });
 });
 
@@ -538,7 +586,7 @@ const place = { x: 0, y: 0 };
 const handsLine = (now: { turn: number }) => {
   const released: number[] = [];
   const desktop = {
-    do: async (_words: readonly string[], goes: () => boolean) =>
+    do: async (_steps: readonly Step[], goes: () => boolean) =>
       await Promise.resolve(goes()),
     pictures: new Pictures(),
     release: async (goes: () => boolean) => {

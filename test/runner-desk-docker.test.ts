@@ -38,6 +38,7 @@ import {
   STATE,
   USER,
 } from "../src/runner/desk/programs.ts";
+import { SPARE_KEYS } from "../src/runner/desk/spare.ts";
 import { isRecord } from "../src/runner/protocol.ts";
 
 const REPO = path.join(import.meta.dirname, "..");
@@ -322,6 +323,13 @@ const EDITOR = 4;
 
 const filled = (piece: string, most: number): string =>
   `${piece.repeat(Math.floor((most - 1) / piece.length))}.`;
+// To the text programs.
+const signal = (name: string): string =>
+  `for (const pid of fs.readdirSync("/proc").filter((one) => Number(one))) {
+    let of = "";
+    try { of = fs.readFileSync("/proc/" + pid + "/comm", "utf8").trim(); } catch {}
+    if (["mousepad", "soffice.bin"].includes(of)) process.kill(Number(pid), "${name}");
+  }`;
 const front = (): string => onScreen("xdotool", "getactivewindow");
 
 describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
@@ -485,17 +493,35 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
   const typedIn = async (
     turn: number,
     [nth, program]: readonly [number, string],
-    { isBusy, text }: { isBusy: boolean; text: string }
+    {
+      isBusy,
+      isStopped = false,
+      text,
+    }: { isBusy: boolean; isStopped?: boolean; text: string }
   ): Promise<string> => {
     await link.ask("pass", { fresh: true, turn });
     asUser(CORRECTS_NOTHING);
     await link.starts(turn, nth);
     await shows(program);
-    await settles();
+    // Its window is there before it takes what is typed. What this leaves there
+    // is selected, and the text takes its place.
+    await vi.waitFor(async () => {
+      await link.types(turn, "x");
+      await link.presses(turn, "a", "ctrl");
+      await link.presses(turn, "c", "ctrl");
+      await settles();
+      expect(onScreen("xsel", "--output", "--clipboard")).toContain("x");
+    }, 30_000);
     if (isBusy) {
       asUser(KEEPS_BUSY);
     }
+    if (isStopped) {
+      asUser(signal("SIGSTOP"));
+    }
     const { error, took } = await link.ask("hands", { do: "type", text, turn });
+    if (isStopped) {
+      asUser(signal("SIGCONT"));
+    }
     expect(error).toBeUndefined();
     tookToType = took;
     await settles();
@@ -535,15 +561,15 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
   );
 
   it.each(EDITORS)(
-    "types also what its keyboard doesn't have in %s",
+    "types also what its keyboard doesn't have in %s, however late it looks",
     async (_name, ...program) => {
       await opened();
-      // Few, in a box at rest: a program that is late still finds the letter that
-      // came after, about once in ten thousand.
-      const text = "漢字Жя ΩωȘșẠạ😀 é.";
-      await expect(typedIn(1, program, { isBusy: false, text })).resolves.toBe(
-        text
-      );
+      const rare = "漢 字 Ж я Ω ω Ș ș Ạ ạ 😀".split(" ");
+      expect(rare).toHaveLength(SPARE_KEYS.length);
+      const text = rare.join("");
+      await expect(
+        typedIn(1, program, { isBusy: false, isStopped: true, text })
+      ).resolves.toBe(text);
     },
     120_000
   );
