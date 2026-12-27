@@ -3,11 +3,16 @@
 // docs/postgres-reports.md). A call takes its room before it leaves, in every
 // month it counts in or in none, and gives back what it didn't use, so calls at
 // the same time can't pass a limit together. Without a limit the month is
-// counted all the same.
+// counted all the same. What a call leaves near its limit is told of once
+// (0109, ai-limit-warnings.ts).
 import { and, eq } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
-import type { LimitOf, MonthlyLimit } from "../../shared/ai-limit";
+import type {
+  LimitOf,
+  LimitWarning,
+  MonthlyLimit,
+} from "../../shared/ai-limit";
 import { roomyLimit } from "../ai/service";
 import type {
   AgentService,
@@ -116,15 +121,17 @@ const here = (of: LimitOf, id: "$1" | "$2"): string =>
 
 // One statement for each month: of two calls that arrive together, the second
 // reads what the first took.
-const TAKE_ALL = `INSERT INTO ai_months AS m (month, tokens, held)
-  SELECT $1, $2::bigint, $2::bigint WHERE NOT EXISTS (SELECT 1 FROM ai_limit WHERE tokens < $2::bigint)
-  ON CONFLICT (month) DO UPDATE SET tokens = m.tokens + excluded.tokens, held = m.held + excluded.held
+const MORE =
+  "SET tokens = m.tokens + excluded.tokens, held = m.held + excluded.held, going = m.going + excluded.going";
+const TAKE_ALL = `INSERT INTO ai_months AS m (month, tokens, held, going)
+  SELECT $1, $2::bigint, $2::bigint, $2::bigint WHERE NOT EXISTS (SELECT 1 FROM ai_limit WHERE tokens < $2::bigint)
+  ON CONFLICT (month) DO UPDATE ${MORE}
    WHERE m.tokens + excluded.tokens <= coalesce((SELECT tokens FROM ai_limit), ${NO_LIMIT})`;
 const takeOwn = (of: LimitOf): string =>
-  `INSERT INTO ai_${of}_months AS m (month, ${of}_id, tokens, held)
-  SELECT $1, h.id, $3::bigint, $3::bigint FROM (${here(of, "$2")}) h
+  `INSERT INTO ai_${of}_months AS m (month, ${of}_id, tokens, held, going)
+  SELECT $1, h.id, $3::bigint, $3::bigint, $3::bigint FROM (${here(of, "$2")}) h
    WHERE NOT EXISTS (SELECT 1 FROM ai_${of}_limits l WHERE l.${of}_id = h.id AND l.tokens < $3::bigint)
-  ON CONFLICT (${of}_id, month) DO UPDATE SET tokens = m.tokens + excluded.tokens, held = m.held + excluded.held
+  ON CONFLICT (${of}_id, month) DO UPDATE ${MORE}
    WHERE m.tokens + excluded.tokens <= coalesce((SELECT l.tokens FROM ai_${of}_limits l WHERE l.${of}_id = m.${of}_id), ${NO_LIMIT})`;
 
 interface Call {
@@ -168,27 +175,128 @@ async function take(
   });
 }
 
-async function giveBack(
+// Of whose month a warning is, and what it is told of: at 80% of the limit, or
+// of a call that didn't fit before that. Room of calls in progress may still
+// come back, so it says nothing here. Told once for each limit: another one, or
+// none, has nobody told of it. Zero stops every call because someone wanted it.
+const LEFT = "m.tokens - m.going";
+const NEAR = `5 * (${LEFT}) >= 4 * l.tokens`;
+const warn = (
+  whose: LimitWarning["of"],
+  { mark, when }: { mark: "near_of" | "short_of"; when: string }
+): string => {
+  const [months, limits, its] =
+    whose === "installation"
+      ? ["ai_months", "ai_limit", ""]
+      : [
+          `ai_${whose}_months`,
+          `ai_${whose}_limits`,
+          `AND m.${whose}_id = $2 AND l.${whose}_id = m.${whose}_id`,
+        ];
+  return `UPDATE ${months} m SET ${mark} = l.tokens, seen_by = '{}' FROM ${limits} l
+   WHERE m.month = $1 ${its} AND l.tokens > 0 AND m.near_of IS DISTINCT FROM l.tokens AND ${when}
+  RETURNING l.tokens::float8 AS "limit"`;
+};
+
+async function warned(
+  c: PoolClient,
+  sql: string,
+  { of, values }: { of: LimitWarning["of"]; values: [string, ...unknown[]] }
+): Promise<LimitWarning[]> {
+  const { rows } = await c.query<{ limit: number }>(sql, values);
+  const [, id] = values;
+  return rows.map(({ limit }) => ({
+    limit,
+    of,
+    ...(of === "installation" ? {} : { id: String(id) }),
+  }));
+}
+
+// What the call didn't use is free again, in every month it counted in. Says
+// which of them it left near its limit, if nobody was told yet: the row is held
+// until the end, so of two calls only one says it.
+async function settle(
   pool: Pool,
   { counts, month }: Call,
-  { held, tokens }: { held: number; tokens: number }
-): Promise<void> {
-  const less = "SET tokens = tokens - $2, held = held - $3 WHERE month = $1";
-  await transaction(pool, async (c) => {
+  { held, room, tokens }: { held: number; room: number; tokens: number }
+): Promise<LimitWarning[]> {
+  // A server that starts while another ends its calls counts none in progress.
+  const less =
+    "SET tokens = tokens - $2, held = held - $3, going = greatest(0, going - $4) WHERE month = $1";
+  const back = [month, tokens, held, room];
+  return await transaction(pool, async (c) => {
+    const near: LimitWarning[] = [];
     for (const of of ORDER) {
       const id = counts[of];
       if (id !== undefined) {
         // oxlint-disable-next-line no-await-in-loop -- in the order they were taken
-        await c.query(`UPDATE ai_${of}_months ${less} AND ${of}_id = $4`, [
-          month,
-          tokens,
-          held,
+        await c.query(`UPDATE ai_${of}_months ${less} AND ${of}_id = $5`, [
+          ...back,
           id,
         ]);
+        near.push(
+          // oxlint-disable-next-line no-await-in-loop -- the same
+          ...(await warned(c, warn(of, { mark: "near_of", when: NEAR }), {
+            of,
+            values: [month, id],
+          }))
+        );
       }
     }
-    await c.query(`UPDATE ai_months ${less}`, [month, tokens, held]);
+    await c.query(`UPDATE ai_months ${less}`, back);
+    near.push(
+      ...(await warned(
+        c,
+        warn("installation", { mark: "near_of", when: NEAR }),
+        { of: "installation", values: [month] }
+      ))
+    );
+    return near;
   });
+}
+
+const short = (room: "$2" | "$3"): { mark: "short_of"; when: string } => ({
+  mark: "short_of",
+  when: `m.short_of IS DISTINCT FROM l.tokens AND ${LEFT} + ${room}::bigint > l.tokens`,
+});
+
+// A call had no room under this limit, and wouldn't have had it alone either.
+// The month may have no row yet: a limit smaller than one call.
+async function refused(
+  pool: Pool,
+  { counts, month }: Call,
+  { of, room }: { of: LimitWarning["of"]; room: number }
+): Promise<LimitWarning[]> {
+  return await transaction(pool, async (c) => {
+    if (of === "installation") {
+      await c.query(
+        "INSERT INTO ai_months (month, tokens) VALUES ($1, 0) ON CONFLICT DO NOTHING",
+        [month]
+      );
+      return await warned(c, warn(of, short("$2")), {
+        of,
+        values: [month, room],
+      });
+    }
+    const id = counts[of];
+    await c.query(
+      `INSERT INTO ai_${of}_months (month, ${of}_id, tokens) SELECT $1, h.id, 0 FROM (${here(of, "$2")}) h ON CONFLICT DO NOTHING`,
+      [month, id]
+    );
+    return await warned(c, warn(of, short("$3")), {
+      of,
+      values: [month, id, room],
+    });
+  });
+}
+
+// No call is in progress as the server starts: what those of before left held
+// was used, as far as anyone can tell.
+export async function nothingGoing(pool: Pool): Promise<void> {
+  for (const months of ["ai_person_months", "ai_agent_months", "ai_months"]) {
+    // oxlint-disable-next-line no-await-in-loop -- three tables, once
+    await pool.query(`UPDATE ${months} SET going = 0 WHERE going > 0`);
+  }
 }
 
 // Taking the room is a wait, outside the locks the call was made under: what
@@ -210,14 +318,27 @@ async function mayGo(
 // could not be kept: before a call, nothing is sent; after it, the call goes on
 // counting for all the room it took. `chosen`: whether this is still the
 // service that would answer; a subscription is not asked. `counts`: whose limits
-// its calls meet, besides the installation's.
+// its calls meet, besides the installation's. `near` hears of each limit that is
+// to be told of.
 export function limited(
   service: AgentService,
   pool: Pool,
   failed?: (error: unknown) => void,
   chosen = async (): Promise<boolean> => await Promise.resolve(true),
-  counts: CountsFor = {}
+  counts: CountsFor = {},
+  near?: (warnings: LimitWarning[]) => void
 ): AgentService {
+  // Whoever asked gets their answer all the same.
+  const tell = async (warnings: Promise<LimitWarning[]>): Promise<void> => {
+    try {
+      const all = await warnings;
+      if (all.length > 0) {
+        near?.(all);
+      }
+    } catch (error) {
+      failed?.(error);
+    }
+  };
   return {
     ...service,
     reply: async (request, signal) => {
@@ -232,6 +353,7 @@ export function limited(
           return { ok: false, reason: "unavailable", unsent: true };
         }
         if (full !== undefined) {
+          await tell(refused(pool, call, { of: full, room }));
           return {
             ok: false,
             reason: "spending-limit",
@@ -257,16 +379,9 @@ export function limited(
           };
       const spent = usedBy(outcome, room);
       const held = Math.max(0, spent - (outcome.tokens ?? 0));
-      if (spent !== room || held !== room) {
-        try {
-          await giveBack(pool, call, {
-            held: room - held,
-            tokens: room - spent,
-          });
-        } catch (error) {
-          failed?.(error);
-        }
-      }
+      await tell(
+        settle(pool, call, { held: room - held, room, tokens: room - spent })
+      );
       return outcome;
     },
   };

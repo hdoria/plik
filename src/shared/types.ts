@@ -1,7 +1,7 @@
 // Domain types shared by the core (utility process) and the renderer.
 import type { UplinkStatus } from './node-link'
 import type { AvatarDefinition } from 'open-bot-avatar'
-import type { MonthlyLimit } from './ai-limit'
+import type { LimitWarning, MonthlyLimit } from './ai-limit'
 import type { AiChoice } from './ai-providers'
 import type { ActionKind, ActionRules, Autonomy } from './actions'
 import type { ClassifierConfig, ClassifierJob } from './classifiers'
@@ -673,6 +673,8 @@ export interface Inbox {
   notices?: InboxNotice[]
   // Older ones than those, not listed.
   moreNotices?: true
+  // The month's limits on AI use that are near, for the owner and administrators, each until they dismiss it (PostgreSQL).
+  limits?: InboxLimit[]
   joined?: { personId: string; at: number; restored?: boolean }[] // whoever came in with an invite I made, in the last 14 days, until I dismiss it
 }
 
@@ -685,6 +687,17 @@ export interface InboxNotice {
   why: 'mention' | 'reply'
   text: string
   at: number
+}
+
+// A limit most of whose month is used: `used` of `limit` tokens, without the room of calls in progress. `id` and `name`:
+// whose, when it isn't the installation's. `short`: less than 80% is, and a call didn't fit in what is left.
+export interface InboxLimit {
+  of: LimitWarning['of']
+  id?: string
+  name?: string
+  limit: number
+  used: number
+  short?: true
 }
 
 // A Tuca card a member couldn't apply, sent to the admins: the card alone, not the DM it came from.

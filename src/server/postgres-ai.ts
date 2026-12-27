@@ -10,7 +10,7 @@ import { limitError, paramsError } from "../shared/rpc-shapes";
 import type { PostgresChatPages } from "./postgres-chat";
 import { REFUSED } from "./postgres-people";
 
-type Pages = Pick<PostgresChatPages, "aiChanged" | "register">;
+type Pages = Pick<PostgresChatPages, "aiChanged" | "register" | "tell">;
 
 export function serveAi(pages: Pages, ai: PostgresAiConnections): void {
   const on = <M extends Method>(
@@ -61,6 +61,11 @@ export function serveAi(pages: Pages, ai: PostgresAiConnections): void {
   on("setAiLimitOf", async (actorId, p) => {
     await limits.set(actorId, p);
     pages.aiChanged();
+  });
+  on("dismissAiLimit", async (actorId, p) => {
+    if (await ai.dismissLimit(actorId, p)) {
+      pages.tell({ type: "inbox" }, actorId);
+    }
   });
 
   on("myAiAccounts", async (actorId) => await accounts.mine(actorId));

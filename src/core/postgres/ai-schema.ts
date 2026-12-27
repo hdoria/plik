@@ -192,12 +192,23 @@ export const aiLimit = pgTable(
     check("ai_limit_tokens_check", sql.raw("(tokens >= 0)")),
   ]
 );
+// 0109: what is told of it once it is near (ai-limit-warnings.ts).
+const warnings = () => ({
+  going: bigint("going", { mode: "number" }).notNull().default(0),
+  nearOf: bigint("near_of", { mode: "number" }),
+  shortOf: bigint("short_of", { mode: "number" }),
+  seenBy: text("seen_by")
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
+});
 export const aiMonths = pgTable(
   "ai_months",
   {
     month: text("month").primaryKey(),
     tokens: bigint("tokens", { mode: "number" }).notNull(),
     held: bigint("held", { mode: "number" }).notNull().default(0),
+    ...warnings(),
   },
   () => [
     check(
@@ -206,6 +217,7 @@ export const aiMonths = pgTable(
     ),
     check("ai_months_tokens_check", sql.raw("(tokens >= 0)")),
     check("ai_months_held_check", sql.raw("(held >= 0)")),
+    check("ai_months_going_check", sql.raw("(going >= 0)")),
   ]
 );
 
@@ -228,6 +240,7 @@ export const ownMonths = (name: string, whose: string, id: () => AnyPgColumn) =>
       id: text(whose).notNull().references(id, { onDelete: "cascade" }),
       tokens: bigint("tokens", { mode: "number" }).notNull(),
       held: bigint("held", { mode: "number" }).notNull().default(0),
+      ...warnings(),
     },
     (t) => [
       primaryKey({ columns: [t.id, t.month] }),
@@ -237,6 +250,7 @@ export const ownMonths = (name: string, whose: string, id: () => AnyPgColumn) =>
       ),
       check(`${name}_tokens_check`, sql.raw("(tokens >= 0)")),
       check(`${name}_held_check`, sql.raw("(held >= 0)")),
+      check(`${name}_going_check`, sql.raw("(going >= 0)")),
     ]
   );
 const person = () => people.id;

@@ -20,6 +20,15 @@ export interface MonthlyLimit {
   held: number;
 }
 
+// A limit to tell whoever runs the installation of. `id`: whose, when it isn't
+// the installation's. `limit`: how much it was then, so that another one isn't
+// taken for it.
+export interface LimitWarning {
+  id?: string;
+  limit: number;
+  of: LimitOf | "installation";
+}
+
 export const MAX_AI_LIMIT = 1_000_000_000_000;
 
 // The shortest call takes more than this: with less left, none is sent.

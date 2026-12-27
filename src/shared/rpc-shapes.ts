@@ -401,6 +401,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setAiLimit: { tokens: 'n|null' },
   aiLimitOf: { of: 's', id: 's' },
   setAiLimitOf: { of: 's', id: 's', tokens: 'n|null' },
+  dismissAiLimit: { of: 's', id: 's?', limit: 'n' },
   connectAiAccount: { provider: PLAN_PROVIDER, name: 's' },
   signInAiAccount: { id: 's' },
   myAiAccounts: {},

@@ -79,6 +79,7 @@ import { published } from '../core/engines/releases'
 import { ownAgain } from './own-again'
 import { landlock } from '../core/engines/confined'
 import { aiKeys } from '../core/postgres/ai-keys'
+import { nothingGoing } from '../core/postgres/ai-limit'
 import { serveAi } from './postgres-ai'
 import { PostgresConnectors } from '../core/postgres/connectors'
 import { sealer } from '../core/postgres/sealing'
@@ -963,6 +964,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // A notice that came with the app closed, touched with this page open (push-worker.ts).
   const openPush = (to) => {
     if (to && to.documentId) toDocument(to.folderId, to.documentId)
+    else if (to && to.page === 'approvals') toPage(to.page)
     else if (to && to.conversationId) toConversation(to.conversationId, to.threadId || undefined)
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => openPush(e.data && e.data.openPush))
@@ -1145,12 +1147,18 @@ try {
     confine: landlock(join(dataDir, 'server.key'))
   })
   await openAccounts(pool, subscriptions)
+  const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
+  await nothingGoing(pool)
   const service = new PostgresAiConnections(pool, {
     keys: aiKeys(key, database.installation.id),
     env: process.env,
     programs: subscriptions,
     changed: () => postgresChat?.aiChanged(),
-    usageFailed: (e) => postgresChat?.aiUsageFailed(e)
+    usageFailed: (e) => postgresChat?.aiUsageFailed(e),
+    limitNear: (warnings) => {
+      push.limits(warnings)
+      void postgresChat?.limitNear()
+    }
   })
   await service.load()
   connectors = new PostgresConnectors(pool, {
@@ -1163,7 +1171,6 @@ try {
   })
   // The key agents search the web with never goes to an origin of the company's own network: `internal` is for connectors.
   const search = new PostgresWebSearch(pool, { fetch: remoteFetch(), sealer: sealer(key, database.installation.id, 'web search v1') })
-  const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
   computers = new PostgresComputers(pool, { network: reachesInternet(process.env), runners, server: publicUrl })
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, waits: push.waits, agents: { service, connectors, computers, search } })
   serveAi(postgresChat, service)
