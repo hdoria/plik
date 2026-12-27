@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 
 import { chromium } from "playwright";
-import type { Browser, Locator, Page } from "playwright";
+import type { Browser, Locator, Page, Request } from "playwright";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { hashSecret } from "../src/core/people-rules";
@@ -62,10 +62,15 @@ const saved = async (): Promise<unknown> => {
   return rows[0]?.language;
 };
 
-// A new device of the owner's, with nothing kept, and the languages it asks for.
-async function device(
-  width = 1280
-): Promise<{ asked: string[]; errors: () => string[]; page: Page }> {
+// A new device of the owner's, with nothing kept, and the languages it asks for:
+// all of them in `asked`, and in `came` those of the load it is in, but for the
+// ones that the network lost.
+async function device(width = 1280): Promise<{
+  asked: string[];
+  came: () => string[];
+  errors: () => string[];
+  page: Page;
+}> {
   const context = await browser.newContext({
     locale: "pt-BR",
     serviceWorkers: "block",
@@ -90,13 +95,26 @@ async function device(
   const page = await context.newPage();
   page.setDefaultTimeout(20_000);
   const asked: string[] = [];
+  const inLoad = new Map<Request, string>();
   page.on("request", (request) => {
+    if (request.isNavigationRequest()) {
+      inLoad.clear();
+    }
     const code = TEXTS.exec(new URL(request.url()).pathname)?.groups?.code;
     if (code !== undefined) {
       asked.push(code);
+      inLoad.set(request, code);
     }
   });
-  return { asked, errors: pageErrors(page), page };
+  page.on("requestfailed", (request) => {
+    inLoad.delete(request);
+  });
+  return {
+    asked,
+    came: () => [...inLoad.values()],
+    errors: pageErrors(page),
+    page,
+  };
 }
 
 const shot = async (page: Page, name: string): Promise<void> => {
@@ -258,10 +276,10 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
       await firstNavigation(two.page, `${server.url}/#/people`);
       await opened(one.page, "pt");
       await opened(two.page, "pt");
-      // More than once each, when the network loses them as the page opens.
-      const [before, beforeThere] = [one.asked.length, two.asked.length];
-      expect(new Set(one.asked)).toStrictEqual(new Set(["pt"]));
-      expect(new Set(two.asked)).toStrictEqual(new Set(["pt"]));
+      expect(new Set([...one.asked, ...two.asked])).toStrictEqual(
+        new Set(["pt"])
+      );
+      expect([...one.came(), ...two.came()]).toStrictEqual(["pt", "pt"]);
       await Promise.all(
         [one, two].map(async ({ page }) => {
           await page.evaluate(() => {
@@ -272,8 +290,8 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
       await picker(one.page, "Türkçe").click();
       await opened(one.page, "tr");
       await opened(two.page, "tr");
-      expect(one.asked.slice(before)).toStrictEqual(["tr"]);
-      expect(two.asked.slice(beforeThere)).toStrictEqual(["tr"]);
+      expect(one.came()).toStrictEqual(["pt", "tr"]);
+      expect(two.came()).toStrictEqual(["pt", "tr"]);
       await expect(
         Promise.all(
           [one, two].map(

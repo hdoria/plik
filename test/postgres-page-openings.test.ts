@@ -61,12 +61,15 @@ let page: Page;
 const shows = async (load: number): Promise<void> => {
   await page.getByRole("heading", { name: `Load ${String(load)}` }).waitFor();
 };
-// The bridge lost by the network in the first loads.
-const loseBridge = async (times: number): Promise<void> => {
+// The bridge doesn't come in the first loads: lost by the network, if not said.
+const loseBridge = async (
+  times: number,
+  reason = "connectionreset"
+): Promise<void> => {
   await page.route(
     "**/bridge.js",
     async (route) => {
-      await route.abort("connectionreset");
+      await route.abort(reason);
     },
     { times }
   );
@@ -138,7 +141,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       reloads = (load) => load < 3;
       const errors = pageErrors(page);
       await loseBridge(2);
-      await page.goto(origin);
+      await firstNavigation(page, origin);
       await shows(3);
       expect(errors()).toStrictEqual([]);
     });
@@ -147,7 +150,16 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       bridge = (load) => (load === 1 ? "" : BRIDGE);
       reloads = (load) => load === 1;
       const errors = pageErrors(page);
-      await page.goto(origin);
+      await firstNavigation(page, origin);
+      await shows(2);
+      expect(errors()).toStrictEqual(["No bridge"]);
+    });
+
+    it("keeps the same error when the script was blocked, and not lost", async () => {
+      reloads = (load) => load === 1;
+      const errors = pageErrors(page);
+      await loseBridge(1, "blockedbyclient");
+      await firstNavigation(page, origin);
       await shows(2);
       expect(errors()).toStrictEqual(["No bridge"]);
     });
@@ -155,7 +167,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
     it("keeps the errors of the load that stays, though it lost its script", async () => {
       const errors = pageErrors(page);
       await loseBridge(1);
-      await page.goto(origin);
+      await firstNavigation(page, origin);
       await shows(1);
       // Another address within the page isn't another load.
       await page.goto(`${origin}#/people`);
@@ -167,7 +179,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       reloads = (load) => load === 1;
       const errors = pageErrors(page);
       await loseBridge(1);
-      await page.goto(origin);
+      await firstNavigation(page, origin);
       await shows(2);
       // Its script comes after its title.
       await page.waitForLoadState();

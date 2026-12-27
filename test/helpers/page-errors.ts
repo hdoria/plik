@@ -5,7 +5,7 @@ interface Load {
   lostFile: boolean;
 }
 
-// The network's own reasons. A file that was refused, or that the page gave up
+// The network's own reasons. A file that was blocked, or that the page gave up
 // as it went, isn't one that the network lost.
 const LOST = /^net::ERR_(?:CONNECTION|INTERNET|NETWORK)_/u;
 
@@ -34,6 +34,7 @@ export const pageErrors = (page: Page): (() => string[]) => {
     if (
       load !== undefined &&
       request.resourceType() === "script" &&
+      request.frame() === page.mainFrame() &&
       LOST.test(request.failure()?.errorText ?? "")
     ) {
       load.lostFile = true;
