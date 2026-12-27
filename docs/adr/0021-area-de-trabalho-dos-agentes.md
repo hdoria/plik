@@ -56,7 +56,8 @@ A segunda resposta espera a vez, por ordem de chegada e por até 10 minutos. A c
 1. Quem estava usando para na hora.
 2. A internet que estava aberta fecha, seja da resposta ou da pessoa. A página diz que está fechando a internet.
 3. O elo confirma que aquela saída acabou, como no ADR 0016. **Até lá, ninguém recebe a tela nem as mãos, e nenhuma internet é aberta.** Se ele não confirma, a área fecha.
-4. Só então a tela passa a quem vem depois, e a internet de antes não vem junto. Uma saída nova só se abre [para quem tem direito a ela](#internet-e-contas-abertas-ao-mesmo-tempo).
+4. Se quem vem depois é outra resposta, a tela é [limpa para ela](#de-uma-resposta-para-a-outra). Se a limpeza não termina, a área fecha.
+5. Só então a tela passa a quem vem depois, e a internet de antes não vem junto. Uma saída nova só se abre [para quem tem direito a ela](#internet-e-contas-abertas-ao-mesmo-tempo).
 
 Isso vale para [assumir](#assumir-e-devolver), devolver, [a tela escondida](#quando-o-controle-termina) e a resposta seguinte. Quando não havia internet aberta, não há o que esperar.
 
@@ -64,10 +65,10 @@ Isso vale para [assumir](#assumir-e-devolver), devolver, [a tela escondida](#qua
 
 ### De uma resposta para a outra
 
-Além da regra acima, nesta ordem:
+É o passo 4 da troca. **A resposta seguinte não vê a tela, não age e não tem internet antes de ele terminar.** Nesta ordem:
 
 1. Quem pediu a anterior deixa de ver a tela.
-2. **Se quem usou a tela por último não é quem pede agora, todos os programas são fechados** e a área de transferência é esvaziada. Eles têm até 15 segundos para isso, e o que não foi salvo se perde. A tela começa vazia.
+2. **Se quem usou a tela por último não é quem pede agora, todos os programas são fechados** e a área de transferência é esvaziada. Eles têm até 15 segundos para isso. O que ainda estiver aberto é encerrado à força, e o que não foi salvo se perde. A tela começa vazia.
 3. Se é a mesma pessoa, na mesma conversa, as janelas continuam abertas, para que ela possa seguir o trabalho.
 
 **Assumir o controle conta como usar.** Se a Ana pede algo, um administrador assume, abre uma conta e devolve, o próximo pedido da Ana começa com a tela vazia. Senão ela veria o que o administrador deixou aberto. Se foi durante uma resposta que alguém assumiu e devolveu, ela continua com a tela como está, e quem devolve é avisado de que quem pediu o trabalho vai ver.
@@ -98,10 +99,10 @@ Se nenhuma está parada, a resposta entra na espera descrita acima, e ouve a mes
 | Alguém decide seguir em outro executor, ou sem a pasta | Quem pode apagar a área confirma, numa tela que diz que ela começa vazia. Apagar a antiga fica na fila até aquele executor voltar |
 | Um administrador remove o executor do PopOS | A tela lista os agentes que perdem a área. Com ele conectado, as pastas são apagadas antes. Sem ele, a tela diz que elas continuam naquela máquina e como apagá-las lá |
 
-**O servidor escolhe o número de cada cópia, sempre maior que qualquer um que ele já anotou ou viu no executor, e nunca repete um número.** Toda escolha desta tabela grava qual cópia passa a valer, ou que nenhuma vale ainda, e as seguintes recebem números novos. Por isso:
+**O servidor escolhe o número de cada cópia, sempre maior que qualquer um que ele já anotou ou viu no executor, e nunca repete um número.** Junto do número vai uma marca sorteada, que ele anota antes de a cópia ser feita. **Uma pasta só é a que vale quando o número e a marca são os anotados.** Um banco restaurado pode dar de novo um número que já tinha usado, mas não a mesma marca. Toda escolha desta tabela grava qual cópia passa a valer, ou que nenhuma vale ainda, e as seguintes recebem números novos. Por isso:
 
 - A próxima cópia nunca parece mais antiga, e a pergunta não volta na abertura seguinte, mesmo antes da primeira cópia de uma área que começou vazia.
-- Uma pasta só vale como mais nova quando o número dela foi dado depois da última escolha.
+- Uma pasta só vale como mais nova quando o número e a marca dela foram dados depois da última escolha.
 - Uma pasta deixada para trás que apareça depois conta como mais antiga: não se abre nem é apagada sozinha, e a tela pergunta. Só a que alguém já mandou apagar sai sem perguntar, quando a fila chega nela.
 
 Depois de restaurar o banco, o que ele diz também pode ser antigo. Por isso aquela linha pergunta sempre, seja qual for o número da pasta.
