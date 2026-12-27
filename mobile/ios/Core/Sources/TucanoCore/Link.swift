@@ -365,6 +365,19 @@ public actor Link {
         return data
     }
 
+    /// An open file asked for again, to be saved: what the app keeps of it doesn't say who may read it now. The sign-in
+    /// goes to this address, and to none that a redirect points to. One that didn't come whole leaves nothing.
+    public func bring(_ file: OpenFile, in folder: URL = ExportFile.folder) async throws(NotSaved) -> URL {
+        guard let url = URL(string: file.path, relativeTo: origin.appendingPathComponent("")) else { throw .failed }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        req.setValue("tucano=\(token)", forHTTPHeaderField: "Cookie")
+        let came: URL, response: URLResponse
+        do { (came, response) = try await session.download(for: req, delegate: StaysPut()) } catch { throw .offline }
+        defer { try? FileManager.default.removeItem(at: came) }
+        if let no = NotSaved(status: (response as? HTTPURLResponse)?.statusCode ?? 0) { throw no }
+        do { return try ExportFile.keep(came, as: file.name, in: folder) } catch { throw .failed }
+    }
+
     func finishing(_ back: SignInReturn, language: String) -> URLRequest? { Self.finishing(back, at: origin, token: token, language: language) }
 
     /// A file up to the server (POST /upload): for a message it lands in ~/Enviados, where the

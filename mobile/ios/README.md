@@ -55,6 +55,9 @@ simulador já pareado com um Tucano de teste que tenha os canais #tucano e #cont
 Vera e Lia; não envia nem muda nada nele. O teste do microfone precisa do microfone do Mac
 (`TUCANO_TEST_MIC=1`).
 
+O desenho da lista de convites é comparado com uma imagem, sem simulador pareado antes:
+[`../screens/`](../screens/README.md).
+
 ## Mensagens e notificações
 
 - Cada conversa e thread guarda seu texto no aparelho. Fotos e arquivos ficam na memória enquanto o app mantém a conexão com aquele Tucano aberta. Fechar o app pode descartar esses anexos.

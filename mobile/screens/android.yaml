@@ -1,0 +1,43 @@
+# Connects a new install to the test server and compares the invites with the reference.
+# Run by scripts/mobile-screens/run.ts, which gives the MAESTRO_ variables and clears the app:
+# with clearState the app would lose the language that the command chose for it.
+appId: sh.tucano.android
+---
+- launchApp:
+    permissions:
+      all: deny
+- openLink: ${MAESTRO_LINK}
+- tapOn: Conectar
+- extendedWaitUntil:
+    visible: Achamos.*
+    timeout: 20000
+- tapOn: Conectar
+- tapOn: Combinado, continuar
+- tapOn: Time
+- tapOn: Pessoas
+- extendedWaitUntil:
+    visible: Bia Lima
+    timeout: 20000
+- waitForAnimationToEnd
+# The only element between the two is the card.
+- runFlow:
+    when:
+      true: ${MAESTRO_UPDATE == 'yes'}
+    commands:
+      - takeScreenshot:
+          path: list
+          cropOn:
+            below: CONVITES
+            above: Bia Lima
+- runFlow:
+    when:
+      true: ${MAESTRO_UPDATE != 'yes'}
+    commands:
+      - assertScreenshot:
+          path: references/android-${MAESTRO_TEXT}.png
+          # Every pixel: the same screen gives the same image, and at 99.99 one letter could change unseen. Maestro
+          # already lets a pixel's color be off by a tenth.
+          thresholdPercentage: 100
+          cropOn:
+            below: CONVITES
+            above: Bia Lima

@@ -24,6 +24,8 @@ JDK 17 (`JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Hom
 Testes contra um servidor de verdade: `TUCANO_TEST_LINK=<link> npm test`, mais `TUCANO_TEST_SEND`,
 `TUCANO_TEST_MANAGE=1`, `TUCANO_TEST_MORE=1`.
 
+O desenho da lista de convites é comparado com uma imagem, num emulador: [`../screens/`](../screens/README.md).
+
 Em desenvolvimento, `tucano://debug?pair=<link>&problem=…&notify=…` (ou `EXPO_PUBLIC_TUCANO_PAIR`)
 pareia, mostra um erro ou toca numa notificação.
 

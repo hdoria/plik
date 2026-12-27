@@ -1400,6 +1400,9 @@ final class Store: PreferenceKeeper {
         return d
     }
 
+    /// A file that is open, to be saved: from the server each time, never from `files` (Link.bring).
+    func bring(_ file: OpenFile) async throws -> URL { try await link.bring(file) }
+
     func upload(_ file: URL) async throws -> String {
         do { return try await link.upload(file: file, forMessage: true) } catch Link.Failure.refused(let why, _) { throw Refusal(why) } catch { throw Refusal(String(localized: "Não consegui enviar o arquivo.")) }
     }
