@@ -10110,6 +10110,7 @@
   "core.push.mention": "Sizden bahsedildi.",
   "core.push.reply": "Takip ettiğiniz bir dizide yeni yanıt var.",
   "core.push.direct": "Yeni bir doğrudan mesajınız var.",
+  "core.push.document": "Bir belge onayınızı bekliyor.",
   "core.push.message": "Yeni mesajlarınız var.",
   "ui.pages.felt": "Peluş",
   "ui.pushCard.title": "Uygulama kapalıyken bildirimler",

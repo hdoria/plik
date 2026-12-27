@@ -1474,6 +1474,13 @@ export async function start(): Promise<void> {
     if (page === 'servers') setTab('settings', 'servidores')
     navigate({ kind: page === 'servers' ? 'settings' : page })
   })
+  // A file gone meanwhile, or no longer theirs to see, opens on its folder or on the home (Documents.tsx).
+  window.tucano.onNavigateDocument?.((folder, doc) => {
+    const view: View = { kind: 'documents', folder, doc }
+    if (!state.ready || stillThere(view, state)) {
+      navigate(view)
+    }
+  })
   window.tucano.onCoreDown?.(() => {
     disconnect()
     set((s) => ({ ...s, coreDown: true }))
