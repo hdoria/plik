@@ -2198,25 +2198,12 @@ export async function openSetupAgent(id: string): Promise<void> {
   })
 }
 
-// Reads again what the first setup still lacks. Nothing: it closes, over its agent's conversation when it was on the screen.
-// `made`: the agent it just made, whose news may have come, and closed it, before the answer that says which it is.
-let settling = false
+// The reading on its way, which whoever asks meanwhile waits for: it reads again when it was asked again.
+let settling: Promise<void> | undefined
 let settleAsked = 0
 let madeAgent: string | undefined
-export async function settleFirstSetup(made?: string): Promise<void> {
-  settleAsked += 1
+async function readFirstSetup(): Promise<void> {
   const asked = settleAsked
-  if (state.firstSetup === null) {
-    if (made !== undefined) {
-      await openSetupAgent(made)
-    }
-    return
-  }
-  madeAgent = made ?? madeAgent
-  if (settling) {
-    return
-  }
-  settling = true
   try {
     const firstSetup = await call('firstSetup')
     const shown = getState().firstSetup
@@ -2231,15 +2218,36 @@ export async function settleFirstSetup(made?: string): Promise<void> {
     set((s) => ({ ...s, firstSetup: firstSetup && { ...firstSetup, later: s.firstSetup?.later ?? firstSetup.later } }))
   } catch (error) {
     if (asked === settleAsked) {
+      settling = undefined
       throw error
     }
-  } finally {
-    settling = false
   }
   // Something changed while the answer was on its way.
-  if (asked !== settleAsked) {
-    await settleFirstSetup()
+  if (asked !== settleAsked && getState().firstSetup !== null) {
+    await readFirstSetup()
+  } else {
+    settling = undefined
   }
+}
+
+// Reads again what the first setup still lacks. Nothing: it closes, over its agent's conversation when it was on the screen.
+// `made`: the agent it just made, whose news may have come, and closed it, before the answer that says which it is.
+export async function settleFirstSetup(made?: string): Promise<void> {
+  settleAsked += 1
+  if (state.firstSetup === null) {
+    if (made !== undefined) {
+      await openSetupAgent(made)
+    }
+    return
+  }
+  madeAgent = made ?? madeAgent
+  if (settling) {
+    // Whoever started it says what went wrong.
+    await Promise.allSettled([settling])
+    return
+  }
+  settling = readFirstSetup()
+  await settling
 }
 
 // The team that came with the installation waits no more: I chose, here or elsewhere.

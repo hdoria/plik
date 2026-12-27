@@ -307,6 +307,20 @@ describe.skipIf(!ready)("the team that came with it, in the browser", () => {
 
   it("takes the owner from the file to a conversation with its first agent", async () => {
     await start();
+    // More than a pipe holds at once. The next one takes its place.
+    const long = agentIn("Nina", "Textos");
+    long.instructions = "ç".repeat(45_000);
+    const large = { ...long, handle: "caio", name: "Caio" };
+    expect(
+      leave(
+        JSON.stringify({
+          agents: [long, large],
+          format: "popos-agents",
+          skills: [],
+          version: 1,
+        })
+      )
+    ).toContain("waits for the owner: 2 agents");
     const said = leave(OTHER);
     expect(said).toContain("waits for the owner: 1 agent, 0 skills");
     expect(said).not.toContain("Trabalhe como");
@@ -317,7 +331,7 @@ describe.skipIf(!ready)("the team that came with it, in the browser", () => {
     // All of it is there to read before anything comes in.
     const owner = await signIn(DESKTOP);
     await title(owner, WAITS).waitFor();
-    await setup(owner).getByText("Max", { exact: true }).waitFor();
+    await setup(owner).getByText("Max", { exact: true }).first().waitFor();
     await expect(
       setup(owner).getByText("Trabalhe como Max.").count()
     ).resolves.toBe(1);

@@ -155,13 +155,13 @@ const settle = async (what: () => void): Promise<void> => {
     });
   });
 };
-// What the server does as the team comes in: the news of its agents, then that it
-// waits no more, both before the answer.
+// What the server does as the team comes in: it says that it waits no more, then
+// the news of its agents, both before the answer.
 const came = (): void => {
   missing = { agentId: "zoe", later: false };
   team = null;
-  emit({ agent: zoe, type: "agent" });
   emit({ type: "ready_team" });
+  emit({ agent: zoe, type: "agent" });
 };
 const Page = (): ReactNode => {
   useFirstSetupNews();
@@ -256,6 +256,14 @@ const click = async (words: string): Promise<void> => {
     found.dispatchEvent(Object.assign(event, { detail: 1 }));
   });
 };
+// What is on the screen, one moment after the other, until the second question.
+const untilAi = async (left = 20): Promise<(string | null)[]> => {
+  await settle(noop);
+  const now = title();
+  return left === 0 || now === aiTitle()
+    ? [now]
+    : [now, ...(await untilAi(left - 1))];
+};
 const submit = async (): Promise<void> => {
   await settle(() => {
     document
@@ -304,7 +312,12 @@ describe("the team that came with the installation", () => {
     const { bringReadyTeam } = answers;
     answers.firstSetup = async () => {
       titles.push(title());
-      return await Promise.resolve(missing);
+      // Longer than the answer to the choice: the news asked for it first.
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+      titles.push(title());
+      return missing;
     };
     answers.bringReadyTeam = async () => {
       const made = (await bringReadyTeam?.()) ?? null;
@@ -316,7 +329,7 @@ describe("the team that came with the installation", () => {
     };
     await submit();
     await submit();
-    await settle(noop);
+    titles.push(...(await untilAi()));
     expect(asked("bringReadyTeam")).toStrictEqual([{ id: "id-Zoe" }]);
     expect(titles).not.toContain(jobTitle());
     expect(title()).toBe(aiTitle());
@@ -332,7 +345,7 @@ describe("the team that came with the installation", () => {
       throw new Error("Lost");
     };
     await submit();
-    await settle(noop);
+    await expect(untilAi()).resolves.not.toContain(jobTitle());
     expect(title()).toBe(aiTitle());
     expect(asked("bringReadyTeam")).toHaveLength(1);
   });
@@ -366,7 +379,10 @@ describe("the team that came with the installation", () => {
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
       L("ui.readyTeam.noTitle")
     );
+    await click(L("ui.dialogs.cancel"));
     expect(asked("refuseReadyTeam")).toStrictEqual([]);
+    expect(button(L("ui.readyTeam.no"))).toBeDefined();
+    await click(L("ui.readyTeam.no"));
     await click(L("ui.readyTeam.noConfirm"));
     await settle(noop);
     expect(asked("refuseReadyTeam")).toStrictEqual([{ id: "id-Zoe" }]);
