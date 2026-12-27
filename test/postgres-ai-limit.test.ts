@@ -1353,6 +1353,36 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(refused(other.call("activity", {}))).resolves.not.toBe("ok");
     }, 60_000);
 
+    it("shows no limit to someone who only manages people", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const other = await s.page(bia);
+      const agent = await agentOf(boss);
+      const people = new PostgresAdministration(pool);
+      const { role } = await people.createRole(owner.id, {
+        name: "Keeps the list",
+        permissions: ["manage_members"],
+      });
+      await people.setPersonRoles(owner.id, bia.id, [role.id]);
+      const of = [
+        { id: agent.id, of: "agent" },
+        { id: admin.id, of: "person" },
+      ];
+      for (const one of of) {
+        await boss.call("setAiLimitOf", { ...one, tokens: 700 });
+        await expect(refused(other.call("aiLimitOf", one))).resolves.toBe(
+          L("server.postgresPeople.youDontHavePermission")
+        );
+        await boss.call("setAiLimitOf", { ...one, tokens: null });
+      }
+      const seen = await people.audit(bia.id);
+      // It is theirs to read, and has no word of a limit.
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.filter((e) => /limit/u.test(e.kind))).toStrictEqual([]);
+      await people.setPersonRoles(owner.id, bia.id, []);
+      await people.deleteRole(owner.id, role.id);
+    }, 60_000);
+
     it("stops an answer that has no room for its next round, once", async () => {
       const read: Output = {
         arguments: JSON.stringify({ page: "Harvest" }),
