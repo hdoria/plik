@@ -1191,6 +1191,9 @@ export class Store {
     return this.threadRoots.standing(rootId, conversationId, this.messageById(rootId), this.phase !== 'offline')
   }
 
+  /** A screen that looks for a thread asks again when this changes (ThreadRoots.round). */
+  get threadRound(): number { return this.threadRoots.round }
+
   /** Asks the server for a thread whose first message isn't here, or may not be there any more. */
   async lookForThread(conversationId: string, rootId: string): Promise<ThreadStanding> {
     const look = this.threadRoots.look(rootId, async () => {

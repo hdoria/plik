@@ -17,6 +17,9 @@ public final class ThreadRoots {
     private enum Told { case gone, unsure }
     private var told: [String: Told] = [:]
     @ObservationIgnored private var looks: [String: Task<Void, Never>] = [:]
+    /// How many times what was said stopped holding (opened). With each, a screen still looking asks again: what the last
+    /// question brought may have gone before it was ever drawn.
+    public private(set) var round = 0
 
     public init() {}
 
@@ -45,7 +48,10 @@ public final class ThreadRoots {
     }
 
     /// A whole state came, or this person left: what was said before may not hold any more.
-    public func opened() { told = [:] }
+    public func opened() {
+        told = [:]
+        round += 1
+    }
 
     /// Asks for one, a single time for whoever waits for it. A question that fails leaves it in doubt.
     public func look(_ rootId: String, _ ask: @escaping @MainActor () async throws -> ThreadLook) async {

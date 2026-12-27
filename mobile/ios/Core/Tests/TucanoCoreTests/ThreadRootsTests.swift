@@ -32,6 +32,16 @@ struct ThreadRootsTests {
         #expect(standing() == .looking)
     }
 
+    @Test("the whole states are counted, and nothing else, for the screen to ask with each")
+    func rounds() async {
+        let before = roots.round
+        roots.removed(["r"])
+        await roots.look("r") { .gone }
+        #expect(roots.round == before)
+        roots.opened()
+        #expect(roots.round == before + 1 && standing() == .looking)
+    }
+
     @Test("ends as the server answered", arguments: [(ThreadLook.gone, ThreadStanding.gone), (.here, .looking), (.unsure, .unsure)])
     func answered(_ found: ThreadLook, _ left: ThreadStanding) async {
         await roots.look("r") { found }

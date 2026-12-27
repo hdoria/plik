@@ -61,6 +61,15 @@ describe("where the first message of a thread is", () => {
     roots.opened();
     expect(standing()).toBe("looking");
   });
+
+  test("counts the whole states, and nothing else, for the screen to ask with each", async () => {
+    const before = roots.round;
+    roots.removed(["r"]);
+    await roots.look("r", async () => await Promise.resolve("gone"));
+    expect(roots.round).toBe(before);
+    roots.opened();
+    expect(roots.round).toBe(before + 1);
+  });
 });
 
 test("without it a thread shows nothing, and never the conversation", () => {

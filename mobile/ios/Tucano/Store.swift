@@ -867,6 +867,9 @@ final class Store: PreferenceKeeper {
         threadRoots.standing(rootId, in: conversationId, root: messageById(rootId), online: phase != .offline)
     }
 
+    /// A screen that looks for a thread asks again when this changes (ThreadRoots.round).
+    var threadRound: Int { threadRoots.round }
+
     /// Asks the server for a thread whose first message isn't here, or may not be there any more.
     @discardableResult
     func lookForThread(_ conversationId: String, _ rootId: String) async -> ThreadStanding {

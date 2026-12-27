@@ -836,8 +836,9 @@ const THREADS: Record<string, [string, RegExp][]> = {
     ['Store.swift', /threadRoots\.standing\(rootId, in: conversationId, root: messageById\(rootId\), online: phase != \.offline\)/],
   ],
   'the server is asked for it, and again with each whole state': [
-    ['Chat.swift', /let looks = standing == \.looking && store\.phase == \.live\n/],
-    ['Chat.swift', /\.task\(id: looks\) \{ if looks, let threadRootId \{ await store\.lookForThread\(conversationId, threadRootId\) \} \}/],
+    ['Chat.swift', /let looks = standing == \.looking && store\.phase == \.live \? store\.threadRound : nil\n/],
+    ['Chat.swift', /\.task\(id: looks\) \{ if looks != nil, let threadRootId \{ await store\.lookForThread\(conversationId, threadRootId\) \} \}/],
+    ['Store.swift', /var threadRound: Int \{ threadRoots\.round \}\n/],
     ['Store.swift', /await threadRoots\.look\(rootId\) \{ \[self\] in\s+let asked = history\.asking\(\)\s+var counts: Bool \{ history\.counts\(conversationId, asked: asked\) \}\s+do \{\s+let thread = try await link\.call\(\.threadMessages\(rootId\), as: \[Message\]\.self\)\s+if counts \{ return history\.joinThread\(conversationId, rootId, asked: asked, thread\) \? \.here : \.gone \}\s+\} catch \{\s+if counts \{ throw error \}\s+\}\s+return stopped \|\| phase == \.signedOut \|\| history\.gone\(conversationId\) \? \.unsure : \.stale\s+\}\s+revision \+= 1\s+return threadStanding\(conversationId, rootId\)/],
     ['Store.swift', /history\.open\(snap, asked: asked, keep: loaded, openInTabs: openInTabs\)\s+threadRoots\.opened\(\)\n/],
     ['Store.swift', /history\.clear\(\)\s+threadRoots\.opened\(\)\n/],

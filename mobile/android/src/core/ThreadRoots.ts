@@ -36,6 +36,15 @@ export const threadForReply = async (
 export class ThreadRoots {
   private readonly told = new Map<string, "gone" | "unsure">();
   private readonly looks = new Map<string, Promise<void>>();
+  private times = 0;
+
+  /**
+   * How many times what was said stopped holding (opened). With each, a screen still looking asks again: what the last
+   * question brought may have gone before it was ever drawn.
+   */
+  get round(): number {
+    return this.times;
+  }
 
   /** `root`: the message with this id, if it is here. `online`: there is a line to ask through, or one is opening. */
   standing(
@@ -64,6 +73,7 @@ export class ThreadRoots {
   /** A whole state came, or this person left: what was said before may not hold any more. */
   opened(): void {
     this.told.clear();
+    this.times += 1;
   }
 
   /** Asks for one, a single time for whoever waits for it. A question that fails leaves it in doubt. */

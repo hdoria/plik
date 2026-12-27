@@ -21,7 +21,7 @@ struct ChatScreen: View {
 
     var body: some View {
         let standing = standing, here = standing == .here
-        let looks = standing == .looking && store.phase == .live
+        let looks = standing == .looking && store.phase == .live ? store.threadRound : nil
         let all = store.rows(conversationId, thread: threadRootId)
         ZStack {
             if let threadRootId, !here {
@@ -81,7 +81,7 @@ struct ChatScreen: View {
             if threadRootId == nil || root != nil { SummarySheet(conversationId: conversationId, threadRoot: root) }
         }
         .onChange(of: here) { if !here { summary = false } }
-        .task(id: looks) { if looks, let threadRootId { await store.lookForThread(conversationId, threadRootId) } }
+        .task(id: looks) { if looks != nil, let threadRootId { await store.lookForThread(conversationId, threadRootId) } }
         .onChange(of: store.conversation(conversationId) == nil) { if store.conversation(conversationId) == nil { dismiss() } } // deleted
         // On screen only while its tab is the one shown (the others stay alive, hidden).
         .onAppear { if tabShown { store.opened(conversationId) } }

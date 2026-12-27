@@ -256,9 +256,9 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
   const here = standing === 'here';
   const threadRoot = threadRootId != null && here ? store.messageById(threadRootId) : null;
   const all = store.rows(conversationId, threadRootId);
-  const looks = threadRootId != null && standing === 'looking' && store.phase === 'live';
+  const looks = threadRootId != null && standing === 'looking' && store.phase === 'live' ? store.threadRound : null;
   useEffect(() => {
-    if (looks && threadRootId != null) store.launch(async () => { await store.lookForThread(conversationId, threadRootId); });
+    if (looks !== null && threadRootId != null) store.launch(async () => { await store.lookForThread(conversationId, threadRootId); });
   }, [store, conversationId, threadRootId, looks]);
   const conversation = store.conversation(conversationId);
 

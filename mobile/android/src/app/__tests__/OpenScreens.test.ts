@@ -511,6 +511,32 @@ describe("a thread whose first message is not on this phone", () => {
     expect(threads).toHaveLength(2);
   });
 
+  test.each([
+    [
+      "failed",
+      (): never => {
+        throw new Error("no answer");
+      },
+    ],
+    ["said that it is gone", (): unknown[] => []],
+  ])(
+    "asks again when a whole state came after the server %s, before the screen was drawn",
+    async (_, first) => {
+      thread = first;
+      nav().open(Route.Thread("c", "old"));
+      onScreen(root);
+      await settled();
+      expect(threads).toHaveLength(1);
+      // Put away, the phone draws nothing.
+      await app.hear({ kind: "down" });
+      thread = () => [message("old", 0.5)];
+      await app.hear({ client: "y", kind: "hello" });
+      await settled();
+      await expect(shown()).resolves.toStrictEqual([["old"]]);
+      expect(threads).toHaveLength(2);
+    }
+  );
+
   test("stays in doubt when the server fails, and tries again when asked", async () => {
     thread = () => {
       throw new Error("no answer");
