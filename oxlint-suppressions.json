@@ -22572,7 +22572,7 @@
       "count": 2
     },
     "no-void": {
-      "count": 2
+      "count": 1
     },
     "promise/always-return": {
       "count": 1
@@ -22596,7 +22596,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 20
+      "count": 18
     },
     "typescript/promise-function-async": {
       "count": 2
@@ -22605,7 +22605,7 @@
       "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 18
+      "count": 17
     },
     "typescript/strict-void-return": {
       "count": 1
