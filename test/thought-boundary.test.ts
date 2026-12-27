@@ -7,11 +7,16 @@ import { FIXTURE_PAGE, fixturePage, untilReady } from './helpers/fixture-page'
 // Layout needs a real browser: the one TUCANO_BROWSER_CHANNEL names, otherwise Playwright's Chromium when this machine
 // has it, otherwise the Chrome installed; with none, skipped.
 const launch = async (): Promise<Browser | undefined> => {
-  const installed = existsSync(chromium.executablePath()) ? undefined : 'chrome'
-  const channel = process.env.TUCANO_BROWSER_CHANNEL ?? installed
+  const asked = process.env.TUCANO_BROWSER_CHANNEL ?? ''
+  const found = asked !== '' || existsSync(chromium.executablePath())
+  const channel = found ? asked : 'chrome'
   try {
-    return await chromium.launch(channel === undefined ? {} : { channel })
-  } catch {
+    return await chromium.launch(channel === '' ? {} : { channel })
+  } catch (error) {
+    // One that was asked for, or that is there, and doesn't open is a failure, not a reason to skip.
+    if (found) {
+      throw error
+    }
     return undefined
   }
 }
