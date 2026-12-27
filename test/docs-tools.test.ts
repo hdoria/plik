@@ -74,7 +74,7 @@ describe('docsCall', () => {
       }
       const { text } = await call('docs_list', {})
       for (const [i, kept] of keptAt(160).entries()) {
-        expect(text).toContain(`- Pasta${i} — ${kept} (`)
+        expect(text.split('\n').find((l) => l.startsWith(`- Pasta${i} `))).toContain(` ${kept} (`)
       }
     })
 

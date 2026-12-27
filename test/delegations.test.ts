@@ -99,7 +99,7 @@ describe('work handed down the tree', () => {
 
   it('brings a long answer back with no half of an emoji where it is cut, and says how much was left out', async () => {
     const { returnTask } = await import('../src/core/delegations')
-    const d: Delegation = { id: 'c0de0000', from: 'orion', to: 'clara', conversationId: 'dm', rootId: 'm1', text: 'x', state: 'done', createdAt: 1 }
+    const d: Delegation = { id: 'c0de0000', from: 'orion', to: 'clara', conversationId: 'dm', rootId: 'm1', originConversationId: 'c1', originMessageId: 'm0', requestedBy: 'me', text: 'x', state: 'done', createdAt: 1 }
     const kept = keptAt(8000)
     for (const [i, text] of longAt(8000).entries()) {
       const left = L('core.delegations.cutTheRestIsInTheRequests', { textCount: text.length - kept[i]!.length })
@@ -110,7 +110,7 @@ describe('work handed down the tree', () => {
   it('lists its team and its requests with no half of an emoji where they are cut', async () => {
     const { teamSection } = await import('../src/core/delegations')
     const section = (id: string, role: string, topic: string, text: string): string | undefined => {
-      const d = (state: Delegation['state']): Delegation => ({ id: 'c0de0000', from: id, to: 'clara', conversationId: 'dm', rootId: 'm1', text, state, createdAt: 1 })
+      const d = (state: Delegation['state']): Delegation => ({ id: 'c0de0000', from: id, to: 'clara', conversationId: 'dm', rootId: 'm1', originConversationId: 'c1', originMessageId: 'm0', requestedBy: 'me', text, state, createdAt: 1 })
       const agents = [agent('orion', { role }), agent('clara', { reportsTo: 'orion' })]
       return teamSection({ agent: agents.find((a) => a.id === id)!, agents, conversations: [{ id: 'x', kind: 'channel', name: 'x', topic, members: ['clara'] }], connectors: [], open: [d('open')], ended: [d('done')], elsewhere: [d('open')], me: 'Edu' })
     }
