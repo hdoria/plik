@@ -22,6 +22,7 @@
     "src",
     "ops",
     "test",
+    "scripts/mobile-screens",
     "scripts/standard",
     "electron.vite.config.ts",
     "oxlint.config.ts",
