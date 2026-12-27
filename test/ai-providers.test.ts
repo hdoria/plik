@@ -36,6 +36,7 @@ import {
 } from "../src/shared/ai-providers";
 import type { KeyProvider } from "../src/shared/ai-providers";
 import { TOOL_SPECS } from "../src/shared/tool-approvals";
+import { freePort } from "./helpers/postgres-proof";
 import { ok, partsSay, says } from "./helpers/provider-answers";
 import type { Said } from "./helpers/provider-answers";
 
@@ -813,22 +814,13 @@ describe("the way out", () => {
 
   // Whoever keeps count of what was used needs to know: src/core/postgres/ai-limit.ts.
   it("says when a request never arrived, and nothing of one cut in the middle", async () => {
-    // Nobody listens on the port of a server that has closed.
-    const closed = createServer();
-    closed.listen(0, "127.0.0.1");
-    await once(closed, "listening");
-    const address = closed.address();
-    closed.close();
-    await once(closed, "close");
-    if (address === null || typeof address === "string") {
-      throw new Error("no port");
-    }
+    const closed = await freePort();
     const never = { ok: false, reason: "network", unsent: true };
     // The second name has two addresses on most machines, and fails at both.
     for (const host of ["127.0.0.1", "localhost"]) {
-      await expect(
-        asking(`http://${host}:${address.port}`)
-      ).resolves.toStrictEqual(never);
+      await expect(asking(`http://${host}:${closed}`)).resolves.toStrictEqual(
+        never
+      );
     }
 
     let arrived = 0;

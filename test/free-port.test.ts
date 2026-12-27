@@ -81,7 +81,7 @@ const otherTest = async (
 describe("a port chosen for a test", () => {
   it("is not one the system gives to a connection or to whoever listens on any port", async () => {
     const open = await listen(0);
-    // Before: macOS gives them in order, so later ones would be higher anyway.
+    // Asked for first: macOS gives them in increasing order, so later ones would be higher whatever freePort did.
     const bySystem = [
       ...(await times(20, async () => await listen(0))),
       ...(await times(20, async () => await connectTo(open))),
@@ -99,7 +99,10 @@ describe("a port chosen for a test", () => {
     });
     const other = await otherTest(start);
     expect(other.port).toBeGreaterThan(0);
-    await expect(freePort()).resolves.not.toBe(other.port);
+    const next = await freePort();
+    expect(next).not.toBe(other.port);
+    // Both did look from the same place on.
+    expect((next - other.port + 12_768) % 12_768).toBeLessThan(200);
 
     // That test ended, and left a server on its port.
     await other.end();
