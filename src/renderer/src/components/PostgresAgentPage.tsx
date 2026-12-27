@@ -644,7 +644,7 @@ const Opened = ({ agent }: { agent: Agent }): ReactNode => {
   const tab = useTab("agent", tabs);
   // Changes nothing, and so renders nothing again, unless a pick was settled.
   useEffect(() => {
-    dropSettled(agent.id, all);
+    dropSettled(agent.id, all, runs && !waits && !agent.archived);
   });
   return (
     <Page head={<AgentHead agent={agent} edits={edits} />}>

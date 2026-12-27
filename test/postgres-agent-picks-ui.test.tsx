@@ -1326,6 +1326,56 @@ describe("the channels and skills on an agent's page", () => {
       }
     );
 
+    it("knows by the list that a second save it never heard of went through", async () => {
+      lost.add("shop");
+      await pick("Shop", "write");
+      await save();
+      lost.clear();
+      unheard.add("shop");
+      await pick("Shop", "read");
+      await save();
+      expect(given("shop")).toBe("read");
+      expect(unsaved()).toBeTruthy();
+      unheard.clear();
+      await hear({ type: "connections" });
+      expect(levels().Shop).toBe("read");
+      expect(unsaved()).toBeFalsy();
+    });
+
+    it("doesn't take what it showed before a lost save as the answer to it", async () => {
+      unheard.add("shop");
+      await pick("Shop", "write");
+      await save();
+      unheard.clear();
+      lost.add("shop");
+      await pick("Shop", "none");
+      await save();
+      // The page still shows none, and the server has write.
+      expect(given("shop")).toBe("write");
+      expect(levels().Shop).toBe("none");
+      expect(unsaved()).toBeTruthy();
+      lost.clear();
+      await save();
+      expect(given("shop")).toBe("none");
+      expect(unsaved()).toBeFalsy();
+    });
+
+    it("never puts an older list over a newer one", async () => {
+      hold("connections");
+      await servicesNow(service("Shop", { desk: "read" }));
+      await servicesNow(service("Shop", { desk: "write" }));
+      const [older, newer] = onTheWay?.late ?? [];
+      onTheWay = undefined;
+      await settle(() => {
+        newer?.();
+      });
+      expect(levels().Shop).toBe("write");
+      await settle(() => {
+        older?.();
+      });
+      expect(levels().Shop).toBe("write");
+    });
+
     it("never puts a late answer over a list that came before it", async () => {
       await pick("Shop", "write");
       hold("setConnectionAccess");
@@ -1448,6 +1498,10 @@ describe("the channels and skills on an agent's page", () => {
       );
       expect(text()).not.toContain("Shop");
       expect(unsaved()).toBeFalsy();
+      // Brought back, it finds what was not saved.
+      await hear({ agent: agentOf("desk"), type: "agent" });
+      expect(levels().Shop).toBe("read");
+      expect(unsaved()).toBeTruthy();
     });
 
     it("gives services to an agent in test", async () => {
@@ -1478,12 +1532,29 @@ describe("the channels and skills on an agent's page", () => {
         Mail: "read",
       });
       expect(unsaved()).toBeFalsy();
+      // Nor does it wait in the browser for the next time the page opens.
+      expect(editsOf("desk")).toStrictEqual({});
       expect(document.activeElement?.getAttribute("aria-label")).toBe(
         L("ui.connections.title")
       );
       db.services = [];
       await hear({ type: "connections" });
       expect(text()).toContain(L("ui.connections.empty"));
+    });
+
+    it("leaves the reason to be read when the refused one is gone from the list", async () => {
+      await pick("Shop", "read");
+      refused.set("shop", "Not connected any more");
+      before = () => {
+        db.services = db.services.filter((c) => c.id !== "shop");
+      };
+      await save();
+      await hear({ type: "connections" });
+      expect(levels()).not.toHaveProperty("Shop");
+      expect(why()).toContain("Not connected any more");
+      await click(L("ui.teams.discard"));
+      expect(why()).toBeUndefined();
+      expect(editsOf("desk")).toStrictEqual({});
     });
   });
 });

@@ -268,21 +268,27 @@ export const editsStanding = (
 
 // A pick someone else settled is done with: it doesn't come back if they undo
 // it later. One whose row is only missing stays, as its list may be on its way
-// again.
-export const dropSettled = (id: string, rows: AnyRow[]): void => {
+// again. Not a service once `all` that are connected are in `rows`: it was
+// removed, and it goes too, unless its refusal is still there to be read.
+export const dropSettled = (id: string, rows: AnyRow[], all = false): void => {
+  const gone = (field: string): boolean =>
+    all &&
+    isService(field) &&
+    !refusals.has(id) &&
+    !rows.some((row) => row.key === field);
   const shows = (field: string, on: unknown): boolean =>
-    rows.some((row) => row.key === field && row.on === on);
+    gone(field) || rows.some((row) => row.key === field && row.on === on);
   // The server had it after all.
   unanswered.set(
     id,
     editsWhere(unansweredPicks(id), (key, on) => !shows(key, on))
   );
-  const all = editsOf(id);
+  const typed = editsOf(id);
   const left = editsWhere(
-    all,
+    typed,
     (field, on) => unsure(id, field) || !shows(field, on)
   );
-  if (Object.keys(left).length < Object.keys(all).length) {
+  if (Object.keys(left).length < Object.keys(typed).length) {
     put(id, left);
   }
 };
@@ -355,17 +361,17 @@ export const editsUnanswered = (
   const ours = answered(agent.id, sent);
   if (ours) {
     settleDoubt(agent.id, done);
+    const now = picksNow(agentById(getState(), agent.id) ?? agent);
     if (lost !== undefined) {
-      // One lost twice keeps what was sent first: the page shows the opposite,
-      // and knows more only once it shows that.
-      unanswered.set(agent.id, {
-        [lost]: sent[lost],
-        ...unansweredPicks(agent.id),
-      });
+      const doubt = unansweredPicks(agent.id);
+      // One lost twice keeps the last that the page doesn't show: only what it
+      // starts to show says which of them the server had.
+      if (!Object.hasOwn(doubt, lost) || !same(sent[lost], now[lost])) {
+        unanswered.set(agent.id, { ...doubt, [lost]: sent[lost] });
+      }
     }
-    const now = agentById(getState(), agent.id) ?? agent;
     const typed = differing(editsOf(agent.id), done);
-    put(agent.id, standing(agent.id, typed, picksNow(now)));
+    put(agent.id, standing(agent.id, typed, now));
   }
   return ours;
 };
