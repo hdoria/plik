@@ -13,6 +13,7 @@ import {
   isTeam,
   conversationRevision,
   deleteConversation,
+  getState,
   openPair,
   personName,
   toast,
@@ -228,6 +229,13 @@ function groupAgents(agents: Agent[], agentOrder?: string[], sectorOrder?: strin
   return ordered(groups, sectorOrder)
 }
 
+// The name of a channel, or of the agent of a DM, as it is now. An open menu keeps its items from when it opened, and the
+// name may have changed since: what it asks reads it again. None: it is gone, and there is nothing to ask.
+const nameNow = (c: Conversation): string | undefined => {
+  const s = getState()
+  return c.kind === 'dm' ? agentById(s, c.name)?.name : s.conversations.find((now) => now.id === c.id)?.name
+}
+
 export function Sidebar(): ReactNode {
   const desktop = useDesktopLayout()
   const skin = useSkin()
@@ -412,23 +420,23 @@ export function Sidebar(): ReactNode {
     { label: L('ui.sidebar.newGroupWithThisChannel'), icon: 'plus', onClick: () => newGroup(c.id) }
   ]
   // One menu for an agent's row: what the DM's menu had and what the agent's had.
-  const agentMenu = (agent: Agent, dm: Conversation | undefined): MenuItem[] => agent.deleted ? (dm ? dmMenu(dm, agent.name) : []) : agentAccess ? [
+  const agentMenu = (agent: Agent, dm: Conversation | undefined): MenuItem[] => agent.deleted ? (dm ? dmMenu(dm) : []) : agentAccess ? [
     ...(!agent.archived ? [{ label: L('ui.sidebar.sendAMessage'), icon: 'send' as const, onClick: () => talkTo(agent.id) }] : []),
     ...((agent.archived ? restoresAgents : makesAgents) ? [{ label: agent.archived ? (deletesAgents ? L('ui.sidebar.nameSSettings', { name: agent.name }) : L('ui.sidebar.reactivate')) : L('ui.sidebar.edit'), icon: 'edit' as const, onClick: () => openAgentSettings(agent) }] : []),
-    ...(dm ? dmMenu(dm, agent.name) : [])
+    ...(dm ? dmMenu(dm) : [])
   ] : [
     { label: L('ui.sidebar.sendAMessage'), icon: 'send', onClick: () => void openDm(agent.id) },
     admin && !agent.archived
       ? { label: L('ui.sidebar.edit'), icon: 'edit', onClick: () => navigate({ kind: 'agent', id: agent.id }) }
       : { label: L('ui.sidebar.seeName', { name: agent.name }), icon: 'eye', onClick: () => navigate({ kind: 'agent', id: agent.id }) },
-    ...(dm ? dmMenu(dm, agent.name) : []),
-    ...(admin && !agent.archived ? agentArchive(agent.id, agent.name) : [])
+    ...(dm ? dmMenu(dm) : []),
+    ...(admin && !agent.archived ? agentArchive(agent.id) : [])
   ]
-  const dmMenu = (dm: Conversation, agentName: string): MenuItem[] => withDelete(dm, [
+  const dmMenu = (dm: Conversation): MenuItem[] => withDelete(dm, [
     { label: L('ui.sidebar.markAsRead'), icon: 'check', onClick: () => markRead(dm.id) },
     ...(serves('setWikiCapture') ? [wikiItem(dm.id, dm.wikiCapture !== false)] : [])
-  ], agentName)
-  const withDelete = (c: Conversation, items: MenuItem[], agentName?: string): MenuItem[] => {
+  ])
+  const withDelete = (c: Conversation, items: MenuItem[]): MenuItem[] => {
     if (!canDelete(c)) return items
     const revision = conversationRevision(c.id)
     if (items.length) items.push('separator')
@@ -437,16 +445,17 @@ export function Sidebar(): ReactNode {
       icon: 'trash',
       danger: true,
       onClick: async () => {
-        if (revision !== conversationRevision(c.id)) return
+        const name = nameNow(c)
+        if (name === undefined || revision !== conversationRevision(c.id)) return
         const ok = await confirmDialog(c.kind === 'dm' ? {
-          title: L('ui.sidebar.deleteTheConversationWith', { agentName }),
-          body: onPostgres() ? L('ui.sidebar.deleteDmBody', { agentName }) : L('ui.sidebar.messagesAndRoutinesOfThis', { agentName }),
+          title: L('ui.sidebar.deleteTheConversationWith', { agentName: name }),
+          body: onPostgres() ? L('ui.sidebar.deleteDmBody', { agentName: name }) : L('ui.sidebar.messagesAndRoutinesOfThis', { agentName: name }),
           confirm: L('ui.sidebar.deleteTheConversation2'),
           danger: true
         } : {
-          title: L('ui.sidebar.deleteName', { name: c.name }),
+          title: L('ui.sidebar.deleteName', { name }),
           body: onPostgres() ? L('ui.sidebar.deleteChannelBody') : L('ui.sidebar.itsMessagesAndTheRoutines'),
-          confirm: L('ui.sidebar.deleteName2', { name: c.name }),
+          confirm: L('ui.sidebar.deleteName2', { name }),
           danger: true
         })
         // A removal or a new session while the dialog was open cancels the request.
@@ -455,19 +464,25 @@ export function Sidebar(): ReactNode {
     })
     return items
   }
-  const agentArchive = (agentId: string, agentName: string): MenuItem[] => [
+  const agentArchive = (agentId: string): MenuItem[] => [
     'separator',
     {
       label: L('ui.sidebar.archive'),
       icon: 'archive',
-      onClick: () =>
+      onClick: () => {
+        const agent = agentById(getState(), agentId)
+        // Gone since the menu opened, or archived already (one deleted for good is too).
+        if (!agent || agent.archived) {
+          return
+        }
         void confirmDialog({
-          title: L('ui.sidebar.archiveAgentname', { agentName }),
+          title: L('ui.sidebar.archiveAgentname', { agentName: agent.name }),
           body: L('ui.sidebar.itLeavesTheSidebarAndStops'),
-          confirm: L('ui.sidebar.archiveAgentname2', { agentName })
+          confirm: L('ui.sidebar.archiveAgentname2', { agentName: agent.name })
         }).then((ok) => {
           if (ok) void archiveAgent(agentId, true)
         })
+      }
     }
   ]
   // `list`: the sector it moves within, for a row that can be picked up (not an archived one).
