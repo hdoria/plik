@@ -143,20 +143,29 @@ const shot = async (page: Page, name: string): Promise<void> => {
     });
   }
 };
-const fits = async (page: Page): Promise<boolean> =>
-  await page.evaluate(
-    () =>
-      document.documentElement.scrollWidth <= window.innerWidth + 1 &&
-      ![
-        ...document.querySelectorAll(
-          "[data-account], [data-account] *, [role=dialog], [role=dialog] *"
-        ),
-      ].some(
-        (e) =>
-          !e.classList.contains("sr-only") &&
-          e.getBoundingClientRect().right > window.innerWidth + 1
-      )
-  );
+// What goes past the right edge of the window: the page itself, with whatever takes it there, or a part of an account or
+// of a dialog. Said by name, for a failure to tell its cause.
+const pastTheEdge = async (page: Page): Promise<string[]> =>
+  await page.evaluate(() => {
+    const edge = window.innerWidth + 1;
+    const wide = document.documentElement.scrollWidth;
+    const parts = document.querySelectorAll(
+      wide > edge
+        ? "body *"
+        : "[data-account], [data-account] *, [role=dialog], [role=dialog] *"
+    );
+    const out = [...parts].flatMap((e) => {
+      const { right } = e.getBoundingClientRect();
+      if (e.classList.contains("sr-only") || right <= edge) {
+        return [];
+      }
+      const says = e.textContent.trim().slice(0, 40);
+      return `${e.tagName} ${e.getAttribute("class") ?? ""} "${says}" to ${Math.round(right)}`;
+    });
+    return wide > edge
+      ? [`the page: ${wide} in ${window.innerWidth}`, ...out]
+      : out;
+  });
 const both = async (
   page: Page,
   name: string,
@@ -167,7 +176,10 @@ const both = async (
     await show?.evaluate((e) => {
       e.scrollIntoView({ block: "center" });
     });
-    await expect(fits(page)).resolves.toBeTruthy();
+    await expect(
+      pastTheEdge(page),
+      `${name} at ${width}`
+    ).resolves.toStrictEqual([]);
     await shot(page, `${name}-${width}`);
   }
 };
