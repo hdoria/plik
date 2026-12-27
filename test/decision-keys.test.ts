@@ -32,6 +32,14 @@ describe('decisionKey', () => {
     expect(decisionKey(press('Escape'), 0, 3)).toEqual({ kind: 'dismiss' })
     expect(decisionKey(press('Escape', { inField: true }), 0, 3)).toEqual({ kind: 'dismiss' })
   })
+
+  it('while a character is being composed, no key is an answer', () => {
+    for (const key of ['Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'Tab', '2', '4']) {
+      for (const inField of [true, false]) {
+        expect(decisionKey(press(key, { composing: true, inField }), 1, 3), `${key}, ${inField ? 'in' : 'off'} the field`).toBeNull()
+      }
+    }
+  })
   it('in a field, Enter confirms, Shift+Enter and composing do not, and the arrows leave Something else', () => {
     expect(decisionKey(press('Enter', { inField: true }), null, 0)).toEqual({ kind: 'confirm' })
     expect(decisionKey(press('Enter', { inField: true, shift: true }), null, 0)).toBeNull()
