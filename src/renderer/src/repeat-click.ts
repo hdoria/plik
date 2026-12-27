@@ -25,7 +25,8 @@ export const ownTick =
   };
 
 // For the button that sends a form: Enter in one of its fields still sends it, as
-// that is no click of a burst.
+// that is no click of a burst. Also for the words of a box to tick, whose click the
+// browser passes on to the box.
 export const ownSubmit = (event: MouseEvent): void => {
   if (isRepeat(event)) {
     event.preventDefault();
