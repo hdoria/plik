@@ -131,14 +131,26 @@ const answer = async (
   if (method === "setThreads") {
     held = { ...held, threads: on ?? false };
   } else if (method === "renameChannel") {
-    // With no #name, it comes from the label.
-    const name = slug([change.name, change.label].find(Boolean) ?? held.name);
+    // Left out, the #name stays; empty, it comes from the label.
+    const name =
+      change.name === undefined
+        ? held.name
+        : slug([change.name, change.label].find(Boolean) ?? held.name);
     held = { ...held, ...change, name };
   } else if (method === "setTopic") {
     held = { ...held, ...change };
   }
   tell();
   await Promise.resolve();
+};
+// A server from before a rename could leave the #name out: it refuses at the door, naming the field.
+const older = async (method: string, params: Asked): Promise<void> => {
+  if (method === "renameChannel" && params.name === undefined) {
+    throw new Error(
+      L("shared.rpcShapes.invalidRequestField", { field: "name" })
+    );
+  }
+  await answer(method, params);
 };
 const sent = (): unknown[] =>
   rpc.mock.calls.filter(([method]) =>
@@ -355,6 +367,48 @@ describe.each([inWindow, inGroup])("a channel's settings in $name", (place) => {
       ["setThreads", { conversationId: "c", on: false }],
     ]);
   });
+
+  it("keep a name this page never heard of when the topic and where the agents answer change together", async () => {
+    await alone();
+    await place.open();
+    held = { ...held, ...place.named("sales") };
+    await type(fields()[1], "This week");
+    await click(L(place.inThreads));
+    await place.save();
+    expect(sent()).toStrictEqual([
+      ["renameChannel", { id: "c", threads: true, topic: "This week" }],
+    ]);
+    expect(held).toMatchObject({
+      ...place.named("sales"),
+      threads: true,
+      topic: "This week",
+    });
+  });
+
+  it("are saved on a server from before, with the name this page knows by then", async () => {
+    rpc.mockImplementation(async (method, params) => {
+      try {
+        await older(method, params);
+      } catch (error) {
+        // Someone else's new name gets here with the refusal.
+        held = { ...held, ...place.named("sales") };
+        tell();
+        throw error;
+      }
+    });
+    await alone();
+    await place.open();
+    await type(fields()[1], "This week");
+    await click(L(place.inThreads));
+    await place.save();
+    const change = { id: "c", threads: true, topic: "This week" };
+    expect(sent()).toStrictEqual([
+      ["renameChannel", change],
+      ["renameChannel", { ...change, name: "sales" }],
+    ]);
+    expect(held).toMatchObject({ ...place.named("sales"), ...change });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
 });
 
 describe("a channel's settings in its window, on PostgreSQL", () => {
@@ -434,8 +488,50 @@ describe("a channel's settings in its window, on PostgreSQL", () => {
     await type(fields()[1], "team");
     await inWindow.save();
     expect(sent()).toStrictEqual([
-      ["renameChannel", { id: "c", label: "team", name: "team" }],
+      ["renameChannel", { id: "c", label: "team" }],
     ]);
+  });
+
+  it("keep a #name this page never heard of when only the label changes, there and in Leve", async () => {
+    await inWindow.open();
+    held = { ...held, name: "sales" };
+    await type(fields()[1], "Our team");
+    await inWindow.save();
+    expect(held).toMatchObject({ label: "Our team", name: "sales" });
+    held = { ...held, name: "deals" };
+    await inGroup.open();
+    await type(fields()[0], "Everyone");
+    await inGroup.save();
+    expect(held).toMatchObject({ label: "Everyone", name: "deals" });
+    expect(sent()).toStrictEqual([
+      ["renameChannel", { id: "c", label: "Our team" }],
+      ["renameChannel", { id: "c", label: "Everyone" }],
+    ]);
+  });
+
+  it("save the label on a server from before, which asks for the #name", async () => {
+    rpc.mockImplementation(older);
+    await inWindow.open();
+    await type(fields()[1], "Our team");
+    await inWindow.save();
+    expect(sent()).toStrictEqual([
+      ["renameChannel", { id: "c", label: "Our team" }],
+      ["renameChannel", { id: "c", label: "Our team", name: "team" }],
+    ]);
+    expect(held).toMatchObject({ label: "Our team", name: "team" });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("don't ask again after any other no, and show it", async () => {
+    rpc.mockImplementation(async () => {
+      await Promise.resolve();
+      throw new Error("Not yours.");
+    });
+    await inWindow.open();
+    await type(fields()[1], "Our team");
+    await inWindow.save();
+    expect(sent()).toHaveLength(1);
+    expect(within().textContent).toContain("Not yours.");
   });
 
   it("make a channel with all the person picked", async () => {

@@ -304,6 +304,55 @@ describe.skipIf(!PROOF)('renaming a channel on PostgreSQL', () => {
     expect(s.heard.has(FIXTURE.owner)).toBe(false)
   }, 120_000)
 
+  // A page that didn't hear of a new #name edits something else, and says nothing of the name.
+  it('keeps the #name as it is by then when an edit leaves it out, and refuses whoever may not edit all the same', async () => {
+    const s = await server()
+    const rename = channelMethods(s).get('renameChannel')
+    if (rename === undefined) {
+      throw new Error('renameChannel is not served')
+    }
+    const [nina, otto] = [await newcomer(s, 'Nina Ficticia'), await newcomer(s, 'Otto Ficticio')]
+    const edit = async (who: string, params: Record<string, unknown>): Promise<unknown> => await rename({ now: Date.now(), params, person: { id: who } })
+    const id = await s.channels.createChannel({ id: nina }, { name: 'cotas-norte', topic: 'Metas' })
+    const channel = async (): Promise<Conversation | undefined> => {
+      const { conversations } = await s.chat.snapshot({ id: otto })
+      return conversations.find((c) => c.id === id)
+    }
+
+    // The owner gives it another name; its maker changes only the label, then the topic and the threads.
+    await edit(FIXTURE.owner, { id, name: 'cotas-nordeste' })
+    await edit(nina, { id, label: 'Cotas' })
+    await expect(channel()).resolves.toMatchObject({ label: 'Cotas', name: 'cotas-nordeste', topic: 'Metas' })
+    await edit(FIXTURE.owner, { id, name: 'cotas-leste' })
+    await edit(nina, { id, threads: true, topic: 'Novas metas' })
+    await expect(channel()).resolves.toMatchObject({ label: 'Cotas', name: 'cotas-leste', threads: true, topic: 'Novas metas' })
+    // A label that says the same as the #name is still saved.
+    await edit(nina, { id, label: 'cotas-leste' })
+    await expect(channel()).resolves.toMatchObject({ label: 'cotas-leste', name: 'cotas-leste' })
+
+    // With nothing else asked, or by someone who may not edit it, nothing changes and no one hears.
+    const before = await channel()
+    const closed = await s.channels.createChannel({ id: nina }, { name: 'cotas-fechadas', people: [otto] })
+    await s.chat.idle()
+    s.heard.clear()
+    await edit(nina, { id })
+    await edit(nina, { id, name: null })
+    for (const change of [{}, { label: 'Minhas' }, { name: 'minhas' }, { threads: false, topic: 'Minhas' }]) {
+      // oxlint-disable-next-line no-await-in-loop -- one channel, in order
+      await expect(edit(otto, { ...change, id })).rejects.toThrow(NOT_YOURS)
+      // oxlint-disable-next-line no-await-in-loop -- one channel, in order
+      await expect(edit(FIXTURE.owner, { ...change, id: closed })).rejects.toThrow(NOT_AVAILABLE)
+    }
+    await s.chat.idle()
+    expect([...s.heard.values()].flat()).toStrictEqual([])
+    await expect(channel()).resolves.toStrictEqual(before)
+
+    // Empty, it still comes from the label, and one of the two is needed.
+    await edit(nina, { id, label: 'Cotas do Oeste', name: '' })
+    await expect(nameOf(id)).resolves.toBe('cotas-do-oeste')
+    await expect(edit(nina, { id, name: '' })).rejects.toThrow('Give the channel a name.')
+  }, 120_000)
+
   it('serves renameChannel to signed-in pages, checks its params at the door, and checks the topic', async () => {
     const s = await server()
     const answers = channelMethods(s)
