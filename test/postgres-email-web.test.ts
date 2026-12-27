@@ -18,6 +18,7 @@ import type { FakeMail, FakeSmtp } from "./helpers/fake-smtp";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { losingDoor } from "./helpers/lost-answer";
 import { openPage, waitFor } from "./helpers/postgres-page";
+import { withoutTabId } from "./helpers/tab-ids";
 
 const LATE = 120_000;
 const SHOTS = process.env.EMAIL_SHOTS ?? "";
@@ -1064,7 +1065,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
   it("wrote no address or code in a log or a web address", () => {
     const codes = smtp.mails.flatMap(({ code }) => code ?? []);
     expect(codes.length).toBeGreaterThan(8);
-    const kept = [server.log(), ...visited].join("\n");
+    const kept = [server.log(), ...visited.map(withoutTabId)].join("\n");
     for (const secret of [
       ANA,
       ANA_NEW,
