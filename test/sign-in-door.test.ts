@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
+import { hashSecret } from "../src/core/people-rules";
 import { emailSecrets } from "../src/core/postgres/email-secrets";
 import { EmailSignIn } from "../src/core/postgres/email-sign-in";
 import type { Offer } from "../src/core/postgres/email-sign-in";
@@ -15,7 +16,11 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { Door } from "../src/main/door";
 import { ServerDoor } from "../src/main/server-door";
 import { DEFAULT_PAGE_BRAND } from "../src/server/brand";
-import { signInDoorPage, signInPost } from "../src/server/sign-in-http";
+import {
+  linkPage,
+  signInDoorPage,
+  signInPost,
+} from "../src/server/sign-in-http";
 import { langOf, setLang } from "../src/shared/lang";
 
 setLang(langOf("en-US"));
@@ -32,6 +37,7 @@ const flowOf = vi.spyOn(emails, "flow");
 const asks = vi.spyOn(emails, "ask");
 const invite = vi.spyOn(emails, "invite");
 const join = vi.spyOn(emails, "join");
+const linkOf = vi.spyOn(emails, "link");
 const use = vi.spyOn(emails, "use");
 vi.spyOn(emails, "remember").mockResolvedValue("r".repeat(43));
 const SENT = {
@@ -71,9 +77,14 @@ const server = createServer((req, res) => {
     req,
     res,
   };
-  void (req.method === "POST"
-    ? signInPost(visit)
-    : signInDoorPage(visit, null, false));
+  if (req.method === "POST") {
+    void signInPost(visit);
+    return;
+  }
+  const code = new URL(req.url ?? "/", "http://x").searchParams.get("invite");
+  void (code === null
+    ? signInDoorPage(visit, null, false)
+    : linkPage({ ...visit, link: { code, own: false } }, null));
 });
 let origin = "";
 // Whoever is signed in on the browser that asks.
@@ -335,6 +346,38 @@ test("shows the app the other invite and waits for another yes", async () => {
   expect(taken.note).toContain(CHANGED);
   expect(taken.text).toContain(AS_ADMIN);
 });
+
+test.each([
+  { proven: false, step: 'name="code"' },
+  { proven: true, step: 'name="name"' },
+])(
+  "shows a link's own step only to who asked from it ($step)",
+  async ({ proven, step }) => {
+    const CODE = "convite-de-varias-pessoas-0123456789";
+    linkOf.mockResolvedValue({ by: "Bia", role: "member" });
+    const opened = async (from?: string): Promise<string> => {
+      flowOf.mockResolvedValue({
+        email: "caio@example.com",
+        expiresAt: 0,
+        lang: "en",
+        ...(from === undefined ? {} : { link: hashSecret(from) }),
+        proven,
+        resendAt: 0,
+      });
+      const answer = await fetch(`${origin}/?invite=${CODE}`, {
+        headers: { cookie },
+      });
+      return await answer.text();
+    };
+    await expect(opened(CODE)).resolves.toContain(step);
+    for (const other of ["convite-de-outras-pessoas-0123456789", undefined]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one answer is mocked at a time
+      const page = await opened(other);
+      expect(page).toContain('name="email"');
+      expect(page).not.toContain(step);
+    }
+  }
+);
 
 // What an app reads of a yes that let nobody in.
 async function refusedYes(): Promise<unknown> {

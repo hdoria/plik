@@ -14,6 +14,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Mail } from "../src/core/mail/mailer";
 import { hashSecret } from "../src/core/people-rules";
 import { PostgresAdministration } from "../src/core/postgres/administration";
+import { ChannelSummaries } from "../src/core/postgres/channel-summaries";
 import { EmailOutbox } from "../src/core/postgres/email-outbox";
 import { emailSecrets } from "../src/core/postgres/email-secrets";
 import type { EmailSecrets } from "../src/core/postgres/email-secrets";
@@ -248,6 +249,66 @@ describe.skipIf(!PROOF)("the link for several people on PostgreSQL", () => {
     }
     discardRevocations(defaultRevocations(root));
   }, 120_000);
+
+  // Before any other: only the first invite of all marks it.
+  it(
+    "marks, the first one of all, since when whoever arrives may read",
+    async () => {
+      const summaries = new ChannelSummaries(pool, undefined);
+      const { updatedAt: before } = await summaries.edit(
+        FIXTURE.owner,
+        FIXTURE.general,
+        "Antes de todos",
+        null
+      );
+      const at = (before ?? 0) + 1;
+      const first = await link({}, at);
+      expect(first.summaryFloor).toBe(at);
+      await expect(historyLimit(pool)).resolves.toBe(at);
+      const { person } = await joined(first.code);
+      const read = async (): Promise<string> => {
+        const { text } = await summaries.read(person.id, FIXTURE.general);
+        return text;
+      };
+      await expect(read()).resolves.toBe("");
+      await summaries.edit(FIXTURE.owner, FIXTURE.general, "Depois", before);
+      await expect(read()).resolves.toBe("Depois");
+      // One in its place moves nothing.
+      const second = await link({}, at + 1);
+      expect(second.summaryFloor).toBeUndefined();
+      await expect(historyLimit(pool)).resolves.toBe(at);
+    },
+    LATE
+  );
+
+  it(
+    "ends what else was made for the address of whoever comes in by it",
+    async () => {
+      const [email, other] = [address(), address()];
+      const old = Date.now() - 2 * WEEK;
+      const [theirs, another] = [
+        await admin.createInvite(FIXTURE.owner, { email, role: "member" }, old),
+        await admin.createInvite(
+          FIXTURE.owner,
+          { email: other, role: "member" },
+          old
+        ),
+      ];
+      const { code } = await link();
+      await joined(code, email);
+      const { rows } = await pool.query<{ hash: string }>(
+        "SELECT hash FROM invites WHERE hash = ANY($1) AND revoked_at IS NULL",
+        [[theirs.id, another.id]]
+      );
+      expect(rows).toStrictEqual([{ hash: another.id }]);
+      const { rows: said } = await pool.query<{ reason: string }>(
+        "SELECT detail::jsonb->>'reason' AS reason FROM activity WHERE kind = 'invite.revoked' AND target = $1",
+        [theirs.id]
+      );
+      expect(said).toStrictEqual([{ reason: "address-in-use" }]);
+    },
+    LATE
+  );
 
   it(
     "lets two people in, each with an account they come back to with a code",
