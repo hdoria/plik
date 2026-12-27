@@ -568,8 +568,10 @@ describe.each(ANSWERS)("The keyboard on $what", ({ asks, at, before }) => {
     await before?.();
     await focus(at());
     await press("Enter");
+    // Off while the answer was on its way, the buttons are on again.
+    await change(noop);
     await press("Enter", { repeat: true });
-    await press("Enter", { repeat: true });
+    await change(noop);
     expect(answered()).toStrictEqual(["one"]);
     // The board is still under it, and opens nothing either.
     expect(panel().querySelector(".bd-box")).not.toBeNull();
@@ -622,6 +624,17 @@ describe("Where the keyboard is", () => {
       tellInbox();
       tellReply("two");
     });
+    expect(active().className).toContain("bd-box");
+  });
+
+  it("goes from an approval to the question that comes next", async () => {
+    await open({
+      approvals: [approval("one")],
+      questions: [question("two", { decisions: DECISIONS })],
+    });
+    await focus(button(approve()));
+    await press("Enter");
+    expect(options()).not.toHaveLength(0);
     expect(active().className).toContain("bd-box");
   });
 
