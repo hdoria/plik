@@ -23,10 +23,12 @@ Como a área guarda contas que outras pessoas abriram, **controlar é mais restr
 
 | Quem | Pede trabalho nela | Vê a tela | Assume o controle |
 | --- | --- | --- | --- |
-| Dono e administradores | Sim | Sempre | Sempre |
-| Quem criou o agente | Sim | Sempre | Sempre |
-| Quem pediu o trabalho em andamento | Sim | Enquanto ele dura | Não |
+| Dono e administradores | Sim | Sim, menos com outra pessoa no controle | Sim |
+| Quem criou o agente | Sim | Sim, menos com outra pessoa no controle | Sim |
+| Quem pediu o trabalho em andamento | Sim | Enquanto ele dura, menos com alguém no controle | Não |
 | As outras | Não | Não | Não |
+
+**Com alguém no controle, só essa pessoa vê a tela**, porque pode haver uma senha sendo digitada. As outras veem que ela está ocupada, e com quem. Isso vale para todas as linhas da tabela, inclusive o dono.
 
 Quando precisa de uma pessoa, para entrar numa conta por exemplo, o agente só chama quem pode assumir. Se ninguém pode, ele diz isso.
 
@@ -37,7 +39,7 @@ Consequências, que a tela precisa dizer a quem vai entrar numa conta:
 - **Quem pede trabalho ao agente faz ele agir com as contas abertas ali**, mesmo sem poder assumir. Uma conta pessoal não deve ser aberta num agente que outras pessoas usam.
 - **Dono, administradores e quem criou o agente veem a tela** enquanto ele trabalha para outra pessoa, mesmo que o pedido tenha vindo de uma conversa privada. Isso é mais do que veem hoje, porque não entram em conversas privadas alheias. Quem criou o agente pode ser um membro comum. O aviso antes do primeiro uso diz isso e dá o nome de quem criou o agente. **A própria tela mostra quem está assistindo naquele momento**, e cada vez que alguém assiste ou assume entra no histórico da equipe.
 
-**Quem perde o acesso** (removido, suspenso, sem a permissão ou sem ver o agente) para de ver e de controlar na hora. As contas que essa pessoa abriu **continuam na área**, porque são do agente. O PopOS não consegue sair delas no site. A tela de remoção lembra disso e oferece apagar a área.
+**Quem perde o acesso** (removido, suspenso, sem a permissão ou sem ver o agente) para de ver e de controlar na hora. Se estava no controle, ele [termina](#quando-o-controle-termina) e a tela fica escondida. As contas que essa pessoa abriu **continuam na área**, porque são do agente. O PopOS não consegue sair delas no site. A tela de remoção lembra disso e oferece apagar a área.
 
 **Apagar** é do dono, dos administradores e de quem criou o agente. Apaga tudo: arquivos, logins e programas abertos. Arquivar o agente fecha a área, e excluí-lo apaga. Se o executor está desconectado, o pedido fica na fila, e a tela diz que ainda não foi apagado.
 
@@ -49,14 +51,14 @@ A segunda resposta espera a vez, por ordem de chegada e por até 10 minutos. A c
 
 Entre uma resposta e outra, nesta ordem:
 
-1. A internet fecha. A seguinte só começa depois que o elo confirma o fim da saída, como no ADR 0016. Uma aprovação nunca passa adiante.
+1. A internet fecha, tenha sido aberta pela resposta ou por alguém no controle. A seguinte só começa depois que o elo confirma o fim da saída, como no ADR 0016. Uma aprovação nunca passa adiante.
 2. Quem pediu a anterior deixa de ver a tela.
 3. **Se quem usou a tela por último não é quem pede agora, todos os programas são fechados** e a área de transferência é esvaziada. Eles têm até 15 segundos para isso, e o que não foi salvo se perde. A tela começa vazia.
 4. Se é a mesma pessoa, na mesma conversa, as janelas continuam abertas, para que ela possa seguir o trabalho.
 
 **Assumir o controle conta como usar.** Se a Ana pede algo, um administrador assume, abre uma conta e devolve, o próximo pedido da Ana começa com a tela vazia. Senão ela veria o que o administrador deixou aberto. Se foi durante uma resposta que alguém assumiu e devolveu, ela continua com a tela como está, e quem devolve é avisado de que quem pediu o trabalho vai ver.
 
-Também vale o item 3 quando o pedido vem de outra conversa ou quando a tela está escondida porque alguém saiu sem devolver.
+Também vale o item 3 quando o pedido vem de outra conversa ou quando a tela está escondida porque o controle terminou sem que a pessoa devolvesse.
 
 O que passa de uma pessoa à outra são os arquivos e os logins, que são do agente. A tela avisa isso no primeiro uso.
 
@@ -75,17 +77,21 @@ Se nenhuma está parada, a resposta entra na espera descrita acima, e ouve a mes
 | O que acontece | O que o PopOS faz |
 | --- | --- |
 | O executor está desconectado | O agente responde que a área está fora do ar. Nada se abre em outro |
-| O executor voltou sem a pasta, por uma reinstalação, por exemplo | O servidor sabe o número da última cópia e vê que ela falta ou é mais antiga. A área não abre, e quem pode assumir é avisado |
+| O executor voltou sem a pasta, ou com uma mais antiga, por uma reinstalação, por exemplo | O servidor sabe o número da última cópia e vê a diferença. A área não abre até quem pode apagá-la confirmar |
+| A pasta do executor é mais nova que o número do servidor | Acontece quando o servidor para antes de anotar a última cópia. Só o elo grava ali, então ela vale, e o servidor anota o número. A exceção é a linha seguinte |
+| O banco foi restaurado de um backup | Nenhuma área abre até o executor ser conectado de novo e quem pode apagá-la confirmar, qualquer que seja o número. A tela diz se o executor ainda tem a pasta, de quando ela é e se é mais nova que o backup. A pessoa escolhe entre usar essa pasta, com os logins que estão nela, e começar vazia, o que a apaga |
 | Alguém decide seguir em outro executor, ou sem a pasta | Quem pode apagar a área confirma, numa tela que diz que ela começa vazia. Apagar a antiga fica na fila até aquele executor voltar |
 | Um administrador remove o executor do PopOS | A tela lista os agentes que perdem a área. Com ele conectado, as pastas são apagadas antes. Sem ele, a tela diz que elas continuam naquela máquina e como apagá-las lá |
+
+Uma pasta só é oferecida à instalação e ao agente que a gravaram.
 
 **O PopOS nunca abre uma área vazia no lugar de outra sem alguém confirmar.** Levar a pasta de um executor para outro fica para depois.
 
 ## A caixa
 
-A área roda num tipo próprio de caixa, `desk`, com as regras da caixa de código: sem rede, sistema só de leitura, sem privilégios, com limite de memória, processador e processos, e conferida pela sonda antes de cada uso. As provas de que a caixa de código volta vazia continuam valendo para ela. A `desk` tem provas próprias: a pasta de um agente nunca aparece na caixa de outro, e, quando duas pessoas pedem ao mesmo agente, a segunda não começa antes de a internet da primeira fechar nem vê o que a primeira tinha na tela. O mesmo vale para quem pede de novo depois que outra pessoa esteve no controle. Três diferenças:
+A área roda num tipo próprio de caixa, `desk`, com as regras da caixa de código: sem rede, sistema só de leitura, sem privilégios, com limite de memória, processador e processos, e conferida pela sonda antes de cada uso. As provas de que a caixa de código volta vazia continuam valendo para ela. A `desk` tem provas próprias: a pasta de um agente nunca aparece na caixa de outro, e, quando duas pessoas pedem ao mesmo agente, a segunda não começa antes de a internet da primeira fechar nem vê o que a primeira tinha na tela. O mesmo vale para quem pede de novo depois que outra pessoa esteve no controle. Também são provados os fins do controle: por falta de sinal, por perda de acesso, por área fechada e por reinício, a internet da pessoa fecha, e nem a resposta em andamento nem quem assistia vê a tela que ela deixou. Três diferenças:
 
-- **Dura mais que uma resposta.** A pessoa entra numa conta entre uma resposta e outra. A área fecha depois de 15 minutos sem ninguém ver nem o agente agir, e em 12 horas de qualquer modo. Um reinício do servidor também a fecha.
+- **Dura mais que uma resposta.** A pessoa entra numa conta entre uma resposta e outra. A área fecha depois de 15 minutos sem ninguém ver nem o agente agir, e em 12 horas de qualquer modo, mesmo com alguém no controle. Quando o servidor reinicia ou o elo perde o contato com ele, o elo guarda a pasta e fecha a área. Fechar encerra a internet, o controle e a resposta em andamento.
 - **Guarda uma parte da pasta.** A caixa continua sem volume, porque uma pasta montada passaria de um agente ao outro por engano de configuração, e a sonda a recusa. O elo entrega o pacote guardado daquele agente ao abrir e recebe outro depois. A seção [A pasta guardada](#a-pasta-guardada) diz o que entra e como é gravado.
 - **Só executa o que está numa lista.** É a seção seguinte.
 
@@ -117,13 +123,13 @@ Um documento malicioso guardado ali continua sendo malicioso quando alguém o ab
 
 **Como é gravada:**
 
-- **Quando:** ao fechar, ao fim de cada resposta, quando a pessoa devolve o controle e a cada 10 minutos de uso. Ao fechar, os programas têm até 15 segundos para terminar antes. Nas outras vezes eles ficam parados enquanto a cópia é feita, para que ela seja de um momento só. Ainda assim, um arquivo que estava sendo salvo pode ficar pela metade, como numa queda de luz.
+- **Quando:** ao fechar, ao fim de cada resposta, quando o controle termina e a cada 10 minutos de uso. Ao fechar, os programas têm até 15 segundos para terminar antes. Nas outras vezes eles ficam parados enquanto a cópia é feita, para que ela seja de um momento só. Ainda assim, um arquivo que estava sendo salvo pode ficar pela metade, como numa queda de luz.
 - **A nova só substitui a anterior quando está completa.** O elo grava ao lado, confere o tamanho e o resumo que a caixa disse, garante que está no disco e só então troca de uma vez. Se algo falha no meio, vale a anterior. Cada cópia tem um número, que o servidor guarda.
 - **Tamanho:** a pasta da área tem o mesmo limite do pacote. Quando ela enche, o programa diz que não há espaço, como num disco cheio, e a tela avisa antes disso. Se mesmo assim chega um pacote maior, o elo o recusa, a cópia anterior fica, e a tela diz que as últimas mudanças não foram guardadas.
 - **Caminho:** o pacote tem um próprio entre a caixa e o elo, porque os arquivos de hoje têm no máximo 32 MB. O elo o trata como bytes e não o abre.
 - **Sem cifra.** O pacote fica legível num volume que só o elo monta. Quem é administrador daquela máquina consegue ler os arquivos e usar os logins. Cifrar com uma chave guardada ao lado não mudaria isso. Quem quer essa proteção cifra o disco da máquina.
 
-Se a caixa morre sem fechar, perde-se o que mudou desde a última cópia. O pacote fica fora do backup, como o perfil do navegador, e a restauração começa com a área vazia, com o aviso da seção anterior.
+Se a caixa morre sem fechar, perde-se o que mudou desde a última cópia. O pacote fica fora do backup, como o perfil do navegador. Depois de uma restauração, vale a regra de [em qual executor ela mora](#em-qual-executor-ela-mora).
 
 ## O canal ao vivo
 
@@ -156,16 +162,28 @@ Se a medida mostrar que a imagem por pedido é lenta demais, essa escolha volta 
 
 Valem as regras do navegador: um só no controle, um número de turno a cada troca, e o pedido de um turno que passou é recusado. O código de `src/core/browser-control.ts` serve às duas.
 
-- **Ao assumir**, o agente para na hora. Com a pessoa no controle, ele não vê nem age, e as outras pessoas veem só que a tela está ocupada, e com quem.
+- **Ao assumir**, o agente para na hora. Com a pessoa no controle, ele não vê nem age, e as outras pessoas não veem a tela.
 - **Ao devolver**, a área de transferência é esvaziada, e o agente precisa olhar de novo antes de agir.
-- **Sem sinal da pessoa por 2 minutos**, o controle termina, mas a tela não vai para o agente. Ela fica escondida até alguém que pode assumir abri-la e devolver, ou até a área fechar, porque a senha pode ter ficado à vista.
+
+### Quando o controle termina
+
+O controle termina quando a pessoa devolve, mas também sem ela querer. **Só devolver mostra a tela aos outros**, porque só aí a pessoa conferiu o que ficou nela.
+
+| Como termina | A tela | A internet que a pessoa abriu | A resposta em andamento |
+| --- | --- | --- | --- |
+| Ela devolve | Volta a quem podia vê-la | Fecha | Continua, depois de olhar de novo |
+| Fica 2 minutos sem sinal | Escondida | Fecha | Fica parada, sem ver nem agir |
+| Perde o acesso | Escondida, na hora | Fecha | Fica parada, sem ver nem agir |
+| A área fecha, por qualquer motivo, ou o servidor reinicia | Some com os programas | Fecha | Termina |
+
+**Uma tela escondida só é aberta por quem pode assumir**, ao assumir. Até lá, ninguém a vê, e quem pode assumir é avisado. Depois de conferir, essa pessoa devolve, com os programas como estão ou todos fechados. A resposta parada espera por isso até 10 minutos e então termina, dizendo que precisa de alguém. Se ninguém abre, o próximo pedido começa com a tela vazia.
 
 ## A senha
 
 | Caminho | O que o segura |
 | --- | --- |
 | Registro e banco | O que a pessoa digita vai pela linha das mãos, e o servidor não a grava nem a põe em erro |
-| Modelo, enquanto a pessoa está no controle | O agente não recebe imagem nem texto da tela |
+| Modelo, com a pessoa no controle ou a tela escondida | O agente não recebe imagem nem texto da tela |
 | Modelo, depois de devolver, por texto | Um campo de senha não tem o conteúdo lido |
 | Modelo, depois de devolver, por imagem | A janela que tem um campo de senha não é mostrada ao agente |
 
@@ -177,24 +195,37 @@ A primeira versão do uso pelo agente é **só por texto**: ele lê a janela pel
 
 Este é o maior risco do desenho. No ADR 0016 a caixa termina com a resposta e não guarda nada, então um arquivo malicioso só alcança o que veio na mensagem. Aqui há contas abertas.
 
-**A regra:** sem aprovação, a área não tem internet. Uma aprovação a abre até a resposta terminar. Quem assume o controle pode abri-la para si, até devolver, porque sem internet não dá para entrar em conta nenhuma. A rede interna fica sempre fechada.
+**A regra:** sem aprovação, a área não tem internet. Ela só se abre de dois jeitos, e cada um vale só para quem o recebeu. A rede interna fica fechada nos dois.
 
-**O sim cobre tudo o que o agente fizer naquela resposta**, inclusive enviar, publicar e apagar com as contas abertas. O servidor não consegue segurar cada envio de um programa qualquer, e o cartão de aprovação diz isso com essas palavras. Ele diz também que o sim **alcança o que ficou guardado de outras respostas**. No computador que roda código, só pode sair o que entrou naquela.
+|  | A resposta | A pessoa no controle |
+| --- | --- | --- |
+| Quem abre | Quem pediu, aprovando o cartão | A própria pessoa, porque sem internet não dá para entrar em conta nenhuma |
+| Fecha | Quando a resposta termina, por qualquer motivo | Quando o controle termina, por qualquer motivo |
+
+**As duas nunca ficam abertas juntas, e nenhuma passa para a outra:**
+
+- Quando alguém assume, a internet da resposta fecha. A pessoa começa sem internet, mesmo que a resposta tivesse aprovação, e decide se abre a sua.
+- Quando o controle termina, a da pessoa fecha, e nada acontece na área até o elo confirmar isso. Se ele não confirma, a área fecha.
+- Se a pessoa devolveu, a resposta que já tinha aprovação volta a ter internet, numa saída nova. A que não tinha continua sem, e precisa pedir.
+- Se a tela ficou escondida, a internet da resposta também continua fechada até alguém devolver.
+
+**O sim cobre tudo o que o agente fizer naquela resposta**, inclusive enviar, publicar e apagar com as contas abertas. O servidor não consegue segurar cada envio de um programa qualquer, e o cartão de aprovação diz isso com essas palavras. Se alguém assume, entra numa conta e devolve, a aprovação da resposta alcança também essa conta, e a tela de devolver avisa. O cartão diz também que o sim **alcança o que ficou guardado de outras respostas**. No computador que roda código, só pode sair o que entrou naquela.
 
 | O que segura | O que não segura |
 | --- | --- |
-| Fora da resposta aprovada, nada sai | Durante ela, um texto lido na tela pode convencer o agente a agir com uma conta aberta |
+| Sem uma resposta aprovada nem uma pessoa que abriu a internet para si, nada sai | Durante a resposta aprovada, um texto lido na tela pode convencer o agente a agir com uma conta aberta |
+| Com a pessoa no controle, o agente não age, e a internet fecha quando o controle termina | Enquanto a dela está aberta, o que já estava na área pode sair: um programa tomado por um arquivo não espera o agente. A tela avisa antes de abrir |
 | A resposta que usa a área não lê wiki, documentos, memórias nem serviços conectados, então isso não vaza por ela | O que está na área pode vazar: arquivos e conteúdo das contas |
 | Um arquivo baixado não é executado, e a imagem não tem interpretador para ele | Uma falha num programa da área pode ser explorada por um arquivo ou uma página |
 | Configuração, início automático e extensões não voltam. Apagar a área volta ao começo | Até apagar, um arquivo malicioso continua na pasta, e as contas continuam abertas |
-| A pessoa vê ao vivo e pode parar a resposta | Só se estiver olhando |
+| Quem pode ver a tela acompanha ao vivo, e quem pediu pode parar a resposta | Só se estiver olhando |
 | A instalação pode limitar os [destinos](../postgres-destinations.md) | A lista vem desligada |
 
 Cliques em botões que dizem enviar, pagar, publicar ou apagar pedem aprovação, como no Tucano. É uma ajuda contra engano, **não uma trava**: a palavra do botão pode mentir.
 
 Rotina e resposta que ninguém pediu não usam a área.
 
-**A área só pode ser ligada com internet depois de um teste de ataque independente**, que inclua as contas abertas, o que volta com a pasta guardada, os interpretadores que um arquivo poderia alcançar e duas pessoas usando o mesmo agente.
+**A área só pode ser ligada com internet depois de um teste de ataque independente**, que inclua as contas abertas, o que volta com a pasta guardada, os interpretadores que um arquivo poderia alcançar, duas pessoas usando o mesmo agente e cada jeito de o controle terminar, com a internet da pessoa aberta e uma senha à vista.
 
 **O Chrome só entra na área depois da #529 e desse teste.** Ele precisa de um perfil de seccomp próprio e, dentro da área, não passa pela trava de envios do ADR 0017. Para trabalho num site, o navegador dos agentes continua sendo o caminho recomendado.
 
