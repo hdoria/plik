@@ -2,7 +2,7 @@
 // The messages and the field are the same as everywhere; around them, who is here, who reads it, the
 // group's routines, and the replies to one message on the side. Its sheets: the group's settings, who
 // is in it, leaving it (and who looks after it next) and setting it aside.
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { L, tagOf } from '../../../../../shared/lang'
 import { onPostgres, serves } from '../../../served'
 import { useChoice, useNextKeeper, usePeopleChoice, useSwitch, useText } from '../../../channel-choice'
@@ -11,6 +11,7 @@ import {
   canEditChannel,
   channelTitle,
   conversationIndex,
+  getState,
   keepsChannel,
   leaveChannel,
   loadThread,
@@ -57,6 +58,21 @@ export function GroupTalk({ id, focus }: { id: string; focus?: string }): ReactN
   const thread = useStore((s) => (s.panel?.kind === 'thread' ? s.panel.id : undefined))
   const [side, setSide] = useState(true)
   const [sheet, setSheet] = useState<SheetKind>(null)
+  // Opened on a message from before what's here, from the search or a link: the list asks for it, as in Completo.
+  const further = focus !== undefined && !timeline.some((m) => m.id === focus)
+  // The replies of a message from further back open when it comes. Once it isn't looked for any more they don't: they
+  // would open over what the person went on to read.
+  const dropReplies = useCallback(() => {
+    const now = getState()
+    if (now.panel?.kind === 'thread' && !messageById(now, now.panel.id, id)) {
+      openPanel(null)
+    }
+  }, [id])
+  useEffect(() => {
+    if (focus !== undefined && focus !== thread) {
+      dropReplies()
+    }
+  }, [focus, thread, dropReplies])
   const calledOnly = useStore(mentionsOnly) // with more than one person, a colleague acts only when @'d
   const count = useStore((s) => (s.messages[id] ?? []).length)
   useEffect(() => markRead(id), [id, count])
@@ -129,7 +145,7 @@ export function GroupTalk({ id, focus }: { id: string; focus?: string }): ReactN
             keeper && conv.people && conv.keptAt && <KeeperBanner conv={conv} onPass={() => setSheet('pass')} />
           )}
           <div className="lv-chat__body">
-            <MessageList messages={timeline} replies={replies} conversationId={id} focus={focus} empty={false} />
+            <MessageList messages={timeline} replies={replies} conversationId={id} focus={focus} focusKey={state.chosenAt} further={further} onMissed={dropReplies} empty={false} />
           </div>
           {!conv.archived && (
             <div className="lv-chat__compose lvt-compose">

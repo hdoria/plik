@@ -554,7 +554,8 @@ const NOBODY = new Set<string>()
 // `older`: there's more before the first message, loaded as the scroll gets near the top.
 // `focus` / `focusKey`: bring one message into view and flash it, and again every time the key changes
 // (pressing the same drawer row twice moves again instead of doing nothing). `further`: that message is not here, and has
-// to be asked for. `bare`: with nothing in it, it says nothing.
+// to be asked for. `onMissed`: it is not coming, because they went elsewhere or the answer came without it. `bare`: with
+// nothing in it, it says nothing.
 // An empty group with more than one person here (one rule, the same the field's hint and placeholder say):
 // who is in it, and that an agent acts only when called with @, its answer in a thread (in the Leve, right
 // below the message; between two people, in the conversation itself). In the Leve's words: colleagues, groups.
@@ -605,13 +606,13 @@ const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id 
 // How far down its list a row is. Not down the window: the whole page rises a few pixels as it opens.
 const downIn = (list: HTMLElement, row: HTMLElement): number => row.getBoundingClientRect().top - list.getBoundingClientRect().top
 
-type MessageListProps = { bare?: boolean; rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; further?: boolean; lead?: ReactNode; threadOpen?: string }
+type MessageListProps = { bare?: boolean; rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; further?: boolean; onMissed?: () => void; lead?: ReactNode; threadOpen?: string }
 
 export function MessageList(props: MessageListProps): ReactNode {
   return <ConversationRows key={props.conversationId} {...props} />
 }
 
-function ConversationRows({ bare, rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, further, lead, threadOpen }: MessageListProps): ReactNode {
+function ConversationRows({ bare, rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, further, onMissed, lead, threadOpen }: MessageListProps): ReactNode {
   // An answer sent from a decisions card shows on the card, not again as a message (Decisions.asShown).
   const everything = useStore((s) => messagesIn(s, conversationId)) // a list: the store compares a Map as always equal
   const messages = useMemo(() => asShown(all, cardAnswers(everything)), [all, everything])
@@ -677,6 +678,12 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   })
   const filled = messages.length > 0
   const { gone: focusGone, leave: leaveFocus, looking: seeking } = useSought(ref, { conversationId, drawn: filled, id: further ? focus : undefined, mine, chosenAt: focusKey })
+  const missed = further === true && !seeking
+  useEffect(() => {
+    if (missed) {
+      onMissed?.()
+    }
+  }, [missed, onMissed])
   const toEnd = useCallback((): void => {
     leaveFocus()
     cancelAnimationFrame(holding.current)
