@@ -37,6 +37,10 @@ function linesOf(text: string): Line[] {
       (!quoted && (letter === "\n" || letter === "\r"))
     ) {
       if (text.slice(start, at).trim() !== "") {
+        // With no comma in the line, one before a space is of the columns too.
+        if (line.all.has(";") && !line.all.has(",")) {
+          line.plain.add(";");
+        }
         lines.push(line);
       }
       line = { all: new Set(), plain: new Set() };
@@ -64,8 +68,9 @@ export function csvSeparator(text: string): Separator {
   if (first === -1 || lines[first]?.plain.has(",") === true) {
     return ",";
   }
-  const [semicolons, commas] = [linesWith(lines, ";"), linesWith(lines, ",")];
-  return semicolons * 2 > lines.length - first && semicolons >= commas
+  const table = lines.slice(first);
+  const semicolons = linesWith(table, ";");
+  return semicolons * 2 > table.length && semicolons >= linesWith(lines, ",")
     ? ";"
     : ",";
 }

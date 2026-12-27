@@ -221,6 +221,14 @@ const SEMICOLONS: [string, string, string[][]][] = [
       ["Caio", "9,90", "pago"],
     ],
   ],
+  [
+    "with a space after each",
+    "Nome; Cidade; Valor\nAna; Recife; 10,50",
+    [
+      ["Nome", " Cidade", " Valor"],
+      ["Ana", " Recife", " 10,50"],
+    ],
+  ],
   // Of a longer file, only the start tells.
   [
     "above a long text",
@@ -300,6 +308,11 @@ const COMMAS: [string, string, string[][]][] = [
     ],
   ],
   ["of one column", "Nome\nAna", [["Nome"], ["Ana"]]],
+  [
+    "of text, with a semicolon in few of its lines",
+    "Notas, metas; prazos\nVendas;compras\nFim\nFim",
+    [["Notas", " metas; prazos"], ["Vendas;compras"], ["Fim"], ["Fim"]],
+  ],
   [
     "of one column, with semicolons in it",
     'Contato\na@example.com;b@example.com\n"Ana, Bia"\nc@example.com',
