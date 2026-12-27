@@ -11,6 +11,7 @@ import { knowledgeFor } from "./agent-knowledge";
 import { activeAgent, ownerIdIn, presentPerson } from "./agents";
 import { conversationAt } from "./chat";
 import { availableServices } from "./connector-use";
+import type { Service } from "./connector-use";
 import { blockedPlace } from "./destinations";
 import { Refusal } from "./refusal";
 import { canManageRoutine, routinesFor } from "./routines";
@@ -37,17 +38,22 @@ const gone = (): never => {
   throw new Refusal(L("core.index.thatRoutineNoLongerExists"));
 };
 
-// Whether a run gets anything from a service: not without a tool that only reads, nor from an address the team blocks
-// (ConnectorUse.serve).
-const givesSomething = async (
+// What a run gets from a service: nothing from an address the team blocks (ConnectorUse.serve), something to look up
+// with a tool that only reads, and a change to ask for with any other, where the agent may write.
+const givenBy = async (
   c: PoolClient,
-  { id, origin }: { id: string; origin: string }
-): Promise<boolean> => {
-  const { rows } = await c.query(
-    "SELECT 1 FROM connector_tools WHERE connector_id = $1 AND reads LIMIT 1",
-    [id]
+  { level, row }: Service
+): Promise<{ changes: boolean; reads: boolean }> => {
+  const { rows } = await c.query<{ reads: boolean }>(
+    "SELECT DISTINCT reads FROM connector_tools WHERE connector_id = $1",
+    [row.id]
   );
-  return rows.length > 0 && (await blockedPlace(c, origin)) === undefined;
+  const open =
+    rows.length > 0 && (await blockedPlace(c, row.origin)) === undefined;
+  return {
+    changes: open && level === "write" && rows.some((tool) => !tool.reads),
+    reads: open && rows.some((tool) => tool.reads),
+  };
 };
 
 async function sourcesOf(
@@ -56,8 +62,13 @@ async function sourcesOf(
   id: string
 ): Promise<RoutineSources> {
   const seen = await routinesFor(c, viewerId);
-  const { agentId, conversationId, owner, scope } =
-    seen.find((r) => r.id === id) ?? gone();
+  const {
+    agentId,
+    conversationId,
+    name: called,
+    owner,
+    scope,
+  } = seen.find((r) => r.id === id) ?? gone();
   const viewer = (await presentPerson(c, viewerId)) ?? gone();
   const agent = (await activeAgent(c, agentId)) ?? gone();
   const conversation = (await conversationAt(c, conversationId)) ?? gone();
@@ -79,7 +90,7 @@ async function sourcesOf(
     agent,
     conversation,
     person: writer,
-    routine: { id, owner: writer.id, scope: scope ?? "me" },
+    routine: { id, name: called, owner: writer.id, scope: scope ?? "me" },
   };
   const knowledge = await knowledgeFor(c, run, false, []);
   const offered: readonly ReadTool[] = knowledge?.offered ?? [];
@@ -87,20 +98,28 @@ async function sourcesOf(
     offered.includes(tool) ? [kind] : []
   );
   const services: string[] = [];
-  for (const { name, row } of await availableServices(c, run)) {
+  let asks = false;
+  for (const service of await availableServices(c, run)) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- one connection, and a handful of services
-    if (await givesSomething(c, row)) {
-      services.push(name);
+    const { changes, reads } = await givenBy(c, service);
+    asks ||= changes;
+    if (reads) {
+      services.push(service.name);
     }
   }
+  const changes = asks ? { changes: true as const } : {};
   if (services.length === 0) {
-    return { kinds };
+    return { kinds, ...changes };
   }
   // A service's name goes to whoever already reads it: the administrators, who see every connector, and the person the
   // routine runs for, who sees the one an answer of theirs is using (reply-steps.ts). Anyone else in the channel reads
   // only that there is one, as an agent's note there names none.
   const named = isAdmin(viewer) || viewer.id === writer.id;
-  return { kinds: [...kinds, "services"], ...(named ? { services } : {}) };
+  return {
+    kinds: [...kinds, "services"],
+    ...changes,
+    ...(named ? { services } : {}),
+  };
 }
 
 export const routineSources = async (

@@ -72,7 +72,8 @@ function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: s
     case 'connector.action': {
       const what = L('ui.teamHistory.serviceAction', { agent: d.agent, name, outcome: d.outcome, tool: d.tool })
       const how = d.edited === '' ? what : L('ui.teamHistory.withOwnWords', { what })
-      return d.before === '' ? how : L('ui.teamHistory.cameBefore', { before: d.before, what: how })
+      const from = d.routine === '' ? how : L('ui.teamHistory.fromRoutine', { what: how })
+      return d.before === '' ? from : L('ui.teamHistory.cameBefore', { before: d.before, what: from })
     }
     default: {
       return L('ui.teamHistory.serviceAccess', { agent: d.agent, level: d.level, name })

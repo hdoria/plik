@@ -269,22 +269,35 @@ const notMade = (told: readonly string[], some: boolean): string[] => {
   return missed.includes(rest) ? [rest] : missed;
 };
 
-// What a routine's run says instead of the note below: whatever kept it from being made, a run is offered nothing that
-// someone would approve, and nobody is there to ask for it again. A file needs no approval: the next run may make it.
+// Why a run asks for no change in a service at all (MayAsk, routine-requests.ts).
+const CANT_ASK: Readonly<Record<string, string>> = {
+  others: "shared.toolApprovals.routineAskOthers",
+  waits: "shared.toolApprovals.routineAskWaits",
+};
+
+// What a routine's run says instead of the note below: nobody is there to ask for it again. A file needs no approval and
+// a change in a service may wait for one (`mayAsk`), so the next run may get them. Nothing else is for a routine.
 // `some` as below.
 export const routineRunNote = (
-  { called }: ProposalRefusal,
-  some = false
+  { called, why }: ProposalRefusal,
+  some = false,
+  mayAsk?: "others" | "waits" | "yes"
 ): string => {
   const told = called.filter((name) => name !== "remember");
   const said =
     told.length > 0
       ? notMade(told, some)
       : ["shared.toolApprovals.nothingKept"];
-  const onlyFile = told.length > 0 && told.every((name) => name === FILE_TOOL);
-  const next = onlyFile
-    ? "core.agentNotes.routineRunsAgain"
-    : "shared.toolApprovals.notMadeInRoutine";
+  const only = (tool: string): boolean =>
+    told.length > 0 && told.every((name) => name === tool);
+  let next = "shared.toolApprovals.notMadeInRoutine";
+  if (only(FILE_TOOL)) {
+    next = "core.agentNotes.routineRunsAgain";
+  } else if (only("service_propose") && mayAsk !== undefined) {
+    next =
+      CANT_ASK[mayAsk] ??
+      (why === "blocked" ? WHY.blocked : "core.agentNotes.routineRunsAgain");
+  }
   return [...new Set(said), next].map((key) => L(key)).join(" ");
 };
 

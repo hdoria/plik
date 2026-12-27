@@ -145,7 +145,7 @@ test('says that the words of a proposal were changed before it was approved', as
 test('says what may have run or been read before what an agent asked of a service', async () => {
   const call = { ...entry, detail: { agent: 'Desk', name: 'Tracker', outcome: 'refused', tool: 'create_issue' }, id: 'call', kind: 'connector.action', target: 'c1' }
   const after = (before: string, more: object = {}): ActivityEntry => ({ ...call, detail: { ...call.detail, ...more, before }, id: `${before}-${Object.keys(more).length}` })
-  activity.mockResolvedValueOnce([call, after('code'), after('reading'), after('both'), after('both', { edited: 'yes' })])
+  activity.mockResolvedValueOnce([call, after('code'), after('reading'), after('both'), after('both', { edited: 'yes' }), after('both', { edited: 'yes', routine: 'yes' }), { ...call, detail: { ...call.detail, routine: 'yes' }, id: 'routine' }])
   await open()
   const what = L('ui.teamHistory.serviceAction', { agent: 'Desk', name: 'Tracker', outcome: 'refused', tool: 'create_issue' })
   const said = rows().map((r) => r.textContent ?? '')
@@ -155,7 +155,11 @@ test('says what may have run or been read before what an agent asked of a servic
   expect(said[2]).toContain(`${what} (um agente pode ter lido um arquivo, um documento, uma página da web ou um serviço conectado antes do pedido)`)
   const both = '(um agente pode ter rodado código e lido arquivos, documentos, páginas da web ou um serviço conectado antes do pedido)'
   expect(said[3]).toContain(`${what} ${both}`)
-  expect(said[4]).toContain(`${L('ui.teamHistory.withOwnWords', { what })} ${both}`)
+  const reworded = L('ui.teamHistory.withOwnWords', { what })
+  expect(said[4]).toContain(`${reworded} ${both}`)
+  // And that nobody asked on the spot: a routine did.
+  expect(said[5]).toContain(`${reworded} (pedido de uma rotina) ${both}`)
+  expect(said[6]).toContain(`${what} (pedido de uma rotina)`)
 })
 
 test('says which agent proposed what somebody approved, by what it was', async () => {

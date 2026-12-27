@@ -138,7 +138,7 @@ Uma nova tentativa de uma resposta não usa serviços, porque poderia repetir um
 
 **Desde 25/12/2026, uma rotina lê serviços sozinha.** Antes ela não usava nenhum, porque não há quem peça na hora. A [tarefa 155](https://github.com/hdoria/popos/issues/155) pede essa leitura: sem ela, uma rotina como "resuma os chamados abertos toda segunda" não funciona. Agora quem salvou a rotina responde pelo pedido, e o servidor confere essa pessoa a cada execução.
 
-- **Só leitura.** Mesmo que o agente possa escrever no serviço, a rotina não recebe `service_propose`, e o servidor recusa se ela vier mesmo assim. Nenhum pedido fica esperando: ninguém está ali para ler os argumentos.
+- **Só leitura, e um pedido para o resto.** Nada que altera roda durante a execução. [O que ela quer mudar](#o-que-uma-rotina-pede) espera a aprovação de quem a salvou por último.
 - **Duas pessoas.** Numa rotina de canal, quem salvou por último escreveu o pedido, e quem clica em Rodar agora é por quem ela roda. As duas precisam ter acesso, como na [leitura da wiki e das pastas](0006-leitura-pelos-agentes.md#acesso). Se quem escreveu não pode mais rodar a rotina, nenhum serviço é oferecido nem lido, e o que já foi lido não é publicado. Desligar a rotina, mudar o pedido, o agente ou o canal, ou outra pessoa salvá-la [encerra a execução em curso](../postgres-routines.md#changed-while-it-runs): ela não lê mais nada, não publica e não pode ser tentada de novo. Assim ninguém passa a responder por um pedido que não escreveu.
 - **Uma execução não herda o acesso nem as leituras de outra.** O acesso é lido de novo em cada uma, antes de cada leitura e antes de publicar.
 - **O resto é igual a qualquer resposta:** uma fonte, os mesmos limites e, num canal, só enquanto todos os que o leem veem o agente.
@@ -149,6 +149,17 @@ Fica o risco descrito em [texto do serviço e vazamento](#texto-do-serviço-e-va
 - **Na mensagem publicada.** Ele influencia o que o agente escreve, com os links que estiverem ali, e quem lê pode não saber de onde aquilo veio.
 
 **O que uma execução publica não vai para a seguinte.** A resposta sai numa conversa embaixo do pedido da rotina, e do canal só são levadas as mensagens de fora dessas conversas. Numa conversa particular, a rotina não leva mensagem anterior nenhuma, nem as notas ou o resumo. A execução seguinte também não acha aquela conversa: a [busca](../postgres-agents.md#looking-up-an-earlier-thread) só encontra as que uma pessoa abriu.
+
+### O que uma rotina pede
+
+**Decisão de 27/12/2026** ([tarefa 155](https://github.com/hdoria/popos/issues/155)). Até aqui a rotina não pedia alteração nenhuma, porque ninguém está ali para ler os argumentos. O pedido passa a esperar por alguém, com as regras de qualquer outro: o cartão mostra exatamente o que vai, só uma pessoa decide, em até 24 horas, e ele roda uma vez.
+
+- **Quem decide é quem salvou a rotina por último**, porque responde pelo texto que gerou o pedido. Só a execução que roda para essa pessoa pede. Quando outro administrador clica em Rodar agora, a execução só lê. Se ela pedisse em nome de quem clicou, essa pessoa aprovaria algo que não escreveu. Se pedisse a quem salvou, a execução teria o acesso de uma pessoa e a decisão seria de outra, que não estava ali. Quem quiser decidir salva a rotina.
+- **Tudo é conferido de novo na hora do sim:** a pessoa ainda é quem salvou e ainda pode rodar a rotina, ela não mudou nem foi desligada, o canal inteiro vê o agente, o acesso de escrita e a ferramenta são os mesmos.
+- **Um pedido por vez.** Uma rotina de hora em hora encheria a tela de quem decide, e uma lista longa se aprova sem ler. Enquanto um espera, as execuções seguintes só leem. Na última hora do prazo, o novo toma o lugar do que espera.
+- **Só em serviço conectado, por enquanto.** Tarefa, página da wiki e documento ficam para depois.
+
+**O risco que fica** é o texto malicioso de um chamado escrever o pedido que a pessoa vai ler horas depois, fora do contexto. O cartão diz que veio de uma rotina e avisa que algo de fora pode ter sido lido antes, mas a última defesa é a pessoa que lê. Por isso "sempre permitir" continua fora, também aqui.
 
 **Um serviço que marca errado uma ferramenta** como só leitura [já ganhava leituras que alteram coisas dele mesmo](#leitura-e-escrita). Agora elas também rodam numa rotina, a cada horário, sem ninguém olhando. Conectar o serviço e dar o acesso continuam sendo decisões de quem administra.
 

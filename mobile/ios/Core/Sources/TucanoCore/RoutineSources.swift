@@ -7,12 +7,15 @@ public struct RoutineSources: Decodable, Equatable, Sendable {
     public let services: [String]? // the names of the services among them, only for whoever already reads those
     public let review: Bool // whoever saved it last can't run it any more: nothing is looked up until it is reviewed and saved
 
-    enum K: String, CodingKey { case kinds, services, review }
+    public let changes: Bool // it may also ask whoever saved it last to approve a change in a service
+
+    enum K: String, CodingKey { case kinds, services, review, changes }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         kinds = try c.decode([String].self, forKey: .kinds)
         services = c.maybe(.services)
         review = c.value(.review, false)
+        changes = c.value(.changes, false)
     }
 
     /// The page's words for it (RoutineSources.tsx), and a line under them. `locale`: the language the app is in, for
@@ -23,7 +26,8 @@ public struct RoutineSources: Decodable, Equatable, Sendable {
                 ? String(localized: "Quem salvou esta rotina por último não pode mais rodá-la. Um administrador precisa revisar e salvar.", bundle: Words.bundle)
                 : String(localized: "Você não tem mais permissão para chamar este agente aqui, e a rotina não roda sem ela.", bundle: Words.bundle))
         }
-        if kinds.isEmpty { return Said(text: String(localized: "Ela não tem nenhuma fonte para consultar sozinha.", bundle: Words.bundle)) }
+        let asks = changes ? String(localized: "Para mudar algo num serviço, ela pede a aprovação de quem a salvou por último. O acesso é conferido a cada execução e na hora da aprovação.", bundle: Words.bundle) : nil
+        if kinds.isEmpty { return Said(text: String(localized: "Ela não tem nenhuma fonte para consultar sozinha.", bundle: Words.bundle), note: asks) }
         var own: [String] = []
         for kind in kinds where kind != "services" {
             let word = Self.word(kind)
@@ -33,7 +37,7 @@ public struct RoutineSources: Decodable, Equatable, Sendable {
         var either = own.isEmpty ? [] : [own.formatted(.list(type: .and).locale(locale))]
         if kinds.contains("services") { either.append(service(locale)) }
         let list = either.formatted(.list(type: .or).locale(locale))
-        return Said(text: String(localized: "Sozinha, ela pode consultar \(list).", bundle: Words.bundle), note: String(localized: "Só lê, e o acesso é conferido a cada execução.", bundle: Words.bundle))
+        return Said(text: String(localized: "Sozinha, ela pode consultar \(list).", bundle: Words.bundle), note: asks ?? String(localized: "Só lê, e o acesso é conferido a cada execução.", bundle: Words.bundle))
     }
 
     public struct Said: Equatable, Sendable {

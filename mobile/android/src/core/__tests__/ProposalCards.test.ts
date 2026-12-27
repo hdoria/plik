@@ -126,6 +126,14 @@ describe('what a proposal shows before it is decided', () => {
     expect(at('09:00')).not.toBe(at('10:00'))
   })
 
+  test('asked for by a routine, says which one and who may approve it', () => {
+    const p = proposal('service_propose', { routine: 'Morning issues' })
+    expect(p.decidable).toBe(true)
+    expect(fields(p)).toEqual([['service', 'Mail'], ['action', 'send_message'], ['routine', 'Morning issues'], ['sent', '{\n  "to": "a@example.com"\n}']])
+    expect(cardOf(p)?.notes).toEqual(['serviceFromRoutine', 'serviceAccount', 'serviceExactly'])
+    expect(proposal('service_propose', { routine: 7 }).decidable).toBe(false)
+  })
+
   test('is named in short by its first field', () => {
     expect(Object.keys(TOOLS).map((tool) => cardOf(proposal(tool))!.brief)).toEqual([
       'launch', 'Call the printer', 'Morning news', 'Holidays', 'Holidays', 'plan.md', 'They prefer short answers', 'Mail',
@@ -207,6 +215,14 @@ describe('how a proposal ended', () => {
       'serviceRunning', 'serviceUnknown', 'serviceReconnected', 'serviceBlocked', 'serviceChanged',
     ])
     expect([ending('edit_wiki_page', 'changed'), ending('create_document', 'changed')]).toEqual(['pageChanged', 'documentChanged'])
+  })
+
+  test('of a routine that asked for it, the routine may be why nothing was sent', () => {
+    const ran = { routine: 'Morning issues' }
+    expect(['expired', 'revoked', 'done', 'refused'].map((s) => ending('service_propose', s, ran))).toEqual([
+      'routineExpired', 'routineRevoked', 'serviceDone', 'refusedSent',
+    ])
+    expect(ending('service_propose', 'revoked')).toBe('revokedSent')
   })
 
   test('one still waiting has not ended, and a way this phone does not know is said to be so', () => {

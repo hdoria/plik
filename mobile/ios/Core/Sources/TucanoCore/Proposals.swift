@@ -11,7 +11,7 @@ public enum Proposed: Hashable, Sendable {
     case editWikiPage(title: String, before: String, after: String)
     case createDocument(name: String, content: String, folder: String?, waits: Bool)
     case remember(text: String)
-    case servicePropose(service: String, call: String, sent: String, ranCode: Bool, readOutside: Bool)
+    case servicePropose(service: String, call: String, sent: String, routine: String?, ranCode: Bool, readOutside: Bool)
 }
 
 /// A field of the card: which one says what this app calls it, and the rest is the agent's.
@@ -40,7 +40,7 @@ extension String {
 /// What this app says of it before it is decided.
 public enum CardNote: Sendable {
     case channelOnlyYou, taskByAgent, taskUnassigned, taskOnlyYou, routineHere, routineOnlyYou, pageRest, pageEveryone
-    case documentNoFolder, documentWaits, documentReaders, memoryHere, serviceAccount, serviceExactly, serviceAfterCode, serviceAfterReading, serviceAfterBoth
+    case documentNoFolder, documentWaits, documentReaders, memoryHere, serviceFromRoutine, serviceAccount, serviceExactly, serviceAfterCode, serviceAfterReading, serviceAfterBoth
 }
 
 public struct ProposalCard: Hashable, Sendable {
@@ -68,6 +68,7 @@ public enum Ending: Sendable {
     case expiredCreated, expiredSaved, expiredKept, expiredSent
     case revokedCreated, revokedSaved, revokedKept, revokedSent
     case pageChanged, documentChanged, serviceChanged, serviceRunning, serviceUnknown, serviceReconnected, serviceBlocked
+    case routineExpired, routineRevoked
     case unseen // this phone can't say how
 }
 
@@ -128,6 +129,9 @@ public struct ToolProposal: Decodable, Identifiable, Hashable, Sendable {
         case ("failed", .remember): return .memoryFailed
         case ("failed", .servicePropose): return .serviceFailed
         case ("refused", _): return what.nothing(.refusedCreated, .refusedSaved, .refusedKept, .refusedSent)
+        // One that a routine asked for ends this way for other reasons too.
+        case ("expired", .servicePropose(_, _, _, .some, _, _)): return .routineExpired
+        case ("revoked", .servicePropose(_, _, _, .some, _, _)): return .routineRevoked
         case ("expired", _): return what.nothing(.expiredCreated, .expiredSaved, .expiredKept, .expiredSent)
         case ("revoked", _): return what.nothing(.revokedCreated, .revokedSaved, .revokedKept, .revokedSent)
         case ("changed", .editWikiPage): return .pageChanged
@@ -143,7 +147,7 @@ public struct ToolProposal: Decodable, Identifiable, Hashable, Sendable {
 
     /// How it ended, said away from its card: a call to a service may end minutes later, so it says which one it was.
     public func saidAway(_ words: String) -> String {
-        guard case .servicePropose(let service, let call, _, _, _) = what else { return words }
+        guard case .servicePropose(let service, let call, _, _, _, _) = what else { return words }
         return "\(service.brief), \(call.brief): \(words)"
     }
 
@@ -189,8 +193,8 @@ private extension Proposed {
             return (texts((.document, name), (.folder, folder), (.documentText, content)), (folder == nil ? [.documentNoFolder] : []) + (waits ? [.documentWaits] : []) + [.documentReaders])
         case .remember(let text):
             return (texts((.memory, text)), [.memoryHere])
-        case .servicePropose(let service, let call, let sent, let ranCode, let readOutside):
-            return (texts((.service, service), (.action, call), (.sent, sent)), [.serviceAccount, .serviceExactly] + cameBefore(ranCode: ranCode, readOutside: readOutside))
+        case .servicePropose(let service, let call, let sent, let routine, let ranCode, let readOutside):
+            return (texts((.service, service), (.action, call), (.routine, routine), (.sent, sent)), (routine == nil ? [] : [.serviceFromRoutine]) + [.serviceAccount, .serviceExactly] + cameBefore(ranCode: ranCode, readOutside: readOutside))
         }
     }
 }
@@ -268,7 +272,7 @@ private func proposed(_ tool: String, _ f: inout Fields) -> Proposed? {
     case "remember":
         return .remember(text: f.words("text"))
     case "service_propose":
-        return .servicePropose(service: f.words("service"), call: f.words("call"), sent: f.words("arguments"), ranCode: f.flag("ranCode"), readOutside: f.flag("readOutside"))
+        return .servicePropose(service: f.words("service"), call: f.words("call"), sent: f.words("arguments"), routine: f.maybe("routine"), ranCode: f.flag("ranCode"), readOutside: f.flag("readOutside"))
     default:
         return nil
     }

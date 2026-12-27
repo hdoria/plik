@@ -189,7 +189,7 @@ export const TOOL_SPECS: Record<ToolName, FunctionTool> = {
     type: 'function',
     name: 'create_routine',
     description:
-      'Proposes one routine of the person who asked: at the times they set, you answer the same request on your own, here in this conversation. Nothing runs until that person approves the proposal in the app. Each run starts from the request alone and reads by itself what you have here: one connected service, or the wiki, team documents and your skills, or earlier threads of this conversation. It has no earlier messages or files, none of their notes or personal folders, nothing you remember or looked up, and nothing another run read or answered. Use it only when they ask you for something at a later time or again and again; never more than once per answer.',
+      'Proposes one routine of the person who asked: at the times they set, you answer the same request on your own, here in this conversation. Nothing runs until that person approves it in the app. Each run starts from the request alone and reads by itself what you have here: one connected service, or the wiki, team documents and your skills, or earlier threads of this conversation. It has no earlier messages or files, none of their notes or personal folders, nothing you remember or looked up, and nothing another run read or answered. Changes in a service wait for approval. Use it only when they ask for something at a later time or again and again; never more than once per answer.',
     parameters: {
       type: 'object',
       properties: {
@@ -600,8 +600,9 @@ export type ToolProposalView = {
   | { tool: 'create_routine'; name: string; prompt: string; schedule: Schedule; channelName?: undefined; channelId?: undefined }
   // call: the service's own name for the tool. arguments: exactly what it runs with, as text. ranCode: code
   // may have run on files sent there, for this answer or for another of the conversation. readOutside: a picture, a PDF,
-  // a document, a web page or a connected service may have been read, or the web searched, for either.
-  | { tool: 'service_propose'; service: string; call: string; arguments: string; ranCode?: true; readOutside?: true; channelName?: undefined; channelId?: undefined }
+  // a document, a web page or a connected service may have been read, or the web searched, for either. routine: the one
+  // whose run asked for it, by its name then.
+  | { tool: 'service_propose'; service: string; call: string; arguments: string; ranCode?: true; readOutside?: true; routine?: string; channelName?: undefined; channelId?: undefined }
 )
 
 // The rest were approved.
@@ -619,7 +620,7 @@ function statusAt(r: ProposalRow, now: number): ProposalStatus {
 // What it would do and, once done, the channel it made.
 function proposed(r: ProposalRow, done: boolean) {
   if (r.tool === 'service_propose') {
-    return { arguments: shownArguments(r.args.arguments), call: r.args.tool, service: r.args.service, tool: r.tool, ...(r.args.edited ? { edited: r.args.edited } : {}), ...(r.args.ranCode ? { ranCode: r.args.ranCode } : {}), ...(r.args.readOutside ? { readOutside: r.args.readOutside } : {}) }
+    return { arguments: shownArguments(r.args.arguments), call: r.args.tool, service: r.args.service, tool: r.tool, ...(r.args.edited ? { edited: r.args.edited } : {}), ...(r.args.ranCode ? { ranCode: r.args.ranCode } : {}), ...(r.args.readOutside ? { readOutside: r.args.readOutside } : {}), ...(r.args.routine === undefined ? {} : { routine: r.args.routine }) }
   }
   if (r.tool === 'remember') {
     return { text: r.args.text, tool: r.tool }

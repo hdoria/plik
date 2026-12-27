@@ -1620,6 +1620,8 @@ export interface RoutineSources {
   kinds: RoutineSource[]
   // The names of those among the kinds, only for whoever already reads them.
   services?: string[]
+  // It may ask whoever saved it last to approve a change in a service.
+  changes?: true
   // Whoever saved it last can't run it any more: nothing is looked up until it is reviewed and saved.
   review?: true
 }

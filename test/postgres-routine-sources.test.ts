@@ -71,7 +71,7 @@ const offeredTo = (request?: ReplyRequest): RoutineSources => {
   const kinds = new Set((request?.tools ?? []).map((t) => kindOf(t.name)));
   const named = [
     ...(request?.instructions ?? "").matchAll(
-      /"(?<name>[^"]+)" \(read only\)/gu
+      /"(?<name>[^"]+)" \((?:read only|read, and propose changes)\)/gu
     ),
   ].map((found) => found.groups?.name ?? "");
   const order = ["wiki", "documents", "skills", "threads", "services"] as const;
@@ -528,11 +528,49 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       } finally {
         fake.tools = tools;
       }
-      await expect(told(owner, id)).resolves.toStrictEqual({ kinds: ["wiki"] });
+      // Only that it may ask for a change.
+      await expect(told(owner, id)).resolves.toStrictEqual({
+        changes: true,
+        kinds: ["wiki"],
+      });
       await connect(`Phones ${(made += 1)}`, agentId, "read");
       await expect(told(owner, id)).resolves.toStrictEqual({
+        changes: true,
         kinds: ["wiki", "services"],
         services: [`Phones ${made}`],
+      });
+    }, 60_000);
+
+    it("says that it may ask for a change only while the agent may make one", async () => {
+      const { id: agentId } = await agent("none");
+      const room = await channel(agentId);
+      const id = await save(owner, agentId, room, "channel");
+      const { tools } = fake;
+      fake.tools = [
+        ...tools,
+        {
+          description: "Opens a call",
+          inputSchema: { type: "object" },
+          name: "open_call",
+        },
+      ];
+      const name = `Desk ${(made += 1)}`;
+      try {
+        await connect(name, agentId, "read");
+      } finally {
+        fake.tools = tools;
+      }
+      const reads = { kinds: ["services"], services: [name] };
+      await expect(told(owner, id)).resolves.toStrictEqual(reads);
+      const { connections } = await connectors.list(owner);
+      await connectors.setAccess(owner, {
+        agentId,
+        id: connections.find((c) => c.name === name)?.id,
+        level: "write",
+      });
+      await expect(told(owner, id)).resolves.toStrictEqual({
+        ...reads,
+        changes: true,
       });
     }, 60_000);
 

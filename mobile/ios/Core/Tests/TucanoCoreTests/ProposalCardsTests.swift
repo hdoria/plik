@@ -156,6 +156,15 @@ struct ProposalSightTests {
         #expect(try at("09:00") != at("10:00"))
     }
 
+    @Test("asked for by a routine, says which one and who may approve it")
+    func fromRoutine() throws {
+        let p = try proposal("service_propose", #"{"routine":"Morning issues"}"#)
+        #expect(p.decidable)
+        #expect(fields(p) == [.text(.service, "Mail"), .text(.action, "send_message"), .text(.routine, "Morning issues"), .text(.sent, "{\n  \"to\": \"a@example.com\"\n}")])
+        #expect(p.card?.notes == [.serviceFromRoutine, .serviceAccount, .serviceExactly])
+        #expect(try !proposal("service_propose", #"{"routine":7}"#).decidable)
+    }
+
     @Test("is named in short by its first field")
     func brief() throws {
         #expect(try tools.map { try proposal($0.name).card?.brief } == ["launch", "Call the printer", "Morning news", "Holidays", "Holidays", "plan.md", "They prefer short answers", "Mail"])
@@ -238,6 +247,11 @@ struct ProposalEndingsTests {
         #expect(try endings("changed") == [.unseen, .unseen, .unseen, .unseen, .pageChanged, .documentChanged, .unseen, .serviceChanged])
         #expect(try ["running", "unknown", "reconnected", "blocked"].map { try proposal("service_propose", status: $0).ending } == [.serviceRunning, .serviceUnknown, .serviceReconnected, .serviceBlocked])
         #expect(try proposal("create_document", #"{"waits":true}"#, status: "done").ending == .documentDoneWaits)
+    }
+
+    @Test("of a routine that asked for it, the routine may be why nothing was sent")
+    func fromRoutine() throws {
+        #expect(try ["expired", "revoked", "done", "refused"].map { try proposal("service_propose", #"{"routine":"Morning issues"}"#, status: $0).ending } == [.routineExpired, .routineRevoked, .serviceDone, .refusedSent])
     }
 
     @Test("one still waiting has not ended, and a way this phone does not know is said to be so")

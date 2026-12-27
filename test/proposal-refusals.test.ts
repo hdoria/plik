@@ -321,8 +321,7 @@ describe("a proposal that wasn't made", () => {
   });
 
   it("asks nobody for it again after a routine's run, whatever the reason", () => {
-    const reason =
-      "Numa rotina eu só leio e respondo: não há ninguém ali para aprovar outra coisa.";
+    const reason = "Isso eu não faço numa rotina.";
     const whys: ProposalRefusal["why"][] = [
       "blocked",
       "cut",
@@ -365,6 +364,30 @@ describe("a proposal that wasn't made", () => {
     expect(
       routineRunNote({ called: ["make_file", "create_task"], why: "together" })
     ).toBe(`Nenhum arquivo foi feito. Nenhuma tarefa foi criada. ${reason}`);
+  });
+
+  it("says who may ask for a change in a service from a routine, and when", () => {
+    const nothing = "Nada foi mudado no serviço conectado.";
+    const refusal: ProposalRefusal = {
+      called: ["service_propose"],
+      why: "unavailable",
+    };
+    // Its agent changes nothing in any service.
+    expect(routineRunNote(refusal)).toBe(
+      `${nothing} Isso eu não faço numa rotina.`
+    );
+    expect(routineRunNote(refusal, false, "others")).toBe(
+      `${nothing} Só uma execução para quem salvou esta rotina por último pode pedir uma mudança.`
+    );
+    expect(routineRunNote(refusal, false, "waits")).toBe(
+      `${nothing} O que uma execução anterior pediu ainda espera a decisão de quem salvou esta rotina.`
+    );
+    expect(routineRunNote({ ...refusal, why: "unclear" }, false, "yes")).toBe(
+      `${nothing} A rotina roda de novo no próximo horário, se houver, ou por Rodar agora.`
+    );
+    expect(routineRunNote({ ...refusal, why: "blocked" }, false, "yes")).toBe(
+      `${nothing} Este serviço não está entre os destinos que a sua equipe permite. O dono ou um administrador pode incluir em Destinos permitidos.`
+    );
   });
 
   it("isn't worth asking for again on its own when there is no such tool", () => {
