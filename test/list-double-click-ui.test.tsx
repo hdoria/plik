@@ -23,6 +23,7 @@ import {
 import type {
   Agent,
   Approval,
+  Delegation,
   Inbox,
   InboxProposal,
   Memory,
@@ -46,6 +47,7 @@ Object.assign(window, { tucano: { onNavigate: noop, viewing: noop } });
 Object.assign(window.HTMLElement.prototype, {
   animate: noop,
   getBoundingClientRect: () => ({ height: 0, left: 0, top: 0, width: 0 }),
+  scrollIntoView: noop,
 });
 Object.assign(globalThis, {
   Element: window.Element,
@@ -256,6 +258,7 @@ const asked = (
 interface Waiting {
   approvals: Approval[];
   changes: WikiChange[];
+  delegations: Delegation[];
   docDates: InboxDocDate[];
   documents: InboxDoc[];
   findings: WikiFinding[];
@@ -271,6 +274,7 @@ interface Waiting {
 const NOTHING: Waiting = {
   approvals: [],
   changes: [],
+  delegations: [],
   docDates: [],
   documents: [],
   findings: [],
@@ -457,6 +461,7 @@ const answers: Answers = {
     return {
       ...snapshot,
       approvals: waiting.approvals,
+      delegations: waiting.delegations,
       inbox: inboxNow(),
       skills: waiting.skills,
     };
@@ -581,8 +586,6 @@ interface List {
   answer: () => string;
   // What opens the list on that page.
   first?: () => string;
-  // The keys that press the button, when not both.
-  keys?: string[];
   page: ReactNode;
   // Whoever is there besides Ana.
   others?: Person[];
@@ -724,9 +727,6 @@ const stopped = (status: "failed" | "paused"): Partial<Waiting> => ({
     asked(id, 1 + i * 2, { endedAt: Date.now() + age(id), status })
   ),
 });
-// On a card of the board, Space opens the card, whatever has the focus in it.
-const cardKeys = ["Enter"];
-
 const completo: List[] = [
   forYou(
     "Approving a call",
@@ -999,7 +999,6 @@ const completo: List[] = [
   },
   {
     answer: () => L("ui.board.approve"),
-    keys: cardKeys,
     page: <BoardPage />,
     says: approved,
     waits: { ...approvals(), messages: waitingReply("waiting_approval") },
@@ -1007,7 +1006,6 @@ const completo: List[] = [
   },
   {
     answer: () => L("ui.board.refuse"),
-    keys: cardKeys,
     page: <BoardPage />,
     says: refused,
     waits: { ...approvals(), messages: waitingReply("waiting_approval") },
@@ -1015,7 +1013,6 @@ const completo: List[] = [
   },
   {
     answer: () => L("ui.board.notNow"),
-    keys: cardKeys,
     page: <BoardPage />,
     says: refused,
     waits: {
@@ -1026,7 +1023,6 @@ const completo: List[] = [
   },
   {
     answer: () => L("ui.board.cancel"),
-    keys: cardKeys,
     page: <BoardPage />,
     says: ["cancelQuestion"],
     waits: {
@@ -1074,9 +1070,8 @@ afterEach(async () => {
   });
 });
 
+const KEYS = ["Enter", " "];
 describe.each([...leve, ...completo])("$what", (list) => {
-  const { keys = ["Enter", " "] } = list;
-
   it("answers one with a double click, and leaves the one that came up", async () => {
     await show(list);
     await click(button(list.answer()), 1);
@@ -1095,7 +1090,7 @@ describe.each([...leve, ...completo])("$what", (list) => {
     expect(told.mock.calls).toStrictEqual(saidOf(list, IDS));
   });
 
-  it.each(keys)("answers with the key %j", async (key) => {
+  it.each(KEYS)("answers with the key %j", async (key) => {
     await show(list);
     await focus(button(list.answer()));
     await press(key);
@@ -1103,6 +1098,98 @@ describe.each([...leve, ...completo])("$what", (list) => {
     await press(key);
     expect(told.mock.calls).toStrictEqual(saidOf(list, IDS));
   });
+});
+
+// The board's cards listen to the keyboard too: Space opens the one that has the
+// focus, and Enter the one the arrows are on.
+const onBoard = completo.filter(
+  ({ says: [method], what }) =>
+    what.endsWith("on the board") &&
+    ["cancelQuestion", "decideApproval"].includes(method)
+);
+const cards = (): Element[] => [...document.querySelectorAll("[data-card]")];
+const opened = (): Element | null => document.querySelector(".bd-side");
+describe.each(onBoard)("$what, from the keyboard", (list) => {
+  it.each(KEYS)("does not open the card with the key %j", async (key) => {
+    await show(list);
+    await press("ArrowDown");
+    await focus(button(list.answer()));
+    await press(key);
+    expect(told.mock.calls).toStrictEqual(saidOf(list, ["one"]));
+    expect(opened()).toBeNull();
+    // Nor does the key held down, once the card is gone from under it.
+    await press(key, { repeat: true });
+    expect(told.mock.calls).toStrictEqual(saidOf(list, ["one"]));
+    expect(opened()).toBeNull();
+  });
+});
+
+describe("A card of the board, from the keyboard", () => {
+  const board = onBoard.find(({ what }) => what === "Approving on the board")!;
+
+  it("opens with Space, and answers nothing", async () => {
+    await show(board);
+    await focus(cards()[0]);
+    // The page does not scroll with it.
+    await expect(press(" ")).resolves.toBeTruthy();
+    expect(opened()).not.toBeNull();
+    expect(told).not.toHaveBeenCalled();
+  });
+
+  it("opens with Enter where the arrows are, and answers nothing", async () => {
+    await show(board);
+    await press("ArrowDown");
+    await press("Enter");
+    expect(opened()).not.toBeNull();
+    expect(told).not.toHaveBeenCalled();
+  });
+
+  // A task split in parts is one card. Once a part is answered, the next one asks
+  // there, and its button is the one that already has the focus.
+  it.each(["Enter", "a"])(
+    "answers one part of its task with the key %j held down",
+    async (key) => {
+      await show({
+        ...board,
+        waits: {
+          ...approvals(),
+          delegations: IDS.map((id, i) => ({
+            conversationId: "dm",
+            createdAt: 3 + i * 2,
+            from: "lia",
+            id: `part-${id}`,
+            originConversationId: "dm",
+            originMessageId: "whole",
+            requestedBy: "ana",
+            rootId: `q-${id}`,
+            state: "open",
+            text: `Do ${id}`,
+            to: "lia",
+          })),
+          messages: [
+            ...asked("whole", 1, {}),
+            ...IDS.flatMap((id, i) =>
+              asked(id, 3 + i * 2, {
+                approvalId: id,
+                handed: `part-${id}`,
+                status: "waiting_approval",
+              })
+            ),
+          ],
+        },
+      });
+      expect(cards()).toHaveLength(1);
+      await press("ArrowDown");
+      await focus(button(board.answer()));
+      await press(key);
+      await press(key, { repeat: true });
+      expect(told.mock.calls).toStrictEqual(saidOf(board, ["one"]));
+      expect(opened()).toBeNull();
+      // Pressed again, it answers the other.
+      await press(key);
+      expect(told.mock.calls).toStrictEqual(saidOf(board, IDS));
+    }
+  );
 });
 
 // A request with a page of its own: the button that opens the page and the ones that

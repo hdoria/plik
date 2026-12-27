@@ -475,8 +475,10 @@ export function BoardPage(): ReactNode {
         }
         return
       }
-      if (!focus) return
-      if (e.key === 'Enter') return openCard(focus)
+      // Held down, a key acts once: what it answered is gone by then, and another question may be in its place.
+      if (!focus || e.repeat) return
+      // On a button, Enter is the button's.
+      if (e.key === 'Enter') return el?.closest?.('button, a') ? undefined : openCard(focus)
       if (focus.startsWith('t:')) {
         const t = tasks.find((x) => `t:${x.id}` === focus)
         if (t && e.key.toLowerCase() === 's' && canStart) void start(t)
@@ -953,8 +955,18 @@ function CardView({ c, ctx, focus, fresh, onOpen, onDecide, onCancel }: { c: Boa
       </>
     )
   }
+  const key = (e: ReactKeyboardEvent): void => {
+    if (e.key === 'Enter' && e.repeat) {
+      // Held down, it presses a button again and again, which may be the one of the task's next part by then.
+      e.preventDefault()
+    } else if (e.key === ' ' && e.target === e.currentTarget) {
+      // On a button, Space is the button's.
+      e.preventDefault()
+      onOpen()
+    }
+  }
   return (
-    <div data-card={c.id} tabIndex={0} className={cls} onClick={onOpen} aria-label={`${c.title}, ${a?.name ?? ''}`} onKeyDown={(e) => e.key === ' ' && (e.preventDefault(), onOpen())}>
+    <div data-card={c.id} tabIndex={0} className={cls} onClick={onOpen} aria-label={`${c.title}, ${a?.name ?? ''}`} onKeyDown={key}>
       {body}
       {ctx.can.cancelRequest && openRequests.map((part) => <DelegationActions key={part.id} delegation={part.delegation} board label={openRequests.length > 1 ? part.delegation?.text : undefined} />)}
     </div>
