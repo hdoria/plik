@@ -109,6 +109,8 @@ export function LeveConversation({ id, focus }: { id: string; focus?: string }):
   // which gets only what came of it (the instructions it wrote, to approve).
   const study = colleague?.specialty?.threadId
   const shown = study ? opening.filter((m) => m.id !== study && m.threadId !== study) : opening
+  // Studying and nothing said yet: no "write what you need" over a field that isn't there.
+  const bare = colleague !== undefined && isStudying(colleague) && shown.length === 0
   if (!conv)
     return (
       <div className="lv-page lv-narrow">
@@ -141,8 +143,8 @@ export function LeveConversation({ id, focus }: { id: string; focus?: string }):
         )}
       </header>
       <div className="lv-chat__body">
-        {/* Studying and nothing said yet: no "write what you need" over a field that isn't there. */}
-        {!(colleague && isStudying(colleague) && shown.length === 0) && <MessageList messages={shown} conversationId={id} focus={focus} focusKey={chosenAt} further={further} />}
+        {/* The message someone came for is asked for by the list, also with nothing in it. */}
+        {(!bare || further) && <MessageList messages={shown} conversationId={id} bare={bare} focus={focus} focusKey={chosenAt} further={further} />}
       </div>
       <div className="lv-chat__compose">
         {/* Still studying: they answer no one until it's done, so there's nothing to write yet (src/core/specialty.ts). */}

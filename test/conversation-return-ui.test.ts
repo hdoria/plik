@@ -270,6 +270,9 @@ const stayDenied = async (page: Page, asks: string[]): Promise<void> => {
   await page.waitForTimeout(500);
   await expect(asked(page)).resolves.toStrictEqual(asks);
 };
+// What the simple screen writes where the conversation goes.
+const says = async (page: Page): Promise<string | null> =>
+  await page.locator(".lv-chat__body").textContent();
 const composer = (page: Page) =>
   page.locator(".conversation .composer textarea, .lv-chat textarea");
 const messagesOf = async (page: Page): Promise<string[]> => {
@@ -324,7 +327,7 @@ const visit = async (
   try {
     await page.goto(`${address}?${search}`);
     await page.waitForFunction(() => window.talk !== undefined);
-    await open(page, "long");
+    await open(page, search.includes("studying") ? "other" : "long");
     await check(page);
     expect(errors).toStrictEqual([]);
   } finally {
@@ -1753,6 +1756,41 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await reconnect(page);
           await page.waitForTimeout(500);
           await expect(asked(page)).resolves.toStrictEqual(["denied"]);
+        });
+      }, 180_000);
+    });
+
+    // The simple screen draws nothing of a study in the conversation, and there is no field to write in.
+    describe("with an agent that is studying, and nothing of the conversation on the screen", () => {
+      it("comes to it, also when the first request had no answer, and says nothing meanwhile", async () => {
+        await visit("web&leve&studying", async (page) => {
+          await page.clock.install();
+          await refuse(page, true);
+          await page.evaluate(() => {
+            window.talk?.open("long", "long-30");
+          });
+          await expect.poll(async () => await refusals(page)).toBe(1);
+          await expect(says(page)).resolves.toBe("");
+          await refuse(page, false);
+          await page.clock.fastForward(1000);
+          await comesTo(page, "long-30");
+          await expect(messagesOf(page)).resolves.toStrictEqual(["long-30"]);
+        });
+      }, 180_000);
+
+      it("says nothing of a message that was deleted, and asks for it only once", async () => {
+        await visit("web&leve&studying&count=161", async (page) => {
+          await remove(
+            page,
+            Array.from({ length: 160 }, (_, n) => `long-${n}`)
+          );
+          await page.evaluate(() => {
+            window.talk?.open("long", "long-30");
+          });
+          await expect.poll(async () => await asked(page)).toHaveLength(1);
+          await page.waitForTimeout(500);
+          await expect(says(page)).resolves.toBe("");
+          await expect(asked(page)).resolves.toStrictEqual(["long-30"]);
         });
       }, 180_000);
     });

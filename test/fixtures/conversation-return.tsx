@@ -42,9 +42,13 @@ const START = new Date(2027, 2, 10, 8).getTime();
 const query = new URLSearchParams(location.search);
 const leve = query.has("leve");
 const web = query.has("web");
+// The agent is studying in "long", a conversation of its own, and all that is there of it is that study, from this message
+// on.
+const STUDY = "long-160";
+const studying = query.has("studying");
 const conversations: Conversation[] = ["long", "other"].map((id) => ({
   id,
-  kind: "channel",
+  kind: studying && id === "long" ? "dm" : "channel",
   members: ["cedar"],
   name: id,
 }));
@@ -110,6 +114,9 @@ const line = (n: number): Message => {
   }
   if (answers.has(n)) {
     return undrawn(n);
+  }
+  if (studying && n > 160) {
+    return { ...said("long", n), threadId: STUDY };
   }
   return notes.has(n) ? note(n) : said("long", n);
 };
@@ -179,24 +186,38 @@ const olderMessages = (p: Params<"olderMessages">): Result<"olderMessages"> => {
 const snapshot = (): Snapshot => {
   const latest = here("long")
     .filter((m) => m.threadId === undefined)
-    .slice(-PAGE);
+    .slice(studying ? -1 : -PAGE);
   const replies = here("long").filter(
     (m) => m.threadId !== undefined && m.threadId !== OLD_ROOT
   );
   return {
     agents: [
-      toAgent(
-        {
-          createdAt: 1,
-          handle: "cedar",
-          id: "cedar",
-          instructions: "",
-          name: "Cedar",
-          updatedAt: 1,
-          wiki: "none",
-        },
-        false
-      ),
+      {
+        ...toAgent(
+          {
+            createdAt: 1,
+            handle: "cedar",
+            id: "cedar",
+            instructions: "",
+            name: "Cedar",
+            updatedAt: 1,
+            wiki: "none",
+          },
+          false
+        ),
+        ...(studying
+          ? {
+              specialty: {
+                area: "Trees",
+                sources: [],
+                startedAt: 1,
+                state: "studying" as const,
+                threadId: STUDY,
+                topics: [],
+              },
+            }
+          : {}),
+      },
     ],
     approvals: [],
     artifacts: [],
