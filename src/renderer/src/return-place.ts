@@ -2,8 +2,8 @@
 // there once that one is known to be gone. "Not in the list" alone doesn't say which: it can also be further back, on a
 // page still to come. Asked for the messages back to it (olderMessages), the core brings it if it exists, so an answer
 // without it settles the question. At most two are asked for: that row, and the one that was after it. When it is too far
-// back to bring everything since (REOPEN_MOST), the core says so, and the conversation opens at its end. No answer decides
-// nothing: it is asked for again (ask-again.ts), and the place waits for it.
+// back to bring everything since (REOPEN_MOST), the core says so, and the conversation opens at its end, as when the core
+// says no. No answer decides nothing: it is asked for again (ask-again.ts), and the place waits for it.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
@@ -76,16 +76,22 @@ export function useReturn(
     lost,
     older,
   }: { conversationId: string; lost: AskAgain; older: boolean }
-): { far: boolean; nearest: string | undefined; place: Return | undefined } {
+): {
+  nearest: string | undefined;
+  place: Return | undefined;
+  unreached: boolean;
+} {
   const cut = useStore((s) => Boolean(s.history[conversationId]));
   const [asks, setAsks] = useState(2);
-  // It is there, too far back to open on.
-  const [far, setFar] = useState(false);
+  // It may well be there: too far back to open on, or the server said no.
+  const [unreached, setUnreached] = useState(false);
   const [found, setFound] = useState<Return>();
   const place =
     found ??
     (saved &&
-      (far ? "end" : returnTo(rows, saved, { asks: older ? asks : 0, cut })));
+      (unreached
+        ? "end"
+        : returnTo(rows, saved, { asks: older ? asks : 0, cut })));
   if (place !== found) {
     setFound(place);
   }
@@ -106,9 +112,9 @@ export function useReturn(
         return;
       }
       lost.answered(answered !== false);
-      if (answered === "far") {
-        setFar(true);
-      } else if (answered === true) {
+      if (answered === "far" || answered === "refused") {
+        setUnreached(true);
+      } else if (answered) {
         setAsks((left) => left - 1);
       }
     };
@@ -124,7 +130,7 @@ export function useReturn(
       leave();
     };
   }, [conversationId, lost, through, waiting]);
-  return { far, nearest, place };
+  return { nearest, place, unreached };
 }
 
 const KEYS = new Set([

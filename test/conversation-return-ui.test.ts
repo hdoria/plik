@@ -238,6 +238,27 @@ const deny = async (page: Page): Promise<void> => {
     window.talk?.deny(true);
   });
 };
+const allow = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    window.talk?.deny(false);
+  });
+};
+// The server says no only to what is on its way.
+const denyOne = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    window.talk?.deny(true);
+    window.talk?.answer();
+    window.talk?.deny(false);
+  });
+};
+// Time goes by and the network comes back, and nothing more is asked for than what the server said no to.
+const stayDenied = async (page: Page, asks: string[]): Promise<void> => {
+  await expect.poll(async () => await asked(page)).toStrictEqual(asks);
+  await page.clock.fastForward(600_000);
+  await reconnect(page);
+  await page.waitForTimeout(500);
+  await expect(asked(page)).resolves.toStrictEqual(asks);
+};
 const composer = (page: Page) =>
   page.locator(".conversation .composer textarea, .lv-chat textarea");
 const messagesOf = async (page: Page): Promise<string[]> => {
@@ -1404,6 +1425,95 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           .toBeGreaterThan(220);
       });
     });
+  });
+
+  // With one line on the screen, which leaves nothing to scroll. The simple screen asks for no page before.
+  describe("after the server said no to what is further back", () => {
+    const short = `web&quiet=${mostlyRuns(0)}`;
+
+    it("opens at the end, and still goes back to the place the next time", async () => {
+      await visit(short, async (page) => {
+        await openLost(page);
+        await deny(page);
+        await page.clock.fastForward(16_000);
+        // The place, and then the page before.
+        await stayDenied(page, ["refused", "denied", "denied"]);
+        await expect(where(page)).resolves.toMatchObject({ end: 0 });
+        await open(page, "other");
+        await expect(kept(page)).resolves.toMatchObject({
+          [RAVEN]: { "chat/long": { id: "long-30" } },
+        });
+        await allow(page);
+        await open(page, "long");
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ offset: -10, row: "long-30" });
+      });
+    }, 180_000);
+
+    it.each(["finger", "key", "wheel"] as const)(
+      "asks for the page before when the person tries to go up with a %s, once each time",
+      async (hand) => {
+        await visit(short, async (page) => {
+          await openLost(page);
+          await deny(page);
+          await page.clock.fastForward(16_000);
+          await stayDenied(page, ["refused", "denied", "denied"]);
+          await HANDS[hand](page, true);
+          await stayDenied(page, ["refused", "denied", "denied", "denied"]);
+          await allow(page);
+          await HANDS[hand](page, true);
+          await found(page, "long-159");
+          await expect(messagesOf(page)).resolves.toStrictEqual([
+            "denied",
+            "denied",
+            "denied",
+            "page",
+          ]);
+        });
+      },
+      180_000
+    );
+
+    it("asks for the page before, and not for the message, for whoever tries to go up from a message refused", async () => {
+      await visit(short, async (page) => {
+        await close(page);
+        await deny(page);
+        await lookFor(page, "long-40");
+        await stayDenied(page, ["denied", "denied"]);
+        await allow(page);
+        await wheel(page, -300);
+        await found(page, "long-159");
+        await expect(asked(page)).resolves.toStrictEqual([
+          "denied",
+          "denied",
+          "page",
+        ]);
+      });
+    }, 180_000);
+
+    it.each(["the place", "a message"])(
+      "still brings the page before for whoever wrote while %s was on its way",
+      async (what) => {
+        await visit(short, async (page) => {
+          await readUpTo(page, "long-30");
+          await open(page, "other");
+          await restart(page);
+          await page.evaluate(() => {
+            window.talk?.hold();
+          });
+          await (what === "the place"
+            ? open(page, "long")
+            : lookFor(page, "long-40"));
+          await composer(page).pressSequentially("Hello");
+          await page.waitForTimeout(500);
+          await denyOne(page);
+          await found(page, "long-159");
+          await expect(asked(page)).resolves.toStrictEqual(["denied", "page"]);
+        });
+      },
+      180_000
+    );
   });
 
   // A message from before the last page, which a search or a link leads to.

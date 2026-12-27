@@ -644,23 +644,23 @@ const withdrawn = (id: string): boolean => removedAt.has(id) && !state.conversat
 
 // Older messages, a page at a time as the scroll gets there, or back to `through` (a message to show). Whether they
 // came: with no answer, what is further back is not known. `reopening`: `through` is only where the person stopped, and
-// nothing comes when it is too far back ('far'). 'refused': the server said no, and says the same to who asks again.
-const loadingOlder = new Map<string, { answer: Promise<boolean | 'far' | 'refused'>; reopening: boolean }>()
+// nothing comes when it is too far back ('far'). 'refused': the server said no.
+const loadingOlder = new Map<string, { answer: Promise<boolean | 'far' | 'refused'>; page: boolean }>()
 const lostOrRefused = (error: unknown): false | 'refused' => (error instanceof NoAnswer || error instanceof FailedError ? false : 'refused')
 export function loadOlder(conversationId: string, through?: string, reopening = false): Promise<boolean | 'far' | 'refused'> {
   const read = conversationRevision(conversationId)
   const busy = loadingOlder.get(conversationId)
   if (busy) {
     // A page on its way already is the one this wants.
-    if (through === undefined && !busy.reopening) {
+    if (through === undefined && busy.page) {
       return busy.answer
     }
     return busy.answer.then((came) => {
       if (read !== conversationRevision(conversationId)) {
         return false
       }
-      // Nothing came of a place too far back: whoever wanted the page before still asks for it.
-      return through || came === 'far' ? loadOlder(conversationId, through, reopening) : came
+      // Nothing came of a place too far back, or of a message refused: whoever wanted the page before still asks for it.
+      return through || came === 'far' || came === 'refused' ? loadOlder(conversationId, through, reopening) : came
     })
   }
   const before = state.history[conversationId]
@@ -683,7 +683,7 @@ export function loadOlder(conversationId: string, through?: string, reopening = 
     .finally(() => {
       if (loadingOlder.get(conversationId)?.answer === p) loadingOlder.delete(conversationId)
     })
-  loadingOlder.set(conversationId, { answer: p, reopening })
+  loadingOlder.set(conversationId, { answer: p, page: through === undefined })
   return p
 }
 
