@@ -18,7 +18,7 @@ import { isPersonPicture } from '../shared/person-picture'
 import { validateWorkspacePicture } from '../shared/workspace-picture'
 import { errorFor, errorKind, UserError } from '../shared/errors'
 import type { Api, CoreEvent, Method, Params, Request, Wire } from '../shared/rpc'
-import { limitError, paramsError } from '../shared/rpc-shapes'
+import { limitError, paramsError, withoutNulls } from '../shared/rpc-shapes'
 import { ACCOUNT_ENGINES, ENGINE_IDS, CONNECT_ACCOUNT, accountsOn, claudeWindows, type CodexQuota, EXECUTION_DAYS, EXECUTION_MAX_DAYS, applyOrder, proposalsOf, type AgentChanges, type AgentDraft, type LentFolder, type Conversation, inChannel, pairName, type Proposal, type ProposalsResult, type UndoInfo, channelName, ENGINES, inQuietHours, modelInfo, personScope, rememberModels, scopePerson, usable, type Account, type Agent, type BrowserReply, type BrowserSession, type BrowserSessions, type Message, type Step, type EngineId, type EngineStatus, type Person, type NodeInfo, type Routine, type Settings, type Task, type TracesView, isTeam, skillAgentsFor, lastFollower, lastFollowerError, MAX_TASK_TITLE, MAX_TASK_NOTES, type WikiChange, type WikiSource } from '../shared/types'
 import { agentOwner, channelEditError, shareComputer as shareComputerFor, cleanName, dmOwner, hashSecret, Hub, MAX_NAME, mayEditChannel, nameLongError, nameTakenError, People, personHandles, routineDetail, stripInvisible, type Purged } from './people'
 import { restricted, seesAgent } from '../shared/access'
@@ -5195,8 +5195,9 @@ const mcpDoor = new McpDoor({
     const found = db.harnessByKey(hashSecret(token))
     return found ? { person: found.person, key: found.key } : undefined
   },
-  call: async (who, method, params) => {
+  call: async (who, method, sent) => {
     const ctx = asCtx(who)
+    const params = withoutNulls(method, sent)
     const wrong = paramsError(method, params) ?? limitError(method, params)
     if (wrong) throw new Error(wrong)
     admit(ctx.person, method)
@@ -5270,14 +5271,15 @@ function handle(port: MessagePortMain, req: Request): void {
   const person = hub.personOf(port)
   if (!person) return reply({ error: L('core.index.yourAccessToThisTucanoHas') })
   // The params must have the shape the contract says, before any handler reads them.
-  const wrong = paramsError(req.method as Method, req.params) ?? limitError(req.method as Method, req.params)
+  const params = withoutNulls(req.method, req.params)
+  const wrong = paramsError(req.method as Method, params) ?? limitError(req.method as Method, params)
   if (wrong) return reply({ error: wrong })
   Promise.resolve()
-    .then(() => (admit(person, req.method as Method), fn(req.params ?? {}, { person, device: hub.deviceOf(port) })))
+    .then(() => (admit(person, req.method as Method), fn(params ?? {}, { person, device: hub.deviceOf(port) })))
     .then(
       (result) => {
         reply({ result })
-        usageDid(person, req.method as Method, req.params)
+        usageDid(person, req.method as Method, params)
       },
       (e: unknown) => {
         console.error(`[core] ${req.method}`, e)

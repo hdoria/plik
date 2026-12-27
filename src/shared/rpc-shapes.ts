@@ -2,7 +2,7 @@
 // a call reaches its handler, so a page (or anyone with a connection) sending the wrong shape gets
 // an error instead of a handler working on garbage. Kept in step with rpc.ts by test/rpc-fuzz.test.ts.
 // s string, n number, b boolean, o object, a array, S string[], [x,y] one of these strings;
-// "|null" may also be null; "?" may be left out (or null).
+// "|null" may also be null; "?" may be left out (or null, but for the few in NEVER_NULL).
 import { DRAFT_JOB } from './agent-draft'
 import { AGENT_FILE } from './agent-transfer'
 import { AGENT_MEMORY_LIMITS } from './agent-memories'
@@ -479,6 +479,42 @@ const EITHER: Partial<Record<Method, [string[], string[]]>> = {
   setChannelPeople: [['people'], ['add', 'remove']]
 }
 
+// What limits a call: whom an invite is for and what they see, the copy a change was made on, the card, the file or the
+// folder meant, whether a folder asks for approval, a secret. Left out, the call checks less or reaches more, so null
+// there is a value someone lost, and it is refused.
+const NEVER_NULL: Partial<Record<Method, string[]>> = {
+  addFromStore: ['version'],
+  applyProposal: ['index'],
+  connectCompanySignIn: ['clientSecret'],
+  createInvite: ['email', 'access'],
+  createSharedInvite: ['access'],
+  dismissProposal: ['index'],
+  docAddVersion: ['audience'],
+  docAsk: ['folderId', 'docId'],
+  docFolderSave: ['id', 'needsApproval'],
+  docRestoreVersion: ['expectedVersion', 'folderId', 'audience'],
+  invitePerson: ['email', 'access'],
+  renewInvite: ['email'],
+  reviewFromStore: ['version'],
+  undoProposal: ['index'],
+  wikiRemove: ['expectedHash'],
+  wikiRestore: ['expectedHash'],
+  wikiSave: ['expectedHash']
+}
+
+// The params as a handler reads them. Every door passes a call through here, so null in a field that may be left out is
+// the field left out, for all of them. A field that takes null as an answer (`|null`) keeps it, and so does one
+// paramsError refuses it in.
+export function withoutNulls(method: Method, params: unknown): unknown {
+  if (typeof params !== 'object' || params === null || Array.isArray(params)) {
+    return params
+  }
+  const given = Object.entries(params)
+  const mayBeLeftOut = new Set(Object.entries(SHAPES[method]).flatMap(([key, spec]) => (spec.endsWith('?') && !spec.includes('|null') && NEVER_NULL[method]?.includes(key) !== true ? [key] : [])))
+  const kept = given.filter(([key, v]) => v !== null || !mayBeLeftOut.has(key))
+  return kept.length === given.length ? params : Object.fromEntries(kept)
+}
+
 // Why these params don't fit the method (undefined: they do). No params at all is `{}`.
 export function paramsError(method: Method, params: unknown): string | undefined {
   const shape = SHAPES[method]
@@ -489,6 +525,9 @@ export function paramsError(method: Method, params: unknown): string | undefined
   for (const [key, spec] of Object.entries(shape)) {
     const optional = spec.endsWith('?')
     const v = given[key]
+    if (v === null && NEVER_NULL[method]?.includes(key) === true) {
+      return invalid(key)
+    }
     if (v === undefined || (optional && v === null)) {
       if (!optional) return invalid(key)
     } else if (!fits(v, optional ? spec.slice(0, -1) : spec)) return invalid(key)
