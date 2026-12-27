@@ -460,6 +460,20 @@ describe('the board on PostgreSQL', () => {
       expect(list[0]?.title).toBe('Tarefa t1')
     })
 
+    it('keeps the title that is being saved when it is emptied meanwhile', async () => {
+      const saved = heldSave()
+      await write('Título novo')
+      const title = panel()!.querySelector<HTMLInputElement>('input.title-in')!
+      await act(async () => {
+        title.dispatchEvent(new window.Event('focusout', { bubbles: true }))
+      })
+      await type(title, ' ')
+      await startOpen()
+      await saved()
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: 'Título novo', notes: '' } }])
+      expect(of('startTask')).toStrictEqual([{ id: 't1' }])
+    })
+
     it('keeps the title it got on another device when who does it is picked', async () => {
       await open({ tasks: [task('t1')] })
       await click(card('t1'))

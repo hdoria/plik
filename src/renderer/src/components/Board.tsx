@@ -1268,8 +1268,8 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
   // What was saved from here: the list may not say so yet.
   const savedHere = useRef<{ title: string; notes: string } | null>(null)
   const words = async (): Promise<Task | undefined> => {
-    // An empty title keeps the saved one.
-    const tt = title.trim() || kept.current.title
+    // An empty title keeps the saved one, or the one on its way.
+    const tt = title.trim() || (saving.current ?? kept.current).title
     // Words that went back to the saved ones are saved again when others are on their way.
     if (!saving.current && tt === kept.current.title && notes === kept.current.notes) return { ...t, ...savedHere.current }
     if (!canSave) return undefined
