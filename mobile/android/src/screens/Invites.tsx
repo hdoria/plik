@@ -481,7 +481,9 @@ export function SharedInviteCard({ rights }: { rights: InviteRights }) {
         {state?.available === false ? <Text style={[body(14), { color: T.text2 }]}>{needsMail()}</Text> : null}
         {link !== null ? (
           <>
-            <Pill text={status[link.status]} color={link.status === 'open' ? T.text2 : T.warn} />
+            <View style={{ alignSelf: 'flex-start' }}>
+              <Pill text={status[link.status]} color={link.status === 'open' ? T.text2 : T.warn} />
+            </View>
             <Text style={[body(13), { color: T.text3 }]}>{sharedLine(store, link)}</Text>
             {link.status === 'stale' ? <Text style={[body(13), { color: T.text2 }]}>{t('Algo que este link liberava não existe mais, então ninguém entra por ele. Gere outro.')}</Text> : null}
             {rights.issues && state?.available === true && store.serves('createSharedInvite') ? <SoftButton title={t('Gerar outro link')} label={`${t('Gerar outro link')}: ${t('Link para várias pessoas')}`} enabled={!closing} onClick={() => setMaking(true)} /> : null}
