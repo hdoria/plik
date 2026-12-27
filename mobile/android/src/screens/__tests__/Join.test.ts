@@ -466,8 +466,36 @@ describe("coming in by a link for several people", () => {
     });
   });
 
+  it.each<[string, object]>([
+    ["several people", { ...link, noCode: true }],
+    ["one person", { ...by, codeTo: "r•••@example.com", noCode: true, owner: "Bia" }],
+  ])(
+    "says before any tap that no code can go, by an invite for %s",
+    async (_, body) => {
+      answers = [[200, body]];
+      const now = await texts();
+      expect(now).toContain("Este convite não pode ser aceito agora");
+      expect(now).toContain(
+        "Ele pede um código por e-mail, e este servidor não está enviando e-mail. Peça outro convite a quem te chamou."
+      );
+      expect(now.join()).not.toMatch(
+        /Receber código|Vamos enviar|r•••|te chamou pro time|You join/u
+      );
+      expect(now).toContain("Convite pro time");
+      await expect(piece("BigField")).resolves.toBeUndefined();
+      await expect(piece("QuietButton")).resolves.toBeUndefined();
+      await expect(piece("BigButton")).resolves.toMatchObject({
+        enabled: true,
+        title: "Fechar",
+      });
+      await go();
+      expect([left, said()]).toStrictEqual([1, []]);
+    }
+  );
+
   it.each<[string, [number, object | null]]>([
     ["several people", [200, link]],
+    ["whom no code can go", [200, { ...link, noCode: true }]],
     ["one person whose invite is over", [200, { owner: "Bia" }]],
     ["one person", [200, { owner: "Bia", role: "member" }]],
     ["someone the server didn't tell of", [200, null]],

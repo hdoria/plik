@@ -50,6 +50,30 @@ struct InvitesTests {
         #expect(throws: (any Error).self) { try decode(#"[{"role":"member"}]"#, as: [OpenInvite].self) }
     }
 
+    // As the server's page does (PeopleRoles.tsx).
+    @Test("one whose code can not go needs another link, and says it before anything of its email", arguments: ["", #","mail":"waiting""#, #","mail":"sent""#, #","mail":"failed""#])
+    func needsAnother(_ mail: String) throws {
+        let i = try invite(#","needsAnother":true\#(mail)"#)
+        #expect(i.needsAnother && i.marks == [.needsAnother] && i.note(renews: true) == .makeAnother && i.note(renews: false) == .needsAnother)
+        func late(_ extra: String) throws -> OpenInvite { try decode(#"{"id":"h1","role":"member","expired":true\#(extra)\#(mail)}"#) }
+        let both = try late(#","needsAnother":true"#)
+        #expect(both.marks == [.expired, .needsAnother] && both.note(renews: true) == .makeAnother && both.note(renews: false) == .needsAnother)
+        let expired = try late("")
+        #expect(expired.marks == [.expired] && expired.note(renews: true) == nil && expired.note(renews: false) == nil)
+    }
+
+    @Test("from a server that does not say it, an invite is as it was", arguments: ["", #","needsAnother":false"#, #","needsAnother":null"#, #","needsAnother":"true""#])
+    func saysNothing(_ older: String) throws {
+        let bare = try invite(older)
+        #expect(!bare.needsAnother && bare.marks.isEmpty && bare.note(renews: true) == nil)
+        let mails: [(String, [InviteMark])] = [("waiting", []), ("sent", []), ("failed", [.mailFailed])]
+        for (mail, marks) in mails {
+            let i = try invite(older + #","mail":"\#(mail)""#)
+            #expect(i.marks == marks)
+            for renews in [true, false] { #expect(i.note(renews: renews) == InviteMail(rawValue: mail).map(InviteNote.mail)) }
+        }
+    }
+
     @Test("what goes up is only what was filled in, and a member's access always goes with whoever may set it")
     func params() {
         let none: [String: JSON] = ["mode": .string("picked"), "sectors": .array([]), "agents": .array([]), "channels": .array([])]

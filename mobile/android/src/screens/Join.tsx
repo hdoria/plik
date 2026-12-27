@@ -85,6 +85,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
     email: { title: t('Receber código'), ready: email.trim().length > 0, act: () => void desk.sendCode(email) },
     code: { title: t('Entrar'), ready: codeDigits(code).length === 6, act: () => void enter(desk.enter(code)) },
     name: { title: t('Entrar no time'), ready: name.trim().length > 0, act: () => void enter(desk.join(name)) },
+    'no-code': { title: t('Fechar'), ready: true, act: onDismiss },
     stopped: { title: t('Fechar'), ready: true, act: onDismiss },
   }
   const { title, ready, act } = go[step]
@@ -95,6 +96,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
     email: t('E-mail'),
     code: t('Confira seu e-mail'),
     name: t('Como te chamam?'),
+    'no-code': t('Este convite não pode ser aceito agora'),
     stopped: t('Este convite não vale mais'),
   }
   // Whoever an invite made for an address isn't for needs one of their own.
@@ -107,6 +109,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
     email: t('Digite seu e-mail para receber um código e confirmar que é você.'),
     code: codeTo === null ? sent : `${sent} ${notYours}`,
     name: t('É assim que o time e os agentes vão falar com você.'),
+    'no-code': t('Ele pede um código por e-mail, e este servidor não está enviando e-mail. Peça outro convite a quem te chamou.'),
     stopped:
       several
         ? t('O link venceu, foi desligado ou já trouxe todas as pessoas que podia. Peça outro a quem te chamou.')
@@ -239,7 +242,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
         </ScrollView>
         <View style={{ alignSelf: 'stretch', backgroundColor: T.bg, paddingHorizontal: 24, paddingTop: 10, paddingBottom: 8, alignItems: 'center', gap: 12 }}>
           <BigButton title={title} style={{ opacity: ready ? 1 : 0.5 }} enabled={!busy && ready} busy={busy} onClick={act} />
-          {step === 'stopped' ? null : <Text style={[body(13), { color: T.text3, textAlign: 'center' }]}>{t('Seu acesso é só seu. Dá pra sair e apagar seus dados quando quiser.')}</Text>}
+          {desk.over ? null : <Text style={[body(13), { color: T.text3, textAlign: 'center' }]}>{t('Seu acesso é só seu. Dá pra sair e apagar seus dados quando quiser.')}</Text>}
         </View>
       </View>
     </Pressable>
@@ -279,10 +282,10 @@ function problemWords(p: JoinProblem): string {
 /** Who invited, to where, and what they come in as when the link says it: the dark card. */
 function Invitation({ pairing, desk, top }: { pairing: Pairing; desk: JoinDesk; top: number }) {
   const T = useTheme()
-  const { owner, invited, step, problem } = desk
-  const by = step === 'stopped' ? null : invited !== null ? invited.by : owner
+  const { owner, invited, over, problem } = desk
+  const by = over ? null : invited !== null ? invited.by : owner
   const joinsAs = invited?.joinsAs ?? null
-  const line = by != null && by.length > 0 ? t('%@ te chamou pro time', by) : owner == null || step === 'stopped' ? t('Convite pro time') : t('Você foi convidado pro time')
+  const line = by != null && by.length > 0 ? t('%@ te chamou pro time', by) : owner == null || over ? t('Convite pro time') : t('Você foi convidado pro time')
   // The invite tells only who owns it: "Tucano de Eduardo", and where it runs, smaller.
   const title = owner != null ? (owner.length === 0 ? t('Um Tucano') : t('Tucano de %@', owner)) : pairing.name
   const all = [line, title, owner != null ? pairing.name : null, joinsAs].filter((x): x is string => x != null).join('. ')

@@ -149,11 +149,12 @@ public struct Pairing: Equatable, Sendable {
 
     /// Whose Tucano an invite is for.
     public struct InviteInfo: Equatable, Sendable {
-        /// A link for several people: what it says, or that it lets no one in anymore.
-        public enum Shared: Equatable, Sendable { case open(Invited), stopped }
+        /// A link for several people: what it says, that it lets no one in anymore, or that the server sends no email
+        /// now, and so no code.
+        public enum Shared: Equatable, Sendable { case open(Invited), noCode, stopped }
         /// An invite for one that asks for a code first: the address it goes to, in part, and what the invite says.
-        /// Or that it lets no one in anymore.
-        public enum Own: Equatable, Sendable { case asks(codeTo: String, invited: Invited), stopped }
+        /// Or that it lets no one in anymore, or that no code can go now.
+        public enum Own: Equatable, Sendable { case asks(codeTo: String, invited: Invited), noCode, stopped }
         public let owner: String
         public let name: String? // already filled in (someone invited back)
         public let shared: Shared? // nil: an invite for one
@@ -206,9 +207,10 @@ public struct Pairing: Equatable, Sendable {
         let invited = Invited(o)
         let over = !(o["role"] is String) // what the invite gives is said only while it lets someone in
         let several = o["shared"] as? Bool == true
-        let shared: InviteInfo.Shared? = !several ? nil : over ? .stopped : .open(invited)
+        let noCode = o["noCode"] as? Bool == true // an older server never says it
+        let shared: InviteInfo.Shared? = !several ? nil : over ? .stopped : noCode ? .noCode : .open(invited)
         let codeTo = o["codeTo"] as? String ?? ""
-        let own: InviteInfo.Own? = several ? nil : over ? .stopped : codeTo.isEmpty ? nil : .asks(codeTo: codeTo, invited: invited)
+        let own: InviteInfo.Own? = several ? nil : over ? .stopped : codeTo.isEmpty ? nil : noCode ? .noCode : .asks(codeTo: codeTo, invited: invited)
         return .told(InviteInfo(owner: owner, name: invited.name, shared: shared, own: own))
     }
 

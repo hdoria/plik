@@ -6,13 +6,15 @@ import { Pairing } from "./Pairing";
  * email, the code sent to it, and a name when they are new (`email`, `code`,
  * `name`). An invite made for an address says where the code goes instead of
  * asking (`confirm`), and one that needs no code asks only for a name (`one`).
- * `stopped`: it lets no one in anymore.
+ * `no-code`: it asks for a code, and its server sends no email now. `stopped`: it
+ * lets no one in anymore.
  */
 export type JoinStep =
   | "code"
   | "confirm"
   | "email"
   | "name"
+  | "no-code"
   | "one"
   | "reading"
   | "stopped";
@@ -105,6 +107,11 @@ export class JoinDesk {
     this.#door = door;
     this.#redraw = redraw;
     this.#now = now;
+  }
+
+  /** Nothing is asked by this invite now: the screen says why, and is left. */
+  get over(): boolean {
+    return this.step === "no-code" || this.step === "stopped";
   }
 
   /** Reads the invite, which spends nothing. Until the server says what it is, nothing is asked, and it may be read again. */
@@ -204,7 +211,9 @@ export class JoinDesk {
       } else if (used.status === "gone") {
         this.#restart({ kind: "late" });
       } else if (used.status === "closed") {
-        this.#stop();
+        this.#end("stopped");
+      } else if (used.status === "no-email") {
+        this.#withoutEmail();
       } else {
         this.#lost(used.status);
       }
@@ -228,6 +237,8 @@ export class JoinDesk {
         this.invited = joined.invited;
         this.#unsure = null;
         this.changed = true;
+      } else if (joined.status === "no-email") {
+        this.#withoutEmail();
       } else if (joined.status !== "refused") {
         if (joined.status !== "too-many") {
           this.#unsure = this.email.toLowerCase();
@@ -277,7 +288,11 @@ export class JoinDesk {
     this.suggested = name;
     this.several = shared !== null;
     if (shared === "stopped" || own === "stopped") {
-      this.#stop();
+      this.#end("stopped");
+      return;
+    }
+    if (shared === "no-code" || own === "no-code") {
+      this.#end("no-code");
       return;
     }
     this.codeTo = own?.codeTo ?? null;
@@ -318,15 +333,24 @@ export class JoinDesk {
       const minutes = Math.max(1, Math.ceil(asked.retryIn / 60));
       this.problem = { kind: "limited", minutes };
     } else if (asked.status === "closed") {
-      this.#stop();
+      this.#end("stopped");
+    } else if (asked.status === "no-email") {
+      this.#withoutEmail();
     } else {
       this.#lost(asked.status);
     }
   }
 
-  #lost(
-    status: "bad-email" | "moved" | "no-email" | "too-many" | "unreachable"
-  ): void {
+  /** No code goes now, so the invite waits. Someone who may be in already needs the code, and not another invite. */
+  #withoutEmail(): void {
+    if (this.#unsure === null) {
+      this.#end("no-code");
+    } else {
+      this.problem = { kind: "no-email" };
+    }
+  }
+
+  #lost(status: "bad-email" | "moved" | "too-many" | "unreachable"): void {
     this.problem = { kind: status === "unreachable" ? "no-answer" : status };
   }
 
@@ -338,10 +362,10 @@ export class JoinDesk {
     this.problem = problem;
   }
 
-  #stop(): void {
+  #end(step: "no-code" | "stopped"): void {
     this.#flow = null;
     this.invited = null;
-    this.step = "stopped";
+    this.step = step;
   }
 
   static #problemOf(error: unknown): JoinProblem {

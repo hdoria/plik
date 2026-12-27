@@ -660,21 +660,31 @@ struct InvitesCard: View {
         if let made { shown = made.id }
     }
 
-    private func row(_ i: OpenInvite) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text([title(i), i.about.trimmed].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                Spacer(minLength: 4)
-                if i.expired {
-                    Pill(text: String(localized: "Vencido"), color: Theme.warn)
-                } else if i.mail == .failed {
-                    Pill(text: String(localized: "Envio não confirmado"), color: Theme.warn)
+    /// The marks go together below a title that leaves no room for them.
+    private func heading(_ i: OpenInvite) -> some View {
+        let name = Text([title(i), i.about.trimmed].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+        let marks = ForEach(i.marks, id: \.self) { Pill(text: mark($0), color: Theme.warn) }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { name; Spacer(minLength: 4); marks }
+            VStack(alignment: .leading, spacing: 8) {
+                name
+                if !i.marks.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { marks }
+                        VStack(alignment: .leading, spacing: 8) { marks }
+                    }
                 }
             }
+        }
+    }
+
+    private func row(_ i: OpenInvite) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            heading(i)
             Text(line(i)).font(.system(size: 13)).foregroundStyle(Theme.text3)
             if rights.handles(i) {
                 Group {
-                    if rights.renews(i), store.serves("renewInvite") {
+                    if renews(i) {
                         Button("Gerar outro link") { renew(i) }
                             .buttonStyle(SoftButtonStyle())
                             .accessibilityLabel(spoken(String(localized: "Gerar outro link"), i))
@@ -690,6 +700,17 @@ struct InvitesCard: View {
         }
     }
 
+    /// The button to make another link is there.
+    private func renews(_ i: OpenInvite) -> Bool { rights.renews(i) && store.serves("renewInvite") }
+
+    private func mark(_ mark: InviteMark) -> String {
+        switch mark {
+        case .expired: String(localized: "Vencido")
+        case .needsAnother: String(localized: "Precisa de outro link")
+        case .mailFailed: String(localized: "Envio não confirmado")
+        }
+    }
+
     private func line(_ i: OpenInvite) -> String {
         var parts = [roleName(i.role)]
         if let email = i.email { parts.append(email) }
@@ -697,13 +718,13 @@ struct InvitesCard: View {
         if !i.expired { parts.append(String(localized: "vale até \(day(i.expiresAt))")) }
         if let by = store.person(i.createdBy)?.name { parts.append(String(localized: "por \(by)")) }
         if !i.teams.isEmpty { parts.append(String(localized: "Equipes: \(i.teams.joined(separator: ", "))")) }
-        if !i.expired {
-            switch i.mail {
-            case .sent: parts.append(String(localized: "E-mail enviado"))
-            case .waiting: parts.append(String(localized: "Enviando o e-mail"))
-            case .failed: parts.append(String(localized: "Não conseguimos confirmar o envio do e-mail"))
-            case nil: break
-            }
+        switch i.note(renews: renews(i)) {
+        case .makeAnother: parts.append(String(localized: "Este link pede um código por e-mail, e este servidor não está enviando e-mail. Gere outro link"))
+        case .needsAnother: parts.append(String(localized: "Este link pede um código por e-mail, e este servidor não está enviando e-mail"))
+        case .mail(.sent): parts.append(String(localized: "E-mail enviado"))
+        case .mail(.waiting): parts.append(String(localized: "Enviando o e-mail"))
+        case .mail(.failed): parts.append(String(localized: "Não conseguimos confirmar o envio do e-mail"))
+        case nil: break
         }
         return parts.joined(separator: " · ")
     }
