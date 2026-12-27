@@ -13,6 +13,8 @@ struct Home: View {
     @State private var scanned: String? // what the scanner read, connected once it's closed
     @State private var pasteAfterScan = false // or "Colar um link" there
     @State private var problem: Problem?
+    @State private var typing = false // the link goes in a field: the app may not read what was copied
+    @State private var typed = ""
     @State private var inviting: Pairing? // an invite: a name first, then in
     @State private var pending: Pairing? // a link that came from outside: asked about first
     @State private var arrived: URL? // a link from outside while a cover was up: read once it's closed
@@ -75,6 +77,13 @@ struct Home: View {
             }
             Button("OK", role: .cancel) {}
         } message: { Text($0.text) }
+        // Pasting in a field asks for no permission.
+        .alert("Colar um link", isPresented: $typing) {
+            TextField("Colar um link", text: $typed)
+                .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+            Button("Conectar") { connect(typed) }
+            Button("Cancelar", role: .cancel) {}
+        } message: { Text("O Tucano não pôde ler o que você copiou. Cole o link neste campo.") }
         #if DEBUG
         // Development only: an invite link's screen, to look at it in the simulator.
         .onAppear { if let link = ProcessInfo.processInfo.environment["TUCANO_INVITE"], let p = Pairing.parse(link), p.invite != nil { picking = true; inviting = p } }
@@ -152,18 +161,21 @@ struct Home: View {
         .tint(Theme.actionText)
     }
 
-    /// What was copied: a link (as a link, or as text). Reading it is what asks to paste.
-    private static var clipboard: String? {
-        UIPasteboard.general.url?.absoluteString ?? UIPasteboard.general.string
+    /// What was copied: a link (as a link, or as text). Each reading may ask to paste, so there is only one.
+    private static var copied: Pasted {
+        let board = UIPasteboard.general
+        return Pasted(holds: board.hasURLs || board.hasStrings) { board.hasURLs ? board.url?.absoluteString : board.string }
     }
 
     private func paste() {
+        switch Self.copied {
         // Nothing copied: say what to copy, without asking to paste.
-        guard UIPasteboard.general.hasURLs || UIPasteboard.general.hasStrings else {
-            problem = Problem(text: String(localized: "Copie o link do convite que te mandaram (ou o de conexão do seu Tucano) e toque aqui de novo."))
-            return
+        case .nothing: problem = Problem(text: String(localized: "Copie o link do convite que te mandaram (ou o de conexão do seu Tucano) e toque aqui de novo."))
+        case .unread:
+            typed = ""
+            typing = true
+        case .text(let text): connect(text)
         }
-        connect(Self.clipboard ?? "")
     }
 
     // Here the person chose to connect (read the code, pasted the link), with the warning on screen.
@@ -207,6 +219,7 @@ struct Home: View {
         // Before the problem on the screen is cleared: it may be how the pairing it waited for ended.
         if SignInReturn.claims(url.absoluteString) { finish(SignInReturn(url.absoluteString)); return }
         problem = nil
+        typing = false
         guard let p = Pairing.parse(url.absoluteString) else {
             problem = Problem(title: String(localized: "Esse não é um link de conexão do Tucano"), text: Help.whereToConnect)
             return

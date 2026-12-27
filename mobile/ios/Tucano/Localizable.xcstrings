@@ -10192,6 +10192,7 @@
         }
       }
     },
+    "O Tucano não pôde ler o que você copiou. Cole o link neste campo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Tucano couldn't read what you copied. Paste the link in this field."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O Tucano não pôde ler o que você copiou. Cole o link neste campo."}}}},
     "O Tucano não tem acesso à câmera. Libere nos Ajustes do iPhone, ou cole um link.": {
       "localizations": {
         "en": {
