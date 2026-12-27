@@ -602,6 +602,8 @@ const MESSAGE_BATCH = 16
 // This close to the top, in pixels, the page before is asked for.
 const NEAR_TOP = 800
 const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id : row.key)
+// How far down its list a row is. Not down the window: the whole page rises a few pixels as it opens.
+const downIn = (list: HTMLElement, row: HTMLElement): number => row.getBoundingClientRect().top - list.getBoundingClientRect().top
 
 type MessageListProps = { rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; lead?: ReactNode; threadOpen?: string }
 
@@ -788,7 +790,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
       el.scrollTop = el.scrollHeight
       return
     }
-    const restore = (): void => { el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - back.offset }
+    const restore = (): void => { el.scrollTop += downIn(el, row) - back.offset }
     restore()
     // Chromium replaces content-visibility estimates a few frames later: a row above that takes its real
     // height pushes this one down, and scroll anchoring can move it too. Held until they are done.
@@ -839,7 +841,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     before.current = null
     if (!el || !was) return
     if (was.row?.isConnected && was.y !== undefined) {
-      el.scrollTop += was.row.getBoundingClientRect().top - was.y
+      el.scrollTop += downIn(el, was.row) - was.y
       return
     }
     const grown = el.scrollHeight - was.height
@@ -853,14 +855,14 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
       was.height = el.scrollHeight
       was.top = el.scrollTop
       if (was.y !== undefined && was.row?.isConnected === true) {
-        was.y = was.row.getBoundingClientRect().top
+        was.y = downIn(el, was.row)
       }
     }
     if (loading || windowed.top || el.scrollTop > NEAR_TOP || (!start && !older)) return
     const top = el.querySelector<HTMLElement>(':scope > [data-id]') ?? undefined
     // An open line grows from inside, above its first run.
     const row = top?.querySelector<HTMLElement>('.no-news__run') ?? top
-    before.current = { height: el.scrollHeight, top: el.scrollTop, row, y: row?.offsetHeight ? row.getBoundingClientRect().top : undefined }
+    before.current = { height: el.scrollHeight, top: el.scrollTop, row, y: row?.offsetHeight ? downIn(el, row) : undefined }
     if (start > 0) {
       setAnchor(rowKey(shown[Math.max(0, start - MESSAGE_BATCH)]!))
       return
