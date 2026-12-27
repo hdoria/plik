@@ -1,9 +1,10 @@
 // A change to someone on the team, as Leve shows it ("Mudar o combinado com Lia"): only what changes, in
 // plain words (what they start or stop using, the web, how they work), never the whole list of connectors
 // or the model's name. Pode mudar / Agora não; applied, Desfazer while it can be undone.
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import type { AgentChanges, GrantLevel, Message, Proposal } from '../../../../shared/types'
+import { stopHeldKey } from '../../held-key'
 import { amAdmin, applyProposal, dismissProposal, navigate, undoProposal, useStore } from '../../store'
 import { AgentAvatar, Icon } from '../ui'
 import { serviceName } from './Services'
@@ -44,6 +45,8 @@ export function LeveChange({ message, index, proposal: p }: { message: Message; 
   const [open, setOpen] = useState(false)
   // The instructions proposed, changed here before going ahead (null: as proposed).
   const [words, setWords] = useState<string | null>(null)
+  // The Enter that opened their field, or gave it up, may still be down: "Cancelar" turns into "Agora não".
+  const pressedOn = useRef(new Map<string, EventTarget>())
   if (!agent) return null
   const name = (id: string): string => {
     const c = connectors.find((x) => x.id === id)
@@ -62,7 +65,7 @@ export function LeveChange({ message, index, proposal: p }: { message: Message; 
   }
   const settled = p.state === 'dismissed' || p.state === 'undone'
   return (
-    <div className={`lv-draft lv-change ${settled ? 'is-settled' : ''}`}>
+    <div className={`lv-draft lv-change ${settled ? 'is-settled' : ''}`} onKeyDownCapture={(e) => { stopHeldKey(e, pressedOn.current) }}>
       <div className="lv-draft__head">
         <AgentAvatar agent={agent} size={40} still />
         <div className="grow">

@@ -6,11 +6,12 @@
 // With a team (more than one person), the card also says where the colleague is (their area), who looks
 // after them, and whose ok each kind of action waits for (team/KeeperCards.tsx), in place of the two lists.
 // With more people here the colleague's browser is one per person and one for the company: its row says so.
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { autonomyChosen, storedAutonomy } from '../../../../shared/onboarding'
 import { ENGINES, customModel, modelInfo, type EngineId } from '../../../../shared/types'
 import { amAdmin, browserProfiles, navigate, openDm, patchAgent, setAgentModels, teamMode, useStore, type View } from '../../store'
+import { stopHeldKey } from '../../held-key'
 import { radioKeys } from '../../radio-keys'
 import { AutonomyPick } from '../AutonomyPick'
 import { usableEngines, useEngineModels } from '../Harness'
@@ -294,6 +295,8 @@ function BrainRow({ agentId, modelId, name, admin }: { agentId: string; modelId:
   const [finds, setFinds] = useState<Partial<Record<EngineId, string>>>({})
   const [typing, setTyping] = useState(false)
   const [custom, setCustom] = useState('')
+  // Its field opens with what was typed before: the Enter that opened it may still be down.
+  const pressedOn = useRef(new Map<string, EventTarget>())
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const shown = engine && usable.includes(engine) ? engine : usable[0]
@@ -375,7 +378,7 @@ function BrainRow({ agentId, modelId, name, admin }: { agentId: string; modelId:
                   </span>
                 </button>
               ) : (
-                <form className="lv-brain__custom" onSubmit={(e) => { e.preventDefault(); if (custom.trim()) void use(customModel(shown, custom)) }}>
+                <form className="lv-brain__custom" onKeyDownCapture={(e) => { stopHeldKey(e, pressedOn.current) }} onSubmit={(e) => { e.preventDefault(); if (custom.trim()) void use(customModel(shown, custom)) }}>
                   <input autoFocus value={custom} spellCheck={false} placeholder={L('ui.leve.colleague.exactModelName')} onChange={(e) => setCustom(e.target.value)} />
                   <button className="lv-btn lv-btn--go lv-btn--small" disabled={!custom.trim() || !!busy}>
                     {L('ui.leve.colleague.use')}

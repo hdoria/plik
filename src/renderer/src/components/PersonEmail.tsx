@@ -1,10 +1,11 @@
 // A person's email on a Tucano server (the Tucano account signs them in with it) and, for whoever looks
 // after them, "Pedir e-mail": write the email they'll sign in with, the same trust as an invite. The
 // Tucano sends no email of its own, so once saved it hands over a message to pass on to them.
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { accountEmail } from '../../../shared/account-email'
 import { L } from '../../../shared/lang'
 import type { Person } from '../../../shared/types'
+import { stopHeldKey } from '../held-key'
 import { setPersonEmail, toast } from '../store'
 
 export function PersonEmail({ person, can, leve = false }: { person: Person; can: boolean; leve?: boolean }): ReactNode {
@@ -13,6 +14,8 @@ export function PersonEmail({ person, can, leve = false }: { person: Person; can
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('') // set once saved: what to send them
+  // The field opens with the email there is: the Enter that opened it may still be down.
+  const pressedOn = useRef(new Map<string, EventTarget>())
   const name = person.name.trim().split(/\s+/)[0] ?? person.name
   const btn = leve ? 'lv-btn lv-btn--small' : 'btn btn--sm'
   const go = leve ? 'lv-btn lv-btn--small lv-btn--go' : 'btn btn--primary btn--sm'
@@ -40,7 +43,7 @@ export function PersonEmail({ person, can, leve = false }: { person: Person; can
 
   if (editing)
     return (
-      <form className="person-email person-email--edit" onSubmit={(e) => (e.preventDefault(), save())}>
+      <form className="person-email person-email--edit" onKeyDownCapture={(e) => { stopHeldKey(e, pressedOn.current) }} onSubmit={(e) => (e.preventDefault(), save())}>
         <label htmlFor={`email-${person.id}`} className="person-email__label">
           {L('ui.account.emailOf', { name })}
         </label>
