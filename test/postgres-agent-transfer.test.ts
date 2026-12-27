@@ -1462,8 +1462,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const inner = await room(boss, "partners", [faro.id], [keeper.id]);
         const hidden = await room(other, "layoffs", [faro.id], []);
         await room(boss, "of-lia", [lia.id]);
-        await boss.call("deleteConversation", {
-          id: await room(boss, "put-away", [faro.id]),
+        // Set aside by its last person, who still sees it.
+        const aside = await room(boss, "put-away", [faro.id], []);
+        await boss.call("leaveChannel", { id: aside });
+        const { conversations } = await boss.call<Snapshot>("snapshot");
+        expect(conversations.find(({ id }) => id === aside)).toMatchObject({
+          archived: true,
         });
         const place = { agentId: faro.id, conversationId: sales };
         await routineOf(boss, {
