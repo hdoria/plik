@@ -73,6 +73,9 @@ private func said(_ s: InviteSummary) -> String {
     return parts.filter { !$0.isEmpty }.joined(separator: " · ")
 }
 
+/// Cancelled or turned off, with no way to know if it went.
+private var doubt: String { String(localized: "Não deu para saber se deu certo. Confira a lista antes de tentar de novo.") }
+
 private func title(_ i: OpenInvite) -> String {
     (i.name ?? "").trimmed.ifEmpty(i.role == .admin ? String(localized: "Convite de admin") : String(localized: "Convite de membro"))
 }
@@ -598,7 +601,11 @@ struct SharedInviteCard: View {
     }
 
     private func turnOff(_ link: SharedInvite) {
-        Task { do { try await shared.turnOff(link) } catch { store.problem = words(error, unread: String(localized: "Não deu pra carregar agora.")) } }
+        Task {
+            do {
+                if try await shared.turnOff(link) == .unsure { store.problem = doubt }
+            } catch { store.problem = words(error, unread: String(localized: "Não deu pra carregar agora.")) }
+        }
     }
 }
 
@@ -711,6 +718,7 @@ struct InvitesCard: View {
                 switch try await desk.revoke(i) {
                 case .gone: store.problem = String(localized: "Nada foi cancelado: este convite já não está aberto. Se alguém gerou outro link pra ele, cancele o novo na lista.")
                 case .closed: store.problem = String(localized: "Este convite já não está aberto. Se alguém gerou outro link pra ele, o novo está na lista.")
+                case .unsure: store.problem = doubt
                 case .done, nil: break
                 }
             } catch { store.problem = words(error, unread: String(localized: "Não deu pra carregar agora.")) }

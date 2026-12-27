@@ -49,9 +49,9 @@ export class MadeInvite {
 /**
  * How taking an invite back ended. 'gone': it was no longer open (used, cancelled, or with another link by now), and
  * nothing was cancelled. 'closed': no longer open either, and it may have been this person who did it: they had asked
- * before, and the answer never came.
+ * before, and the answer never came. 'unsure': the answer never came, and the list doesn't show it cancelled, or didn't come.
  */
-export type Revoked = 'done' | 'gone' | 'closed'
+export type Revoked = 'done' | 'gone' | 'closed' | 'unsure'
 
 /**
  * What the sheet of a new invite shows: the form, the link made, or why there is neither. 'waiting': what the person may
@@ -201,7 +201,8 @@ export class InviteDesk {
 
   /**
    * Takes it back, and the list is read again. It looks at the list first: an older server takes an id that
-   * isn't open in silence. null when it is held. Throws when it can't look, or the server says another no.
+   * isn't open in silence. When the answer never comes, the list says how it ended. null when it is held. Throws when it
+   * can't look, or the server says another no.
    */
   async revoke(i: OpenInvite): Promise<Revoked | null> {
     if (this.cancelled.get(i.id) === true) return 'done'
@@ -215,22 +216,32 @@ export class InviteDesk {
       if (this.failure !== null) throw this.failure.error
       return this.closed(i)
     }
+    const before = this.list.map((x) => x.id)
     try {
       await this.line.request('revokeInvite', { id: i.id })
     } catch (e) {
       if (session !== this.session) return null
-      if (notOpen(e)) {
-        this.held.set(i.id, true)
-        await this.read()
-        return session === this.session ? this.closed(i) : null
+      if (refused(e) && !notOpen(e)) {
+        this.answered(i, session)
+        throw e
       }
       if (!refused(e)) this.cancelled.set(i.id, false)
-      this.answered(i, session)
-      throw e
+      this.held.set(i.id, true)
+      await this.read()
+      if (session !== this.session) return null
+      return notOpen(e) ? this.closed(i) : this.listed(i, before)
     }
     if (session !== this.session) return null
     this.cancelled.set(i.id, true)
     this.answered(i, session)
+    return 'done'
+  }
+
+  /** How cancelling it ended, by the list read after the answer was lost. One that wasn't there `before` may be its other link. */
+  private listed(i: OpenInvite, before: readonly string[]): Revoked {
+    if (this.list === null || this.list.some((x) => x.id === i.id)) return 'unsure'
+    if (this.list.some((x) => !before.includes(x.id))) return 'closed'
+    this.cancelled.set(i.id, true)
     return 'done'
   }
 

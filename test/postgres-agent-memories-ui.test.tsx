@@ -139,13 +139,15 @@ const write = async (words: string): Promise<void> => {
     props.onChange({ target: { value: words } });
   });
 };
-const save = async (): Promise<void> => {
+// The first one open, or every one at once.
+const save = async (every = false): Promise<void> => {
   await settle(() => {
-    document
-      .querySelector("form")
-      ?.dispatchEvent(
+    const forms = [...document.querySelectorAll("form")];
+    for (const form of every ? forms : forms.slice(0, 1)) {
+      form.dispatchEvent(
         new window.Event("submit", { bubbles: true, cancelable: true })
       );
+    }
   });
 };
 // The server's no, once `now` is what someone else made of it.
@@ -624,6 +626,114 @@ describe("what agents keep, on the Memory page", () => {
     await press(L("ui.agentMemories.remove"));
     await press(L("ui.agentMemories.removeNow"));
     expect(document.querySelectorAll(".agent-memory")).toHaveLength(1);
+    expect(field().value).toBe("On the 7th");
+  });
+
+  it("says that one was deleted until a list has it, however short the lists that come", async () => {
+    kept = ["m1", "m2", "m3"].map((id) => memory(id, `words of ${id}`));
+    await show();
+    await press(L("ui.memory.edit"));
+    await write("On the 7th");
+    answers.agentMemories = () => ({ memories: kept, more: true });
+    answers.editAgentMemory = () => {
+      kept = ["m2", "m3"].map((id) => memory(id, `words of ${id}`));
+      throw new Refused("No longer available", "not-found");
+    };
+    const stays = async (): Promise<void> => {
+      expect(alerts()).toStrictEqual([L("ui.agentMemories.goneEdit")]);
+      expect(buttons()).toStrictEqual([L("ui.memory.cancel")]);
+      expect(field().value).toBe("On the 7th");
+      await save();
+      expect(sent("editAgentMemory")).toHaveLength(1);
+    };
+    await save();
+    expect(sent("agentMemories")).toHaveLength(2);
+    await stays();
+
+    // Another list, as short.
+    answers.removeAgentMemory = () => {
+      kept = [memory("m3", "words of m3")];
+    };
+    await press(L("ui.agentMemories.remove"));
+    await press(L("ui.agentMemories.removeNow"));
+    expect(sent("agentMemories")).toHaveLength(3);
+    await stays();
+
+    // In a list, it is there: nothing says otherwise, not even once it is past the end again.
+    const removeLast = async (left: AgentMemoryView[]): Promise<void> => {
+      answers.removeAgentMemory = () => {
+        kept = left;
+      };
+      await press(L("ui.agentMemories.remove"));
+      await press(L("ui.agentMemories.removeNow"));
+      expect(alerts()).toStrictEqual([]);
+      expect(buttons()).toContain(L("ui.memory.save"));
+      expect(field().value).toBe("On the 7th");
+    };
+    await removeLast(["m1", "m4"].map((id) => memory(id, `words of ${id}`)));
+    await removeLast([memory("m5", "words of m5")]);
+  });
+
+  it("still says it after a whole list did and a short one came", async () => {
+    answers.removeAgentMemory = () => {
+      kept = [memory("m3", "words of m3")];
+    };
+    await readAgain();
+    expect(alerts()).toStrictEqual([L("ui.agentMemories.goneEdit")]);
+    answers.agentMemories = () => ({ memories: kept, more: true });
+    await press(L("ui.agentMemories.remove"));
+    await press(L("ui.agentMemories.removeNow"));
+    expect(sent("agentMemories")).toHaveLength(3);
+    expect(alerts()).toStrictEqual([L("ui.agentMemories.goneEdit")]);
+    expect(buttons()).toStrictEqual([L("ui.memory.cancel")]);
+    expect(field().value).toBe("On the 7th");
+  });
+
+  it("says it of each of two deleted, refused together, and of one alone once the other is back", async () => {
+    kept = ["m1", "m2", "m3"].map((id) => memory(id, `words of ${id}`));
+    await show();
+    await press(L("ui.memory.edit"));
+    await press(L("ui.memory.edit"));
+    answers.agentMemories = () => ({ memories: kept, more: true });
+    answers.editAgentMemory = () => {
+      kept = [memory("m3", "words of m3")];
+      throw new Refused("No longer available", "not-found");
+    };
+    await save(true);
+    expect(sent("editAgentMemory")).toHaveLength(2);
+    const gone = L("ui.agentMemories.goneEdit");
+    expect(alerts()).toStrictEqual([gone, gone]);
+
+    answers.removeAgentMemory = () => {
+      kept = [memory("m2", "words of m2")];
+    };
+    await press(L("ui.agentMemories.remove"));
+    await press(L("ui.agentMemories.removeNow"));
+    expect(alerts()).toStrictEqual([gone]);
+    expect(
+      [...document.querySelectorAll("textarea")].map((at) => at.value)
+    ).toStrictEqual(["words of m1", "words of m2"]);
+  });
+
+  it("takes a lost answer for no proof that it was deleted", async () => {
+    kept = ["m1", "m2"].map((id) => memory(id, `words of ${id}`));
+    await show();
+    await press(L("ui.memory.edit"));
+    await write("On the 7th");
+    answers.editAgentMemory = () => {
+      kept = [memory("m2", "words of m2")];
+      throw new NoAnswer("No answer");
+    };
+    await save();
+    answers.agentMemories = () => ({ memories: kept, more: true });
+    answers.removeAgentMemory = () => {
+      kept = [memory("m3", "words of m3")];
+    };
+    await press(L("ui.agentMemories.remove"));
+    await press(L("ui.agentMemories.removeNow"));
+    expect(sent("agentMemories")).toHaveLength(2);
+    expect(alerts()).toStrictEqual([]);
+    expect(buttons()).toContain(L("ui.memory.save"));
     expect(field().value).toBe("On the 7th");
   });
 

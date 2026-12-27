@@ -212,6 +212,12 @@ export class PostgresPeople {
     return transaction(this.pool, async (c) => !!(await openInvite(c, code, now)), READ)
   }
 
+  // Whether this code was ever of an invite made here, whatever became of it.
+  async madeInvite(code: string): Promise<boolean> {
+    const { rowCount } = await this.pool.query('SELECT 1 FROM invites WHERE hash = $1', [hashSecret(code)])
+    return rowCount === 1
+  }
+
   // What an invite's page shows before anyone comes in: nothing for a code that doesn't let anyone in now (a
   // made-up one learns nothing). For one that does: who invited and whom for, and the people already here.
   async inviteInfo(code: unknown, now = Date.now()): Promise<InviteInfo> {

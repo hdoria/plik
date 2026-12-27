@@ -11,6 +11,7 @@ import type { Link } from '../src/core/whatsapp/qr'
 import { shortId, WhatsAppStore } from '../src/core/whatsapp/store'
 import { contactPatchOf, keep } from '../src/core/whatsapp/wire'
 import { ALL_CHATS, answererOf, dayStart, defaultSettings, MEDIA_IN_MAX, type WhatsAppAccess } from '../src/shared/whatsapp'
+import { keptAt, longAt } from './helpers/cuts'
 
 const NOW = 1_800_000_000_000
 
@@ -189,6 +190,10 @@ describe('WhatsApp service: bad input is a sentence, never a crash', () => {
     expect(wa.what({ chat: 'Ana', number: 'Loja', file: { id: 'f', name: 'tabela.pdf' } })).toContain('tabela.pdf')
     expect(wa.what({ chat: 'Ana', number: 'Loja', poll: { question: 'Que dia?', options: ['a', 'b'] } })).toContain('Que dia?')
     expect(wa.what({ chat: 'Ana', number: 'Loja', text: 'até amanhã' }, 'whatsapp_edit')).toContain('até amanhã')
+    // A long one is cut with no half of an emoji.
+    for (const [i, text] of longAt(80).entries()) {
+      expect(wa.what({ chat: 'Ana', number: 'Loja', text }, 'whatsapp_send')).toContain(`${keptAt(80)[i]}…`)
+    }
   })
 })
 

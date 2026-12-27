@@ -347,6 +347,73 @@ struct InviteDeskTests {
         #expect(server.methods == ["openInvites", "openInvites", "revokeInvite", "openInvites"])
     }
 
+    /// Cancels A, one of two, and the answer is lost: what comes next (3) is the list that says what became of it.
+    private func canceled(_ why: No) async throws -> (InviteServer, InviteDesk, OpenInvite, Task<InviteDesk.Revoked?, any Error>) {
+        let (server, desk) = try await opened("A", "B")
+        let a = try at(desk, "A")
+        let work = Task { try await desk.revoke(a) }
+        try await server.ok(1, rows("A", "B"))
+        try await server.fail(2, why)
+        #expect(try await server.call(3).method == "openInvites")
+        #expect(desk.holds("A"))
+        return (server, desk, a, work)
+    }
+
+    @Test("its answer lost, one off the list is cancelled: nothing more is said or asked", arguments: doubts) func lostDone(_ why: No) async throws {
+        let (server, desk, a, work) = try await canceled(why)
+        try await server.ok(3, rows("B"))
+        #expect(try await work.value == .done)
+        #expect(try await desk.revoke(a) == .done) // a tap on what was still drawn
+        #expect(server.asked.count == 4 && !desk.holds("A"))
+    }
+
+    @Test("its answer lost, one still on the list can be cancelled again, and no one knows either", arguments: doubts) func lostListed(_ why: No) async throws {
+        let (server, desk, a, work) = try await canceled(why)
+        try await server.ok(3, rows("A", "B")) // the server may still be at it
+        #expect(try await work.value == .unsure)
+        #expect(!desk.holds("A"))
+        let again = Task { try await desk.revoke(a) }
+        try await server.ok(4, rows("A", "B"))
+        try await server.fail(5, why)
+        try await server.fail(6, why)
+        #expect(try await again.value == .unsure)
+    }
+
+    @Test("its answer lost, and the list too or refused: no one knows, and it is no refusal", arguments: doubts, [No(offline: true), No(offline: false, code: "not-allowed")])
+    func lostBoth(_ why: No, _ list: No) async throws {
+        let (server, desk, _, work) = try await canceled(why)
+        try await server.fail(3, list)
+        #expect(try await work.value == .unsure)
+        #expect(desk.lost && desk.holds("A")) // until a list comes
+    }
+
+    @Test("its answer lost after the news that it is gone, it is cancelled, even with the next list lost", arguments: doubts) func lostAfterNews(_ why: No) async throws {
+        let (server, desk) = try await opened("A")
+        let a = try at(desk, "A")
+        let work = Task { try await desk.revoke(a) }
+        try await server.ok(1, rows("A"))
+        _ = try await server.call(2)
+        let news = Task { await desk.read() }
+        try await server.ok(3, "[]")
+        await news.value
+        try await server.fail(2, why)
+        try await server.fail(4, offline: true)
+        #expect(try await work.value == .done)
+    }
+
+    @Test("its answer lost, one off the list with a new one there, which may be its other link: that is said", arguments: doubts) func lostRenewed(_ why: No) async throws {
+        let (server, _, _, work) = try await canceled(why)
+        try await server.ok(3, rows("A2", "B"))
+        #expect(try await work.value == .closed)
+    }
+
+    @Test("its answer lost, and signed out before the list comes: nothing is said", arguments: doubts) func lostSignedOut(_ why: No) async throws {
+        let (server, desk, _, work) = try await canceled(why)
+        desk.close()
+        try await server.ok(3, "[]")
+        #expect(try await work.value == nil)
+    }
+
     @Test("cancelled again after a lost answer, and closed by then: no one says that nothing was cancelled", arguments: doubts, [true, false])
     func lostThenClosed(_ why: No, listed: Bool) async throws {
         let (server, desk) = try await opened("A")
@@ -354,9 +421,9 @@ struct InviteDeskTests {
         let first = Task { try await desk.revoke(a) }
         try await server.ok(1, rows("A"))
         try await server.fail(2, why)
-        await #expect(throws: No.self) { try await first.value }
         try await server.ok(3, rows("A")) // the server hadn't got to it yet
-        await until { !desk.holds("A") }
+        #expect(try await first.value == .unsure)
+        #expect(!desk.holds("A"))
         let again = Task { try await desk.revoke(a) }
         if listed {
             try await server.ok(4, "[]")

@@ -308,7 +308,7 @@ export class Specializer {
         if (i < 0 || !conv || !s.threadId) {
           // Everything studied: it writes how it's going to work from what it learned, for the person to approve.
           if (conv && s.threadId && fresh > 0 && this.deps.propose) {
-            const reply = await this.deps.reply(agent, conv, s.threadId, L('core.specialty.writingInstructions'), L('core.specialty.instructionsTask', { area: s.area, current: agent.instructions.slice(0, 2_000) }))
+            const reply = await this.deps.reply(agent, conv, s.threadId, L('core.specialty.writingInstructions'), L('core.specialty.instructionsTask', { area: s.area, current: cutAt(agent.instructions, 2_000).text }))
             if (run.stopped) return
             const text = reply?.text.trim() ?? ''
             const still = this.deps.db.agent(agentId)

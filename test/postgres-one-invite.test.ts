@@ -38,6 +38,8 @@ let pool: Pool;
 let people: PostgresPeople;
 let admin: PostgresAdministration;
 let queue: InviteEmails["queue"];
+// The codes of the links that went to the queue.
+let queuedCodes: string[] = [];
 
 const address = (): string => `um-so-${randomUUID().slice(0, 8)}@example.com`;
 
@@ -103,7 +105,10 @@ describe.skipIf(!PROOF)("one open invite for each address", () => {
     }
     pool = await startInstallation(installation);
     const secrets = emailSecrets(randomBytes(32), installation.identity.id);
-    queue = async (c, invite) => await queueInviteEmail(c, secrets, invite);
+    queue = async (c, invite) => {
+      queuedCodes.push(invite.code);
+      return await queueInviteEmail(c, secrets, invite);
+    };
     people = new PostgresPeople(pool);
     admin = new PostgresAdministration(pool, {
       queue: async (c, invite) => await queue(c, invite),
@@ -111,6 +116,7 @@ describe.skipIf(!PROOF)("one open invite for each address", () => {
   }, 300_000);
 
   beforeEach(async () => {
+    queuedCodes = [];
     await pool.query("DELETE FROM email_limits");
   });
 
@@ -152,6 +158,7 @@ describe.skipIf(!PROOF)("one open invite for each address", () => {
         role: "member",
       });
       await expect(mailsFor(email)).resolves.toBe(1);
+      expect(queuedCodes).toStrictEqual([code]);
       const { rowCount } = await pool.query(
         "SELECT 1 FROM activity WHERE target = $1",
         [id]
