@@ -53,7 +53,7 @@ export class File {
   create(): void {}
   /** As the phone's: it gives control back before the file has anything. */
   async write(value: string): Promise<void> {
-    await Promise.resolve()
+    await new Promise((done) => setTimeout(done))
     this.writeSync(value)
   }
   writeSync(value: string): void {

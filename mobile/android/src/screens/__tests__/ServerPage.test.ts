@@ -102,8 +102,9 @@ describe('the button of an open file', () => {
     for (const end of ['brings', 'fails'] as const) {
       web().onShown(CSV)
       sheet().onConfirm!()
+      const { onDownloaded } = web()
       close()
-      web().onDownloaded({ path: 'cache/shared/1/plan.pdf' })
+      onDownloaded({ path: 'cache/shared/1/plan.pdf' })
       const last = asked.at(-1)!
       expect(last.signal.aborted).toBe(true)
       if (end === 'brings') last.brings(new Uint8Array())
