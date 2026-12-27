@@ -130,8 +130,9 @@ const namespaces = (...o: string[]): unknown => {
       String(CHECK),
       "--user",
       `${USER}:${USER}`,
-      images.POPOS_RUNNER_DESK_IMAGE,
+      "--entrypoint",
       "node",
+      images.POPOS_RUNNER_DESK_IMAGE,
       "/opt/runner/probe.ts",
     ])
   );
