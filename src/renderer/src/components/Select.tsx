@@ -27,6 +27,9 @@ import { Icon } from './ui'
 const fold = (s: string): string =>
   s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 
+// A character typed on its own, not a shortcut.
+const isTyped = (e: KeyboardEvent): boolean => e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey
+
 type SelectOption = { value: string; label: string; hint?: string }
 
 type SelectProps = {
@@ -304,9 +307,12 @@ export function Select(props: SelectProps): ReactNode {
   }, [])
 
   const onTriggerKeyDown = (e: KeyboardEvent<HTMLButtonElement>): void => {
+    const presses = e.key === ' ' || e.key === 'Enter'
+    // Still held down since it opened the menu or picked in it: the browser would press the button.
+    if (presses && e.repeat) { e.preventDefault(); return }
     if (open) return
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); openMenu(); return }
-    if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || presses) { e.preventDefault(); openMenu(); return }
+    if (isTyped(e)) {
       e.preventDefault()
       openMenu()
       const ch = fold(e.key)
@@ -317,16 +323,23 @@ export function Select(props: SelectProps): ReactNode {
 
   // Keyboard inside the open menu (filter input or list).
   const onMenuKeyDown = (e: KeyboardEvent<HTMLElement>): void => {
+    // A character being composed takes its keys: the Enter that ends it picks nothing, the Escape that drops it closes nothing.
+    if (e.nativeEvent.isComposing) { e.stopPropagation(); return }
     if (e.key === 'ArrowDown') { e.preventDefault(); setHighlight((h) => Math.min(h + 1, last)); return }
     if (e.key === 'ArrowUp') { e.preventDefault(); setHighlight((h) => Math.max(Math.min(h, last) - 1, 0)); return }
     if (e.key === 'Home') { e.preventDefault(); setHighlight(0); return }
     if (e.key === 'End') { e.preventDefault(); setHighlight(last); return }
     if (e.key === 'PageDown') { e.preventDefault(); setHighlight((h) => Math.min(h + 8, last)); return }
     if (e.key === 'PageUp') { e.preventDefault(); setHighlight((h) => Math.max(Math.min(h, last) - 8, 0)); return }
-    if (e.key === 'Enter' || (e.key === ' ' && !searchable)) { e.preventDefault(); if (highlightedItem) toggleItem(highlightedItem.value); return }
+    if (e.key === 'Enter' || (e.key === ' ' && !searchable)) {
+      e.preventDefault()
+      // Not the one still held down since it opened the menu, or since it picked.
+      if (highlightedItem && !e.repeat) toggleItem(highlightedItem.value)
+      return
+    }
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); triggerRef.current?.focus(); return }
     if (e.key === 'Tab') { close(); return }
-    if (!searchable && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    if (!searchable && isTyped(e)) {
       const ch = fold(e.key)
       const idx = filteredItems.findIndex((it) => it.key.startsWith(ch))
       if (idx !== -1) setHighlight(idx)
