@@ -31,6 +31,9 @@ export const BOX_LIMITS = {
 } as const;
 
 export type BoxRequest =
+  // A line to something that goes on in it, such as its screen. Once answered,
+  // the connection is that line.
+  | { op: "attach"; env: string; to: string }
   | { op: "close"; env: string }
   | { op: "get"; env: string; path: string; most: number }
   // network: what runs in it may be let out, one address at a time (way-out.ts).
@@ -100,19 +103,38 @@ const whole = (v: unknown, least: number, most: number): v is number =>
   Number.isSafeInteger(v) && Number(v) >= least && Number(v) <= most;
 
 const ENVIRONMENT = /^[\w-]{1,64}$/u;
+const ATTACHED = /^[a-z][a-z\d-]{0,31}$/u;
+
+function fileRequest(
+  { most, op, path, size }: Record<string, unknown>,
+  env: string
+): BoxRequest | undefined {
+  if (!text(path, BOX_LIMITS.path)) {
+    return undefined;
+  }
+  if (op === "put" && whole(size, 0, BOX_LIMITS.file)) {
+    return { env, op, path, size };
+  }
+  return op === "get" && whole(most, 0, BOX_LIMITS.file)
+    ? { env, most, op, path }
+    : undefined;
+}
 
 // Undefined: not a request a box takes.
 export function boxRequest(v: unknown): BoxRequest | undefined {
   if (!isRecord(v)) {
     return undefined;
   }
-  const { command, env, lifeMs, most, network, op } = v;
-  const { output, path, size, timeoutMs } = v;
+  const { command, env, lifeMs, network, op } = v;
+  const { output, timeoutMs, to } = v;
   if (typeof env !== "string" || !ENVIRONMENT.test(env)) {
     return undefined;
   }
   if (op === "close" || op === "out") {
     return { env, op };
+  }
+  if (op === "attach" && typeof to === "string" && ATTACHED.test(to)) {
+    return { env, op, to };
   }
   if (op === "open" && whole(lifeMs, 1, BOX_LIMITS.lifeMs)) {
     return { env, lifeMs, op, ...(network === true ? { network } : {}) };
@@ -126,15 +148,7 @@ export function boxRequest(v: unknown): BoxRequest | undefined {
   ) {
     return { command, env, op, output, timeoutMs };
   }
-  if (!text(path, BOX_LIMITS.path)) {
-    return undefined;
-  }
-  if (op === "put" && whole(size, 0, BOX_LIMITS.file)) {
-    return { env, op, path, size };
-  }
-  return op === "get" && whole(most, 0, BOX_LIMITS.file)
-    ? { env, most, op, path }
-    : undefined;
+  return fileRequest(v, env);
 }
 
 // What the line that stands for what was left out may add to an output.

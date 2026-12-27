@@ -4,6 +4,7 @@
 // (helpers/fake-box.ts). Needs `npm run build` and Docker: runs only with
 // POSTGRES_PROOF=1.
 import { request } from "node:http";
+import type { IncomingMessage } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -20,6 +21,32 @@ let server: BuiltServer;
 const stop = new AbortController();
 let link: Promise<void> | undefined;
 let key = "";
+
+// What a call for a live line (src/server/runner-live.ts) is answered.
+const calledFor = async (by: string): Promise<number | undefined> => {
+  const req = request(new URL("/runner/live?job=one", server.url), {
+    headers: {
+      authorization: `Bearer ${by}`,
+      connection: "Upgrade",
+      "sec-websocket-key": Buffer.alloc(16).toString("base64"),
+      "sec-websocket-version": "13",
+      upgrade: "websocket",
+      [WIRE.who]: "mine",
+    },
+    signal: AbortSignal.timeout(10_000),
+  });
+  // oxlint-disable-next-line promise/avoid-new -- whichever comes
+  return await new Promise((resolve, reject) => {
+    for (const event of ["response", "upgrade"]) {
+      req.once(event, (res: IncomingMessage) => {
+        resolve(res.statusCode);
+        res.destroy();
+      });
+    }
+    req.once("error", reject);
+    req.end();
+  });
+};
 
 describe.skipIf(!builtServerReady)("a server with a computer connected", () => {
   beforeAll(async () => {
@@ -63,6 +90,14 @@ describe.skipIf(!builtServerReady)("a server with a computer connected", () => {
     await expect(server.stop()).resolves.toBe(0);
     // Nor did it wait for the time when it cuts what is still open.
     expect(server.log()).not.toContain("stopping: closed");
+  }, 60_000);
+
+  // Nothing in the server asks for one yet, so no call here has a step to show.
+  it("takes no call for a live line without a key and a step it gave", async () => {
+    await server.start({});
+    await expect(calledFor("popos-runner-nobodys")).resolves.toBe(401);
+    await expect(calledFor(key)).resolves.toBe(404);
+    await expect(server.stop()).resolves.toBe(0);
   }, 60_000);
 
   it("stops by itself with requests that never end", async () => {

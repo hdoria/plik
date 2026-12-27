@@ -1,0 +1,9 @@
+# A company's two boxes with something going on in them (live-box.ts), over deploy/runner.yaml, where its paths start. No
+# box of a company's has that yet.
+services:
+  code-1: &live
+    command: ["node", "/opt/repo/test/fixtures/live-box.ts"]
+    volumes:
+      - "../src/runner:/opt/repo/src/runner:ro"
+      - "../test:/opt/repo/test:ro"
+  code-2: *live
