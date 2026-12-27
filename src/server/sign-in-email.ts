@@ -1,10 +1,11 @@
 // What the emails say, the codes in the language of whoever asked. Plain text,
-// no link that signs in and nothing anyone typed: whoever asks for a code or
+// no link that signs in by itself and nothing anyone typed: whoever asks for a code or
 // makes an invite picks the address, so a word of theirs in here would reach a
 // stranger under this server's name.
 import type { Mail } from "../core/mail/mailer";
 import type { EmailSays } from "../core/postgres/email-outbox";
 import { inLang, L } from "../shared/lang";
+import { invitePageLink } from "../shared/servers";
 import { browserName } from "./pair-codes";
 
 const APP_ON: Record<string, string> = {
@@ -49,14 +50,24 @@ const write = {
       L("server.email.confirmNotYou")
     ),
   }),
-  invite: ({ site }: Said) => ({
+  // One queued before messages had the link says where to come in instead.
+  invite: ({ invite, site }: Said) => ({
     subject: L("server.email.inviteSubject"),
-    text: paragraphs(
-      L("server.email.invite"),
-      site,
-      L("server.email.inviteHow"),
-      L("server.email.inviteNotYou")
-    ),
+    text:
+      invite === undefined
+        ? paragraphs(
+            L("server.email.invite"),
+            site,
+            L("server.email.inviteHow"),
+            L("server.email.inviteNotYou")
+          )
+        : paragraphs(
+            L("server.email.inviteLink"),
+            invitePageLink(site, invite),
+            L("server.email.inviteLinkHow"),
+            L("server.email.inviteLinkStopped"),
+            L("server.email.inviteNotYou")
+          ),
   }),
   "sign-in": ({ code = "", device = "" }: Said) => ({
     subject: L("server.email.signInSubject"),

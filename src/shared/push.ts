@@ -6,26 +6,32 @@ export type PushLevel = (typeof PUSH_LEVELS)[number];
 
 // Why a device is told, the most pressing first. All but `message` are for
 // its person: something to approve, a question to answer, their name, an
-// answer in a thread they follow, what someone wrote only to them.
+// answer in a thread they follow, what someone wrote only to them, a file in
+// Documentos that waits for their yes.
 export type PushWhy =
   | "approval"
   | "question"
   | "mention"
   | "reply"
   | "direct"
+  | "document"
   | "message";
 
+// What a touch opens, by its ids: a conversation, on that thread when there is
+// one, or a file in Documentos.
+export type PushOpens =
+  | { conversationId: string; threadId?: string }
+  | { documentId: string; folderId: string };
+
 // What reaches the service worker of the page, and nothing else: no words, no
-// name, no channel.
-export interface PushNote {
+// name, no channel, no folder.
+export type PushNote = PushOpens & {
   body: string;
-  conversationId: string;
   // Sounds again when it takes the place of one already on screen.
   again: boolean;
   tag: string;
-  threadId?: string;
   title: string;
-}
+};
 
 // What a page hands over for its browser, once it was allowed to.
 export interface PushSubscribed {

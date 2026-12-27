@@ -260,10 +260,13 @@ describe('its own instructions, once it studied', () => {
   it('proposes long ones with no half of an emoji where they are cut', async () => {
     const proposed: string[] = []
     answer = async (task) => (task.includes('suas próprias instruções') ? `${'x'.repeat(7999)}😀 and more` : LEARNED(task))
+    db.saveAgent({ ...agent('a1'), instructions: longAt(2000)[1]! })
     const sp = specializer({ propose: (_a, _c, text) => { proposed.push(text) } })
     sp.start('a1', { area: 'distribuição', topics: ['Lançamentos'], sources: [], by: db.ownerId() })
     await until(() => db.agent('a1')!.specialty!.state === 'done')
     expect(proposed).toStrictEqual(['x'.repeat(7999)])
+    // The ones it has now, which it reads to write these, are cut the same way.
+    expect(asked.at(-1)?.task).toContain(`${keptAt(2000)[1]}\n`)
   })
 
   it('proposes nothing when no topic taught anything', async () => {

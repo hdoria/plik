@@ -1,12 +1,15 @@
 // The worker a browser wakes for a notice (src/server/push-worker.ts), run as
 // a browser runs it: what it shows, where a touch leads, and how it is served.
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import path from "node:path";
 import { createContext, runInContext } from "node:vm";
 
 import { describe, expect, it } from "vitest";
 
+import { hashToView } from "../src/renderer/src/address";
 import { PUSH_WORKER, servePushWorker } from "../src/server/push-worker";
 
 type Heard = (event: Record<string, unknown>) => void;
@@ -129,6 +132,24 @@ describe("a notice", () => {
     });
   });
 
+  it("of a file brings its ids, and takes the place of another quietly", async () => {
+    const shown = await worker(HOME).push(() => ({
+      again: false,
+      body: "A document is waiting for your approval.",
+      documentId: "d/1",
+      folderId: "f 1",
+      tag: "document",
+      title: "Pomar",
+    }));
+    expect(plain(shown)).toMatchObject({
+      options: {
+        data: { documentId: "d/1", folderId: "f 1" },
+        renotify: false,
+        tag: "document",
+      },
+    });
+  });
+
   it.each<[string, () => unknown]>([
     [
       "not JSON",
@@ -162,6 +183,47 @@ describe("a touch", () => {
       `${HOME}#/c/c%201/t/m%2F1`,
       `${HOME}#/c/c-2/latest`,
       HOME,
+    ]);
+  });
+
+  it("opens the file, by the address the page gives it", async () => {
+    const one = worker(HOME);
+    await one.touch({ documentId: "d/1", folderId: "f 1" });
+    expect(one.opened).toStrictEqual([`${HOME}#/documents/f%201/d%2F1`]);
+    const [address = ""] = one.opened;
+    expect(hashToView(new URL(address).hash)).toStrictEqual({
+      doc: "d/1",
+      folder: "f 1",
+      kind: "documents",
+    });
+  });
+
+  it("leads the page already open to the file, or to the conversation", async () => {
+    const tab: Tab = { focused: false, told: [], url: `${HOME}#/settings` };
+    const one = worker(HOME, [tab]);
+    await one.touch({ documentId: "d-1", folderId: "f-1" });
+    await one.touch({ conversationId: "c-1", threadId: "m-1" });
+    await one.touch({ conversationId: "c-2", threadId: "" });
+    await one.touch({});
+    expect(one.opened).toStrictEqual([]);
+    // What the page does with each, as its script has it (index.ts).
+    const page = readFileSync(
+      path.join(import.meta.dirname, "../src/server/index.ts"),
+      "utf-8"
+    );
+    const start = page.indexOf("  const openPush = ");
+    const openPush = page.slice(start, page.indexOf("\n  }\n", start) + 4);
+    const went = createContext({ told: tab.told, went: [] });
+    const script = `const goes = (kind) => (...ids) => { went.push([kind, ...ids]) }
+      const toConversation = goes("conversation")
+      const toDocument = goes("document")
+    ${openPush}
+      for (const said of [...told, { openPush: undefined }]) openPush(said.openPush)
+      went`;
+    expect(plain(runInContext(script, went))).toStrictEqual([
+      ["document", "f-1", "d-1"],
+      ["conversation", "c-1", "m-1"],
+      ["conversation", "c-2", null],
     ]);
   });
 

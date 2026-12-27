@@ -274,10 +274,15 @@ describe.skipIf(!builtServerReady)("the link for several people", () => {
       const code = await codeFor(joining, "duda@example.com");
       await joining.enter(code);
       expect(joining.step).toBe("name");
-      const desk = await deskOf();
+      // The server turns it off, and its answer is lost.
+      const desk = await deskOf((method) => {
+        if (method === "closeSharedInvite") {
+          throw Object.assign(new Error("lost"), { offline: true });
+        }
+      });
       const other = await deskOf();
       const link = linkOf(desk);
-      await desk.turnOff(link);
+      await expect(desk.turnOff(link)).resolves.toBe("done");
       expect(desk.state).toMatchObject({ ended: null, link: null });
       // Another phone that still shows it: it is off all the same.
       await other.turnOff(link);

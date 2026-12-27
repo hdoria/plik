@@ -1,15 +1,17 @@
 // Telling a person's devices of what arrived while the app is closed
-// (docs/postgres-push.md). It hears of a message once it is written, finds in
-// the database who is told and why, and sends each device one generic line. It
-// never holds the chat, and a failure here changes nothing there.
+// (docs/postgres-push.md). It hears of a message once it is written, and of a
+// file once it waits for approval, finds in the database who is told and why,
+// and sends each device one generic line. It never holds the chat or
+// Documentos, and a failure here changes nothing there.
 import type { Lang } from "../../shared/lang";
 import { inLang, L } from "../../shared/lang";
-import type { PushNote, PushWhy } from "../../shared/push";
+import type { PushNote, PushOpens, PushWhy } from "../../shared/push";
 import type { NewMessage } from "../message-routing";
 import { PushQueue } from "../web-push/queue";
 import type { Attempt } from "../web-push/queue";
 import { pushService } from "../web-push/send";
 import type { PushSend } from "../web-push/send";
+import type { Waiting } from "./document-approvals";
 import type { PostgresPushDevices, PushTarget } from "./push-devices";
 
 // A message just written. `viewing`: who has its conversation open now, which
@@ -17,6 +19,14 @@ import type { PostgresPushDevices, PushTarget } from "./push-devices";
 export interface Arrival {
   message: Pick<NewMessage, "conversationId" | "id" | "threadId">;
   viewing: (personId: string) => boolean;
+}
+
+// One thing to tell of: what a touch opens, which devices it is for and, asked
+// about each before it leaves, whether it still is.
+interface News {
+  opens: PushOpens;
+  still: (target: PushTarget) => Promise<PushTarget | undefined>;
+  targets: () => Promise<PushTarget[]>;
 }
 
 interface Options {
@@ -29,24 +39,26 @@ interface Options {
 const SAYS: Record<PushWhy, () => string> = {
   approval: () => L("core.push.approval"),
   direct: () => L("core.push.direct"),
+  document: () => L("core.push.document"),
   mention: () => L("core.push.mention"),
   message: () => L("core.push.message"),
   question: () => L("core.push.question"),
   reply: () => L("core.push.reply"),
 };
 
+// Files have one place for all of them, and there a newer one is quiet: someone
+// may send twenty at once.
 export function noteOf(
-  { conversationId, threadId }: Arrival["message"],
+  opens: PushOpens,
   why: PushWhy,
   { brand, lang }: { brand: string; lang: Lang }
 ): PushNote {
   return {
-    again: why !== "message",
+    ...opens,
+    again: why !== "message" && why !== "document",
     body: inLang(lang, SAYS[why]),
-    conversationId,
-    tag: `${why}:${conversationId}`,
+    tag: "conversationId" in opens ? `${why}:${opens.conversationId}` : why,
     title: brand,
-    ...(threadId === undefined ? {} : { threadId }),
   };
 }
 
@@ -68,10 +80,27 @@ export class PostgresPush {
     });
   }
 
-  // One message at a time is looked up, so a burst never takes the database's
-  // connections from the chat.
-  arrived(arrival: Arrival): void {
-    this.#reading = this.#after(this.#reading, arrival);
+  arrived({ message, viewing }: Arrival): void {
+    const { conversationId, id, threadId } = message;
+    this.#tell({
+      opens: {
+        conversationId,
+        ...(threadId === undefined ? {} : { threadId }),
+      },
+      still: async (target) =>
+        viewing(target.personId)
+          ? undefined
+          : await this.#devices.still(message, target),
+      targets: async () => await this.#devices.targets(id),
+    });
+  }
+
+  waits(file: Waiting): void {
+    this.#tell({
+      opens: { documentId: file.id, folderId: file.folderId },
+      still: async (target) => await this.#devices.stillDecides(file, target),
+      targets: async () => await this.#devices.deciding(file),
+    });
   }
 
   // What was on its way ends before the database is closed.
@@ -86,67 +115,73 @@ export class PostgresPush {
     await this.#queue.idle();
   }
 
-  async #after(before: Promise<void>, arrival: Arrival): Promise<void> {
+  // One thing at a time is looked up, so a burst never takes the database's
+  // connections from the chat.
+  #tell(news: News): void {
+    this.#reading = this.#after(this.#reading, news);
+  }
+
+  async #after(before: Promise<void>, news: News): Promise<void> {
     await before;
     if (!this.#stopping) {
-      await this.#tell(arrival);
+      await this.#send(news);
     }
   }
 
-  async #tell(arrival: Arrival): Promise<void> {
-    const { message } = arrival;
+  async #send(news: News): Promise<void> {
     let targets: PushTarget[] = [];
     try {
-      targets = await this.#devices.targets(message.id);
+      targets = await news.targets();
     } catch {
-      this.#options.log("push: could not read whom a message is for");
+      this.#options.log("push: could not read whom a notice is for");
     }
     for (const target of targets) {
       this.#queue.add(
         {
-          key: this.#key(message, target),
+          key: this.#key(news, target),
           service: pushService(target.to.endpoint) ?? "",
         },
         async (signal, key) =>
-          await this.#attempt(arrival, target, { key, signal })
+          await this.#attempt(news, target, { key, signal })
       );
     }
   }
 
   // By its address, as the service knows it: a wait asked for one address is no
   // reason to hold what goes to the next one of the same device.
-  #key(message: Arrival["message"], target: PushTarget): string {
-    return `${target.to.endpoint} ${this.#note(message, target).tag}`;
+  #key(news: News, target: PushTarget): string {
+    return `${target.to.endpoint} ${this.#note(news, target).tag}`;
   }
 
-  #note(message: Arrival["message"], { lang, why }: PushTarget): PushNote {
-    return noteOf(message, why, { brand: this.#options.brand, lang });
+  #note({ opens }: News, { lang, why }: PushTarget): PushNote {
+    return noteOf(opens, why, { brand: this.#options.brand, lang });
   }
 
   // Asked about each time: much can change while a notice waits.
   async #attempt(
-    { message, viewing }: Arrival,
+    news: News,
     target: PushTarget,
     { key, signal }: { key: string; signal: AbortSignal }
   ): ReturnType<Attempt> {
-    if (viewing(target.personId)) {
-      return undefined;
-    }
-    const now = await this.#devices.still(message, target);
+    const now = await news.still(target);
     if (now === undefined) {
       return undefined;
     }
     // Another reason meanwhile: what the service asked for the others with that
     // one holds for it too, and it gives way to a newer one still to leave.
-    const its = this.#key(message, now);
+    const its = this.#key(news, now);
     if (its !== key) {
       return { key: its, status: "moved" };
     }
-    const { keyHash, to } = now;
-    const note = this.#note(message, now);
+    const { keyHash, to, why } = now;
+    const note = this.#note(news, now);
     const sent = await this.#options.send(
       to,
-      { tag: note.tag, text: JSON.stringify(note), urgent: note.again },
+      {
+        tag: note.tag,
+        text: JSON.stringify(note),
+        urgent: why !== "message",
+      },
       signal
     );
     if (sent.status === "gone") {
