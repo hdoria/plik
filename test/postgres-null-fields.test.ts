@@ -17,8 +17,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { channelEditError } from "../src/core/people-rules";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
+import { servePeople } from "../src/server/postgres-people";
+import { serveWiki } from "../src/server/postgres-wiki";
 import type { Snapshot } from "../src/shared/rpc";
-import type { Conversation, Person } from "../src/shared/types";
+import type {
+  Conversation,
+  MessageHit,
+  Person,
+  WikiPage,
+} from "../src/shared/types";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
 import {
@@ -56,6 +63,11 @@ const told = (page: Page, id: string): Conversation[] =>
         : []
     );
 
+const invitesIn = async (pool: Pool): Promise<number> => {
+  const { rows } = await pool.query("SELECT 1 FROM invites");
+  return rows.length;
+};
+
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "a field sent as null, on PostgreSQL",
   () => {
@@ -85,6 +97,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         log: () => {},
       });
       serveChannels(pages, pool);
+      servePeople(pages, pool);
+      serveWiki(pages, pool);
       await pages.start();
       // The server's sign-in, in short: whom the header names.
       http = createServer((req, res) => {
@@ -182,6 +196,61 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ).rejects.toThrow(channelEditError());
       }
       await expect(channel(id)).resolves.toStrictEqual(before);
+    }, 60_000);
+
+    it("writes, finds and saves what comes with other fields null", async () => {
+      const id = await boss.call<string>("createChannel", { name: "harvest" });
+      await boss.call("sendMessage", {
+        conversationId: id,
+        files: null,
+        images: null,
+        text: "The plums are ripe",
+        threadId: null,
+      });
+      // Looked for in every conversation, as with none said.
+      const found = await boss.call<MessageHit[]>("searchMessages", {
+        conversationId: null,
+        q: "plums",
+      });
+      expect(found.map((hit) => hit.conversationId)).toStrictEqual([id]);
+      await boss.call("wikiSave", {
+        body: "Plums.",
+        kind: null,
+        rename: null,
+        title: "Harvest",
+      });
+      const page = await boss.call<WikiPage>("wikiPage", { title: "Harvest" });
+      expect(page.body.trim()).toBe("Plums.");
+    }, 60_000);
+
+    it("refuses it where it would open an invite to anyone or delete a page unread", async () => {
+      const made = await invitesIn(pool);
+      await expect(
+        boss.call("invitePerson", { access: null, role: "member" })
+      ).rejects.toThrow("(access)");
+      await expect(
+        boss.call("createSharedInvite", { access: null })
+      ).rejects.toThrow("(access)");
+      await expect(
+        boss.call("invitePerson", { email: null, role: "member" })
+      ).rejects.toThrow("(email)");
+      await expect(invitesIn(pool)).resolves.toBe(made);
+
+      await boss.call("wikiSave", { body: "Pears.", title: "Orchard" });
+      for (const call of [
+        { method: "wikiRemove", more: {} },
+        { method: "wikiSave", more: { body: "Nothing." } },
+      ]) {
+        await expect(
+          boss.call(call.method, {
+            ...call.more,
+            expectedHash: null,
+            title: "Orchard",
+          })
+        ).rejects.toThrow("(expectedHash)");
+      }
+      const page = await boss.call<WikiPage>("wikiPage", { title: "Orchard" });
+      expect(page.body.trim()).toBe("Pears.");
     }, 60_000);
   }
 );

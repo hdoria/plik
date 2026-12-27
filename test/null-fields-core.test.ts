@@ -8,6 +8,7 @@ import type {
   Conversation,
   Person,
   Report,
+  WikiPage,
 } from "../src/shared/types";
 import { bootCore } from "./helpers/core";
 import type { Client } from "./helpers/core";
@@ -158,22 +159,30 @@ describe("a field sent as null, on SQLite", () => {
     expect(sameReplies).toStrictEqual(replies);
   });
 
-  it("saves a page and invites someone, as with the field left out", async () => {
+  it("refuses it where it would open an invite to anyone or write over a page unread", async () => {
+    for (const lost of [{ access: null }, { email: null }]) {
+      // oxlint-disable-next-line no-await-in-loop -- one core, in order
+      await expect(
+        ana.call("createInvite", { ...lost, role: "member" })
+      ).rejects.toThrow(`(${Object.keys(lost)[0]})`);
+    }
     await ana.call("wikiSave", { body: "Plums.", title: "Harvest" });
     await expect(
       ana.call("wikiSave", {
-        body: "Plums and pears.",
+        body: "Pears.",
         expectedHash: null,
-        kind: null,
-        rename: null,
         title: "Harvest",
       })
-    ).resolves.toMatchObject({ title: "Harvest" });
-    const { code } = await ana.call<{ code: string }>("createInvite", {
-      email: null,
-      name: null,
-      role: "member",
+    ).rejects.toThrow("(expectedHash)");
+    const { body } = await ana.call<WikiPage>("wikiPage", { title: "Harvest" });
+    expect(body.trim()).toBe("Plums.");
+    // What only says more of it may still be null.
+    const saved = await ana.call<WikiPage>("wikiSave", {
+      body: "Plums and pears.",
+      kind: null,
+      rename: null,
+      title: "Harvest",
     });
-    expect(code).not.toBe("");
+    expect(saved.body.trim()).toBe("Plums and pears.");
   });
 });
