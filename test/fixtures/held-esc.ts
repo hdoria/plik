@@ -132,8 +132,9 @@ port2.start();
 const ignore = (): void => {
   // Nothing of this happens here.
 };
-// How many times what is behind everything on the page heard Esc.
-const heldEsc = { heard: 0 };
+// `heard`: how many times what is behind everything on the page heard Esc. `copies`: the next key is the one before, said
+// again, as a Mac says the Esc that gives up on an accent.
+const heldEsc = { copies: false, heard: 0 };
 export type HeldEsc = typeof heldEsc;
 Object.assign(window, {
   // The page of a server: the address says which screen opens.
@@ -149,6 +150,22 @@ Object.assign(window, {
     viewing: ignore,
   },
 });
+
+// On a Mac the copy has the very time of the key. A key that a test sends is timed anew each time, from two clocks read one
+// after the other: even with the same time asked for, it now and then comes 0.1 ms off. So the copy gets the time of the key
+// here, before the app hears it.
+let saidAt = 0;
+window.addEventListener(
+  "keydown",
+  (event) => {
+    if (heldEsc.copies) {
+      Object.defineProperty(event, "timeStamp", { value: saidAt });
+      heldEsc.copies = false;
+    }
+    saidAt = event.timeStamp;
+  },
+  true
+);
 
 await import("../../src/renderer/src/main");
 window.addEventListener("keydown", (event) => {
