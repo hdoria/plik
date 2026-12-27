@@ -69,8 +69,8 @@ public final class InviteDesk {
     public enum Block: Sendable { case choices, email, rights }
     /// How taking an invite back ended. `gone`: it was no longer open (used, cancelled, or with another link by now), and
     /// nothing was cancelled. `closed`: no longer open either, and it may have been this person who did it: they had asked
-    /// before, and the answer never came.
-    public enum Revoked: Sendable { case done, gone, closed }
+    /// before, and the answer never came. `unsure`: the answer never came, and the list doesn't show it cancelled, or didn't come.
+    public enum Revoked: Sendable { case done, gone, closed, unsure }
     /// What the sheet of a new invite shows: the form, the link made, or why there is neither. `waiting`: what the person
     /// may do is being asked again. `taken`: they may no longer make that invite, and the server took it back.
     public enum Face: Sendable { case form, waiting, taken, link(MadeInvite) }
@@ -209,7 +209,8 @@ public final class InviteDesk {
     }
 
     /// Takes it back, and the list is read again. It looks at the list first: an older server takes an id that
-    /// isn't open in silence. nil when it is held. Throws when it can't look, or the server says another no.
+    /// isn't open in silence. When the answer never comes, the list says how it ended. nil when it is held. Throws when it
+    /// can't look, or the server says another no.
     @discardableResult
     public func revoke(_ i: OpenInvite) async throws -> Revoked? {
         if cancelled[i.id] == true { return .done }
@@ -225,22 +226,32 @@ public final class InviteDesk {
             held[i.id] = nil
             return closed(i)
         }
+        let before = (list ?? []).map(\.id)
         do {
             _ = try await line.request("revokeInvite", ["id": .string(i.id)])
         } catch {
             guard asked == session else { return nil }
-            if notOpen(error) {
-                held[i.id] = true
-                await read()
-                return asked == session ? closed(i) : nil
+            if refused(error), !notOpen(error) {
+                answered(i, asked)
+                throw error
             }
             if !refused(error) { cancelled[i.id] = false }
-            answered(i, asked)
-            throw error
+            held[i.id] = true
+            await read()
+            guard asked == session else { return nil }
+            return notOpen(error) ? closed(i) : listed(i, before)
         }
         guard asked == session else { return nil }
         cancelled[i.id] = true
         answered(i, asked)
+        return .done
+    }
+
+    /// How cancelling it ended, by the list read after the answer was lost. One that wasn't there `before` may be its other link.
+    private func listed(_ i: OpenInvite, _ before: [String]) -> Revoked {
+        guard let list, !list.contains(where: { $0.id == i.id }) else { return .unsure }
+        if list.contains(where: { !before.contains($0.id) }) { return .closed }
+        cancelled[i.id] = true
         return .done
     }
 
