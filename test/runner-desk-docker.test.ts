@@ -138,9 +138,14 @@ const namespaces = (...o: string[]): unknown => {
   );
   return isRecord(found) && found.namespaces;
 };
-// When the container last started: each environment has its own.
-const since = (): string =>
-  must(["inspect", "--format", "{{.State.StartedAt}}", DESK]);
+// When the container last started, and whether it is up: each environment has
+// its own, and one that ended keeps that time until the next one.
+const standing = (): string =>
+  must([
+    ..."inspect --format".split(" "),
+    "{{.State.StartedAt}} {{.State.Running}} {{.State.Restarting}}",
+    DESK,
+  ]);
 // Nothing says when a window that is there takes the keyboard.
 const settles = async (): Promise<void> => {
   // oxlint-disable-next-line promise/avoid-new -- a short wait
@@ -485,23 +490,38 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     }
   }, 180_000);
 
-  it("starts nothing again once it is on its way out", async () => {
+  // What runs in a box that was told to end while it passed on. Undefined when
+  // it was gone before that could be seen: one that is ten seconds old by then
+  // exits at once, and Docker starts another.
+  const leftBehind = async (): Promise<string | undefined> => {
     await opened();
     await link.ask("pass", { fresh: true, turn: 1 });
     await link.starts(1, EDITOR);
     await shows("mousepad");
     await link.types(1, "Not saved");
-    const before = since();
+    const before = standing();
     // It waits for the program, and goes on to a new screen once that is gone.
     const { error } = await link.ask("leave", { turn: 2 });
     expect(error).toBeUndefined();
     // By then it would be there, had nothing ended it.
     await settles();
     const up = onScreen("pidof", "Xvfb", "icewm");
-    // Else it is another one, and this said nothing.
-    expect(since()).toBe(before);
+    return standing() === before ? up : undefined;
+  };
+
+  it("starts nothing again once it is on its way out", async () => {
+    let up: string | undefined;
+    // Each in a box that has just started. That it was gone every time says
+    // nothing of what is asked here, and so is no pass.
+    for (let tries = 0; up === undefined && tries < 5; tries += 1) {
+      if (tries > 0) {
+        link.stop();
+      }
+      // oxlint-disable-next-line no-await-in-loop -- one box after the other
+      up = await leftBehind();
+    }
     expect(up).toBe("");
-  }, 60_000);
+  }, 240_000);
 
   it("leaves nothing with the kernel, and says so where namespaces are open", async () => {
     await opened();
