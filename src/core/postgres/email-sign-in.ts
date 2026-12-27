@@ -93,7 +93,8 @@ export type Flow = PendingEmail & {
 
 export type Joined =
   | { changed: Offer }
-  | { error: string }
+  // `closed`: the invite or the link they came by lets nobody in any more.
+  | { closed?: true; error: string }
   | { invite: Invite; key: string; person: Person }
   // The same yes again, just after the one that let them in.
   | { key: string };
@@ -493,7 +494,7 @@ export class EmailSignIn {
     now = Date.now()
   ): Promise<Joined> {
     const yes: Yes = ["invite", more.shown ?? ""];
-    const seen: { other?: Offer; spent?: boolean } = {};
+    const seen: { closed?: boolean; other?: Offer; spent?: boolean } = {};
     const joined = await this.people.accept(
       async (c) => {
         const row = await held(c, flow, now);
@@ -508,6 +509,7 @@ export class EmailSignIn {
         }
         const invite = await invitationFor(c, newcomerOf(row), now, true);
         if (!invite) {
+          seen.closed = await cameByClosed(c, row, now);
           return null;
         }
         if (markOf(row, invite) !== more.shown) {
@@ -523,6 +525,9 @@ export class EmailSignIn {
     );
     if (seen.other !== undefined) {
       return { changed: seen.other };
+    }
+    if (seen.closed === true && "error" in joined) {
+      return { ...joined, closed: true };
     }
     if (seen.spent !== true) {
       return joined;

@@ -428,9 +428,13 @@ describe.skipIf(!PROOF)("one person's invite, where email is sent", () => {
         status: "closed",
       });
       await expect(signIn.invite(ready)).resolves.toStrictEqual({ info: {} });
-      await expect(
-        signIn.join(ready, someName(), { label: "x", lang: "en", shown })
-      ).resolves.toHaveProperty("error");
+      const said = await signIn.join(ready, someName(), {
+        label: "x",
+        lang: "en",
+        shown,
+      });
+      expect(said).toHaveProperty("error");
+      expect("closed" in said).toBe(how !== "used");
       await expect(written()).resolves.toStrictEqual(before);
       const used = await signIn.use(flow, digits, "x");
       expect(used.status).toBe(how === "used" ? "in" : "closed");

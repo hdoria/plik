@@ -436,9 +436,9 @@ describe.skipIf(!PROOF)("the link for several people on PostgreSQL", () => {
         signIn.use(waiting, codeOf(atCode), "x")
       ).resolves.toMatchObject({ status: "closed" });
       await expect(signIn.invite(named)).resolves.toStrictEqual({ info: {} });
-      await expect(say(named, personName(), shown)).resolves.toHaveProperty(
-        "error"
-      );
+      await expect(say(named, personName(), shown)).resolves.toMatchObject({
+        closed: true,
+      });
       await expect(headcount()).resolves.toBe(before);
       await expect(countOf(id)).resolves.toBe(0);
       await expect(stateNow()).resolves.toStrictEqual({ available: true });
@@ -464,7 +464,7 @@ describe.skipIf(!PROOF)("the link for several people on PostgreSQL", () => {
       ).resolves.toStrictEqual({ status: "closed" });
       await expect(
         say(flow, personName(), shown, later)
-      ).resolves.toHaveProperty("error");
+      ).resolves.toMatchObject({ closed: true });
       await expect(countOf(id)).resolves.toBe(0);
       await expect(stateNow(later)).resolves.toMatchObject({
         link: { id, status: "expired" },

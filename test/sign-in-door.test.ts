@@ -336,6 +336,31 @@ test("shows the app the other invite and waits for another yes", async () => {
   expect(taken.text).toContain(AS_ADMIN);
 });
 
+// What an app reads of a yes that let nobody in.
+async function refusedYes(): Promise<unknown> {
+  const answer = await fetch(`${origin}/sign-in`, {
+    body: JSON.stringify({ do: "join", flow: SECRET, name: "Caio Reis" }),
+    headers: { "content-type": "application/json" },
+    method: "POST",
+  });
+  expect(answer.status).toBe(400);
+  return await answer.json();
+}
+
+test("tells the app that the invite stopped beside what it always said", async () => {
+  join.mockResolvedValue({ error: TAKEN });
+  await expect(refusedYes()).resolves.toStrictEqual({
+    error: "join",
+    message: TAKEN,
+  });
+  join.mockResolvedValue({ closed: true, error: TAKEN });
+  await expect(refusedYes()).resolves.toStrictEqual({
+    error: "join",
+    message: TAKEN,
+    stopped: true,
+  });
+});
+
 test("leaves the invite of a link on screen when the answer to an earlier yes comes late", async () => {
   const { door } = await atName();
   const answers: ((late: { changed: Offer }) => void)[] = [];
