@@ -25,8 +25,10 @@ vi.mock('../../../modules/tucano-pin', () => ({
       if (phone.native) phone.link = { text, at: Date.now() }
       return phone.native
     },
-    copiedLinkSince: () => phone.link?.at ?? null,
-    clearCopiedLink: () => void (phone.link = null),
+    copiedLink: () => phone.link && { since: { at: phone.link.at, boot: 1 }, now: { at: Date.now(), boot: 1 } },
+    clearCopiedLink: ({ at }: { at: number }) => {
+      if (phone.link?.at === at) phone.link = null
+    },
   },
 }))
 

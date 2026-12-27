@@ -70,7 +70,14 @@ public final class InviteDesk {
     /// How taking an invite back ended. `gone`: it was no longer open (used, cancelled, or with another link by now), and
     /// nothing was cancelled. `closed`: no longer open either, and it may have been this person who did it: they had asked
     /// before, and the answer never came. `unsure`: the answer never came, and the list doesn't show it cancelled, or didn't come.
-    public enum Revoked: Sendable { case done, gone, closed, unsure }
+    /// `joined`: the answer never came, it is no longer open, and these came into the team since the asking. The server
+    /// doesn't say by which invite: it is for the person to see that the cancelling may have come late.
+    public enum Revoked: Equatable, Sendable { case done, gone, closed, unsure, joined([String]) }
+    /// Who is on the team (`peopleAndRoles`).
+    private struct Team: Decodable {
+        struct Person: Decodable { let id: String; let name: String }
+        let people: [Person]
+    }
     /// What the sheet of a new invite shows: the form, the link made, or why there is neither. `waiting`: what the person
     /// may do is being asked again. `taken`: they may no longer make that invite, and the server took it back.
     public enum Face: Sendable { case form, waiting, taken, link(MadeInvite) }
@@ -90,6 +97,8 @@ public final class InviteDesk {
     private var held: [String: Bool] = [:]
     /// The invites this person cancelled here, and whether the server said so.
     @ObservationIgnored private var cancelled: [String: Bool] = [:]
+    /// Who was on the team before each was asked to be cancelled, while it was still open.
+    @ObservationIgnored private var teams: [String: Set<String>] = [:]
     /// What the person may do, as the screen last told. nil before it tells; `.some(nil)` while no one knows.
     private var rights: InviteRights??
     /// A link went with the right to make it.
@@ -183,6 +192,7 @@ public final class InviteDesk {
         taken = false
         held = [:]
         cancelled = [:]
+        teams = [:]
         reads = Reread()
     }
 
@@ -209,13 +219,15 @@ public final class InviteDesk {
     }
 
     /// Takes it back, and the list is read again. It looks at the list first: an older server takes an id that
-    /// isn't open in silence. When the answer never comes, the list says how it ended. nil when it is held. Throws when it
-    /// can't look, or the server says another no.
+    /// isn't open in silence. When the answer never comes, the list and who is on the team say how it ended. nil when it
+    /// is held. Throws when it can't look, or the server says another no.
     @discardableResult
     public func revoke(_ i: OpenInvite) async throws -> Revoked? {
         if cancelled[i.id] == true { return .done }
         guard take(i) else { return nil }
         let asked = session
+        let there = await team() // before the list that still has it: whoever is new after that came in later
+        guard asked == session else { return nil }
         await read()
         guard asked == session else { return nil }
         if let failure {
@@ -224,8 +236,9 @@ public final class InviteDesk {
         }
         guard list?.contains(where: { $0.id == i.id }) == true else {
             held[i.id] = nil
-            return closed(i)
+            return await closed(i)
         }
+        if let there { teams[i.id] = Set(there.map(\.id)) }
         let before = (list ?? []).map(\.id)
         do {
             _ = try await line.request("revokeInvite", ["id": .string(i.id)])
@@ -239,7 +252,7 @@ public final class InviteDesk {
             held[i.id] = true
             await read()
             guard asked == session else { return nil }
-            return notOpen(error) ? closed(i) : listed(i, before)
+            return notOpen(error) ? await closed(i) : await listed(i, before)
         }
         guard asked == session else { return nil }
         cancelled[i.id] = true
@@ -248,15 +261,31 @@ public final class InviteDesk {
     }
 
     /// How cancelling it ended, by the list read after the answer was lost. One that wasn't there `before` may be its other link.
-    private func listed(_ i: OpenInvite, _ before: [String]) -> Revoked {
+    private func listed(_ i: OpenInvite, _ before: [String]) async -> Revoked? {
         guard let list, !list.contains(where: { $0.id == i.id }) else { return .unsure }
-        if list.contains(where: { !before.contains($0.id) }) { return .closed }
-        cancelled[i.id] = true
-        return .done
+        return await ended(i, list.contains { !before.contains($0.id) } ? .closed : .done)
     }
 
     /// It isn't open, and not by this asking.
-    private func closed(_ i: OpenInvite) -> Revoked { cancelled[i.id] == nil ? .gone : .closed }
+    private func closed(_ i: OpenInvite) async -> Revoked? { cancelled[i.id] == nil ? .gone : await ended(i, .closed) }
+
+    /// It is off the list, and an answer about it was lost: `how` it ended if no one came in since. It may have been used.
+    private func ended(_ i: OpenInvite, _ how: Revoked) async -> Revoked? {
+        let asked = session
+        let now = await team()
+        guard asked == session else { return nil }
+        guard let before = teams[i.id], let now else { return .closed }
+        let joined = now.filter { !before.contains($0.id) }.map(\.name)
+        if !joined.isEmpty { return .joined(joined) }
+        if how == .done { cancelled[i.id] = true }
+        return how
+    }
+
+    /// Who is on the team now, or nil when no one knows: it stops nothing.
+    private func team() async -> [Team.Person]? {
+        guard let answer = try? await line.request("peopleAndRoles", [:]) else { return nil }
+        return try? answer.decode(Team.self).people
+    }
 
     /// The list again, one reading at a time. Ends with one asked after this, even when the screen that asked is gone.
     public func read() async {

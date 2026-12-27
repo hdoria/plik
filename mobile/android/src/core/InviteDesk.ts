@@ -1,5 +1,5 @@
 import { type InviteChoices, type InviteDraft, type InviteMail, type InviteRights, type InviteSummary, NewInvite, OpenInvite, inviteLink } from './Invites'
-import type { JSON } from './Models'
+import { Decodable, type JSON, keyed, listOf } from './Models'
 import { asServerKeeps } from './Names'
 import { Reread } from './Reread'
 
@@ -50,8 +50,14 @@ export class MadeInvite {
  * How taking an invite back ended. 'gone': it was no longer open (used, cancelled, or with another link by now), and
  * nothing was cancelled. 'closed': no longer open either, and it may have been this person who did it: they had asked
  * before, and the answer never came. 'unsure': the answer never came, and the list doesn't show it cancelled, or didn't come.
+ * `joined`: the answer never came, it is no longer open, and these came into the team since the asking. The server doesn't
+ * say by which invite: it is for the person to see that the cancelling may have come late.
  */
-export type Revoked = 'done' | 'gone' | 'closed' | 'unsure'
+export type Revoked = 'done' | 'gone' | 'closed' | 'unsure' | { readonly joined: readonly string[] }
+
+/** Who is on the team (`peopleAndRoles`): the name of each, by their id. */
+const teamOf = (json: JSON): ReadonlyMap<string, string> =>
+  new Map(keyed(json).need('people', listOf((one: JSON): [string, string] => [keyed(one).need('id', Decodable.string), keyed(one).need('name', Decodable.string)])))
 
 /**
  * What the sheet of a new invite shows: the form, the link made, or why there is neither. 'waiting': what the person may
@@ -77,6 +83,8 @@ export class InviteDesk {
   private readonly held = new Map<string, boolean>()
   /** The invites this person cancelled here, and whether the server said so. */
   private readonly cancelled = new Map<string, boolean>()
+  /** Who was on the team before each was asked to be cancelled, while it was still open. */
+  private readonly teams = new Map<string, ReadonlyMap<string, string>>()
   /** What the person may do, as the screen last told; null while no one knows, and undefined before it tells. */
   private rights: InviteRights | null | undefined
   /** A link went with the right to make it. */
@@ -169,6 +177,7 @@ export class InviteDesk {
     this.sending = this.unsure = this.taken = false
     this.held.clear()
     this.cancelled.clear()
+    this.teams.clear()
     this.reads = new Reread()
     this.changed()
   }
@@ -201,13 +210,15 @@ export class InviteDesk {
 
   /**
    * Takes it back, and the list is read again. It looks at the list first: an older server takes an id that
-   * isn't open in silence. When the answer never comes, the list says how it ended. null when it is held. Throws when it
-   * can't look, or the server says another no.
+   * isn't open in silence. When the answer never comes, the list and who is on the team say how it ended. null when it
+   * is held. Throws when it can't look, or the server says another no.
    */
   async revoke(i: OpenInvite): Promise<Revoked | null> {
     if (this.cancelled.get(i.id) === true) return 'done'
     if (!this.take(i)) return null
     const { session } = this
+    const team = await this.team() // before the list that still has it: whoever is new after that came in later
+    if (session !== this.session) return null
     await this.read()
     if (session !== this.session) return null
     if (this.failure !== null || !this.list?.some((x) => x.id === i.id)) {
@@ -216,6 +227,7 @@ export class InviteDesk {
       if (this.failure !== null) throw this.failure.error
       return this.closed(i)
     }
+    if (team !== null) this.teams.set(i.id, team)
     const before = this.list.map((x) => x.id)
     try {
       await this.line.request('revokeInvite', { id: i.id })
@@ -238,16 +250,36 @@ export class InviteDesk {
   }
 
   /** How cancelling it ended, by the list read after the answer was lost. One that wasn't there `before` may be its other link. */
-  private listed(i: OpenInvite, before: readonly string[]): Revoked {
+  private listed(i: OpenInvite, before: readonly string[]): Promise<Revoked | null> | Revoked {
     if (this.list === null || this.list.some((x) => x.id === i.id)) return 'unsure'
-    if (this.list.some((x) => !before.includes(x.id))) return 'closed'
-    this.cancelled.set(i.id, true)
-    return 'done'
+    return this.ended(i, this.list.some((x) => !before.includes(x.id)) ? 'closed' : 'done')
   }
 
   /** It isn't open, and not by this asking. */
-  private closed(i: OpenInvite): Revoked {
-    return this.cancelled.has(i.id) ? 'closed' : 'gone'
+  private closed(i: OpenInvite): Promise<Revoked | null> | Revoked {
+    return this.cancelled.has(i.id) ? this.ended(i, 'closed') : 'gone'
+  }
+
+  /** It is off the list, and an answer about it was lost: `how` it ended if no one came in since. It may have been used. */
+  private async ended(i: OpenInvite, how: 'closed' | 'done'): Promise<Revoked | null> {
+    const { session } = this
+    const now = await this.team()
+    if (session !== this.session) return null
+    const before = this.teams.get(i.id)
+    if (before === undefined || now === null) return 'closed'
+    const joined = [...now].filter(([id]) => !before.has(id)).map(([, name]) => name)
+    if (joined.length > 0) return { joined }
+    if (how === 'done') this.cancelled.set(i.id, true)
+    return how
+  }
+
+  /** Who is on the team now, or null when no one knows: it stops nothing. */
+  private async team(): Promise<ReadonlyMap<string, string> | null> {
+    try {
+      return teamOf(await this.line.request('peopleAndRoles', {}))
+    } catch {
+      return null
+    }
   }
 
   /** The list again, one reading at a time. Ends with one asked after this. */

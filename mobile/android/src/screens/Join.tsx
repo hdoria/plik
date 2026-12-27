@@ -44,7 +44,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
   const [otherFocused, setOtherFocused] = useState(false)
   const [unkept, setUnkept] = useState<string | null>(null) // in, but this phone couldn't keep the key
   const roles = [t('Atendimento'), t('Vendas'), t('Marketing'), t('Financeiro')]
-  const { step, busy, suggested, mayResend, resendAt, codeTo } = desk
+  const { step, busy, several, suggested, mayResend, resendAt, codeTo } = desk
 
   useEffect(() => {
     void desk.open()
@@ -108,7 +108,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
     code: codeTo === null ? sent : `${sent} ${notYours}`,
     name: t('É assim que o time e os agentes vão falar com você.'),
     stopped:
-      codeTo === null
+      several
         ? t('O link venceu, foi desligado ou já trouxe todas as pessoas que podia. Peça outro a quem te chamou.')
         : t('Ele já foi usado, passou de 7 dias ou foi cancelado. Peça um link novo a quem te chamou.'),
   }

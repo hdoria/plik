@@ -139,6 +139,38 @@ describe.skipIf(!builtServerReady)("the invites on a phone", () => {
     await expect(people.inviteOpen(code)).resolves.toBeFalsy();
   }, 60_000);
 
+  it("with only the answer lost, and someone in by it first, the person hears who", async () => {
+    const { code } = await admin.createInvite(ownerId, {
+      name: "Nina",
+      role: "member",
+    });
+    // One more, still open: it says nothing of who came in.
+    await admin.createInvite(ownerId, { name: "Otto", role: "member" });
+    const desk = new app.InviteDesk(
+      {
+        request: async (method, params) => {
+          if (method !== "revokeInvite") {
+            return await store.request(method, params);
+          }
+          await app.Pairing.join(server.url, code, "Nina Reis");
+          await store.request(method, params).catch(() => {});
+          throw Object.assign(new Error("lost"), { offline: true });
+        },
+      },
+      server.url
+    );
+    await desk.read();
+    const invite = listed(desk, "Nina");
+    await expect(desk.revoke(invite)).resolves.toStrictEqual({
+      joined: ["Nina Reis"],
+    });
+    expect(desk.list?.map(({ name }) => name)).toContain("Otto");
+    // And once more, from what was still drawn.
+    await expect(desk.revoke(invite)).resolves.toStrictEqual({
+      joined: ["Nina Reis"],
+    });
+  }, 60_000);
+
   it("cancelled again after the answer was lost, it only says that it is closed", async () => {
     await admin.createInvite(ownerId, { name: "Davi", role: "member" });
     let asked = 0;

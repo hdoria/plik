@@ -217,6 +217,42 @@ struct JoinDeskTests {
         #expect(desk.step == .stopped && desk.owner == "Ana" && desk.invited == nil)
     }
 
+    @Test("an invite for one that is over is said on opening, before any name") func overOnOpening() async throws {
+        try await after(.read(.told(Pairing.InviteInfo(owner: "Ana", own: .stopped)))) { await desk.open() }
+        #expect(desk.step == .stopped && desk.owner == "Ana" && !desk.several)
+        #expect(await desk.joinOne("Rui") == nil)
+        #expect(door.asked.count == 1)
+    }
+
+    @Test("an answer that didn't come is never taken for an invite that is over") func doubtOnOpening() async throws {
+        for lost in [Pairing.InviteRead.unreachable, .moved, .tooMany] {
+            try await after(.read(lost)) { await desk.open() }
+            #expect(desk.step == .reading)
+        }
+        try await after(.read(.told(Pairing.InviteInfo(owner: "Ana")))) { await desk.open() }
+        #expect(desk.step == .one && desk.problem == nil)
+    }
+
+    @Test("a link for several people is known from an invite for one, however it ends") func severalOrOne() async throws {
+        try await atEmail()
+        try await after(.asked(.closed)) { await desk.sendCode("a@b.co") }
+        #expect(desk.step == .stopped && desk.several)
+    }
+
+    @Test("so it is when it ended before it was opened") func severalOver() async throws {
+        try await after(.read(.told(Pairing.InviteInfo(owner: "Ana", shared: .stopped)))) { await desk.open() }
+        #expect(desk.step == .stopped && desk.several)
+    }
+
+    @Test("an invite for one stays one after the whole email was typed") func oneToTheEnd() async throws {
+        try await atTheirName()
+        _ = try await after(.joined(.unreachable)) { await desk.join("Júlia") }
+        _ = try await after(.joined(.refused("It is over."))) { await desk.join("Júlia") }
+        try await after(.asked(.closed)) { await desk.confirm() }
+        try await after(.asked(.closed)) { await desk.sendCode("a@b.co") }
+        #expect(desk.step == .stopped && desk.codeTo == nil && !desk.several)
+    }
+
     @Test("an invite that changed shows, and waits for another yes") func changed() async throws {
         try await atName()
         let first = try await after(.joined(.changed(flow: "other", rui))) { await desk.join("Rui") }
@@ -437,7 +473,7 @@ struct JoinDeskTests {
     // An invite for one that asks for the code sent to them.
 
     private let masked = "j•••@example.com"
-    private var toAddress: Pairing.InviteInfo { Pairing.InviteInfo(owner: "Ana", name: "Júlia", own: .init(codeTo: masked, invited: ana)) }
+    private var toAddress: Pairing.InviteInfo { Pairing.InviteInfo(owner: "Ana", name: "Júlia", own: .asks(codeTo: masked, invited: ana)) }
     private func atConfirm() async throws { try await after(.read(.told(toAddress))) { await desk.open() } }
     private func atTheirCode() async throws {
         try await atConfirm()
@@ -637,8 +673,11 @@ struct JoinDoorTests {
         #expect(await server(200, #"{"owner":"Ana","shared":true,"by":"Ana","joinsAs":"You join as a Member.","role":"member"}"#).read() == .told(Pairing.InviteInfo(owner: "Ana", shared: .open(invited))))
         #expect(await server(200, #"{"owner":"Ana","shared":true}"#).read() == .told(Pairing.InviteInfo(owner: "Ana", shared: .stopped)))
         #expect(await server(200, #"{"owner":"Ana","role":"member","name":"Rui"}"#).read() == .told(Pairing.InviteInfo(owner: "Ana", name: "Rui")))
+        // An invite for one that was used, cancelled or is past its time.
+        #expect(await server(200, #"{"owner":"Ana"}"#).read() == .told(Pairing.InviteInfo(owner: "Ana", own: .stopped)))
+        #expect(await server(200, #"{"owner":"Ana","codeTo":"r•••@example.com"}"#).read() == .told(Pairing.InviteInfo(owner: "Ana", own: .stopped)))
         #expect(await server(200, #"{"owner":"Ana","by":"Ana","joinsAs":"You join as a Member.","role":"member","codeTo":"r•••@example.com"}"#).read()
-            == .told(Pairing.InviteInfo(owner: "Ana", own: .init(codeTo: "r•••@example.com", invited: invited))))
+            == .told(Pairing.InviteInfo(owner: "Ana", own: .asks(codeTo: "r•••@example.com", invited: invited))))
         for none in [#""""#, "7", "null"] { #expect(await server(200, #"{"owner":"Ana","role":"member","codeTo":\#(none)}"#).read() == .told(Pairing.InviteInfo(owner: "Ana"))) }
         // The page of a hotel's Wi-Fi, or of anything that isn't a Tucano.
         for body in ["<html>", "", "[]", "{}", #"{"ok":true}"#, #"{"owner":null,"role":"member"}"#, #"{"owner":7,"shared":true}"#] {

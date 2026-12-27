@@ -51,6 +51,8 @@ public final class JoinDesk: CustomReflectable {
     public private(set) var invited: Pairing.Invited?
     /// The address an invite for one was made for, in part: the code goes only there.
     public private(set) var codeTo: String?
+    /// It is a link for several people, and not an invite for one: each ends in its own way.
+    public private(set) var several = false
     /// The name already filled in (someone invited back).
     public private(set) var suggested: String?
     /// The address the code went to.
@@ -220,13 +222,16 @@ public final class JoinDesk: CustomReflectable {
     private func told(_ info: Pairing.InviteInfo) {
         owner = info.owner
         suggested = info.name
-        codeTo = info.own?.codeTo
-        switch info.shared {
-        case .stopped:
+        several = info.shared != nil
+        switch (info.shared, info.own) {
+        case (.stopped, _), (_, .stopped):
             stop()
             return
-        case .open(let said): invited = said
-        case nil: invited = info.own?.invited
+        case (.open(let said), _): invited = said
+        case (nil, .asks(let to, let said)):
+            codeTo = to
+            invited = said
+        case (nil, nil): invited = nil
         }
         link = invited
         step = invited == nil ? .one : start

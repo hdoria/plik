@@ -16,10 +16,14 @@ const notFound = () => no(false, 'not-found')
 /** An answer that never came, and a server that failed on the way: neither says what was done. */
 const DOUBTS = [['no answer', no(true)], ['a server that failed', no(false, 'failed')]] as const
 
+const team = (...names: string[]): JSON => ({ access: {}, people: names.map((name) => ({ id: `p-${name}`, name, role: null })), roles: [] })
 /** A server whose answers wait until the test gives them. */
 class Server {
   readonly asked: { method: string; params: Readonly<Record<string, JSON>>; ok: (v: JSON) => void; fail: (e: Error) => void }[] = []
+  /** Who is on the team, answered at once and as it is by then: it may change between the questions. */
+  team: () => Promise<JSON> = () => Promise.resolve(team('Ana'))
   request(method: string, params: Record<string, JSON>): Promise<JSON | null> {
+    if (method === 'peopleAndRoles') return this.team()
     return new Promise((ok, fail) => this.asked.push({ method, params, ok, fail }))
   }
   get methods(): string[] {
@@ -160,6 +164,7 @@ describe('InviteDeskTests', () => {
     const { server, desk } = await opened('A', 'B')
     const renewing = desk.renew(at(desk, 'A'))
     const canceling = desk.revoke(at(desk, 'B'))
+    await settled()
     server.last('openInvites').ok([row('A'), row('B')])
     await settled()
     expect(server.asked.slice(1).map((a) => [a.method, a.params])).toEqual([['renewInvite', { id: 'A' }], ['openInvites', {}], ['revokeInvite', { id: 'B' }]])
@@ -179,6 +184,7 @@ describe('InviteDeskTests', () => {
     await settled()
     expect([desk.holds('A'), desk.holds('A2')]).toEqual([false, false])
     void desk.revoke(at(desk, 'A2'))
+    await settled()
     server.last('openInvites').ok([row('A2'), row('B')])
     await settled()
     expect(server.last('revokeInvite').params).toEqual({ id: 'A2' })
@@ -232,6 +238,7 @@ describe('InviteDeskTests', () => {
   test('taking one back looks at the list, asks the server, and reads the list again', async () => {
     const { server, desk } = await opened('A')
     const work = desk.revoke(at(desk, 'A'))
+    await settled()
     expect([server.methods, desk.holds('A')]).toEqual([['openInvites', 'openInvites'], true])
     server.last('openInvites').ok([row('A')])
     await settled()
@@ -246,6 +253,7 @@ describe('InviteDeskTests', () => {
   test('taking back one that got another link somewhere else says so, and asks nothing', async () => {
     const { server, desk } = await opened('A')
     const work = desk.revoke(at(desk, 'A'))
+    await settled()
     server.last('openInvites').ok([row('A2')])
     expect(await work).toBe('gone')
     expect(server.methods).toEqual(['openInvites', 'openInvites'])
@@ -255,6 +263,7 @@ describe('InviteDeskTests', () => {
   test('one that got another link between the look and the asking says so, with the list of now', async () => {
     const { server, desk } = await opened('A')
     const work = desk.revoke(at(desk, 'A'))
+    await settled()
     server.last('openInvites').ok([row('A')])
     await settled()
     server.last('revokeInvite').fail(notFound())
@@ -268,6 +277,7 @@ describe('InviteDeskTests', () => {
   test('refused for another reason, the person hears that reason', async () => {
     const { server, desk } = await opened('A')
     const work = desk.revoke(at(desk, 'A'))
+    await settled()
     server.last('openInvites').ok([row('A')])
     await settled()
     server.last('revokeInvite').fail(no(false, 'not-allowed'))
@@ -279,6 +289,7 @@ describe('InviteDeskTests', () => {
     const a = at(desk, 'A')
     const work = desk.revoke(a)
     expect(await desk.revoke(a)).toBeNull() // two taps
+    await settled()
     server.last('openInvites').ok([row('A')])
     await settled()
     server.last('revokeInvite').ok(null)
@@ -294,6 +305,7 @@ describe('InviteDeskTests', () => {
     const canceled = async () => {
       const { server, desk } = await opened('A', 'B')
       const work = desk.revoke(at(desk, 'A'))
+      await settled()
       server.last('openInvites').ok([row('A'), row('B')])
       await settled()
       server.last('revokeInvite').fail(lost)
@@ -318,6 +330,7 @@ describe('InviteDeskTests', () => {
       expect(await work).toBe('unsure')
       expect(desk.holds('A')).toBe(false)
       const again = desk.revoke(at(desk, 'A'))
+      await settled()
       server.last('openInvites').ok([row('A'), row('B')])
       await settled()
       server.last('revokeInvite').fail(lost)
@@ -336,6 +349,7 @@ describe('InviteDeskTests', () => {
     test('news of it came before the answer was lost: it is cancelled, even with the next list lost', async () => {
       const { server, desk } = await opened('A')
       const work = desk.revoke(at(desk, 'A'))
+      await settled()
       server.last('openInvites').ok([row('A')])
       await settled()
       const news = desk.read()
@@ -359,6 +373,121 @@ describe('InviteDeskTests', () => {
       server.last('openInvites').ok([])
       expect(await work).toBeNull()
     })
+
+    test('someone came in by it first: the person hears who, and never that it was cancelled', async () => {
+      const { server, desk, work } = await canceled()
+      const a = at(desk, 'A')
+      server.team = async () => team('Ana', 'Rui')
+      server.last('openInvites').ok([row('B')])
+      expect(await work).toEqual({ joined: ['Rui'] })
+      const again = desk.revoke(a) // a tap on what was still drawn
+      await settled()
+      server.last('openInvites').ok([row('B')])
+      expect(await again).toEqual({ joined: ['Rui'] })
+      expect(server.methods.filter((m) => m === 'revokeInvite')).toHaveLength(1)
+    })
+
+    test('whoever came in while the list was being looked at counts, and one who left does not', async () => {
+      const { server, desk } = await opened('A')
+      server.team = async () => team('Ana', 'Bia')
+      const work = desk.revoke(at(desk, 'A'))
+      await settled()
+      server.team = async () => team('Ana', 'Rui', 'Lia')
+      server.last('openInvites').ok([row('A')])
+      await settled()
+      server.last('revokeInvite').fail(lost)
+      await settled()
+      server.last('openInvites').ok([row('A2')])
+      expect(await work).toEqual({ joined: ['Rui', 'Lia'] })
+    })
+
+    test('the team is read after the list that lacks it, and not before', async () => {
+      const { server, work } = await canceled()
+      const list = server.last('openInvites')
+      server.team = async () => team('Ana', 'Rui')
+      list.ok([])
+      expect(await work).toEqual({ joined: ['Rui'] })
+    })
+
+    test('someone came in by another one, and this one is still there: no one knows', async () => {
+      const { server, work } = await canceled()
+      server.team = async () => team('Ana', 'Rui')
+      server.last('openInvites').ok([row('A')])
+      expect(await work).toBe('unsure')
+    })
+
+    test.each([
+      ['lost', () => Promise.reject(no(true))],
+      ['refused', () => Promise.reject(no(false, 'not-allowed'))],
+      ['unreadable', () => Promise.resolve({ people: 'x' })],
+    ])('with who is on the team %s, before or after, it is only said to be closed', async (_, unread) => {
+      const after = await canceled()
+      after.server.team = unread
+      after.server.last('openInvites').ok([row('B')])
+      expect(await after.work).toBe('closed')
+
+      const { server, desk } = await opened('A')
+      server.team = unread
+      const work = desk.revoke(at(desk, 'A'))
+      await settled()
+      server.team = async () => team('Ana')
+      server.last('openInvites').ok([row('A')])
+      await settled()
+      server.last('revokeInvite').fail(lost)
+      await settled()
+      server.last('openInvites').ok([])
+      expect(await work).toBe('closed')
+    })
+
+    test('with the list lost too, whoever came in is said when it is cancelled again', async () => {
+      const { server, desk, work } = await canceled()
+      const a = at(desk, 'A')
+      server.last('openInvites').fail(no(true))
+      expect(await work).toBe('unsure')
+      server.team = async () => team('Ana', 'Rui')
+      const reading = desk.read()
+      server.last('openInvites').ok([row('A'), row('B')]) // from before it was used
+      await reading
+      const again = desk.revoke(a)
+      await settled()
+      server.last('openInvites').ok([row('B')])
+      expect(await again).toEqual({ joined: ['Rui'] })
+    })
+
+    test('cancelled again while it is still open, only who came in since then is said', async () => {
+      const { server, desk, work } = await canceled()
+      server.last('openInvites').ok([row('A'), row('B')])
+      expect(await work).toBe('unsure')
+      server.team = async () => team('Ana', 'Rui') // by another one: this one is open yet
+      const again = desk.revoke(at(desk, 'A'))
+      await settled()
+      server.last('openInvites').ok([row('A'), row('B')])
+      await settled()
+      server.last('revokeInvite').fail(lost)
+      await settled()
+      server.last('openInvites').ok([row('B')])
+      expect(await again).toBe('done')
+    })
+
+    test('signed out while the team is read, nothing is said, and nothing more is asked', async () => {
+      const after = await canceled()
+      let answer = (_: JSON): void => {}
+      const waits = () => new Promise<JSON>((ok) => (answer = ok))
+      after.server.team = waits
+      after.server.last('openInvites').ok([row('B')])
+      await settled()
+      after.desk.close()
+      answer(team('Ana', 'Rui'))
+      expect(await after.work).toBeNull()
+
+      const before = await opened('A')
+      before.server.team = waits
+      const work = before.desk.revoke(at(before.desk, 'A'))
+      before.desk.close()
+      answer(team('Ana'))
+      expect(await work).toBeNull()
+      expect(before.server.methods).toEqual(['openInvites'])
+    })
   })
 
   describe.each(DOUBTS)('after %s', (_why, lost) => test.each([
@@ -376,6 +505,7 @@ describe('InviteDeskTests', () => {
   ])('cancelled again, and closed by %s: it is closed, and no one says that nothing was cancelled', async (_, closed) => {
     const { server, desk } = await opened('A')
     const first = desk.revoke(at(desk, 'A'))
+    await settled()
     server.last('openInvites').ok([row('A')])
     await settled()
     server.last('revokeInvite').fail(lost)
@@ -383,6 +513,7 @@ describe('InviteDeskTests', () => {
     server.last('openInvites').ok([row('A')]) // the server hadn't got to it yet
     expect(await first).toBe('unsure')
     const again = desk.revoke(at(desk, 'A'))
+    await settled()
     await closed(server)
     expect(await again).toBe('closed')
   }))
@@ -390,6 +521,7 @@ describe('InviteDeskTests', () => {
   test('without the list nothing is taken back, and the person hears why', async () => {
     const { server, desk } = await opened('A')
     const work = desk.revoke(at(desk, 'A'))
+    await settled()
     server.last('openInvites').fail(no(true))
     await expect(work).rejects.toThrow('não')
     expect(server.methods).toEqual(['openInvites', 'openInvites'])
@@ -542,6 +674,7 @@ describe('InviteDeskTests', () => {
     }
     const { server, desk } = await opened('A')
     const work = desk.revoke(at(desk, 'A'))
+    await settled()
     desk.close()
     server.last('openInvites').ok([row('A')])
     expect(await work).toBeNull()
