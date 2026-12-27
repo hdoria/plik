@@ -60,7 +60,6 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await clearPersonalItems(c, id)
   // What the installation spent stays, without whom it was for.
   await db.update(aiUsage).set({ personId: null }).where(eq(aiUsage.personId, id))
-  await forgetLimitOf(db, id)
   // So do the cards of a team's board, without who was on them or wrote them.
   await db.update(teamCards).set({ personId: null }).where(eq(teamCards.personId, id))
   await db.update(teamCards).set({ createdBy: null }).where(eq(teamCards.createdBy, id))
@@ -97,4 +96,6 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await db.delete(documentFolderAccess).where(eq(documentFolderAccess.personId, id))
   await db.delete(documentVersions).where(eq(documentVersions.privateTo, id))
   await db.delete(documentEvents).where(eq(documentEvents.privateTo, id))
+  // Last: every call to an AI service waits for the installation's month.
+  await forgetLimitOf(db, id)
 }
