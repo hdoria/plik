@@ -661,6 +661,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const restored = useRef(false)
   // It opened at its end because where they stopped is too far back. That is still where they stopped, until they move.
   const leftFar = useRef(false)
+  const hand = useRef(false)
   const before = useRef<{ height: number; top: number; row?: HTMLElement; y?: number } | null>(null) // the list as it was, while older messages come
   // The next frame that keeps the list on the place it went back to.
   const holding = useRef(0)
@@ -704,6 +705,18 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   // A row that draws nothing is no place to go back to.
   const drawn = useMemo(() => (saved ? shown.filter((row) => !(row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id)))) : shown), [saved, shown, obvious, chain])
   const { far, nearest, place: back } = useReturn(drawn, over ? undefined : saved, { conversationId, older: !!older })
+  // The list moves by itself too: only a scroll that follows a hand is them moving.
+  useEffect(() => {
+    const done = new AbortController()
+    if (far && ref.current) {
+      onHand(ref.current, done.signal, () => {
+        hand.current = true
+      })
+    }
+    return () => {
+      done.abort()
+    }
+  }, [far])
   const [farFromBottom, setFarFromBottom] = useState(false)
   const [loading, setLoading] = useState(false)
   // In a DM, whose it is (for the empty state).
@@ -924,6 +937,9 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
         const el = e.currentTarget
         const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
         stick.current = fromBottom < 60
+        if (hand.current && !stick.current) {
+          leftFar.current = false
+        }
         setFarFromBottom(fromBottom > el.clientHeight / 2)
         windowed.track(el)
         more(el)

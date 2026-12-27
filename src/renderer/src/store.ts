@@ -643,7 +643,15 @@ const loadingOlder = new Map<string, Promise<boolean | 'far'>>()
 export function loadOlder(conversationId: string, through?: string, reopening = false): Promise<boolean | 'far'> {
   const read = conversationRevision(conversationId)
   const busy = loadingOlder.get(conversationId)
-  if (busy) return through ? busy.then(() => read === conversationRevision(conversationId) && loadOlder(conversationId, through, reopening)) : busy
+  if (busy) {
+    return busy.then((came) => {
+      if (read !== conversationRevision(conversationId)) {
+        return false
+      }
+      // Nothing came of a place too far back: whoever wanted the page before still asks for it.
+      return through || came === 'far' ? loadOlder(conversationId, through, reopening) : came
+    })
+  }
   const before = state.history[conversationId]
   if (!before) return Promise.resolve(true)
   const started = historyClock
