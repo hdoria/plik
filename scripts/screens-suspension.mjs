@@ -72,7 +72,7 @@ export default async function story({ out }) {
   for (const theme of ['light', 'dark']) await open({ theme }, async (page, button) => {
     await bring(page.locator(row))
     await frame(page, `accounts-${theme}`, row)
-    await button('Suspender', page.locator('[data-person="Ana Fictícia"]')).click()
+    await button('Suspender Ana Fictícia').click()
     await until(page, DIALOG)
     await frame(page, `confirm-${theme}`, DIALOG)
     await button('Suspender conta').click()
@@ -87,7 +87,7 @@ export default async function story({ out }) {
     }
   })
   await open({ language: 'en' }, async (page, button) => {
-    await button('Suspend', page.locator('[data-person="Ana Fictícia"]')).click()
+    await button('Suspend Ana Fictícia').click()
     await until(page, DIALOG)
     await frame(page, 'confirm-en', DIALOG)
   })
@@ -99,7 +99,7 @@ export default async function story({ out }) {
     await until(page, '.people-roles__link')
     await frame(page, 'narrow-new-link', DIALOG)
     await button('Pronto').click()
-    await button('Suspender', page.locator(`[data-person="${UNBROKEN}"]`)).click()
+    await button(`Suspender ${UNBROKEN}`).click()
     await until(page, DIALOG)
     await frame(page, 'narrow-confirm', DIALOG)
   })

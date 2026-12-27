@@ -557,9 +557,12 @@ test.each([
 test("a screen reader hears of it what the row shows", async () => {
   await show(pending({ mail: "failed" }));
   expect(row()).toContain(L("ui.invite.mailFailed"));
-  const heardOtherwise = document.querySelectorAll(
-    ".people-roles__invite [aria-hidden], .people-roles__invite [aria-label]"
-  );
+  // The names of its buttons, which are drawn as icons, are proved in test/people-row-actions-ui.test.ts.
+  const heardOtherwise = [
+    ...document.querySelectorAll(
+      ".people-roles__invite [aria-hidden], .people-roles__invite [aria-label]"
+    ),
+  ].filter((el) => el.closest("button") === null);
   expect(heardOtherwise).toHaveLength(0);
 });
 

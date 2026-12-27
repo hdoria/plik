@@ -1751,10 +1751,10 @@
       "count": 9
     },
     "typescript/no-unsafe-call": {
-      "count": 30
+      "count": 27
     },
     "typescript/no-unsafe-member-access": {
-      "count": 26
+      "count": 23
     },
     "typescript/no-unsafe-return": {
       "count": 2
@@ -18799,7 +18799,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 3
+      "count": 2
     },
     "react/hook-use-state": {
       "count": 1
@@ -19840,7 +19840,7 @@
       "count": 2
     },
     "react/button-has-type": {
-      "count": 18
+      "count": 17
     },
     "react/exhaustive-effect-dependencies": {
       "count": 2
@@ -19938,7 +19938,7 @@
       "count": 4
     },
     "react/button-has-type": {
-      "count": 15
+      "count": 8
     },
     "react/exhaustive-effect-dependencies": {
       "count": 3
@@ -21111,7 +21111,7 @@
       "count": 3
     },
     "react/button-has-type": {
-      "count": 4
+      "count": 2
     },
     "typescript/no-confusing-void-expression": {
       "count": 9
@@ -21217,7 +21217,7 @@
       "count": 4
     },
     "react/button-has-type": {
-      "count": 15
+      "count": 14
     },
     "react/exhaustive-effect-dependencies": {
       "count": 6

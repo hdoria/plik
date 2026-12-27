@@ -1,0 +1,392 @@
+// What can be done with each row of People and roles, as icons: laid out and used in a real browser by mouse, keyboard
+// and touch, on the page's own code (test/fixtures/people-rows.tsx). With a server and a database:
+// test/postgres-web-people-ui.test.ts and test/postgres-suspension-ui.test.ts. Playwright's Chromium when this machine
+// has it, otherwise the Chrome installed; with neither, skipped.
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { chromium } from "playwright";
+import type { Browser, BrowserContextOptions, Locator, Page } from "playwright";
+import { createServer } from "vite";
+import type { ViteDevServer } from "vite";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import type { Rows } from "./fixtures/people-rows";
+
+declare global {
+  interface Window {
+    rows?: Rows;
+  }
+}
+
+const FIXTURE = "test/fixtures/people-rows.tsx";
+const LONG = "Maria Antonieta Fictícia de Albuquerque Cavalcanti e Vasconcelos";
+const UNBROKEN = "Joaquimantoniofictíciodealbuquerquecavalcantievasconcelos";
+const launch = async (): Promise<Browser | undefined> => {
+  try {
+    return await chromium.launch(
+      existsSync(chromium.executablePath()) ? {} : { channel: "chrome" }
+    );
+  } catch {
+    return undefined;
+  }
+};
+const browser = await launch();
+vi.setConfig({
+  // A busy machine takes its time to load the page and lay it out; a check that passes ends at once.
+  expect: { poll: { timeout: 15_000 } },
+  hookTimeout: 120_000,
+  testTimeout: 120_000,
+});
+
+let server: ViteDevServer;
+let address = "";
+
+const WIDE: BrowserContextOptions = { viewport: { height: 900, width: 1280 } };
+const PHONE: BrowserContextOptions = {
+  hasTouch: true,
+  isMobile: true,
+  viewport: { height: 844, width: 390 },
+};
+const visit = async (
+  options: BrowserContextOptions,
+  check: (page: Page) => Promise<void>,
+  lang = "pt"
+): Promise<void> => {
+  const context = await browser?.newContext(options);
+  const page = await context?.newPage();
+  if (!page) {
+    throw new Error("There is no browser");
+  }
+  // Less than the test has, for a page that doesn't get there to say what was being waited for.
+  page.setDefaultTimeout(60_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await page.goto(`${address}?lang=${lang}`);
+    await page.locator('[data-person="Ana Fictícia"]').waitFor();
+    await page.locator('[data-team="Vendas"]').waitFor();
+    await page.getByTestId("shared-invite").waitFor();
+    await check(page);
+    expect(errors).toStrictEqual([]);
+  } finally {
+    await context?.close();
+  }
+};
+
+const action = (page: Page, name: string): Locator =>
+  page.getByRole("button", { exact: true, name });
+const tip = (page: Page): Locator => page.locator(".row-action__tip");
+const asked = async (page: Page): Promise<string[] | undefined> =>
+  await page.evaluate(() => window.rows?.asked);
+// The drawing of an icon.
+const drawing = async (page: Page, name: string): Promise<string> =>
+  await action(page, name).locator("svg").innerHTML();
+// Whether what has the keyboard is this action.
+const isAt = async (page: Page, name: string): Promise<boolean> =>
+  await action(page, name).evaluate((el) => el === document.activeElement);
+
+// Every action of every row, from the top of the page down, as a screen reader hears it.
+const NAMES = [
+  "Desconectar Notebook",
+  "Desconectar iPhone",
+  "Editar acesso de Ana Fictícia",
+  "Editar papéis de Ana Fictícia",
+  "Suspender Ana Fictícia",
+  "Remover Ana Fictícia",
+  `Editar acesso de ${LONG}`,
+  `Editar papéis de ${LONG}`,
+  `Suspender ${LONG}`,
+  `Remover ${LONG}`,
+  "Reativar Davi Fictício",
+  "Remover Davi Fictício",
+  `Reativar ${UNBROKEN}`,
+  `Remover ${UNBROKEN}`,
+  "Gerenciar Vendas",
+  "Gerar outro link: Link para várias pessoas",
+  "Desligar link para várias pessoas",
+  "Gerar outro link: Carla Fictícia",
+  "Cancelar convite: Carla Fictícia",
+  "Gerar outro link: elisa@pomar.example.test",
+  "Cancelar convite: elisa@pomar.example.test",
+  "Editar Financeiro",
+  "Excluir Financeiro",
+];
+
+interface Fit {
+  height: number;
+  // Past an edge of its row, or of the window.
+  out: string[];
+  sideways: boolean;
+  width: number;
+}
+const fit = async (page: Page): Promise<Fit> =>
+  await page.evaluate(() => {
+    const boxes = [...document.querySelectorAll(".row-action")].map((el) => ({
+      box: el.getBoundingClientRect(),
+      name: el.getAttribute("aria-label") ?? el.textContent,
+      row: (el.closest(".table__row") ?? el).getBoundingClientRect(),
+    }));
+    return {
+      // The browser measures in fractions of a pixel.
+      height: Math.round(Math.min(...boxes.map(({ box }) => box.height))),
+      out: boxes
+        .filter(
+          ({ box, row }) =>
+            box.left < row.left - 1 ||
+            box.right > row.right + 1 ||
+            box.bottom > row.bottom + 1 ||
+            row.right > window.innerWidth + 1
+        )
+        .map(({ name }) => name),
+      sideways: [
+        document.documentElement,
+        ...document.querySelectorAll(".table__row"),
+      ].some((el) => el.scrollWidth > el.clientWidth + 1),
+      width: Math.round(Math.min(...boxes.map(({ box }) => box.width))),
+    };
+  });
+
+describe.skipIf(!browser)("the actions of each row", () => {
+  beforeAll(async () => {
+    server = await createServer({
+      appType: "custom",
+      cacheDir: path.join(tmpdir(), "people-row-actions-vite"),
+      configFile: false,
+      optimizeDeps: {
+        entries: [FIXTURE],
+        include: ["react/jsx-runtime", "react/jsx-dev-runtime"],
+      },
+      oxc: { jsx: { runtime: "automatic" } },
+      resolve: { dedupe: ["react", "react-dom"] },
+      server: { hmr: false, host: "127.0.0.1", port: 0 },
+    });
+    server.middlewares.use((request, response, next) => {
+      if (!/^\/(?:\?.*)?$/u.test(request.url ?? "")) {
+        next();
+        return;
+      }
+      response.setHeader("Content-Type", "text/html");
+      response.end(
+        `<!doctype html><html data-skin="desktop"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div><script type="module" src="/${FIXTURE}"></script></body></html>`
+      );
+    });
+    await server.listen();
+    address = server.resolvedUrls?.local[0] ?? "";
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+    await server.close();
+  });
+
+  it("say what they do and whose, and my own row has none", async () => {
+    await visit(WIDE, async (page) => {
+      const all = page.locator(".row-action");
+      await expect(all.count()).resolves.toBe(NAMES.length);
+      const heard: string[] = [];
+      for (const [n, name] of NAMES.entries()) {
+        // The role and the name as the browser gives them to a screen reader, in the page's own order.
+        const same = action(page, name).and(all.nth(n));
+        // oxlint-disable-next-line no-await-in-loop -- one at a time, on one page
+        if ((await same.count()) === 1) {
+          heard.push(name);
+        }
+      }
+      expect(heard).toStrictEqual(NAMES);
+      const mine = page.locator('[data-person="Sam Fictício"]');
+      await expect(mine.locator(".row-action").count()).resolves.toBe(0);
+    });
+  });
+
+  it("have one icon each, and what takes away is the last and in red", async () => {
+    await visit(WIDE, async (page) => {
+      const suspend = await drawing(page, "Suspender Ana Fictícia");
+      const back = await drawing(page, "Reativar Davi Fictício");
+      const remove = await drawing(page, "Remover Ana Fictícia");
+      const row = [
+        await drawing(page, "Editar acesso de Ana Fictícia"),
+        await drawing(page, "Editar papéis de Ana Fictícia"),
+        suspend,
+        back,
+        remove,
+      ];
+      expect(new Set(row).size).toBe(row.length);
+      await expect(drawing(page, "Remover Davi Fictício")).resolves.toBe(
+        remove
+      );
+      await expect(drawing(page, `Suspender ${LONG}`)).resolves.toBe(suspend);
+      const colors = await page
+        .locator('[data-person="Ana Fictícia"] .row-action')
+        .evaluateAll((all) => all.map((el) => getComputedStyle(el).color));
+      expect(new Set(colors.slice(0, -1)).size).toBe(1);
+      expect(colors.at(-1)).not.toBe(colors[0]);
+    });
+  });
+
+  it("show their name to the mouse, inside the window, until it leaves", async () => {
+    await visit(WIDE, async (page) => {
+      const remove = action(page, "Remover Ana Fictícia");
+      // Only the icon is drawn until then.
+      await expect(
+        remove.getByText("Remover", { exact: true }).isVisible()
+      ).resolves.toBeFalsy();
+      await remove.hover();
+      await tip(page)
+        .filter({ hasText: /^Remover$/u, visible: true })
+        .waitFor();
+      const box = await tip(page).boundingBox();
+      const over = await remove.boundingBox();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(1280);
+      expect(box!.y).toBeGreaterThanOrEqual(0);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(900);
+      // Beside the button, under it or over it, and never on top of it.
+      expect(
+        box!.y >= over!.y + over!.height || box!.y + box!.height <= over!.y
+      ).toBeTruthy();
+      await page.mouse.move(2, 2);
+      await expect.poll(async () => await tip(page).count()).toBe(0);
+    });
+  });
+
+  it("show their name to the keyboard, and Escape puts it away", async () => {
+    await visit(WIDE, async (page) => {
+      await page.getByLabel("Papel de Ana Fictícia").focus();
+      for (const label of [
+        "Editar acesso",
+        "Editar papéis",
+        "Suspender",
+        "Remover",
+      ]) {
+        // oxlint-disable-next-line no-await-in-loop -- one Tab after the other
+        await page.keyboard.press("Tab");
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await expect
+          .poll(async () => await tip(page).allInnerTexts())
+          .toEqual([label]);
+      }
+      await page.keyboard.press("Escape");
+      await expect.poll(async () => await tip(page).count()).toBe(0);
+      await expect(isAt(page, "Remover Ana Fictícia")).resolves.toBeTruthy();
+    });
+  });
+
+  it("ask before removing, and give the keyboard its place back", async () => {
+    await visit(WIDE, async (page) => {
+      const dialog = page.getByRole("dialog", {
+        name: "Remover Ana Fictícia?",
+      });
+      await action(page, "Remover Ana Fictícia").focus();
+      await page.keyboard.press("Enter");
+      await dialog.waitFor();
+      await expect(asked(page)).resolves.toStrictEqual([]);
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
+      await expect(asked(page)).resolves.toStrictEqual([]);
+      await expect
+        .poll(async () => await isAt(page, "Remover Ana Fictícia"))
+        .toBeTruthy();
+      await page.keyboard.press("Enter");
+      await dialog
+        .getByRole("button", { name: "Remover Ana Fictícia" })
+        .click();
+      await expect
+        .poll(async () => await asked(page))
+        .toStrictEqual(["removePerson ana"]);
+    });
+  });
+
+  it.each([
+    [
+      "Cancelar convite: Carla Fictícia",
+      "Cancelar convite",
+      "revokeInvite carla",
+    ],
+    [
+      "Desligar link para várias pessoas",
+      "Desligar link",
+      "closeSharedInvite many",
+    ],
+    ["Desconectar Notebook", "Desconectar", "removeDevice laptop"],
+  ])("ask before %s too", async (name, confirm, sent) => {
+    await visit(WIDE, async (page) => {
+      await action(page, name).click();
+      const sure = page
+        .getByRole("dialog")
+        .getByRole("button", { name: confirm });
+      await sure.waitFor();
+      await expect(asked(page)).resolves.toStrictEqual([]);
+      await sure.click();
+      await expect.poll(async () => await asked(page)).toStrictEqual([sent]);
+    });
+  });
+
+  it("suspend and bring back, each from its own icon", async () => {
+    await visit(WIDE, async (page) => {
+      await action(page, "Suspender Ana Fictícia").click();
+      const dialog = page.getByRole("dialog");
+      await dialog.waitFor();
+      await expect(asked(page)).resolves.toStrictEqual([]);
+      await dialog.getByRole("button", { name: "Suspender conta" }).click();
+      await action(page, "Reativar Ana Fictícia").click();
+      await page
+        .getByRole("dialog", { name: "Ana Fictícia já pode entrar" })
+        .waitFor();
+      await expect(asked(page)).resolves.toStrictEqual([
+        "suspendPerson ana",
+        "reactivatePerson ana",
+      ]);
+    });
+  });
+
+  it("are written out on a touch screen, with room for a finger", async () => {
+    await visit(PHONE, async (page) => {
+      const row = page.locator('[data-person="Ana Fictícia"]');
+      await expect(
+        row.locator(".row-action").allInnerTexts()
+      ).resolves.toStrictEqual([
+        "Editar acesso",
+        "Editar papéis",
+        "Suspender",
+        "Remover",
+      ]);
+      const { height, out, sideways, width } = await fit(page);
+      expect(height).toBeGreaterThanOrEqual(44);
+      expect(width).toBeGreaterThanOrEqual(44);
+      expect({ out, sideways }).toStrictEqual({ out: [], sideways: false });
+      await action(page, "Remover Ana Fictícia").tap();
+      await page
+        .getByRole("dialog", { name: "Remover Ana Fictícia?" })
+        .waitFor();
+      await expect(asked(page)).resolves.toStrictEqual([]);
+    });
+  });
+
+  it.each(
+    ["en", "pt", "tr"].flatMap((lang) => [
+      { lang, touch: false },
+      { lang, touch: true },
+    ])
+  )("fit their rows at any width: %o", async ({ lang, touch }) => {
+    await visit(
+      touch ? PHONE : WIDE,
+      async (page) => {
+        for (const width of [1280, 760, 390, 320]) {
+          // oxlint-disable-next-line no-await-in-loop -- one width after the other, on one page
+          await page.setViewportSize({ height: 844, width });
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          const { height, out, sideways } = await fit(page);
+          expect({ out, sideways, width }).toStrictEqual({
+            out: [],
+            sideways: false,
+            width,
+          });
+          expect(height).toBeGreaterThanOrEqual(touch ? 44 : 28);
+        }
+      },
+      lang
+    );
+  });
+});

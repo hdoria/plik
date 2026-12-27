@@ -40,6 +40,7 @@ import { MyDevices } from './People'
 import { Card, LanguagePicker, Page, ServerPictureRow, Toggle } from './Pages'
 import { PersonAvatar } from './PersonPicture'
 import { PushCard } from './PushCard'
+import { RowAction } from './RowAction'
 import { InviteKind, SharedInviteForm, SharedInviteStatus, useSharedInvite } from './SharedInvite'
 import type { SharedLink } from './SharedInvite'
 import { SkinPicker } from './SkinPicker'
@@ -319,21 +320,11 @@ function PeopleCard({ access, view, profiles, seen, onSuspended }: { access: Acc
                   <span className={`tag ${p.role === 'owner' ? 'tag--agent' : ''}`}>{roleLabel(p.role)}</span>
                 )}
                 {member && <MemberAccessButton person={member} />}
-                {editRoles && (
-                  <button className="btn btn--sm" onClick={() => setEditing(p.id)}>
-                    {L('ui.peopleRoles.editRoles')}
-                  </button>
-                )}
+                {editRoles && <RowAction icon="shield" label={L('ui.peopleRoles.editRoles')} name={L('ui.peopleRoles.editRolesOf', { name: p.name })} onClick={() => setEditing(p.id)} />}
                 {suspends() && mayAct(access, p, 'manage_members') && (
-                  <button className="btn btn--ghost btn--sm" onClick={() => void suspend(access, p).then((done) => done && onSuspended(p.id))}>
-                    {L('ui.suspension.suspend')}
-                  </button>
+                  <RowAction icon="pause" label={L('ui.suspension.suspend')} name={L('ui.suspension.suspendName', { name: p.name })} onClick={() => void suspend(access, p).then((done) => done && onSuspended(p.id))} />
                 )}
-                {mayAct(access, p, 'manage_members') && (
-                  <button className="btn btn--ghost btn--sm" onClick={() => confirmRemoval(p)}>
-                    {L('ui.people.remove')}
-                  </button>
-                )}
+                {mayAct(access, p, 'manage_members') && <RowAction danger icon="trash" label={L('ui.people.remove')} name={L('ui.people.removeName2', { name: p.name })} onClick={() => confirmRemoval(p)} />}
               </div>
             </div>
           )
@@ -492,6 +483,8 @@ function InviteActions({ invite, canRenew }: { invite: PendingInvite; canRenew: 
     setBusy(true)
     void call('renewInvite', { id: invite.id }).then((r) => shown(r, invite.email), retry)
   }
+  // Whose it is, as its row says it.
+  const whose = [invite.name?.trim(), invite.about, invite.email].find(Boolean) ?? (invite.role === 'admin' ? L('ui.people.adminInvite') : L('ui.people.memberInvite'))
   const revoke = (): void => {
     const who = invite.name?.trim() || invite.about.trim()
     void confirmDialog({ title: L('ui.invite.cancelTheInviteFor', { name: who, hasName: !!who }), body: L('ui.invite.theLinkStopsWorking'), confirm: L('ui.invite.cancelInvite'), danger: true }).then((ok) => {
@@ -502,16 +495,8 @@ function InviteActions({ invite, canRenew }: { invite: PendingInvite; canRenew: 
   }
   return (
     <>
-      {canRenew && (
-        <button className="btn btn--sm" disabled={busy} onClick={renew}>
-          {L('ui.invite.makeAnotherLink')}
-        </button>
-      )}
-      {serves('revokeInvite') && (
-        <button className="btn btn--ghost btn--sm" disabled={busy} onClick={revoke}>
-          {L('ui.invite.cancelInvite')}
-        </button>
-      )}
+      {canRenew && <RowAction icon="retry" label={L('ui.invite.makeAnotherLink')} name={L('ui.invite.makeAnotherLinkFor', { name: whose })} disabled={busy} onClick={renew} />}
+      {serves('revokeInvite') && <RowAction danger icon="x" label={L('ui.invite.cancelInvite')} name={L('ui.invite.cancelInviteOf', { name: whose })} disabled={busy} onClick={revoke} />}
       {asking && (
         <InviteEmailDialog
           onClose={() => {
@@ -654,12 +639,8 @@ function RolesCard({ access, view }: { access: AccessView; view: PeopleAndRoles 
                 {oversees(access) && <span className="muted small">{L('ui.peopleRoles.holders', { n: r.holders.length })}</span>}
                 {mine(r) && (
                   <>
-                    <button className="btn btn--sm" onClick={() => setEditing(r)}>
-                      {L('ui.peopleRoles.edit')}
-                    </button>
-                    <button className="btn btn--ghost btn--sm" onClick={() => remove(r)}>
-                      {L('ui.peopleRoles.delete')}
-                    </button>
+                    <RowAction icon="edit" label={L('ui.peopleRoles.edit')} name={L('ui.peopleRoles.editTheRole', { name: r.name })} onClick={() => setEditing(r)} />
+                    <RowAction danger icon="trash" label={L('ui.peopleRoles.delete')} name={L('ui.peopleRoles.deleteName', { name: r.name })} onClick={() => remove(r)} />
                   </>
                 )}
               </div>

@@ -401,7 +401,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await owner.locator('.modal').getByRole('button', { name: 'Salvar' }).click()
     await card(owner, 'Papéis personalizados').locator('[data-role="Recrutamento"]').waitFor()
     const bruno = card(owner, 'Pessoas').locator('[data-person="Bruno Ficticio"]')
-    await bruno.getByRole('button', { name: 'Papéis' }).click()
+    await bruno.getByRole('button', { name: 'Editar papéis' }).click()
     await owner.locator('.modal').getByLabel(/Recrutamento/).check()
     await owner.locator('.modal').getByRole('button', { name: 'Salvar' }).click()
     await card(member, 'Convites').getByRole('button', { name: 'Convidar' }).waitFor()
@@ -412,7 +412,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await member.locator('.modal').getByRole('button', { name: 'Cancelar' }).click()
     await shoot(member, 'member-with-role-1280')
 
-    await bruno.getByRole('button', { name: 'Papéis' }).click()
+    await bruno.getByRole('button', { name: 'Editar papéis' }).click()
     await owner.locator('.modal').getByLabel(/Recrutamento/).uncheck()
     await owner.locator('.modal').getByRole('button', { name: 'Salvar' }).click()
     await expect.poll(() => card(member, 'Convites').count(), NEWS).toBe(0)
@@ -685,7 +685,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await card('Pessoas').locator('[data-person="Lia Ficticia"]').waitFor()
 
     // Her roles: the dialog opens with Vendas; Vendas is taken from her elsewhere; adding Robôs gives Vendas back to no one.
-    await card('Pessoas').locator('[data-person="Lia Ficticia"]').getByRole('button', { name: 'Papéis' }).click()
+    await card('Pessoas').locator('[data-person="Lia Ficticia"]').getByRole('button', { name: 'Editar papéis' }).click()
     await elsewhere.setPersonRoles(ownerId, lia, [])
     await owner.locator('.modal').getByLabel(/Robôs/).check()
     await owner.locator('.modal').getByRole('button', { name: 'Salvar' }).click()

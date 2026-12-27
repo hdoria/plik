@@ -82,6 +82,21 @@
     padding-left: 0;
   }
 }
+/* As icons, what can be done with a team or a role fits beside its name on a narrow window too. */
+@media (max-width: 560px) and (hover: hover) and (pointer: fine) {
+  .people-roles__role-row .people-roles__actions {
+    width: auto;
+  }
+}
+/* On a touch screen the actions are written out: they take a line of their own before they squeeze the name. */
+@media (hover: none), (pointer: coarse) {
+  .people-roles .table__row > .person-row__who {
+    flex-basis: 240px;
+  }
+  .people-roles .table__row > .people-roles__actions {
+    margin-left: auto;
+  }
+}
 
 /* The one-time link of a reactivated account (components/Suspension.tsx). */
 .people-roles__link {

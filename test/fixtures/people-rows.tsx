@@ -1,0 +1,244 @@
+// People and roles, whole, over a server that answers from lists: for a browser to lay it out and use it by mouse,
+// keyboard and touch (test/people-row-actions-ui.test.ts). Made-up people.
+import { createRoot } from "react-dom/client";
+
+import { Dialogs } from "../../src/renderer/src/components/Dialogs";
+import { PeopleRolesPage } from "../../src/renderer/src/components/PeopleRoles";
+import { getState, start, useStore } from "../../src/renderer/src/store";
+import { PERMISSIONS } from "../../src/shared/administration";
+import type { PersonAdmin } from "../../src/shared/administration";
+import type {
+  CoreEvent,
+  Method,
+  Request,
+  Result,
+  Snapshot,
+} from "../../src/shared/rpc";
+import type { Person } from "../../src/shared/types";
+
+import "@fontsource-variable/inter/opsz.css";
+import "../../src/renderer/src/styles.css";
+import "../../src/renderer/src/skins.css";
+import "../../src/renderer/src/desktop.css";
+
+const HOUR = 3_600_000;
+const LONG = "Maria Antonieta Fictícia de Albuquerque Cavalcanti e Vasconcelos";
+const UNBROKEN = "Joaquimantoniofictíciodealbuquerquecavalcantievasconcelos";
+
+const person = (
+  id: string,
+  name: string,
+  role: Person["role"]
+): PersonAdmin & Person => ({
+  about: "",
+  id,
+  name,
+  permissions:
+    role === "member" ? ["post", "talk_to_agents"] : [...PERMISSIONS],
+  role,
+  roles: id === "ana" ? ["finance"] : [],
+});
+let people = [
+  person("sam", "Sam Fictício", "owner"),
+  person("ana", "Ana Fictícia", "member"),
+  person("maria", LONG, "member"),
+];
+let suspended = [
+  person("davi", "Davi Fictício", "member"),
+  person("joaquim", UNBROKEN, "member"),
+];
+const profile = ({ about, id, name, role }: Person): Person => ({
+  about,
+  id,
+  name,
+  role,
+});
+
+const query = new URLSearchParams(location.search);
+const language = query.get("lang") ?? "pt";
+const { port1, port2 } = new MessageChannel();
+const tell = (event: CoreEvent): void => {
+  port2.postMessage({ event });
+};
+const tellPeople = (): void => {
+  tell({
+    former: suspended.map(({ id, name }) => ({ id, name })),
+    people: people.map(profile),
+    type: "people",
+  });
+};
+const invite = {
+  about: "",
+  createdAt: Date.now(),
+  createdBy: "sam",
+  expired: false,
+  expiresAt: Date.now() + 100 * HOUR,
+  role: "member",
+} as const;
+
+// What was asked of the server that changes something, in order.
+const asked: string[] = [];
+const changes: Partial<Record<Method, (id: string) => unknown>> = {
+  reactivatePerson: (id) => {
+    people = [...people, ...suspended.filter((p) => p.id === id)];
+    suspended = suspended.filter((p) => p.id !== id);
+    tellPeople();
+    const link = "https://pomar.example.test/?code=example";
+    return {
+      browser: link,
+      code: "example",
+      expiresAt: Date.now() + HOUR,
+      link,
+    } satisfies Result<"reactivatePerson">;
+  },
+  removeDevice: () => null,
+  removePerson: (id) => {
+    people = people.filter((p) => p.id !== id);
+    tellPeople();
+  },
+  renewInvite: () => null,
+  revokeInvite: () => null,
+  suspendPerson: (id) => {
+    suspended = [...suspended, ...people.filter((p) => p.id === id)];
+    people = people.filter((p) => p.id !== id);
+    tellPeople();
+  },
+  // Named so that the page offers them; no test gets as far as asking.
+  closeSharedInvite: () => null,
+  createSharedInvite: () => null,
+  invitePerson: () => null,
+  setPersonAccess: () => null,
+};
+const answers = {
+  myDevices: () => [
+    { createdAt: 1, current: true, id: "laptop", label: "Notebook" },
+    { createdAt: 1, id: "phone", label: "iPhone" },
+  ],
+  openInvites: () => [
+    { ...invite, id: "carla", name: "Carla Fictícia" },
+    { ...invite, email: "elisa@pomar.example.test", id: "elisa" },
+  ],
+  peopleAndRoles: () => ({
+    access: {
+      id: "sam",
+      permissions: [...PERMISSIONS],
+      role: "owner",
+      roles: [],
+    },
+    members: ["post"],
+    people,
+    roles: [
+      {
+        createdAt: 0,
+        holders: ["ana"],
+        id: "finance",
+        name: "Financeiro",
+        permissions: [],
+        updatedAt: 0,
+      },
+    ],
+    suspended,
+  }),
+  sharedInvite: () => ({
+    available: true,
+    link: {
+      createdAt: Date.now(),
+      createdBy: "sam",
+      expiresAt: Date.now() + 100 * HOUR,
+      id: "many",
+      joined: 2,
+      picked: false,
+      status: "open",
+      teams: [],
+    },
+  }),
+  teams: () => [
+    {
+      agents: [],
+      channels: [],
+      createdAt: 0,
+      id: "sales",
+      name: "Vendas",
+      people: [{ id: "ana", manager: true }],
+      right: "edit",
+      updatedAt: 0,
+    },
+  ],
+} satisfies { [M in Method]?: () => Result<M> };
+const reads = new Map<string, () => unknown>(Object.entries(answers));
+
+const snapshot = (): Snapshot => ({
+  agents: [],
+  approvals: [],
+  artifacts: [],
+  browsers: [],
+  computers: [],
+  connectors: [],
+  conversations: [],
+  inbox: { approvals: [], questions: [] },
+  isolatedComputers: false,
+  memories: [],
+  messages: [],
+  packaged: false,
+  people: people.map(profile),
+  platform: "linux",
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the keys of what this server answers
+  postgres: { methods: Object.keys({ ...answers, ...changes }) as Method[] },
+  routines: [],
+  settings: { ...getState().settings, language },
+  skills: [],
+  you: "sam",
+});
+port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
+  const { id, method, params } = data;
+  if (method === "snapshot") {
+    port2.postMessage({ id, result: snapshot() });
+    return;
+  }
+  const change = changes[method];
+  if (change) {
+    const of = String(
+      Object.entries(params ?? {}).find(([k]) => k === "id")?.[1]
+    );
+    asked.push(`${method} ${of}`);
+    port2.postMessage({ id, result: change(of) });
+    return;
+  }
+  port2.postMessage({ id, result: reads.get(method)?.() });
+});
+port2.start();
+
+const rows = { asked };
+export type Rows = typeof rows;
+Object.assign(window, {
+  rows,
+  tucano: {
+    connect: () => {
+      window.postMessage("core:port", "*", [port1]);
+    },
+    onNavigate: () => null,
+    viewing: () => null,
+  },
+  // oxlint-disable-next-line sort-keys -- a server's page, which has no computer of its own
+  __TUCANO_WEB__: true,
+});
+
+const Screen = () => {
+  const ready = useStore((s) => s.ready);
+  return (
+    ready && (
+      <div className="app">
+        <main className="main">
+          <PeopleRolesPage />
+        </main>
+        <Dialogs />
+      </div>
+    )
+  );
+};
+
+await start();
+const host = document.querySelector("#root");
+if (host) {
+  createRoot(host).render(<Screen />);
+}

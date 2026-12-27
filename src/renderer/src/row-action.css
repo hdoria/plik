@@ -1,0 +1,49 @@
+/* What can be done with one row, as an icon (components/RowAction.tsx). */
+.icon-btn.row-action {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+.row-action + .row-action {
+  margin-left: -4px;
+}
+/* What takes something away stands apart from the rest. */
+.row-action + .row-action--danger {
+  margin-left: 4px;
+}
+.icon-btn.row-action--danger {
+  color: var(--danger);
+}
+.icon-btn.row-action--danger:hover {
+  background: var(--danger-soft);
+}
+.row-action[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
+.row-action__label {
+  display: none;
+}
+/* Nothing hovers over a touch screen: the action's name is there before the finger is, with room for it. */
+@media (hover: none), (pointer: coarse) {
+  .icon-btn.row-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    height: auto;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .row-action + .row-action {
+    margin-left: 0;
+  }
+  .row-action__label {
+    display: inline;
+  }
+  .row-action__tip {
+    display: none;
+  }
+}

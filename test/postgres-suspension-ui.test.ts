@@ -148,7 +148,7 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     expect(await focus(owner)).toBe('Cancelar')
     await owner.keyboard.press('Escape')
     await asked.waitFor({ state: 'detached' })
-    await expect.poll(() => focus(owner)).toBe('Suspender')
+    await expect.poll(() => focus(owner)).toBe('Suspender Bruno Ficticio')
     expect(await member.locator(FIELD).isVisible()).toBe(true)
 
     await owner.keyboard.press('Enter')
