@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest'
  * absent method fails here, and so does one that no longer belongs: each issue takes its own out.
  */
 const EXCEPTIONS: Record<string, string[]> = {
-  '#495 integrations': ['checkTrigger', 'setGithubToken', 'setJevKey', 'setTelegramToken', 'unpairTelegram'],
+  '#495 integrations': ['checkTrigger'],
   '#150 push notifications': ['setPush'],
 }
 

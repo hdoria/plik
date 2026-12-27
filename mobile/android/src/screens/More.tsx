@@ -15,7 +15,6 @@ import { GroupLabel, Icon, IconTile, Icons, type IconName } from '../ui/Design'
 import { t } from '../ui/L10n'
 import { BarAction, Sheet } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
-import { advancedSections } from './Advanced'
 import { NameSheet } from './Join'
 import { ServerWebView, shareFiles } from './WebView'
 import { YouDropdownItem, YouMenuAnchor, YouToggle, youOpenOutside } from './YouForms'
@@ -107,7 +106,6 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
               ) : null}
               {store.managesComputers ? <Link title={t('Computador dos agentes')} icon={Icons.DesktopWindows} detail="" onClick={() => nav.open(Route.Computers)} /> : null}
               <Link title={t('Uso')} icon={Icons.BarChart} detail="" onClick={() => nav.open(Route.Usage)} />
-              {advancedSections(store).any ? <Link title={t('Integrações')} icon={Icons.Key} detail="" onClick={() => nav.open(Route.Advanced)} /> : null}
             </Group>
             {store.serves('pauseAgents') ? (
               <Group>
