@@ -244,6 +244,18 @@ describe.skipIf(!browser)("an Esc held down", () => {
     await page.locator(`${AGENT} [role="combobox"]`).focus();
     await page.keyboard.press("Enter");
     await page.locator(LIST).waitFor();
+    // The keyboard goes into the list a moment after the list is there. Before that, Esc is the org chart's.
+    await expect
+      .poll(
+        async () =>
+          await page.evaluate(
+            (list) =>
+              document.querySelector(list)?.contains(document.activeElement) ??
+              false,
+            LIST
+          )
+      )
+      .toBeTruthy();
     await goDown();
     await isGone(LIST);
     await holdOn();
