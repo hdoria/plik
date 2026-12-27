@@ -39,7 +39,7 @@ import type { Newcomer, NoInvite } from "./company-invites";
 import { isSecondClick, keepKey, SECOND_CLICK_MS } from "./device-keys";
 import type { MyDevice } from "./my-email";
 import type { PostgresPeople } from "./people";
-import { openSince } from "./person-suspension";
+import { openSince, reopeningsNow } from "./person-suspension";
 import { Refusal } from "./refusal";
 import type { Sealer } from "./sealing";
 import { transaction } from "./transaction";
@@ -67,12 +67,14 @@ interface Row {
 // link, to accept it. `link`: to link the account that comes back to the person
 // signed in on that device, not to sign in.
 interface Visit {
-  at: number;
   clientId: string;
   departure: Departure;
   invite?: string;
   issuer: string;
   link?: MyDevice;
+  // How many reactivations there had been when they left. Unset: they left from
+  // a version that kept the time instead.
+  reopenings?: number;
 }
 
 // An account the provider vouched for, waiting for its person's yes.
@@ -83,8 +85,8 @@ interface Proof {
   subject: string;
 }
 
-// The same for someone new, who left for the provider at `at`.
-type Arrival = Newcomer & Proof & { at: number };
+// The same for someone new, with what their visit kept of when they left.
+type Arrival = Newcomer & Pick<Visit, "reopenings"> & Proof;
 
 // What their page brings back: which invite it showed, and until when it serves.
 type Shown = Arrival & { shown: string; until: number };
@@ -448,7 +450,10 @@ export class PostgresCompanySignIn {
     ) {
       return { status: "stale" };
     }
-    const row = await transaction(this.pool, connected);
+    const { reopenings, row } = await transaction(this.pool, async (c) => ({
+      reopenings: await reopeningsNow(c),
+      row: await connected(c),
+    }));
     if (!row) {
       return { status: "off" };
     }
@@ -459,10 +464,10 @@ export class PostgresCompanySignIn {
         this.callback
       );
       const visit: Visit = {
-        at: now,
         clientId: client.clientId,
         departure,
         issuer: client.issuer,
+        reopenings,
         ...(link ? { link: link.me } : {}),
         ...(why && "invite" in why
           ? { invite: hashSecret(why.invite.slice(0, LONGEST_CODE)) }
@@ -535,16 +540,16 @@ export class PostgresCompanySignIn {
         };
       }
       const came = await this.enter(proof, {
-        at: visit.at,
         label: o.label,
         now,
+        reopenings: visit.reopenings,
       });
       if (came.status === "in") {
         return came;
       }
       const arrival: Arrival = {
         ...proof,
-        at: visit.at,
+        reopenings: visit.reopenings,
         ...(email === undefined ? {} : { email }),
         ...(visit.invite === undefined ? {} : { invite: visit.invite }),
       };
@@ -670,9 +675,9 @@ export class PostgresCompanySignIn {
     // click. Later than that, the way in is the provider's page, as on any day.
     const came = await this.enter(arrival, {
       again: true,
-      at: arrival.at,
       label: p.label,
       now,
+      reopenings: arrival.reopenings,
     });
     return came.status === "stranger" ? { status: seen.refused } : came;
   }
@@ -721,7 +726,12 @@ export class PostgresCompanySignIn {
   // `again`: for whoever didn't come straight from the provider.
   private async enter(
     proof: Proof,
-    o: { again?: boolean; at: number; label: string; now: number }
+    o: {
+      again?: boolean;
+      label: string;
+      now: number;
+      reopenings: number | undefined;
+    }
   ): Promise<Entered> {
     return await transaction<Entered>(this.pool, async (c) => {
       await shareAdministration(c);
@@ -731,7 +741,7 @@ export class PostgresCompanySignIn {
           JOIN people p ON p.id = a.person_id
          WHERE a.issuer = $1 AND a.subject = $2 AND s.client_id = $3
            AND p.active AND ${openSince("$4")} FOR SHARE OF p`,
-        [proof.issuer, proof.subject, proof.clientId, o.at]
+        [proof.issuer, proof.subject, proof.clientId, o.reopenings ?? 0]
       );
       const [person] = rows;
       if (!person) {

@@ -43,7 +43,7 @@ import type { InviteRow, Newcomer } from "./invite-rows";
 import { knownBrowser, rememberBrowser } from "./known-browsers";
 import type { PostgresPeople } from "./people";
 import { emailTaken } from "./person-emails";
-import { openSince } from "./person-suspension";
+import { openSince, reopeningsNow } from "./person-suspension";
 import { transaction } from "./transaction";
 
 // Once the code was right, how long someone new has to say their name.
@@ -175,7 +175,7 @@ async function personWith(
   const { rows } = await c.query<{ id: string }>(
     `SELECT p.id FROM person_emails e JOIN people p ON p.id = e.person_id
       WHERE e.email = $1 AND p.active AND ${openSince("$2")} FOR SHARE`,
-    [row.email, row.created_at]
+    [row.email, row.reopenings]
   );
   return rows[0]?.id;
 }
@@ -232,6 +232,7 @@ export class EmailSignIn {
     // browser would hold it too.
     const secret = newSecret();
     const asked = await transaction<Asked>(this.pool, async (c) => {
+      const reopenings = await reopeningsNow(c);
       const last = await held(c, flow, now);
       // Another code for the same address goes on by the link it came by.
       const typed: Newcomer | undefined =
@@ -284,6 +285,7 @@ export class EmailSignIn {
         id: hashSecret(own),
         lang: p.lang,
         now,
+        reopenings,
         shared,
       });
       return { flow: own, status: "sent", ...made, email: told };

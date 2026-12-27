@@ -13,12 +13,12 @@ describe('one-time pairing codes', () => {
   it('are good once, for whom they were made, and the file keeps only their hash', () => {
     const f = file()
     const codes = new PairCodes(f)
-    const { code, expiresAt } = codes.make('bia')
+    const { code, expiresAt } = codes.make('bia', undefined, { by: 'ana', reopenings: 3 })
     expect(code).toMatch(/^[A-Za-z0-9_-]{24}$/)
     expect(expiresAt - Date.now()).toBeGreaterThan((CODE_MINUTES - 1) * 60_000)
     if (process.platform !== 'win32') expect(statSync(f).mode & 0o777).toBe(0o600) // Windows has no Unix modes
     expect(readFileSync(f, 'utf8')).not.toContain(code)
-    expect(codes.spend(code)).toEqual({ person: 'bia', madeAt: expect.any(Number) })
+    expect(codes.spend(code)).toEqual({ by: 'ana', person: 'bia', reopenings: 3 })
     expect(codes.spend(code)).toBeUndefined()
   })
 
@@ -46,10 +46,12 @@ describe('one-time pairing codes', () => {
     expect(server.spend(code)).toMatchObject({ person: null })
   })
 
-  it('made by an older version say nothing of when, so an account reactivated since refuses them', () => {
+  it('made by an older version say no number, so an account ever reactivated refuses them', () => {
     const f = file()
-    const { code } = new PairCodes(f).make('bia')
-    writeFileSync(f, readFileSync(f, 'utf8').replace(/,"madeAt":\d+/, ''))
+    const { code } = new PairCodes(f).make('bia', undefined, { reopenings: 3 })
+    const older = readFileSync(f, 'utf8').replace('"reopenings":3', '"madeAt":1700000000000')
+    expect(older).toContain('madeAt')
+    writeFileSync(f, older)
     expect(new PairCodes(f).spend(code)).toEqual({ person: 'bia' })
   })
 

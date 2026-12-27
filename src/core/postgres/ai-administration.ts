@@ -12,13 +12,13 @@ import { presentPerson } from "./agents";
 import type { Tx } from "./drizzle";
 import { aiDefault } from "./schema";
 
-// `askedAt`: see presentPerson.
+// `reopenings`: see presentPerson.
 export async function administrator(
   c: PoolClient,
   actorId: string,
-  askedAt?: number
+  reopenings?: number
 ): Promise<void> {
-  const here = await presentPerson(c, actorId, askedAt);
+  const here = await presentPerson(c, actorId, reopenings);
   if (here === undefined || !isAdmin(await actorOf(c, actorId))) {
     refuse("not-allowed");
   }

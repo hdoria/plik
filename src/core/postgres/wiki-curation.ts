@@ -12,6 +12,7 @@ import type { Tx } from './drizzle'
 import type { AiServices, AiSource } from './ai-services'
 import { aiServices, refuseUnanswered, serviceOrRefuse } from './ai-services'
 import type { ReplyRequest } from './openai-responses'
+import { reopeningsNow } from './person-suspension'
 import { PostgresWiki } from './wiki'
 import { proposeWikiChange } from './wiki-changes'
 import { textOf } from './wiki-changes-rules'
@@ -80,16 +81,16 @@ export class PostgresWikiCuration extends PostgresWiki {
   }
 
   private async suggest(actorId: string, target: Target, stopped: AbortSignal | undefined): Promise<void> {
-    const askedAt = Date.now()
     if (this.services.state() === 'unavailable') return refuse(L('core.postgresTasks.offline'))
     if (this.actors.has(actorId) || this.actors.size >= AGENT_LIMITS.aside) return busy()
     this.actors.add(actorId)
     let reading: string | undefined
     try {
+      const reopenings = await reopeningsNow(this.pool)
       let sent: Awaited<ReturnType<typeof material>> | undefined
       const still = async (): Promise<boolean> => {
         try {
-          return await this.write(actorId, async (db, person) => isDeepStrictEqual(sent, await material(db, person, target)), askedAt)
+          return await this.write(actorId, async (db, person) => isDeepStrictEqual(sent, await material(db, person, target)), reopenings)
         } catch {
           return false
         }
@@ -120,7 +121,7 @@ export class PostgresWikiCuration extends PostgresWiki {
           await db.update(changes).set({ state: 'refused', decidedBy: person.id, decidedAt: now })
             .where(and(eq(changes.id, target.changeId), eq(changes.state, 'conflict')))
         }
-      }, askedAt)
+      }, reopenings)
     } finally {
       if (reading) this.reading.delete(reading)
       this.actors.delete(actorId)
