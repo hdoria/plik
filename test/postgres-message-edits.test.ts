@@ -295,6 +295,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       return rows[0];
     };
+    // What the conversation has, in order: the words, and the thread they are in.
+    const placed = async (id: string) => {
+      const { rows } = await sql.query<{
+        text: string;
+        thread: string | null;
+      }>(
+        "SELECT text, thread_id AS thread FROM messages WHERE conversation_id = $1 ORDER BY seq",
+        [id]
+      );
+      return rows;
+    };
     // An agent and the owner's own conversation with it.
     const desk = async (more: object = {}) => {
       const agent = await boss.call<Agent>("createAgent", {
@@ -466,6 +477,134 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       expect(changes(boss)).toHaveLength(1);
     }, 60_000);
+
+    describe("a reply to a thread whose first message is deleted", () => {
+      it("goes in the thread, with its files, and is the same one when it is sent again", async () => {
+        const id = await room();
+        const opening = await send(other, id, "Shall we open on Monday?");
+        await remove(other, opening);
+        const more = {
+          clientId: `late-${(serial += 1)}`,
+          files: [{ data: base64("hours"), name: "hours.txt" }],
+          threadId: opening,
+        };
+        const reply = await send(boss, id, "Yes, at nine", more);
+        const inThread = [
+          { text: "", thread: null },
+          { text: "Yes, at nine", thread: opening },
+        ];
+        await expect(placed(id)).resolves.toStrictEqual(inThread);
+        await expect(row(reply)).resolves.toMatchObject({ files: 1 });
+        await expect(unread(other, id)).resolves.toBe(1);
+
+        await expect(send(boss, id, "Yes, at nine", more)).resolves.toBe(reply);
+        await expect(placed(id)).resolves.toStrictEqual(inThread);
+        await expect(
+          other.call("threadMessages", { rootId: opening })
+        ).resolves.toMatchObject([
+          { id: opening, text: "" },
+          { id: reply, text: "Yes, at nine", threadId: opening },
+        ]);
+      }, 60_000);
+
+      // Two servers on one database: nothing but the conversation's row puts the two in order.
+      it.each([{ first: "deletion" }, { first: "reply" }])(
+        "goes in the thread when both are on their way and the $first gets there first",
+        async ({ first }) => {
+          const second = await server();
+          const elsewhere = await second.page(owner);
+          const id = await room();
+          const opening = await send(other, id, "Shall we open on Monday?");
+          const queued = async (): Promise<number> => {
+            const { rows } = await sql.query<{ n: number }>(
+              "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            );
+            return rows[0]?.n ?? 0;
+          };
+          const deletion = async () => {
+            await remove(other, opening);
+          };
+          const reply = async () => {
+            await elsewhere.call("sendMessage", {
+              conversationId: id,
+              text: "Yes, at nine",
+              threadId: opening,
+            });
+          };
+          const order =
+            first === "deletion" ? [deletion, reply] : [reply, deletion];
+
+          const held = await sql.connect();
+          const under: Promise<void>[] = [];
+          try {
+            await held.query("BEGIN");
+            await held.query(
+              "SELECT 1 FROM conversations WHERE id = $1 FOR UPDATE",
+              [id]
+            );
+            for (const [i, go] of order.entries()) {
+              under.push(go());
+              await waitFor(
+                `${i + 1} waiting`,
+                async () => (await queued()) === i + 1
+              );
+            }
+          } finally {
+            await held.query("COMMIT");
+            held.release();
+          }
+          await Promise.all(under);
+          await expect(placed(id)).resolves.toStrictEqual([
+            { text: "", thread: null },
+            { text: "Yes, at nine", thread: opening },
+          ]);
+        },
+        60_000
+      );
+
+      it("calls its agent there, and the answer goes there too, deleted before or while it answers", async () => {
+        const { agent } = await desk();
+        const id = await room();
+        await sql.query(
+          "UPDATE conversations SET agent_ids = $2 WHERE id = $1",
+          [id, [agent.id]]
+        );
+        const before = await send(other, id, "Deleted before");
+        const during = await send(other, id, "Deleted meanwhile");
+        await remove(other, before);
+        const asked = await send(boss, id, `@${agent.handle} the first?`, {
+          threadId: before,
+        });
+        const one = await called(1);
+        one.answer(text("The first answer"));
+        await s.settle();
+        const askedAgain = await send(
+          boss,
+          id,
+          `@${agent.handle} the second?`,
+          { threadId: during }
+        );
+        const two = await called(2);
+        await remove(other, during);
+        expect(two.aborted()).toBeFalsy();
+        two.answer(text("The second answer"));
+        await s.settle();
+        for (const request of [asked, askedAgain]) {
+          await expect(replyTo(request)).resolves.toMatchObject({
+            reason: null,
+            status: "done",
+          });
+        }
+        await expect(placed(id)).resolves.toStrictEqual([
+          { text: "", thread: null },
+          { text: "", thread: null },
+          { text: `@${agent.handle} the first?`, thread: before },
+          { text: "The first answer", thread: before },
+          { text: `@${agent.handle} the second?`, thread: during },
+          { text: "The second answer", thread: during },
+        ]);
+      }, 60_000);
+    });
 
     it("keeps an edited message's reactions, and takes a deleted one's with it", async () => {
       const id = await room();
