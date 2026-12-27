@@ -332,6 +332,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
   it("stays on the message when the page before comes after the screen has risen", async () => {
     await visit("web", async (page) => {
       await readUpTo(page, "long-130");
+      await open(page, "other");
       await restart(page);
       await page.evaluate(() => {
         window.talk?.hold();
@@ -345,10 +346,12 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         return rising;
       });
       // The messages back to the place come, and then those before them are on their way.
-      await page.evaluate(() => {
-        window.talk?.answer();
+      const answered = await page.evaluate(() => {
+        const answers = window.talk?.answer();
         window.talk?.hold();
+        return answers;
       });
+      expect(answered).toBe(1);
       const coming = page.locator(".messages__older");
       await coming.waitFor({ state: "attached" });
       await rise.evaluate((rising) => {
@@ -362,8 +365,9 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       });
       await page.waitForTimeout(500);
       await expect(where(page)).resolves.toMatchObject({ row: "long-130" });
+      // Each time the list is moved, the browser rounds how far it scrolled.
       const down = await exactly(page);
-      expect(Math.abs(down + 10)).toBeLessThan(1);
+      expect(Math.abs(down + 10)).toBeLessThan(2);
     });
   });
 
