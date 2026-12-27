@@ -2,8 +2,8 @@
 // field takes the focus, and it has a microphone in the corner. What answered the
 // one before it isn't over yet: the key is still down, and wrote in the field, or
 // there is a second click to come, and it fell on the microphone, which records as
-// soon as it is pressed. The real card and dictation, with the microphone itself
-// and the server replaced.
+// soon as it is pressed, or offers to turn dictation on when it is off. The real
+// card and dictation, with the microphone itself and the server replaced.
 import { setImmediate as settled } from "node:timers/promises";
 
 import { parseHTML } from "linkedom";
@@ -23,9 +23,22 @@ const noop = (): void => {};
 const { document, window } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
 );
-Object.assign(document, { oninput: null });
+// Where each thing is on the page, for a test that needs one beside another.
+let places = new Map<Element | undefined, { left: number; width: number }>();
+Object.assign(document, {
+  elementFromPoint: (x: number) =>
+    [...places].find(
+      ([, { left, width }]) => x >= left && x < left + width
+    )?.[0] ?? null,
+  oninput: null,
+});
 Object.assign(window, { getSelection: () => ({ rangeCount: 0 }) });
-Object.assign(window.HTMLElement.prototype, { setPointerCapture: noop });
+Object.assign(window.HTMLElement.prototype, {
+  getBoundingClientRect(this: Element) {
+    return { height: 20, left: 0, top: 90, width: 0, ...places.get(this) };
+  },
+  setPointerCapture: noop,
+});
 // What a field opens with, which linkedom doesn't show in it.
 Object.defineProperty(window.HTMLTextAreaElement.prototype, "defaultValue", {
   get(this: Element) {
@@ -60,6 +73,8 @@ const PLACE: Decision = { kind: "text", question: "Where?" };
 type Answers = {
   [M in Method]?: (params: Params<M>) => Result<M>;
 };
+// Whether the person has turned dictation on.
+let isOn = true;
 // What the server was told.
 const told = vi.fn<(method: Method) => void>();
 const answers: Answers = {
@@ -70,7 +85,8 @@ const answers: Answers = {
     told("submitDecisions");
   },
   transcribe: () => ({ text: "It rains" }),
-  voiceStatus: () => ({ bin: "/whisper", model: "/model", ready: true }),
+  voiceStatus: () =>
+    isOn ? { bin: "/whisper", model: "/model", ready: true } : { ready: false },
 };
 vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
   ...(await original()),
@@ -118,6 +134,12 @@ const next: Find = () =>
 const title = (): string | undefined => all(".ask__title")[0]?.textContent;
 const isRecording = (): string | null | undefined =>
   mic()?.getAttribute("aria-pressed");
+// Whether the balloon that turns dictation on is open, as the button says it too.
+const isOffered = (): boolean => {
+  const isShown = all(".voice-pop").length > 0;
+  expect(mic()?.getAttribute("aria-expanded")).toBe(String(isShown));
+  return isShown;
+};
 
 let root: Root;
 // What is typed is kept by card for as long as the page is open.
@@ -197,10 +219,19 @@ interface Press {
   away?: number;
   // Which click of the same burst it is, as the browser tells it.
   count?: number;
+  // How long it is held down.
+  held?: number;
+  pointerType?: "mouse" | "touch";
 }
 const tap = async (
   find: Find,
-  { after = 200, away = 0, count = 1 }: Press = {}
+  {
+    after = 200,
+    away = 0,
+    count = 1,
+    held = 0,
+    pointerType = "mouse",
+  }: Press = {}
 ): Promise<void> => {
   now += after;
   across += away;
@@ -210,6 +241,7 @@ const tap = async (
     clientX: across,
     clientY: 100,
     pointerId: 1,
+    pointerType,
     timeStamp: now,
   };
   await hear(el!, "pointerdown", at);
@@ -217,13 +249,16 @@ const tap = async (
   if (await hear(el!, "mousedown", { ...at, detail: count })) {
     await focus(el);
   }
-  await hear(el!, "pointerup", at);
-  await hear(el!, "click", { ...at, detail: count });
+  now += held;
+  await hear(el!, "pointerup", { ...at, timeStamp: now });
+  await hear(el!, "click", { ...at, detail: count, timeStamp: now });
 };
 
 beforeEach(() => {
   run += 1;
   now += 60_000;
+  isOn = true;
+  places = new Map();
   vi.spyOn(Date, "now").mockImplementation(() => now);
   setLang("pt");
   told.mockReset();
@@ -487,5 +522,157 @@ describe("A press of its own on the microphone", () => {
     await tap(mic, { after: 350, count: 2 });
     expect(finished).toHaveBeenCalledOnce();
     expect(isRecording()).toBe("false");
+  });
+});
+
+// A phone calls each tap a first click, also the second of a double tap.
+describe.each([
+  { again: 2, pointerType: "mouse" as const, press: "click" },
+  { again: 1, pointerType: "touch" as const, press: "tap" },
+])(
+  "The second $press of a double one on a microphone still to turn on",
+  ({ again, pointerType }) => {
+    beforeEach(() => {
+      isOn = false;
+    });
+    const second = { count: again, pointerType };
+    const own = { after: 600, pointerType };
+
+    it("offers nothing when it answered the question before", async () => {
+      await show(card(COLOR, REASON));
+      await tap(option("Red"), { pointerType });
+      expect(title()).toBe("Why?");
+      await tap(mic, { ...second, away: 6 });
+      expect(isOffered()).toBeFalsy();
+      // Nor does a third.
+      await tap(mic, { ...second, after: 400 });
+      expect(isOffered()).toBeFalsy();
+      // One of its own does, and the next one closes it.
+      await tap(mic, own);
+      expect(isOffered()).toBeTruthy();
+      await tap(mic, own);
+      expect(isOffered()).toBeFalsy();
+    });
+
+    it("offers nothing when it opened Something else", async () => {
+      await show(card(COLOR));
+      await tap(other, { pointerType });
+      await tap(mic, second);
+      expect(isOffered()).toBeFalsy();
+      await tap(mic, own);
+      expect(isOffered()).toBeTruthy();
+      await tap(mic, own);
+      expect(isOffered()).toBeFalsy();
+    });
+
+    it("offers nothing when it went on to the next question", async () => {
+      await show(card(COLOR, REASON));
+      await tap(forward, { pointerType });
+      expect(title()).toBe("Why?");
+      await tap(mic, second);
+      expect(isOffered()).toBeFalsy();
+    });
+
+    it("offers nothing when it is held down for a while", async () => {
+      await show(card(COLOR, REASON));
+      await tap(option("Red"), { pointerType });
+      await tap(mic, { ...second, held: 900 });
+      expect(isOffered()).toBeFalsy();
+    });
+
+    it("leaves the focus in the field", async () => {
+      await show(card(COLOR));
+      await tap(other, { pointerType });
+      expect(active()).toBe(field());
+      await tap(mic, second);
+      expect(active()).toBe(field());
+      await type("2");
+      expect(written()).toBe("2");
+      expect(told).not.toHaveBeenCalled();
+    });
+  }
+);
+
+describe("A microphone still to turn on", () => {
+  beforeEach(() => {
+    isOn = false;
+  });
+
+  it("offers it at once to a press of its own, however soon", async () => {
+    await show(card(COLOR, REASON));
+    await tap(option("Red"));
+    await tap(mic, { after: 150, away: 120 });
+    expect(isOffered()).toBeTruthy();
+  });
+
+  it("offers it right after a press in the field, next to it", async () => {
+    await show(card(REASON));
+    await tap(field);
+    await tap(mic, { away: 20 });
+    expect(isOffered()).toBeTruthy();
+  });
+
+  it("closes what it offers with the second click of its own", async () => {
+    await show(card(REASON));
+    await tap(mic);
+    expect(isOffered()).toBeTruthy();
+    await tap(mic, { count: 2 });
+    expect(isOffered()).toBeFalsy();
+  });
+
+  it("offers it to a finger that goes on to it from the button beside it", async () => {
+    await show([
+      <button key="beside" type="button">
+        Allow
+      </button>,
+      card(REASON),
+    ]);
+    const [beside] = all("button");
+    places = new Map([
+      [beside, { left: across, width: 20 }],
+      [mic(), { left: across + 24, width: 20 }],
+    ]);
+    await tap(() => beside, { away: 10, pointerType: "touch" });
+    await tap(mic, { away: 24, pointerType: "touch" });
+    expect(isOffered()).toBeTruthy();
+  });
+
+  it.each(["Enter", " "])(
+    "offers it to the key %j, also after a second click",
+    async (key) => {
+      await show(card(COLOR, REASON));
+      await tap(option("Red"));
+      await tap(mic, { count: 2 });
+      await focus(mic());
+      await press(key);
+      expect(isOffered()).toBeTruthy();
+      await press(key);
+      expect(isOffered()).toBeFalsy();
+    }
+  );
+
+  it("offers it to a key after a second press that ended outside it", async () => {
+    await show(card(COLOR, REASON));
+    await tap(option("Red"));
+    now += 200;
+    await hear(mic()!, "pointerdown", {
+      clientX: across,
+      clientY: 100,
+      timeStamp: now,
+    });
+    await focus(mic());
+    await press("Enter");
+    expect(isOffered()).toBeTruthy();
+  });
+
+  it("offers it to a screen reader, which clicks with no press", async () => {
+    await show(card(COLOR, REASON));
+    await tap(option("Red"));
+    // Safari has it say that it is a first click, at the middle of the button.
+    const click = { clientX: across, clientY: 100, detail: 1, timeStamp: now };
+    await hear(mic()!, "click", click);
+    expect(isOffered()).toBeTruthy();
+    await hear(mic()!, "click", click);
+    expect(isOffered()).toBeFalsy();
   });
 });
