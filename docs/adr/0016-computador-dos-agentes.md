@@ -6,10 +6,11 @@ Como instalar e conferir está em [Computador dos agentes](../agent-computers.md
 
 ## Um elo e as caixas
 
-O executor tem três tipos de contêiner:
+O executor tem quatro tipos de contêiner:
 
 - O **elo** (_link_) é o único que tem a chave e que fala com o servidor. Ele nunca roda código de agente.
 - A **saída** (_out_), uma por caixa, leva à internet o que o código manda. Só existe quando quem instala a liga ([A rede](#a-rede)).
+- O **fim** (_end_), um por saída, a encerra quando o ambiente termina. Não tem rede nem chave.
 - A **caixa** (_box_) roda o código e não tem rede nenhuma: só a interface `lo`, sem rota para lugar algum. Não é uma regra de firewall que alguém possa esquecer de aplicar.
 
 O elo e a caixa dividem só uma pasta em memória de 64 KB, com um socket. **O elo sempre chama, e a caixa só responde.** Quem dominar a caixa não consegue pedir nada a ninguém. O que ela responde tem tamanho e prazo limitados, e o elo confere o formato antes de usar.
@@ -78,7 +79,13 @@ O servidor não grava o script nem o que ele imprimiu. O que o agente copiar dal
 
 **O elo não acredita no que a saída diz.** Ele chama e ela responde, em mensagens curtas e com prazo. A pergunta ao servidor, a contagem de bytes e o ritmo continuam no elo. Depois do sim, ele só repassa bytes, sem ler. A pasta entre os dois é tratada como hostil, como a da caixa: o elo abre o socket sem seguir atalho e confere o que abriu.
 
-**O limite deste desenho.** Quem conecta é também quem diz para onde vai, quem confere o endereço e quem se encerra com o ambiente. Se a saída for tomada, nada disso vale mais: nem a lista de destinos, nem o limite de bytes, nem a certeza de que ela termina. Ela segue com internet sem ambiente aprovado e atravessa para o próximo ambiente da mesma caixa, que pode ser de outra pessoa. Só um firewall ou uma máquina própria para o executor segura o que está em volta, e só recriar o contêiner a devolve como foi feita. A chave e a outra caixa continuam fora do alcance dela. As consequências estão em [Computador dos agentes](../agent-computers.md#if-a-way-out-is-taken-over).
+**Uma saída nunca passa de um ambiente para o seguinte, e não é ela quem diz isso.** Um programa que foi tomado pode dizer que terminou e continuar. Por isso cada saída tem ao lado um contêiner sem rede, sem chave e sem nada de fora para ler, e roda no espaço de processos dele. Quando o ambiente termina, ele encerra tudo o que há ali com um sinal só, que não se recusa, e responde ao elo quando nada de antes sobrou. Um processo que começou depois do sinal é do contêiner que o Docker religou. Sem essa resposta, a caixa segue sem rede. O elo também a pede quando começa, porque não sabe o que ficou de antes. Se o programa desse contêiner cai, ele é religado ali mesmo: se o contêiner caísse, a saída cairia junto, e o Docker desiste de ligar quem depende de um contêiner que ainda não está de pé.
+
+A saída não ganha privilégio com isso: quem pode encerrar processos é o contêiner ao lado, e só os dela. O contrário, ele entrar no espaço da saída, não serve: quando ela termina, ele cai junto, e o Docker nem sempre o religa. Congelar tudo antes de encerrar também não: um processo ainda não parado acorda os outros.
+
+Encerrar na hora tem um custo: o Docker espera o dobro, a cada vez, para religar um contêiner que vive menos de dez segundos, até um minuto. Com ambientes curtos em sequência, a internet chegou a faltar por meio minuto. O elo não adia o fim por isso. Ele só entrega uma saída que já está de pé há onze segundos, de modo que, quando acabar, o Docker a religue logo. Quem diz há quanto tempo é o contêiner ao lado, pelo relógio do núcleo, então não importa o que encerrou a de antes, nem se o elo acabou de começar. Quem espera por ela não segura caixa nenhuma: a que se solta vai para quem chegou primeiro entre os que podem usá-la naquela hora, com internet ou sem.
+
+**O limite deste desenho.** Quem conecta é também quem diz para onde vai e quem confere o endereço. Se a saída for tomada, nada disso vale até o ambiente terminar: nem a lista de destinos, nem o limite de bytes. Só um firewall ou uma máquina própria para o executor segura o que está em volta. A chave, a outra caixa e o próximo ambiente ficam fora do alcance dela. As consequências estão em [Computador dos agentes](../agent-computers.md#if-a-way-out-is-taken-over).
 
 **A saída tem pouca memória, e uma mensagem não pode acabar com ela.** Por isso ela lê só os cabeçalhos, com tamanho limitado, e copia o resto como veio. Um leitor de mensagens inteiras faz vários objetos para cada pedaço de um corpo, e quem escreve escolhe pedaços de um byte: em segundos o programa ficava sem memória. Cada conexão leva um pedido só, as perguntas ao servidor têm fila e ritmo, e os nomes dos sites não ocupam as threads do programa. A prova de contêiner faz esses ataques com a memória e o processador que o elo e a saída têm em uso.
 
