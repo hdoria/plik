@@ -1907,8 +1907,12 @@ function TryAgain({ messageId }: { messageId: string }): ReactNode {
             autoFocus
             onChange={(e) => setNote(e.target.value)}
             onKeyDown={(e) => {
+              // The keyboard's: it may only end a character, or give up on it. An Esc held down goes on after that.
+              if (e.nativeEvent.isComposing) {
+                return
+              }
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && typed) retry(typed)
-              if (e.key === 'Escape') {
+              if (e.key === 'Escape' && !e.repeat) {
                 // A thread's panel closes on Esc too: this one is the field's.
                 e.preventDefault()
                 setOpen(false)
@@ -2562,10 +2566,11 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
   }, [rootId, latest])
   useReadThread(rootId, root?.conversationId === conv.id)
   // Esc closes it, unless something on top (a menu, a window) takes the key first. Held down, that same Esc comes again
-  // once what it closed is gone: only a new press is for the thread.
+  // once what it closed is gone: only a new press is for the thread. Nor is it the one that gives up on a character
+  // being composed.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || e.repeat || e.defaultPrevented || escTakenAbove()) return
+      if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented || escTakenAbove()) return
       // Over the whole page, the first Esc brings the conversation back; the next one closes it.
       if (getState().panelWide) widenPanel(false)
       else openPanel(null)
@@ -3716,8 +3721,12 @@ export function RunSteps({ message, initiallyOpen = false }: { message: Message;
               autoFocus
               onChange={(e) => setSteerNote(e.target.value)}
               onKeyDown={(e) => {
+                // The keyboard's: it may only end a character, or give up on it. An Esc held down goes on after that.
+                if (e.nativeEvent.isComposing) {
+                  return
+                }
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && steerTyped) steer(steerTyped)
-                if (e.key === 'Escape') {
+                if (e.key === 'Escape' && !e.repeat) {
                   // A thread's panel closes on Esc too: this one is the field's.
                   e.preventDefault()
                   setSteerOpen(false)
@@ -4623,10 +4632,11 @@ function useInSight(field: RefObject<HTMLElement | null>, selector: string | und
 }
 
 // Enter still held may be the press that opened this conversation, on a draft not read again yet, or that picked someone
-// in the list of @: only a new one sends. In that list (`listed`), only a new Enter or Tab picks. With the list closed,
-// Shift+Enter goes on breaking the line.
-const isStillHeld = ({ key, repeat, shiftKey }: Pick<KeyboardEvent, 'key' | 'repeat' | 'shiftKey'>, listed: boolean): boolean =>
-  repeat && (key === 'Enter' ? listed || !shiftKey : listed && key === 'Tab')
+// in the list of @: only a new one sends. With someone to pick there (`canPick`), only a new Enter or Tab picks; without,
+// Shift+Enter goes on breaking the line. Esc still held may be the press that gave up on a character being composed: only
+// a new one does anything.
+const isStillHeld = ({ key, repeat, shiftKey }: Pick<KeyboardEvent, 'key' | 'repeat' | 'shiftKey'>, canPick: boolean): boolean =>
+  repeat && (key === 'Enter' ? canPick || !shiftKey : key === 'Escape' || (canPick && key === 'Tab'))
 
 // `threadId`: it answers in the thread that message started, not in the conversation.
 // `tools`: a screen's own control in the bar (the Tuca's model, on his builder screen), in place of the hint.
@@ -4792,6 +4802,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const personOptions = mention && !isDm && team ? peopleHandles(people).filter((x) => x.person.id !== you && (readers === undefined || readers.split(' ').includes(x.person.id)) && x.handle.startsWith(fold(mention.query))) : []
   const options: { key: string; handle: string; agent?: Agent; person?: Person }[] = [...agentOptions.map((a) => ({ key: a.id, handle: a.handle, agent: a })), ...personOptions.map((x) => ({ key: x.person.id, handle: x.handle, person: x.person }))]
   const outsiders = mention && !pgChannel ? allAgents.filter((a) => !members.includes(a) && a.handle.startsWith(mention.query.toLowerCase())) : []
+  const isListed = options.length > 0 || outsiders.length > 0
   const agentsOff = useAgentsOff()
   // On PostgreSQL, with an agent that answers: the person may send this message's pictures, PDFs and documents to the
   // agents it calls, only by choosing so, each message (src/shared/agent-files.ts), and any file when all of them have a
@@ -4927,7 +4938,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
         </div>
       )}
       {dragging && !inThread && <DropOverlay who={L('ui.conversation.agentsSeeTheContentAlong')} />}
-      {mention && (options.length > 0 || outsiders.length > 0) && (
+      {isListed && (
         <div className="mention-menu" role="listbox">
           {agentsOff !== undefined && agentOptions.length > 0 && <div className="mention-menu__hint">{agentsOff}</div>}
           {options.map((o, i) => (
@@ -5007,18 +5018,22 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
                 return
               }
               if (e.key === 'Escape' && voice !== 'idle') return voiceControls.cancel()
+              // The keyboard's: it may only end a character, choose another or give up on it.
+              if (e.nativeEvent.isComposing) {
+                return
+              }
               if (isStillHeld(e, options.length > 0)) {
                 e.preventDefault()
                 return
               }
-              if (mention && options.length > 0) {
+              // The list is gone by the time a thread's panel hears the key: it would close too.
+              if (isListed && e.key === 'Escape') return (e.preventDefault(), setMention(null))
+              if (options.length > 0) {
                 if (e.key === 'ArrowDown') return (e.preventDefault(), setActive((active + 1) % options.length))
                 if (e.key === 'ArrowUp') return (e.preventDefault(), setActive((active - 1 + options.length) % options.length))
                 if (e.key === 'Enter' || e.key === 'Tab') return (e.preventDefault(), pick(options[active]!))
-                // The list is gone by the time a thread's panel hears the key: it would close too.
-                if (e.key === 'Escape') return (e.preventDefault(), setMention(null))
               }
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
                 submit()
               }

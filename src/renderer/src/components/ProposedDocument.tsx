@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { L } from "../../../shared/lang";
 import type { ToolProposalView } from "../../../shared/tool-approvals";
+import { FromRoutine } from "./FromRoutine";
 import { ScrolledText } from "./ScrolledText";
 
 type DocumentView = Extract<ToolProposalView, { tool: "create_document" }>;
@@ -20,6 +21,7 @@ export function ProposedDocument({
       <h3 className="approval__title" tabIndex={-1}>
         {L("ui.toolApprovals.addDocument")} <strong>{name}</strong>
       </h3>
+      <FromRoutine proposal={proposal} />
       {folder !== undefined && (
         <p className="approval__why">
           {L("ui.toolApprovals.documentFolder", { folder })}

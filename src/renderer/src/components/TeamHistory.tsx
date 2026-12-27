@@ -73,7 +73,8 @@ function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: s
     case 'connector.action': {
       const what = L('ui.teamHistory.serviceAction', { agent: d.agent, name, outcome: d.outcome, tool: d.tool })
       const how = d.edited === '' ? what : L('ui.teamHistory.withOwnWords', { what })
-      return d.before === '' ? how : L('ui.teamHistory.cameBefore', { before: d.before, what: how })
+      const from = d.routine === '' ? how : L('ui.teamHistory.fromRoutine', { what: how })
+      return d.before === '' ? from : L('ui.teamHistory.cameBefore', { before: d.before, what: from })
     }
     default: {
       return L('ui.teamHistory.serviceAccess', { agent: d.agent, level: d.level, name })
@@ -211,7 +212,8 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     }
     case 'agent.proposal': {
       const what = L(APPROVED[text('tool') ?? ''] ?? 'ui.teamHistory.approvedTask', { agent: text('agent') ?? L('ui.people.agent') })
-      return text('edited') === undefined ? what : L('ui.teamHistory.withOwnWords', { what })
+      const how = text('edited') === undefined ? what : L('ui.teamHistory.withOwnWords', { what })
+      return text('routine') === undefined ? how : L('ui.teamHistory.fromRoutine', { what: how })
     }
     case 'document.folder_access':
       return name ? L('ui.people.changedWhoSeesTheFolderNamed', { named: name }) : L('ui.people.changedWhoSeesAFolderInDocuments')

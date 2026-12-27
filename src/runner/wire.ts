@@ -90,8 +90,9 @@ export interface Got {
   nth: number;
 }
 
-// unsafe: every box it could use reaches something it shouldn't.
-export type JobProblem = BoxProblem | "unsafe";
+// offline: it asked for a network, and no way out that was there answers any
+// more. unsafe: every box it could use reaches something it shouldn't.
+export type JobProblem = BoxProblem | "offline" | "unsafe";
 
 export class JobError extends Error {
   override name = "JobError";
@@ -104,7 +105,11 @@ export class JobError extends Error {
 }
 
 export const isJobProblem = (v: unknown): v is JobProblem =>
-  isBoxRefusal(v) || v === "away" || v === "broken" || v === "unsafe";
+  isBoxRefusal(v) ||
+  v === "away" ||
+  v === "broken" ||
+  v === "offline" ||
+  v === "unsafe";
 
 const ID = /^[\w-]{1,64}$/u;
 

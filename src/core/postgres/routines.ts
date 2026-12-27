@@ -19,6 +19,7 @@ import type { Ended } from './message-edits'
 import { sees } from './opening'
 import { Refusal } from './refusal'
 import { cleanRoutine, datePassed, scheduleNext } from './routine-rules'
+import { endRequests } from './routine-requests'
 import { endRuns, outdatesRuns } from './routine-runs'
 import { agents, conversationPeople, conversations, routines, routineUsedSources, routineWatchers } from './schema'
 import { transaction } from './transaction'
@@ -168,8 +169,9 @@ export async function insertRoutine(db: Tx, owner: string, input: RoutineInput, 
 
 // Saves a routine by the rule of its editor, in the caller's transaction: the editor's own, or the decision on one an
 // agent proposed (tool-approvals.ts), which already holds the conversation. A save that turns off one that exists, or
-// changes what its runs answer (`outdatesRuns`), ends them: `ended` has the answers they were writing, for the caller to
-// drop their calls once it committed. Any other save, and a new routine, end none.
+// changes what its runs answer (`outdatesRuns`), ends them and what they asked for that nobody decided
+// (routine-requests.ts): `ended` has those replies, for the caller to drop their calls once it committed. Any other save,
+// and a new routine, end none.
 export async function saveRoutine(c: PoolClient, personId: string, input: RoutineInput, now: number): Promise<{ routine: Routine; ended: Ended[] }> {
   await shareAdministration(c)
   const person = await actor(c, personId)
@@ -204,7 +206,7 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   // Decided once for both: ending the runs under way, and the revision that refuses new attempts at the others.
   const outdated = prev !== undefined && outdatesRuns({ ...prev.row, enabled: wasOn }, cleaned)
   // Before the agent's turn, which waits for no other lock afterwards.
-  const ended = outdated ? await endRuns(db, prev.row, now) : []
+  const ended = outdated ? [...await endRuns(db, prev.row, now), ...await endRequests(c, prev.row, now)] : []
   if (enabled && !keepsPlace) await requireRoutineRoom(db, agentId)
   if (!prev) return { routine: await insertRoutine(db, personId, cleaned, now), ended }
   const nextAt = enabled ? nextTime(prev.row, wasOn, schedule, now) : null
@@ -261,7 +263,7 @@ export class PostgresRoutines {
       // A person can still delete their own routine by id after losing its destination. Return no details.
       if (row.scope === 'channel' && !(await canManageRoutine(c, person, ownerId, conversation, row))) return gone()
       const db = drizzleOn(c)
-      const replies = await endRuns(db, row, now)
+      const replies = [...await endRuns(db, row, now), ...await endRequests(c, row, now)]
       await db.delete(routines).where(eq(routines.id, id))
       await record(db, personId, now, 'routine.removed', row)
       return { ended: replies, shared: row.scope === 'channel' }

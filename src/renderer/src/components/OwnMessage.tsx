@@ -229,7 +229,10 @@ function EditOwnMessage({
     }
     if (e.key === "Escape") {
       e.stopPropagation();
-      leave();
+      // Still held, it may be the press that gave up on a character.
+      if (!e.repeat) {
+        leave();
+      }
     } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (!e.repeat) {

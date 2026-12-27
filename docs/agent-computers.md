@@ -87,6 +87,7 @@ To see what the link says, run `docker compose --file deploy/runner.yaml logs li
 | Not connected | See the link's log. A wrong key, a wrong address and a second link with the same key each have a line of their own |
 | Not isolated | Run the check above on that machine. It says what each box reaches |
 | An environment didn't answer the check | Wait a minute, since the link checks it again. If it stays so, see whether the box is running with `docker compose --file deploy/runner.yaml ps` |
+| No internet | Start its program again. See [When the internet is out](#when-the-internet-is-out) |
 
 When you update the server, build the images again from the same version and start the runner again. A runner without the ways out, or without the containers that end them, doesn't say it has one, so no agent asks for the internet, and the rest works as before. A server refuses a link whose question it can't read, and that link's log says `The server doesn't answer. Trying again`.
 
@@ -135,6 +136,28 @@ To turn it off, take out the line `COMPOSE_PROFILES=network`, remove the ways ou
 ```sh
 docker compose --env-file runner.env --profile network --file deploy/runner.yaml rm --stop --force out-1 out-2 end-1 end-2
 ```
+
+If [the server's setting](#ask-for-the-internet) stays on for other computers, also remove this one on the page and [connect it](#connect-it-to-a-server) again, with the new key. Otherwise the page goes on saying that [its internet is out](#when-the-internet-is-out).
+
+### When the internet is out
+
+The server keeps with each runner when it was first seen with a way out (`runners.network_seen_at`). From then on, when none of its ways out has answered for a minute, its internet is out. Before that, the link takes up to two minutes to notice and to say so.
+
+- **The page** says **No internet** beside the computer, and what to do.
+- **The server's log** has a line when it goes out and one when it comes back, with the computer's name. After the server starts again, it says once more what is still out.
+- **The agent** still runs code. When no other computer has the internet, it can't ask for it, and says that whoever administers the installation has to look at the computer. Someone who approves an earlier request reads the same, and the card waits. So it is for an answer that was waiting for its turn when the way out stopped: it doesn't say that the computer is busy.
+
+[Start the runner again](#limits) to have it back. If it doesn't come, read the link's log.
+
+Nothing of this is said:
+
+- **Of a runner that wasn't seen with the internet.** The server doesn't know whether it should have it. That is how every runner starts, also one that was connected before the server kept this.
+- **While the runner isn't connected.** The page says that instead.
+- **While [the setting](#ask-for-the-internet) is off.** Turn it off to go without the internet everywhere. The server says nothing from the moment it starts with it off.
+
+The server can't tell a way out that stopped from one that someone stopped on purpose. So a runner that is to go on without it, with the setting on for others, has to be removed and connected again: it is then a new one, whatever its name.
+
+A link from an earlier version is watched too. Only an answer that was waiting for its turn may still hear that the computer is busy or doesn't answer.
 
 ### If a way out is taken over
 
@@ -217,7 +240,7 @@ Only `1` turns it on. Both Compose files pass it to the server: from `.env` besi
 
 It also takes a runner with [its ways out started](#start-the-ways-out). With none, no agent asks.
 
-> Don't turn it on yet. It still has to be measured on a machine like yours and reviewed by someone else ([#529](https://github.com/hdoria/popos/issues/529)).
+> Don't turn it on yet. What it costs was measured ([#529](https://github.com/hdoria/popos/issues/529)), but someone who didn't write it still has to test it.
 
 1. The agent calls `use_network` with its reason, up to 300 characters. Its answer ends there, with a fixed sentence and the card, and without the files a script made. In a channel, only the person who asked sees the reason.
 2. The person approves. The answer starts again from the beginning, on an empty computer with the internet and the files of that message. The card goes with it.
@@ -382,11 +405,11 @@ A box also has at most 256 processes. A command runs for at most 10 minutes and 
 
 A way out has half a processor, 384 MB and at most 64 processes, and comes after the chat and the database too. What ends it has a quarter of a processor and 128 MB, and uses about 30 MB while it waits.
 
-After an environment ends, its box comes back empty in about 10 seconds. Its way out comes back in less than one, but takes no environment before it has been up for 11 seconds. Docker waits longer each time, up to a minute, before it starts again a container that keeps ending within 10 seconds, and so no environment makes it one of those. Someone who asks for the internet meanwhile gets a box whose way out is ready, or waits up to 25 seconds. A free box goes to whoever came first among those who can use it then, so one whose way out isn't ready goes to who needs no internet. After that the agent reads that the computer is busy or doesn't answer, and that nothing ran. It never gets an environment without the internet it asked for.
+After an environment ends, its box comes back empty in about 10 seconds. Its way out comes back in less than one, but takes no environment before it has been up for 11 seconds. Docker waits longer each time, up to a minute, before it starts again a container that keeps ending within 10 seconds, and so no environment makes it one of those. Someone who asks for the internet meanwhile gets a box whose way out is ready, or waits up to 25 seconds. A free box goes to whoever came first among those who can use it then, so one whose way out isn't ready goes to who needs no internet. After that the agent reads that the computer is busy, doesn't answer or [has its internet out](#when-the-internet-is-out), and that nothing ran. It never gets an environment without the internet it asked for.
 
 If the Docker daemon itself is killed (`kill -9`), Docker doesn't start the runner's containers again, as it doesn't any other with `restart: unless-stopped`. Start the runner again. After an ordinary restart of Docker or of the machine, or a power cut, it comes back by itself, with the exception below.
 
-Docker starts a way out only if the `end` container beside it is already running, and doesn't try again if it isn't. That may happen when someone stops that container, or if Docker, as it starts, gets to the way out first. The box then goes on without the internet, and the link's log doesn't say `has a way out`, or ends with `lost its way out`. If it stays so for some minutes, start the runner again. That starts what is missing and leaves the rest as it is.
+Docker starts a way out only if the `end` container beside it is already running, and doesn't try again if it isn't. That may happen when someone stops that container, or if Docker, as it starts, gets to the way out first. The box then goes on without the internet, and the link's log doesn't say `has a way out`, or ends with `lost its way out`. When the runner had the internet before, [the page says that it is out](#when-the-internet-is-out). If it stays so for some minutes, start the runner again. That starts what is missing and leaves the rest as it is.
 
 Compose also reads `POPOS_RUNNER`, the project's name (`popos-runner`), and `POPOS_RUNNER_LINK_IMAGE`, `POPOS_RUNNER_CODE_IMAGE` and `POPOS_RUNNER_DESK_IMAGE`, the images (`popos-runner-link`, `popos-runner-code` and `popos-runner-desk`).
 
@@ -437,6 +460,7 @@ On the server:
 | `src/server/postgres-desks.ts` | A desktop's picture and hands, as a page asks for them |
 | `src/shared/agent-computer-tools.ts` | The tool the model calls, and where the files go |
 | `src/shared/tool-approvals.ts`, `src/core/postgres/tool-approvals.ts` | The request for the internet, and what the person decides |
+| `src/core/postgres/runner-internet.ts` | Whether the internet of a runner is out, and who hears of it |
 | `src/core/postgres/computer-use.ts` | The computer of one answer: when it opens, what the model is told, when it closes |
 
 `test/runner-way-out.test.ts` has the two sides of the network with sites of the machine itself, and `test/runner-outs.test.ts` a way out that keeps to no rule, and what ends it. `test/runner-ending.test.ts` has how it tells what is left. `test/runner-line.test.ts` has the real link and the server's door talk to each other, and `test/runner-live.test.ts` the live lines. `test/postgres-computers.test.ts` adds the database, and `test/postgres-computer-use.test.ts` an agent that answers.

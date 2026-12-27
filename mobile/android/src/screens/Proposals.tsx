@@ -75,6 +75,7 @@ function noteWords(note: CardNote, agent: string): string {
     documentWaits: t('Nessa pasta, o que você salva aguarda a aprovação de um administrador.'),
     documentReaders: t('Quem vê essa pasta pode ler o documento. Nada é salvo antes da sua aprovação.'),
     memoryHere: t('Vale só para as próximas respostas nesta conversa, e quem lê a conversa pode ler esta memória. Nada é guardado antes da sua aprovação.'),
+    fromRoutine: t('Quem pediu foi uma rotina que você salvou por último, então só você pode aprovar.'),
     serviceAccount: t('Vai com a conta conectada a este serviço, que é a mesma para todos aqui.'),
     serviceExactly: t('É exatamente isto que vai para o serviço, uma vez, e só se você aprovar.'),
     serviceAfterCode: t('Um agente pode ter rodado código nesta conversa antes deste pedido e lido arquivos enviados aqui. O que está escrito num arquivo pode mudar o pedido, então confira os dados.'),

@@ -21,6 +21,7 @@ import { dropProposalDraft, keepProposalDraft, proposalDraft } from '../proposal
 import type { ProposalDraft } from '../proposal-drafts'
 import { serves, serverTimeZone } from '../served'
 import { agentById, decideApproval, navigate, useStore } from '../store'
+import { FromRoutine } from './FromRoutine'
 import { ProposalEditor } from './ProposalEditor'
 import { ProposedDocument } from './ProposedDocument'
 import { ProposedPage } from './ProposedPage'
@@ -103,12 +104,26 @@ const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   reconnected: 'ui.toolApprovals.serviceReconnected',
   blocked: 'ui.toolApprovals.serviceBlocked'
 }
+// Of one a routine's run asked for, where the end has other reasons.
+const ROUTINE_SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
+  expired: 'ui.toolApprovals.serviceRoutineExpired',
+  revoked: 'ui.toolApprovals.serviceRoutineRevoked'
+}
+const ROUTINE_SAVED_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
+  expired: 'ui.toolApprovals.routineAskExpired',
+  revoked: 'ui.toolApprovals.routineAskRevoked'
+}
 
 const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_document: DOCUMENT_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, create_wiki_page: PAGE_KEYS, edit_wiki_page: PAGE_EDIT_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS, use_network: NETWORK_KEYS }
 
 // How it ended, in words. A document in a folder that asks for approval is there, but isn't official yet.
-const endKey = (proposal: ToolProposalView, ended: ToolProposalView['status']): string | undefined =>
-  proposal.tool === 'create_document' && proposal.waits === true && ended === 'done' ? 'ui.toolApprovals.documentDoneWaits' : KEYS[proposal.tool][ended]
+const endKey = (proposal: ToolProposalView, ended: ToolProposalView['status']): string | undefined => {
+  if (proposal.tool === 'create_document' && proposal.waits === true && ended === 'done') {
+    return 'ui.toolApprovals.documentDoneWaits'
+  }
+  const byRoutine = proposal.tool === 'service_propose' ? ROUTINE_SERVICE_KEYS : ROUTINE_SAVED_KEYS
+  return (proposal.routine === undefined ? undefined : byRoutine[ended]) ?? KEYS[proposal.tool][ended]
+}
 
 // A to-do whole, as the board would keep it.
 function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<ToolProposalView, { tool: 'create_task' }> }): ReactNode {
@@ -118,6 +133,7 @@ function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<T
       <h3 className="approval__title" tabIndex={-1}>
         {L('ui.toolApprovals.addTask')} <strong>{title}</strong>
       </h3>
+      <FromRoutine proposal={proposal} />
       {notes !== undefined && (
         <ScrolledText label={L('ui.toolApprovals.taskNotes')} text={notes} />
       )}
@@ -215,6 +231,7 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
         <h3 className="approval__title" tabIndex={-1}>
           {L('ui.toolApprovals.runInService', { service: proposal.service })}
         </h3>
+        <FromRoutine proposal={proposal} />
         {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.serviceExactly')}</p>}
         {before !== undefined && <p className="approval__why">{L(before)}</p>}
         <div className="approval__call">

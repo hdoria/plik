@@ -7,6 +7,7 @@ import { forgetAgentEdits } from "./agent-edits";
 import { forgetAskedEmails } from "./asked-email";
 import { closeCalls } from "./call-room";
 import { forgetComposerDrafts } from "./composer-drafts";
+import { forgetMessageEdits } from "./own-messages";
 import { forgetProposalDrafts } from "./proposal-drafts";
 import { forgetPlaces } from "./reading-places";
 
@@ -19,6 +20,7 @@ export const closeWithAccess = (root: Pick<Root, "unmount">): void => {
       forgetAgentEdits();
       forgetAskedEmails();
       forgetComposerDrafts();
+      forgetMessageEdits();
       forgetPlaces();
       forgetProposalDrafts();
       root.unmount();

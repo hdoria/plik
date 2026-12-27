@@ -133,6 +133,14 @@ export class RunnerLine {
       : all;
   }
 
+  // Whether any box of this kind has a way out. Undefined: nobody can say now.
+  hasOut(kind: BoxKind): boolean | undefined {
+    const boxes = this.boxes.filter((b) => b.kind === kind);
+    return boxes.length === 0
+      ? undefined
+      : boxes.some((b) => b.network === true);
+  }
+
   // ---------- the link ----------
 
   // Undefined: another link is using this key. A link let in, or one whose key

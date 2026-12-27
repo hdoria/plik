@@ -230,6 +230,9 @@ export interface ServiceAction {
   // to read any of these, to open a web page or to search the web. What is
   // written there may shape the arguments just the same, with no code.
   readOutside?: true;
+  // The routine whose run asked for it, by the name it had: nobody was there, and
+  // whoever saved it last decides.
+  routine?: string;
 }
 
 const HIDDEN =
