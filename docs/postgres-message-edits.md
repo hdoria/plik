@@ -39,6 +39,8 @@ Enquanto um agente ainda vai responder à mensagem, ou está respondendo, o text
 
 Quando a mesma pessoa edita em dois aparelhos ao mesmo tempo, fica o último texto que chegou. Uma edição que chega depois da remoção é recusada.
 
+Na tela, o campo de **Editar** fecha quando o servidor confirma o que saiu dele, e só se nada foi escrito depois. Quem sai com Esc antes da confirmação e abre **Editar** de novo encontra o último texto que enviou, e a confirmação atrasada não mexe nesse campo. Se o servidor recusar com o campo fechado, a tela avisa, e o texto recusado volta da próxima vez que a pessoa abrir **Editar**. Ele fica só naquela página aberta: recarregar perde o que não foi salvo.
+
 O reenvio de uma mensagem cuja confirmação se perdeu usa o mesmo identificador e não grava nada: a mensagem continua como está agora, editada ou apagada. O recibo do envio guardava um resumo criptográfico (SHA-256) do que foi enviado, e de um texto curto dá para descobrir o original. Por isso, a edição e a remoção o limpam. Daí em diante, o identificador basta para reconhecer o reenvio, sem comparar o conteúdo.
 
 ## O que os agentes leem
