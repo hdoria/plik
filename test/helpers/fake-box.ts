@@ -178,7 +178,11 @@ export class FakeBox implements AnyBox {
     if (at === null || typeof at === "string") {
       throw new Error("No port");
     }
-    const code = connect({ allowHalfOpen: true, port: at.port });
+    const code = connect({
+      allowHalfOpen: true,
+      host: "127.0.0.1",
+      port: at.port,
+    });
     await once(server, "connection");
     server.close();
     let taken = this.lines.shift();

@@ -18,10 +18,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { doorAt, tell } from "../src/runner/door.ts";
 import { outRequest } from "../src/runner/out-protocol.ts";
 import { Out, outsAt } from "../src/runner/outs.ts";
-import { lineOf, readLine } from "../src/runner/protocol.ts";
+import { isRecord, lineOf, readLine } from "../src/runner/protocol.ts";
 import { WayOut } from "../src/runner/way-out.ts";
 import type { WayOutOptions } from "../src/runner/way-out.ts";
-import { behindDoor, wayOutFor } from "./helpers/runner-way-out.ts";
+import {
+  behindDoor,
+  behindEnder,
+  HERE,
+  wayOutFor,
+} from "./helpers/runner-way-out.ts";
 import type { Behind } from "./helpers/runner-way-out.ts";
 
 const PLACE = { host: "site.test", ok: true, port: 443 };
@@ -49,6 +54,7 @@ const says =
 
 describe("a way out that was taken over", () => {
   let behind: Behind;
+  let ender: Behind;
   let box: Server;
   let calls: Socket[];
   let way: WayOut | undefined;
@@ -71,7 +77,7 @@ describe("a way out that was taken over", () => {
       },
       env: "env",
       kept,
-      out: new Out("code", "1", behind.door),
+      out: new Out("code", "1", behind.door, ender.door),
       ...o,
     });
     return way;
@@ -80,7 +86,7 @@ describe("a way out that was taken over", () => {
   const code = async (words = WORDS): Promise<Socket> => {
     const at = box.address();
     const port = typeof at === "object" ? (at?.port ?? 0) : 0;
-    const one = connect({ allowHalfOpen: true, port });
+    const one = connect({ allowHalfOpen: true, host: HERE, port });
     one.on("error", () => {});
     await once(one, "connect");
     one.write(words);
@@ -95,6 +101,7 @@ describe("a way out that was taken over", () => {
       go: says(lineOf({ ok: true, went: "open" })),
     };
     ask.mockReset().mockResolvedValue("yes");
+    ender = await behindEnder();
     behind = await behindDoor((link) => {
       void (async () => {
         // One may hang up before it said it all.
@@ -115,6 +122,7 @@ describe("a way out that was taken over", () => {
   afterEach(() => {
     way?.end();
     behind.close();
+    ender.close();
     box.close();
   });
 
@@ -232,7 +240,7 @@ describe("a way out that was taken over", () => {
     does.drop = (link) => {
       told.push(link);
     };
-    const out = new Out("code", "1", behind.door);
+    const out = new Out("code", "1", behind.door, ender.door);
     for (let n = 0; n < 60; n += 1) {
       out.drop("env", `${n}`);
     }
@@ -267,7 +275,7 @@ describe("a way out that was taken over", () => {
       link = one.resume();
       one.end(lineOf({ ok: true }));
     };
-    await new Out("code", "1", behind.door).open("env");
+    await new Out("code", "1", behind.door, ender.door).open("env");
     await vi.waitFor(() => {
       expect(link?.readableEnded).toBeTruthy();
     });
@@ -317,6 +325,24 @@ describe("a way out that was taken over", () => {
     expect(size).toBeGreaterThan(900_000);
     await expect(hears()).resolves.toContain("403");
     expect(one.told()).toStrictEqual([{ place: "site.test", why: "much" }]);
+  });
+
+  it("says so to each call that comes once too much was sent", async () => {
+    does.read = (link) => {
+      link.write(lineOf(PLACE));
+      endless(link, Buffer.alloc(10_000));
+    };
+    open({ most: 1_000_000 });
+    const heard = await code();
+    heard.resume();
+    await once(heard, "end");
+    // Longer than between two counts, as on a busy machine.
+    does.read = (link) => {
+      setTimeout(() => {
+        link.end(lineOf(PLACE));
+      }, 350);
+    };
+    await expect(hears()).resolves.toContain("403");
   });
 
   it("holds little of what it sends while the code reads nothing", async () => {
@@ -394,7 +420,7 @@ describe("a way out that was taken over", () => {
       one.write(lineOf({ ok: true }));
       endless(one, Buffer.alloc(100_000));
     };
-    await new Out("code", "1", behind.door).open("env");
+    await new Out("code", "1", behind.door, ender.door).open("env");
     await vi.waitFor(() => {
       expect(link?.destroyed).toBeTruthy();
     });
@@ -431,7 +457,7 @@ describe("a way out that was taken over", () => {
   });
 
   it("ends an environment's network with it, and nothing else", async () => {
-    const out = new Out("code", "1", behind.door);
+    const out = new Out("code", "1", behind.door, ender.door);
     does.open = (link) => {
       link.destroy();
     };
@@ -443,6 +469,220 @@ describe("a way out that was taken over", () => {
     behind.close();
     await expect(out.isThere()).resolves.toBeFalsy();
   });
+});
+
+const hangsUp = (link: Socket): void => {
+  link.destroy();
+};
+const goesOn = (link: Socket): void => {
+  endless(link, Buffer.alloc(100_000, "a"));
+};
+
+// The same one never serves two environments (src/runner/ender.ts says so).
+describe("a way out between two environments", () => {
+  let behind: Behind;
+  let ender: Behind;
+  // What the two were asked, in order.
+  let asked: string[];
+  // What whoever ends it does, and for how long it says that it has been up.
+  let ends: (link: Socket) => void;
+  let looks: (link: Socket) => void;
+  let upMs: unknown;
+  let out: Out;
+
+  const again = (): Out => new Out("code", "1", behind.door, ender.door);
+  const yes = says(lineOf({ ok: true }));
+
+  beforeEach(async () => {
+    asked = [];
+    ends = yes;
+    looks = (link) => {
+      link.end(lineOf({ ok: true, upMs }));
+    };
+    upMs = 60_000;
+    ender = await behindDoor((link) => {
+      void (async () => {
+        const said = await readLine(link).catch(() => null);
+        if (isRecord(said) && said.op === "look") {
+          looks(link);
+          return;
+        }
+        asked.push("end");
+        ends(link);
+      })();
+    });
+    behind = await behindDoor((link) => {
+      void (async () => {
+        const said = outRequest(await readLine(link).catch(() => null));
+        asked.push(said?.op ?? "nothing");
+        link.write(lineOf({ ok: true }));
+      })();
+    });
+    out = again();
+  });
+
+  afterEach(() => {
+    behind.close();
+    ender.close();
+  });
+
+  it("is ended before the first one, and between one and the next", async () => {
+    await out.open("one");
+    expect(asked).toStrictEqual(["end", "open"]);
+    out.close("one");
+    // At once, and not when the next one comes.
+    await vi.waitFor(() => {
+      expect(asked).toStrictEqual(["end", "open", "end"]);
+    });
+    await out.open("two");
+    expect(asked).toStrictEqual(["end", "open", "end", "open"]);
+  });
+
+  it("is ended by a link that started again, which doesn't know what it did", async () => {
+    await out.open("one");
+    await again().open("two");
+    expect(asked).toStrictEqual(["end", "open", "end", "open"]);
+  });
+
+  it("isn't ended in the middle of one, whoever looks or asks for it", async () => {
+    await out.open("one");
+    await expect(out.renewed()).resolves.toBeTruthy();
+    await expect(out.open("two")).rejects.toThrow("taken");
+    expect(asked).toStrictEqual(["end", "open"]);
+  });
+
+  it("is ended once, however many ask", async () => {
+    await Promise.all([out.renewed(), out.renewed(), out.open("one")]);
+    expect(asked).toStrictEqual(["end", "open"]);
+  });
+
+  it.each([
+    ["came back just now", 0],
+    ["would count as one that ended too soon", 10_900],
+    ["is up for nobody knows how long", undefined],
+    ["is up for no time that can be told", "long"],
+  ])("serves nobody while it %s", async (_what, ms) => {
+    upMs = ms;
+    await expect(out.isReady()).resolves.toBeFalsy();
+    await expect(out.open("one")).rejects.toThrow("away");
+    expect(asked).toStrictEqual(["end"]);
+    upMs = 11_000;
+    await expect(out.isReady()).resolves.toBeTruthy();
+    await out.open("one");
+    // In use, it is nobody else's.
+    await expect(out.isReady()).resolves.toBeFalsy();
+    expect(asked).toStrictEqual(["end", "open"]);
+  });
+
+  it("serves nobody on the word of before it served another", async () => {
+    await out.renewed();
+    const answers = looks;
+    const slow: Socket[] = [];
+    looks = (link) => {
+      slow.push(link);
+    };
+    const late = out.open("late");
+    await vi.waitFor(() => {
+      expect(slow).toHaveLength(1);
+    });
+    looks = answers;
+    await out.open("one");
+    ends = () => {};
+    out.close("one");
+    for (const link of slow) {
+      answers(link);
+    }
+    await expect(late).rejects.toThrow("away");
+    expect(asked.filter((op) => op === "open")).toHaveLength(1);
+  });
+
+  it("says soon that it isn't ready while who ends it says nothing", async () => {
+    await out.renewed();
+    looks = () => {};
+    const from = Date.now();
+    await expect(out.isReady()).resolves.toBeFalsy();
+    await out.open("one").catch(() => null);
+    expect(Date.now() - from).toBeLessThan(8000);
+    expect(asked).toStrictEqual(["end"]);
+  }, 20_000);
+
+  it("serves one of two that ask at once", async () => {
+    const both = await Promise.allSettled([out.open("one"), out.open("two")]);
+    expect(both.map(({ status }) => status).toSorted()).toStrictEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    expect(asked).toStrictEqual(["end", "open"]);
+  });
+
+  it("isn't ended again while it is on its way back", async () => {
+    await expect(out.renewed()).resolves.toBeTruthy();
+    behind.close();
+    await expect(out.open("one")).rejects.toThrow("away");
+    await expect(out.open("one")).rejects.toThrow("away");
+    expect(asked).toStrictEqual(["end"]);
+  });
+
+  it("is ended again when it may have heard of one", async () => {
+    behind.close();
+    behind = await behindDoor((link) => {
+      link.once("data", () => {
+        link.destroy();
+      });
+    });
+    out = again();
+    await expect(out.open("one")).rejects.toThrow("broken");
+    await expect(out.open("one")).rejects.toThrow("broken");
+    expect(asked).toStrictEqual(["end", "end"]);
+  });
+
+  it.each([
+    ["isn't there", undefined],
+    ["hangs up", hangsUp],
+    ["says that one is left", says(lineOf({ error: "timeout", ok: false }))],
+    ["says something else", says(lineOf({ done: true }))],
+    ["says half of it", says('{"ok":tr')],
+    ["says nothing that can be read", says("yes\n")],
+    ["says it without end", goesOn],
+  ])("serves nobody when who ends it %s", async (_what, does) => {
+    await out.open("one");
+    if (does === undefined) {
+      ender.close();
+    } else {
+      ends = does;
+    }
+    out.close("one");
+    await expect(out.renewed()).resolves.toBeFalsy();
+    await expect(out.open("two")).rejects.toThrow("away");
+    expect(asked.filter((op) => op === "open")).toHaveLength(1);
+  });
+
+  it("serves nobody while who ends it says nothing, nor when it says so too late", async () => {
+    const waiting: Socket[] = [];
+    ends = (link) => {
+      waiting.push(link);
+    };
+    const from = Date.now();
+    await expect(out.open("one")).rejects.toThrow("away");
+    expect(Date.now() - from).toBeLessThan(12_000);
+    expect(asked).toStrictEqual(["end"]);
+    const opening = out.open("one");
+    await vi.waitFor(() => {
+      expect(waiting).toHaveLength(2);
+    });
+    const [late, now] = waiting;
+    // It said yes to a question that nobody waits for any more.
+    if (late !== undefined) {
+      yes(late);
+    }
+    await pause(100);
+    expect(asked).toStrictEqual(["end", "end"]);
+    if (now !== undefined) {
+      yes(now);
+    }
+    await opening;
+    expect(asked).toStrictEqual(["end", "end", "open"]);
+  }, 20_000);
 });
 
 describe("a way out", () => {
@@ -468,10 +708,10 @@ describe("a way out", () => {
     await once(site, "listening");
     const at = site.address();
     const port = typeof at === "object" ? (at?.port ?? 0) : 0;
-    const dial = vi.fn<() => Socket>(() => connect(port));
+    const dial = vi.fn<() => Socket>(() => connect(port, HERE));
     const { close, out } = await wayOutFor("1", { dial, isPublic: () => true });
     await out.open("one");
-    const call = connect(port);
+    const call = connect(port, HERE);
     call.unshift(WORDS.replace("site.test", "1.1.1.1"));
     const { host, line } = await out.read("one", "a", call, 1000);
     expect(host).toBe("1.1.1.1");
@@ -518,11 +758,13 @@ describe("the folder a door is in", () => {
   });
 
   it("is found by its kind and name", () => {
-    expect(outsAt(root).map(({ kind, name }) => [kind, name])).toStrictEqual([
+    expect(
+      outsAt(root, root).map(({ kind, name }) => [kind, name])
+    ).toStrictEqual([
       ["code", "1"],
       ["code", "2"],
     ]);
-    expect(outsAt(path.join(root, "none"))).toStrictEqual([]);
+    expect(outsAt(path.join(root, "none"), root)).toStrictEqual([]);
   });
 
   // Only Linux opens a file without opening what is behind it.

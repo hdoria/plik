@@ -11,6 +11,7 @@ The runner gives agents an isolated place to run code, convert files and work on
 | `link` | Checks the boxes, and asks the server what to do | The Compose project's own |
 | `code-1`, `code-2` | Run code, one environment each | None |
 | `out-1`, `out-2` | Take what the code of one box sends to the internet, only with [the profile `network`](#start-the-ways-out) | One of its own each |
+| `end-1`, `end-2` | End a way out when its environment ends, only with the same profile | None |
 
 Nothing in it holds the Docker socket, and only the link has the runner's key. A box has Python with pandas, openpyxl, python-docx, pypdf, matplotlib and requests, Node, curl, LibreOffice, Poppler and SQLite. It can't install anything else while it has no network.
 
@@ -86,7 +87,7 @@ To see what the link says, run `docker compose --file deploy/runner.yaml logs li
 | Not isolated | Run the check above on that machine. It says what each box reaches |
 | An environment didn't answer the check | Wait a minute, since the link checks it again. If it stays so, see whether the box is running with `docker compose --file deploy/runner.yaml ps` |
 
-When you update the server, build the images again from the same version and start the runner again. A runner from before the ways out were apart doesn't say it has one, so no agent asks for the internet, and the rest works as before. A server refuses a link whose question it can't read, and that link's log says `The server doesn't answer. Trying again`.
+When you update the server, build the images again from the same version and start the runner again. A runner without the ways out, or without the containers that end them, doesn't say it has one, so no agent asks for the internet, and the rest works as before. A server refuses a link whose question it can't read, and that link's log says `The server doesn't answer. Trying again`.
 
 ## Who may use it
 
@@ -112,7 +113,8 @@ The way out reads what anyone on the internet wrote, so it has neither the runne
 
 - **The link believes nothing it says.** It calls and the way out answers, in short messages with a deadline each. The link counts the bytes, sets the pace and asks the server by itself. A way out that lies, stops or never ends what it says loses that connection, and the rest goes on.
 - **It serves one environment,** and ends with it. Docker starts it again. When it dies in the middle, that environment has no network until it ends, and the others don't notice.
-- **What this doesn't stop.** The way out says where a connection goes, checks the address, connects and ends itself with the environment. If someone took that program over, none of this could be trusted, but it would still have no key and nothing of the other box. [What that means](#if-a-way-out-is-taken-over) is below.
+- **Something else ends it.** The `end` container beside it does, and tells the link that nothing of it is left. Until it says so, that box gets no network, and works without. It has no network, no key and nothing from outside to read, and the way out can't reach it.
+- **What this doesn't stop.** The way out says where a connection goes, checks the address and connects. If someone took that program over, none of this could be trusted until the environment ends, but it would still have no key and nothing of the other box. [What that means](#if-a-way-out-is-taken-over) is below.
 
 ### Start the ways out
 
@@ -125,25 +127,29 @@ POPOS_REFUSED_ADDRESSES=203.0.113.7, 2001:db8::/32
 
 Without the second one, or `none` written out, the ways out start and nothing uses them. The link's log says so: `Nothing runs with a network until POPOS_REFUSED_ADDRESSES has [...]`.
 
-The link's log says `code 1: has a way out` within a minute or two, and `lost its way out` when one stops answering. This only makes it possible: the server has [a setting of its own](#ask-for-the-internet).
+The link's log says `code 1: has a way out` within a minute or two, and `lost its way out` when one stops answering, or when what ends it does. This only makes it possible: the server has [a setting of its own](#ask-for-the-internet).
 
 To turn it off, take out the line `COMPOSE_PROFILES=network`, remove the ways out, since Docker Compose leaves running what a profile started, and start the runner again:
 
 ```sh
-docker compose --env-file runner.env --profile network --file deploy/runner.yaml rm --stop --force out-1 out-2
+docker compose --env-file runner.env --profile network --file deploy/runner.yaml rm --stop --force out-1 out-2 end-1 end-2
 ```
 
 ### If a way out is taken over
 
-Nobody but the way out itself ends it or checks what it does with its connection. So, until its container is started again:
+It lasts only as long as the environment it was taken over in. Then it is ended from outside, with all it had started, and the next environment gets another one. The link also has every way out ended when it starts, since it doesn't know what they did before.
 
-- **It has the internet,** also with no environment open that a person approved, and with the setting off on the server. The limits of bytes and pace, and what the server takes back, hold only for what goes through the link.
-- **It stays for the next environments of the same box,** which may be of another person. It sees where their code goes, and reads and changes what goes over plain `http`. What goes over `https` it can't read.
+Nobody else checks what it does with its connection. So, until that environment ends:
+
+- **It has the internet** beyond what goes through the link. The limits of bytes and pace, and what the server takes back, hold only for what does.
+- **It sees where that environment's code goes,** and reads and changes what goes over plain `http`. What goes over `https` it can't read.
 - **The place is the one it says.** So the allowed destinations don't hold, and the team history and what the agent hears of a refusal may be wrong.
 - **It is told the addresses to refuse,** with each connection.
 - **It reaches what the machine publishes,** as any container does: the ports of the machine and of other containers that are open to it. Only a firewall, or a machine of its own for the runner, keeps it from those.
 
-To be sure that a way out is as it was made, make it again. Do it whenever you doubt one. It ends the network of the environments that are open:
+While the link is stopped, nobody ends a way out. So stop the whole runner, and not only the link.
+
+You can also make the ways out again yourself, whenever you doubt one. It ends the network of the environments that are open:
 
 ```sh
 docker compose --env-file runner.env --profile network --file deploy/runner.yaml up --detach --force-recreate out-1 out-2
@@ -291,9 +297,13 @@ Set these in the environment of `docker compose`:
 
 A box also has at most 256 processes. A command runs for at most 10 minutes and an environment lasts at most 30. A file going in or out has at most 32 MB. When the machine is busy, the boxes get the processor last.
 
-A way out has half a processor, 384 MB and at most 64 processes, and comes after the chat and the database too.
+A way out has half a processor, 384 MB and at most 64 processes, and comes after the chat and the database too. What ends it has a quarter of a processor and 128 MB, and uses about 30 MB while it waits.
 
-After an environment ends, its box comes back empty in about 10 seconds, and so does its way out.
+After an environment ends, its box comes back empty in about 10 seconds. Its way out comes back in less than one, but takes no environment before it has been up for 11 seconds. Docker waits longer each time, up to a minute, before it starts again a container that keeps ending within 10 seconds, and so no environment makes it one of those. Someone who asks for the internet meanwhile gets a box whose way out is ready, or waits up to 25 seconds. A free box goes to whoever came first among those who can use it then, so one whose way out isn't ready goes to who needs no internet. After that the agent reads that the computer is busy or doesn't answer, and that nothing ran. It never gets an environment without the internet it asked for.
+
+If the Docker daemon itself is killed (`kill -9`), Docker doesn't start the runner's containers again, as it doesn't any other with `restart: unless-stopped`. Start the runner again. After an ordinary restart of Docker or of the machine, or a power cut, it comes back by itself, with the exception below.
+
+Docker starts a way out only if the `end` container beside it is already running, and doesn't try again if it isn't. That may happen when someone stops that container, or if Docker, as it starts, gets to the way out first. The box then goes on without the internet, and the link's log doesn't say `has a way out`, or ends with `lost its way out`. If it stays so for some minutes, start the runner again. That starts what is missing and leaves the rest as it is.
 
 Compose also reads `POPOS_RUNNER`, the project's name (`popos-runner`), and `POPOS_RUNNER_LINK_IMAGE` and `POPOS_RUNNER_CODE_IMAGE`, the two images (`popos-runner-link` and `popos-runner-code`).
 
@@ -301,7 +311,7 @@ Don't change `security_opt` to a seccomp profile that allows more than Docker's 
 
 ## The proof
 
-`test/runner-docker.test.ts` builds the images, starts the published Compose file and tries, from inside a box, to reach another container, the internet and the metadata address, with and without a way out, to become another user, to stop the box, and to use up its memory, processes and disk. It does the same from inside a way out, ends one in the middle of a download and swaps what is in its folder. It runs in CI on two kernels. To run it here:
+`test/runner-docker.test.ts` builds the images, starts the published Compose file and tries, from inside a box, to reach another container, the internet and the metadata address, with and without a way out, to become another user, to stop the box, and to use up its memory, processes and disk. It does the same from inside a way out, ends one in the middle of a download, swaps what is in its folder, and fills one with programs that refuse to end before the next environment. It runs in CI on two kernels. To run it here:
 
 ```sh
 RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
@@ -318,6 +328,7 @@ RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 | `src/runner/kept.ts` | The addresses refused besides the private ones |
 | `src/runner/outs.ts`, `out-protocol.ts` | How the link calls a way out, and what the two may say |
 | `src/runner/out.ts`, `leading.ts` | The way out: reads the request, checks the address and connects |
+| `src/runner/ender.ts`, `ending.ts` | Ends a way out, and sees that nothing of it is left |
 | `src/runner/names.ts`, `head.ts` | The lookup of names, and the heads of plain `http` |
 | `src/runner/door.ts` | How the link calls a box or a way out without being led to another place |
 | `src/runner/protocol.ts`, `wire.ts` | What the link says to a box and to the server, and the limits |
@@ -336,4 +347,4 @@ On the server:
 | `src/shared/tool-approvals.ts`, `src/core/postgres/tool-approvals.ts` | The request for the internet, and what the person decides |
 | `src/core/postgres/computer-use.ts` | The computer of one answer: when it opens, what the model is told, when it closes |
 
-`test/runner-way-out.test.ts` has the two sides of the network with sites of the machine itself, and `test/runner-outs.test.ts` a way out that keeps to no rule. `test/runner-line.test.ts` has the real link and the server's door talk to each other. `test/postgres-computers.test.ts` adds the database, and `test/postgres-computer-use.test.ts` an agent that answers.
+`test/runner-way-out.test.ts` has the two sides of the network with sites of the machine itself, and `test/runner-outs.test.ts` a way out that keeps to no rule, and what ends it. `test/runner-ending.test.ts` has how it tells what is left. `test/runner-line.test.ts` has the real link and the server's door talk to each other. `test/postgres-computers.test.ts` adds the database, and `test/postgres-computer-use.test.ts` an agent that answers.

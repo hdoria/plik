@@ -8,7 +8,16 @@ import type { Door } from "../../src/runner/door.ts";
 import { Leading } from "../../src/runner/leading.ts";
 import type { LeadingOptions } from "../../src/runner/leading.ts";
 import { Out } from "../../src/runner/outs.ts";
-import { LITTLE_WAITS } from "../../src/runner/protocol.ts";
+import {
+  isRecord,
+  lineOf,
+  LITTLE_WAITS,
+  readLine,
+} from "../../src/runner/protocol.ts";
+
+// Written out for each call: without it a call goes to "localhost", which is ::1
+// first, and another program may answer there at the same port.
+export const HERE = "127.0.0.1";
 
 export interface Behind {
   close: () => void;
@@ -33,7 +42,7 @@ export async function behindDoor(
       serve(link);
     }
   );
-  server.listen(0, "127.0.0.1");
+  server.listen(0, HERE);
   await once(server, "listening");
   const at = server.address();
   if (at === null || typeof at === "string") {
@@ -47,25 +56,50 @@ export async function behindDoor(
       }
     },
     door: () =>
-      connect({ ...LITTLE_WAITS, allowHalfOpen: true, port: at.port }),
+      connect({
+        ...LITTLE_WAITS,
+        allowHalfOpen: true,
+        host: HERE,
+        port: at.port,
+      }),
   };
 }
+
+// Long enough for Docker to start the next one at once.
+const LONG_MS = 60_000;
+
+// Whoever ends a way out (src/runner/ender.ts). end: does it, and says whether
+// nothing is left. upMs: for how long the way out has been up.
+export const behindEnder = async (
+  end: () => boolean = () => true,
+  upMs: () => unknown = () => LONG_MS
+): Promise<Behind> =>
+  await behindDoor((link) => {
+    void (async () => {
+      const said = await readLine(link).catch(() => null);
+      const ok = isRecord(said) && (said.op === "look" || end());
+      link.end(lineOf(ok ? { ok, upMs: upMs() } : { error: "timeout", ok }));
+    })();
+  });
 
 // One that comes back as it was made, once its environment is over.
 export async function wayOutFor(
   name: string,
   o: Omit<LeadingOptions, "leave"> = {}
-): Promise<{ close: () => void; out: Out }> {
+): Promise<{ close: () => void; ender: Behind; out: Out }> {
   const links = new Set<Socket>();
+  const renew = (): void => {
+    leading = fresh();
+    for (const link of links) {
+      link.destroy();
+    }
+  };
   const fresh = (): Leading => {
     const one: Leading = new Leading({
       ...o,
       leave: () => {
         if (leading === one) {
-          leading = fresh();
-          for (const link of links) {
-            link.destroy();
-          }
+          renew();
         }
       },
     });
@@ -79,5 +113,16 @@ export async function wayOutFor(
     });
     void leading.serve(link);
   });
-  return { close, out: new Out("code", name, door) };
+  const ender = await behindEnder(() => {
+    renew();
+    return true;
+  });
+  return {
+    close: () => {
+      close();
+      ender.close();
+    },
+    ender,
+    out: new Out("code", name, door, ender.door),
+  };
 }

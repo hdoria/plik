@@ -14,9 +14,10 @@ import { setTimeout } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LeadingOptions } from "../src/runner/leading.ts";
+import { Out } from "../src/runner/outs.ts";
 import { WayOut } from "../src/runner/way-out.ts";
 import type { WayOutOptions } from "../src/runner/way-out.ts";
-import { wayOutFor } from "./helpers/runner-way-out.ts";
+import { HERE, wayOutFor } from "./helpers/runner-way-out.ts";
 
 // This machine, standing for the internet and for the inside.
 const PUBLIC = "127.0.0.1";
@@ -135,7 +136,11 @@ describe("the way out of a box", () => {
   };
 
   const calls = async (): Promise<Socket> => {
-    const code = connect({ allowHalfOpen: true, port: portOf(box) });
+    const code = connect({
+      allowHalfOpen: true,
+      host: HERE,
+      port: portOf(box),
+    });
     code.on("error", () => {});
     sockets.push(code);
     await once(code, "connect");
@@ -324,7 +329,7 @@ describe("the way out of a box", () => {
     ["a line", "CONNECT [2606:4700::1111]:80 HTTP/1.1"],
   ])("takes an address of the newer kind, for %s", async (_what, line) => {
     await open({
-      dial: () => connect({ allowHalfOpen: true, port }),
+      dial: () => connect({ allowHalfOpen: true, host: HERE, port }),
       isPublic: () => true,
     });
     const said = await says(
@@ -624,15 +629,22 @@ describe("the way out of a box", () => {
   it("lets only so many wait to ask, gone or not", async () => {
     // oxlint-disable-next-line promise/avoid-new -- never answered
     ask.mockImplementation(async () => await new Promise(() => {}));
+    const read = vi.spyOn(Out.prototype, "read");
     await open();
     for (let n = 0; n < 40; n += 1) {
       // oxlint-disable-next-line no-await-in-loop -- one after the other
       const code = await calls();
       code.write("GET http://site.test/ HTTP/1.1\r\nHost: x\r\n\r\n");
-      // oxlint-disable-next-line no-await-in-loop -- time to be heard
-      await setTimeout(5);
+      // It goes only once it was heard: the first two when they are asked about,
+      // the others when they wait for that.
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await soon(() => {
+        expect(read.mock.settledResults[n]?.type).toBe("fulfilled");
+        expect(ask).toHaveBeenCalledTimes(Math.min(n + 1, 2));
+      });
       code.resetAndDestroy();
     }
+    read.mockRestore();
     await expect(connects("site.test")).resolves.toContain("502");
     expect(ask).toHaveBeenCalledTimes(2);
   });

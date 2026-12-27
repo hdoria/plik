@@ -13,8 +13,16 @@ import type { OutRequest, Range, Went } from "./out-protocol.ts";
 import type { BoxKind } from "./protocol.ts";
 
 const SHORT_MS = 10_000;
+// To hear whether one is ready, from what does nothing else. Someone waits.
+const READY_MS = 2000;
 // To look a name up and to connect to the place, which has ten of them.
 const GO_MS = 25_000;
+// To end it and see that nothing of it is left (ending.ts).
+const END_MS = 10_000;
+// Docker waits twice as long before each start, up to a minute, of a container
+// that keeps ending sooner than ten seconds after it started. So one is given to
+// an environment only once it would not count as that, however soon it ends.
+const LEAST_MS = 11_000;
 // Calls it may be told to let go of at once, while it says nothing back.
 const MOST_DROPS = 8;
 
@@ -29,14 +37,21 @@ export class Out {
   readonly kind: BoxKind;
   readonly name: string;
   private readonly door: Door;
+  // Of who ends it (ender.ts), which can't be taken over with it.
+  private readonly ender: Door;
+  // new: it has served nobody. unknown: it may have, so it is ended before it
+  // serves anyone.
+  private state: "new" | "unknown" | "used" = "unknown";
+  private renewing: Promise<boolean> | undefined;
   // The connection it serves an environment as long as.
   private lease: { env: string; link: Socket } | undefined;
   private dropping = 0;
 
-  constructor(kind: BoxKind, name: string, door: Door) {
+  constructor(kind: BoxKind, name: string, door: Door, ender: Door) {
     this.kind = kind;
     this.name = name;
     this.door = door;
+    this.ender = ender;
   }
 
   private async tell(
@@ -47,17 +62,83 @@ export class Out {
     return await tell(this.door, request, ms, { ...o, most: ANSWER_LINE });
   }
 
-  // Whether there is one, in use or not.
+  // Whether there is one, in use or not, and who ends it.
   async isThere(): Promise<boolean> {
     try {
-      await this.tell({ op: "look" }, SHORT_MS);
+      const look = { op: "look" } as const;
+      await tell(this.ender, look, SHORT_MS, { most: ANSWER_LINE });
+      await this.tell(look, SHORT_MS);
       return true;
     } catch {
       return false;
     }
   }
 
+  // Whether nothing is left of one that served an environment before. False:
+  // nobody can say, and it serves no other. One in use stays as it is.
+  async renewed(): Promise<boolean> {
+    if (this.state !== "unknown") {
+      return true;
+    }
+    this.renewing ??= this.renew();
+    return await this.renewing;
+  }
+
+  private async renew(): Promise<boolean> {
+    try {
+      await tell(this.ender, { op: "end" }, END_MS, { most: ANSWER_LINE });
+      this.state = "new";
+      return true;
+    } catch {
+      return false;
+    } finally {
+      this.renewing = undefined;
+    }
+  }
+
+  private isNew(): boolean {
+    return this.state === "new";
+  }
+
+  // Whether it may be given to an environment now. Who ends it says for how long
+  // it has been up, by the kernel's clock, whatever ended the one before. It
+  // answers soon: one that has to be ended first is not ready.
+  async isReady(): Promise<boolean> {
+    if (!this.isNew()) {
+      void this.renewed();
+      return false;
+    }
+    try {
+      const look = { op: "look" } as const;
+      const o = { most: ANSWER_LINE };
+      const { upMs } = await tell(this.ender, look, READY_MS, o);
+      return typeof upMs === "number" && upMs >= LEAST_MS;
+    } catch {
+      return false;
+    }
+  }
+
   async open(env: string): Promise<void> {
+    if (this.state === "used") {
+      throw new BoxError("taken");
+    }
+    await this.renewed();
+    // It may have been given to another since it was asked.
+    if (!(await this.isReady()) || !this.isNew()) {
+      throw new BoxError("away");
+    }
+    this.state = "used";
+    try {
+      await this.lend(env);
+    } catch (error) {
+      // Nobody was there to hear it: it is still on its way back.
+      const isAway = error instanceof BoxError && error.code === "away";
+      this.state = isAway ? "new" : "unknown";
+      throw error;
+    }
+  }
+
+  private async lend(env: string): Promise<void> {
     await this.tell({ env, op: "open" }, SHORT_MS, {
       hand: (link) => {
         this.lease = { env, link };
@@ -71,12 +152,14 @@ export class Out {
     });
   }
 
-  // It exits, with all it had open, and comes back as it was made. One that was
-  // taken over may not: see docs/agent-computers.md.
+  // It is ended, with all it had open, and comes back as it was made. When who
+  // ends it doesn't answer, that is asked again before it serves anyone.
   close(env: string): void {
     if (this.lease?.env === env) {
       this.lease.link.destroy();
       this.lease = undefined;
+      this.state = "unknown";
+      void this.renewed();
     }
   }
 
@@ -147,12 +230,27 @@ export class Out {
 // What the rest of the link uses of one.
 export type AnyOut = Pick<
   Out,
-  "close" | "drop" | "go" | "isThere" | "kind" | "name" | "open" | "read"
+  | "close"
+  | "drop"
+  | "go"
+  | "isReady"
+  | "isThere"
+  | "kind"
+  | "name"
+  | "open"
+  | "read"
+  | "renewed"
 >;
 
-// The ones mounted under `root`, each at <kind>/<name>/out.sock, as its box is.
-export const outsAt = (root: string): Out[] =>
+// The ones mounted under `root`, each at <kind>/<name>/out.sock, as its box is,
+// and who ends each at the same place under `enders`.
+export const outsAt = (root: string, enders: string): Out[] =>
   foldersIn(root).map(
     ({ at, kind, name }) =>
-      new Out(kind, name, doorAt(path.join(at, "out.sock")))
+      new Out(
+        kind,
+        name,
+        doorAt(path.join(at, "out.sock")),
+        doorAt(path.join(enders, kind, name, "end.sock"))
+      )
   );
