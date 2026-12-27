@@ -60,7 +60,7 @@ A segunda resposta espera a vez, por ordem de chegada e por até 10 minutos. A c
 
 Isso vale para [assumir](#assumir-e-devolver), devolver, [a tela escondida](#quando-o-controle-termina) e a resposta seguinte. Quando não havia internet aberta, não há o que esperar.
 
-**Uma troca em andamento conta como uso**, desde o pedido de assumir até o controle começar ou o pedido falhar. A área já está reservada para quem vai receber a tela: não cede lugar, a contagem para fechar por estar parada não corre, e ninguém mais assume nem começa uma resposta. O mesmo vale para uma tela escondida enquanto uma resposta espera por alguém.
+**Uma troca em andamento conta como uso**, desde o pedido de assumir até o controle começar ou o pedido falhar. A área já está reservada para quem vai receber a tela: não cede lugar, a contagem para fechar por estar parada não corre, e ninguém mais assume nem começa uma resposta. Uma tela escondida, enquanto uma resposta espera por alguém, também não cede lugar nem conta tempo, e quem pode assumir continua podendo abri-la.
 
 ### De uma resposta para a outra
 
