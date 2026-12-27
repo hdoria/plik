@@ -28,7 +28,7 @@ CMD ["node", "link.ts", "check"]
 FROM base AS code
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-    ca-certificates curl file fonts-liberation \
+    ca-certificates curl file fonts-liberation git \
     libreoffice-calc-nogui libreoffice-impress-nogui libreoffice-writer-nogui poppler-utils \
     python3 python3-docx python3-matplotlib python3-openpyxl python3-pandas python3-pip python3-pypdf \
     python3-requests python3-xlrd \

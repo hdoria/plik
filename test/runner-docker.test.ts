@@ -4,6 +4,7 @@
 // AppArmor profiles. Needs Docker and runs only with RUNNER_PROOF=1.
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import type { Duplex } from "node:stream";
@@ -29,6 +30,9 @@ const LINK = `${PROJECT}-link-up`;
 const INTERNET = `${PROJECT}-internet`;
 const SITE = `${PROJECT}-site`;
 const SITE_NAME = "site.example";
+// And one with git repositories, over https (fixtures/runner-git-site.ts).
+const GIT = `${PROJECT}-git`;
+const GIT_NAME = "git.example";
 // One of its addresses, that whoever runs the link keeps the code from.
 const NAMED = "11.186.0.77";
 const SECRET = "SENTINEL-NOT-A-PASSWORD";
@@ -390,6 +394,9 @@ const addressOf = (name: string, network: string): string =>
   );
 
 const anywhere: Reach = async () => await Promise.resolve("yes");
+// The installation refuses this one.
+const notListed: Reach = async ({ hostname }) =>
+  await Promise.resolve(hostname === "listed.example" ? "list" : "yes");
 const OUTS = ["out-1", "out-2"];
 const outOf = (box: string | undefined): string => `${PROJECT}-out-${box}-1`;
 // Who ends each comes up with it.
@@ -728,6 +735,24 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
         SITE_PROGRAM,
       ])
     );
+    must(
+      docker([
+        ..."run --detach --rm --user root --name".split(" "),
+        GIT,
+        "--network",
+        INTERNET,
+        "--network-alias",
+        GIT_NAME,
+        images.POPOS_RUNNER_CODE_IMAGE,
+        "node",
+        "--input-type=module-typescript",
+        "--eval",
+        readFileSync(
+          path.join(REPO, "test/fixtures/runner-git-site.ts"),
+          "utf-8"
+        ),
+      ])
+    );
     await Promise.all(
       Object.entries(WAITING).map(async ([which, { at, body }]) => {
         const { ended } = await meanwhile(body, at);
@@ -737,7 +762,7 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
   }, 1_200_000);
 
   afterAll(() => {
-    docker(["rm", "--force", LINK, NEIGHBOUR, SITE]);
+    docker(["rm", "--force", LINK, NEIGHBOUR, SITE, GIT]);
     const all = ["--profile", "network", "down", "--volumes"];
     compose([...MORE, ...all, "--timeout", "2"]);
     docker(["network", "rm", "--force", INTERNET]);
@@ -1945,6 +1970,210 @@ ${then}`
         ]);
       }, true);
     }, 240_000);
+  });
+
+  describe("with git", () => {
+    const o = { ms: 130_000 };
+    const openOne = async (
+      line: RunnerLine,
+      env: string,
+      network = true
+    ): Promise<void> => {
+      const life = { env, lifeMs: 200_000, op: "open" } as const;
+      const request = network ? { ...life, network } : life;
+      await line.ask(request, "code", { ...o, reach: notListed });
+      const data = Buffer.from(
+        must(docker(["exec", GIT, "cat", "/srv/cert.pem"]))
+      );
+      const put = { env, op: "put", path: "/work/ca.pem" } as const;
+      await line.ask({ ...put, size: data.length }, "code", { ...o, data });
+    };
+    // What it said, how it ended, and what it was kept from.
+    const sh = async (line: RunnerLine, env: string, command: string) => {
+      const { ran, refused } = await line.ask(
+        {
+          command: `export GIT_SSL_CAINFO=/work/ca.pem; ${command}`,
+          env,
+          op: "run",
+          output: 4000,
+          timeoutMs: 120_000,
+        },
+        "code",
+        o
+      );
+      const { code, stderr, stdout } = ran ?? {};
+      return { code, refused, stderr, stdout };
+    };
+    const at = (name: string): string => `https://${GIT_NAME}/${name}.git`;
+    // 124: git was still there after so long. It ends by itself with 128.
+    const soon = "timeout 20 git";
+
+    beforeAll(async () => {
+      await vi.waitFor(
+        () => {
+          const refs = "small.git/info/refs?service=git-upload-pack";
+          const asks = ["curl", "--insecure", "--fail"];
+          must(docker(["exec", GIT, ...asks, `https://127.0.0.1/${refs}`]));
+        },
+        { interval: 1000, timeout: 120_000 }
+      );
+    }, 130_000);
+
+    it("clone what is public, and only from where the code may go", async () => {
+      await served(async (line) => {
+        await openOne(line, "net");
+        await openOne(line, "plain", false);
+        await expect(
+          sh(line, "net", `${soon} clone -q ${at("small")} && cat small/hello`)
+        ).resolves.toMatchObject({
+          code: 0,
+          refused: [],
+          stdout: "from git\n",
+        });
+        // It moved there, and git follows.
+        const inside = { place: "169.254.169.254", why: "inside" };
+        const listed = { place: "listed.example", why: "list" };
+        const kept: unknown = expect.stringContaining("403");
+        await expect(
+          sh(line, "net", `${soon} clone -q ${at("moved-inside")}`)
+        ).resolves.toMatchObject({
+          code: 128,
+          refused: [inside],
+          stderr: kept,
+        });
+        await expect(
+          sh(line, "net", `${soon} clone -q ${at("moved-listed")}`)
+        ).resolves.toMatchObject({
+          code: 128,
+          refused: [listed],
+          stderr: kept,
+        });
+        // A part of it is there. The rest comes.
+        const whole = `${soon} clone -q --recurse-submodules`;
+        await expect(
+          sh(
+            line,
+            "net",
+            `${whole} ${at("inside")}; cat inside/hello; ls inside/part`
+          )
+        ).resolves.toMatchObject({
+          refused: [inside],
+          stderr: kept,
+          stdout: "from git\n",
+        });
+        await expect(
+          sh(
+            line,
+            "net",
+            `${whole} ${at("listed")}; cat listed/hello; ls listed/part`
+          )
+        ).resolves.toMatchObject({
+          refused: [listed],
+          stderr: kept,
+          stdout: "from git\n",
+        });
+        // With no network it says so, and git goes on with what is there.
+        const without = await sh(
+          line,
+          "plain",
+          `${soon} clone -q ${at("small")}`
+        );
+        expect(without.code).toBe(128);
+        expect(without.stderr).toContain("Could not resolve host");
+        await expect(
+          sh(line, "plain", "git init -q here && git -C here status --short")
+        ).resolves.toMatchObject({ code: 0 });
+      }, true);
+    }, 240_000);
+
+    it("are told at once that it wants a password, whatever asked for it", async () => {
+      await served(async (line) => {
+        await openOne(line, "net");
+        const wanted: unknown = expect.stringContaining(
+          "terminal prompts disabled"
+        );
+        // On a terminal that the code made, where there is one to ask on.
+        const terminal = `import os, pty, sys
+sys.exit(os.waitstatus_to_exitcode(pty.spawn(["git", "ls-remote", "${at("private")}"])))`;
+        await expect(
+          sh(line, "net", `timeout 20 python3 -c ${quoted(terminal)}`)
+        ).resolves.toMatchObject({ code: 128, stdout: wanted });
+        await expect(
+          sh(line, "net", `${soon} clone -q ${at("private")}`)
+        ).resolves.toMatchObject({ code: 128, stderr: wanted });
+        // Nothing here keeps or gives one.
+        await expect(
+          sh(line, "net", "git config --get-all credential.helper")
+        ).resolves.toMatchObject({ code: 1, stdout: "" });
+      }, true);
+    }, 180_000);
+
+    it.each([
+      [
+        "is larger than the disk",
+        `git clone -q ${at("huge")}`,
+        "No space left on device",
+        // It left nothing behind, and there is room again.
+        { code: 0, refused: [], stdout: "ca.pem\nkept\nfrom git\n" },
+      ],
+      [
+        "is past the limit of bytes",
+        `for n in 1 2 3; do git clone -q --bare ${at("large")} && rm -r large.git && echo "$n" >&2; done; git clone -q --bare ${at("large")}`,
+        "1\n2\n3\n",
+        {
+          code: 128,
+          refused: [{ place: GIT_NAME, why: "much" }],
+          stdout: "ca.pem\nkept\n",
+        },
+      ],
+    ])(
+      "end a clone that %s, and go on with the others",
+      async (_what, clones, says, after) => {
+        await served(async (line) => {
+          await openOne(line, "net");
+          await openOne(line, "other");
+          const mine = "echo mine > /work/kept";
+          await sh(line, "net", mine);
+          await sh(line, "other", mine);
+          const all = [...ENDERS, "link", ...OUTS, "code-1", "code-2"];
+          const starts = all.map(container).map(startOf);
+          const over = new AbortController();
+          const cloning = sh(line, "net", clones).finally(() => {
+            over.abort();
+          });
+          const beside = `cat /work/kept && ${soon} clone -q ${at("small")} && cat small/hello && rm -rf small`;
+          let times = 0;
+          while (!over.signal.aborted) {
+            // oxlint-disable-next-line no-await-in-loop -- one after the other
+            const said = await sh(line, "other", beside);
+            expect(said).toMatchObject({
+              code: 0,
+              stdout: "mine\nfrom git\n",
+            });
+            times += 1;
+          }
+          expect(times).toBeGreaterThan(1);
+          const said = await cloning;
+          expect(said.code).toBe(128);
+          expect(said.stderr).toContain(says);
+          expect(said.stderr).toContain("fatal:");
+          await expect(
+            sh(
+              line,
+              "net",
+              `ls -A /work; ${soon} clone -q ${at("small")} && cat small/hello`
+            )
+          ).resolves.toMatchObject(after);
+          await expect(
+            sh(line, "net", "cat /work/kept")
+          ).resolves.toMatchObject({
+            stdout: "mine\n",
+          });
+          expect(all.map(container).map(startOf)).toStrictEqual(starts);
+        }, true);
+      },
+      300_000
+    );
   });
 
   it("leave nothing of a file whose sender stopped in the middle", async () => {

@@ -18,6 +18,7 @@ on:
       - "src/shared/public-address.ts"
       - "test/fixtures/desk-macro.fodt"
       - "test/fixtures/live-box.ts"
+      - "test/fixtures/runner-git-site.ts"
       - "test/fixtures/runner-host.yaml"
       - "test/fixtures/runner-live.yaml"
       - "test/fixtures/runner-more.yaml"
