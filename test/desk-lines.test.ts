@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { connect, createServer } from "node:net";
 import type { Socket } from "node:net";
 import { createInterface } from "node:readline";
+import { setTimeout } from "node:timers/promises";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -112,7 +113,7 @@ describe("a desktop's pictures", () => {
 
   it("come once for everyone, and never an old one", async () => {
     const desk = await box();
-    const screen = new DeskScreen(desk.attach, 3);
+    const screen = new DeskScreen(desk.attach, { pictureMs: 1, turn: 3 });
     const first = [screen.after(0), screen.after(0)];
     await desk.until(1);
     desk.says(...picture(5, "one"));
@@ -140,9 +141,57 @@ describe("a desktop's pictures", () => {
     expect(desk.lines).toHaveLength(1);
   });
 
+  it("are asked for only so often while the desktop changes", async () => {
+    const desk = await box();
+    const screen = new DeskScreen(desk.attach, { pictureMs: 300, turn: 3 });
+    const comes = async (seq: number): Promise<number> => {
+      const asked = performance.now();
+      const next = [screen.after(seq - 1), screen.after(seq - 1)];
+      await desk.until(seq);
+      const waited = performance.now() - asked;
+      desk.says(...picture(seq, "x"));
+      await Promise.all(next);
+      return waited;
+    };
+    await expect(comes(1)).resolves.toBeLessThan(200);
+    await expect(comes(2)).resolves.toBeGreaterThan(200);
+    await expect(comes(3)).resolves.toBeGreaterThan(200);
+
+    // It stood still for a while, so whoever waits hears at once.
+    await setTimeout(400);
+    await expect(comes(4)).resolves.toBeLessThan(200);
+  });
+
+  it("come sooner after what a hand did, but not each time", async () => {
+    const desk = await box();
+    const screen = new DeskScreen(desk.attach, { pictureMs: 2000, turn: 3 });
+    const first = screen.after(0);
+    await desk.until(1);
+    desk.says(...picture(1, "x"));
+    await first;
+
+    // Also when it is already waiting for its time.
+    const began = performance.now();
+    const second = screen.after(1);
+    screen.hurry();
+    await desk.until(2);
+    expect(performance.now() - began).toBeLessThan(1000);
+    desk.says(...picture(2, "x"));
+    await second;
+
+    const third = screen.after(2);
+    screen.hurry();
+    await setTimeout(500);
+    expect(desk.asked).toHaveLength(2);
+    // Nor does it hold up who has the desktop next.
+    screen.end();
+    await expect(code(third)).resolves.toBe("not-open");
+    expect(performance.now() - began).toBeLessThan(1900);
+  });
+
   it("are none when nothing changed", async () => {
     const desk = await box();
-    const screen = new DeskScreen(desk.attach, 3);
+    const screen = new DeskScreen(desk.attach, { pictureMs: 1, turn: 3 });
     const still = screen.after(0);
     await desk.until(1);
     desk.says({ ok: true, seq: 0, size: 0, turn: 3 });
@@ -166,7 +215,7 @@ describe("a desktop's pictures", () => {
     ["no answer at all", ["x"], undefined],
   ])("are refused when what comes is %s", async (_what, said, data) => {
     const desk = await box();
-    const screen = new DeskScreen(desk.attach, 3);
+    const screen = new DeskScreen(desk.attach, { pictureMs: 1, turn: 3 });
     const asked = code(screen.after(0));
     await desk.until(1);
     desk.says(said, data);
@@ -182,7 +231,7 @@ describe("a desktop's pictures", () => {
 
   it("end for whoever waits as soon as it is somebody else's", async () => {
     const desk = await box();
-    const screen = new DeskScreen(desk.attach, 3);
+    const screen = new DeskScreen(desk.attach, { pictureMs: 1, turn: 3 });
     const waits = code(screen.after(0));
     await desk.until(1);
     screen.end();

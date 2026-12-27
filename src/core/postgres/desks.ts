@@ -51,7 +51,7 @@ import { transaction } from "./transaction";
 const DESK = "desk";
 
 export type DeskTimes = Partial<
-  Record<"checkMs" | "idleMs" | "signalMs" | "watchMs", number>
+  Record<"checkMs" | "idleMs" | "pictureMs" | "signalMs" | "watchMs", number>
 >;
 
 // What a page knows of the desktop it asks about.
@@ -283,6 +283,7 @@ export class PostgresDesks {
         await this.stays(desk, personId);
         hold();
       });
+      desk.screen.hurry();
     } catch (error) {
       throw because(error, hold);
     } finally {
@@ -367,7 +368,7 @@ export class PostgresDesks {
     try {
       isGranted = await grant();
     } finally {
-      Object.assign(desk, linesFor(desk.computer, turn));
+      Object.assign(desk, this.linesFor(desk.computer, turn));
       desk.control = settle(desk.control, isGranted);
       desk.usedAt = Date.now();
       if (isGranted && ask.do === "take") {
@@ -583,27 +584,32 @@ export class PostgresDesks {
         void this.look(desk);
       }, this.times.checkMs),
       usedAt: Date.now(),
-      ...linesFor(computer, FIRST.turn),
+      ...this.linesFor(computer, FIRST.turn),
     };
     desk.timer.unref();
     return desk;
+  }
+
+  private linesFor(
+    computer: Computer,
+    turn: number
+  ): Pick<Desk, "hands" | "screen"> {
+    return {
+      hands: new DeskHands(async () => await computer.attach("hands"), {
+        most: DESK_LIMITS.waiting,
+        turn,
+      }),
+      screen: new DeskScreen(async () => await computer.attach("screen"), {
+        pictureMs: this.times.pictureMs,
+        turn,
+      }),
+    };
   }
 
   private tell(): void {
     this.changed?.();
   }
 }
-
-const linesFor = (
-  computer: Computer,
-  turn: number
-): Pick<Desk, "hands" | "screen"> => ({
-  hands: new DeskHands(async () => await computer.attach("hands"), {
-    most: DESK_LIMITS.waiting,
-    turn,
-  }),
-  screen: new DeskScreen(async () => await computer.attach("screen"), turn),
-});
 
 // Only what the box knows of it, never what else came with it.
 const actOf = (v: unknown, turn: number): Act | undefined =>

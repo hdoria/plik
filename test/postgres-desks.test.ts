@@ -720,6 +720,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(seen(owner, again)).resolves.toBe("nothing");
     }, 60_000);
 
+    it("shows what a hand did without waiting for the next picture's time", async () => {
+      const { agentId, box } = await opened({ pictureMs: 10_000 });
+      const mine = await take(owner, agentId);
+      const first = await desks.picture(owner, { ...mine, after: 0 });
+      const next = desks.picture(owner, { ...mine, after: first?.seq ?? 0 });
+      const began = performance.now();
+      await desks.act(owner, { ...mine, all: [typed("x")] });
+      box.shows = "x";
+      const picture = await next;
+      expect(wordsIn(picture?.jpeg)).toBe("x");
+      expect(performance.now() - began).toBeLessThan(8000);
+    }, 60_000);
+
     it("says why none opens, and opens for another once it is closed", async () => {
       const agentId = await agent();
       await expect(desks.view(owner, agentId)).resolves.toStrictEqual({

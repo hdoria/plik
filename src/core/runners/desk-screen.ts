@@ -2,6 +2,7 @@
 // passed on when it is a picture, of the size it should be: the box that made it
 // is one that nobody trusts.
 import type { Duplex } from "node:stream";
+import { setTimeout } from "node:timers/promises";
 
 import { isWhole, JPEG_MOST, SIZE } from "../../runner/desk/picture.ts";
 import type { Picture } from "../../runner/desk/picture.ts";
@@ -75,16 +76,37 @@ export class DeskScreen {
     | { after: number; answer: Promise<Picture | undefined> }
     | undefined;
   private readonly line: DeskLine;
+  // When the box was last asked, and when the last one that didn't wait was.
+  private askedAt = Number.NEGATIVE_INFINITY;
+  private hurriedAt = Number.NEGATIVE_INFINITY;
+  // The next one doesn't wait for its time.
+  private hurries = false;
   private newest: Picture | undefined;
+  private pause: AbortController | undefined;
+  private readonly pictureMs: number;
   private readonly turn: number;
 
-  constructor(attach: Attach, turn: number) {
+  constructor(attach: Attach, o: { pictureMs: number; turn: number }) {
     this.line = new DeskLine(attach);
-    this.turn = turn;
+    this.pictureMs = o.pictureMs;
+    this.turn = o.turn;
   }
 
   end(): void {
     this.line.end();
+    this.pause?.abort();
+  }
+
+  // Something was done by hand, and whoever did it waits to see it. Not more
+  // often than a picture may come, so that acting all the time at most doubles
+  // how many do.
+  hurry(): void {
+    const now = performance.now();
+    if (now - this.hurriedAt >= this.pictureMs) {
+      this.hurriedAt = now;
+      this.hurries = true;
+      this.pause?.abort();
+    }
   }
 
   // One that is not the last this person saw, once there is. Undefined: nothing
@@ -115,8 +137,22 @@ export class DeskScreen {
     return asking;
   }
 
+  // Until the box may be asked again. After a while without a change it was
+  // asked long ago, and nothing waits.
+  private async due(): Promise<void> {
+    const ms = this.askedAt + this.pictureMs - performance.now();
+    if (ms > 0 && !this.hurries) {
+      this.pause = new AbortController();
+      const { signal } = this.pause;
+      await setTimeout(ms, undefined, { signal }).catch(() => null);
+    }
+    this.hurries = false;
+    this.askedAt = performance.now();
+  }
+
   private async next(after: number): Promise<Picture | undefined> {
     try {
+      await this.due();
       const picture = await this.line.ask(
         { after, turn: this.turn },
         PICTURE_MS,

@@ -351,7 +351,7 @@ Taking it is stricter than asking the agent for work, because the desktop may ha
 
 It closes after 15 minutes with nobody using or watching it, and after 12 hours in any case. The limits are in `src/shared/desks.ts` and `src/runner/protocol.ts`. After the server restarts there is none open, and nothing asked of one from before counts for the next.
 
-The page asks for one picture at a time, at `GET /desk/<agent>/picture`, and the answer waits up to 20 seconds for something to change. However many people watch, the box makes each picture once. What a person does goes to `POST /desk/<agent>/hands`. A click without an answer is never done again, and what already waited behind one that failed isn't done either: a password would go wherever the keyboard was before that click.
+The page asks for one picture at a time, at `GET /desk/<agent>/picture`, and the answer waits up to 20 seconds for something to change. However many people watch, the box makes each picture once, and is asked for at most ten a second. One that shows what somebody just did may come sooner, so while a person acts there may be up to twice that. What a person does goes to `POST /desk/<agent>/hands`. A click without an answer is never done again, and what already waited behind one that failed isn't done either: a password would go wherever the keyboard was before that click.
 
 ## Remove it
 

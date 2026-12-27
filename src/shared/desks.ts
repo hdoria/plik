@@ -8,6 +8,9 @@ export const DESK_LIMITS = {
   checkMs: 5000,
   // Nobody uses it or watches for this long, and it closes.
   idleMs: 15 * 60_000,
+  // The least between two requests for a picture, however many people watch. One
+  // that shows what a hand just did may come sooner.
+  pictureMs: 100,
   // Without a request from whoever is in control for this long, they are gone.
   signalMs: 2 * 60_000,
   // Requests of acts that may wait for the one before.
