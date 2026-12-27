@@ -17,7 +17,7 @@ In the browser, the new-channel dialog on PostgreSQL asks who reads the channel:
 
 ## Editing a channel
 
-`renameChannel({ id, name, label?, topic?, threads? })` changes the name. The server commits changes to the name, display label, topic and reply preference together and sends one event per reader. A refused name leaves all four fields unchanged.
+`renameChannel({ id, name?, label?, topic?, threads? })` changes the name, the display label, the topic and the reply preference, any of them or all at once. The server commits them together and sends one event per reader. A refused name leaves all four fields unchanged. With `name` left out, the channel keeps the name it has once its row is locked. The browser leaves it out unless the person typed a name there, so saving a label doesn't bring back a name someone else changed meanwhile. A server from before this refuses a call without it, and the browser then asks again with the name it knows.
 
 - Whoever made the channel renames it, and in an open channel the admins do too. This is the rule of `mayEditChannel` in `src/core/people.ts`, the one SQLite uses. The server reads the caller's role and the channel from the database in the same transaction, so an admin demoted a moment before is refused. Anyone else gets "Only whoever created the channel or an admin changes its name, topic, agents and settings."
 - Only the current keeper can edit a closed channel. The owner and the admins outside it get "That channel isn't available to you.", the same answer as for an id that doesn't exist, and they hear nothing of the new name.

@@ -2284,10 +2284,27 @@ export function threadsChoice(s: Pick<State, 'people' | 'you'>, c?: Pick<Convers
   return mentionsOnly(s) ? 'hint' : 'pick'
 }
 
+// The no of a server from before a rename could leave the #name out: it misses the name, and says so before it does
+// anything. That is its only sign, as in the phone apps (mobile/android/src/core/ChannelAgents.ts): it sends no version,
+// and a newer one never answers so.
+const missesName = (error: unknown): boolean => error instanceof Error && error.message.includes('(name)')
+type ChannelEdit = Omit<Params<'renameChannel'>, 'name'>
+async function editChannel(change: ChannelEdit, known: string): Promise<void> {
+  try {
+    await call('renameChannel', change)
+  } catch (error) {
+    if (!missesName(error)) {
+      throw error
+    }
+    await call('renameChannel', { ...change, name: state.conversations.find((c) => c.id === change.id)?.name ?? known })
+  }
+}
+
 // Saves a channel editor: only what differs from `c` goes out. A new name or label goes with the rest in one
-// renameChannel; so do topic and threads changed together, under the current name. The topic alone is setTopic, the
-// threads alone setThreads. Nothing changed: nothing sent. `name` is the #name as typed, `label` the name as people
-// read it (channelTitle). PostgreSQL edits both independently. Leve's local editor derives a #name from a new label.
+// renameChannel; so do topic and threads changed together. A name the person didn't change is left out, so one someone
+// else gave it, which this page may not have heard of, stays. The topic alone is setTopic, the threads alone setThreads.
+// Nothing changed: nothing sent. `name` is the #name as typed, `label` the name as people read it (channelTitle).
+// PostgreSQL edits both independently. Leve's local editor derives a #name from a new label.
 export function saveChannel(c: Pick<Conversation, 'id' | 'name' | 'label' | 'topic' | 'threads'>, next: { name?: string; label?: string; topic?: string; threads?: boolean }): Promise<void> {
   const pg = onPostgres()
   const name = next.name !== undefined && next.name !== c.name ? next.name : undefined
@@ -2296,8 +2313,11 @@ export function saveChannel(c: Pick<Conversation, 'id' | 'name' | 'label' | 'top
   const label = (pg || name === undefined) && next.label !== currentLabel ? next.label : undefined
   const topic = next.topic !== undefined && next.topic !== (c.topic ?? '') ? next.topic : undefined
   const threads = next.threads !== undefined && next.threads !== !!c.threads ? next.threads : undefined
-  if (name !== undefined || label !== undefined || (topic !== undefined && threads !== undefined))
-    return call('renameChannel', { id: c.id, name: name ?? (!pg && label !== undefined ? '' : c.name), ...(label !== undefined ? { label } : {}), ...(topic !== undefined ? { topic } : {}), ...(threads !== undefined ? { threads } : {}) })
+  if (name !== undefined || label !== undefined || (topic !== undefined && threads !== undefined)) {
+    const change = { id: c.id, ...(label !== undefined ? { label } : {}), ...(topic !== undefined ? { topic } : {}), ...(threads !== undefined ? { threads } : {}) }
+    const asked = name ?? (!pg && label !== undefined ? '' : undefined)
+    return asked === undefined ? editChannel(change, c.name) : call('renameChannel', { ...change, name: asked })
+  }
   if (topic !== undefined) return setTopic(c.id, topic)
   if (threads !== undefined) return setThreads(c.id, threads)
   return Promise.resolve()
