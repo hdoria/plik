@@ -207,7 +207,7 @@ struct HistoryTests {
         h.removed(["o2"])
         h.heard(try message("late", at: 4))
         h.heard(said)
-        try h.renew(page, [message("o1", at: 3), message("o2", at: 5), message("o3", at: 6)], since: 0)
+        try h.renew(page, [message("o1", at: 3), message("o2", at: 5)], since: 0) // without o3, which the news since says is there
         #expect(ids(h) == ["c1", "c2", "d1", "late", "o1", "o3"])
         #expect(h.messages["o1"]?.text == "best" && h.messages["o3"]?.text == "said again")
     }

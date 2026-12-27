@@ -419,6 +419,12 @@ describe('the copy on the phone, as messages are taken back', () => {
     expect(written()).not.toMatch(/words of/)
   })
 
+  test('is written again for one deleted for good, by itself', async () => {
+    await news({ type: 'messages_removed', ids: ['c2'] })
+    await wait(700)
+    expect([writes(), offline()?.messages.map((m) => m.id).sort()]).toEqual([1, ['c1', 'd1']])
+  })
+
   test('is not for one that only changed, or that is not here', async () => {
     await news({ type: 'message_changed', message: message('c1', 'c', 11, { text: 'better' }) })
     await takenBack('old', 'c')

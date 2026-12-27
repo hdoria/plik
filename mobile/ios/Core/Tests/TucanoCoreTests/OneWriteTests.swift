@@ -44,6 +44,24 @@ struct OneWriteTests {
         #expect(counter.writes == 1)
     }
 
+    @Test("asked for again after another write took its place, waits its own time")
+    func waitsAgain() async {
+        var waits = 0
+        let counter = Counter(), first = Clock(), second = Clock()
+        let copy = OneWrite(wait: {
+            waits += 1
+            await (waits == 1 ? first : second).wait()
+        }) { counter.writes += 1 }
+        copy.soon()
+        for _ in 0..<20 { await Task.yield() }
+        copy.drop()
+        copy.soon()
+        await first.ends()
+        #expect(counter.writes == 0)
+        await second.ends()
+        #expect(counter.writes == 1)
+    }
+
     @Test("is not written when another write took its place, and may be asked for again")
     func drops() async {
         let clock = Clock(), counter = Counter()

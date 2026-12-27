@@ -85,7 +85,7 @@ describe('the pages from before a whole state', () => {
     h.removed(['o2'])
     h.heard(message('late', 4))
     h.heard(message('o3', 6, { text: 'said again' }))
-    h.renew(page, read([row('o1', 3), row('o2', 5), row('o3', 6)]), 0)
+    h.renew(page, read([row('o1', 3), row('o2', 5)]), 0) // without o3, which the news since says is there
     expect([ids(), text('o1'), text('o3')]).toEqual([['c1', 'd1', 'late', 'o1', 'o3'], 'best', 'said again'])
   })
 

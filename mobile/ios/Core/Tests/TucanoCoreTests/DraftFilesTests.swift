@@ -115,6 +115,17 @@ import Testing
         #expect(names == [DraftFiles.name("c|c1")])
     }
 
+    @Test("one here that could not be moved stays, though no page has its message")
+    func held() async throws {
+        try before("c|here", "lost|x")
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        await files.settle(known: ["c|here"], here: { self.here }) { id, before in
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: self.folder.path)
+            return try self.page(id, before)
+        }
+        #expect(names == [DraftFiles.oldName("c|here")])
+    }
+
     @Test("opened, a draft gets its new name; with both, the new one is the latest")
     func opened() throws {
         try before("c|c1", "c|c2")
