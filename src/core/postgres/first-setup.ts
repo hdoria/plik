@@ -12,8 +12,8 @@ import { drizzleOn } from "./drizzle";
 import { activity, agentReplies, agents, people } from "./schema";
 import { transaction } from "./transaction";
 
-const isOwner = (id: string) =>
-  and(eq(people.id, id), eq(people.role, "owner"), eq(people.active, true));
+const THE_OWNER = and(eq(people.role, "owner"), eq(people.active, true));
+const isOwner = (id: string) => and(eq(people.id, id), THE_OWNER);
 
 const oldestAgent = async (db: Tx): Promise<string | undefined> => {
   const [row] = await db
@@ -40,11 +40,22 @@ const mark = async (
   return marked.length > 0;
 };
 
-// `connected`: whether an AI is connected now (AiServices.state).
+// Archived and deleted ones count.
+export const everHadAgent = async (c: PoolClient): Promise<boolean> => {
+  const [any] = await drizzleOn(c)
+    .select({ id: agents.id })
+    .from(agents)
+    .limit(1);
+  return any !== undefined;
+};
+
+// `connected`: whether an AI is connected now (AiServices.state). `team`: whether
+// a team that came with the installation waits for them (ready-team.ts).
 export const firstSetup = async (
   pool: Pool,
   personId: string,
-  connected: boolean
+  connected: boolean,
+  team = false
 ): Promise<FirstSetup | null> =>
   await transaction(
     pool,
@@ -58,11 +69,7 @@ export const firstSetup = async (
         return null;
       }
       const agentId = await oldestAgent(db);
-      const [anyAgent] = await db
-        .select({ id: agents.id })
-        .from(agents)
-        .limit(1);
-      const hadAgent = anyAgent !== undefined;
+      const hadAgent = await everHadAgent(c);
       if (connected && hadAgent) {
         return null;
       }
@@ -83,6 +90,7 @@ export const firstSetup = async (
         hadAi: connected || removed !== undefined || answered !== undefined,
         mark: owner.prefs.firstSetup,
         owner: true,
+        team,
       });
     },
     "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
@@ -114,4 +122,39 @@ export const beginFirstSetup = async (
   return (await mark(db, personId, "started"))
     ? { agentId: await oldestAgent(db) }
     : undefined;
+};
+
+// What this person, or whoever is the owner, chose about the team that came with
+// the installation: the digest of its file, as `chose`. Undefined when they are
+// not the owner, or there is none.
+export const readyTeamChoice = async (
+  c: PoolClient,
+  personId?: string
+): Promise<{ chose?: string } | undefined> => {
+  const [owner] = await drizzleOn(c)
+    .select({ prefs: people.prefs })
+    .from(people)
+    .where(personId === undefined ? THE_OWNER : isOwner(personId));
+  const { readyTeam } = owner?.prefs ?? {};
+  return owner && (typeof readyTeam === "string" ? { chose: readyTeam } : {});
+};
+
+// Keeps their choice, inside the transaction that carries it out. `first`: there
+// was no agent here before it, so the setup goes on from it.
+export const chooseReadyTeam = async (
+  c: PoolClient,
+  personId: string,
+  id: string,
+  first: boolean
+): Promise<void> => {
+  const db = drizzleOn(c);
+  await db
+    .update(people)
+    .set({
+      prefs: sql`${people.prefs} || jsonb_build_object('readyTeam', ${id}::text)`,
+    })
+    .where(isOwner(personId));
+  if (first) {
+    await mark(db, personId, "started");
+  }
 };

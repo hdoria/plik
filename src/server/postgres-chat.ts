@@ -50,6 +50,7 @@ import type { ToolApprovals } from '../core/postgres/tool-approvals'
 import type { PostgresWebSearch } from '../core/postgres/web-search'
 import type { ReadPage } from '../core/postgres/web-use'
 import { firstSetup } from '../core/postgres/first-setup'
+import type { ReadyTeams, TeamFile } from '../core/postgres/ready-team'
 import { type FormerName, formerNames } from '../core/postgres/former-names'
 import { pruneMade } from '../core/postgres/made-once'
 import { pruneReceipts } from '../core/postgres/message-store'
@@ -76,6 +77,7 @@ import { isPage, openEventStream } from './event-stream'
 import { languageOf } from './page-language'
 import { serveAgentDrafts } from './postgres-agent-drafts'
 import { serveAgentTransfer } from './postgres-agent-transfer'
+import { serveReadyTeam } from './postgres-ready-team'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
 import { serveSkills } from './postgres-skills'
@@ -251,6 +253,7 @@ export class PostgresChatPages {
   readonly chat: PostgresChat
   readonly sessions: ChatSessions
   readonly replies: AgentReplies
+  readonly readyTeams: ReadyTeams
   readonly tools: ToolApprovals
   private readonly agentPages: PostgresAgentPages
   private readonly stopped = new AbortController()
@@ -290,7 +293,7 @@ export class PostgresChatPages {
     revocations: RevocationLog,
     // arrived: hears of each message once written, and waits of each file that begins to wait for approval (push.ts). agents: the AI service its agents answer through (unset:
     // they don't), and limits for tests.
-    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; waits?: DocumentsOptions['waits']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage; search?: PostgresWebSearch }; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
+    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; waits?: DocumentsOptions['waits']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage; search?: PostgresWebSearch }; readyTeam?: TeamFile; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
   ) {
     this.room = { ...OPENING_ROOM, ...o.openings?.room }
     this.openings = turns(o.openings?.atOnce ?? OPENINGS_AT_ONCE, (who) => mayOpen(this.unsent, this.unsentOf.get(who) ?? 0, this.room))
@@ -346,7 +349,7 @@ export class PostgresChatPages {
     serveReports(this, pool)
     this.skills = serveSkills(this, pool)
     serveAgentDrafts(this, pool, o.agents?.service)
-    serveAgentTransfer(this, pool, built.agents)
+    this.readyTeams = serveReadyTeam(this, pool, serveAgentTransfer(this, pool, built.agents), o.readyTeam)
     this.routines = serveRoutines(this, pool)
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
     this.documents = serveDocuments(this, pool, {
@@ -1030,7 +1033,11 @@ export class PostgresChatPages {
       snap.settings.paused = true
     }
     if (me?.role === 'owner' && snap.postgres) {
-      const setup = await firstSetup(this.pool, person.id, agents.service === 'available')
+      const team = await this.readyTeams.waits(person.id)
+      if (team) {
+        snap.postgres.readyTeam = true
+      }
+      const setup = await firstSetup(this.pool, person.id, agents.service === 'available', team)
       if (setup) {
         snap.postgres.firstSetup = setup
       }
