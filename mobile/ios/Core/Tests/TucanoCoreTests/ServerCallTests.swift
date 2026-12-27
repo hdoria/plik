@@ -64,7 +64,6 @@ struct ServerCallTests {
         try goes(.runRoutine("r"), "runRoutine", #"{"id":"r"}"#)
         try goes(.watchRoutine("r", true), "watchRoutine", #"{"id":"r","on":true}"#)
         try goes(.removeRoutine("r"), "removeRoutine", #"{"id":"r"}"#)
-        try goes(.checkTrigger(.object(["kind": .string("poll")])), "checkTrigger", #"{"trigger":{"kind":"poll"}}"#)
     }
 
     @Test func aPageOfTheWikiIsReadSavedAndBroughtBack() throws {

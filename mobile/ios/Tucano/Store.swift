@@ -1564,7 +1564,6 @@ final class Store: PreferenceKeeper {
 
     // routines
     func removeRoutine(_ id: String) async throws { try await request(.removeRoutine(id)) }
-    func checkTrigger(_ trigger: JSON) async throws -> String { try await request(.checkTrigger(trigger))?.plain ?? "" }
 
     // the connected services
     /// Sees and changes them: an admin, once the app knows who this is.

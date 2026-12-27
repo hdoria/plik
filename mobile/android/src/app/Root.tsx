@@ -2,7 +2,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Animated, AppState, BackHandler, Easing, Keyboard, Linking, Pressable, Text, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { AdvancedScreen } from '../screens/Advanced'
 import { AiAccountScreen, AiAccountsScreen } from '../screens/AiAccounts'
 import { ComputersScreen } from '../screens/Computers'
 import { ApprovalsScreen } from '../screens/Approvals'
@@ -364,7 +363,6 @@ function Destination({ entry }: { entry: Entry }) {
     case 'inbox': return <InboxScreen />
     case 'usage': return <UsageScreen />
     case 'wikiReview': return <WikiReviewScreen />
-    case 'advanced': return <AdvancedScreen />
     case 'aiAccounts': return <AiAccountsScreen />
     case 'aiAccount': return <AiAccountScreen id={route.id} />
     case 'people': return <PeopleScreen />

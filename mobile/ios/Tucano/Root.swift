@@ -203,7 +203,7 @@ struct RootView: View {
                 }
             }
             if let title = env["TUCANO_WIKI"] { paths[tab].append(Route.wiki(title)) }
-            let routes: [String: Route] = ["skills": .skills, "wikiChanges": .wikiChanges, "connectors": .connectors, "routines": .routines, "usage": .usage, "memory": .memory, "advanced": .advanced, "aiAccounts": .aiAccounts, "wikiSources": .wikiSources, "people": .people]
+            let routes: [String: Route] = ["skills": .skills, "wikiChanges": .wikiChanges, "connectors": .connectors, "routines": .routines, "usage": .usage, "memory": .memory, "aiAccounts": .aiAccounts, "wikiSources": .wikiSources, "people": .people]
             if let r = env["TUCANO_ROUTE"].flatMap({ routes[$0] }) { paths[tab].append(r) }
             // A problem to show (the banner over sheets), and a notification tapped, after a few seconds.
             if let p = env["TUCANO_PROBLEM"] { Task { try? await Task.sleep(nanoseconds: 4_000_000_000); store.problem = p } }
@@ -311,7 +311,6 @@ struct RootView: View {
         case .inbox: InboxScreen()
         case .usage: UsageScreen()
         case .wikiReview: WikiReviewScreen()
-        case .advanced: AdvancedScreen()
         case .aiAccounts: AiAccountsScreen()
         case .aiAccount(let id): AiAccountScreen(id: id)
         case .people: PeopleScreen()
@@ -407,7 +406,6 @@ struct MoreScreen: View {
                             if store.has(.wiki) { link(.wikiChanges, String(localized: "Mudanças na wiki"), "tray.full.fill", "") }
                             if store.managesComputers { link(.computers, String(localized: "Computador dos agentes"), "desktopcomputer", "") }
                             link(.usage, String(localized: "Uso"), "chart.bar.fill", "")
-                            if AdvancedSections(store).any { link(.advanced, String(localized: "Integrações"), "key.fill", "") }
                         }
                         if store.serves("pauseAgents") {
                             group {

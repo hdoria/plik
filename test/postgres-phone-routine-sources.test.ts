@@ -1,5 +1,5 @@
 // What a routine can look up by itself (docs/postgres-routines.md, "What its page says"), as the phone reads it: the
-// Android app's own Store, against a real server. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
+// Android app's own Store, against a real server, and what its form saves there. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
@@ -245,6 +245,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(
         theirs.call("routineSources", { id: own.id })
       ).rejects.toThrow(refused);
+    }, 90_000);
+
+    it("is saved by the phone's form with no trigger, which this server refuses and never has", async () => {
+      const agent = await agentOf("none");
+      const mine = await page(member);
+      const dm = await mine.call<string>("openDm", { agentId: agent.id });
+      const own = await save(mine, agent.id, dm);
+      const there = async (): Promise<Routine | undefined> => {
+        const all = await mine.call<Routine[]>("listRoutines");
+        return all.find((routine) => routine.id === own.id);
+      };
+      const { store } = await opened(member, own);
+      const routine = app.Routine.decode(own);
+      const form = new app.RoutineForm(
+        routine,
+        -new Date().getTimezoneOffset()
+      );
+      const fields = form.opened(agent.id, () => false, [routine]);
+      const sent = form.params(
+        { ...fields, name: "Weekly" },
+        dm,
+        form.clock([routine])
+      );
+      await store.request("saveRoutine", sent);
+      const saved = await there();
+      expect(saved).toStrictEqual({ ...own, name: "Weekly" });
+      expect(saved).not.toHaveProperty("trigger");
+
+      const trigger = { connectorId: "gh", kind: "poll", tool: "issues" };
+      await expect(
+        store.request("saveRoutine", { routine: { ...sent.routine, trigger } })
+      ).rejects.toThrow(L("core.postgresTasks.unsupported"));
+      await expect(there()).resolves.toStrictEqual(saved);
     }, 90_000);
   }
 );
