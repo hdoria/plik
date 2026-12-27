@@ -29,6 +29,8 @@ extension ServerCall {
         if let through { p["through"] = .string(through) }
         return ServerCall("olderMessages", p)
     }
+    /// A thread whole, its first message too: none of it when that one is no longer there.
+    public static func threadMessages(_ rootId: String) -> Self { ServerCall("threadMessages", ["rootId": .string(rootId)]) }
     public static func markRead(_ conversationId: String) -> Self { ServerCall("markRead", ["conversationId": .string(conversationId)]) }
     public static func searchMessages(_ q: String) -> Self { ServerCall("searchMessages", ["q": .string(q)]) }
 }

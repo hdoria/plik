@@ -48,6 +48,7 @@ vi.mock("react-native", async () => {
       "Modal",
       "Pressable",
       "RefreshControl",
+      "ScrollView",
       "Text",
       "View"
     ),
@@ -384,5 +385,172 @@ describe("a phone put away and taken out again", () => {
     await awayAndBack();
     expect([[...store().messages.keys()], app.asked]).toEqual([["last"], []]);
     expect(store().wholeHistory.has("c")).toBe(false);
+  });
+});
+
+describe("a thread whose first message is not on this phone", () => {
+  const GONE = "Essa mensagem não está mais aqui.";
+  const DOUBT = "Não consegui abrir esta thread.";
+  const words = (pieces: Piece[]): unknown[] =>
+    pieces
+      .filter(({ type }) => type === "Text")
+      .map(({ props }) => props.children);
+  const has = (pieces: Piece[], ...types: string[]): string[] =>
+    types.filter((name) => pieces.some(({ type }) => type === name));
+  const field = (pieces: Piece[]): unknown =>
+    (
+      pieces.find(({ type }) => type === "Composer")?.props as
+        | { standing?: string }
+        | undefined
+    )?.standing;
+  const deleted = async (...ids: string[]): Promise<void> => {
+    await app.hear({
+      event: { conversationId: "c", ids, kind: "messagesRemoved" },
+      kind: "event",
+    });
+    await settled();
+  };
+  /** What opens the summary, in the bar. */
+  const summaryButton = (pieces: Piece[]): (() => void) | undefined => {
+    const inside = (node: unknown): Piece["props"][] => {
+      if (Array.isArray(node)) {
+        return node.flatMap(inside);
+      }
+      const props = (node as { props?: Piece["props"] } | null)?.props;
+      return props === undefined ? [] : [props, ...inside(props.children)];
+    };
+    const bar = pieces.find(({ type }) => type === "TopBar")?.props;
+    return inside((bar as { actions?: unknown } | undefined)?.actions).find(
+      (props) =>
+        (props as { accessibilityLabel?: string }).accessibilityLabel ===
+        "Resumo"
+    )?.onPress;
+  };
+  let threads: Record<string, unknown>[] = [];
+  let thread: () => unknown = () => [];
+
+  beforeEach(() => {
+    threads = [];
+    thread = () => [];
+    const others = app.answer;
+    app.answer = (method, params) => {
+      if (method !== "threadMessages") {
+        return others(method, params);
+      }
+      threads.push(params);
+      return thread();
+    };
+    nav().tab = 1;
+  });
+
+  test("never shows the channel in its place, and says that the message is no longer here", async () => {
+    nav().open(Route.Thread("c", "m0"));
+    await expect(shown()).resolves.toStrictEqual([["m0", "r0"]]);
+    await deleted("m0", "r0");
+    const pieces = await show();
+    expect(lists(pieces)).toStrictEqual([]);
+    expect(words(pieces)).toContain(GONE);
+    expect(has(pieces, "ChatProposal", "PausedOver", "ReplyAttempts")).toEqual(
+      []
+    );
+    expect(field(pieces)).toBe("gone");
+    // The server just said so: there is nothing to ask.
+    expect(threads).toStrictEqual([]);
+    nav().back();
+    await show();
+    expect(nav().stacks[1]).toStrictEqual([]);
+  });
+
+  test("closes its summary, and offers none", async () => {
+    nav().open(Route.Thread("c", "m0"));
+    summaryButton(await show())?.();
+    expect(has(await show(), "SummarySheet")).toStrictEqual(["SummarySheet"]);
+    await deleted("m0", "r0");
+    const pieces = await show();
+    expect(has(pieces, "SummarySheet")).toStrictEqual([]);
+    expect(summaryButton(pieces)).toBeUndefined();
+  });
+
+  test("brings the thread when only this phone didn't have it", async () => {
+    thread = () => [message("old", 0.5), message("reply", 0.6, "old")];
+    nav().open(Route.Thread("c", "old"));
+    await expect(shown()).resolves.toStrictEqual([["old", "reply"]]);
+    expect(threads).toStrictEqual([{ rootId: "old" }]);
+  });
+
+  test("says that it is no longer here only once the server answered", async () => {
+    let bring: (messages: unknown) => void = () => null;
+    thread = async () =>
+      await new Promise((done) => {
+        bring = done;
+      });
+    nav().open(Route.Thread("c", "old"));
+    const waiting = await show();
+    expect([lists(waiting), words(waiting)]).toStrictEqual([[], []]);
+    expect(has(waiting, "ActivityIndicator")).toStrictEqual([
+      "ActivityIndicator",
+    ]);
+    bring([]);
+    await settled();
+    expect(words(await show())).toStrictEqual([GONE]);
+  });
+
+  test("asks again when a whole state came before the answer", async () => {
+    let bring: (messages: unknown) => void = () => null;
+    thread = async () =>
+      await new Promise((done) => {
+        bring = done;
+      });
+    nav().open(Route.Thread("c", "old"));
+    await show();
+    await app.hear({ client: "y", kind: "hello" });
+    await settled();
+    thread = () => [message("old", 0.5)];
+    bring([]);
+    await expect(shown()).resolves.toStrictEqual([["old"]]);
+    expect(threads).toHaveLength(2);
+  });
+
+  test("stays in doubt when the server fails, and tries again when asked", async () => {
+    thread = () => {
+      throw new Error("no answer");
+    };
+    nav().open(Route.Thread("c", "old"));
+    const failed = await show();
+    expect(words(failed)).toStrictEqual([DOUBT, "Tentar novamente"]);
+    expect([lists(failed), field(failed)]).toStrictEqual([[], "unsure"]);
+    thread = () => [message("old", 0.5)];
+    failed
+      .find(
+        ({ props }) =>
+          typeof props.onPress === "function" && props.children !== undefined
+      )
+      ?.props.onPress?.();
+    await expect(shown()).resolves.toStrictEqual([["old"]]);
+  });
+
+  test("stays in doubt with no line, and asks when it is back", async () => {
+    await app.hear({ kind: "down" });
+    nav().open(Route.Thread("c", "old"));
+    const pieces = await show();
+    expect(words(pieces)).toContain(DOUBT);
+    expect(words(pieces)).not.toContain("Tentar novamente");
+    expect([lists(pieces), threads]).toStrictEqual([[], []]);
+    thread = () => [message("old", 0.5)];
+    await app.hear({ client: "y", kind: "hello" });
+    await expect(shown()).resolves.toStrictEqual([["old"]]);
+  });
+
+  test("shows the thread again when its first message comes back", async () => {
+    nav().open(Route.Thread("c", "m0"));
+    await show();
+    await deleted("m0", "r0");
+    expect(words(await show())).toContain(GONE);
+    const { Message } = await import("../../core/Models");
+    await app.hear({
+      event: { kind: "message", message: Message.decode(message("m0", 1) as never) },
+      kind: "event",
+    });
+    await expect(shown()).resolves.toStrictEqual([["m0"]]);
   });
 });

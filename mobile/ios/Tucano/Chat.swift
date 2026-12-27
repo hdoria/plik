@@ -16,12 +16,21 @@ struct ChatScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.tabShown) private var tabShown
 
-    /// The thread's first message as it is now.
-    private var threadRoot: Message? { threadRootId.flatMap { store.messageById($0) } }
+    /// Without the thread's first message there is no thread to show, and the channel never takes its place.
+    private var standing: ThreadStanding { threadRootId.map { store.threadStanding(conversationId, $0) } ?? .here }
 
     var body: some View {
-        let all = threadRoot.map { [$0] + store.thread($0.id) } ?? store.timeline(conversationId)
-        MessageList(store: store, conversationId: conversationId, threadRootId: threadRootId, all: all)
+        let standing = standing, here = standing == .here
+        let looks = standing == .looking && store.phase == .live
+        let all = store.rows(conversationId, thread: threadRootId)
+        ZStack {
+            if let threadRootId, !here {
+                NoThread(standing: standing, live: store.phase == .live) { Task { await store.lookForThread(conversationId, threadRootId) } }
+            } else {
+                MessageList(store: store, conversationId: conversationId, threadRootId: threadRootId, all: all)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
@@ -30,10 +39,12 @@ struct ChatScreen: View {
                         .font(.subheadline.bold()).padding(8).background(Theme.panel, in: Capsule())
                 }
                 if let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name) { AgentInTest(agent: a).padding(.horizontal, 12).padding(.bottom, 8) }
-                ChatProposal(conversationId: conversationId, thread: threadRootId)
-                PausedOver(conversationId: conversationId, thread: threadRootId)
-                ReplyAttempts(conversationId: conversationId, thread: threadRootId)
-                Composer(conversationId: conversationId, thread: threadRootId, draft: store.draft(conversationId, thread: threadRootId))
+                if here {
+                    ChatProposal(conversationId: conversationId, thread: threadRootId)
+                    PausedOver(conversationId: conversationId, thread: threadRootId)
+                    ReplyAttempts(conversationId: conversationId, thread: threadRootId)
+                }
+                Composer(conversationId: conversationId, thread: threadRootId, draft: store.draft(conversationId, thread: threadRootId), standing: standing)
             }
         }
         .navigationTitle(threadRootId == nil ? title : String(localized: "Thread"))
@@ -58,14 +69,19 @@ struct ChatScreen: View {
                     .accessibilityLabel("Mais opções")
                 }
             }
-            if let threadRootId, !store.hidesSummary(threadRootId) {
+            if let threadRootId, here, !store.hidesSummary(threadRootId) {
                 ToolbarItem(placement: .primaryAction) { Button("Resumo", systemImage: "text.alignleft") { summary = true } }
             }
         }
         .sheet(isPresented: $channelSettings) { ChannelSettings(id: conversationId) }
         .sheet(isPresented: $gallery) { GalleryPanel(chat: conversationId) }
         .sheet(isPresented: $favorites) { FavoritesPanel(chat: conversationId) }
-        .sheet(isPresented: $summary) { SummarySheet(conversationId: conversationId, threadRoot: threadRoot) }
+        .sheet(isPresented: $summary) {
+            let root = threadRootId.flatMap { store.messageById($0) }
+            if threadRootId == nil || root != nil { SummarySheet(conversationId: conversationId, threadRoot: root) }
+        }
+        .onChange(of: here) { if !here { summary = false } }
+        .task(id: looks) { if looks, let threadRootId { await store.lookForThread(conversationId, threadRootId) } }
         .onChange(of: store.conversation(conversationId) == nil) { if store.conversation(conversationId) == nil { dismiss() } } // deleted
         // On screen only while its tab is the one shown (the others stay alive, hidden).
         .onAppear { if tabShown { store.opened(conversationId) } }
@@ -123,6 +139,36 @@ struct ChatScreen: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityHint(String(localized: "Abre a página de \(a.name)"))
         }
+    }
+}
+
+/// In the place of a thread whose first message isn't here: that it is gone, once the server said so, or that nobody knows yet.
+private struct NoThread: View {
+    let standing: ThreadStanding
+    let live: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        GeometryReader { space in
+            ScrollView {
+                VStack(spacing: 6) {
+                    if standing == .looking {
+                        ProgressView().accessibilityLabel("Carregando…")
+                    } else {
+                        Text(standing == .gone ? "Essa mensagem não está mais aqui." : "Não consegui abrir esta thread.")
+                            .foregroundStyle(Theme.text2).multilineTextAlignment(.center)
+                    }
+                    if standing == .unsure, live {
+                        Button("Tentar novamente", action: retry).fontWeight(.semibold).frame(minHeight: 44)
+                    }
+                }
+                .font(.subheadline)
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: space.size.height)
+            }
+        }
+        .tint(Theme.accent)
+        .announces(standing == .gone ? String(localized: "Essa mensagem não está mais aqui.") : nil)
     }
 }
 
@@ -704,6 +750,10 @@ struct Composer: View {
     var thread: String? = nil
     @Environment(Store.self) private var store
     @Bindable var draft: ChatDraft
+    /// Where the thread's first message is. Without it nothing is sent, and what was written stays in view, to be taken
+    /// elsewhere.
+    var standing = ThreadStanding.here
+    @State private var discarding = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var dictation = Dictation()
     @FocusState private var focused: Bool
@@ -711,11 +761,12 @@ struct Composer: View {
     @State private var pickFiles = false
 
     var body: some View {
+        let open = standing == .here
         let offer = store.fileOffer(draft, in: conversationId)
         let attached = !draft.images.isEmpty || !draft.docs.isEmpty
         VStack(spacing: 10) {
-            OutboxRows(conversation: conversationId, thread: thread, draft: draft)
-            if let q = mentionQuery {
+            OutboxRows(conversation: conversationId, thread: thread, draft: draft, standing: standing)
+            if open, let q = mentionQuery {
                 let options = store.team.filter { q.isEmpty || $0.name.lowercased().hasPrefix(q) || $0.handle.lowercased().hasPrefix(q) }.prefix(6)
                 // Someone of the team too, with a server shared by several people: @ana asks Ana.
                 let people = store.people.filter { $0.id != store.you && !$0.handle.isEmpty && (q.isEmpty || $0.handle.hasPrefix(q) || $0.name.lowercased().hasPrefix(q)) }.prefix(4)
@@ -792,69 +843,13 @@ struct Composer: View {
                     .padding(.horizontal, 16).padding(.top, 6)
                 }
             }
-            if let offer { SendFiles(offer: offer, draft: draft) }
-            if draft.leaveCleared {
+            if !open, draft.hasContent { unsent }
+            if open, let offer { SendFiles(offer: offer, draft: draft) }
+            if open, draft.leaveCleared {
                 Text(Self.leaveCleared).font(.caption).foregroundStyle(Theme.text2)
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                Menu {
-                    Button("Fotos", systemImage: "photo.on.rectangle") { pickPhotos = true }
-                        .disabled(draft.images.count >= Attach.maxPhotos)
-                    Button("Arquivo", systemImage: "doc") { pickFiles = true }
-                } label: {
-                    Image(systemName: draft.sending == nil ? "plus" : "arrow.up").font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.text)
-                        .frame(width: 44, height: 44).background(Theme.panel, in: Circle())
-                        .symbolEffect(.pulse, isActive: draft.sending != nil)
-                }
-                .accessibilityLabel("Anexar")
-                .disabled(draft.busy)
-                .padding(.bottom, 2)
-                .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: max(1, Attach.maxPhotos - draft.images.count), matching: .images)
-                .fileImporter(isPresented: $pickFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-                    if case .success(let urls) = result, let first = urls.first, !draft.busy {
-                        draft.sending = first.lastPathComponent
-                        Task { await send(files: urls) }
-                    }
-                }
-                .onChange(of: photos) { load() }
-                HStack(alignment: .bottom, spacing: 6) {
-                    TextField(dictation.listening ? String(localized: "Ouvindo…") : placeholder, text: $draft.text, axis: .vertical)
-                        .font(.system(size: 16))
-                        .lineLimit(1...6)
-                        .focused($focused)
-                        .accessibilityIdentifier("composer")
-                        .padding(.leading, 16).padding(.vertical, 13)
-                    if dictation.listening || (draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.images.isEmpty && draft.docs.isEmpty) {
-                        Button { ReplyReader.shared.stop(); dictation.toggle { draft.text = $0 } } label: {
-                            Image(systemName: dictation.listening ? "stop.fill" : "mic.fill").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
-                                .frame(width: 38, height: 38).background(dictation.listening ? Theme.danger : Theme.action, in: Circle())
-                                .symbolEffect(.pulse, isActive: dictation.listening)
-                        }
-                        .accessibilityLabel(dictation.listening ? "Parar de ditar" : "Ditar")
-                        .padding(dictation.listening && canSend ? 0 : 5)
-                        .padding(.vertical, dictation.listening && canSend ? 5 : 0)
-                    }
-                    if canSend {
-                        Button(action: send) {
-                            Group {
-                                if draft.busy { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)) }
-                            }
-                            .foregroundStyle(.white)
-                            .frame(width: 38, height: 38).background(Theme.action, in: Circle())
-                        }
-                        .disabled(draft.busy)
-                        .accessibilityLabel("Enviar")
-                        .padding(5)
-                        .transition(.scale.combined(with: .opacity))
-                    }
-                }
-                .frame(minHeight: 48)
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(dictation.listening ? Theme.action : .clear, lineWidth: 2))
-            }
-            .padding(.horizontal, 12).padding(.bottom, 8)
-            .animation(.spring(duration: 0.25), value: draft.text.isEmpty)
+            if open { field }
         }
         .padding(.top, 10)
         .background(Theme.bg)
@@ -866,6 +861,96 @@ struct Composer: View {
         // Whether the agents have a computer to open any file on.
         .task(id: attached) { if attached { await store.computers.read() } }
         .onDisappear { dictation.stop(); draft.leave = nil }
+        .onChange(of: open) { if !open { dictation.stop(); focused = false; draft.leave = nil } }
+    }
+
+    private var field: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            Menu {
+                Button("Fotos", systemImage: "photo.on.rectangle") { pickPhotos = true }
+                    .disabled(draft.images.count >= Attach.maxPhotos)
+                Button("Arquivo", systemImage: "doc") { pickFiles = true }
+            } label: {
+                Image(systemName: draft.sending == nil ? "plus" : "arrow.up").font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.text)
+                    .frame(width: 44, height: 44).background(Theme.panel, in: Circle())
+                    .symbolEffect(.pulse, isActive: draft.sending != nil)
+            }
+            .accessibilityLabel("Anexar")
+            .disabled(draft.busy)
+            .padding(.bottom, 2)
+            .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: max(1, Attach.maxPhotos - draft.images.count), matching: .images)
+            .fileImporter(isPresented: $pickFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result, let first = urls.first, !draft.busy {
+                    draft.sending = first.lastPathComponent
+                    Task { await send(files: urls) }
+                }
+            }
+            .onChange(of: photos) { load() }
+            HStack(alignment: .bottom, spacing: 6) {
+                TextField(dictation.listening ? String(localized: "Ouvindo…") : placeholder, text: $draft.text, axis: .vertical)
+                    .font(.system(size: 16))
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .accessibilityIdentifier("composer")
+                    .padding(.leading, 16).padding(.vertical, 13)
+                if dictation.listening || (draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.images.isEmpty && draft.docs.isEmpty) {
+                    Button { ReplyReader.shared.stop(); dictation.toggle { draft.text = $0 } } label: {
+                        Image(systemName: dictation.listening ? "stop.fill" : "mic.fill").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 38, height: 38).background(dictation.listening ? Theme.danger : Theme.action, in: Circle())
+                            .symbolEffect(.pulse, isActive: dictation.listening)
+                    }
+                    .accessibilityLabel(dictation.listening ? "Parar de ditar" : "Ditar")
+                    .padding(dictation.listening && canSend ? 0 : 5)
+                    .padding(.vertical, dictation.listening && canSend ? 5 : 0)
+                }
+                if canSend {
+                    Button(action: send) {
+                        Group {
+                            if draft.busy { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)) }
+                        }
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38).background(Theme.action, in: Circle())
+                    }
+                    .disabled(draft.busy)
+                    .accessibilityLabel("Enviar")
+                    .padding(5)
+                    .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .frame(minHeight: 48)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(dictation.listening ? Theme.action : .clear, lineWidth: 2))
+        }
+        .padding(.horizontal, 12).padding(.bottom, 8)
+        .animation(.spring(duration: 0.25), value: draft.text.isEmpty)
+    }
+
+    /// What was written and can't be sent: it is only the person's to take or to throw away.
+    private var unsent: some View {
+        let written = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 6) {
+            if !written.isEmpty {
+                Text(written).foregroundStyle(Theme.text).lineLimit(6).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) { unsentActions(written) }
+                VStack(alignment: .leading, spacing: 0) { unsentActions(written) }
+            }
+            .font(.footnote.weight(.semibold))
+        }
+        .font(.subheadline).padding(.horizontal, 16).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.horizontal, 12).padding(.bottom, 8)
+        .confirmationDialog("Descartar mensagem?", isPresented: $discarding, titleVisibility: .visible) {
+            Button("Descartar", role: .destructive) { draft.clear() }
+        }
+    }
+
+    @ViewBuilder private func unsentActions(_ written: String) -> some View {
+        Text("Não enviado").foregroundStyle(Theme.text2)
+        if !written.isEmpty { Button("Copiar") { UIPasteboard.general.string = written }.frame(minHeight: 44) }
+        Button("Descartar", role: .destructive) { discarding = true }.frame(minHeight: 44)
     }
 
     private var canSend: Bool { draft.hasContent }
@@ -942,6 +1027,7 @@ struct Composer: View {
     }
 
     private func send() {
+        guard standing == .here else { return }
         guard draft.beginSend() else { return }
         dictation.stop()
         draft.offered(store.fileOffer(draft, in: conversationId)?.leave)

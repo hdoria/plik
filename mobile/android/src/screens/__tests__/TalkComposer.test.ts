@@ -7,13 +7,14 @@ import { Composer } from '../TalkComposer'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
 /** The field with a file attached: when the option to send it to the agents shows, and what its answer lasts for. */
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, asks: [] as unknown[][] }))
+const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, asks: [] as unknown[][], copied: [] as string[], stops: 0 }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({
   Alert: { alert: (...asked: unknown[]) => phone.asks.push(asked) },
   Animated: { View: 'Animated.View', Value: class { setValue() {} }, loop: () => ({ start() {}, stop() {} }), sequence: () => null, timing: () => null },
   Easing: { bezier: () => null }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
 }))
+vi.mock('expo-clipboard', () => ({ setStringAsync: async (text: string) => { phone.copied.push(text) } }))
 vi.mock('expo-image', () => ({ Image: 'Image' }))
 vi.mock('expo-image-manipulator', () => ({}))
 vi.mock('expo-image-picker', () => ({}))
@@ -31,7 +32,7 @@ vi.mock('../Chat', () => ({
   AnimatedVisibility: 'AnimatedVisibility', DropdownMenu: 'DropdownMenu', MenuItem: 'MenuItem', Spinner: 'Spinner',
   useHapticFeedback: () => ({ performHapticFeedback: () => {} }),
 }))
-vi.mock('../TalkDictation', () => ({ rememberDictation: () => ({ stop: () => {}, listening: false, problem: null }) }))
+vi.mock('../TalkDictation', () => ({ rememberDictation: () => ({ stop: () => { phone.stops++ }, listening: false, problem: null }) }))
 
 const file = (name: string, text: string) => ({ name, mime: '', data: Buffer.from(text).toString('base64'), size: text.length, thumbnail: null })
 const PDF = file('a.pdf', '%PDF-1.4')
@@ -333,4 +334,72 @@ test('a message brought back to the field can be sent, and asks again about its 
   expect(ticked()).toBe(false)
   labelled('Enviar').onPress!()
   expect(enqueue).toHaveBeenLastCalledWith('c', null, '@lia read', { images: [], docs }, null)
+})
+
+describe('what was being written in a thread whose first message went', () => {
+  let standing: 'gone' | 'here' | 'looking' | 'unsure'
+  let kept: { text: string; docs: string[] }
+  const field = (): Piece[] => onScreen(h(Composer, { conversationId: 'c', thread: 'r', standing }))
+  const button = (words: string): (() => void) | undefined =>
+    field().find((p) => p.type === 'Text' && p.props.children === words)?.within.findLast((p) => p.props.onPress !== undefined)?.props.onPress
+  const waiting = (more: Partial<PendingSend> = {}): PendingSend => ({ id: 'w', conversation: 'c', thread: 'r', text: 'on its way', images: [], docs: [], created: Date.now(), state: 'failed', ...more })
+  beforeEach(() => {
+    standing = 'here'
+    kept = { text: '', docs: [] }
+    phone.copied = []
+    phone.asks = []
+    phone.store.keepDraft = (text: string) => { kept.text = text }
+    phone.store.keepMedia = (_c: string, _t: string, media: { docs: { name: string }[] }) => { kept.docs = media.docs.map((d) => d.name) }
+    field().find((p) => p.type === 'Field')!.props.onValueChange!('half a reply')
+    field()
+  })
+
+  test.each(['gone', 'looking', 'unsure'] as const)('stays in view and can’t be sent: %s', (now) => {
+    standing = now
+    const all = field()
+    expect(all.some((p) => p.type === 'Field')).toBe(false)
+    expect(said(all)).toEqual(expect.arrayContaining(['half a reply', 'Não enviado', 'a.pdf']))
+    for (const label of ['Enviar', 'Anexar', 'Ditar']) expect(all.some((p) => (p.props as { accessibilityLabel?: string }).accessibilityLabel === label)).toBe(false)
+    expect(enqueue).not.toHaveBeenCalled()
+    expect(kept).toEqual({ text: 'half a reply', docs: ['a.pdf'] })
+  })
+
+  test('is copied, or thrown away once the person said so', () => {
+    standing = 'gone'
+    field()
+    button('Copiar')!()
+    expect(phone.copied).toEqual(['half a reply'])
+    button('Descartar')!()
+    field()
+    expect(kept.text).toBe('half a reply')
+    ;(phone.asks[0]![2] as { text: string; onPress?: () => void }[]).find((b) => b.text === 'Descartar')!.onPress!()
+    field()
+    expect(said(field())).toEqual([])
+    expect(kept).toEqual({ text: '', docs: [] })
+  })
+
+  test('comes back to the field with the message', () => {
+    standing = 'gone'
+    field()
+    standing = 'here'
+    expect(field().find((p) => p.type === 'Field')!.props.value).toBe('half a reply')
+  })
+
+  test('stops the dictation', () => {
+    const before = phone.stops
+    standing = 'gone'
+    field()
+    expect(phone.stops).toBe(before + 1)
+  })
+
+  test('leaves one that didn’t go with its words to copy, and no way to send it', () => {
+    ;(phone.store.offline as { pending: PendingSend[] }).pending = [waiting()]
+    standing = 'gone'
+    const words = said(field())
+    expect(words).toContain('on its way')
+    expect(words).not.toContain('Tentar novamente')
+    expect(words).not.toContain('Editar')
+    standing = 'unsure'
+    expect(said(field())).toContain('Tentar novamente')
+  })
 })

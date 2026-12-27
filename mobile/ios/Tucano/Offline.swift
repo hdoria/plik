@@ -174,6 +174,7 @@ struct OutboxRows: View {
     let conversation: String
     let thread: String?
     let draft: ChatDraft
+    var standing = ThreadStanding.here // where the thread's first message is: without it nothing is sent
     @State private var removing: PendingSend?
     @State private var repeating: PendingSend? // one that could be there twice, for the person to hear it first
     @State private var editing: PendingSend? // one that may be in the conversation already, for the person to hear it first
@@ -190,11 +191,13 @@ struct OutboxRows: View {
                             case .queued: Text("Aguardando conexão")
                             case .failed:
                                 Text(item.doubt ? "Sem confirmação" : "Não enviado").foregroundStyle(.red)
-                                Button("Tentar novamente") { if item.mayRepeat { repeating = item } else { retry(item, sure: false) } }
+                                if standing != .gone { Button("Tentar novamente") { if item.mayRepeat { repeating = item } else { retry(item, sure: false) } } }
                             }
                             Spacer()
                             if item.state != .sending {
-                                if !draft.hasContent && !draft.busy {
+                                if standing != .here {
+                                    if !item.text.isEmpty { Button("Copiar") { UIPasteboard.general.string = item.text } }
+                                } else if !draft.hasContent && !draft.busy {
                                     Button("Editar") { if item.doubt { editing = item } else { edit(item) } }
                                 }
                                 Button(role: .destructive) { removing = item } label: { Image(systemName: "trash") }.accessibilityLabel("Descartar")
