@@ -16,12 +16,14 @@ on:
       - "src/server/runner-live.ts"
       - "src/shared/net.ts"
       - "src/shared/public-address.ts"
+      - "test/fixtures/desk-macro.fodt"
       - "test/fixtures/live-box.ts"
       - "test/fixtures/runner-host.yaml"
       - "test/fixtures/runner-live.yaml"
       - "test/fixtures/runner-more.yaml"
       - "test/fixtures/runner-open.yaml"
       - "test/helpers/fake-box.ts"
+      - "test/runner-desk-docker.test.ts"
       - "test/runner-docker.test.ts"
       - "package-lock.json"
   push:
@@ -37,13 +39,14 @@ concurrency:
 
 jobs:
   boxes:
-    name: Boxes agents run code in (${{ matrix.os }})
+    name: ${{ matrix.proof == 'test/runner-docker.test.ts' && 'Boxes agents run code in' || 'Desktops of agents' }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         # Beside the newest kernel, the one of the servers it runs on today.
         os: [ubuntu-latest, ubuntu-22.04]
+        proof: [test/runner-docker.test.ts, test/runner-desk-docker.test.ts]
     timeout-minutes: 30
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
@@ -63,4 +66,4 @@ jobs:
           sudo sysctl kernel.core_pattern=core
           uname -r
           docker info --format '{{.SecurityOptions}}'
-          npx vitest run --reporter=verbose test/runner-docker.test.ts
+          npx vitest run --reporter=verbose ${{ matrix.proof }}
