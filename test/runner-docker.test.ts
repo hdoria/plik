@@ -395,13 +395,15 @@ const container = (service: string): string => `${PROJECT}-${service}-1`;
 const enderOf = (box: string): string => container(`end-${box}`);
 const startOf = (name: string): string =>
   must(docker(["inspect", "--format", "{{.State.StartedAt}}", name]));
+// What Docker says of one that never ended.
+const NEVER = "0001-01-01T00:00:00Z";
 // How long Docker left it ended before it started it again, in milliseconds.
 const waitOf = (name: string): number => {
   const both = "{{.State.FinishedAt}} {{.State.StartedAt}}";
   const [ended = "", started = ""] = must(
     docker(["inspect", "--format", both, name])
   ).split(" ");
-  return Date.parse(started) - Date.parse(ended);
+  return ended === NEVER ? 0 : Date.parse(started) - Date.parse(ended);
 };
 // How many times Docker started it again, and whether it was out of memory.
 const countOf = (name: string): string =>
@@ -506,12 +508,11 @@ const outlived = async (
     return ran?.stdout;
   };
   await sh("other", "echo mine > /work/kept");
-  // The link ended each way out once, before its first environment.
-  const counts = { "end-1": 0, "end-2": 0, link: 0, "out-1": 1, "out-2": 1 };
-  const all = Object.keys(counts).map(container);
-  expect(all.map(countOf)).toStrictEqual(
-    Object.values(counts).map((times) => `${times} false`)
-  );
+  const all = [...ENDERS, "link", ...OUTS].map(container);
+  const counts = all.map(countOf);
+  // The link ended each way out before its first environment: once, or not at
+  // all when that one had yet to start, and so was new.
+  expect(counts.join(",")).toMatch(/^(?:0 false,){3}[01] false,[01] false$/u);
   const starts = all.map(startOf);
   const attacked = sh("net", `python3 -c ${quoted(attack(does))}`);
   const until = Date.now() + 20_000;
@@ -524,9 +525,7 @@ const outlived = async (
   }
   await attacked;
   // Both environments are open still.
-  expect(all.map(countOf)).toStrictEqual(
-    Object.values(counts).map((times) => `${times} false`)
-  );
+  expect(all.map(countOf)).toStrictEqual(counts);
   expect(all.map(startOf)).toStrictEqual(starts);
   const took = ["link", ...OUTS].map((service) => {
     const name = `${PROJECT}-${service}-1`;
@@ -1721,6 +1720,7 @@ ${then}`
 
     it("have their way out back in less than a second, however little each lasts", async () => {
       await served(async (line) => {
+        const starts = new Set<string>();
         const waits: number[] = [];
         // Docker's own wait would be past a second by the fifth of a box.
         for (let n = 0; n < 16; n += 1) {
@@ -1734,6 +1734,7 @@ ${then}`
           );
           // oxlint-disable-next-line no-await-in-loop -- as above
           const at = await boxOf(line, env);
+          starts.add(startOf(outOf(at)));
           waits.push(waitOf(outOf(at)));
           // oxlint-disable-next-line no-await-in-loop -- as above
           await expect(sh(line, env, fetches)).resolves.toBe(fetched);
@@ -1748,7 +1749,8 @@ ${then}`
             must(docker(["restart", "--time", "0", container("link")]));
           }
         }
-        expect(waits).toHaveLength(16);
+        // Another for each, whatever Docker says of how the one before ended.
+        expect(starts.size).toBe(16);
         expect(Math.max(...waits)).toBeLessThan(1000);
       }, true);
     }, 400_000);
