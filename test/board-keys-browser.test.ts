@@ -171,6 +171,41 @@ const saysWhy = async (page: Page): Promise<void> => {
     .poll(async () => await page.evaluate(() => window.board?.said()))
     .toStrictEqual(["Not now"]);
 };
+// Whether the start button of the to-do takes a press, as a screen reader is told.
+const startIs = async (page: Page, how: "off" | "on"): Promise<void> => {
+  await page
+    .locator(WATER)
+    .getByRole("button", { disabled: how === "off", name: "Start" })
+    .waitFor();
+};
+const isOnStart = async (page: Page): Promise<void> => {
+  await expect
+    .poll(
+      async () =>
+        await page
+          .locator(`${WATER} .bd-go`)
+          .evaluate((button) => button === document.activeElement)
+    )
+    .toBe(true);
+};
+// Whether what is around the to-do has further down to go, for Space to take it there.
+const canScroll = async (page: Page): Promise<boolean> =>
+  await page.locator(WATER).evaluate((card) => {
+    for (let el = card.parentElement; el; el = el.parentElement) {
+      const scrolls =
+        el === document.scrollingElement ||
+        /auto|scroll/u.test(getComputedStyle(el).overflowY);
+      if (scrolls && el.scrollHeight - el.scrollTop > el.clientHeight + 10) {
+        return true;
+      }
+    }
+    return false;
+  });
+// How far down each part of the page is.
+const scrolled = async (page: Page): Promise<number[]> =>
+  await page.evaluate(() =>
+    [...document.querySelectorAll("*")].map((el) => el.scrollTop)
+  );
 const noOneOn = async (page: Page): Promise<void> => {
   await page.evaluate(() => {
     window.board?.free("water");
@@ -558,8 +593,7 @@ describe.skipIf(!browser)("the keys of the board", () => {
         .poll(async () => await told(page))
         .toStrictEqual(["start water"]);
       // On again once the refusal is back. Until then, S asks for nothing.
-      await page.waitForSelector('[data-card="t:water"] .bd-go:enabled');
-      // Off meanwhile, the button lost the keyboard to nothing else.
+      await startIs(page, "on");
       await isOn(page, "t:water");
       await press(page, "s");
       await expect
@@ -576,13 +610,13 @@ describe.skipIf(!browser)("the keys of the board", () => {
           window.board?.refuse("Not now");
         });
         await go(page);
-        await page.waitForSelector(`${WATER} .bd-go:disabled`);
+        await startIs(page, "off");
         await expect(panel(page)).resolves.toBeNull();
         await page.evaluate(() => {
           window.board?.letGo();
         });
         await saysWhy(page);
-        await page.waitForSelector(`${WATER} .bd-go:enabled`);
+        await startIs(page, "on");
         await expect(told(page)).resolves.toStrictEqual(["start water"]);
         await expect(panel(page)).resolves.toBeNull();
         await isOn(page, "t:water");
@@ -607,13 +641,13 @@ describe.skipIf(!browser)("the keys of the board", () => {
           window.board?.refuse("Not now");
         });
         await page.locator(`${WATER} .bd-go kbd`).dblclick();
-        await page.waitForSelector(`${WATER} .bd-go:disabled`);
+        await startIs(page, "off");
         await settle(page);
         await expect(panel(page)).resolves.toBeNull();
         await page.evaluate(() => {
           window.board?.letGo();
         });
-        await page.waitForSelector(`${WATER} .bd-go:enabled`);
+        await startIs(page, "on");
         await settle(page);
         await expect(told(page)).resolves.toStrictEqual(["start water"]);
         await expect(panel(page)).resolves.toBeNull();
@@ -660,10 +694,202 @@ describe.skipIf(!browser)("the keys of the board", () => {
         await expect(told(page)).resolves.toStrictEqual(["start water"]);
         await press(page, "Escape");
         await expect.poll(async () => await panel(page)).toBeNull();
+        // The keyboard is on what was pressed last, and so is the mark.
+        await isOn(page, "t:water");
+      });
+    });
+
+    it.each(["Enter", "Space"])(
+      "tries again with %s once the start was refused",
+      async (key) => {
+        await visit("pg", async (page) => {
+          await page.evaluate(() => {
+            window.board?.refuse("Not now");
+          });
+          await tabTo(page, "t:water");
+          await press(page, "Tab", key);
+          await saysWhy(page);
+          await startIs(page, "on");
+          await isOnStart(page);
+          await page.evaluate(() => {
+            window.board?.refuse();
+          });
+          await press(page, key);
+          await expect
+            .poll(async () => await page.evaluate(() => window.board?.view()))
+            .toBe("conversation");
+          await expect(told(page)).resolves.toStrictEqual([
+            "start water",
+            "start water",
+          ]);
+        });
+      }
+    );
+
+    it("does nothing more while the answer is on the way", async () => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.hold();
+          window.board?.refuse("Not now");
+        });
+        await tabTo(page, "t:water");
+        await press(page, "Tab", "Enter");
+        await startIs(page, "off");
+        await press(page, "Enter", "Space", "Enter");
+        await settle(page);
+        await expect(panel(page)).resolves.toBeNull();
+        await isOnStart(page);
+        await page.evaluate(() => {
+          window.board?.letGo();
+        });
+        await saysWhy(page);
+        await startIs(page, "on");
+        await settle(page);
+        await expect(told(page)).resolves.toStrictEqual(["start water"]);
+        await expect(panel(page)).resolves.toBeNull();
+      });
+    });
+
+    it("starts once with Enter held down, also past the refusal", async () => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.hold();
+          window.board?.refuse("Not now");
+        });
+        await tabTo(page, "t:water");
+        await press(page, "Tab");
+        await page.keyboard.down("Enter");
+        await startIs(page, "off");
+        await page.keyboard.down("Enter");
+        await page.evaluate(() => {
+          window.board?.letGo();
+        });
+        await saysWhy(page);
+        await startIs(page, "on");
+        await page.keyboard.down("Enter");
+        await page.keyboard.down("Enter");
+        await settle(page);
+        await page.keyboard.up("Enter");
+        await settle(page);
+        await expect(told(page)).resolves.toStrictEqual(["start water"]);
+        await expect(panel(page)).resolves.toBeNull();
+        // Let go, it is a key like any other.
+        await press(page, "Enter");
+        await expect
+          .poll(async () => await told(page))
+          .toStrictEqual(["start water", "start water"]);
+      });
+    });
+
+    it("starts once with Space held down, as it is let go", async () => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.refuse("Not now");
+        });
+        await tabTo(page, "t:water");
+        await press(page, "Tab");
+        await page.keyboard.down("Space");
+        await page.keyboard.down("Space");
+        await settle(page);
+        await expect(told(page)).resolves.toStrictEqual([]);
+        await page.keyboard.up("Space");
+        await saysWhy(page);
+        await settle(page);
+        await expect(told(page)).resolves.toStrictEqual(["start water"]);
+        await expect(panel(page)).resolves.toBeNull();
+      });
+    });
+
+    it("leaves S, the arrows and Esc to its card after a refusal", async () => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.refuse("Not now");
+        });
+        await page.locator('[data-card="t:buy"] .bd-c-title').click();
+        await expect.poll(async () => await panel(page)).toBe("To do: buy");
+        await tabTo(page, "t:water");
+        await press(page, "Tab", "Enter");
+        await saysWhy(page);
+        await startIs(page, "on");
+        await press(page, "Escape");
+        await expect.poll(async () => await panel(page)).toBeNull();
+        await isOn(page, "t:water");
+        await press(page, "s");
+        await expect
+          .poll(async () => await told(page))
+          .toStrictEqual(["start water", "start water"]);
+        await startIs(page, "on");
+        await press(page, "ArrowUp");
         await isOn(page, "t:buy");
       });
     });
+
+    it("doesn't call back who went to another card meanwhile", async () => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.hold();
+          window.board?.refuse("Not now");
+        });
+        await tabTo(page, "t:water");
+        await press(page, "Tab", "Enter");
+        await startIs(page, "off");
+        await press(page, "ArrowUp");
+        await isOn(page, "t:buy");
+        await page.evaluate(() => {
+          window.board?.letGo();
+        });
+        await saysWhy(page);
+        await startIs(page, "on");
+        await settle(page);
+        await isOn(page, "t:buy");
+        await expect(told(page)).resolves.toStrictEqual(["start water"]);
+      });
+    });
+
+    it("leaves the keyboard on no card once the to-do started", async () => {
+      await visit("", async (page) => {
+        await tabTo(page, "t:water");
+        await press(page, "Tab", "Enter");
+        await expect
+          .poll(async () => await column(page, "t:water"))
+          .toBeUndefined();
+        await isNowhere(page);
+        await doNothing(page);
+        await expect(told(page)).resolves.toStrictEqual(["start water"]);
+      });
+    });
   });
+
+  it.each(["", "pg"])(
+    "open a to-do with Space, once, and hold the page still (%s)",
+    async (search) => {
+      await visit(search, async (page) => {
+        // Too low for the board, so that the page has where to go.
+        await page.setViewportSize({ height: 260, width: 1400 });
+        await tabTo(page, "t:water");
+        await settle(page);
+        await expect(canScroll(page)).resolves.toBeTruthy();
+        const before = await scrolled(page);
+        await page.keyboard.down("Space");
+        await expect.poll(async () => await panel(page)).toBe("To do: water");
+        await press(page, "Escape");
+        await expect.poll(async () => await panel(page)).toBeNull();
+        await isOn(page, "t:water");
+        // Still held down, it opens it no second time.
+        await page.keyboard.down("Space");
+        await page.keyboard.down("Space");
+        await settle(page);
+        await page.keyboard.up("Space");
+        await settle(page);
+        await expect(panel(page)).resolves.toBeNull();
+        await expect(scrolled(page)).resolves.toStrictEqual(before);
+        await expect(told(page)).resolves.toStrictEqual([]);
+        // Let go, it is a key like any other.
+        await press(page, "Space");
+        await expect.poll(async () => await panel(page)).toBe("To do: water");
+      });
+    }
+  );
 
   it("open on PostgreSQL what Tab got to, and answer nothing there", async () => {
     await visit("pg", async (page) => {

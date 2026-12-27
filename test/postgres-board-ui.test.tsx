@@ -281,8 +281,8 @@ describe('the board on PostgreSQL', () => {
     await press('s')
     await click(startButtons()[0]!)
     expect(of('startTask')).toEqual([{ id: 't1' }])
-    expect(startButtons()[0]!.disabled).toBe(true)
-    // Off by now, the button doesn't hold in every browser a click on its letter, which the card hears.
+    expect(startButtons()[0]!.getAttribute('aria-disabled')).toBe('true')
+    // Nor does a click on its letter open the card.
     await click(startButtons()[0]!.querySelector('kbd')!)
     expect(panel()).toBeNull()
     await act(async () => answer({ conversationId: 'dm-desk' }))
@@ -327,7 +327,7 @@ describe('the board on PostgreSQL', () => {
     expect(state().view).toEqual({ kind: 'board' })
     expect(card('t1')).not.toBeNull()
     expect(panel()).toBeNull()
-    expect(startButtons()[0]!.disabled).toBe(false)
+    expect(startButtons()[0]!.getAttribute('aria-disabled')).toBeNull()
   })
 
   it('keeps an edited to-do open with its words when they could not be saved', async () => {
