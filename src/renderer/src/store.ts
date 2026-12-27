@@ -632,18 +632,22 @@ export const openingRevision = (): number => historyOpening
 const withdrawn = (id: string): boolean => removedAt.has(id) && !state.conversations.some(c => c.id === id)
 
 // Older messages, a page at a time as the scroll gets there, or back to `through` (a message to show). Whether they
-// came: with no answer, what is further back is not known.
-const loadingOlder = new Map<string, Promise<boolean>>()
-export function loadOlder(conversationId: string, through?: string): Promise<boolean> {
+// came: with no answer, what is further back is not known. `reopening`: `through` is only where the person stopped, and
+// nothing comes when it is too far back ('far').
+const loadingOlder = new Map<string, Promise<boolean | 'far'>>()
+export function loadOlder(conversationId: string, through?: string, reopening = false): Promise<boolean | 'far'> {
   const read = conversationRevision(conversationId)
   const busy = loadingOlder.get(conversationId)
-  if (busy) return through ? busy.then(() => read === conversationRevision(conversationId) && loadOlder(conversationId, through)) : busy
+  if (busy) return through ? busy.then(() => read === conversationRevision(conversationId) && loadOlder(conversationId, through, reopening)) : busy
   const before = state.history[conversationId]
   if (!before) return Promise.resolve(true)
   const started = historyClock
-  const p = call('olderMessages', { conversationId, before, ...(through ? { through } : {}) })
-    .then(({ messages: page, since }) => {
+  const p = call('olderMessages', { conversationId, before, ...(through ? { through } : {}), ...(reopening ? { reopening } : {}) })
+    .then(({ messages: page, since, far }) => {
       if (read !== conversationRevision(conversationId)) return false
+      if (far) {
+        return 'far' as const
+      }
       const messages = asReacted(asChanged(page, started), started)
       set((s) => {
         const { [conversationId]: _was, ...history } = s.history

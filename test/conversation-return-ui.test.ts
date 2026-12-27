@@ -284,6 +284,48 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     });
   });
 
+  it("opens at the end when the place is too far back, and keeps it until the person goes elsewhere", async () => {
+    await visit("web&most=150", async (page) => {
+      const place = { [RAVEN]: { "chat/long": { id: "long-5" } } };
+      await readUpTo(page, "long-5");
+      await open(page, "other");
+      await restart(page);
+      await arrive(page, 260);
+      await expect.poll(async () => await unread(page)).toBe(1);
+      await open(page, "long");
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: 0 });
+      await page.waitForSelector('.messages > [data-id="long-260"]');
+      // Asked for once, and nothing came of it. What is new counts as read, as on any opening.
+      await expect(asked(page)).resolves.toStrictEqual(["long-5"]);
+      await expect(
+        page.evaluate(() => window.talk?.has("long-5"))
+      ).resolves.toBeFalsy();
+      await expect.poll(async () => await unread(page)).toBe(0);
+      // What comes is followed, and opening at the end is not having read up to there.
+      await arrive(page, 261);
+      await page.waitForSelector('.messages > [data-id="long-261"]');
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: 0 });
+      await open(page, "other");
+      await expect(kept(page)).resolves.toMatchObject(place);
+      await restart(page);
+      await open(page, "long");
+      await expect.poll(async () => await asked(page)).toHaveLength(1);
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: 0 });
+      // Further up, still page by page.
+      await readUpTo(page, "long-140");
+      await open(page, "other");
+      await expect(kept(page)).resolves.toMatchObject({
+        [RAVEN]: { "chat/long": { id: "long-140" } },
+      });
+    });
+  });
+
   it("passes over a note the conversation leaves out", async () => {
     await visit("note=236", async (page) => {
       await readUpTo(page, "long-235");

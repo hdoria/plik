@@ -15,6 +15,7 @@ import {
   useStore,
 } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
+import { REOPEN_MOST } from "../../src/shared/reading-places";
 import type {
   CoreEvent,
   Params,
@@ -133,7 +134,9 @@ const isShown = (id: string): boolean => {
   return view?.kind === "conversation" && view.id === id;
 };
 
-// As the core reads them (Db.messagesBefore): a page, or all of them back to a message that is there.
+// How many messages back a conversation still goes to where it was left.
+const most = Number(query.get("most") ?? REOPEN_MOST);
+// As the core reads them: a page, or all of them back to a message that is there, unless it is too far to reopen on.
 const olderMessages = (p: Params<"olderMessages">): Result<"olderMessages"> => {
   asks.push(p.through ?? "page");
   const before = here(p.conversationId).filter(
@@ -143,6 +146,10 @@ const olderMessages = (p: Params<"olderMessages">): Result<"olderMessages"> => {
   const messages = through
     ? before.filter((m) => m.at >= through.at)
     : before.slice(-PAGE);
+  const reopens = p.reopening === true && through !== undefined;
+  if (reopens && messages.length > Math.max(PAGE, most)) {
+    return { far: true, messages: [], since: p.before };
+  }
   const oldest = messages[0]?.at ?? p.before;
   return {
     messages,
