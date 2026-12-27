@@ -142,6 +142,14 @@ const press = async (
   const el = seenAt(place.clientX, place.clientY)!;
   await click(el, finger(el, after, place, pointer));
 };
+// Beside a button: the press is of what is around it, and Safari gives the click to
+// the button.
+const pressBeside = async (row: number, after: number): Promise<void> => {
+  const place = { ...placeOf(row), clientY: row * ROW + HEIGHT + 2 };
+  expect(seenAt(place.clientX, place.clientY)).toBeNull();
+  const says = finger(document.querySelector("#root")!, after, place);
+  await click(rows(null)[row]!, says);
+};
 const ids = (): string[] => answered.mock.calls.map(([id]) => id);
 
 beforeEach(() => {
@@ -170,6 +178,16 @@ describe("A double tap", () => {
   it("answers one that stays where it is", async () => {
     await show(<List leaves={false} />);
     await press(0, LATER);
+    await press(0, AGAIN);
+    expect(ids()).toStrictEqual(["a"]);
+  });
+
+  it.each([
+    { leaves: false, what: "one that stays" },
+    { leaves: true, what: "one that leaves" },
+  ])("answers $what once, with the first tap beside it", async ({ leaves }) => {
+    await show(<List leaves={leaves} />);
+    await pressBeside(0, LATER);
     await press(0, AGAIN);
     expect(ids()).toStrictEqual(["a"]);
   });

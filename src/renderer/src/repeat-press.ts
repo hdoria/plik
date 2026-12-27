@@ -5,8 +5,8 @@ const NEAR_PX = 40;
 // What moves less than this is still where it was: a button may go down a little
 // under the finger. What comes up to the place of another moves a row at least.
 const STILL_PX = 8;
-// The click of a tap comes to the page this soon after its press, also when the
-// page is busy: both wait in the same line.
+// The page hears the click of a tap this soon after its press, by its own clock:
+// when it is busy, the two wait for it together.
 const CLICKS_MS = 2000;
 
 type Place = Pick<MouseEvent, "clientX" | "clientY">;
@@ -39,37 +39,48 @@ const placeOf = (el: Element): Place => {
   return { clientX: left + width / 2, clientY: top + height / 2 };
 };
 
-// What the next press could fall on, and where each is. Only what is in sight: not
-// what a window covers, which may close with this press.
+// How far from the finger to look, both ways: to the end of its reach, in steps that
+// miss no button.
+const STEPS = [-40, -24, -8, 8, 24, 40];
+
+// What the next press could fall on, and where each is. Only what is in sight, not
+// what a window covers, which may close with this press. It looks around the finger
+// alone, as a long conversation has thousands of buttons.
 const reachedFrom = ({ clientX, clientY }: Place): Map<Element, Place> => {
   const reached = new Map<Element, Place>();
-  for (const el of document.querySelectorAll("button, input, label")) {
-    const { bottom, left, right, top } = el.getBoundingClientRect();
-    const across = Math.max(left - clientX, clientX - right, 0);
-    const down = Math.max(top - clientY, clientY - bottom, 0);
-    if (Math.hypot(across, down) <= NEAR_PX) {
-      const place = placeOf(el);
-      if (holds(el, document.elementFromPoint(place.clientX, place.clientY))) {
-        reached.set(el, place);
+  for (const across of STEPS) {
+    for (const down of STEPS) {
+      const el = document
+        .elementFromPoint(clientX + across, clientY + down)
+        ?.closest("button, input, label");
+      if (el && !reached.has(el)) {
+        reached.set(el, placeOf(el));
       }
     }
   }
   return reached;
 };
 
-// Whether a tap this soon and this near is still one of its own: on something else,
-// which was there to be read when the burst began and has not moved since. That is
-// how a person goes fast down a list whose rows are close to each other.
+// Whether a tap this soon and this near is still one of its own: from one thing to
+// another, which was there to be read when the burst began and has not moved since.
+// That is how a person goes fast down a list whose rows are close to each other.
+// The first has to be known: Safari gives a tap beside a button to that button, and
+// the press alone doesn't say to which.
 const isOnNext = (
   { began, reached }: Burst,
   target: EventTarget | null
-): boolean =>
-  [...reached].some(
-    ([el, place]) =>
-      holds(el, target) &&
-      !holds(el, began) &&
-      isWithin(STILL_PX, placeOf(el), place)
+): boolean => {
+  const from = [...reached.keys()].filter((el) => holds(el, began));
+  return (
+    from.length > 0 &&
+    [...reached].some(
+      ([el, place]) =>
+        holds(el, target) &&
+        !from.includes(el) &&
+        isWithin(STILL_PX, placeOf(el), place)
+    )
   );
+};
 
 const hear = (press: PointerEvent): void => {
   const { clientX, clientY, pointerType, target, timeStamp } = press;
@@ -98,8 +109,9 @@ if (typeof document !== "undefined") {
 }
 
 // Whether a click, as the page hears it, comes from a tap that goes on from the one
-// before. What presses for a person, as a screen reader or a spoken command, also
-// says it is a first click, and at the middle of the button, but with no press.
+// before. A screen reader or a spoken command may also say it is a first click, at
+// the middle of the button: with no press, it is not of the last tap, and with one,
+// it comes much later than a second tap.
 export const isTapAgain = (click: Place): boolean =>
   burst?.isTapAgain === true &&
   isWithin(NEAR_PX, burst, click) &&
