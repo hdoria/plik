@@ -22,6 +22,7 @@ interface RailButtonProps {
   /** It opens a menu, and whether that menu is open. */
   menuOpen?: boolean;
   onClick: (e: MouseEvent<HTMLButtonElement>) => void;
+  onMouseDown?: (e: MouseEvent<HTMLButtonElement>) => void;
 }
 
 export const RailButton = ({
@@ -37,6 +38,7 @@ export const RailButton = ({
   label,
   menuOpen,
   onClick,
+  onMouseDown,
 }: RailButtonProps): ReactNode => (
   <button
     aria-current={active ? current : undefined}
@@ -45,6 +47,7 @@ export const RailButton = ({
     className={`rail__item ${active ? "is-active" : ""} ${className}`}
     data-hub={hub}
     onClick={onClick}
+    onMouseDown={onMouseDown}
     type="button"
   >
     {children}

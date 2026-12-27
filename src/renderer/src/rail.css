@@ -112,6 +112,21 @@
 .rail__me {
   height: 36px;
 }
+/* Its menu starts with the same face, my name and the server beside it. */
+.menu__head.has-face {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  max-width: min(300px, calc(100vw - 28px));
+  overflow-wrap: anywhere;
+}
+.menu__head.has-face > .avatar {
+  grid-row: 1 / span 3;
+  align-self: center;
+}
+.menu__head.has-face > :not(.avatar) {
+  grid-column: 2;
+}
 /* With a mouse the name opens beside the icon; on a phone or a tablet, which have no hover, it sits
    under it. */
 @media (min-width: 761px) and (hover: hover) {

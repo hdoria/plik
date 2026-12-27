@@ -14,24 +14,22 @@ import { serves } from "../served";
 import {
   docsWaitingCount,
   inboxCount,
-  initials,
   noticesToRead,
   navigate,
   openDialog,
   pendingApprovals,
   peoplePageServed,
-  setTab,
   shortcut,
   teamMode,
   updateSettings,
   useStore,
-  youPerson,
 } from "../store";
 import { useDesktopLayout } from "./DesktopBar";
 import { ContextMenu } from "./Dialogs";
 import type { MenuItem, MenuState } from "./Dialogs";
 import { Glyph, hubOf, hubTab, openHub, useHubTabs } from "./Hubs";
 import type { HubId } from "./Hubs";
+import { MeButton } from "./MeButton";
 import { useSidebarParts } from "./Missions";
 import { NoticesButton } from "./Notices";
 import { RailButton } from "./RailButton";
@@ -45,7 +43,7 @@ import {
 } from "./sidebar-top";
 import type { TopItem } from "./sidebar-top";
 import { markStoreSeen, storeSeen } from "./store/seen";
-import { Icon, MeAvatar } from "./ui";
+import { Icon } from "./ui";
 
 // The Tuca heads the agents' list instead.
 type RailItem = Exclude<TopItem, "tuca">;
@@ -255,35 +253,6 @@ const SettingsButton = (): ReactNode => {
       }}
     >
       <Icon name="gear" size={GLYPH} />
-    </RailButton>
-  );
-};
-
-// Whose window this is. Alone on a computer there is no one to tell apart. My
-// name and picture are in Settings, or on the people's page where the settings
-// aren't served.
-const MeButton = (): ReactNode => {
-  const me = useStore(youPerson);
-  const team = useStore(teamMode);
-  const settings = serves("updateSettings");
-  if (!me || !team || !(settings || peoplePageServed())) {
-    return null;
-  }
-  return (
-    <RailButton
-      className="rail__me"
-      hint={L("ui.rail.yourProfile")}
-      label={me.name}
-      onClick={() => {
-        if (settings) {
-          setTab("settings", "pessoas");
-          navigate({ kind: "settings" });
-        } else {
-          navigate({ kind: "people" });
-        }
-      }}
-    >
-      <MeAvatar initials={initials(me.name)} picture={me.picture} size={28} />
     </RailButton>
   );
 };

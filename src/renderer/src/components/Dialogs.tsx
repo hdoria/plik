@@ -870,9 +870,9 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
 
 // `checked`: an on/off item, ticked while on.
 export type MenuItem = { label: string; icon?: IconName; danger?: boolean; checked?: boolean; onClick: () => void } | 'separator'
-// `head`: a few lines over the items, saying what they act on (an invite: whom for, when it was sent).
+// `head`: a few lines over the items, saying what they act on (an invite: whom for, when it was sent), and whose face.
 // `from`: the button that opened it. The keyboard goes into the menu, and back to that button when it closes.
-export type MenuState = { x: number; y: number; items: MenuItem[]; head?: { title: string; lines: string[] }; from?: HTMLElement } | null
+export type MenuState = { x: number; y: number; items: MenuItem[]; head?: { title: string; lines: string[]; picture?: ReactNode }; from?: HTMLElement } | null
 
 export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () => void }): ReactNode {
   const ref = useRef<HTMLDivElement>(null)
@@ -928,9 +928,10 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
     }
   }
   return (
-    <div ref={ref} className="menu" role="menu" style={{ left: pos?.x ?? menu.x, top: pos?.y ?? menu.y }} onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKeyDown}>
+    <div ref={ref} className="menu" role="menu" aria-label={menu.head === undefined ? undefined : [menu.head.title, ...menu.head.lines].join(', ')} style={{ left: pos?.x ?? menu.x, top: pos?.y ?? menu.y }} onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKeyDown}>
       {menu.head && (
-        <div className="menu__head">
+        <div className={`menu__head ${menu.head.picture === undefined ? '' : 'has-face'}`}>
+          {menu.head.picture}
           <strong>{menu.head.title}</strong>
           {menu.head.lines.map((l, i) => (
             <span key={i} className="muted small">
