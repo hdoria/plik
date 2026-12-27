@@ -18,6 +18,7 @@
     "types": ["node"]
   },
   "include": [
+    "config",
     "src",
     "ops",
     "test",

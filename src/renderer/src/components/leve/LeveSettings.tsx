@@ -10,6 +10,7 @@ import { windowNow } from '../../../../shared/quota-window'
 import { windowless, amAdmin, amOwner, browserSessions, isPersonal, myAccountOn, navigate, setMyName, setViewMode, sharesConnectors, teamMode, toast, updateSettings, useStore, vaultLogins, youPerson } from '../../store'
 import { useMyDevices } from '../../use-my-devices'
 import { radioKeys } from '../../radio-keys'
+import { canSignOut, signOutHere } from '../../sign-out-here'
 import { message as errorText } from '../Invite'
 import { Toggle } from '../Pages'
 import { UsageToggle } from '../UsageSetting'
@@ -470,6 +471,7 @@ function TeamSettings(): ReactNode {
         {!admin && <Row icon="key" color="#6e6e73" title={L('ui.leve.leveSettings.savedLogins')} sub={L('ui.leve.leveSettings.yoursSoTheTeamSignsInToSites')} right={logins?.mine ? <span className="lv-set__value">{logins.mine}</span> : undefined} onClick={openLogins} />}
         <SignedInRow />
         <Row icon="layers" color="var(--text)" title={L('ui.leve.leveSettings.howItLooks')} sub={L('ui.leve.leveSettings.simpleWithoutTheTechnical')} right={<span className="lv-set__value">{L('ui.leve.leveSettings.simple')}</span>} onClick={() => setAsk(true)} />
+        {canSignOut() && <Row icon="exit" color="#48484d" title={L('ui.account.signOut2')} sub={L('ui.signOut.onlyThisDevice')} onClick={signOutHere} />}
       </TeamGroup>
 
       {admin && (

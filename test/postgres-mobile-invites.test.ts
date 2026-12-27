@@ -117,6 +117,28 @@ describe.skipIf(!builtServerReady)("the invites on a phone", () => {
     await expect(people.inviteOpen(renewed?.code ?? "")).resolves.toBeTruthy();
   }, 60_000);
 
+  it("with only the answer lost, the list says that it is cancelled", async () => {
+    const { code } = await admin.createInvite(ownerId, {
+      name: "Lia",
+      role: "member",
+    });
+    const desk = new app.InviteDesk(
+      {
+        request: async (method, params) => {
+          const answer = await store.request(method, params);
+          if (method === "revokeInvite") {
+            throw Object.assign(new Error("lost"), { offline: true });
+          }
+          return answer;
+        },
+      },
+      server.url
+    );
+    await desk.read();
+    await expect(desk.revoke(listed(desk, "Lia"))).resolves.toBe("done");
+    await expect(people.inviteOpen(code)).resolves.toBeFalsy();
+  }, 60_000);
+
   it("cancelled again after the answer was lost, it only says that it is closed", async () => {
     await admin.createInvite(ownerId, { name: "Davi", role: "member" });
     let asked = 0;
@@ -137,8 +159,7 @@ describe.skipIf(!builtServerReady)("the invites on a phone", () => {
       server.url
     );
     await desk.read();
-    await expect(desk.revoke(listed(desk, "Davi"))).rejects.toThrow("lost");
-    await desk.read();
+    await expect(desk.revoke(listed(desk, "Davi"))).resolves.toBe("unsure");
     await expect(desk.revoke(listed(desk, "Davi"))).resolves.toBe("closed");
     expect(desk.list?.map((invite) => invite.name)).not.toContain("Davi");
   }, 60_000);

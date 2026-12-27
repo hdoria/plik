@@ -289,6 +289,78 @@ describe('InviteDeskTests', () => {
     expect(server.methods).toEqual(['openInvites', 'openInvites', 'revokeInvite', 'openInvites'])
   })
 
+  describe.each(DOUBTS)('cancelling, and %s', (_, lost) => {
+    /** Cancels A, and the answer is lost: what comes next is the list that says what became of it. */
+    const canceled = async () => {
+      const { server, desk } = await opened('A', 'B')
+      const work = desk.revoke(at(desk, 'A'))
+      server.last('openInvites').ok([row('A'), row('B')])
+      await settled()
+      server.last('revokeInvite').fail(lost)
+      await settled()
+      expect([server.methods.at(-1), desk.holds('A')]).toEqual(['openInvites', true])
+      return { server, desk, work }
+    }
+
+    test('off the list, it is cancelled: nothing more is said, and nothing more is asked', async () => {
+      const { server, desk, work } = await canceled()
+      const a = at(desk, 'A')
+      server.last('openInvites').ok([row('B')])
+      expect(await work).toBe('done')
+      const asked = server.asked.length
+      expect(await desk.revoke(a)).toBe('done') // a tap on what was still drawn
+      expect([server.asked.length, desk.holds('A')]).toEqual([asked, false])
+    })
+
+    test('still on the list, no one knows, and it can be cancelled again', async () => {
+      const { server, desk, work } = await canceled()
+      server.last('openInvites').ok([row('A'), row('B')]) // the server may still be at it
+      expect(await work).toBe('unsure')
+      expect(desk.holds('A')).toBe(false)
+      const again = desk.revoke(at(desk, 'A'))
+      server.last('openInvites').ok([row('A'), row('B')])
+      await settled()
+      server.last('revokeInvite').fail(lost)
+      await settled()
+      server.last('openInvites').fail(lost)
+      expect(await again).toBe('unsure')
+    })
+
+    test.each([['lost too', no(true)], ['refused', no(false, 'not-allowed')]])('with the list %s, no one knows, and it is no refusal', async (_, why) => {
+      const { server, desk, work } = await canceled()
+      server.last('openInvites').fail(why)
+      expect(await work).toBe('unsure')
+      expect([desk.lost, desk.holds('A')]).toEqual([true, true]) // until a list comes
+    })
+
+    test('news of it came before the answer was lost: it is cancelled, even with the next list lost', async () => {
+      const { server, desk } = await opened('A')
+      const work = desk.revoke(at(desk, 'A'))
+      server.last('openInvites').ok([row('A')])
+      await settled()
+      const news = desk.read()
+      server.last('openInvites').ok([])
+      await news
+      server.last('revokeInvite').fail(lost)
+      await settled()
+      server.last('openInvites').fail(no(true))
+      expect(await work).toBe('done')
+    })
+
+    test('off the list with a new one there, which may be its other link: that is said', async () => {
+      const { server, work } = await canceled()
+      server.last('openInvites').ok([row('A2'), row('B')])
+      expect(await work).toBe('closed')
+    })
+
+    test('signed out before the list comes, nothing is said', async () => {
+      const { server, desk, work } = await canceled()
+      desk.close()
+      server.last('openInvites').ok([])
+      expect(await work).toBeNull()
+    })
+  })
+
   describe.each(DOUBTS)('after %s', (_why, lost) => test.each([
     ['the list', async (server: Server) => server.last('openInvites').ok([])],
     [
@@ -307,9 +379,9 @@ describe('InviteDeskTests', () => {
     server.last('openInvites').ok([row('A')])
     await settled()
     server.last('revokeInvite').fail(lost)
-    await expect(first).rejects.toThrow('não')
-    server.last('openInvites').ok([row('A')]) // the server hadn't got to it yet
     await settled()
+    server.last('openInvites').ok([row('A')]) // the server hadn't got to it yet
+    expect(await first).toBe('unsure')
     const again = desk.revoke(at(desk, 'A'))
     await closed(server)
     expect(await again).toBe('closed')

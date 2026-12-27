@@ -64,6 +64,10 @@ export const inviteLink = (origin: string, invite: string): string | undefined =
   return parsePairing(url) ? url : undefined
 }
 
+// The same as the link anyone may open: the one the page copies and the one the invite's email carries. `address`: the
+// one people open, with its folder.
+export const invitePageLink = (address: string, invite: string): string => `${address.replace(/\/+$/u, '')}/?invite=${encodeURIComponent(invite)}`
+
 // A one-time code as links: the one the desktop app opens, a phone's, and the browser's. The apps reach no server in a
 // folder of an address, so that one has only the browser's.
 export interface PairingLinks {

@@ -37,6 +37,51 @@ the entry to who signed the app: a build signed by someone else asks for permiss
 
 From the code (`npm run dev`), the data folder is `PopOS Dev`, and the app doesn't take links from the system.
 
+### A company's own app
+
+`POPOS_APP` makes a build the company's own app instead of PopOS. It names a folder kept outside this repository:
+
+```
+POPOS_APP/
+  app.json
+  icon.png    square PNG, 512 px or more (1024 is best), drawn with the margins the system expects
+  tray.png    optional, the picture in the menu bar or tray, 36 px or more; without it, icon.png
+  icons/      optional, for Linux: the icon in each size, named like build/icons; without it, icon.png alone
+```
+
+```json
+{
+  "displayName": "Acme Works",
+  "shortName": "Acme",
+  "server": "https://agents.acme.example",
+  "appId": "com.acme.works.desktop",
+  "name": "Acme Works",
+  "executable": "acme-works"
+}
+```
+
+Every field is required. `displayName`, `shortName` and `server` are the ones of `config/product.json`. `appId`, `name`
+and `executable` are the ones of `config/identity.json`: choose them once, since an installed app loses its servers when
+they change. A wrong field, an id or name of PopOS's or Tucano's, or a name Windows keeps for itself (such as `CON`) stops the
+build.
+
+```sh
+POPOS_APP=~/acme-app sh scripts/release.sh --no-publish   # A signed and notarized .dmg
+```
+
+The files go to `~/Library/Caches/popos/release-<executable>`. The script never publishes them. The app is signed with
+the certificate of whoever builds it, and macOS shows that name. The server keeps its own brand
+([branding.md](branding.md#a-companys-brand)): this one is only what the computer shows.
+
+The bundles and the package come from two commands (`npm run build`, then `electron-builder`), and `POPOS_APP` must be
+set for both. The scripts do that. By hand, `export` it first: packaging stops when the bundles are another app's.
+
+The app installs and opens beside PopOS, with servers and keys of its own. The links stay `popos://`, because the server
+writes them and doesn't know which app a person has. On a computer with both, the system gives a link to one of them,
+usually the last one opened. If the wrong app comes up with a connection link, paste the link in the right one. A
+[service's sign-in](#connecting-a-service) can't be pasted: quit the other app, open the right one again and start the
+sign-in over.
+
 ## Packages
 
 The macOS, Linux and Windows installers omit the [server-side WhatsApp connector](postgres-whatsapp.md).
@@ -64,7 +109,8 @@ Main takes the first of these that has one:
 1. `desktop.json` in the data folder: `{ "server": "https://popos.example.com" }`. For whoever installs the app on a
    company's computers.
 2. `POPOS_SERVER` when the app is built: `POPOS_SERVER=https://popos.example.com npm run build`.
-3. `server` in `config/product.json`, empty in this repository.
+3. `server` in the `app.json` of [a company's own app](#a-companys-own-app).
+4. `server` in `config/product.json`, empty in this repository.
 
 With none, the page asks for the address and checks that a PopOS answers there. **Use another address** is always one
 click away. Only https is accepted, or http on loopback. A wrong address stops the build, and one in `desktop.json` is

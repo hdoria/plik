@@ -31,6 +31,22 @@ The SQLite core uses the hash itself as the device id. PostgreSQL does not.
   has the focus leaves the list, the focus goes to the next device's row, or the one before, or the text above the list.
   None of them is a button, so an Enter pressed again disconnects nothing. The Leve does the same (`use-row-focus.ts`).
 
+## Signing out from your picture
+
+Your picture, at the foot of the left column, opens a menu with your name, the server you are on, **Your profile** and
+**Sign out** (`MeButton.tsx`, `sign-out-here.ts`). The Leve has the same action in its settings, under **You**.
+
+- It takes out the device the page is on, with `myDevices` and `removeDevice`, and is offered only while the server answers
+  both. `POST /sign-out` isn't used here: no server says whether it answers it, and it makes the browser stop being a known one.
+- It asks first, and a second click while it runs asks the server nothing more.
+- Once the server says the device is out, what was written and not sent leaves the tab, and the page loads again, now as the
+  way in.
+- When it fails, the page says why and stays. When the answer is lost, it says that the server didn't confirm. If the device
+  is out after all, the page finds out as in any disconnection and goes to the way in.
+- In the desktop app, the server stays in the list and shows its way in. Signing in there keeps the new key
+  ([Reconnecting, switching and disconnecting](desktop-client.md#reconnecting-switching-and-disconnecting)). The other
+  servers have keys of their own and don't change.
+
 ## What disconnecting does
 
 1. One transaction: the person row is held (`FOR SHARE`), the key moves from `person_keys` to `revoked_keys` (hash,
@@ -110,6 +126,8 @@ folder isn't changed: it gets the cookie's new name, and goes on in every browse
 - `test/postgres-devices-ui.test.tsx`: the card on the people page, and where the focus goes when a device leaves.
 - `test/people-cards-retry-ui.test.tsx` and `test/leve-devices-retry-ui.test.tsx`: the list when an answer is lost, on the
   people page and in the Leve. The second also covers the focus in the Leve.
+- `test/sign-out-menu-ui.test.tsx`: the menu of your picture and signing out from it and from the Leve.
+  `test/postgres-web-sign-out-ui.test.ts` does it in Chromium on the built server (`POSTGRES_PROOF=1`).
 - `test/folder-key.test.ts`: the change of key, with a browser's cookies and without a database.
   `test/postgres-folder-key.test.ts` checks the database's side on PostgreSQL, and `test/postgres-web-server.test.ts`
   moves a whole server.

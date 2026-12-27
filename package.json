@@ -93,7 +93,7 @@
     "yaml": "^2.9.1"
   },
   "build": {
-    "extends": "./config/electron-builder.product.cjs",
+    "extends": "./config/electron-builder.product.ts",
     "toolsets": {
       "appimage": "1.0.3"
     },
@@ -110,7 +110,6 @@
         "dir"
       ],
       "category": "public.app-category.productivity",
-      "icon": "build/icon.icns",
       "hardenedRuntime": true,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
@@ -119,8 +118,7 @@
     "win": {
       "target": [
         "nsis"
-      ],
-      "icon": "build/icon.png"
+      ]
     },
     "nsis": {
       "oneClick": true,
@@ -143,28 +141,13 @@
           ]
         }
       ],
-      "category": "Utility",
-      "icon": "build/icons"
+      "category": "Utility"
     },
     "deb": {
       "recommends": [
         "gnome-keyring"
       ]
-    },
-    "extraResources": [
-      {
-        "from": "build/sounds",
-        "to": "sounds"
-      },
-      {
-        "from": "build/tray.png",
-        "to": "tray.png"
-      },
-      {
-        "from": "build/icon.png",
-        "to": "icon.png"
-      }
-    ]
+    }
   },
   "overrides": {
     "@azure/identity": "$@azure/identity",

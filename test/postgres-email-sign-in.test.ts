@@ -26,6 +26,7 @@ import { reconcile } from "../src/core/postgres/restore";
 import { emailText } from "../src/server/sign-in-email";
 import type { Person } from "../src/shared/types";
 import { Gate } from "./helpers/gate";
+import { inviteBeside } from "./helpers/older-invites";
 import { waitFor } from "./helpers/postgres-page";
 import {
   cleanProof,
@@ -115,6 +116,18 @@ const invited = async (email?: string) =>
     role: "member",
     ...(email === undefined ? {} : { email }),
   });
+
+// One more for an address that has an open one, as from before it had only one.
+const invitedBeside = async (
+  email: string,
+  o: { maker?: string; now?: number; role?: "admin" | "member" } = {}
+) =>
+  await inviteBeside(
+    { admin, pool },
+    o.maker ?? FIXTURE.owner,
+    { email, role: o.role ?? "member" },
+    o.now
+  );
 
 async function newcomer(): Promise<{ key: string; person: Person }> {
   const { code } = await invited();
@@ -1376,7 +1389,7 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         // Accepted by the code: the newest is used, the older one goes with it.
         const first = address();
         const older = await invited(first);
-        await invited(first);
+        await invitedBeside(first);
         const proof = await proved(first);
         count += 1;
         const joined = await sayNow(proof, `Pessoa Ficticia ${count}`);
@@ -1387,14 +1400,14 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         // By a link made for the address, which proves nothing about it.
         const second = address();
         const twin = await invited(second);
-        const { code } = await invited(second);
+        const { code } = await invitedBeside(second);
         count += 1;
         await people.join(code, `Pessoa Ficticia ${count}`);
         await expect(revokedFor(twin.id)).resolves.toHaveLength(1);
         // By another link, and the address confirmed later. One past its week
         // goes too: it could be renewed.
         const third = address();
-        const [open, late] = [await invited(third), await invited(third)];
+        const [open, late] = [await invited(third), await invitedBeside(third)];
         await pool.query("UPDATE invites SET expires_at = 1 WHERE hash = $1", [
           late.id,
         ]);
@@ -1430,14 +1443,11 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
           email,
           role: "admin",
         });
-        const plain = await invited(email);
+        const plain = await invitedBeside(email);
         await expect(
           admin.revokeInvite(inviter.id, owners.id)
         ).rejects.toMatchObject({ code: "owner-only" });
-        const { code } = await admin.createInvite(inviter.id, {
-          email,
-          role: "member",
-        });
+        const { code } = await invitedBeside(email, { maker: inviter.id });
         count += 1;
         const joined = await people.join(code, `Pessoa Ficticia ${count}`);
         if ("error" in joined) {
@@ -1467,7 +1477,7 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
           email: another,
           role: "admin",
         });
-        const link = await invited(another);
+        const link = await invitedBeside(another);
         count += 1;
         await people.join(link.code, `Pessoa Ficticia ${count}`);
         await expect(revokedFor(twin.id)).resolves.toHaveLength(1);
@@ -1477,11 +1487,10 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
           email: theirs,
           role: "admin",
         });
-        await admin.createInvite(
-          inviter.id,
-          { email: theirs, role: "member" },
-          Date.now() + 1000
-        );
+        await invitedBeside(theirs, {
+          maker: inviter.id,
+          now: Date.now() + 1000,
+        });
         const proof = await proved(theirs);
         count += 1;
         await expect(
@@ -1540,11 +1549,10 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         const first = await signIn.invite(flow);
         expect(first.info).toMatchObject({ role: "member" });
         // Another one, with more than the page said.
-        const newer = await admin.createInvite(
-          FIXTURE.owner,
-          { email, role: "admin" },
-          Date.now() + 1000
-        );
+        const newer = await invitedBeside(email, {
+          now: Date.now() + 1000,
+          role: "admin",
+        });
         count += 1;
         const name = `Pessoa Ficticia ${count}`;
         const nobody = async (): Promise<void> => {

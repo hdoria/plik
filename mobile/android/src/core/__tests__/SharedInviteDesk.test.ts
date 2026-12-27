@@ -329,7 +329,10 @@ describe("making one", () => {
 });
 
 describe("turning it off", () => {
-  const off = async (answer: (asked: Server) => void, after: Json | Error) => {
+  const off = async (
+    answer: (asked: Server) => void,
+    after: Json | Error
+  ): Promise<string | null> => {
     const { link: on } = desk.state!;
     const turning = desk.turnOff(on!);
     expect(desk.closing).toBeTruthy();
@@ -343,7 +346,7 @@ describe("turning it off", () => {
     } else {
       ok(after);
     }
-    await turning;
+    return await turning;
   };
   const closed = (s: Server) => s.last("closeSharedInvite");
   const asked = () =>
@@ -354,7 +357,7 @@ describe("turning it off", () => {
   beforeEach(() => opened(has("l1")));
 
   test("the one on screen, once, and it is read again", async () => {
-    await off((s) => closed(s).ok(null), none);
+    await expect(off((s) => closed(s).ok(null), none)).resolves.toBe("done");
     expect(asked()).toEqual([{ id: "l1" }]);
     expect([desk.state?.link, desk.closing]).toEqual([null, false]);
   });
@@ -376,25 +379,34 @@ describe("turning it off", () => {
     expect(desk.state?.link?.id).toBe("l2");
   });
 
-  test("an answer that never came: the server says what became of it", async () => {
-    await off((s) => closed(s).fail(no(true)), none);
-    expect(desk.state?.link).toBeNull();
-  });
+  describe.each([
+    ["an answer that never came", no(true)],
+    ["a server that failed", no(false, "failed")],
+  ])("%s", (_, lost) => {
+    test("the server says what became of it: with no link there, it is off", async () => {
+      await expect(off((s) => closed(s).fail(lost), none)).resolves.toBe(
+        "done"
+      );
+      expect(desk.state?.link).toBeNull();
+    });
 
-  test("and when it can't be asked, or the link is still there, that is said", async () => {
-    await expect(
-      off((s) => closed(s).fail(no(true)), no(true))
-    ).rejects.toThrow("não");
-    expect(desk.closing).toBeFalsy();
-    await expect(
-      off((s) => closed(s).fail(no(true)), has("l1"))
-    ).rejects.toThrow("não");
+    test.each([
+      ["it can't be asked", no(true)],
+      ["it won't say", no(false, "not-allowed")],
+      ["the link is still there", has("l1")],
+      ["another is in its place", has("l2")],
+    ])("when %s, no one knows, and it is no refusal", async (__, after) => {
+      await expect(off((s) => closed(s).fail(lost), after)).resolves.toBe(
+        "unsure"
+      );
+      expect(desk.closing).toBeFalsy();
+    });
   });
 
   test("signed out meanwhile, nothing is said", async () => {
     const turning = desk.turnOff(desk.state!.link!);
     desk.close();
     closed(server).fail(no(false));
-    await expect(turning).resolves.toBeUndefined();
+    await expect(turning).resolves.toBeNull();
   });
 });

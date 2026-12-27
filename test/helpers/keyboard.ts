@@ -8,8 +8,11 @@ const TAKES =
   ":is(a[href], button, input, select, textarea, [tabindex]):not(:disabled)";
 
 type Held = Partial<
-  Record<"altKey" | "ctrlKey" | "metaKey" | "repeat" | "shiftKey", boolean>
->;
+  Record<
+    "altKey" | "ctrlKey" | "isComposing" | "metaKey" | "repeat" | "shiftKey",
+    boolean
+  >
+> & { code?: string };
 
 export interface Keyboard {
   // What has the focus, or the body when nothing does.

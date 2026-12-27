@@ -114,6 +114,14 @@ async function make(shot?: string): Promise<string> {
 
 const at = (code: string): string => `${server.url}/?invite=${code}`;
 
+// As an app reads the invite.
+const statusFor = async (code: string): Promise<number> => {
+  const answer = await fetch(at(code), {
+    headers: { accept: "application/json" },
+  });
+  return answer.status;
+};
+
 // Someone on the link's page up to their name.
 async function toName(page: Page, code: string, email: string): Promise<void> {
   await page.goto(at(code));
@@ -320,6 +328,28 @@ describe.skipIf(!builtServerReady)("the link for several people", () => {
       await expect(late.locator("#email").count()).resolves.toBe(0);
       await shoot(late, "phone-stopped");
       await expect(people()).resolves.toStrictEqual(before);
+    },
+    LATE
+  );
+
+  it(
+    "is no wrong guess once it stopped, however many open it",
+    async () => {
+      const [code = ""] = codes;
+      for (let time = 0; time < 25; time += 1) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+        await expect(statusFor(code)).resolves.toBe(200);
+      }
+      // The desktop app says which kind of link it was.
+      const door = new ServerDoor(server.url, {
+        name: "Mac",
+        platform: "macos",
+      });
+      const [stopped, unknown] = [
+        await door.invite(code, "pt"),
+        await door.invite("x".repeat(43), "pt"),
+      ];
+      expect([stopped, unknown]).toStrictEqual(["closed", false]);
     },
     LATE
   );

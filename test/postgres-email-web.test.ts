@@ -935,14 +935,17 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await desk.getByRole("button", { name: "Pronto" }).click();
       await waitFor("the invite's message", () => mailsTo(DUDA).length > 0);
       const [told] = mailsTo(DUDA);
-      expect(told?.text.split("\n")).toContain(SITE);
-      // The link is only for whoever the inviter gives it to, so it is not in there.
+      // The same link as the one copied, at the address people open.
       const secret = new URL(invite).searchParams.get("invite") ?? "";
       expect(secret).not.toBe("");
-      expect(told?.text).not.toContain(secret);
+      expect(told?.text.split("\n")).toContain(
+        invite.replace(new URL(invite).origin, SITE)
+      );
       // The app opened by the link says what they join as, as the page does.
       const words = await app().invite(secret, "pt");
-      expect(words === false ? undefined : words?.joinsAs).toContain("Membro");
+      expect(typeof words === "object" ? words.joinsAs : "").toContain(
+        "Membro"
+      );
       // The page says so by itself.
       await desk.getByText("E-mail enviado").waitFor();
       await shoot(desk, "invite-list-emailed");

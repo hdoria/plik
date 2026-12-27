@@ -127,14 +127,24 @@ async function left(): Promise<{ cookie: string; state: string }> {
 }
 
 // An invite as its link has it: whoever is signed in makes them in the app.
-async function inviteCode(email?: string): Promise<string> {
+// `inPlaceOf`: one that is cancelled first.
+async function makeInvite(email?: string, inPlaceOf?: string) {
   const { rows } = await server.admin.query<{ id: string }>(
     "SELECT id FROM people WHERE role = 'owner'"
   );
-  const { code } = await new PostgresAdministration(server.admin).createInvite(
-    rows[0]?.id ?? "",
-    { role: "member", ...(email === undefined ? {} : { email }) }
-  );
+  const owner = rows[0]?.id ?? "";
+  const admin = new PostgresAdministration(server.admin);
+  if (inPlaceOf !== undefined) {
+    await admin.revokeInvite(owner, inPlaceOf);
+  }
+  return await admin.createInvite(owner, {
+    role: "member",
+    ...(email === undefined ? {} : { email }),
+  });
+}
+
+async function inviteCode(email?: string): Promise<string> {
+  const { code } = await makeInvite(email);
   return code;
 }
 
@@ -310,16 +320,16 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
   it(
     "lets them in from the sign-in page too, for the email the invite names",
     async () => {
-      await inviteCode(DORA.email);
+      const { id } = await makeInvite(DORA.email);
       provider.account = DORA;
       const desk = await newPage();
       await desk.goto(server.url);
       await desk.getByRole("link", { name: WAY_IN }).click();
       await desk.getByText(`entrar aqui com ${DORA.email}`).waitFor();
       await shoot(desk, "company-join");
-      // Whoever invited makes another one while the page is open: it is shown
-      // before it counts, what was typed stays, and a reload changes nothing.
-      await inviteCode(DORA.email);
+      // Whoever invited cancels it and makes another while the page is open: it is
+      // shown before it counts, what was typed stays, and a reload changes nothing.
+      await makeInvite(DORA.email, id);
       await desk.locator("#name").fill("Dora Lins");
       await desk.locator("#about").fill("Compras");
       await desk.getByRole("button", { name: "Entrar no time" }).click();

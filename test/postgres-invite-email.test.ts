@@ -14,6 +14,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Mail } from "../src/core/mail/mailer";
 import { MailRefusedError } from "../src/core/mail/mailer";
 import { PostgresAdministration } from "../src/core/postgres/administration";
+import { queueEmail } from "../src/core/postgres/email-codes";
 import { EmailOutbox } from "../src/core/postgres/email-outbox";
 import { emailSecrets } from "../src/core/postgres/email-secrets";
 import type { EmailSecrets } from "../src/core/postgres/email-secrets";
@@ -32,6 +33,7 @@ import { servePeople } from "../src/server/postgres-people";
 import { emailWriter } from "../src/server/sign-in-email";
 import type { InviteMail } from "../src/shared/administration";
 import { setLang } from "../src/shared/lang";
+import { inviteBeside } from "./helpers/older-invites";
 import { waitFor } from "./helpers/postgres-page";
 import {
   cleanProof,
@@ -74,9 +76,18 @@ const quiet = (): void => {
 const mailsTo = (email: string): Mail[] =>
   mails.filter(({ to }) => to === email);
 
-const invite = async (email: string, now?: number) =>
-  await admin.createInvite(FIXTURE.owner, { email, role: "member" }, now);
+const invite = async (email: string, now?: number, name?: string) =>
+  await admin.createInvite(
+    FIXTURE.owner,
+    { email, role: "member", ...(name === undefined ? {} : { name }) },
+    now
+  );
 type Made = Awaited<ReturnType<typeof invite>>;
+
+// Leaves an address free for another invite, and its messages where they are.
+async function setAside(id: string): Promise<void> {
+  await pool.query("UPDATE invites SET email = NULL WHERE hash = $1", [id]);
+}
 
 // Someone else who may invite.
 async function colleague(): Promise<string> {
@@ -121,6 +132,48 @@ async function emptied(): Promise<void> {
   outbox.kick();
   await waitFor("an empty queue", async () => (await queued()) === 0);
 }
+
+// Everything the database holds, as text.
+async function allWritten(): Promise<string> {
+  const { rows: tables } = await pool.query<{ name: string }>(
+    "SELECT format('%I.%I', schemaname, tablename) AS name FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')"
+  );
+  expect(tables.length).toBeGreaterThan(10);
+  const texts: string[] = [];
+  for (const { name } of tables) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    const { rows } = await pool.query<{ said: string }>(
+      `SELECT t::text AS said FROM ${name} t`
+    );
+    texts.push(...rows.map(({ said }) => said));
+  }
+  return texts.join("\n");
+}
+
+// The code as it is, and as the usual ways to write bytes would have it.
+const formsOf = (code: string): string[] => [
+  code,
+  ...(["base64", "base64url", "hex"] as const).map((form) =>
+    Buffer.from(code).toString(form).replace(/[=]+$/u, "")
+  ),
+  Buffer.from(code, "base64url").toString("hex"),
+];
+
+// The link's code is neither in the database nor in the log.
+const nowhere = async (code: string): Promise<void> => {
+  const said = [await allWritten(), ...log].join("\n");
+  for (const form of formsOf(code)) {
+    expect(said).not.toContain(form);
+  }
+};
+
+const sealedOf = async (id: string): Promise<string[]> => {
+  const { rows } = await pool.query<{ sealed: string }>(
+    "SELECT sealed FROM email_outbox WHERE invite_id = $1",
+    [id]
+  );
+  return rows.map(({ sealed }) => sealed);
+};
 
 // What the list of invites says became of this one's email.
 async function mailOf(
@@ -202,7 +255,7 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
   }, 120_000);
 
   it(
-    "goes once, in the installation's language, with where to go and no secret, and the list follows it",
+    "goes once, in the installation's language, with its link and nothing else of it, and the list follows it",
     async () => {
       const email = address();
       const made = await admin.createInvite(FIXTURE.owner, {
@@ -217,16 +270,98 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
       const [mail, ...more] = mailsTo(email);
       expect(more).toHaveLength(0);
       expect(mail?.subject).toMatch(/^Seu convite para o /u);
-      expect(mail?.text.split("\n")).toContain(SITE);
-      // Neither the link's code nor its id, nor anything anyone typed.
+      expect(mail?.text.split("\n")).toContain(`${SITE}/?invite=${made.code}`);
+      // Neither who made it nor its id, nor anything anyone typed.
       const said = `${mail?.subject}${mail?.text}`;
-      for (const word of [made.code, made.id, "Lia", "Compras", "Admin"]) {
+      const { rows } = await pool.query<{ name: string }>(
+        "SELECT name FROM people WHERE id = $1",
+        [FIXTURE.owner]
+      );
+      const maker = rows[0]?.name ?? "";
+      expect(maker).not.toBe("");
+      for (const word of [made.id, maker, "Lia", "Compras", "Admin"]) {
         expect(said).not.toContain(word);
       }
       await waitFor("the pages to be told", () => told === 1);
       await expect(mailOf(made.id)).resolves.toBe("sent");
       outbox.kick();
       expect(mailsTo(email)).toHaveLength(1);
+    },
+    LATE
+  );
+
+  it(
+    "keeps the link's code sealed while it waits, and nowhere once it left, was given up or is late",
+    async () => {
+      const sent = await invite(address());
+      await expect(sealedOf(sent.id)).resolves.toHaveLength(1);
+      await nowhere(sent.code);
+      failure = Object.assign(new Error(`down ${sent.code}`), {
+        code: "ECONNREFUSED",
+      });
+      outbox.kick();
+      await waitFor("a try", () => log.length === 1);
+      await nowhere(sent.code);
+      failure = undefined;
+      await waitFor("its next turn", async () => {
+        const { rowCount } = await pool.query(
+          "UPDATE email_outbox SET next_at = 0 WHERE next_at < $1",
+          [Date.now() + 20_000]
+        );
+        return rowCount === 1;
+      });
+      outbox.kick();
+      await waitFor("an empty queue", async () => (await queued()) === 0);
+      expect(mails).toHaveLength(1);
+      expect(mails[0]?.text).toContain(sent.code);
+      await nowhere(sent.code);
+
+      failure = new MailRefusedError(`no ${sent.code}`);
+      const refused = await invite(address());
+      await emptied();
+      await expect(sealedOf(refused.id)).resolves.toStrictEqual([]);
+      await nowhere(refused.code);
+      failure = undefined;
+
+      const late = await invite(address(), Date.now() - DAY - 1);
+      await expect(sealedOf(late.id)).resolves.toHaveLength(1);
+      const later = another(emailWriter(SITE));
+      later.start();
+      await waitFor("an empty queue", async () => (await queued()) === 0);
+      await later.stop();
+      await nowhere(late.code);
+      expect(mails).toHaveLength(1);
+    },
+    LATE
+  );
+
+  it(
+    "still goes as it was when it was queued before messages had the link",
+    async () => {
+      const email = address();
+      const { code, id } = await invite(email);
+      await pool.query("DELETE FROM email_outbox");
+      const now = Date.now();
+      await transaction(pool, async (c) => {
+        await queueEmail(c, secrets, {
+          email,
+          expiresAt: now + DAY,
+          inviteId: id,
+          kind: "invite",
+          lang: "pt",
+          now,
+          says: {},
+        });
+      });
+      await emptied();
+      const [mail, ...more] = mailsTo(email);
+      expect(more).toHaveLength(0);
+      expect(mail?.text.split("\n")).toContain(SITE);
+      expect(mail?.text).toContain("entre com este e-mail");
+      expect(mail?.text).not.toContain("?invite=");
+      expect(mail?.text).not.toContain(code);
+      expect(log).toStrictEqual([]);
+      await expect(mailOf(id)).resolves.toBe("sent");
     },
     LATE
   );
@@ -594,7 +729,10 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
     [
       "lets its person in, with the others for the same address",
       async (email: string, { code }: Made): Promise<void> => {
-        await invite(email);
+        await inviteBeside({ admin, pool }, FIXTURE.owner, {
+          email,
+          role: "member",
+        });
         await expect(queued()).resolves.toBe(3);
         const joined = await people.join(code, `Pessoa Convidada ${email}`);
         expect(joined).toHaveProperty("key");
@@ -681,9 +819,11 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
       const said: (InviteMail | undefined)[] = [];
       for (const at of [0, 1, 2, 3, HOUR, HOUR, HOUR, 2 * HOUR, DAY + 1]) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
-        const made = await invite(email, start + at);
+        const made = await invite(email, start + at, `Vez ${said.length}`);
         said.push(made.mail);
         expect(made.code).not.toBe("");
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+        await setAside(made.id);
       }
       expect(said).toStrictEqual([
         "waiting",
@@ -721,9 +861,10 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
       const email = address();
       for (let n = 0; n < 4; n += 1) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
-        await expect(invite(email, now)).resolves.toMatchObject({
-          mail: "failed",
-        });
+        const made = await invite(email, now, `Vez ${n}`);
+        expect(made.mail).toBe("failed");
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+        await setAside(made.id);
       }
       const maker = await colleague();
       const theirs = await admin.createInvite(

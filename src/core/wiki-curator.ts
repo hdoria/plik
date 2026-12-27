@@ -237,8 +237,9 @@ export class WikiCurator {
           const brk = body.lastIndexOf('\n\n', end)
           if (brk > at + DOC_PART / 2) end = brk
         }
-        parts.push(body.slice(at, end))
-        at = end - DOC_PART
+        const part = cut(body.slice(at), end - at).text
+        parts.push(part)
+        at += part.length - DOC_PART
       }
       let made = 0
       for (const [k, part] of parts.entries()) {
@@ -272,7 +273,7 @@ export class WikiCurator {
     const pages = [...new Set([...named, ...found])].slice(0, 6).map((t) => shown.page(t)).filter((x): x is NonNullable<typeof x> => !!x)
     // What already waits for approval on those pages, so it isn't proposed twice or fought over.
     const titles = new Set(pages.map((pg) => pg.title))
-    const waiting = wiki.changes('pending').flatMap((c) => c.ops.filter((o) => titles.has(o.page)).map((o) => `- [[${o.page}]] ${o.op}${o.section ? ` (${o.section})` : ''}: ${o.op === 'replace' ? `"${o.old}" → "${o.new}"` : (o.text ?? '').slice(0, 300)}`))
+    const waiting = wiki.changes('pending').flatMap((c) => c.ops.filter((o) => titles.has(o.page)).map((o) => `- [[${o.page}]] ${o.op}${o.section ? ` (${o.section})` : ''}: ${o.op === 'replace' ? `"${o.old}" → "${o.new}"` : cut(o.text ?? '', 300).text}`))
     const owner = this.deps.settings().workspaceName
     const prompt = [
       ...(owner ? [L('core.wikiCurator.wikiBelongsToOwnerIYouIn', { owner })] : []),

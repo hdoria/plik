@@ -38,6 +38,9 @@ import { COFRE } from "../src/shared/vault";
 import { focusShows } from "./helpers/focus-shows";
 import { keyboardOf } from "./helpers/keyboard";
 
+// Read once: the lists order what they hold by its date, and a busy machine takes its time between two readings.
+const NOW = Date.now();
+
 const noop = (): void => {};
 const { document, window } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
@@ -724,7 +727,7 @@ const waitingReply = (status: "waiting_approval" | "waiting_input") =>
 // And, of what stopped, the last to stop.
 const stopped = (status: "failed" | "paused"): Partial<Waiting> => ({
   messages: IDS.flatMap((id, i) =>
-    asked(id, 1 + i * 2, { endedAt: Date.now() + age(id), status })
+    asked(id, 1 + i * 2, { endedAt: NOW + age(id), status })
   ),
 });
 const completo: List[] = [
@@ -914,7 +917,7 @@ const completo: List[] = [
     says: ["forgetMemory"],
     waits: {
       memories: IDS.map((id) =>
-        memory(id, { confirmedAt: Date.now() + age(id), state: "active" })
+        memory(id, { confirmedAt: NOW + age(id), state: "active" })
       ),
     },
     what: "Forgetting a memory",
@@ -1152,7 +1155,8 @@ describe("A card of the board, from the keyboard", () => {
       await show({
         ...board,
         waits: {
-          ...approvals(),
+          // The card shows what was asked first.
+          approvals: IDS.map((id, i) => approval(id, { createdAt: 4 + i * 2 })),
           delegations: IDS.map((id, i) => ({
             conversationId: "dm",
             createdAt: 3 + i * 2,

@@ -4,6 +4,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { fetch } from 'expo/fetch'
 import { StatusBar } from 'expo-status-bar'
 import { Http, phoneHttp } from './src/core/Http'
+import { watchCopiedLinks } from './src/app/CopiedLinks'
 import { Links, useAppearance } from './src/app/Links'
 import { Notifications } from './src/app/Notifications'
 import { installPlatform } from './src/app/Platform'
@@ -37,11 +38,13 @@ export default function App() {
       else stop()
     })
     const stopNotifications = Notifications.start()
+    const stopCopiedLinks = watchCopiedLinks()
     void Servers.load().then((s) => alive && setServers(s))
     return () => {
       alive = false
       stopLinks?.()
       stopNotifications()
+      stopCopiedLinks()
     }
   }, [])
 

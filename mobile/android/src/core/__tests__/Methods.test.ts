@@ -182,7 +182,8 @@ const GUESSED = /\bInviteRights\((?!\))|setOpened\((?!form\))|opened = (?!(?:rig
 
 /** What the iPhone's screens ask of the core, which has the tests: that they ask, and not that they draw it well. Android's are run (Invites.test.ts). */
 const WIRED: Record<string, RegExp> = {
-  'cancelling takes the invite back': /role: \.destructive\) \{ cancel\(i\) \}[\s\S]*func cancel\([^{]*\{\s+Task \{\s+do \{\s+switch try await desk\.revoke\(i\) \{\s+case \.gone: store\.problem = [^\n]*Nada foi cancelado[^\n]*\s+case \.closed: store\.problem = /,
+  'cancelling takes the invite back': /role: \.destructive\) \{ cancel\(i\) \}[\s\S]*func cancel\([^{]*\{\s+Task \{\s+do \{\s+switch try await desk\.revoke\(i\) \{\s+case \.gone: store\.problem = [^\n]*Nada foi cancelado[^\n]*\s+case \.closed: store\.problem = [^\n]*Este convite já não está aberto[^\n]*\s+case \.unsure: store\.problem = doubt\n/,
+  'cancelling or turning off with no way to know how it ended is said as a doubt': /var doubt: String \{ String\(localized: "Não deu para saber se deu certo\. Confira a lista antes de tentar de novo\."\) \}/,
   'what the person sees is asked': /let scoped = draft\.asksAccess\(opened\)[\s\S]*if scoped \{ access\(/,
   'the address is asked of whoever invites, and the no about it stays beside it': /asksEmail: store\.serves\("myEmail"\)[\s\S]*field\("E-mail", \\\.email[\s\S]*if let emailError \{ Text\(verbatim: emailError\)[\s\S]*if aboutEmail\(error\) \{ emailError = words\(error\) \}/,
   'the form waits for the live snapshot and the rights': /access\.form\(store\.me, loaded: store\.loaded\)[\s\S]*onChange\(of: form, initial: true\) \{ if opened == nil, case \.open\(let rights\) = form/,
@@ -209,7 +210,7 @@ const WIRED: Record<string, RegExp> = {
   'without email, one is told why there is no such link': /if shared\.state\?\.available == false \{ Text\(verbatim: needsMail\)/,
   'why it stopped is said': /if let ended = shared\.state\?\.ended \{ Text\(stopped\(ended\)\)/,
   'turning it off asks first, about the one there is now':
-    /turningOff\?\.id == shared\.state\?\.link\?\.id[\s\S]*isPresented: asking[^\n]*\n\s+Button\("Desligar link", role: \.destructive\) \{ turnOff\(link\) \}[\s\S]*Button\("Desligar link"\) \{ turningOff = link \}[\s\S]*try await shared\.turnOff\(link\) \} catch \{ store\.problem = words\(error/,
+    /turningOff\?\.id == shared\.state\?\.link\?\.id[\s\S]*isPresented: asking[^\n]*\n\s+Button\("Desligar link", role: \.destructive\) \{ turnOff\(link\) \}[\s\S]*Button\("Desligar link"\) \{ turningOff = link \}[\s\S]*if try await shared\.turnOff\(link\) == \.unsure \{ store\.problem = doubt \}\s+\} catch \{ store\.problem = words\(error/,
   'another one opens the form on it': /\.sheet\(isPresented: \$making\) \{ InviteMaker\(several: true\) \}/,
 }
 

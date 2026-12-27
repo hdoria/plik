@@ -2,6 +2,8 @@
 
 Every server shows a name, an icon and a pair of accent colors. By default they come from the product. A company can put its own on top with one folder, `BRAND_DIR`, without touching the code, the translations or the data. The decision behind this is [ADR 0003](adr/0003-marca-e-identidade.md).
 
+A company can also have [a desktop app of its own](desktop-client.md#a-companys-own-app), with its name and icon on the computer.
+
 Two layers, read in this order:
 
 1. **The product**, in `config/product.json`. The name every page says when no company brand is set, the default icons, and the project it builds on.
@@ -40,7 +42,7 @@ Then build again (`npm run build`). The messages that name the product take it a
 
 A few messages keep the word Tucano on purpose, and `test/brand-messages.test.ts` lists each one with its reason: the upstream's account, cloud and Store, its feedback and usage data (written by the people who make Tucano), and names other systems show, such as the iPhone app, the GitHub App, the system's permission entries and the wiki's "(Tucano’s version)" files. A new message that names the product uses `{product}`; that test fails on one that doesn't. A server reads the `config/product.json` that sits beside its build, which is why the Docker image ships that folder.
 
-The packaged apps take their shown names from the same file through `config/electron-builder.product.cjs`, which `package.json`'s `build.extends` loads: the macOS display name and permission prompts, and the Linux menu entry. The Windows shortcut keeps its name, since renaming it would leave the old shortcut behind on update.
+The packaged apps take their shown names from the same file through `config/electron-builder.product.ts`, which `package.json`'s `build.extends` loads: the macOS display name and permission prompts, and the Linux menu entry. The Windows shortcut keeps its name, since renaming it would leave the old shortcut behind on update.
 
 The icons come from one picture, `config/icon.png` (512 px, pixel art on a dark square): `build/icon.png`, `build/icon.icns` and `build/icons/` put it on a rounded tile with Apple's margins, `build/tray.png` is the drawing alone with nothing around it, and the web's `apple-touch-icon.png` and `favicon.png` are the ones a page shows. Below 64 px the drawing fills the tile.
 

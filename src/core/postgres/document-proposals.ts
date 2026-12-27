@@ -28,6 +28,7 @@ import { presentPerson } from "./agents";
 import { loadWorld, may, seen, viewersOf } from "./document-access";
 import type { World } from "./document-access";
 import { asksApproval, decides } from "./document-approvals";
+import type { Waiting } from "./document-approvals";
 import { keepPersonalRoot, lockDocs, PostgresDocuments } from "./documents";
 import { cleanFileName, sha256 } from "./documents-rules";
 import { drizzleOn } from "./drizzle";
@@ -316,14 +317,20 @@ export class DocumentProposals extends PostgresDocuments {
   }
 
   // In the decision's transaction, which holds the shared administration lock, as the person who approves. Which file it
-  // is, the name it was saved under, and who sees that folder: they are told once it commits.
+  // is, the name it was saved under, who sees that folder and, where it waits for a yes, whose: they are told once it
+  // commits.
   async keep(
     c: PoolClient,
     a: Asked,
     personal: boolean,
     { content, folder, name, place }: DocumentProposal["args"],
     now: number
-  ): Promise<{ document: string; name: string; tell: string[] }> {
+  ): Promise<{
+    document: string;
+    name: string;
+    tell: string[];
+    waits: Waiting | undefined;
+  }> {
     // Joining an open channel changes who reads it. In the order of every reading of folders for an agent.
     if (a.conversation.kind === "channel" && !a.conversation.people) {
       await c.query("SELECT pg_advisory_xact_lock_shared($1)", [NAME_LOCK]);
@@ -337,7 +344,7 @@ export class DocumentProposals extends PostgresDocuments {
       );
     }
     const upload = { data: Buffer.from(content), name };
-    const { value } = await this.keepFile(
+    const { value, waits } = await this.keepFile(
       { c, db: drizzleOn(c), me: a.person.id, w: open.world },
       folder,
       upload,
@@ -348,6 +355,7 @@ export class DocumentProposals extends PostgresDocuments {
       document: value.id,
       name: value.name,
       tell: [...viewersOf(open.world, [folder])],
+      waits,
     };
   }
 }

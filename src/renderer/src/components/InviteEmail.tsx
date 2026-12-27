@@ -13,6 +13,7 @@ import { Modal } from "./Modal";
 
 const ABOUT_EMAIL: ReadonlySet<string> = new Set<RefusalCode>([
   "email-invalid",
+  "email-invited",
   "email-required",
   "email-taken",
 ]);

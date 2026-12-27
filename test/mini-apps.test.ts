@@ -269,6 +269,20 @@ describe('what an app keeps of its own', () => {
     expect(s.events).toHaveLength(3)
   })
 
+  it('takes a long line from the page, and shows long records, with no half of an emoji where they are cut', () => {
+    expect(longAt(400).map((text) => readMiniAppDataOp({ op: 'summary', text }))).toStrictEqual(keptAt(400).map((text) => ({ op: 'summary', text })))
+    expect(longAt(2000).map((text) => readMiniAppMessage({ tucano: 1, kind: 'ask', id: 5, text }))).toStrictEqual(keptAt(2000).map((text) => ({ kind: 'ask', id: 5, text })))
+    const s = setup()
+    const app = made(s)
+    const start = '[{"id":"t1","value":"'
+    const kept = keptAt(4000 - start.length)
+    for (const [i, value] of longAt(4000 - start.length).entries()) {
+      dataMiniApp(s.ctx, s.ana, app.id, { op: 'put', id: 't1', value })
+      const read = readMiniApp({ db: s.db, dataDir: s.dataDir, agent: { id: 'fin' }, conversationId: 'dm' }, { app_id: app.id })
+      expect('text' in read && read.text).toContain(`${start}${kept[i]}…`)
+    }
+  })
+
   it('the agent sets records from the chat in its own apps here, and read_app shows them as data', () => {
     const s = setup()
     const app = made(s)

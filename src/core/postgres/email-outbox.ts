@@ -8,7 +8,7 @@ import type { Lang } from "../../shared/lang";
 import type { Mail, Mailer } from "../mail/mailer";
 import { MailRefusedError } from "../mail/mailer";
 import { langIn } from "./email-codes";
-import type { EmailKind } from "./email-codes";
+import type { EmailKind, EmailWords } from "./email-codes";
 import { limited, LONGEST_WINDOW, sendLane } from "./email-limits";
 import type { EmailSecrets } from "./email-secrets";
 import { awaitsEmail, mayJoin } from "./invite-rows";
@@ -26,9 +26,7 @@ const MOST_TRIES = 5;
 const TAKEN_MS = 60_000;
 const WAIT_MS = [10_000, 30_000, 60_000, 120_000];
 
-export interface EmailSays {
-  code?: string;
-  device?: string;
+export interface EmailSays extends EmailWords {
   kind: EmailKind;
   lang: Lang;
 }
@@ -77,9 +75,7 @@ function codeOf(error: unknown): string {
 
 // What a message says besides its address. Whatever does not read as one, or was
 // sealed under another server key (a restored copy), is no message.
-function saysOf(
-  text: string | undefined
-): Pick<EmailSays, "code" | "device"> | undefined {
+function saysOf(text: string | undefined): EmailWords | undefined {
   const said: unknown = text === undefined ? undefined : JSON.parse(text);
   if (typeof said !== "object" || said === null) {
     return undefined;
@@ -90,6 +86,9 @@ function saysOf(
       : {}),
     ...("device" in said && typeof said.device === "string"
       ? { device: said.device }
+      : {}),
+    ...("invite" in said && typeof said.invite === "string"
+      ? { invite: said.invite }
       : {}),
   };
 }

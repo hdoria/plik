@@ -47,6 +47,7 @@ export const REFUSED: Record<RefusalCode, () => string> = {
   'email-required': () => L('core.people.emailRequired'),
   'email-invalid': () => L('core.people.invalidEmail'),
   'email-taken': () => L('core.people.emailTaken'),
+  'email-invited': () => L('server.postgresPeople.thatEmailIsInvited'),
   'needs-email': () => L('server.postgresPeople.sharedLinkNeedsEmail'),
   limit: () => L('server.postgresPeople.thereAreTooManyAlready'),
   changed: () => L('server.postgresPeople.thatChangedWhileYouWereEditing')

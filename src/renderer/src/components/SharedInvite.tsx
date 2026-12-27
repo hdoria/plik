@@ -23,6 +23,7 @@ import { message } from "./Invite";
 import { InviteTeamsField, useInviteTeams } from "./InviteTeams";
 import { MemberAccessFields, useMemberAccess } from "./MemberAccess";
 import { inTeams } from "./ready-invite";
+import { RowAction } from "./RowAction";
 
 export interface SharedLink {
   // How many times it couldn't be read since it last was.
@@ -165,25 +166,26 @@ function LinkRow({
         <div className="people-roles__actions">
           <StatusTag status={link.status} />
           {canCreate && (
-            <button
-              type="button"
-              className="btn btn--sm"
+            <RowAction
               disabled={busy}
+              icon="retry"
+              label={L("ui.invite.makeAnotherLink")}
+              name={L("ui.invite.makeAnotherLinkFor", {
+                name: L("ui.sharedInvite.many"),
+              })}
               onClick={onAnother}
-            >
-              {L("ui.invite.makeAnotherLink")}
-            </button>
+            />
           )}
-          <button
-            type="button"
-            className="btn btn--ghost btn--sm"
+          <RowAction
+            danger
             disabled={busy}
+            icon="x"
+            label={L("ui.sharedInvite.turnOff")}
+            name={L("ui.sharedInvite.turnOffMany")}
             onClick={() => {
               void turnOff();
             }}
-          >
-            {L("ui.sharedInvite.turnOff")}
-          </button>
+          />
         </div>
       </div>
     </div>

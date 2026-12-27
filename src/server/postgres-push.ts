@@ -25,6 +25,7 @@ export interface Push {
   idle: () => Promise<void>;
   publicKey: string;
   stop: () => Promise<void>;
+  waits: PostgresPush["waits"];
 }
 
 // Never an address, a key or a person: only that a service said no.
@@ -63,6 +64,9 @@ export function startPush(
     publicKey: identity.publicKey,
     stop: async () => {
       await push.stop();
+    },
+    waits: (file) => {
+      push.waits(file);
     },
   };
 }

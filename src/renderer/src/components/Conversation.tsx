@@ -1438,7 +1438,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           ) : (
             <AnswersSummary message={message} />
           ))}
-        {approval && (approval.state === 'pending' ? <ApprovalCard approval={approval} /> : decidedInSteps ? null : <DecidedApproval approval={approval} />)}
+        {approval && (approval.state === 'pending' ? <ApprovalCard key={approval.id} approval={approval} /> : decidedInSteps ? null : <DecidedApproval approval={approval} />)}
         {(message.run?.agentDraft || proposalsOf(message.run).length > 0) && <Proposals message={message} />}
         {message.run?.feedbackDraft && <FeedbackDraftCard message={message} />}
         {message.run?.memoryIds?.length ? <MemoryNotes ids={message.run.memoryIds} /> : null}
