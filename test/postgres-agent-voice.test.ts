@@ -252,14 +252,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         task: "words of the service",
         text,
       });
-    const reply = async (callId: string, agentId = agent.id) =>
+    const reply = async (callId: string, agentId = agent.id, canEnd = true) =>
       await ask("/reply", {
+        ...(canEnd ? { canEnd } : {}),
         agentId,
         callId,
         maxTokens: 120,
         messages: [{ content: "Bom dia", role: "user" }],
         system: "You are Clara, in a call.",
       });
+    const end = async (callId: string, agentId = agent.id) =>
+      await ask("/end", { agentId, callId });
     const written = async (): Promise<string[]> => {
       const { rows } = await sql.query<{ line: string }>(
         "SELECT author_kind || ': ' || text AS line FROM messages WHERE conversation_id = $1 ORDER BY seq",
@@ -379,6 +382,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           role: "Finance",
         },
         call: {
+          canEnd: true,
           channelId: dm,
           kind: "dm",
           orgId: "installation-1",
@@ -992,6 +996,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await lose();
         await expect(answers()).resolves.toStrictEqual([409, 409, 409]);
         expect(asked.filter(isSpoken)).toHaveLength(1);
+        const ending = await end(call.id);
+        expect(ending.status).toBe(409);
       });
 
       it.each(["open", "ending"])(
@@ -1123,6 +1129,52 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ).resolves.toStrictEqual([403, { error: { code: "call.agent_not_in" } }]);
       const spoken = await reply(call.id, another.id);
       expect(spoken.status).toBe(403);
+      await expect(
+        refusal(await end(call.id, another.id))
+      ).resolves.toStrictEqual([403, { error: { code: "call.agent_not_in" } }]);
+      // It goes on.
+      const still = await reply(call.id);
+      expect(still.status).toBe(200);
+    });
+
+    it("ends the call its person asked the agent to end, once", async () => {
+      const call = await start();
+      const ended = await end(call.id);
+      expect(ended.status).toBe(200);
+      await waitFor("the page to hear of it", () =>
+        page.events().some((e) => e.type === "call_ended")
+      );
+      expect(
+        page.events().flatMap((e) => (e.type === "call_ended" ? [e] : []))
+      ).toStrictEqual([
+        {
+          callId: call.id,
+          conversationId: dm,
+          type: "call_ended",
+          why: "over",
+        },
+      ]);
+      await callGone();
+      await expect(refusal(await end(call.id))).resolves.toStrictEqual([
+        409,
+        { error: { code: "call.ended" } },
+      ]);
+      // And they may call again.
+      await start();
+    });
+
+    it("keeps an agent from promising what an older service can't do", async () => {
+      const call = await start();
+      const old = await reply(call.id, agent.id, false);
+      await old.text();
+      const now = await reply(call.id);
+      await now.text();
+      expect(asked.map((request) => request.instructions)).toStrictEqual([
+        expect.stringMatching(
+          /^You are Clara, in a call\.\n\nYou can't end this call\..*red hang-up button/u
+        ),
+        "You are Clara, in a call.",
+      ]);
     });
 
     it("tells who runs the server that the service can't be reached", async () => {

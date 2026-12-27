@@ -23086,13 +23086,13 @@ button.agent-card__now:hover {
 
 /* PESSOAS in the sidebar: everyone else, the invites waiting, a row to invite. */
 .person-item .avatar { flex: none; }
-.person-item__new { margin-left: auto; flex: none; font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 99px; background: var(--ok-soft); color: var(--ok); }
-.person-item__new + .badge { margin-left: 4px; }
-.person-item__role { margin-left: auto; }
-.person-item__role + .badge { margin-left: 4px; }
+/* What is said of the person is beside their name while both fit whole, and under it when they don't: the name never
+   gives it room. Two lines take no more height than the face. */
+.nav-item__who { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; column-gap: 11px; line-height: 1.25; }
+.nav-item__who > .nav-item__label { flex: 1 1 auto; }
+.nav-item__who > :not(.nav-item__label) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person-item__new { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 99px; background: var(--ok-soft); color: var(--ok); }
 .invite-face { flex: none; border: 1px dashed var(--text-3); background: transparent; color: var(--text-3); font-weight: 600; }
-.invite-item .nav-item__label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.invite-item__sent { margin-left: auto; white-space: nowrap; }
 .menu__head { display: flex; flex-direction: column; gap: 2px; padding: 7px 10px 9px; margin-bottom: 4px; border-bottom: 1px solid var(--border); font-size: 13px; }
 .menu__head:last-child { margin-bottom: 0; border-bottom: 0; }
 

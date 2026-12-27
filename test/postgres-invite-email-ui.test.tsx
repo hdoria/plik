@@ -318,13 +318,18 @@ test("what the server refuses of the email is said beside it, and any other refu
   await show();
   await click(L("ui.people.invite"));
   await typeEmail(EMAIL);
-  const taken = L("core.people.emailTaken");
-  answers.invitePerson = () => {
-    throw new Refused(taken, "email-taken");
-  };
-  await click(L("ui.invite.createInvite"));
-  expect(emailNote()).toBe(taken);
-  expect(document.querySelector(".note--error")).toBeNull();
+  for (const [code, said] of [
+    ["email-taken", L("core.people.emailTaken")],
+    ["email-invited", L("server.postgresPeople.thatEmailIsInvited")],
+  ] as const) {
+    answers.invitePerson = () => {
+      throw new Refused(said, code);
+    };
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one refusal after the other
+    await click(L("ui.invite.createInvite"));
+    expect(emailNote()).toBe(said);
+    expect(document.querySelector(".note--error")).toBeNull();
+  }
   answers.invitePerson = () => {
     throw new Refused("Too many", "limit");
   };

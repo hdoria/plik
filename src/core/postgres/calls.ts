@@ -286,6 +286,19 @@ export class PostgresCalls {
     });
   }
 
+  // For everyone at once. `may` is asked in the same transaction and throws when
+  // it may not end. Not asked of a call that is over.
+  async endCall(
+    callId: string,
+    may?: (c: PoolClient) => Promise<void>
+  ): Promise<void> {
+    await this.change(callId, "", async (c, here) => {
+      await may?.(c);
+      await c.query("DELETE FROM call_people WHERE call_id = $1", [callId]);
+      return await this.without(c, here, () => ({ missed: [], why: "over" }));
+    });
+  }
+
   // Ends the calls nobody answered and takes out whoever may not stay or is
   // gone. The rooms are looked at after it, on their own: one that is slow holds
   // up none of this. What fails waits for the next time.
@@ -533,13 +546,6 @@ export class PostgresCalls {
         await this.endCall(callId);
       });
     }
-  }
-
-  private async endCall(callId: string): Promise<void> {
-    await this.change(callId, "", async (c, here) => {
-      await c.query("DELETE FROM call_people WHERE call_id = $1", [callId]);
-      return await this.without(c, here, () => ({ missed: [], why: "over" }));
-    });
   }
 
   private async attempt(fn: () => Promise<void>): Promise<void> {
