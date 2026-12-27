@@ -22,12 +22,13 @@ const numbered = (name: string, first: number, last: number): string[] =>
   Array.from({ length: last - first + 1 }, (_none, n) => `${name}${first + n}`);
 
 // The names of the keys no keyboard on a desk has, two letters each: the second
-// with shift. Others stay free, to be lent.
+// with shift. None of them may be one that is lent (spare.ts), such as CUT and
+// HELP, which are 145 and 146.
 const SPARE = [
   ...numbered("I", 147, 190),
   ...numbered("I", 208, 255),
   ...numbered("FK", 13, 24),
-  ..."I120 I126 I128 I129 STOP AGAI PROP UNDO FRNT COPY OPEN PAST FIND CUT HELP".split(
+  ..."I120 I126 I128 I129 STOP AGAI PROP UNDO FRNT COPY OPEN PAST FIND".split(
     " "
   ),
 ];
