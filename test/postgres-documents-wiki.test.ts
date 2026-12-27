@@ -18,6 +18,7 @@ import { L, setLang } from '../src/shared/lang'
 import type { CoreEvent, Method } from '../src/shared/rpc'
 import type { WikiSource } from '../src/shared/types'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, startInstallation } from './helpers/postgres-proof'
+import { windowsFile } from './helpers/windows-file'
 
 const { owner, member } = FIXTURE
 const all: FolderAccess = { ...noAccess(), everyone: 'view' }
@@ -138,6 +139,19 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('publishing a document to
     expect(await sent(doc)).toEqual([])
     await share(editors)
     expect(await docs.toWiki(member, selected(doc))).toMatchObject({ changed: true, value: { title: doc.name, addedBy: member } })
+  })
+
+  it('publishes a CSV in the letters of Windows with its accents, and the file as it came', async () => {
+    const folder = await team('Tabelas')
+    const text = 'Cliente;Preço\r\nSão João;R$ 1.234,56\r\n“AÇAÍ DO CAFÉ”;à vista'
+    const file = { name: 'preços.csv', data: windowsFile(text).toString('base64') }
+    const doc = await docs.add(owner, { folderId: folder.id, ...file })
+    const { value } = await docs.toWiki(owner, selected(doc))
+    const added = await wiki.addFile(member, file)
+    await Promise.all([value, added].map(async ({ id }) => {
+      await expect(wiki.source(member, id)).resolves.toMatchObject({ text: `# preços.csv\n\n${text}\n` })
+      await expect(wiki.original(member, id)).resolves.toStrictEqual(file)
+    }))
   })
 
   it('publishes the original Markdown when named grants cover every member', async () => {

@@ -14,6 +14,7 @@ import type { PostgresMethod } from '../src/server/postgres-chat'
 import type { DocKind } from '../src/shared/docs'
 import { L, setLang } from '../src/shared/lang'
 import type { Method } from '../src/shared/rpc'
+import { windowsFile } from './helpers/windows-file'
 import { wordFile } from './helpers/word-file'
 
 setLang('en')
@@ -71,6 +72,77 @@ describe('what a file is', () => {
     expect(refusal(() => fileKind('a.txt', Buffer.from([0xff, 0xfe])))).toBe(wrong)
     expect(refusal(() => fileKind('a.svg', Buffer.from('<svg/>')))).toBe(wrong)
     expect(refusal(() => fileKind('sem-extensao', Buffer.from('x')))).toBe(wrong)
+  })
+
+  // As Excel saves a CSV in Portuguese, with the marks that Windows keeps between 0x80 and 0x9F.
+  const SHEET = 'Cliente;Preço;Observação\r\nSão João;R$ 1.234,56;à vista\r\n“AÇAÍ DO CAFÉ”;9 €;até março \u2014 ou depois…\r\n'
+
+  it.each([
+    ['csv', 'planilha.csv'],
+    ['text', 'bloco de notas.txt'],
+    ['markdown', 'nota.md']
+  ] as const)('takes a text in the letters of Windows, and reads them right: %s', async (kind, name) => {
+    const data = windowsFile(SHEET)
+    expect(fileKind(name, data)).toStrictEqual({ kind, mime: 'text/plain; charset=utf-8' })
+    await expect(bodyOf(kind, name, data, async () => await Promise.resolve(''))).resolves.toBe(SHEET)
+  })
+
+  it.each([
+    ['only numbers and signs', '10,00 €;20,00 €\r\n1.234,56 €;9 €'],
+    ['tabs and page breaks', 'Preço\tÀ vista\r\n\fSão João\t9 €'],
+    ['measures', 'Nº;1\r\n10×20×30;Ø 10\r\n40×50×60;ø 12'],
+    ['capitals, ordinals and hard spaces', 'DESCRIÇÃO;Nº;SITUAÇÃO\r\nPÃO DE AÇÚCAR;1º;R$\u00A09\r\nMAÇÃ;2ª;À VISTA'],
+    ['signs beside words', 'Início…fim;A£ 10;“João”;d’água;S/A€;fone‡;Æon']
+  ])('takes a text in the letters of Windows with %s', async (_what, text) => {
+    const data = windowsFile(text)
+    expect(refusal(() => fileKind('a.csv', data))).toBe('ok')
+    await expect(bodyOf('csv', 'a.csv', data, async () => await Promise.resolve(''))).resolves.toBe(text)
+  })
+
+  it('takes a text in the letters of Windows only when it is one', () => {
+    const wrong = L('core.docsCore.thatKindOfFileDoesntFitIn')
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01])
+    const program = Buffer.concat([Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03]), Buffer.from('This program cannot be run in DOS mode.')])
+    const text = windowsFile('São João')
+    expect(refusal(() => fileKind('certo.csv', text))).toBe('ok')
+    for (const [what, data] of [
+      ['a zero byte', Buffer.concat([text, Buffer.from([0])])],
+      ['a picture', PNG],
+      ['another picture', jpeg],
+      ['a program', program],
+      // Every other thing about these is right.
+      ...[0x01, 0x1b, 0x7f].map((byte) => [`a control character: ${byte}`, Buffer.concat([text, Buffer.from([byte])])] as const),
+      ...[0x81, 0x8d, 0x8e, 0x8f, 0x90, 0x9d, 0x9e].map((byte) => [`no letter of Windows: ${byte}`, Buffer.concat([text, Buffer.from([byte])])] as const),
+      // Привет, мир
+      ['the letters of another alphabet', Buffer.from([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2, 0x2c, 0x20, 0xec, 0xe8, 0xf0])],
+      // São Paulo, preço and código, as Excel saves them in a CSV for MS-DOS, and São João in one for the Macintosh.
+      ['the letters of DOS', Buffer.from('S\u00C6o Paulo;1', 'latin1')],
+      ['the letters of DOS, elsewhere', Buffer.from('pre\u0087o;1', 'latin1')],
+      ['the letters of DOS, in another', Buffer.from('c\u00A2digo;1', 'latin1')],
+      ['the letters of the Macintosh', Buffer.from('S\u008Bo Jo\u008Bo;1', 'latin1')],
+      ['UTF-8 with one broken letter', Buffer.concat([Buffer.from('São João'), Buffer.from([0xe3])])],
+      ['UTF-8 by the mark at its start, with no whole letter', Buffer.concat([Buffer.from('\uFEFF'), windowsFile('São João;5')])],
+      ['UTF-8 cut in the middle of one', Buffer.from('São João é').subarray(0, -1)]
+    ] as const) {
+      const said = ['a.csv', 'a.txt', 'a.md'].map((name) => refusal(() => fileKind(name, data)))
+      expect([what, ...said]).toStrictEqual([what, wrong, wrong, wrong])
+    }
+    // A page says in itself what its letters are, and nothing here reads that.
+    expect(refusal(() => fileKind('a.html', windowsFile('<p>São João</p>')))).toBe(wrong)
+    expect(refusal(() => fileKind('a.html', Buffer.from('<p>São João</p>')))).toBe('ok')
+  })
+
+  it.each([
+    ['as it is', 'São João; “AÇAÍ”'],
+    ['with the mark at its start', '\uFEFFSão João; à vista'],
+    ['with a sign that says a letter was lost', 'S\uFFFDo Jo\uFFFDo'],
+    ['with a control character', 'S\u00E3o \u001B[1mJo\u00E3o\u0081'],
+    ['in another alphabet', 'Привет, мир']
+  ])('takes and reads UTF-8 as it came: %s', async (_what, text) => {
+    const data = Buffer.from(text)
+    expect(fileKind('a.csv', data)).toStrictEqual({ kind: 'csv', mime: 'text/plain; charset=utf-8' })
+    await expect(plain('csv', 'a.csv', text)).resolves.toBe(text)
+    expect(servedDoc({ kind: 'csv', mime: 'text/plain; charset=utf-8', data }, false)).toStrictEqual({ type: 'text/plain; charset=utf-8', inline: true })
   })
 
   it('decodes only base64 within the limit, counted before decoding', () => {
@@ -161,10 +233,11 @@ describe('what a file is', () => {
   })
 
   it('serves nothing as a page: text and web pages as plain text, Word and Excel only saved', () => {
-    expect(servedDoc({ kind: 'html', mime: 'text/plain; charset=utf-8' }, false)).toEqual({ type: 'text/plain; charset=utf-8', inline: true })
-    expect(servedDoc({ kind: 'image', mime: 'image/png' }, false)).toEqual({ type: 'image/png', inline: true })
-    expect(servedDoc({ kind: 'docx', mime: 'application/octet-stream' }, false)).toEqual({ type: 'application/octet-stream', inline: false })
-    expect(servedDoc({ kind: 'pdf', mime: 'application/pdf' }, true)).toEqual({ type: 'application/octet-stream', inline: false })
+    const data = Buffer.from('<p>olá</p>')
+    expect(servedDoc({ kind: 'html', mime: 'text/plain; charset=utf-8', data }, false)).toEqual({ type: 'text/plain; charset=utf-8', inline: true })
+    expect(servedDoc({ kind: 'image', mime: 'image/png', data: PNG }, false)).toEqual({ type: 'image/png', inline: true })
+    expect(servedDoc({ kind: 'docx', mime: 'application/octet-stream', data }, false)).toEqual({ type: 'application/octet-stream', inline: false })
+    expect(servedDoc({ kind: 'pdf', mime: 'application/pdf', data }, true)).toEqual({ type: 'application/octet-stream', inline: false })
   })
 })
 
@@ -229,6 +302,24 @@ describe('the /doc route', () => {
     expect(saved.headers['content-disposition']).toMatch(/^attachment;/)
     expect((await get(`${path}?v=1`)).asked[0]!.version).toBe(1)
     expect((await get(path, { method: 'HEAD' })).body).toBeUndefined()
+  })
+
+  it('serves a text in the letters of Windows byte for byte, as plain text, and says which letters they are', async () => {
+    const text = '<script>alert(1)</script>;São João;“à vista”;9 €'
+    const file: DocFile = { name: 'planilha.csv', kind: 'csv', mime: 'text/plain; charset=utf-8', data: windowsFile(text) }
+    const shown = await get(`/doc/${ID}/planilha.csv`, { file })
+    expect(shown.body).toStrictEqual(windowsFile(text))
+    expect(shown.headers).toMatchObject({
+      'content-type': 'text/plain; charset=windows-1254',
+      'content-length': String(file.data.length),
+      'x-content-type-options': 'nosniff'
+    })
+    expect(shown.headers['content-security-policy']).toMatch(/^sandbox; default-src 'none'/u)
+    // What a browser does with them.
+    expect(new TextDecoder(shown.headers['content-type']!.split('charset=')[1]).decode(shown.body)).toBe(text)
+    const saved = await get(`/doc/${ID}/planilha.csv?download`, { file })
+    expect(saved.body).toStrictEqual(windowsFile(text))
+    expect(saved.headers).toMatchObject({ 'content-type': 'application/octet-stream' })
   })
 
   it('answers 404 alike for another name, another version, another site and a file that isn’t theirs', async () => {
