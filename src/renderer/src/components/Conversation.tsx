@@ -4541,6 +4541,11 @@ function useInSight(field: RefObject<HTMLElement | null>, selector: string | und
   return seen
 }
 
+// Enter still held is the press that opened this conversation, on a draft not read again yet, or that picked someone in
+// the list of @: only a new one sends or picks, as with Tab in that list. With Shift it goes on breaking the line.
+const isStillHeld = ({ key, repeat, shiftKey }: Pick<KeyboardEvent, 'key' | 'repeat' | 'shiftKey'>, listed: boolean): boolean =>
+  repeat && (key === 'Enter' ? listed || !shiftKey : listed && key === 'Tab')
+
 // `threadId`: it answers in the thread that message started, not in the conversation.
 // `tools`: a screen's own control in the bar (the Tuca's model, on his builder screen), in place of the hint.
 // notice: one quiet line tucked above the field (a computer its agent uses is off).
@@ -4919,6 +4924,10 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
                 return
               }
               if (e.key === 'Escape' && voice !== 'idle') return voiceControls.cancel()
+              if (isStillHeld(e, options.length > 0)) {
+                e.preventDefault()
+                return
+              }
               if (mention && options.length > 0) {
                 if (e.key === 'ArrowDown') return (e.preventDefault(), setActive((active + 1) % options.length))
                 if (e.key === 'ArrowUp') return (e.preventDefault(), setActive((active - 1 + options.length) % options.length))
