@@ -16,6 +16,7 @@ import pg from 'pg'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { firstNavigation } from './helpers/first-navigation'
 import { makeAgent } from './helpers/make-agent'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
@@ -150,7 +151,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     const owner = await context(1280, 800)
     const ownerWatch = watch(owner)
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await owner.goto(`${url()}/?code=${code}`)
+    await firstNavigation(owner, `${url()}/?code=${code}`)
     await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
     await owner.locator(FIELD).waitFor()
 
@@ -159,7 +160,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     const invite = await people.createInvite(ownerPerson, { role: 'member' })
     const member = await context(390, 844)
     const memberWatch = watch(member)
-    await member.goto(`${url()}/?invite=${invite.code}`)
+    await firstNavigation(member, `${url()}/?invite=${invite.code}`)
     await member.locator('#name').fill('Bruno Ficticio')
     await Promise.all([member.waitForURL(`${url()}/`), member.locator('form[action="./join"] button').click()])
     await member.locator(FIELD).waitFor()
@@ -282,7 +283,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
       window.name = Object.keys(sessionStorage).join(' ')
     })
     const [link = ''] = /\?code=[\w-]+/u.exec(cli('pair')) ?? []
-    await asleep.goto(`${url()}/${link}`)
+    await firstNavigation(asleep, `${url()}/${link}`)
     await Promise.all([asleep.waitForURL(`${url()}/`), asleep.locator('form[action="./pair"] button').click()])
     await asleep.locator(FIELD).fill('Mensagem que ninguém mandou')
     await asleep.reload()
@@ -399,7 +400,10 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
 
     // The member can choose how to receive replies in their own DM without editing Lia.
     const preferences = async () => {
-      await member.locator('button.topbar__name').click()
+      // Until the stylesheet comes back, scrolling to the settings button closes the card.
+      const name = member.locator('button.topbar__name')
+      await expect.poll(async () => await name.evaluate((e) => getComputedStyle(e).display)).toBe('flex')
+      await name.click()
       await member.locator('.agent-card__settings').click()
       await member.locator('.choices').waitFor()
     }
@@ -511,7 +515,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.emulateMedia({ colorScheme: 'light' })
     // The same address says nothing to someone who doesn't manage agents.
     const other = await member.context().newPage()
-    await other.goto(`${url()}/${new URL(owner.url()).hash}`)
+    await firstNavigation(other, `${url()}/${new URL(owner.url()).hash}`)
     await other.locator('.sidebar').waitFor()
     await expect(other.locator('.agent-page').count()).resolves.toBe(0)
     await other.close()
