@@ -1313,6 +1313,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   // An agent the server hides from this member (restricted view): a neutral voice, never my own name.
   const ghost = message.author.kind === 'agent' && !agent
   const isMe = !agent && !ghost && !other
+  const markInFooter = isMe && Boolean(hasFooter)
   const hasTeamReply = !plain && isMe && !message.threadId && !!replies && (askedHere.length > 0 || replies.some((m) => m.author.kind !== 'system'))
   const name = agent ? agent.name : ghost ? L('ui.conversation.agent') : (other ?? me.name)
   // Only finished messages build cards: a streaming reply would rebuild them several times a second.
@@ -1406,8 +1407,9 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
         {message.webPages !== undefined && <WebPages pages={message.webPages} />}
         {message.run?.reach && <ReachNote message={message} />}
         {!resending && <Edited message={message} />}
-        {/* A message of mine shows no head, nor does one that follows another of its author. */}
-        {(isMe || grouped) && <SpokenMark message={message} />}
+        {/* A message of mine shows no head, nor does one that follows another of its author. Mine keeps room for its
+            tools, and the mark goes there. */}
+        {(isMe || grouped) && !markInFooter && <SpokenMark message={message} />}
         {message.run?.result && <ResultCard message={message} />}
         {message.run?.appId && <MiniAppCard appId={message.run.appId} />}
         {attached.length > 0 && (
@@ -1495,6 +1497,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
                 {message.run?.receipt && <ReceiptLine receipt={message.run.receipt} />}
               </span>
             )}
+            {markInFooter && <SpokenMark message={message} />}
           </div>
         )}
         {/* In a DM the reply that asked carries the line: under my message it would say it twice. */}
