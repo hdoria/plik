@@ -94,6 +94,7 @@ import { EarlyAnswers } from './early-answer'
 import { LastRequests } from './last-requests'
 import { formText } from './too-large'
 import { answerRunner, isRunnerPath } from './runner-door.ts'
+import { RunnerLive } from './runner-live.ts'
 import { basePath } from '../shared/base-path'
 import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
@@ -1269,8 +1270,12 @@ try {
   refuseToStart(error)
 }
 
-// WebSockets: only a call's signalling (call-door.ts).
+// WebSockets: a runner's live lines (runner-live.ts) and a call's signalling (call-door.ts).
+const runnerLive = new RunnerLive({ runnerOf: async (offered) => await computers?.runnerOf(offered), runners })
 server.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
+  if (runnerLive.upgrade(req, socket, head)) {
+    return
+  }
   if (calls) {
     calls.upgrade(req, socket, head)
   } else {

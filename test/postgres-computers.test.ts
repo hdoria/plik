@@ -3,6 +3,7 @@
 // agent use one, and that a no given halfway ends it. The link and the HTTP
 // door are the real ones, and the boxes only objects. Real PostgreSQL in
 // Docker: only with POSTGRES_PROOF=1.
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -472,6 +473,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(outcome(open.run(run("hello")))).resolves.toBe(
         "not-allowed"
       );
+    }, 60_000);
+
+    it("cuts a live line when the person loses the permission, and gives no other", async () => {
+      const { box, open, person, role } = await opened();
+      const live = await open.attach("screen");
+      box.attached.get("screen")?.write("an image");
+      const seen: unknown[] = await once(live, "data");
+      expect(String(seen[0])).toBe("an image");
+      await admin.changePersonRoles(owner, person, {
+        add: [],
+        remove: [role],
+      });
+      // Nothing is asked of it meanwhile.
+      await once(live.resume(), "close", {
+        signal: AbortSignal.timeout(15_000),
+      });
+      expect(live.readableEnded).toBeFalsy();
+      await expect(outcome(open.attach("screen"))).resolves.toBe("not-allowed");
+      await vi.waitFor(() => {
+        expect(box.env).toBeUndefined();
+      });
+    }, 60_000);
+
+    it("cuts a live line when its computer closes", async () => {
+      const { box, open } = await opened();
+      const live = await open.attach("screen");
+      await expect(outcome(open.attach("nothing"))).resolves.toBe("missing");
+      expect(live.destroyed).toBeFalsy();
+      open.close();
+      expect(live.destroyed).toBeTruthy();
+      await vi.waitFor(() => {
+        expect(box.env).toBeUndefined();
+      });
     }, 60_000);
 
     it("keeps an agent in test to whoever manages agents", async () => {

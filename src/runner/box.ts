@@ -430,6 +430,11 @@ async function answer(request: BoxRequest, link: Socket): Promise<void> {
     leave();
     return;
   }
+  if (request.op === "attach") {
+    // Nothing goes on in a box that runs code.
+    refuse("missing");
+    return;
+  }
   if (request.op === "out") {
     if (networked) {
       // Read, so that its end is seen. It says nothing before it is answered.

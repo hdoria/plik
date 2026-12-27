@@ -3,12 +3,14 @@
 // is the server's to know. Every environment here ends when the server stops
 // answering, refuses the key or no longer counts it among those to hold.
 import { randomUUID } from "node:crypto";
+import type { Socket } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 
 import { BoxError } from "./box-error.ts";
 import type { AnyBox } from "./boxes.ts";
 import { checked, openClosed } from "./closed.ts";
 import { Kept } from "./kept.ts";
+import { dialLive, join } from "./live-dial.ts";
 import type { Address } from "./names.ts";
 import type { Range } from "./out-protocol.ts";
 import type { AnyOut } from "./outs.ts";
@@ -107,6 +109,8 @@ class Link {
   private readonly id = randomUUID();
   private readonly kept: Kept;
   private lastSaid = "";
+  // The live lines of each environment, by the box's end of them.
+  private readonly lines = new Map<string, Set<Socket>>();
   private lost: NodeJS.Timeout | undefined;
   // How many questions it asked.
   private nth = 0;
@@ -158,21 +162,24 @@ class Link {
 
   // ---------- the server ----------
 
+  private itself(): Record<string, string> {
+    return { authorization: `Bearer ${this.o.key}`, [WIRE.who]: this.id };
+  }
+
   private async call(
     path: string,
     body: string | Uint8Array<ArrayBuffer>,
     ms: number
   ): Promise<Response> {
-    const { key, signal, url } = this.o;
+    const { signal, url } = this.o;
     return await fetch(new URL(path, url), {
       body,
       headers: {
-        authorization: `Bearer ${key}`,
+        ...this.itself(),
         "content-type":
           typeof body === "string"
             ? "application/json"
             : "application/octet-stream",
-        [WIRE.who]: this.id,
       },
       method: "POST",
       // The key goes nowhere else.
@@ -241,6 +248,11 @@ class Link {
   private async take(job: Job): Promise<void> {
     let answer: string | Uint8Array<ArrayBuffer>;
     try {
+      if (job.op === "attach") {
+        // The line itself says that it is there.
+        await this.attach(job);
+        return;
+      }
       answer = await this.done(job);
     } catch (error) {
       answer = JSON.stringify({ error: problemOf(error) });
@@ -248,7 +260,9 @@ class Link {
     await this.answer(job.id, answer);
   }
 
-  private async done(job: Job): Promise<string | Uint8Array<ArrayBuffer>> {
+  private async done(
+    job: Exclude<Job, { op: "attach" }>
+  ): Promise<string | Uint8Array<ArrayBuffer>> {
     if (job.op === "open") {
       await this.open(job);
       return JSON.stringify({ ok: true });
@@ -272,6 +286,32 @@ class Link {
     }
     await box.put(job.env, job.path, new Uint8Array(await res.arrayBuffer()));
     return JSON.stringify({ ok: true });
+  }
+
+  // The box first, so that a server that has a line has it to the end.
+  private async attach({ env, id, to }: Job & { op: "attach" }): Promise<void> {
+    const box = this.envs.get(env);
+    if (box === undefined) {
+      throw new JobError("not-open");
+    }
+    const end = await box.attach(env, to);
+    // It ended meanwhile.
+    if (this.envs.get(env) !== box) {
+      end.destroy();
+      throw new JobError("not-open");
+    }
+    const lines = this.lines.get(env) ?? new Set();
+    this.lines.set(env, lines.add(end));
+    end.once("close", () => {
+      lines.delete(end);
+    });
+    try {
+      const at = new URL(`runner/live?job=${id}`, this.o.url);
+      join(await dialLive(at, this.itself(), REACH_MS), end);
+    } catch {
+      end.destroy();
+      throw new JobError("broken");
+    }
   }
 
   // Said again when it may not have arrived: the server takes it once, and 404
@@ -493,6 +533,10 @@ class Link {
     this.envs.delete(env);
     this.ways.get(env)?.end();
     this.ways.delete(env);
+    for (const line of this.lines.get(env) ?? []) {
+      line.destroy();
+    }
+    this.lines.delete(env);
     // Also one that stopped answering meanwhile.
     for (const out of this.o.outs ?? []) {
       out.close(env);

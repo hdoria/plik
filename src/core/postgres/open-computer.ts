@@ -3,13 +3,14 @@
 // change of who may do what waits for, whether it may go on. While it is open
 // that is asked again every few seconds, between steps too, and a no ends it.
 // What is run and what comes back is never kept or logged here.
+import type { Duplex } from "node:stream";
 import { setTimeout } from "node:timers/promises";
 
 import { eq } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import type { Ran } from "../../runner/protocol.ts";
-import { JobError } from "../../runner/wire.ts";
+import { JobError, WIRE } from "../../runner/wire.ts";
 import type { JobRequest, Refused, RefusedFor } from "../../runner/wire.ts";
 import type { Done, RunnerLine } from "../runners/line.ts";
 import { refuse, shareAdministration } from "./administration";
@@ -126,6 +127,19 @@ export class Computer {
       throw new JobError("broken");
     }
     return file;
+  }
+
+  // A line to something that goes on there. The checks above cut it with the
+  // computer. Whoever may see or do less than that is the caller's to know.
+  async attach(to: string): Promise<Duplex> {
+    const { live } = await this.step(
+      { env: this.env, op: "attach", to },
+      { ms: WIRE.attachMs }
+    );
+    if (live === undefined) {
+      throw new JobError("broken");
+    }
+    return live;
   }
 
   // With whatever is running there and every file in it. Nothing may hold on to
