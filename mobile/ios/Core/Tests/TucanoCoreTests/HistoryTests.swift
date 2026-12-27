@@ -135,6 +135,19 @@ struct HistoryTests {
         #expect(ids(h) == ["c1", "c2", "d1"] && !h.gone("c"))
     }
 
+    @Test("a conversation that went stays out of a whole state that no longer has it, until news of it comes")
+    func staysOut() throws {
+        var h = try opened()
+        h.leave("c")
+        h.open(try make(Snapshot.self, #"{"conversations":[{"id":"d","kind":"channel"}],"since":{"d":10},"messages":[{"id":"d1","conversationId":"d","at":13}]}"#), asked: h.asking(), keep: true)
+        #expect(h.gone("c") && !h.gone("d"))
+        h.told(try conversation("c"))
+        #expect(!h.gone("c"))
+        h.leave("c")
+        h.clear()
+        #expect(!h.gone("c"))
+    }
+
     @Test("pages read before a new whole state stay when the two meet")
     func pagesStay() throws {
         var h = try opened()

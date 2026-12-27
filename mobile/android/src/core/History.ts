@@ -45,6 +45,7 @@ export class History {
     this.cursors = new Map()
     this.complete = new Set()
     this.forgetNews(Number.POSITIVE_INFINITY)
+    this.out.clear()
     this.floor = 0
     this.opened = ++this.clock
   }
@@ -63,7 +64,10 @@ export class History {
     this.forgetNews(asked)
     this.opened = ++this.clock
     this.floor = snap.summaryFloor
-    for (const c of snap.conversations) this.name(c)
+    for (const c of snap.conversations) {
+      if (!this.left.has(c.id)) this.out.delete(c.id) // lost before this was asked for: it is this person's again
+      this.name(c)
+    }
     const fresh = new Map<string, Message>()
     for (const old of snap.messages) {
       const m = this.asNow(old, asked)
@@ -90,10 +94,7 @@ export class History {
   }
 
   private forgetNews(before: number): void {
-    for (const [id, at] of this.left) if (at < before) {
-      this.left.delete(id)
-      this.out.delete(id)
-    }
+    for (const [id, at] of this.left) if (at < before) this.left.delete(id)
     for (const [id, change] of this.changes) if (change.at < before) this.changes.delete(id)
     for (const [id, summary] of this.summaries) if (summary.at < before) this.summaries.delete(id)
     this.direct.clear()

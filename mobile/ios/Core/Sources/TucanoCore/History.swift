@@ -41,6 +41,7 @@ public struct History: Sendable {
         cursors = [:]
         whole = []
         forgetNews(before: .max)
+        out = []
         floor = 0
         opened = tick()
     }
@@ -59,7 +60,10 @@ public struct History: Sendable {
         forgetNews(before: asked)
         opened = tick()
         floor = snap.summaryFloor
-        for c in snap.conversations { name(c) }
+        for c in snap.conversations {
+            if left[c.id] == nil { out.remove(c.id) } // lost before this was asked for: it is this person's again
+            name(c)
+        }
         var fresh: [String: Message] = [:]
         for old in snap.messages {
             if let m = asNow(old, asked), !gone(m.conversationId) { fresh[m.id] = visible(m) }
@@ -90,10 +94,7 @@ public struct History: Sendable {
     }
 
     private mutating func forgetNews(before: Int) {
-        for (id, at) in left where at < before {
-            left[id] = nil
-            out.remove(id)
-        }
+        left = left.filter { $0.value >= before }
         changes = changes.filter { $0.value.at >= before }
         summaries = summaries.filter { $0.value.at >= before }
         direct = []
