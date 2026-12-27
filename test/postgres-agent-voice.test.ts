@@ -59,6 +59,7 @@ import {
   startInstallation,
 } from "./helpers/postgres-proof";
 import type { ProofInstallation } from "./helpers/postgres-proof";
+import { WholeAnswers } from "./helpers/whole-answers";
 
 const BRIDGE = "b".repeat(40);
 // Long enough for a call to the database to be none of it.
@@ -143,6 +144,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let asked: ReplyRequest[];
     let model: AgentService["reply"];
     let spent: { personId: string; purpose: string }[];
+    let whole: WholeAnswers;
 
     // Whether no AI service is set up.
     let noService = false;
@@ -176,10 +178,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             : {
                 resolve: async (_db, _choice, [person], agentId) =>
                   await Promise.resolve(
-                    limited(service, pool, undefined, undefined, {
-                      agent: agentId,
-                      person,
-                    })
+                    whole.of(
+                      limited(service, pool, undefined, undefined, {
+                        agent: agentId,
+                        person,
+                      })
+                    )
                   ),
               }),
           spent: async ({ personId, purpose }) => {
@@ -222,6 +226,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         one.closeAllConnections();
         one.close();
       }
+      await whole.over();
     };
 
     const ask = async (
@@ -320,6 +325,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       voice = new FakeVoiceService();
       asked = [];
       spent = [];
+      whole = new WholeAnswers();
       model = async () =>
         await Promise.resolve({ cut: false, ok: true, text: "Bom dia, Ana." });
       await serve(BRIDGE);
@@ -1103,6 +1109,46 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await page.call("deleteConversation", { id: dm });
       await waitFor("it to stop", () => over);
       await expect(answer.text()).resolves.toContain("reply_failed");
+    });
+
+    it("cleans up only once an answer that was cut short is counted", async () => {
+      const call = await start();
+      model = async ({ wrote }, signal) => {
+        wrote?.("Bom");
+        await once(signal, "abort");
+        return { ok: false, reason: "timeout" };
+      };
+      const answer = await reply(call.id);
+      const lock = await sql.connect();
+      try {
+        // Counted, it holds the person's month and then reads their limit,
+        // before it goes on to the agent's month.
+        await lock.query("BEGIN; LOCK TABLE ai_person_limits");
+        await page.call("deleteConversation", { id: dm });
+        await expect(answer.text()).resolves.toContain("reply_failed");
+        await waitFor("the count to be under way", async () => {
+          const { rowCount } = await sql.query(
+            "SELECT 1 FROM pg_locks WHERE relation = 'ai_person_limits'::regclass AND NOT granted"
+          );
+          return rowCount === 1;
+        });
+        let over = false;
+        const closed = once(http, "close");
+        const stopping = (async () => {
+          await stop();
+          over = true;
+        })();
+        await closed;
+        expect(over).toBeFalsy();
+        await lock.query("COMMIT");
+        await stopping;
+      } finally {
+        lock.release(true);
+      }
+      const { rows } = await sql.query(
+        "SELECT going::int FROM ai_person_months UNION ALL SELECT going::int FROM ai_agent_months"
+      );
+      expect(rows).toStrictEqual([{ going: 0 }, { going: 0 }]);
     });
 
     it("keeps the last words said, for a minute and no more", async () => {
