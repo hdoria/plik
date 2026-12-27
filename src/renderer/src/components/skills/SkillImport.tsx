@@ -2,6 +2,7 @@ import { L } from '../../../../shared/lang'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { linkSkills, localSkills, useStore, type LocalSkill } from '../../store'
 import { RECOMMENDED_SKILL_BODY_LENGTH, skillLengthNote } from '../../../../shared/skills'
+import { isHeldOrComposing } from '../../held-enter'
 import { Icon, tokens } from '../ui'
 import { AgentPicker } from './SkillPeople'
 
@@ -71,6 +72,9 @@ export function AddFromTerminal({ onClose }: { onClose: () => void }): ReactNode
                 placeholder={L('ui.skills.skillImport.searchTheSkillsOfYourClaude')}
                 onChange={(e) => setQ(e.target.value)}
                 onKeyDown={(e) => {
+                  if (isHeldOrComposing(e.nativeEvent)) {
+                    return
+                  }
                   if (e.key === 'Escape') onClose()
                   else if (e.key === 'ArrowDown') e.preventDefault(), setAt(Math.min(shown.length - 1, at + 1))
                   else if (e.key === 'ArrowUp') e.preventDefault(), setAt(Math.max(0, at - 1))

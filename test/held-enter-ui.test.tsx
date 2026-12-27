@@ -1,7 +1,9 @@
 // Enter held down as a window of the whole app opens, closes or goes on to its
 // next step. The browser repeats it, and each repeat presses the button that has
 // the focus by then, or sends the form of the field that has it: the window would
-// answer for the person. The sheets of the Leve are in leve-sheet-focus-ui.
+// answer for the person. A list to search and a menu take the focus as they open
+// too: there it picks the first one. The sheets of the Leve are in
+// leve-sheet-focus-ui.
 import { parseHTML } from "linkedom";
 import { act, useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
@@ -10,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { L, setLang } from "../src/shared/lang";
 import type { Method, Params, Result } from "../src/shared/rpc";
-import type { Connector } from "../src/shared/types";
+import type { Connector, LocalSkill, WikiPageInfo } from "../src/shared/types";
 import { focusShows } from "./helpers/focus-shows";
 
 const { document, window } = parseHTML(
@@ -29,6 +31,7 @@ Object.assign(globalThis, {
   Node: window.Node,
   window,
 });
+Object.assign(window, { innerHeight: 800, innerWidth: 1280, tucano: {} });
 Object.assign(document, { oninput: null });
 
 // linkedom keeps no focus: what has it here, as in a browser.
@@ -43,6 +46,7 @@ Object.assign(window.HTMLElement.prototype, {
   focus(this: HTMLElement) {
     focusOn(this);
   },
+  scrollIntoView: vi.fn<() => void>(),
 });
 const active = (): Element =>
   focused?.isConnected === true && !focused.hasAttribute("disabled")
@@ -52,10 +56,20 @@ Object.defineProperty(document, "activeElement", { get: active });
 focusShows(window);
 
 type Answers = { [M in Method]?: () => Result<M> };
+const skill = (name: string): LocalSkill => ({
+  bodyLength: 10,
+  description: "",
+  files: [],
+  name,
+  origin: "Claude Code",
+  scripts: false,
+  source: `/skills/${name}/SKILL.md`,
+});
 const answers: Answers = {
   disconnectMyAccount: () => {
     /* It is off. */
   },
+  localSkills: () => ["planilha", "resumo", "revisao"].map(skill),
 };
 const asked = vi.fn<(method: Method, params: unknown) => void>();
 async function fakeCall<M extends Method>(
@@ -75,7 +89,7 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
 }));
 
 const { createRoot } = await import("react-dom/client");
-const { confirmDialog, Dialogs } =
+const { confirmDialog, ContextMenu, Dialogs } =
   await import("../src/renderer/src/components/Dialogs");
 const { NameDialog } =
   await import("../src/renderer/src/components/docs/doc-ui");
@@ -83,6 +97,13 @@ const { MyServiceRow } =
   await import("../src/renderer/src/components/leve/Services");
 const { Sheet } = await import("../src/renderer/src/components/leve/team/bits");
 const { Modal } = await import("../src/renderer/src/components/Modal");
+const { AddFromTerminal } =
+  await import("../src/renderer/src/components/skills/SkillImport");
+const { WikiSearch } = await import("../src/renderer/src/components/Wiki");
+const { WorkspaceMenu } =
+  await import("../src/renderer/src/components/Workspaces");
+const { getState, navigate, openDialog } =
+  await import("../src/renderer/src/store");
 
 let root: Root;
 const doing = async (work: () => void): Promise<void> => {
@@ -724,5 +745,289 @@ describe("enter in a window", () => {
     expect(dialogs()).toHaveLength(0);
     focused = undefined;
     await expect(enter({ repeat: true })).resolves.toBeTruthy();
+  });
+});
+
+const PAGES: WikiPageInfo[] = ["Marcos", "Preços", "Viagem"].map(
+  (title, i) => ({
+    kind: "Assunto",
+    summary: "",
+    title,
+    updatedAt: 9 - i,
+    updatedBy: "ana",
+  })
+);
+const viewed = (): string | undefined => {
+  const { view } = getState();
+  return view?.kind === "wiki" ? view.title : view?.kind;
+};
+
+// Each opens with the focus in its field and something already in the list.
+const LISTS = [
+  {
+    marked: () => field().getAttribute("aria-activedescendant"),
+    name: "Go to",
+    page: inApp(
+      <Page
+        onOpen={() => {
+          openDialog({ kind: "search" });
+        }}
+      />
+    ),
+    picked: () => {
+      const { dialog } = getState();
+      return dialog?.kind === "search" ? undefined : dialog?.kind;
+    },
+    picks: "new-channel",
+    third: "hit-2",
+  },
+  {
+    marked: () => document.querySelector(".is-on b")?.textContent,
+    name: "the search of the wiki",
+    page: (
+      <Page>{(close) => <WikiSearch pages={PAGES} onClose={close} />}</Page>
+    ),
+    picked: viewed,
+    picks: "Marcos",
+    third: "Viagem",
+  },
+  {
+    marked: () => document.querySelector(".is-at strong")?.textContent,
+    name: "the skills of the computer",
+    page: <Page>{(close) => <AddFromTerminal onClose={close} />}</Page>,
+    picked: () =>
+      document.querySelector('[aria-checked="true"] strong')?.textContent,
+    picks: "planilha",
+    third: "revisao",
+  },
+];
+
+describe.each(LISTS)("$name", ({ marked, page, picked, picks, third }) => {
+  beforeEach(async () => {
+    navigate({ kind: "board" });
+    await show(page);
+    await pressOn("abre");
+  });
+  afterEach(async () => {
+    await doing(() => {
+      openDialog(null);
+    });
+  });
+  const before = picked === viewed ? "board" : undefined;
+
+  it("picks nothing with the Enter that opened it, still held", async () => {
+    expect(active()).toBe(field());
+    await holdOn();
+    expect(picked()).toBe(before);
+    await letGo();
+    await enter();
+    expect(picked()).toBe(picks);
+  });
+
+  it("goes on down the list while an arrow is held", async () => {
+    await letGo();
+    const first = marked();
+    await hear(keyEvent("keydown", "ArrowDown"), active());
+    await hear(keyEvent("keydown", "ArrowDown", { repeat: true }), active());
+    expect(marked()).toBe(third);
+    await hear(keyEvent("keydown", "ArrowUp"), active());
+    await hear(keyEvent("keydown", "ArrowUp", { repeat: true }), active());
+    expect(marked()).toBe(first);
+  });
+
+  it("leaves its keys to a character being composed", async () => {
+    await letGo();
+    const first = marked();
+    await hear(
+      keyEvent("keydown", "ArrowDown", { isComposing: true }),
+      active()
+    );
+    expect(marked()).toBe(first);
+    // The one that ends it, and goes on without saying so.
+    await enter({ isComposing: true });
+    await holdOn();
+    expect(picked()).toBe(before);
+    await hear(keyEvent("keydown", "Escape", { isComposing: true }), active());
+    expect(active()).toBe(field());
+    await letGo();
+    await enter();
+    expect(picked()).toBe(picks);
+  });
+});
+
+describe("a search that was picked from", () => {
+  it("isn't opened again by the same Enter, still held", async () => {
+    const opens = vi.fn<() => void>(() => {
+      openDialog({ kind: "search" });
+    });
+    await show(inApp(<Page onOpen={opens} />));
+    await pressOn("abre");
+    await letGo();
+    await write(field(), L("ui.dialogs.routines"));
+    await enter();
+    expect(viewed()).toBe("routines");
+    expect(active()).toBe(button("abre"));
+    await holdOn();
+    expect(opens).toHaveBeenCalledOnce();
+    await letGo();
+    await enter();
+    expect(opens).toHaveBeenCalledTimes(2);
+    await doing(() => {
+      openDialog(null);
+    });
+  });
+
+  it("ticks a skill once, however long Enter is held", async () => {
+    await show(<Page>{() => <AddFromTerminal onClose={stay} />}</Page>);
+    await pressOn("abre");
+    await letGo();
+    await enter();
+    await holdOn();
+    expect(
+      document.querySelectorAll('[role="checkbox"][aria-checked="true"]')
+    ).toHaveLength(1);
+  });
+});
+
+// A page with a menu, which stays there while it is closed. With `from`, the
+// focus goes into it, and back as it closes.
+function MenuPage({
+  keepsFocus = false,
+  onPick,
+}: {
+  keepsFocus?: boolean;
+  onPick: (label: string) => void;
+}): ReactNode {
+  const [menu, setMenu] =
+    useState<Parameters<typeof ContextMenu>[0]["menu"]>(null);
+  return (
+    <>
+      <input
+        onKeyDown={(event) => {
+          onPick(`${event.key} in the field`);
+        }}
+      />
+      <button
+        type="button"
+        onClick={(event) => {
+          setMenu({
+            items: ["Conversar", "Arquivar", "Excluir"].map((label) => ({
+              label,
+              onClick: () => {
+                onPick(label);
+              },
+            })),
+            x: 0,
+            y: 0,
+            ...(!keepsFocus && { from: event.currentTarget }),
+          });
+        }}
+      >
+        mais
+      </button>
+      <ContextMenu
+        menu={menu}
+        onClose={() => {
+          setMenu(null);
+        }}
+      />
+    </>
+  );
+}
+
+const isMenuOpen = (): boolean =>
+  document.querySelector('[role="menu"]') !== null;
+const clickOn = async (label: string): Promise<void> => {
+  await hear(new window.Event("click", { bubbles: true }), button(label));
+};
+
+describe("a menu", () => {
+  const picks = vi.fn<(label: string) => void>();
+  beforeEach(() => {
+    picks.mockClear();
+  });
+
+  it("picks nothing with the Enter that opened it, still held", async () => {
+    await show(<MenuPage onPick={picks} />);
+    await pressOn("mais");
+    expect(active()).toBe(button("Conversar"));
+    await holdOn();
+    expect(picks).not.toHaveBeenCalled();
+    await letGo();
+    await enter();
+    expect(picks).toHaveBeenCalledExactlyOnceWith("Conversar");
+    expect(active()).toBe(button("mais"));
+    // Nor does the one that picked open it again.
+    await holdOn();
+    expect(isMenuOpen()).toBeFalsy();
+    // And so each time: it was there all along.
+    await letGo();
+    await enter();
+    await holdOn();
+    expect(isMenuOpen()).toBeTruthy();
+    expect(picks).toHaveBeenCalledOnce();
+  });
+
+  it("goes on down its items while an arrow is held", async () => {
+    await show(<MenuPage onPick={picks} />);
+    await pressOn("mais");
+    await hear(keyEvent("keydown", "ArrowDown"), active());
+    await hear(keyEvent("keydown", "ArrowDown", { repeat: true }), active());
+    expect(active()).toBe(button("Excluir"));
+    await holdOn();
+    expect(picks).not.toHaveBeenCalled();
+    await letGo();
+    await enter();
+    expect(picks).toHaveBeenCalledExactlyOnceWith("Excluir");
+  });
+
+  it("opened with the mouse, picks with the first Enter", async () => {
+    await show(<MenuPage onPick={picks} />);
+    await clickOn("mais");
+    await enter();
+    expect(picks).toHaveBeenCalledExactlyOnceWith("Conversar");
+    expect(isMenuOpen()).toBeFalsy();
+    expect(active()).toBe(button("mais"));
+  });
+
+  it("opened with the mouse, leaves the focus and Enter where they were", async () => {
+    await show(<MenuPage keepsFocus onPick={picks} />);
+    focusOn(field());
+    await clickOn("mais");
+    expect(active()).toBe(field());
+    await enter();
+    expect(picks).toHaveBeenCalledExactlyOnceWith("Enter in the field");
+    expect(isMenuOpen()).toBeTruthy();
+  });
+
+  it("of the workspaces picks nothing with the Enter that opened it", async () => {
+    await show(
+      <WorkspaceMenu
+        leve={{
+          face: null,
+          me: (close) => (
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                close();
+                picks("Meus ajustes");
+              }}
+            >
+              Meus ajustes
+            </button>
+          ),
+          who: "Ana",
+        }}
+      />
+    );
+    focusOn(document.querySelector('[aria-haspopup="menu"]')!);
+    await enter();
+    expect(active()).toBe(button("Meus ajustes"));
+    await holdOn();
+    expect(picks).not.toHaveBeenCalled();
+    await letGo();
+    await enter();
+    expect(picks).toHaveBeenCalledExactlyOnceWith("Meus ajustes");
   });
 });
