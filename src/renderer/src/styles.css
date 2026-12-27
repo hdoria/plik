@@ -1584,6 +1584,10 @@ h3 {
   border-color: transparent;
   background: transparent;
 }
+/* A link that is a button reads as one. */
+a.btn {
+  text-decoration: none;
+}
 .btn--sm {
   height: 28px;
   padding: 0 10px;
@@ -10992,6 +10996,7 @@ button.rep-line__who:hover strong {
 /* What to do about it takes two sentences: the whole width, with the download under them. */
 .update-note--failed .update-note__text {
   flex-basis: 100%;
+  text-wrap: pretty;
 }
 .update-note--failed strong {
   display: block;

@@ -163,6 +163,15 @@ describe.skipIf(!browser)("the note of a newer desktop app", () => {
 
   const failed = { errorKind: "other", status: "error" } as const;
 
+  it("has a download that looks like the other buttons", async () => {
+    await show({ ...failed, next: "2.0.0", onReleases: true });
+    await expect(
+      view
+        .locator(".update-note a.btn")
+        .evaluate((link) => getComputedStyle(link).textDecorationLine)
+    ).resolves.toBe("none");
+  });
+
   it.each(
     [SIDEBAR_MIN, SIDEBAR_DEFAULT].flatMap((width) =>
       ["Atendimento e Vendas Casa do Norte Verde", "W".repeat(40)].flatMap(
