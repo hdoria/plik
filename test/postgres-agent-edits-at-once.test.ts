@@ -15,6 +15,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
+import { colorOf } from "../src/shared/agents";
 import type { Agent, Person } from "../src/shared/types";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
@@ -303,7 +304,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("tells of a change to any field", async () => {
-      const look = { color: "rose" };
+      // Never the color made from the id, which is drawn with it: `look: null` would change nothing, and be taken.
+      const look = { color: colorOf(id) === "rose" ? "amber" : "rose" };
       const model = { model: "claude-sonnet-5-6", provider: "anthropic" };
       await sql.query(
         "UPDATE agents SET name = 'Now', handle = 'now', role = 'Now', look = $2, effort = 'medium', wiki = 'read', web = true, web_search = true, ai_provider = $3, ai_model = $4 WHERE id = $1",
