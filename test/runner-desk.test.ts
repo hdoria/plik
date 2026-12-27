@@ -357,13 +357,14 @@ describe("what a hand may do", () => {
     );
   });
 
-  it("takes its time only with what no key has and with a line's end", () => {
-    expect(stepsFor({ do: "type", text: "Ação 漢字!\n\t" })).toStrictEqual([
+  it("sets apart only what no key has and a line's end", () => {
+    expect(stepsFor({ do: "type", text: "Ação 漢字!\n\ta" })).toStrictEqual([
       "key --delay 4 U0041 U00e7 U00e3 U006f U0020",
       { rare: "U6f22" },
       { rare: "U5b57" },
       "key --delay 4 U0021",
-      "key --delay 60 Return Tab",
+      { ends: "line" },
+      "key --delay 4 Tab U0061",
     ]);
   });
 
@@ -391,7 +392,7 @@ describe("the desktop's keyboard", () => {
     expect(new Set(LETTERS).size).toBe(LETTERS.length);
   });
 
-  it.each(["漢", "Ж", "😀", "\n", "\t"])("has none for %j", (one) => {
+  it.each(["漢", "Ж", "😀", "\n"])("has none for %j", (one) => {
     expect(isQuick(one)).toBeFalsy();
   });
 });

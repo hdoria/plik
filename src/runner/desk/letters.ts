@@ -38,11 +38,10 @@ export const codeOf = (character: string): string =>
 const OWN = new Set(LETTERS);
 
 // Whether it can be typed as quickly as the hands go. What is lent a key can't:
-// the key goes to another one later. Nor can what ends a line or skips to a
-// column: LibreOffice, when the box is busy, puts those after letters that came
-// later.
+// the key goes to another one later. Nor can what ends a line: LibreOffice sets
+// that aside, and goes on with the letters that already wait.
 export const isQuick = (character: string): boolean =>
-  /^[\u{20}-\u{7E}]$/u.test(character) || OWN.has(character);
+  /^[\t\u{20}-\u{7E}]$/u.test(character) || OWN.has(character);
 
 // The keyboard, in xkbcomp's words.
 export function keyboard(): string {

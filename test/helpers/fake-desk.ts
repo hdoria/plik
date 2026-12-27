@@ -91,7 +91,9 @@ export class FakeDesk extends FakeBox {
           await (this.typing ?? setTimeout(1));
           if (goes()) {
             this.done.push(
-              ...steps.map((one) => (typeof one === "string" ? one : one.rare))
+              ...steps.map((one) =>
+                typeof one === "string" ? one : JSON.stringify(one)
+              )
             );
           }
           return goes();

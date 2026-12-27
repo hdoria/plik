@@ -47,6 +47,7 @@ export const SCREEN_PROGRAMS = [
   "/usr/bin/xmodmap",
   "/usr/bin/xdotool",
   "/usr/bin/xsel",
+  "/usr/bin/xset",
   "/usr/bin/xsetroot",
 ] as const;
 

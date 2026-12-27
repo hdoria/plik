@@ -323,13 +323,22 @@ const EDITOR = 4;
 
 const filled = (piece: string, most: number): string =>
   `${piece.repeat(Math.floor((most - 1) / piece.length))}.`;
-// To the text programs.
-const signal = (name: string): string =>
-  `for (const pid of fs.readdirSync("/proc").filter((one) => Number(one))) {
-    let of = "";
-    try { of = fs.readFileSync("/proc/" + pid + "/comm", "utf8").trim(); } catch {}
-    if (["mousepad", "soffice.bin"].includes(of)) process.kill(Number(pid), "${name}");
-  }`;
+// The text programs, held still for a while.
+const holds = (ms: number): void => {
+  const program = `const all = fs.readdirSync("/proc").filter((pid) => {
+      try {
+        const of = fs.readFileSync("/proc/" + pid + "/comm", "utf8").trim();
+        return ["mousepad", "soffice.bin"].includes(of);
+      } catch {}
+    }).map(Number);
+    all.forEach((pid) => process.kill(pid, "SIGSTOP"));
+    console.log("held");
+    setTimeout(() => all.forEach((pid) => process.kill(pid, "SIGCONT")), ${ms});`;
+  asUser(`const child = require("node:child_process").spawn(process.execPath,
+      ["-e", ${JSON.stringify(program)}],
+      { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    child.stdout.once("data", () => process.exit());`);
+};
 const front = (): string => onScreen("xdotool", "getactivewindow");
 
 describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
@@ -495,9 +504,9 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     [nth, program]: readonly [number, string],
     {
       isBusy,
-      isStopped = false,
+      heldMs = 0,
       text,
-    }: { isBusy: boolean; isStopped?: boolean; text: string }
+    }: { isBusy: boolean; heldMs?: number; text: string }
   ): Promise<string> => {
     await link.ask("pass", { fresh: true, turn });
     asUser(CORRECTS_NOTHING);
@@ -515,13 +524,10 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     if (isBusy) {
       asUser(KEEPS_BUSY);
     }
-    if (isStopped) {
-      asUser(signal("SIGSTOP"));
+    if (heldMs > 0) {
+      holds(heldMs);
     }
     const { error, took } = await link.ask("hands", { do: "type", text, turn });
-    if (isStopped) {
-      asUser(signal("SIGCONT"));
-    }
     expect(error).toBeUndefined();
     tookToType = took;
     await settles();
@@ -568,13 +574,25 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
       expect(rare).toHaveLength(SPARE_KEYS.length);
       const text = rare.join("");
       await expect(
-        typedIn(1, program, { isBusy: false, isStopped: true, text })
+        typedIn(1, program, { heldMs: 1500, isBusy: false, text })
       ).resolves.toBe(text);
     },
     120_000
   );
 
-  it("ends each line where it ends in Writer, and in time", async () => {
+  it.each(EDITORS)(
+    "ends each line where it ends in %s, also when it is late",
+    async (_name, ...program) => {
+      await opened();
+      const text = `${"ab,\n".repeat(6)}end`;
+      await expect(
+        typedIn(1, program, { heldMs: 700, isBusy: false, text })
+      ).resolves.toBe(text);
+    },
+    120_000
+  );
+
+  it("types as many lines as it may in time", async () => {
     await opened();
     const text = `${"ab,\n".repeat(ACT_LIMITS.slow - 1)}end`;
     const typed = await typedIn(1, [WRITER, "libreoffice-writer"], {
@@ -584,6 +602,21 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     expect(typed).toBe(text);
     expect(tookToType).toBeLessThan(ACT_MS);
   }, 180_000);
+
+  it("makes one letter of a key, however long it is down", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    await link.starts(1, EDITOR);
+    await shows("mousepad");
+    await settles();
+    onScreen("xdotool", "keydown", "a");
+    await settles();
+    onScreen("xdotool", "keyup", "a");
+    await link.presses(1, "a", "ctrl");
+    await link.presses(1, "c", "ctrl");
+    await settles();
+    expect(onScreen("xsel", "--output", "--clipboard")).toBe("a");
+  }, 120_000);
 
   it("leaves the shortcuts and the arrows as they are", async () => {
     await opened();

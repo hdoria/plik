@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 
 import { endAll } from "../holder.ts";
-import { LET_GO, rareWord } from "./acts.ts";
+import { END_LINE, LET_GO, rareWord } from "./acts.ts";
 import type { Step } from "./acts.ts";
 import { did } from "./did.ts";
 import { Hands } from "./hands.ts";
@@ -27,6 +27,7 @@ const XVFB =
 // What is seen behind the windows.
 const BEHIND = "#3d4a5c";
 const LOOK_MS = 150;
+const REST_LOOK_MS = 10;
 
 const SCREEN_ENV = { DISPLAY: ":0", LANG: "C.UTF-8", PATH: "/usr/bin" };
 // Everything the programs get from here.
@@ -80,6 +81,15 @@ const workOf = (pid: string): { runs: boolean; worked: number } => {
   } catch {
     // It ended meanwhile, which is something it did.
     return { runs: true, worked: 0 };
+  }
+};
+
+const isAwake = (pid: string): boolean => {
+  try {
+    return /^\d+$/u.test(pid) && statOf(pid)[0] !== "S";
+  } catch {
+    // It ended meanwhile.
+    return false;
   }
 };
 
@@ -146,6 +156,29 @@ const lend = async (key: number, code: string): Promise<void> => {
   );
 };
 
+// The program whose window is typed in, or nothing when it doesn't say.
+const inFront = async (): Promise<string> => {
+  try {
+    const said = await did(
+      "/usr/bin/xdotool",
+      ["getwindowfocus", "getwindowpid"],
+      { env: SCREEN_ENV, gid: SCREEN, timeout: PASSING.toolMs, uid: SCREEN }
+    );
+    return said.trim();
+  } catch {
+    return "";
+  }
+};
+
+// Until a program did all it had to: its first thread, which is the one that
+// takes the keys, sleeps.
+const rests = async (pid: string, end: number): Promise<void> => {
+  do {
+    // oxlint-disable-next-line no-await-in-loop -- one look after the other
+    await wait(REST_LOOK_MS);
+  } while (now() < end && isAwake(pid));
+};
+
 const forget = async (): Promise<void> => {
   // The two there are: what was copied and what was selected.
   await Promise.all([
@@ -202,12 +235,22 @@ export class Session implements Steps {
     const before = this.act;
     const own = (async (): Promise<boolean> => {
       await before;
+      let front: string | undefined;
+      let left: number = PASSING.linesMs;
       for (const step of steps) {
         if (!goes() || this.hands === undefined) {
           return false;
         }
         // oxlint-disable-next-line no-await-in-loop -- one part after the other
         await this.byHand(this.hands, step);
+        if (typeof step !== "string" && "ends" in step) {
+          // oxlint-disable-next-line no-await-in-loop -- once, at the first one
+          front ??= await inFront();
+          const from = now();
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          await rests(front, from + Math.min(PASSING.lineMs, left));
+          left -= now() - from;
+        }
       }
       return true;
     })();
@@ -219,11 +262,13 @@ export class Session implements Steps {
   // to what is asked next.
   private async byHand(hands: Hands, step: Step): Promise<void> {
     try {
-      await hands.do(
-        typeof step === "string"
-          ? step
-          : rareWord(await this.spare.of(step.rare))
-      );
+      if (typeof step === "string") {
+        await hands.do(step);
+      } else if ("ends" in step) {
+        await hands.do(END_LINE);
+      } else {
+        await hands.do(rareWord(await this.spare.of(step.rare)));
+      }
     } catch (error) {
       hands.end();
       this.hands = new Hands(SCREEN_ENV);
@@ -283,6 +328,8 @@ export class Session implements Steps {
     // Before anything reads it: the hands do so only once, when they start. What
     // it says of keys no program here knows is no reason to stop.
     await inScreen("xkbcomp", ["-w0", KEYBOARD, ":0"], end);
+    // A key pressed once is one letter, however long it takes to let it go.
+    await inScreen("xset", ["r", "off"], end);
     await inScreen("xsetroot", ["-solid", BEHIND], end);
     this.always.push(begin("icewm"));
     const bar = ["search", "--onlyvisible", "--name", "TaskBar"];
