@@ -1164,7 +1164,7 @@ export class AgentReplies implements ChatAgents {
       // had read was edited, it reads the wiki, and only that: the answer comes from the page as it is.
       const again = row.parent_reply_id !== null
       // A routine looks things up as any answer does, and only reads in a connected service (granted, connector-use.ts):
-      // nobody is there to approve, to be asked, to open a file or to answer for a script.
+      // nobody is there to approve, to be asked or to answer for a script.
       const alone = Boolean(a.routine) || again
       const { computers } = this.options
       const who = { agentId: a.agent.id, personId: a.person.id }
@@ -1230,11 +1230,13 @@ export class AgentReplies implements ChatAgents {
       // Neither the notes nor the summary, in a round that may open a page: which address it asks for, and in what order,
       // is told to the sites.
       const personal = state.uses.length || opened || web ? undefined : withheld.background
-      const connected = again || writing || opened || this.options.services === undefined ? [] : await availableServices(c, a)
+      const ready = again || opened || (writing && !row.by_routine) || this.options.services === undefined ? [] : await availableServices(c, a)
+      const connected = writing ? [] : ready
       // A routine it proposes could still read in those that a page it opened put out of this answer.
       const dropped = opened && webOn && dm && this.options.services !== undefined ? await availableServices(c, a) : []
-      // A routine's run hears that something it was given isn't here, and can't end as if it had been looked at.
-      const beyond = row.by_routine ? await outOfReach(c, a, connected.length) : undefined
+      // A routine's run hears that something it was given isn't here, and can't end as if it had been looked at. Writing its
+      // file, it is offered no service, which says nothing of whether one is in reach.
+      const beyond = row.by_routine ? await outOfReach(c, a, ready.length) : undefined
       if (beyond) {
         noteReach(state.missed, beyond)
       }
@@ -1256,9 +1258,9 @@ export class AgentReplies implements ChatAgents {
       const offered: ToolName[] = online ? [...kept, 'use_network'] : kept
       state.scripting = runs
       const over = state.computer && !runs && !writing && (row.shares_any_file || state.computer.used) ? RUN_OVER : ''
-      // Its own answer in another shape, for the same readers: nothing to approve, and no matter what it read.
-      // An answer that carries files of its computer writes none here.
-      const files = !alone && !writing && !this.late(state) && (state.computer?.attached.length ?? 0) === 0
+      // Its own answer in another shape, for the same readers: nothing to approve, and no matter what it read. So a routine's
+      // run makes one too. A new attempt doesn't, nor an answer that carries files of its computer.
+      const files = !again && !writing && !this.late(state) && (state.computer?.attached.length ?? 0) === 0
       const tools = [...toolSpecs(offered, state.contextAt, undefined, { others: places.others || folders.length < places.paths.length, paths: folders }), ...(asks ? [QUESTION_SPEC] : []), ...reads.map(t => READ_TOOLS[t]), ...services.tools.map(t => SERVICE_TOOLS[t]), ...(runs ? [row.uses_network ? RUN_ONLINE_SPEC : RUN_SPEC] : []), ...webTools.map(t => WEB_TOOLS[t]), ...(files ? [FILE_SPEC] : [])]
       const closing = state.last ? LAST_ROUND : ''
       const running = row.uses_network ? runOnlineRule(await networkReason(c, row)) : RUN_RULE + (online ? ASK_NETWORK_RULE : '')

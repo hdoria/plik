@@ -39,7 +39,7 @@ A shared routine has two people: whoever saved it last wrote the request, and Ru
 
 The server checks all of this at every run, before each call to the provider and before posting. If a source or someone's access goes meanwhile, the answer isn't posted. Nothing a run read is kept for the next one. Its answer goes in a thread under its own request, and a run in a channel takes only the recent messages outside threads, so the next one doesn't get that answer. Nor can it look that thread up: a [search](postgres-agents.md#looking-up-an-earlier-thread) finds only threads that a person opened.
 
-A run offers nothing else: no proposal, question, file, [script](agent-computers.md) or [web page](adr/0018-paginas-da-web.md), and no web search, since nobody is there to approve or to answer. An agent that has [the web on](postgres-agents.md#reading-a-web-page) is [told so](#a-request-that-needs-the-web). A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
+A run can hand over [a file](#a-file-from-a-run). It offers nothing else: no proposal, question, [script](agent-computers.md) or [web page](adr/0018-paginas-da-web.md), and no web search, since nobody is there to approve or to answer. An agent that has [the web on](postgres-agents.md#reading-a-web-page) is [told so](#a-request-that-needs-the-web). A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
 
 ### What its page says
 
@@ -63,10 +63,21 @@ As in any answer, a run reads one service or the team's own knowledge, never bot
 Nobody looks at what a run reads or sends, and it repeats, so give an agent that has routines only the services they need. Three risks stay:
 
 - **What goes to the service.** A hostile text in it can lead the agent to put in its next readings, to that same service, what the run was given: the agent's instructions, the request, what the service already said and, in a channel, its recent messages. Each reading takes up to 2,000 characters, and a run makes up to 12.
-- **What the agent posts.** The same text can shape the answer, links included.
+- **What the agent posts.** The same text can shape the answer, links included, and what goes in [a file](#a-file-from-a-run), where nothing can be clicked or run.
 - **A tool marked wrong.** A service that says a tool only reads when it changes something has it run on every schedule.
 
 The [decision](adr/0011-conectores-remotos.md#rotinas) says why a routine may read by itself all the same.
+
+### A file from a run
+
+"Every Monday, give me the open calls as a spreadsheet" ends with the file attached to the run's message: a Word document, a PDF or a spreadsheet, [made as in any answer](postgres-agents.md#files-the-agent-makes). It works in a DM and in a channel, on the clock and with Run now, also for the routines you already have.
+
+- **Only when the request asks for one.** The agent is told so. Any other run answers in the chat, as before.
+- **Who opens it.** Whoever reads the run's message, and nobody else.
+- **The same checks as the text.** While the agent writes the file, someone who loses access, a source that goes, or a routine that is [changed, turned off or deleted](#changed-while-it-runs) ends the run with neither the message nor the file. If a wiki page it read is edited, the run [starts over](postgres-agents.md#a-page-edited-meanwhile). If the server stops, there is no file, and the agent's note says that the run was interrupted.
+- **Nothing new, no file.** A run that finds [nothing new](#a-run-with-nothing-new) ends without a message and without a file. One that already called for the file doesn't end quietly.
+- **Room.** Each file counts in [the team's room for files](server.md#sending-files-and-retrying-a-message) and, in a DM, in its owner's too. A routine makes one at every run, and nothing deletes the old ones by itself. With no room left the run doesn't fail: its message says so and brings the text written for the file, as far as a message holds.
+- **A new attempt** at a routine's answer makes no file, like any other new attempt.
 
 ## A run with nothing new
 
