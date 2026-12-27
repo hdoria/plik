@@ -241,7 +241,7 @@ const PHONE_WAIT_MS = 40_000
 const LAST_ANSWERS_MS = 2000
 
 export class PostgresChatPages {
-  // Cap file parsing across documents and wiki uploads together.
+  // Cap file parsing across documents, wiki uploads and what is sent to agents together.
   readonly extractDocument = documentReader()
   private readonly skills: ReturnType<typeof serveSkills>
   private readonly routines: ReturnType<typeof serveRoutines>
@@ -316,6 +316,7 @@ export class PostgresChatPages {
       ...(o.agents?.computers ? { computers: o.agents.computers } : {}),
       // A reader of its own: the wiki's links and the pages agents open don't wait for each other.
       readPage: o.agents?.readPage ?? linkReader(),
+      extract: this.extractDocument,
       search: o.agents?.search,
       receiptFailed: (e) => this.log('reply-receipt', e),
       fileFailed: (e) => {

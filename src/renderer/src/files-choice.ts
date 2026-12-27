@@ -6,21 +6,52 @@
 // went: `cleared` says so.
 import { useState } from "react";
 
+import { documentKind } from "../../shared/agent-files";
+
+// How far the files go: pictures and PDFs alone, as the model sees them; the
+// text of the documents too, which the server reads; that for some of the
+// agents, and any file to the computer of the others; or any file, to the
+// computer of each of them.
+export type FilesReach = "seen" | "read" | "mixed" | "computers";
+
 // What would go, and to whom.
 export interface FilesOffer {
-  // Any file, or pictures and PDFs only.
-  any: boolean;
   items: readonly object[];
+  reach: FilesReach;
+  // Those of them with a computer.
+  there: string;
   to: string;
 }
 
 export const stands = (chosen: FilesOffer, now: FilesOffer): boolean =>
-  chosen.items === now.items && chosen.to === now.to && chosen.any === now.any;
+  chosen.items === now.items &&
+  chosen.to === now.to &&
+  chosen.reach === now.reach &&
+  // Mixed, whoever got a computer since would get every file.
+  (now.reach !== "mixed" || chosen.there === now.there);
+
+// What would go of what is attached to a message that calls these many agents,
+// so many of them with a computer. Undefined: nothing that all of them can open.
+export const filesReach = (
+  attached: readonly { name: string; picture: boolean }[],
+  computers: number,
+  agents: number
+): FilesReach | undefined => {
+  if (agents > 0 && computers === agents) {
+    return attached.length > 0 ? "computers" : undefined;
+  }
+  if (attached.some((a) => !a.picture && documentKind(a.name) !== undefined)) {
+    return computers > 0 ? "mixed" : "read";
+  }
+  return attached.some((a) => a.picture || /\.pdf$/iu.test(a.name))
+    ? "seen"
+    : undefined;
+};
 
 // The choice as it goes with a message: the agents the option named, and any
-// file or not. The server refuses a message that calls any other agent
-// (`FILES_OTHER_AGENTS`), and `refused` hears why. It answers whether the
-// message field is there to say so.
+// file they can open or pictures and PDFs only. The server refuses a message
+// that calls any other agent (`FILES_OTHER_AGENTS`), and `refused` hears why.
+// It answers whether the message field is there to say so.
 export interface FilesLeave {
   any: boolean;
   refused: (why: string) => boolean;
@@ -31,16 +62,31 @@ export interface FilesLeave {
 // (src/core/postgres/computers.ts), so of several agents one runs code, and
 // another that asks meanwhile answers without it.
 export const filesWords = (
-  any: boolean,
-  agents: number
+  reach: FilesReach,
+  computers: number
 ): { hint: string; label: string } => {
-  if (!any) {
+  if (reach === "seen") {
     return {
       hint: "ui.postgresAgents.shareFilesHint",
       label: "ui.postgresAgents.shareFiles",
     };
   }
-  return agents > 1
+  if (reach === "read") {
+    return {
+      hint: "ui.postgresAgents.shareReadFilesHint",
+      label: "ui.postgresAgents.shareAllFiles",
+    };
+  }
+  if (reach === "mixed") {
+    return {
+      hint: "ui.postgresAgents.shareMixedFilesHint",
+      label:
+        computers > 1
+          ? "ui.postgresAgents.shareAllFilesOneRuns"
+          : "ui.postgresAgents.shareAllFiles",
+    };
+  }
+  return computers > 1
     ? {
         hint: "ui.postgresAgents.shareAllFilesOneRunsHint",
         label: "ui.postgresAgents.shareAllFilesOneRuns",

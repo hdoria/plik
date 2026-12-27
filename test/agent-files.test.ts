@@ -5,9 +5,10 @@
 // a transport of the test's own: nothing reaches OpenAI. Made-up files only.
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
+import { kept } from '../src/core/postgres/attachments'
 import { contentHash } from '../src/core/postgres/message-receipts'
 import { openAiService, type Transport } from '../src/core/postgres/openai-responses'
-import { AGENT_FILES, agentFiles } from '../src/shared/agent-files'
+import { AGENT_FILES, agentFiles, DOCUMENT_ENDS, documentKind } from '../src/shared/agent-files'
 import { paramsError } from '../src/shared/rpc-shapes'
 
 const MB = 1024 * 1024
@@ -23,6 +24,35 @@ describe('which attachments go to an agent', () => {
       { kind: 'pdf', size: 10, name: 'c.pdf' }
     ])
     expect(out.ok && out.files.map((f) => f.name)).toEqual(['a.png', 'c.pdf'])
+  })
+
+  it('takes the documents the server reads only when the person agreed to them, by the same limits', () => {
+    const list = [
+      { kind: 'file', size: 10, name: 'a.DOCX' },
+      { kind: 'file', size: 10, name: 'b.zip' },
+      { kind: 'csv', size: 10, name: 'c.csv' },
+      { kind: 'pdf', size: 10, name: 'd.pdf' }
+    ]
+    const names = (documents: boolean): string[] => {
+      const out = agentFiles(list, documents)
+      return out.ok ? out.files.map((f) => f.name) : []
+    }
+    expect(names(true)).toStrictEqual(['a.DOCX', 'c.csv', 'd.pdf'])
+    expect(names(false)).toStrictEqual(['d.pdf'])
+    expect(agentFiles([...list, { kind: 'text', size: 1, name: 'e.txt' }], true)).toStrictEqual({ ok: false, reason: 'too-many' })
+    expect(agentFiles([{ kind: 'file', size: AGENT_FILES.bytes + 1, name: 'a.xlsx' }], true)).toStrictEqual({ ok: false, reason: 'too-big' })
+    expect(agentFiles([{ kind: 'file', size: 1, name: 'docx' }], true)).toStrictEqual({ ok: false, reason: 'nothing' })
+  })
+
+  it('knows a document by the end of its name, for every text the chat keeps', () => {
+    expect(['a.docx', 'a.b.XLSX', 'a.csv', 'a.doc', 'docx', 'a.docx.zip', ''].map((name) => documentKind(name))).toStrictEqual(['word', 'sheet', 'csv', undefined, undefined, undefined, undefined])
+    for (const end of DOCUMENT_ENDS) {
+      expect(kept(`a.${end}`, Buffer.from('a')).name).toBe(`a.${end}`)
+    }
+    // Whatever the chat keeps as text, the server reads.
+    for (const end of ['txt', 'md', 'log', 'json', 'csv', 'tsv', 'yml', 'yaml']) {
+      expect([kept(`a.${end}`, Buffer.from('a')).kind, documentKind(`a.${end}`)]).toStrictEqual(end === 'csv' ? ['csv', 'csv'] : ['text', 'text'])
+    }
   })
 
   it('refuses nothing to send, too many, one too big and too much in all', () => {
