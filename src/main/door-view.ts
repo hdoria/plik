@@ -71,6 +71,8 @@ export type Step =
   | CodeStep
   | EmailStep
   | JoinStep
+  // The link they opened asks for a code, and its server sends no email now.
+  | { at: "no-code" }
   | { at: "no-email" };
 
 const elsewhere = (): DoorLink => ({
@@ -134,6 +136,13 @@ const noEmailView = (product: string): DoorView => ({
   links: [elsewhere()],
   text: L("shared.signIn.noEmail", { product }),
   title: L("shared.signIn.title", { product }),
+});
+
+const noCodeView = (): DoorView => ({
+  fields: [],
+  links: [elsewhere()],
+  text: L("shared.invite.noCodeText"),
+  title: L("shared.invite.noCodeTitle"),
 });
 
 function codeView({ email, resendAt }: CodeStep, own: boolean): DoorView {
@@ -202,6 +211,9 @@ export function stepView(
   }
   if (step.at === "code") {
     return codeView(step, own);
+  }
+  if (step.at === "no-code") {
+    return noCodeView();
   }
   return step.at === "join"
     ? joinView(step, product, own)

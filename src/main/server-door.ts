@@ -6,6 +6,8 @@ import { displayNameProblem } from "../shared/product";
 const TIMEOUT = 15_000;
 // What the door says of a link for several people that lets nobody in anymore.
 const CLOSED = "invite";
+// And at any step, once its server sends no email.
+const NO_EMAIL = "no-email";
 const KEY = /^[\w-]{16,256}$/u;
 const FLOW = /^[\w-]{16,256}$/u;
 
@@ -22,6 +24,8 @@ export interface InviteWords {
   // It is one person's, and the code sent to them comes first: the address it
   // goes to, in part. The invite's own code goes with the request.
   codeTo?: string;
+  // It asks for a code, and the server sends no email now.
+  noCode?: true;
   // The link is for several people: their email and a code come first, and its
   // own code goes with the email.
   shared?: true;
@@ -39,11 +43,11 @@ export type Used =
   | { flow: string; invite: InviteWords; status: "join" }
   | { key: string; status: "in" }
   | { left: number; status: "wrong" }
-  | { status: "closed" | "gone" | "unreachable" };
+  | { status: "closed" | "gone" | "no-email" | "unreachable" };
 export type Joined =
   | { key: string; status: "in" }
   | { message?: string; status: "refused" }
-  | { status: "closed" | "unreachable" };
+  | { status: "closed" | "no-email" | "unreachable" };
 // Another invite waits for them now, to be read before the next yes.
 export interface Changed {
   flow: string;
@@ -64,7 +68,9 @@ function inviteOf(sent: unknown): InviteWords | undefined {
   if (typeof sent !== "object" || sent === null || !("role" in sent)) {
     return undefined;
   }
-  const { about, by, codeTo, joinsAs, name, shared }: Answer = { ...sent };
+  const { about, by, codeTo, joinsAs, name, noCode, shared }: Answer = {
+    ...sent,
+  };
   const words = {
     about: textOf(about, 200),
     by: textOf(by, 60),
@@ -78,6 +84,7 @@ function inviteOf(sent: unknown): InviteWords | undefined {
     ...(words.codeTo === undefined ? {} : { codeTo: words.codeTo }),
     ...(words.joinsAs === undefined ? {} : { joinsAs: words.joinsAs }),
     ...(words.name === undefined ? {} : { name: words.name }),
+    ...(noCode === true ? { noCode: true } : {}),
     ...(shared === true ? { shared: true } : {}),
   };
 }
@@ -177,7 +184,7 @@ export class ServerDoor {
       return { status: "closed" };
     }
     return {
-      status: answer?.body.error === "no-email" ? "no-email" : "unreachable",
+      status: answer?.body.error === NO_EMAIL ? NO_EMAIL : "unreachable",
     };
   }
 
@@ -206,6 +213,9 @@ export class ServerDoor {
     }
     if (error === CLOSED) {
       return { status: "closed" };
+    }
+    if (error === NO_EMAIL) {
+      return { status: NO_EMAIL };
     }
     return { status: error === "gone" ? "gone" : "unreachable" };
   }
@@ -255,6 +265,9 @@ export class ServerDoor {
     }
     if (answer?.body.stopped === true) {
       return { status: "closed" };
+    }
+    if (error === NO_EMAIL) {
+      return { status: NO_EMAIL };
     }
     return ServerDoor.#joined(answer, message);
   }
