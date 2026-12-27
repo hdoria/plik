@@ -101,6 +101,7 @@ export function BarAction({
   title,
   enabled = true,
   busy = false,
+  doing,
   color,
   onClick,
   testID,
@@ -108,6 +109,8 @@ export function BarAction({
   title: string;
   enabled?: boolean;
   busy?: boolean;
+  /** What the spinner says to who can't see it. */
+  doing?: string;
   color?: Color;
   onClick: () => void;
   testID?: string;
@@ -115,7 +118,7 @@ export function BarAction({
   const T = useTheme();
   const c = color ?? T.actionText;
   if (busy) {
-    return <ActivityIndicator size="small" color={c} style={{ marginHorizontal: 14, width: 20, height: 20 }} />;
+    return <ActivityIndicator accessibilityLabel={doing} size="small" color={c} style={{ marginHorizontal: 14, width: 20, height: 20 }} />;
   }
   // Material's TextButton, with 44 of height for the finger: 12 to the sides, a ripple.
   return (
@@ -175,6 +178,7 @@ export function Sheet({
   confirm = null,
   confirmEnabled = true,
   busy = false,
+  working = null,
   onConfirm = () => {},
   dismissable = true,
   children,
@@ -191,6 +195,8 @@ export function Sheet({
   confirm?: string | null;
   confirmEnabled?: boolean;
   busy?: boolean;
+  /** What the action does while it runs and may be left: its spinner, as `busy`'s, on a sheet that still closes. */
+  working?: string | null;
   onConfirm?: () => void;
   dismissable?: boolean;
   children?: ReactNode;
@@ -209,6 +215,7 @@ export function Sheet({
   // The room each action takes, as laid out.
   const [cancelWidth, setCancelWidth] = useState(0);
   const [confirmRoom, setConfirmRoom] = useState({ width: 0, height: 0 });
+  const spins = busy || working != null;
   const twoLines = cancelWidth + TITLE_ROOM + confirmRoom.width > width - 8;
 
   // The latest callbacks, for the gesture made once.
@@ -304,9 +311,9 @@ export function Sheet({
             {/* The spinner keeps the room of the word it replaces: nothing moves while it runs. */}
             <View
               onLayout={(e) => setConfirmRoom(e.nativeEvent.layout)}
-              style={{ marginLeft: 'auto', alignItems: 'flex-end', justifyContent: 'center', minWidth: busy ? confirmRoom.width : 12, minHeight: busy ? confirmRoom.height : 0 }}
+              style={{ marginLeft: 'auto', alignItems: 'flex-end', justifyContent: 'center', minWidth: spins ? confirmRoom.width : 12, minHeight: spins ? confirmRoom.height : 0 }}
             >
-              {confirm != null ? <BarAction title={confirm} enabled={confirmEnabled} busy={busy} onClick={onConfirm} /> : null}
+              {confirm != null ? <BarAction title={confirm} enabled={confirmEnabled} busy={spins} doing={working ?? undefined} onClick={onConfirm} /> : null}
             </View>
           </View>
         </View>

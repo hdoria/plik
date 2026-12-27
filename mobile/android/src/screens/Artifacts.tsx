@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Modal, PanResponder, PixelRatio, Pressable, Text, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
 import { Image, type ImageContentFit } from 'expo-image';
-import { Directory, File, Paths } from 'expo-file-system';
+import { File } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { sharedFolder, writeExport } from '../app/ExportFile';
 import { Secrets } from '../app/Secrets';
 import { useStoreRef, type Picture, type Store } from '../app/Store';
 import { type Artifact } from '../core/Models';
+import { NotSaved, openFile } from '../core/OpenFile';
 import { parseURI } from '../core/URI';
 import { Icon, IconTile, Icons, type IconName } from '../ui/Design';
 import { L10n, t } from '../ui/L10n';
@@ -394,7 +396,7 @@ function ImageViewerContent({ path, title, onDismiss }: { path: string; title: s
       await shareFile(
         sharedCopy(name, (f) => {
           f.create({ overwrite: true });
-          f.write(data);
+          f.writeSync(data);
         }),
       );
     });
@@ -445,11 +447,9 @@ function ImageViewerContent({ path, title, onDismiss }: { path: string; title: s
   );
 }
 
-/** A file in the app's shared folder (cache/shared), for another app to take. */
+/** A file in a folder of its own, for another app to take: one of the same name, shared before, may still be read. */
 function sharedCopy(name: string, write: (file: File) => void): File {
-  const dir = new Directory(Paths.cache, 'shared');
-  dir.create({ intermediates: true, idempotent: true });
-  const file = new File(dir, name.replace(/\//g, '_'));
+  const file = new File(sharedFolder(), name.replace(/\//g, '_'));
   write(file);
   return file;
 }
@@ -461,7 +461,10 @@ export async function shareFile(file: File): Promise<void> {
   } catch {}
 }
 
-/** A page of the server's in the app, signed in: a file an agent made, a site it's running. */
+/**
+ * A page of the server's in the app, signed in: a file an agent made, a site it's running. A file of a conversation has
+ * a button that shares or saves it, as it was sent.
+ */
 export function ServerPage({ url, onDismiss }: { url: string; onDismiss: () => void }) {
   const store = useStoreRef();
   const token = useMemo(() => Secrets.get(store.server.id), [store.server.id]);
@@ -470,8 +473,48 @@ export function ServerPage({ url, onDismiss }: { url: string; onDismiss: () => v
   const opened = openedFor?.url === url ? openedFor.opened : null;
   const title = useMemo(() => pageTitle(url), [url]);
   const page = opened ?? url;
+  // What the page shows, for the button to be of what the person sees. null: nothing yet.
+  const [shown, setShown] = useState<{ page: string; url: string } | null>(null);
+  const file = shown?.page === page ? openFile(shown.url, store.server.origin) : null;
+  const [saving, setSaving] = useState(false);
+  const work = useRef<AbortController | null>(null);
+  const stop = () => {
+    work.current?.abort();
+    work.current = null;
+    setSaving(false);
+  };
+  // Closed in the middle, nothing opens after: neither what the button brings nor what the page downloads.
+  const left = useRef(false);
+  const leave = () => {
+    left.current = true;
+    stop();
+  };
+  useEffect(() => {
+    left.current = false;
+    return leave;
+  }, []);
+
+  function save() {
+    if (file == null || work.current != null) return;
+    const mine = new AbortController();
+    work.current = mine;
+    setSaving(true);
+    store.launch(async () => {
+      try {
+        const bytes = await store.bring(file, mine.signal);
+        if (mine.signal.aborted) return;
+        // It stays until the person signs out or the app opens again (eraseExports): the chooser ends before the app that takes it has read it.
+        await shareFile(writeExport(file.name, bytes).file);
+      } catch (e) {
+        if (!mine.signal.aborted) store.problem = (e instanceof NotSaved ? e : new NotSaved('failed')).why;
+      } finally {
+        if (work.current === mine) stop();
+      }
+    });
+  }
+
   return (
-    <Sheet onDismiss={onDismiss} title={title} cancel={t('Fechar')}>
+    <Sheet onDismiss={onDismiss} onClosing={leave} title={title} cancel={t('Fechar')} confirm={file != null ? t('Compartilhar') : null} working={saving ? t('Baixando o arquivo…') : null} onConfirm={save}>
       {token != null ? (
         <ServerWebView
           key={page}
@@ -479,16 +522,9 @@ export function ServerPage({ url, onDismiss }: { url: string; onDismiss: () => v
           token={token}
           start={page}
           onOpenWindow={(u) => setOpenedFor({ url, opened: u })}
-          onDownloaded={(file) => {
-            // What it downloaded, to keep or send on: the system's share sheet.
-            store.launch(() =>
-              shareFile(
-                sharedCopy(file.name, (out) => {
-                  file.copySync(out, { overwrite: true });
-                }),
-              ),
-            );
-          }}
+          onShown={(u) => setShown({ page, url: u })}
+          // What it downloaded, to keep or send on: the system's share sheet.
+          onDownloaded={(downloaded) => left.current || store.launch(() => shareFile(downloaded))}
           style={{ flex: 1 }}
         />
       ) : null}

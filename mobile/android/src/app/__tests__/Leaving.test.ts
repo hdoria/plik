@@ -33,6 +33,7 @@ vi.mock('../../core/Link', () => ({
     viewing = async () => true
     stop() {}
     async fetch(path: string) { return new Uint8Array(await line.call('fetch', { path }) as number[]) }
+    bring = async ({ path }: { path: string }) => new Uint8Array(await line.call('bring', { path }) as number[])
     async call(method: string, a?: unknown, b?: DecodableLike<unknown>) {
       const typed = typeof a === 'function' || typeof (a as { decode?: unknown } | undefined)?.decode === 'function'
       const type = typed ? (a as DecodableLike<unknown>) : b
@@ -297,6 +298,22 @@ describe('a conversation this person lost', () => {
     void store.fetch(coming!)
     await settled()
     expect(asked).toBe(2)
+  })
+
+  test('saves none of its files that are still open, though their bytes were kept', async () => {
+    const [path] = store.artifacts.map((a) => a.path)
+    const open = { name: 'f.pdf', path: path! }
+    let read = true
+    const others = line.call
+    line.call = (method, params) => {
+      if (method === 'bring' && !read) throw new Error('gone')
+      return method === 'bring' || method === 'fetch' ? [1] : others(method, params)
+    }
+    await store.fetch(path!)
+    expect([...(await store.bring(open))]).toEqual([1])
+    read = false
+    await expect(store.bring(open)).rejects.toThrow('gone')
+    expect([...(await store.fetch(path!))]).toEqual([1]) // it still was in memory
   })
 
   test('takes what an open search found there, until it comes back', async () => {

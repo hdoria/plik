@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { BackHandler, Linking, Platform, TurboModuleRegistry, type StyleProp, type TurboModule, type ViewStyle } from 'react-native';
 import WebView, { type WebViewNavigation } from 'react-native-webview';
-import type { FileDownloadEvent, ShouldStartLoadRequest, WebViewErrorEvent, WebViewOpenWindowEvent, WebViewSource } from 'react-native-webview/lib/WebViewTypes';
-import { randomUUID } from 'expo-crypto';
-import { Directory, File, Paths } from 'expo-file-system';
+import type { FileDownloadEvent, ShouldStartLoadRequest, WebViewErrorEvent, WebViewNavigationEvent, WebViewOpenWindowEvent, WebViewSource } from 'react-native-webview/lib/WebViewTypes';
+import { File } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import TucanoPin, { pinWebView, takeDownloads } from '../../modules/tucano-pin';
 import { Http } from '../core/Http';
 import { delay } from '../core/L';
 import { Navigation } from '../core/Navigation';
 import { parseURI } from '../core/URI';
+import { sharedFolder } from '../app/ExportFile';
 import { Servers, type Server } from '../app/Servers';
 
 /**
@@ -19,6 +19,7 @@ import { Servers, type Server } from '../app/Servers';
  * its `tucano` cookie, held to that server; the web and mail leave for the browser. A computer at
  * home is trusted by its pinned certificate only (modules/tucano-pin). (WebView.swift)
  *
+ * `onShown`: the address of what is on it now. A file it downloads in place of a first page counts, once that ended.
  * `onDownloaded`: a file the page downloaded, fetched signed in, for the caller to share or keep.
  * (On Android the native module takes the WebView's downloads from react-native-webview, which
  * would put them in the phone's Downloads by itself: modules/tucano-pin takeDownloads.)
@@ -28,6 +29,7 @@ export function ServerWebView({
   token,
   start = null,
   onOpenWindow = () => {},
+  onShown = () => {},
   onDownloaded = () => {},
   style,
 }: {
@@ -35,15 +37,24 @@ export function ServerWebView({
   token: string;
   start?: string | null;
   onOpenWindow?: (url: string) => void;
+  onShown?: (url: string) => void;
   onDownloaded?: (file: File) => void;
   style?: StyleProp<ViewStyle>;
 }) {
   const web = useRef<WebView<object>>(null);
-  const latest = useRef({ onOpenWindow, onDownloaded });
-  latest.current = { onOpenWindow, onDownloaded };
+  const latest = useRef({ onOpenWindow, onShown, onDownloaded });
+  latest.current = { onOpenWindow, onShown, onDownloaded };
+  const hasPage = useRef(false);
   const [canGoBack, setCanGoBack] = useState(false);
   // Nothing until it's held to its certificate (a computer at home), then the sign-in and the page.
   const [source, setSource] = useState<WebViewSource | null>(null);
+
+  // Downloads: a file an agent made, fetched signed in, then offered to share or save.
+  const take = async (url: string, disposition: string | null, mime: string | null) => {
+    const file = await download(server, token, url, disposition, mime);
+    if (file != null) latest.current.onDownloaded(file);
+    if (!hasPage.current) latest.current.onShown(url);
+  };
 
   // Made once, as the Kotlin's factory: a new page is a new ServerWebView (a key on the caller's side).
   useEffect(() => {
@@ -53,12 +64,7 @@ export function ServerWebView({
       // Downloads come here (Android), not to the phone's Downloads folder: fetched signed in, then shared.
       if (Platform.OS === 'android') {
         for (let i = 0; i < 10 && live && stopDownloads == null; i++) {
-          stopDownloads = await takeDownloads(web.current, (url, disposition, mime) => {
-            void (async () => {
-              const file = await download(server, token, url, disposition, mime);
-              if (file != null) latest.current.onDownloaded(file);
-            })();
-          });
+          stopDownloads = await takeDownloads(web.current, (url, disposition, mime) => void take(url, disposition, mime));
           if (stopDownloads == null) await delay(32);
         }
         if (!live) stopDownloads?.();
@@ -123,13 +129,12 @@ export function ServerWebView({
     }
   };
 
-  // Downloads: a file an agent made, fetched signed in, then offered to share or save.
-  const fileDownload = (e: FileDownloadEvent) => {
-    const url = e.nativeEvent.downloadUrl;
-    void (async () => {
-      const file = await download(server, token, url, null, null);
-      if (file != null) latest.current.onDownloaded(file);
-    })();
+  // The page it went to. A download is none: its address comes in no such event (RNCWebViewClient's doUpdateVisitedHistory).
+  const shows = (e: WebViewNavigationEvent) => {
+    const url = e.nativeEvent.url;
+    if (url === 'about:blank') return;
+    hasPage.current = true;
+    latest.current.onShown(url);
   };
 
   return (
@@ -156,7 +161,8 @@ export function ServerWebView({
       mediaCapturePermissionGrantType="prompt"
       onShouldStartLoadWithRequest={shouldStart}
       onOpenWindow={openWindow}
-      onFileDownload={fileDownload}
+      onFileDownload={(e: FileDownloadEvent) => void take(e.nativeEvent.downloadUrl, null, null)}
+      onLoadStart={shows}
       onNavigationStateChange={(n: WebViewNavigation) => setCanGoBack(n.canGoBack)}
       // The WebView's own error page stays, as the Kotlin's (no overlay of the library's).
       onError={(e: WebViewErrorEvent) => e.preventDefault()}
@@ -294,14 +300,7 @@ function guessFileName(url: string, disposition: string | null, mime: string | n
   return name;
 }
 
-/** A folder of its own in the shared cache (cache/shared/<uuid>), made. */
-function sharedFolder(): Directory {
-  const dir = new Directory(Paths.cache, 'shared', randomUUID());
-  dir.create({ intermediates: true, idempotent: true });
-  return dir;
-}
-
-/** A file of the page's, fetched with the page's sign-in into the shared cache. Null when it couldn't be. */
+/** A file of the page's, fetched with the page's sign-in into the shared cache, whole. Null when it couldn't be. */
 async function download(server: Server, token: string, url: string, disposition: string | null, mime: string | null): Promise<File | null> {
   try {
     const name = guessFileName(url, disposition, mime) || 'file';
@@ -312,8 +311,8 @@ async function download(server: Server, token: string, url: string, disposition:
       const comma = url.indexOf(',');
       const meta = url.substring(5, Math.max(comma, 5));
       const payload = url.substring(comma + 1);
-      if (meta.endsWith(';base64')) file.write(payload, { encoding: 'base64' });
-      else file.write(uriDecode(payload));
+      if (meta.endsWith(';base64')) file.writeSync(payload, { encoding: 'base64' });
+      else file.writeSync(uriDecode(payload));
       return file;
     }
     if (parseURI(url) == null) return null;
@@ -321,7 +320,7 @@ async function download(server: Server, token: string, url: string, disposition:
     const mine = Navigation.decide(url, server.origin) === 'stay';
     const r = await Http.default.request({ method: 'GET', url, headers: mine ? { Cookie: `tucano=${token}` } : {}, as: 'bytes', timeout: 3_600_000 });
     if (r.status < 200 || r.status > 299) return null;
-    file.write(r.bytes);
+    file.writeSync(r.bytes);
     return file;
   } catch {
     return null;

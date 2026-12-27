@@ -11,6 +11,8 @@ struct ServerWebView: UIViewRepresentable {
     let token: String
     var start: URL? = nil // a page of the server's (a preview) instead of its root
     var onOpenWindow: (URL) -> Void = { _ in }
+    /// The address of what is on it now. A file it downloads in place of a first page counts, once that ended.
+    var onShown: (URL) -> Void = { _ in }
     var onDownloaded: (URL) -> Void = { _ in }
 
     static func store(for server: Server) -> WKWebsiteDataStore { WKWebsiteDataStore(forIdentifier: server.id) }
@@ -51,6 +53,7 @@ struct ServerWebView: UIViewRepresentable {
         var parent: ServerWebView
         weak var web: WKWebView?
         private var downloads: [ObjectIdentifier: URL] = [:]
+        private var hasPage = false
 
         init(_ parent: ServerWebView) { self.parent = parent }
 
@@ -104,6 +107,12 @@ struct ServerWebView: UIViewRepresentable {
             return attachment || !response.canShowMIMEType ? .download : .allow
         }
 
+        /// The page it went to. A download never gets here.
+        func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) {
+            hasPage = true
+            if let url = web.url { parent.onShown(url) }
+        }
+
         // window.open: the server's previews in a sheet of their own (same sign-in); the web, outside.
         func webView(_ web: WKWebView, createWebViewWith config: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             guard let url = action.request.url else { return nil }
@@ -127,7 +136,7 @@ struct ServerWebView: UIViewRepresentable {
         func webView(_ web: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
 
         func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let dir = ExportFile.folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let file = dir.appendingPathComponent(suggestedFilename)
             downloads[ObjectIdentifier(download)] = file
@@ -136,10 +145,16 @@ struct ServerWebView: UIViewRepresentable {
 
         func downloadDidFinish(_ download: WKDownload) {
             if let file = downloads.removeValue(forKey: ObjectIdentifier(download)) { parent.onDownloaded(file) }
+            ended(download)
         }
 
         func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
             downloads.removeValue(forKey: ObjectIdentifier(download))
+            ended(download)
+        }
+
+        private func ended(_ download: WKDownload) {
+            if !hasPage, let url = download.originalRequest?.url { parent.onShown(url) }
         }
     }
 }
