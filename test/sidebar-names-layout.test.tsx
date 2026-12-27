@@ -253,6 +253,7 @@ describe.skipIf(!browser)("a person's name in the sidebar", () => {
       for (const { joined, plain, role } of [short, long]) {
         expect(joined.name).toStrictEqual(plain.name);
         expect(role.name).toStrictEqual(plain.name);
+        expect(joined.tagWhole).toBeTruthy();
         expect([joined.spills, role.spills]).toStrictEqual([false, false]);
         expect([joined.height, role.height]).toStrictEqual([
           plain.height,
@@ -276,28 +277,14 @@ describe.skipIf(!browser)("a person's name in the sidebar", () => {
   );
 
   it.each(LANGS)(
-    "leaves the whole phrase in sight at the usual width, in %s",
-    async (lang) => {
-      const { joined } = await show({
-        lang,
-        name: LONG,
-        unread: 120,
-        width: SIDEBAR_DEFAULT,
-      });
-      expect(joined.tagWhole).toBeTruthy();
-    }
-  );
-
-  it.each(LANGS)(
-    "is read out with the whole phrase where only part of it fits, in %s",
+    "is read out with the word beside it, and the phrase is in its tooltip, in %s",
     async (lang) => {
       await show({ lang, name: SHORT, unread: 120, width: SIDEBAR_MIN });
-      const phrase = L("ui.sidebar.justJoined");
-      const row = view.getByRole("button", {
-        name: `${SHORT} ${phrase} 120`,
-      });
+      const word = L("ui.sidebar.newHere");
+      const row = view.getByRole("button", { name: `${SHORT} ${word} 120` });
       await expect(row.count()).resolves.toBe(1);
-      await expect(row.getByTitle(phrase).count()).resolves.toBe(1);
+      const tag = row.getByTitle(L("ui.sidebar.justJoined"));
+      await expect(tag.textContent()).resolves.toBe(word);
     }
   );
 

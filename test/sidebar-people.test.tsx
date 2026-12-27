@@ -1,4 +1,4 @@
-// PESSOAS in the sidebar, with a team: everyone but me (a row opens our conversation), "acabou de entrar"
+// PESSOAS in the sidebar, with a team: everyone but me (a row opens our conversation), "novo"
 // for whoever just came in with my invite, the invites still waiting ("<name> · convite enviado", a menu
 // with when it was sent, another link or cancel), and a row to invite someone for whoever may.
 import { parseHTML } from 'linkedom'
@@ -88,9 +88,9 @@ describe('PESSOAS in the sidebar', () => {
     expect(rowOf('Bia').className).toContain('is-active')
   })
 
-  it('tags whoever just came in with my invite: "acabou de entrar"', async () => {
+  it('tags whoever just came in with my invite: "novo"', async () => {
     await render({ inbox: { approvals: [], questions: [], joined: [{ personId: 'bia', at: now }] } })
-    expect(rowOf('Bia').querySelector('.person-item__new')!.textContent).toBe('acabou de entrar')
+    expect(rowOf('Bia').querySelector('.person-item__new')!.textContent).toBe('novo')
     expect(rowOf('Caio').querySelector('.person-item__new')).toBeNull()
   })
 

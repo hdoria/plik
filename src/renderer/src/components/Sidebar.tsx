@@ -750,7 +750,7 @@ function WaitingPill({ count, title }: { count: number; title: string }): ReactN
   )
 }
 
-// A person here: our conversation (made the first time), with its unread; "acabou de entrar" while the
+// A person here: our conversation (made the first time), with its unread; "novo" while the
 // notice that they came in with my invite stands.
 // The owner and the admins say so in grey after the name; a member says nothing.
 function PersonItem({ person, pair, fresh }: { person: { id: string; name: string; picture?: string; role: Person['role'] }; pair?: Conversation; fresh: boolean }): ReactNode {
@@ -761,7 +761,7 @@ function PersonItem({ person, pair, fresh }: { person: { id: string; name: strin
       <MeAvatar initials={initials(person.name)} picture={person.picture} size={FACE_SIZE} />
       <span className="nav-item__who">
         <span className="nav-item__label">{person.name}</span>
-        {fresh ? <span className="person-item__new" title={L('ui.sidebar.justJoined')}>{L('ui.sidebar.justJoined')}</span> : person.role !== 'member' && <span className="nav-item__meta person-item__role">{roleLabel(person.role)}</span>}
+        {fresh ? <span className="person-item__new" title={L('ui.sidebar.justJoined')}>{L('ui.sidebar.newHere')}</span> : person.role !== 'member' && <span className="nav-item__meta person-item__role">{roleLabel(person.role)}</span>}
       </span>
       {unread ? (
         <span key={unread} className="badge badge--soft">

@@ -8279,6 +8279,7 @@
   "ui.sidebar.newChannelShortcut": "Yeni kanal ({shortcut})",
   "ui.sidebar.newGroup": "Yeni grup",
   "ui.sidebar.newGroupWithThisChannel": "Bu kanalla yeni grup",
+  "ui.sidebar.newHere": "yeni",
   "ui.sidebar.noSector": "Birim yok",
   "ui.sidebar.open": "Aç",
   "ui.sidebar.orgChart": "Organizasyon şeması",
