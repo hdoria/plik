@@ -187,11 +187,11 @@ const SEMICOLONS: [string, string, string[][]][] = [
     ],
   ],
   [
-    "with a comma between quotes",
-    '"Cidade, bairro, rua";Valor\n"Recife, PE";10',
+    "with a comma between quotes in every line",
+    '"Recife,PE";10\n"Natal,RN";7',
     [
-      ["Cidade, bairro, rua", "Valor"],
-      ["Recife, PE", "10"],
+      ["Recife,PE", "10"],
+      ["Natal,RN", "7"],
     ],
   ],
   [
@@ -250,11 +250,11 @@ const COMMAS: [string, string, string[][]][] = [
     [["Ana", "bom; barato"]],
   ],
   [
-    "with semicolons between quotes in its first line",
-    '"a;b;c",d\n"x; ""y""\nz",2',
+    "with semicolons between quotes in every line",
+    '"a;b;c",d\n"x;y;""z""\nw",2',
     [
       ["a;b;c", "d"],
-      ['x; "y"\nz', "2"],
+      ['x;y;"z"\nw', "2"],
     ],
   ],
   [
