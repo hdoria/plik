@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Method } from '../src/shared/rpc'
 import type { Agent, Task } from '../src/shared/types'
 import type { State, View } from '../src/renderer/src/store'
+import { keyboardOf } from './helpers/keyboard'
 
 const h = vi.hoisted(() => {
   const listeners = new Set<() => void>()
@@ -86,7 +87,7 @@ vi.mock('../src/renderer/src/components/ui', () => ({ ago: () => 'agora', tokens
 
 const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
 const rect = () => ({ top: 100, bottom: 136, left: 100, right: 300, width: 200, height: 36, x: 100, y: 100, toJSON: () => ({}) })
-Object.assign(window.HTMLElement.prototype, { getBoundingClientRect: rect, animate: () => ({ onfinish: null, cancel: () => undefined }), focus: () => undefined, scrollIntoView: () => undefined })
+Object.assign(window.HTMLElement.prototype, { getBoundingClientRect: rect, animate: () => ({ onfinish: null, cancel: () => undefined }), scrollIntoView: () => undefined })
 Object.assign(globalThis, {
   window,
   document,
@@ -103,6 +104,7 @@ for (const proto of [window.HTMLInputElement.prototype, window.HTMLTextAreaEleme
   proto.attachEvent ??= () => {}
   proto.detachEvent ??= () => {}
 }
+const { focus, press } = keyboardOf({ document, window })
 const real = await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')
 const { createRoot } = await import('react-dom/client')
 const { setServed } = await import('../src/renderer/src/served')
@@ -120,12 +122,6 @@ const buttons = (text: string): HTMLButtonElement[] => [...document.querySelecto
 const startButtons = (): HTMLButtonElement[] => buttons(L('ui.board.start'))
 const card = (id: string): HTMLElement => document.querySelector(`[data-card="t:${id}"]`) as HTMLElement
 const panel = (): HTMLElement | null => document.querySelector('aside.bd-side')
-const key = (k: string): Promise<void> =>
-  act(async () => {
-    const e = new window.Event('keydown', { bubbles: true, cancelable: true })
-    Object.assign(e, { key: k, metaKey: false, ctrlKey: false, altKey: false })
-    window.dispatchEvent(e)
-  })
 const type = async (field: HTMLInputElement | HTMLTextAreaElement, text: string): Promise<void> => {
   // React reads a field without a type as no text field (linkedom has no default type): a text one, as a browser has.
   if (field.tagName === 'INPUT' && !field.getAttribute('type')) field.setAttribute('type', 'text')
@@ -200,7 +196,8 @@ describe('the board on PostgreSQL', () => {
     expect(of('saveTask')).toEqual([{ task: { title: 'Revisar o contrato' } }])
     expect(card('t1')?.textContent).toContain('Revisar o contrato')
     expect(startButtons()).toHaveLength(0)
-    await key('s')
+    await focus(card('t1'))
+    await press('s')
     await click(card('t1'))
     expect(panel()).not.toBeNull()
     // No agent yet: its DM, or any channel.
@@ -223,8 +220,8 @@ describe('the board on PostgreSQL', () => {
     await open({ service: 'unavailable', tasks: [task('t1', { agentId: 'a1' })] })
     expect(startButtons()).toHaveLength(0)
     await click(card('t1'))
-    await key('Escape')
-    await key('s')
+    await press('Escape')
+    await press('s')
     expect(of('startTask')).toEqual([])
   })
 
@@ -276,9 +273,9 @@ describe('the board on PostgreSQL', () => {
     onStart = () => new Promise((r) => (answer = r))
     await open({ tasks: [task('t1', { agentId: 'a1' })] })
     // The key on the focused card, twice, then the button: one start on its way.
-    await key('ArrowDown')
-    await key('s')
-    await key('s')
+    await press('ArrowDown')
+    await press('s')
+    await press('s')
     await click(startButtons()[0]!)
     expect(of('startTask')).toEqual([{ id: 't1' }])
     expect(startButtons()[0]!.disabled).toBe(true)
@@ -335,7 +332,7 @@ describe('the board on PostgreSQL', () => {
     await flush()
     expect(panel()).not.toBeNull()
     expect((panel()!.querySelector('input.title-in') as HTMLInputElement).value).toBe('Título novo')
-    await key('Escape')
+    await press('Escape')
     await flush()
     expect(panel()).not.toBeNull()
     // Start doesn't go without the words either.
@@ -344,7 +341,7 @@ describe('the board on PostgreSQL', () => {
     expect(of('startTask')).toEqual([])
     refuseSave = undefined
     calls.length = 0
-    await key('Escape')
+    await press('Escape')
     await flush()
     expect(panel()).toBeNull()
     expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Título novo', notes: '' } }])
