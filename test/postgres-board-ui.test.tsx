@@ -449,6 +449,23 @@ describe('the board on PostgreSQL', () => {
     expect(of('startTask')).toEqual([])
   })
 
+  it('opens a to-do that no agent in its channel can take, and gives the keyboard back to its card', async () => {
+    await open({ conversations: rooms, tasks: [task('t1', { agentId: 'a1' }), task('t2', { conversationId: 'c-sumiu' })] })
+    await focus(card('t1'))
+    await click(card('t1'))
+    expect(panel()!.getAttribute('aria-label')).toBe('Tarefa t1')
+    const begin = card('t2').querySelector('.bd-go')!
+    await focus(begin)
+    await click(begin)
+    expect(panel()!.getAttribute('aria-label')).toBe('Tarefa t2')
+    await focus(panel()!.querySelector('.title-in')!)
+    await press('Escape')
+    await flush()
+    expect(panel()).toBeNull()
+    expect(document.activeElement).toBe(card('t2'))
+    expect(of('startTask')).toStrictEqual([])
+  })
+
   it('takes a to-do out of a channel when it goes to an agent who is not there', async () => {
     const lea = { ...desk, id: 'a2', name: 'Lea', handle: 'lea' } as Agent
     await open({ agents: [desk, lea], conversations: rooms, tasks: [task('t1', { agentId: 'a1', conversationId: 'c-geral' })] })

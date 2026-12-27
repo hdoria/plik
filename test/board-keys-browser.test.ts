@@ -172,10 +172,10 @@ const saysWhy = async (page: Page): Promise<void> => {
     .poll(async () => await page.evaluate(() => window.board?.said()))
     .toStrictEqual(["Not now"]);
 };
-const noOneOn = async (page: Page, channel?: string): Promise<void> => {
-  await page.evaluate((where) => {
-    window.board?.free("water", where);
-  }, channel);
+const noOneOn = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    window.board?.free("water");
+  });
   await page.locator(`${WATER} .nm`).getByText("No agent").waitFor();
 };
 
@@ -638,19 +638,6 @@ describe.skipIf(!browser)("the keys of the board", () => {
         await press(page, "Escape");
         await expect.poll(async () => await panel(page)).toBeNull();
         await isOn(page, "t:buy");
-      });
-    });
-
-    it("opens the to-do when there is no one to ask about, and the keyboard goes back to it", async () => {
-      await visit("pg", async (page) => {
-        await noOneOn(page, "gone");
-        await page.locator('[data-card="t:buy"] .bd-c-title').click();
-        await expect.poll(async () => await panel(page)).toBe("To do: buy");
-        await page.locator(`${WATER} .bd-go`).click();
-        await expect.poll(async () => await panel(page)).toBe("To do: water");
-        await press(page, "Escape");
-        await expect.poll(async () => await panel(page)).toBeNull();
-        await isOn(page, "t:water");
       });
     });
   });

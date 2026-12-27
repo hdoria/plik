@@ -334,17 +334,9 @@ const board = {
     approvals = [...approvals, approvalOf(id)];
     goesOn(id, { approvalId: id, status: "waiting_approval" });
   },
-  // The to-do has nobody on it, or only a channel that nobody here is in.
-  free: (id: string, channel?: string): void => {
-    tasks = tasks.map((t) =>
-      t.id === id
-        ? {
-            ...t,
-            agentId: "",
-            ...(channel === undefined ? {} : { conversationId: channel }),
-          }
-        : t
-    );
+  // The to-do has nobody on it.
+  free: (id: string): void => {
+    tasks = tasks.map((t) => (t.id === id ? { ...t, agentId: "" } : t));
     tell({ for: "raven", type: "tasks" });
   },
   // From now on a start waits for its answer, until they are let go.
