@@ -604,6 +604,10 @@ export function Sidebar(): ReactNode {
                       setNaming(null)
                     }}
                     onKeyDown={(e) => {
+                      // The keyboard's: it may only end a character, or give up on an accent.
+                      if (e.nativeEvent.isComposing) {
+                        return
+                      }
                       if (e.key === 'Escape') e.currentTarget.value = g.name
                       if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur()
                     }}

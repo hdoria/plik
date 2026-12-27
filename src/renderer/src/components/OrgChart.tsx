@@ -297,7 +297,8 @@ export function OrgPage(): ReactNode {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const typing = (e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable]')
-      if (e.key === 'Escape') (setPicked(null), setSector(null), setEdge(null))
+      // The one that only gives up on an accent is of whoever writes: to the agent picked, or in the sidebar over the page.
+      if (e.key === 'Escape' && !e.isComposing) (setPicked(null), setSector(null), setEdge(null))
       else if (e.key.toLowerCase() === 'z' && (e.metaKey || e.ctrlKey) && !e.shiftKey && undo && !typing) (e.preventDefault(), void takeBack())
       else if ((e.key === 'Backspace' || e.key === 'Delete') && edge && admin && !typing) (void move(edge, null), setEdge(null))
     }

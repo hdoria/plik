@@ -699,6 +699,10 @@ export function AccountsCard(): ReactNode {
                   aria-label={L('ui.harness.rename')}
                   onChange={(e) => setEditName(e.target.value)}
                   onKeyDown={(e) => {
+                    // The keyboard's: it may only end a character, or give up on an accent.
+                    if (e.nativeEvent.isComposing) {
+                      return
+                    }
                     if (e.key === 'Enter') void saveRename(a)
                     if (e.key === 'Escape') setEditing(null)
                   }}
@@ -769,7 +773,7 @@ export function AccountsCard(): ReactNode {
           options={ACCOUNT_ENGINES.filter((e) => engines[e].installed && accountsOn(e, os)).map((e) => ({ value: e, label: ENGINES[e].label }))}
           placeholder={L('ui.harness.engine')}
         />
-        <input className="grow" placeholder={L('ui.harness.accountNameEGWork')} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void add()} />
+        <input className="grow" placeholder={L('ui.harness.accountNameEGWork')} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && void add()} />
         <button className="btn btn--sm" disabled={!engines[engine].installed} onClick={() => void add()}>
           {L('ui.harness.addAndSignIn')}
         </button>
