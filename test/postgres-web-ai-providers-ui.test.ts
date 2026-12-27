@@ -335,7 +335,39 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await connect(owner, "gemini", GEMINI);
     await row(owner, "gemini").getByText("Chave terminada em CC33").waitFor();
 
-    // A member talks to the agent and sees nothing of what answers it.
+    // An order is opt-in. Review where the chat goes and which key pays
+    // before saving, then check that both the order and disabling persist.
+    const fallbacks = card.locator(".ai-fallbacks");
+    const add = fallbacks.getByLabel("Adicionar modelo reserva");
+    const save = fallbacks.getByRole("button", {
+      name: "Salvar ordem das reservas",
+    });
+    await fallbacks.getByText("Desativado").waitFor();
+    await add.selectOption("anthropic claude-haiku-5-5");
+    await add.selectOption("gemini gemini-3.8-flash");
+    await fallbacks.getByText(/Anthropic recebe a conversa.*AA11/u).waitFor();
+    await fallbacks
+      .getByText(/Google Gemini recebe a conversa.*CC33/u)
+      .waitFor();
+    await fallbacks
+      .getByRole("button", { name: "Mover Gemini 3.8 Flash para cima" })
+      .click();
+    for (const width of [390, 1280]) {
+      await owner.setViewportSize({ height: 860, width });
+      await fallbacks.scrollIntoViewIfNeeded();
+      await expect(fits(owner)).resolves.toBeTruthy();
+      await shot(owner, `ai-fallbacks-${width}`);
+    }
+    await save.click();
+    await save.waitFor({ state: "detached" });
+    await owner.reload();
+    await openPeople(owner);
+    await fallbacks
+      .locator("li")
+      .first()
+      .getByText("Gemini 3.8 Flash")
+      .waitFor();
+    // A member sees the answering model, never the billing details.
     const people = new PostgresPeople(admin);
     const team = await people.people();
     const person = team.find((p) => p.role === "owner");
@@ -364,6 +396,21 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await dialog.waitFor({ state: "detached" });
     await ask(member, "primeira pergunta");
     await member.getByText("Claude (claude-sonnet-5-6) leu:").waitFor();
+    await member.getByText("claude-sonnet-5-6", { exact: true }).waitFor();
+    await ask(member, "simular indisponibilidade");
+    await member.getByText("gemini-3.8-flash", { exact: true }).waitFor();
+    await shot(member, "ai-fallback-answer-390");
+    await member.reload();
+    await member.getByText("gemini-3.8-flash", { exact: true }).waitFor();
+    await fallbacks
+      .getByRole("button", { name: "Remover Gemini 3.8 Flash das reservas" })
+      .click();
+    await fallbacks
+      .getByRole("button", { name: "Remover Claude Haiku 5.5 das reservas" })
+      .click();
+    await fallbacks.getByRole("button", { name: "Desativar reservas" }).click();
+    await fallbacks.getByText("Desativado").waitFor();
+
     await member.locator(".mobile-nav").click();
     await member.getByRole("button", { name: "Pessoas e papéis" }).click();
     await member.getByRole("heading", { name: "Seu acesso" }).waitFor();
@@ -377,7 +424,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await member.reload();
     await member.locator(FIELD).waitFor();
     await ask(member, "segunda pergunta");
-    await member.getByText("Gemini (gemini-3.8-flash) leu:").waitFor();
+    await member.getByText(/^Gemini .*segunda pergunta/u).waitFor();
 
     // And how much it thinks, right under the model.
     await openAgent(owner);

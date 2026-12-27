@@ -246,6 +246,28 @@
   margin: 0;
 }
 
+.ai-fallbacks {
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.ai-fallbacks h3,
+.ai-fallbacks p,
+.ai-fallbacks .field {
+  margin: 0;
+}
+.ai-fallbacks .tag {
+  justify-self: start;
+}
+.ai-fallbacks ol {
+  margin: 0;
+  padding-left: 20px;
+  list-style: decimal;
+}
+.ai-fallbacks li {
+  padding-block: 6px;
+}
+
 /* One account or key: its mark, who it is and how it stands, then what can be done with it. */
 .ai-accounts__row {
   padding-block: 12px;

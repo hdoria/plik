@@ -5,7 +5,7 @@ import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-account
 import type { AgentDraft } from './agent-draft'
 import type { AgentFileExport, AgentFileImport, AgentFilePreview } from './agent-transfer'
 import type { AgentMemoryList } from './agent-memories'
-import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
+import type { AiFallback, AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
@@ -581,6 +581,8 @@ export interface Api {
   removeAiProvider: (p: { provider: KeyProvider }) => void
   // Null: the server's own settings.
   setAiDefault: (p: { choice: AiChoice | null }) => void
+  // An empty order disables automatic fallback for agent replies.
+  setAiFallbacks: (p: { choices: AiFallback[] }) => void
   // What AI services may use here in a month, in tokens; null: no limit. usage() says where it is.
   setAiLimit: (p: { tokens: number | null }) => void
   // A subscription to answer through (src/shared/ai-accounts.ts): an account by the name given, and the start of its

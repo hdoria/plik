@@ -22,6 +22,7 @@ import {
   describe,
   expect,
   it,
+  test,
   vi,
 } from "vitest";
 
@@ -33,9 +34,11 @@ import {
 } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
+import { canSwitch } from "../src/core/postgres/ai-fallbacks";
 import { aiKeys } from "../src/core/postgres/ai-keys";
 import type { ChatDelivery } from "../src/core/postgres/chat";
 import { loadMigrations, migrate } from "../src/core/postgres/migrations";
+import { openingFor } from "../src/core/postgres/opening";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { reconcile } from "../src/core/postgres/restore";
 import { answerRpc } from "../src/core/postgres/server-messages";
@@ -167,6 +170,31 @@ const heldAt = (
     },
   });
 
+test("only switches on a definite outage or limit without usage", () => {
+  expect(canSwitch({ ok: false, reason: "plan-limit" })).toBeTruthy();
+  expect(
+    canSwitch({ ok: false, reason: "rate-limited", tokens: 3 })
+  ).toBeFalsy();
+  expect(
+    canSwitch({ ok: false, reason: "unavailable", unbilled: true })
+  ).toBeTruthy();
+  expect(
+    canSwitch({ ok: false, reason: "network", unsent: true })
+  ).toBeTruthy();
+  for (const reason of [
+    "refusal",
+    "timeout",
+    "network",
+    "unavailable",
+    "signed-out",
+    "account-private",
+    "spending-limit",
+    "rejected",
+  ] as const) {
+    expect(canSwitch({ ok: false, reason })).toBeFalsy();
+  }
+});
+
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "AI providers on PostgreSQL",
   () => {
@@ -184,6 +212,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     const server = async (
       o: {
+        statuses?: number[];
         answer?: Answering;
         env?: Record<string, string>;
         installation?: ProofInstallation;
@@ -209,7 +238,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         };
         sent.push(one);
         const body = await answering.with(one);
-        return { json: async () => body, status: 200 };
+        return { json: async () => body, status: o.statuses?.shift() ?? 200 };
       };
       const probe: Probe = async (url, init) => {
         probed.push(url);
@@ -391,6 +420,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           s.ai.check(who, "anthropic"),
           s.ai.remove(who, "anthropic"),
           s.ai.setDefault(who, CLAUDE),
+          s.ai.setFallbacks(who, []),
         ];
         await expect(Promise.all(attempts.map(refusal))).resolves.toStrictEqual(
           attempts.map(() => "not-allowed")
@@ -489,6 +519,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           {
             agents: 0,
             checkedAt: settings.connections[0]?.checkedAt,
+            id: settings.connections[0]?.id,
             last4: "AbC1",
             provider: "anthropic",
             source: "settings",
@@ -590,6 +621,179 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // Whoever asked hears nothing of the provider.
       expect(JSON.stringify([first, second])).not.toMatch(/claude|gemini/iu);
     }, 60_000);
+
+    it("only tries explicit fallbacks, once in order, and attributes the saved answer", async () => {
+      const statuses = [503];
+      const s = await server({
+        statuses,
+        answer: () => geminiSays("From the last model"),
+      });
+      const { owner } = FIXTURE;
+      await s.ai.connect(owner, { key: KEY, provider: "anthropic" });
+      await s.ai.connect(owner, { key: GEMINI_KEY, provider: "gemini" });
+      const agent = await s.agents.create(owner, {
+        handle: "ordered",
+        name: "Ordered",
+      });
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        reason: "unavailable",
+      });
+      expect(s.sent).toHaveLength(1);
+      const { connections } = await s.ai.settings(owner);
+      const first = {
+        ...CLAUDE,
+        connection: connections.find((c) => c.provider === "anthropic")?.id,
+      };
+      const next = { ...first, model: AI_CATALOG.anthropic.models[1]?.id };
+      const last = {
+        ...GEMINI,
+        connection: connections.find((c) => c.provider === "gemini")?.id,
+      };
+      await s.ai.setFallbacks(owner, [first, next, last]);
+      for (const invalid of [
+        [last, last],
+        [{ ...last, model: "unknown" }],
+        [GEMINI],
+        [first, next, last, last],
+        [{ ...last, url: "forbidden" }],
+      ]) {
+        await expect(refusal(s.ai.setFallbacks(owner, invalid))).resolves.toBe(
+          "invalid"
+        );
+      }
+      statuses.push(429, 503, 200);
+      const result = await s.ask(agent.id);
+      expect(result?.status).toBe("done");
+      await expect(receiptsOf(result?.id)).resolves.toMatchObject([
+        { ...CLAUDE, status: "failed" },
+        { model: next.model, status: "failed" },
+        { ...GEMINI, status: "ok", tokens: 9 },
+      ]);
+      const { messages } = await openingFor(s.pool, { id: FIXTURE.member });
+      expect(messages.find((m) => m.id === result?.answerId)).toMatchObject({
+        answerModel: GEMINI.model,
+        text: "From the last model",
+      });
+      expect(JSON.stringify(s.heard)).toContain(GEMINI.model);
+      expect(JSON.stringify(s.heard)).not.toContain(
+        last.connection ?? "missing"
+      );
+      await s.ai.connect(owner, { key: OTHER_KEY, provider: "gemini" });
+      await expect(s.ai.setFallbacks(owner, [last])).rejects.toThrow(
+        L("core.ai.notConnected")
+      );
+      await expect(s.ai.settings(owner)).resolves.toMatchObject({
+        fallbacks: [CLAUDE, { model: next.model }],
+      });
+      await s.ai.setFallbacks(owner, []);
+      const cleared = await s.ai.settings(owner);
+      expect(cleared.fallbacks).toBeUndefined();
+    });
+
+    it("stays on the fallback after a lookup, even if the next round fails", async () => {
+      const s = await server({
+        statuses: [503, 200, 429],
+        answer: () => lookup,
+      });
+      const { owner } = FIXTURE;
+      await s.ai.connect(owner, { key: GEMINI_KEY, provider: "gemini" });
+      await s.ai.connect(owner, { key: KEY, provider: "anthropic" });
+      const { connections } = await s.ai.settings(owner);
+      const first = {
+        ...CLAUDE,
+        connection: connections.find((c) => c.provider === "anthropic")?.id,
+      };
+      await s.ai.setFallbacks(owner, [
+        first,
+        { ...first, model: AI_CATALOG.anthropic.models[1]?.id },
+      ]);
+      const agent = await s.agents.create(owner, {
+        name: "Reads",
+        handle: "reads-fallback",
+        wiki: "read",
+      });
+      const reply = await s.ask(agent.id);
+      expect(reply?.reason).toBe("rate-limited");
+      expect(s.sent).toHaveLength(3);
+      await expect(receiptsOf(reply?.id)).resolves.toMatchObject([
+        { ...GEMINI, status: "failed" },
+        { ...CLAUDE, status: "ok" },
+        { ...CLAUDE, status: "failed" },
+      ]);
+    });
+
+    it("shows which fallback asked a question in the conversation", async () => {
+      const s = await server({
+        statuses: [503, 200],
+        answer: () =>
+          claudeSays(
+            [
+              {
+                id: "q",
+                name: "ask_question",
+                type: "tool_use",
+                input: { question: "Which day?", choices: [] },
+              },
+            ],
+            "tool_use"
+          ),
+      });
+      const { owner } = FIXTURE;
+      await s.ai.connect(owner, { key: GEMINI_KEY, provider: "gemini" });
+      await s.ai.connect(owner, { key: KEY, provider: "anthropic" });
+      const { connections } = await s.ai.settings(owner);
+      await s.ai.setFallbacks(owner, [
+        {
+          ...CLAUDE,
+          connection: connections.find((c) => c.provider === "anthropic")?.id,
+        },
+      ]);
+      const agent = await s.agents.create(owner, {
+        name: "Ask",
+        handle: "asks-fallback",
+      });
+      const reply = await s.ask(agent.id);
+      const { messages } = await openingFor(s.pool, { id: FIXTURE.member });
+      expect(messages.find((m) => m.id === reply?.answerId)).toMatchObject({
+        asked: true,
+        answerModel: CLAUDE.model,
+        text: "Which day?",
+      });
+    });
+
+    it("does not switch on an ambiguous failure or use a withdrawn fallback", async () => {
+      const s = await server({ statuses: [504, 403, 503] });
+      const { owner } = FIXTURE;
+      await s.ai.connect(owner, { key: KEY, provider: "anthropic" });
+      const {
+        connections: [key],
+      } = await s.ai.settings(owner);
+      await s.ai.setFallbacks(owner, [
+        {
+          ...CLAUDE,
+          model: AI_CATALOG.anthropic.models[1]?.id,
+          connection: key?.id,
+        },
+      ]);
+      const agent = await s.agents.create(owner, {
+        name: "Wait",
+        handle: "stays-put",
+      });
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        reason: "unavailable",
+      });
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        reason: "rejected",
+      });
+      s.answering.with = async () => {
+        await s.ai.setFallbacks(owner, []);
+        return words("Ignored");
+      };
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        reason: "interrupted",
+      });
+      expect(s.sent).toHaveLength(3);
+    });
 
     it("finishes a call with the key it left with, and makes the next one with the new key", async () => {
       const s = await server();

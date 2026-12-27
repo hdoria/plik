@@ -25,6 +25,7 @@ import {
 } from "../../shared/ai-providers";
 import type {
   AiChoice,
+  AiFallback,
   AiConnection,
   AiOptions,
   KeyProvider,
@@ -43,7 +44,12 @@ import {
   refuse,
   shareAdministration,
 } from "./administration";
-import { anyAccount, offersAccount, PostgresAiAccounts } from "./ai-accounts";
+import {
+  anyAccount,
+  offersAccount,
+  PostgresAiAccounts,
+  sharedPlan,
+} from "./ai-accounts";
 import type { PlanPrograms } from "./ai-accounts";
 import {
   administrator,
@@ -51,6 +57,7 @@ import {
   note,
   putDefault,
 } from "./ai-administration";
+import { fallbackOrder, savedFallbacks } from "./ai-fallbacks";
 import type { AiKeys } from "./ai-keys";
 import { limited, putLimit } from "./ai-limit";
 import type { AiServices, AskedBy, Unanswered } from "./ai-services";
@@ -65,7 +72,7 @@ import {
 } from "./openai-responses";
 import { reopeningsNow } from "./person-suspension";
 import { Refusal } from "./refusal";
-import { agents, aiConnections, aiDefault } from "./schema";
+import { agents, aiConnections, aiDefault, aiFallbacks } from "./schema";
 import { still, transaction } from "./transaction";
 
 const CHECK_MS = 15_000;
@@ -309,6 +316,7 @@ export class PostgresAiConnections implements AiServices {
                 {
                   ...of,
                   checkedAt: row.checkedAt,
+                  id: row.id,
                   last4: row.last4,
                   source: "settings",
                   state: readable ? row.status : "unreadable",
@@ -320,7 +328,15 @@ export class PostgresAiConnections implements AiServices {
               : [{ ...of, source: "server", state: "ready" }];
           }
         );
+        const fallbacks = await savedFallbacks(db);
         return {
+          ...(fallbacks.length
+            ? {
+                fallbacks: fallbacks.map(
+                  ({ connection: _id, ...choice }) => choice
+                ),
+              }
+            : {}),
           accounts: await this.accounts.list(db, actorId),
           connections,
           default: await defaultIn(db),
@@ -521,6 +537,75 @@ export class PostgresAiConnections implements AiServices {
           ...(choice === null ? {} : { model: choice.model }),
         });
       }
+    });
+  }
+
+  private async usable(
+    db: Tx,
+    choice: AiFallback,
+    purpose: "save" | "reply"
+  ): Promise<boolean> {
+    if (choice.account !== undefined) {
+      return await sharedPlan(db, choice, purpose);
+    }
+    if (!isKeyProvider(choice.provider)) {
+      return false;
+    }
+    const row = await connectionOf(db, choice.provider);
+    return (
+      row !== undefined &&
+      row.id === choice.connection &&
+      row.status === "ready" &&
+      this.keyOf(row) !== undefined
+    );
+  }
+
+  private async available(
+    db: Tx,
+    order: AiFallback[],
+    purpose: "save" | "reply"
+  ): Promise<AiFallback[]> {
+    const choices: AiFallback[] = [];
+    for (const choice of order) {
+      // oxlint-disable-next-line no-await-in-loop -- one PostgreSQL connection serves this transaction
+      if (await this.usable(db, choice, purpose)) {
+        choices.push(choice);
+      }
+    }
+    return choices;
+  }
+
+  async fallbacks(db: Tx): Promise<AiFallback[]> {
+    return await this.available(db, await savedFallbacks(db), "reply");
+  }
+
+  async setFallbacks(actorId: string, asked: unknown): Promise<void> {
+    const order = fallbackOrder(asked);
+    await this.change(actorId, async (c, db) => {
+      const usable = await this.available(db, order, "save");
+      if (usable.length !== order.length) {
+        throw new Refusal(L("core.ai.notConnected"));
+      }
+      await db.delete(aiFallbacks);
+      if (order.length > 0) {
+        await db.insert(aiFallbacks).values(
+          order.map(({ account, connection, model }, i) => ({
+            account,
+            connection,
+            model,
+            slot: i + 1,
+          }))
+        );
+      }
+      await audit(c, {
+        actor: actorId,
+        at: Date.now(),
+        detail: {
+          models: order.map(({ provider, model }) => ({ provider, model })),
+        },
+        kind: "ai.fallbacks",
+        target: "ai",
+      });
     });
   }
 

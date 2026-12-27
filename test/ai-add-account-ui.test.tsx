@@ -266,6 +266,43 @@ describe("AI accounts, added from one button", () => {
     expect(button("Conectar provedor")).toBeUndefined();
   });
 
+  it("names the fallback subscription and offers only ready, shared accounts and saved keys", async () => {
+    await show({
+      accounts: [
+        account({ answers: "everyone" }),
+        account({ id: "private", name: "Private" }),
+        account({
+          answers: "everyone",
+          id: "signed-out",
+          name: "Signed out",
+          state: "signed-out",
+        }),
+      ],
+      connections: [
+        { agents: 0, provider: "openai", source: "server", state: "ready" },
+        {
+          agents: 0,
+          id: "review",
+          last4: "AB12",
+          provider: "gemini",
+          source: "settings",
+          state: "review",
+        },
+      ],
+      fallbacks: [
+        { account: "acc-1", model: "claude-sonnet-5-6", provider: "anthropic" },
+      ],
+    });
+    const order = document.querySelector(".ai-fallbacks");
+    expect(text(order)).toContain("Anthropic recebe a conversa");
+    expect(text(order)).toContain("plano de Renata Costa (Claude de Renata)");
+    const groups = [...(order?.querySelectorAll("optgroup") ?? [])];
+    expect(groups.map((g) => g.getAttribute("label"))).toStrictEqual([
+      "Claude de Renata (assinatura)",
+    ]);
+    expect(asked("setAiFallbacks")).toStrictEqual([]);
+  });
+
   it("says what each icon does, and to which account or key", async () => {
     await show({
       accounts: [account({ plan: "max" })],

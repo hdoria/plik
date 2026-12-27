@@ -133,6 +133,7 @@ export interface ChatAgents {
 // Whether an agent's message may still go where it was asked for, decided inside its transaction after the
 // conversation's row is locked; and what to record with it once written.
 export interface AgentGate {
+  answerModel?: string
   notify?: ReadonlySet<string>
   // The addresses of the web pages to show under it, as `allowed` leaves them.
   webPages?: readonly string[]
@@ -677,6 +678,9 @@ export class PostgresChat {
         if (w.by === 'routine') {
           message.routine = w.run
           to.unread = []
+        }
+        if (w.by === 'agent' && w.gate.answerModel !== undefined) {
+          message.answerModel = w.gate.answerModel
         }
         if (w.by === 'agent' && w.picked) {
           message.picked = w.picked

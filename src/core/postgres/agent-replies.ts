@@ -19,9 +19,8 @@
 // transaction checked again that whoever called is still here, still reads the conversation, still may call the
 // agent, that the agent is still there for them and that the reply is still theirs to answer. Otherwise nothing is
 // written and the reply ends as revoked, or as a choice left unfinished (`end`).
-// Each call is tried once, within the limits of AGENT_LIMITS: a failure
-// leaves a short note from the agent in its place (failureNote), never the service's words, and is never sent
-// again, since the service may have billed it. Nothing here logs.
+// Only an outright failure before the first answer may advance the installation's explicit order (ADR 0010).
+// An ambiguous failure may have cost a full answer. Nothing here logs.
 //
 // Tools (src/core/postgres/tool-approvals.ts): a call carries create_channel only for whoever holds create_channels
 // then, create_task for everyone, whose board is theirs, and create_routine in the DM of whoever asked, where it would
@@ -129,7 +128,9 @@ import { actionBack, besidesFile, bothRefusals, onlyMemory, proposalRefusal, pro
 import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import type { DocumentRefusal } from '../../shared/document-refusals'
 import type { WikiRefusal } from '../../shared/wiki-refusals'
-import { filesRefusal } from '../../shared/ai-providers'
+import { canSwitch } from './ai-fallbacks'
+import type { AiFallback } from '../../shared/ai-providers'
+import { filesRefusal, modelOf } from '../../shared/ai-providers'
 import { adminError, isAdmin } from '../policy-people'
 import { mimeOfPicture } from './attachments'
 import type { AttachmentKind, NewAttachment } from './attachments'
@@ -328,8 +329,13 @@ interface Reading {
   lost?: boolean
   // Or what the agent answers through is another now, or none: why it ends.
   moved?: Unanswered | 'interrupted'
-  // The provider, model and account of the first round: only they can read back what they wrote.
-  answers?: string
+  // The initial order can only shrink. Never move a continuation to a different model.
+  primary?: string
+  alternatives?: AiFallback[]
+  selected?: AiFallback
+  answerModel?: string
+  streamed?: boolean
+  attempts: number
   // How much it thinks, from the first round on: the time it has goes by it.
   effort?: AgentEffort
 }
@@ -1132,6 +1138,33 @@ export class AgentReplies implements ChatAgents {
     return rows[0]
   }
 
+  // Recheck both the agent's choice and the selected billing source, including after a wait.
+  private async answering(c: PoolClient, a: Asked, state: Reading): Promise<AgentService | Unanswered | 'interrupted'> {
+    const db = drizzleOn(c)
+    const primary = await this.services.resolve(db, a.agent.ai ?? null, askedBy(a))
+    if (typeof primary === 'string') {
+      return primary
+    }
+    const identity = answersOf(primary)
+    if (state.primary !== undefined && state.primary !== identity) {
+      return 'interrupted'
+    }
+    state.primary = identity
+    if (!state.selected) {
+      if (!state.alternatives) {
+        const order = await this.services.fallbacks?.(db) ?? []
+        state.alternatives = order.filter(choice => choice.provider !== primary.provider || choice.model !== primary.model || choice.account !== primary.account)
+      }
+      return primary
+    }
+    const { selected } = state
+    const current = await this.services.fallbacks?.(db)
+    if (current?.some(choice => isDeepStrictEqual(choice, selected)) !== true) {
+      return 'interrupted'
+    }
+    return await this.services.resolve(db, selected, askedBy(a))
+  }
+
   // Each round starts under the same locks. The network runs outside the
   // transaction. A cancellation or a revoked read ends the entire exchange.
   private dispatch(row: ReplyRow, call: AbortController, state: Reading) {
@@ -1142,16 +1175,11 @@ export class AgentReplies implements ChatAgents {
       if (!a || row.uses_network && !(await this.mayGoOnline(c, a))) return undefined
       const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
       if (open?.status !== 'running' || this.stopped || call.signal.aborted) return 'ended' as const
-      const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy(a))
+      const service = await this.answering(c, a, state)
       if (typeof service === 'string') {
         return service
       }
-      // Chosen anew while it was reading: another model can't go on from here, and starting over would bill twice.
-      const answers = answersOf(service)
-      if (state.answers !== undefined && state.answers !== answers) {
-        return 'interrupted' as const
-      }
-      state.answers = answers
+      state.answerModel = service.model
       state.effort ??= effortWith(service.efforts, a.agent.effort)
       let notes: ReplyNotes | undefined
       // What the agent knows of the person in private never goes where a script may send it out.
@@ -1272,7 +1300,12 @@ export class AgentReplies implements ChatAgents {
       // What it says before it looked anything up came from no source. A lead that may end without a word shows none,
       // and nobody waits for a routine's.
       const draft = untouched && state.refused === undefined && row.picked === null && a.routine === undefined ? this.draft(row, call, state) : undefined
-      const response = this.ask(service, { instructions: request.instructions + instructions + (beyond ? reachRule(beyond) : ''), input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(draft === undefined ? {} : { wrote: draft.wrote }) }, call, state)
+      const response = this.ask(service, { instructions: request.instructions + instructions + (beyond ? reachRule(beyond) : ''), input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(draft === undefined ? {} : { wrote: (text: string) => {
+        if (text.length > 0) {
+          state.streamed = true
+        }
+        draft.wrote(text)
+      } }) }, call, state)
       return { response, draft, tools, offered, asks, dm, wiki: a.agent.wiki === 'read', reads, runs, services: services.tools, connected: services.names, files, web: webTools }
     })
   }
@@ -1316,9 +1349,9 @@ export class AgentReplies implements ChatAgents {
         if (!a) {
           return false
         }
-        const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy(a))
-        if (typeof service === 'string' || answersOf(service) !== state.answers) {
-          state.moved = typeof service === 'string' ? service : 'interrupted'
+        const service = await this.answering(c, a, state)
+        if (typeof service === 'string') {
+          state.moved = service
           return false
         }
         const notes = state.notes && await notesForReply(c, a.person.id, state.contextAt, state.notes)
@@ -1697,7 +1730,7 @@ export class AgentReplies implements ChatAgents {
   }
 
   private freshRead(call: AbortController): Reading {
-    return { contextAt: Date.now(), results: [], exchanges: [], looked: [], rounds: 0, made: 0, last: false, tokens: 0, uses: [], missed: new Map(), pages: [], visited: new Set(), hits: [], opened: new Set(), hitsRead: [], time: new CallTime(waitLimit(this.limits), () => call.abort()) }
+    return { contextAt: Date.now(), results: [], exchanges: [], looked: [], attempts: 0, rounds: 0, made: 0, last: false, tokens: 0, uses: [], missed: new Map(), pages: [], visited: new Set(), hits: [], opened: new Set(), hitsRead: [], time: new CallTime(waitLimit(this.limits), () => call.abort()) }
   }
 
   // What the AI reads to choose who answers, and who it chooses among, while the reply is still theirs to have. Until
@@ -1896,7 +1929,7 @@ export class AgentReplies implements ChatAgents {
         }
         return
       }
-      state.rounds += 1
+      state.attempts += 1
       // Measure whether the proposed call passed validation. Executing an
       // approved action later is a separate event, outside the service round.
       const calls = outcome.ok ? outcome.calls : undefined
@@ -1921,7 +1954,7 @@ export class AgentReplies implements ChatAgents {
         })
         try {
           await recordReplyReceipt(this.pool, {
-              replyId: row.id, round: state.rounds, ...receipt, ...(state.rounds === 1 && saidAnything(state.documents) ? withFilesRead(asked) : asked)
+              replyId: row.id, round: state.attempts, ...receipt, ...(state.attempts === 1 && saidAnything(state.documents) ? withFilesRead(asked) : asked)
           })
         } catch (error) {
           // A missing measurement must not discard or retry an answer.
@@ -1939,6 +1972,23 @@ export class AgentReplies implements ChatAgents {
         await this.fail(row, state.moved)
         return
       }
+      if (state.rounds === 0 && state.streamed !== true && !call.signal.aborted && !outcome.ok && canSwitch(outcome)) {
+        // A plan limit applies to every model on that subscription.
+        if (outcome.reason === 'plan-limit' && typeof receipt?.account === 'string') {
+          state.alternatives = state.alternatives?.filter(choice => choice.account !== receipt.account)
+        }
+        const files = state.initial?.input.flatMap(t => t.files ?? []).map(f => ({ ...f, size: f.data.length })) ?? []
+        const next = state.alternatives?.findIndex(choice => !filesRefusal(modelOf(choice), files)) ?? -1
+        if (state.alternatives && next >= 0) {
+          state.selected = state.alternatives[next]
+          state.alternatives = state.alternatives.slice(next + 1)
+          state.effort = undefined
+          state.named = undefined
+          state.told = false
+          continue
+        }
+      }
+      state.rounds += 1
       if (!outcome.ok) {
         // Turned back over a proposal, it may have nothing more to say.
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
@@ -2019,7 +2069,7 @@ export class AgentReplies implements ChatAgents {
         return
       }
       // What it says next to a question may call done what it was turned back over.
-      if (question) return this.answer(row, questionMessage(question, turnedBack ? '' : outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question, named: state.named, recalled })
+      if (question) return this.answer(row, questionMessage(question, turnedBack ? '' : outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question, named: state.named, recalled, answerModel: state.answerModel })
       // The silence of one nobody mentioned, only the first time: whoever asks for it again wants an answer.
       const silent = unasked(row) && nothingToAdd(outcome.text)
       if (silent || !outcome.text.trim()) return this.nothing(row, silent)
@@ -2131,7 +2181,7 @@ export class AgentReplies implements ChatAgents {
   // With a question, only in their DM, and the question is written with the message. With its `state`, an answer that only
   // an edited wiki page keeps from going out says so there and goes on, for startOver. A `quiet` one passes the same
   // checks and ends without the message.
-  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean; quiet?: boolean } = {}): Promise<void> {
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { answerModel?: string; file?: NewAttachment | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean; quiet?: boolean } = {}): Promise<void> {
     const { proposal, question, state } = carries
     // It starts over once they approve the internet, and makes them then.
     const made = proposal?.tool === 'use_network' ? [] : state?.computer?.attached ?? []
@@ -2166,6 +2216,7 @@ export class AgentReplies implements ChatAgents {
           state.edited = sources === 'edited'
         }
         if (sources !== 'same' || question && a.conversation.kind !== 'dm') return false
+        gate.answerModel = carries.answerModel ?? state?.answerModel
         await this.showWeb(c, row, a, gate, status === 'done' ? state : undefined)
         return !proposal || await this.mayPropose(c, a, proposal, row)
       },

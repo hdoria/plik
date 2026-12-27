@@ -294,6 +294,7 @@ export const messages = pgTable(
     // 0079, 0090: why the agent that wrote it was called, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto'] }),
     pickedWhy: text('picked_why'),
+    answerModel: text('answer_model'),
     // 0096: the web pages an agent read for its answer.
     webPages: text('web_pages').array(),
     // 0100: what it searched the web for, as it went out.
@@ -856,7 +857,7 @@ export { wikiSources, wikiInstructions } from './wiki-sources-schema'
 export { wikiChanges } from './wiki-changes-schema'
 export { wikiReviewState, wikiFindings } from './wiki-review-schema'
 
-export { aiAccounts, aiConnections, aiDefault, aiLimit, aiMonths, aiUsage } from './ai-schema'
+export { aiAccounts, aiConnections, aiDefault, aiFallbacks, aiLimit, aiMonths, aiUsage } from './ai-schema'
 export { connectors, connectorTools } from './connectors-schema'
 export { runners } from './computers-schema'
 export { webSearch } from './web-search-schema'

@@ -24,6 +24,7 @@ import { toast, useStore } from "../store";
 import { LoadFailed } from "./AccessOrigins";
 import { AiAccountDialog, Mark } from "./AiAccountDialog";
 import { AiAccountList } from "./AiAccounts";
+import { AiFallbacks } from "./AiFallbacks";
 import { KeyDialog } from "./AiKeyDialog";
 import { AiModelSelect } from "./AiModelSelect";
 import { confirmDialog } from "./Dialogs";
@@ -401,6 +402,15 @@ export function AiProvidersCard(): ReactNode {
         (connections.length > 0 || signedIn || settings.default !== null) && (
           <DefaultModel settings={settings} />
         )}
+      {settings !== null && (
+        <AiFallbacks
+          key={JSON.stringify([
+            settings.fallbacks,
+            settings.connections.map((c) => c.id),
+          ])}
+          settings={settings}
+        />
+      )}
       {adding && (
         <AiAccountDialog
           keys={left}

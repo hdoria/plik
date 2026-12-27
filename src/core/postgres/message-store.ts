@@ -32,6 +32,7 @@ export async function insertMessage(c: PoolClient, message: NewMessage, unreadBy
     text: message.text,
     at: message.at,
     threadId: message.threadId ?? null,
+    answerModel: message.answerModel ?? null,
     picked: message.picked ?? null,
     pickedWhy: message.pickedWhy ?? null,
     webPages: message.webPages ?? null,
@@ -72,9 +73,9 @@ export async function pruneReceipts(pool: Pool, now: number): Promise<void> {
 // A message as a page reads it.
 export async function messageById(c: PoolClient, id: string): Promise<Message | undefined> {
   const [row] = await drizzleOn(c)
-    .select({ id: messages.id, conversationId: messages.conversationId, authorKind: messages.authorKind, authorId: messages.authorId, text: messages.text, at: messages.at, threadId: messages.threadId, editedAt: messages.editedAt, deletedAt: messages.deletedAt, picked: messages.picked, pickedWhy: messages.pickedWhy, webPages: messages.webPages, webSearches: messages.webSearches })
+    .select({ id: messages.id, conversationId: messages.conversationId, authorKind: messages.authorKind, authorId: messages.authorId, text: messages.text, at: messages.at, threadId: messages.threadId, editedAt: messages.editedAt, deletedAt: messages.deletedAt, answerModel: messages.answerModel, picked: messages.picked, pickedWhy: messages.pickedWhy, webPages: messages.webPages, webSearches: messages.webSearches })
     .from(messages)
     .where(eq(messages.id, id))
     .limit(1)
-  return row && toMessage({ id: row.id, conversation_id: row.conversationId, author_kind: row.authorKind as Message['author']['kind'], author_id: row.authorId, text: row.text, at: String(row.at), thread_id: row.threadId, edited_at: row.editedAt === null ? null : String(row.editedAt), deleted_at: row.deletedAt === null ? null : String(row.deletedAt), picked: row.picked, picked_why: row.pickedWhy, web_pages: row.webPages, web_searches: row.webSearches })
+  return row && toMessage({ id: row.id, conversation_id: row.conversationId, author_kind: row.authorKind as Message['author']['kind'], author_id: row.authorId, text: row.text, at: String(row.at), thread_id: row.threadId, edited_at: row.editedAt === null ? null : String(row.editedAt), deleted_at: row.deletedAt === null ? null : String(row.deletedAt), answer_model: row.answerModel, picked: row.picked, picked_why: row.pickedWhy, web_pages: row.webPages, web_searches: row.webSearches })
 }

@@ -51,6 +51,10 @@ export function serveAi(pages: Pages, ai: PostgresAiConnections): void {
     await ai.setDefault(actorId, p.choice);
     pages.aiChanged();
   });
+  on("setAiFallbacks", async (actorId, p) => {
+    await ai.setFallbacks(actorId, p.choices);
+    pages.aiChanged();
+  });
   on("setAiLimit", async (actorId, p) => {
     await ai.setLimit(actorId, p.tokens);
     pages.aiChanged();

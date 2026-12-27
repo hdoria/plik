@@ -3,7 +3,7 @@
 // transaction that checks who may have it, and once more by a call that had to
 // wait: a key replaced or a provider removed counts for every call not yet sent.
 import type { AgentServiceState } from "../../shared/agents";
-import type { AiChoice } from "../../shared/ai-providers";
+import type { AiChoice, AiFallback } from "../../shared/ai-providers";
 import { L } from "../../shared/lang";
 import type { AgentService, ReplyOutcome } from "../ai/service";
 import { measured } from "./ai-usage";
@@ -43,6 +43,8 @@ export interface AiServices {
     choice: AiChoice | null,
     askedBy: AskedBy
   ) => Promise<AgentService | Unanswered>;
+  // Ordered, usable alternatives for agent replies only.
+  fallbacks?: (db: Tx) => Promise<AiFallback[]>;
   // Whether an agent may be given this choice: its provider is connected.
   offers: (db: Tx, choice: AiChoice) => Promise<boolean>;
   // Keeps what a call outside an agent's answer spent. Never rejects: a missing
