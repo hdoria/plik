@@ -2302,8 +2302,9 @@ async function editChannel(change: ChannelEdit, known: string): Promise<void> {
 
 // Saves a channel editor: only what differs from `c` goes out. A new name or label goes with the rest in one
 // renameChannel; so do topic and threads changed together. A name the person didn't change is left out, so one someone
-// else gave it, which this page may not have heard of, stays. The topic alone is setTopic, the threads alone setThreads. Nothing changed: nothing sent. `name` is the #name as typed, `label` the name as people
-// read it (channelTitle). PostgreSQL edits both independently. Leve's local editor derives a #name from a new label.
+// else gave it, which this page may not have heard of, stays. The topic alone is setTopic, the threads alone setThreads.
+// Nothing changed: nothing sent. `name` is the #name as typed, `label` the name as people read it (channelTitle).
+// PostgreSQL edits both independently. Leve's local editor derives a #name from a new label.
 export function saveChannel(c: Pick<Conversation, 'id' | 'name' | 'label' | 'topic' | 'threads'>, next: { name?: string; label?: string; topic?: string; threads?: boolean }): Promise<void> {
   const pg = onPostgres()
   const name = next.name !== undefined && next.name !== c.name ? next.name : undefined
