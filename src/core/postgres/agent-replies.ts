@@ -134,7 +134,7 @@ import { filesRefusal } from '../../shared/ai-providers'
 import { adminError, isAdmin } from '../policy-people'
 import { mimeOfPicture } from './attachments'
 import type { AttachmentKind, NewAttachment } from './attachments'
-import { FILES_RULE, filesNote } from './files-note'
+import { FILES_RULE, filesNote, removedNote } from './files-note'
 import { madeFile } from './made-files'
 import { DocumentLine, DOCUMENTS_RULE, documentsText, saidAnything, withFilesRead } from './reply-documents'
 import type { DocumentsRead } from './reply-documents'
@@ -256,7 +256,7 @@ interface Reading {
   taken?: string[]
   // The files each came with then, and whether the agent had got them: what it was told of them stays the same too, even
   // if the message is deleted, or the answer that got them ends meanwhile.
-  files?: Map<string, { files: AttachmentKind[]; got: boolean }>
+  files?: Map<string, { files: AttachmentKind[]; got: boolean; removed: number }>
   // What came of the documents of its message, read once, where there is no computer to open them on.
   documents?: DocumentsRead
   // The private summary it first read. One that went with a message of the conversation is left out like its words.
@@ -1656,7 +1656,7 @@ export class AgentReplies implements ChatAgents {
       return false
     }
     if (served === 'revoked') {
-      await this.end(row, 'refused', 'revoked')
+      await this.lose(row)
     } else if (served === 'timeout') {
       await this.fail(row, served)
     } else if ('proposal' in served) {
@@ -1735,7 +1735,7 @@ export class AgentReplies implements ChatAgents {
       return undefined
     }
     if (asked === undefined) {
-      await this.end(row, 'refused', 'revoked')
+      await this.lose(row)
       return undefined
     }
     if (asked === 'nobody') {
@@ -1867,7 +1867,7 @@ export class AgentReplies implements ChatAgents {
           }
           return
         }
-        if (!dispatched) return this.end(row, 'refused', 'revoked')
+        if (!dispatched) return this.lose(row)
         return this.fail(row, dispatched)
       }
       const { outcome, receipt } = await dispatched.response
@@ -1938,7 +1938,7 @@ export class AgentReplies implements ChatAgents {
       if (this.stopped || this.cancelled.has(row.id)) return
       if (state.revoked === true || state.lost === true) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it
-        await this.end(row, 'refused', 'revoked')
+        await this.lose(row)
         return
       }
       if (state.moved !== undefined) {
@@ -2124,6 +2124,15 @@ export class AgentReplies implements ChatAgents {
     await (silent ? this.end(row, 'done') : this.fail(row, 'empty'))
   }
 
+  // Ends one that may not go on. When what it lost are the files it was to read, taken away to make room
+  // (attachment-release.ts), the agent says so, where it still may.
+  private async lose(row: ReplyRow): Promise<void> {
+    const { rowCount } = carriesFiles(row)
+      ? await this.pool.query('SELECT 1 FROM messages WHERE id = $1 AND files_removed IS NOT NULL', [row.request_id])
+      : { rowCount: 0 }
+    await ((rowCount ?? 0) > 0 ? this.fail(row, 'files-removed') : this.end(row, 'refused', 'revoked'))
+  }
+
   // The agent's note in place of an answer, or nothing where it may no longer go. One nobody mentioned leaves none: only
   // whoever wrote is told, over their field.
   private fail(row: ReplyRow, reason: Exclude<ReplyFailure, 'revoked'>, now = Date.now(), { limitOf, until }: { limitOf?: LimitOf; until?: number } = {}): Promise<void> {
@@ -2249,10 +2258,11 @@ export class AgentReplies implements ChatAgents {
     const joined = conv.people?.find((p) => p.id === a.person.id)?.since ?? 0
     const floor = channel ? await historyLimit(c) : 0
     // Only the server can write a receipt with a space in its id. A typed @mention stays in the input.
-    const { rows: read } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; edited_at: string | null; named: boolean; files: AttachmentKind[]; got: boolean; task: boolean }>(
+    const { rows: read } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; edited_at: string | null; named: boolean; files: AttachmentKind[]; got: boolean; removed: number; task: boolean }>(
       `SELECT id, author_kind, author_id, text, deleted_at IS NOT NULL AS deleted, edited_at,
               (edited_at IS NOT NULL AND sent_with_handles IS TRUE) AS named,
               ARRAY(SELECT f.kind FROM message_attachments f WHERE f.message_id = messages.id ORDER BY f.ordinal) AS files,
+              coalesce(files_removed, 0) AS removed,
               EXISTS (SELECT 1 FROM agent_replies r WHERE r.request_id = messages.id AND r.agent_id = $10 AND (r.id = $11 OR r.status = 'done') AND ${FILES_WENT}) AS got,
               EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = messages.id AND r.client_id LIKE 'task %') AS task
          FROM messages
@@ -2281,7 +2291,7 @@ export class AgentReplies implements ChatAgents {
       }
       state.words = new Map(found.map((r) => [r.id, r.text]))
       state.changed = new Map(found.map((r) => [r.id, r.edited_at]))
-      state.files = new Map(found.map(({ id, files, got }) => [id, { files, got }]))
+      state.files = new Map(found.map(({ id, files, got, removed }) => [id, { files, got, removed }]))
       state.summary = conv.summary
     }
     const { words, files: told } = state
@@ -2315,7 +2325,7 @@ export class AgentReplies implements ChatAgents {
       const before = m.got ? m.files.filter((kind) => !isAgentFileKind(kind)) : m.files
       const left = own ? '' : filesNote(files && m.id === row.request_id ? files.left : before)
       const there = files && row.shares_any_file && state.computer && m.id === row.request_id ? onComputer(pathsFor(files.names)) : ''
-      const note = there || left
+      const note = there || [left, own ? '' : removedNote(m.removed)].filter(Boolean).join('\n')
       const body = [cut(agentInput(words.get(m.id) ?? m.text, channel && m.task), this.limits.input).text, note].filter(Boolean).join('\n')
       const who = names.get(m.author_id ?? '') ?? 'Someone'
       const text = own || !channel || m.author_kind === 'routine' ? body : `${m.author_kind === 'agent' ? `${who} (agent)` : who}: ${body}`

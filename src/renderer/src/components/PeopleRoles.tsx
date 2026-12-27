@@ -24,6 +24,7 @@ import { AgentComputersCard } from './AgentComputers'
 import { MyAiAccountsCard } from './AiAccounts'
 import { MyAiUse, PersonAiLimitDialog, readsAiLimits, setsAiLimits } from './AiLimitOf'
 import { AiProvidersCard } from './AiProviders'
+import { MyFileRoom } from './AttachmentRoom'
 import { CompanySignInCard, MyCompanyAccountRow } from './CompanySignIn'
 import { ConnectionsCard } from './Connections'
 import { confirmDialog } from './Dialogs'
@@ -262,6 +263,7 @@ function YouCard({ access, canLeave }: { access: AccessView; canLeave: boolean }
         </p>
         <Permissions list={access.permissions} />
         {readsAiLimits() && <MyAiUse key={access.id} id={access.id} />}
+        {serves('myAttachmentRoom') && <MyFileRoom />}
       </div>
     </Card>
   )

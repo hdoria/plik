@@ -48,7 +48,8 @@ const FAILURE_KEYS: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'account-private': 'ui.postgresAgents.failPrivate',
   'spending-limit': 'ui.postgresAgents.failSpendingLimit',
   'page-edited': 'ui.postgresAgents.failPageEdited',
-  'approval-late': 'ui.postgresAgents.failApprovalLate'
+  'approval-late': 'ui.postgresAgents.failApprovalLate',
+  'files-removed': 'ui.postgresAgents.failFilesRemoved'
 }
 // Whose limit of the month it was, when not the installation's.
 const LIMIT_KEYS: Record<LimitOf, string> = {

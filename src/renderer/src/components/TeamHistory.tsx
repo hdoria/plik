@@ -12,6 +12,7 @@ import { productName } from '../brand'
 import { readAgain } from '../read-again'
 import { call } from '../rpc'
 import { NoAnswer } from '../rpc-errors'
+import { roomSize } from '../room-size'
 import { serves } from '../served'
 import { roleLabel, useStore } from '../store'
 import { NoAnswerCame, useLeaving, WhatCame } from './agent-answer'
@@ -272,6 +273,16 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return typeof was === 'number'
         ? L('ui.teamHistory.changedPersonAiLimit', { limit: tokens(limit), was: tokens(was), who })
         : L('ui.teamHistory.setPersonAiLimit', { limit: tokens(limit), who })
+    }
+    case 'files.removed':
+    case 'person.files_removed': {
+      const { bytes, files } = e.detail ?? {}
+      if (typeof bytes !== 'number' || typeof files !== 'number') {
+        return L('ui.teamHistory.updated')
+      }
+      return e.kind === 'files.removed'
+        ? L('ui.teamHistory.freedTeamFiles', { count: files, size: roomSize(bytes) })
+        : L('ui.teamHistory.freedPersonFiles', { count: files, size: roomSize(bytes), who })
     }
     case 'ai.account_connected': {
       return name === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.connectedAiAccount', { name })

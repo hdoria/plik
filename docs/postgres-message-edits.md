@@ -19,6 +19,7 @@ Para quem não lê a mensagem, a recusa é a mesma de uma mensagem que nunca exi
 | --- | --- | --- |
 | Texto | O novo no lugar do antigo, com "(editada)" e o horário. O antigo não fica guardado | Sai do banco. No lugar fica "Mensagem apagada", com a conversa que nasceu dela |
 | Fotos e arquivos da mensagem | Ficam | Saem do banco, também para quem tem o endereço deles |
+| Linha dos arquivos [retirados para liberar espaço](server.md#see-the-room-and-free-it) | Fica | Sai, com quantos eram |
 | [Reações](postgres-message-reactions.md) | Ficam | Saem do banco e das páginas abertas. Ninguém reage mais a ela |
 | Busca | Acha o texto novo | Não acha mais |
 | Não lidas | Não muda | Deixa de contar |
