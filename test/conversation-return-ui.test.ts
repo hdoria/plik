@@ -1659,6 +1659,23 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       180_000
     );
 
+    it("counts one lost answer once, for a wheel and its scroll told of before the page draws", async () => {
+      await visit(short, async (page) => {
+        await deniedAndStill(page);
+        await allow(page);
+        await refuse(page, true);
+        await page.locator(".messages").evaluate((list) => {
+          list.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+          list.dispatchEvent(new Event("scroll"));
+        });
+        await expect.poll(async () => await refusals(page)).toBe(2);
+        await page.waitForTimeout(500);
+        // The first wait, and not the second.
+        await page.clock.runFor(1000);
+        await expect.poll(async () => await refusals(page)).toBe(3);
+      });
+    }, 180_000);
+
     it.each(["finger", "key", "wheel"] as const)(
       "asks for the page before at the top of a list that scrolls, with a %s",
       async (hand) => {

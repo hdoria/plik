@@ -855,6 +855,8 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     if (grown > 0 && Math.abs(el.scrollTop - was.top) < 2) el.scrollTop = was.top + grown
   }, [first, oldest])
 
+  // At once, before `loading` is drawn: a hand says more than one thing meanwhile, and one answer counts once.
+  const asking = useRef(false)
   const more = (el: HTMLDivElement): void => {
     // Still on the way: where someone goes on scrolling to meanwhile is the place to keep.
     const was = before.current
@@ -865,7 +867,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
         was.y = downIn(el, was.row)
       }
     }
-    if (loading || windowed.top || el.scrollTop > NEAR_TOP || (!start && !older)) return
+    if (loading || asking.current || windowed.top || el.scrollTop > NEAR_TOP || (!start && !older)) return
     const top = el.querySelector<HTMLElement>(':scope > [data-id]') ?? undefined
     // An open line grows from inside, above its first run.
     const row = top?.querySelector<HTMLElement>('.no-news__run') ?? top
@@ -875,10 +877,12 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       return
     }
     setLoading(true)
+    asking.current = true
     lostPage.asked()
     const ask = async (): Promise<void> => {
       const came = await loadOlder(conversationId)
       lostPage.answered(came === 'refused' ? came : came !== false)
+      asking.current = false
       setLoading(false)
     }
     void ask()
