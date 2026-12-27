@@ -759,8 +759,10 @@ function PersonItem({ person, pair, fresh }: { person: { id: string; name: strin
   return (
     <button className={`nav-item person-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''}`} disabled={!pair && !serves('openPair')} onClick={() => (pair ? navigate({ kind: 'conversation', id: pair.id }) : void openPair(person.id).catch((e: unknown) => toast(errorText(e))))}>
       <MeAvatar initials={initials(person.name)} picture={person.picture} size={FACE_SIZE} />
-      <span className="nav-item__label">{person.name}</span>
-      {fresh ? <span className="person-item__new">{L('ui.sidebar.justJoined')}</span> : person.role !== 'member' && <span className="nav-item__meta person-item__role">{roleLabel(person.role)}</span>}
+      <span className="nav-item__who">
+        <span className="nav-item__label">{person.name}</span>
+        {fresh ? <span className="person-item__new" title={L('ui.sidebar.justJoined')}>{L('ui.sidebar.justJoined')}</span> : person.role !== 'member' && <span className="nav-item__meta person-item__role">{roleLabel(person.role)}</span>}
+      </span>
       {unread ? (
         <span key={unread} className="badge badge--soft">
           {unread}
@@ -790,8 +792,10 @@ function InviteItem({ invite, mine, onMenu }: { invite: Invite; mine: boolean; o
       <span className="avatar avatar--me invite-face" style={{ width: FACE_SIZE, height: FACE_SIZE, fontSize: FACE_SIZE * 0.36 }} aria-hidden>
         {(who.slice(0, 1) || '?').toUpperCase()}
       </span>
-      <span className="nav-item__label">{who || L('ui.invite.invite')}</span>
-      <span className="nav-item__meta invite-item__sent">{L('ui.invite.inviteSent')}</span>
+      <span className="nav-item__who">
+        <span className="nav-item__label">{who || L('ui.invite.invite')}</span>
+        <span className="nav-item__meta invite-item__sent">{L('ui.invite.inviteSent')}</span>
+      </span>
     </button>
   )
 }
