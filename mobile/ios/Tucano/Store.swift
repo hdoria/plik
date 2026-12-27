@@ -902,17 +902,26 @@ final class Store: PreferenceKeeper {
     }
 
     @ObservationIgnored private var renewals = 0
-    /// The pages from before the whole state that came, as they are now: nothing else says what was changed or deleted
-    /// there while there was no line. One at a time, the conversation on screen first. One with no answer stays for the next whole state.
+    /// What is here from before the whole state that came, as it is now: nothing else says what was changed or deleted there
+    /// while there was no line. The conversation on screen first, its pages and then the threads that are here on their own.
+    /// One request at a time, however many there are: they share the line with what the person does. One with no answer
+    /// holds no other, and stays for the next whole state.
     private func renewPages() async {
         renewals += 1
         let mine = renewals, open = openConversation
+        var over: Bool { stopped || mine != renewals || phase != .live }
         for id in history.stale.sorted(by: { a, b in a == open && b != open }) {
             while let page = history.again(id) {
                 let now = try? await readPage(id, before: page.before, through: page.through)
-                if stopped || mine != renewals { return }
-                guard let now, history.counts(page), (try? history.renew(page, now.messages, since: now.since)) != nil else { break }
+                if over { return }
+                guard history.counts(page) else { break }
+                if now.flatMap({ try? history.renew(page, $0.messages, since: $0.since) }) == nil { history.putOff(page) }
                 revision += 1
+                copying.soon()
+            }
+            for root in history.alone(id) where history.alone(id).contains(root) { // it may have come meanwhile, or the conversation went
+                await lookForThread(id, root)
+                if over { return }
                 copying.soon()
             }
         }
