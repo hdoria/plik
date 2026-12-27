@@ -98,6 +98,10 @@ async function person(id: string, width: number): Promise<Someone> {
   ]);
   await watchLines(context);
   await context.addInitScript(() => {
+    // Chromium's own page, shown when one doesn't come, has no devices.
+    if (!window.isSecureContext) {
+      return;
+    }
     window.screens = [];
     window.sounds = [];
     const { prototype } = HTMLMediaElement;
