@@ -94,7 +94,7 @@ const fits = async (page: Page): Promise<boolean> =>
       ].some((e) => e.getBoundingClientRect().right > window.innerWidth + 1)
   );
 // How much taller than its place the one card on a phone is, over the field, once the wheel over it, as a person turns
-// it, brought both buttons whole into that place with nothing on them.
+// it, brought Approve, Edit and Refuse whole into that place with nothing on them.
 const PHONES = [
   { height: 844, width: 390 },
   { height: 640, width: 320 },
@@ -141,7 +141,7 @@ const overOnPhone = async (
           };
         }, FIELD)
     )
-    .toStrictEqual({ field: true, whole: [true, true] });
+    .toStrictEqual({ field: true, whole: [true, true, true] });
   return over;
 };
 const card = (page: Page): Locator =>
