@@ -201,8 +201,10 @@ const PersonRow = ({
       {unseen !== undefined && (
         <span className="muted small">
           {L("ui.attachmentRoom.unseen", { size: roomSize(unseen) })}
-          {part === undefined && ` ${L("ui.attachmentRoom.onlyOwner")}`}
         </span>
+      )}
+      {unseen !== undefined && part === undefined && (
+        <span className="muted small">{L("ui.attachmentRoom.onlyOwner")}</span>
       )}
     </span>
     <span className="mono small">{roomSize(used)}</span>

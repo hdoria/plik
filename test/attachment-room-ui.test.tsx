@@ -227,13 +227,22 @@ test("whoever runs the installation sees how much there is and whose", async () 
   expect(said).toContain(
     L("ui.attachmentRoom.left", { left: "1 GB", percent: 74 })
   );
-  const [bia, cai, ana, team] = rows().map((row) => row.textContent);
+  const [bia, , ana, team] = rows().map((row) => row.textContent);
   expect(rows()).toHaveLength(4);
   expect(bia).toContain("500 MB");
   expect(bia).toContain(L("ui.attachmentRoom.unseen", { size: "300 MB" }));
   expect(bia).not.toContain(L("ui.attachmentRoom.onlyOwner"));
-  expect(cai).toContain(L("ui.attachmentRoom.suspended"));
-  expect(cai).toContain(L("ui.attachmentRoom.onlyOwner"));
+  // Each on its own line: they are sentences of their own, not one.
+  expect(
+    [...(rows()[1]?.querySelectorAll(".file-room__who > *") ?? [])].map(
+      (line) => line.textContent
+    )
+  ).toStrictEqual([
+    "Cai",
+    L("ui.attachmentRoom.suspended"),
+    L("ui.attachmentRoom.unseen", { size: "90 MB" }),
+    L("ui.attachmentRoom.onlyOwner"),
+  ]);
   expect(ana).toBe("Ana10 MB");
   expect(team).toContain("2.4 GB");
   expect(freeOf("Bia")).not.toBeNull();
