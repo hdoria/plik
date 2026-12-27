@@ -21674,7 +21674,7 @@
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 67
+      "count": 66
     },
     "typescript/no-misused-promises": {
       "count": 1

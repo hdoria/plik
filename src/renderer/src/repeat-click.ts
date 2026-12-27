@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import type { ChangeEvent, MouseEvent } from "react";
 
 // The second click of a double click lands on the button that took the place of
 // the first one: it would create the agent, close the dialog, or download a file
@@ -12,6 +12,15 @@ export const ownClick =
   (event: MouseEvent): void => {
     if (!isRepeat(event)) {
       act();
+    }
+  };
+
+// For a box to tick in such an item: React tells of a click on it as a change.
+export const ownTick =
+  (tick: (on: boolean) => void) =>
+  ({ nativeEvent, target }: ChangeEvent<HTMLInputElement>): void => {
+    if (!("detail" in nativeEvent && Number(nativeEvent.detail) > 1)) {
+      tick(target.checked);
     }
   };
 
