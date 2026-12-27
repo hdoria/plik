@@ -346,12 +346,16 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         return rising;
       });
       // The messages back to the place come, and then those before them are on their way.
-      const answered = await page.evaluate(() => {
-        const answers = window.talk?.answer();
-        window.talk?.hold();
-        return answers;
-      });
-      expect(answered).toBe(1);
+      await expect
+        .poll(
+          async () =>
+            await page.evaluate(() => {
+              const answered = window.talk?.answer();
+              window.talk?.hold();
+              return answered;
+            })
+        )
+        .toBe(1);
       const coming = page.locator(".messages__older");
       await coming.waitFor({ state: "attached" });
       await rise.evaluate((rising) => {
