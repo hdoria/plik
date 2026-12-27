@@ -35,7 +35,7 @@ const answers = vi.hoisted((): Record<string, unknown> => ({}));
 let now: Partial<State> = {};
 vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
   ...(await original()),
-  call: vi.fn<(method: string) => Promise<never>>(
+  call: vi.fn<(method: string, params?: unknown) => Promise<never>>(
     async (method) =>
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what each test says the server answers
       await Promise.resolve(answers[method] as never)
