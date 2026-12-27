@@ -15,6 +15,7 @@ import {
   settingsStructure,
   settingsTabStructure,
 } from "../src/renderer/src/settings-structure";
+import type { SettingsPageId } from "../src/renderer/src/settings-structure";
 import { inLang, L } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
 
@@ -118,15 +119,13 @@ const hubPage = (): ReactNode => (
   </section>
 );
 
-// The settings, open at the first group (SettingsPage, in Pages.tsx).
-const settingsPage = (): ReactNode => {
-  const sections = settingsStructure({
-    admin: true,
-    owner: true,
-    servers: true,
-    team: true,
-  });
-  const shown = settingsTabStructure("geral", sections);
+// All that the settings may have.
+const everySection = () =>
+  settingsStructure({ admin: true, owner: true, servers: true, team: true });
+// The settings, open at a group (SettingsPage, in Pages.tsx).
+const settingsAt = (group: SettingsPageId): ReactNode => {
+  const sections = everySection();
+  const shown = settingsTabStructure(group, sections);
   return (
     <Page
       actions={<button type="button">Search</button>}
@@ -135,7 +134,7 @@ const settingsPage = (): ReactNode => {
       <div className="settings-page">
         <div className="settings-sticky">
           <SettingsGroups
-            current="geral"
+            current={group}
             groups={settingsGroups(sections)}
             onPick={vi.fn<() => void>()}
           />
@@ -154,6 +153,8 @@ const settingsPage = (): ReactNode => {
     </Page>
   );
 };
+
+const settingsPage = (): ReactNode => settingsAt("geral");
 
 const notice = (
   <div className="server-wait">
@@ -476,6 +477,74 @@ describe.skipIf(!browser)("the groups of the settings elsewhere", () => {
       const below = await stopsAt(view, "app-notifications");
       expect(below).toBeGreaterThanOrEqual(16);
       expect(below).toBeLessThan(24);
+      await view.close();
+    }
+  );
+});
+
+declare global {
+  interface Window {
+    glideTo: typeof glideTo;
+  }
+}
+const SETTINGS_GROUPS = settingsGroups(everySection());
+
+describe.skipIf(!browser)("each group of the settings on a computer", () => {
+  it.each(
+    [1280, 1024, 900, 760].flatMap((width) =>
+      SETTINGS_GROUPS.map((group): [number, SettingsPageId] => [width, group])
+    )
+  )("at %i, has nothing of %s to scroll sideways to", async (width, group) => {
+    const view = await open(width, BROWSER, {
+      main: (): ReactNode => settingsAt(group),
+    });
+    const cut = await view.evaluate(() =>
+      [".page__scroll", ".settings-groups__bar", ".settings-jumps"].filter(
+        (part) => {
+          const { clientWidth = 0, scrollWidth = 0 } =
+            document.querySelector(part) ?? {};
+          return clientWidth === 0 || scrollWidth > clientWidth + 1;
+        }
+      )
+    );
+    expect(cut).toStrictEqual([]);
+    await view.close();
+  });
+
+  it.each(SETTINGS_GROUPS)(
+    "takes the page and the keyboard to each subject that the links of %s name",
+    async (group) => {
+      const view = await open(1280, BROWSER, {
+        main: (): ReactNode => settingsAt(group),
+      });
+      // The app's own function, run by the browser.
+      await view.evaluate(`window.glideTo = ${glideTo.toString()}`);
+      const landed = await view.evaluate(() => {
+        const page = document.querySelector<HTMLElement>(".page__scroll");
+        const links =
+          document.querySelectorAll<HTMLElement>(".settings-jumps a");
+        return [...links].map((link) => {
+          const to = link.getAttribute("href") ?? "";
+          if (!page) {
+            return to;
+          }
+          const still = { current: null };
+          window.glideTo(page, to.replace("#settings-", ""), false, still);
+          const bar = document.querySelector(".settings-sticky");
+          const gap =
+            (document.querySelector(to)?.getBoundingClientRect().top ?? 0) -
+            (bar?.getBoundingClientRect().bottom ?? 0);
+          // The last ones stop where the page ends.
+          const isEnd =
+            page.scrollTop + page.clientHeight >= page.scrollHeight - 1;
+          const isThere = isEnd || Math.abs(gap - 16) <= 2;
+          return document.activeElement?.matches(to) === true && isThere
+            ? "there"
+            : `${to}: ${gap}`;
+        });
+      });
+      expect(landed.length).toBeGreaterThan(1);
+      expect([...new Set(landed)]).toStrictEqual(["there"]);
       await view.close();
     }
   );
