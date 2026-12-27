@@ -56,6 +56,7 @@ import { drizzleOn } from './drizzle'
 import { dropInviteEmails } from './invite-email'
 import type { InviteEmails, NewInvite } from './invite-email'
 import { keepTeams, teamsAsked, teamsOfInvite, teamsOnInvites } from './invite-teams'
+import { JustMade } from './just-made'
 import { isMemberAccess, memberAccessIn, sameAccess } from './member-access'
 import { emailOf, emailTaken, forgetEmailOf } from './person-emails'
 import { pendingInvites } from './pending-invites'
@@ -151,6 +152,7 @@ const MESSAGES: Record<RefusalCode, () => string> = {
   'email-required': () => L('core.people.emailRequired'),
   'email-invalid': () => L('core.people.invalidEmail'),
   'email-taken': () => L('core.people.emailTaken'),
+  'email-invited': () => 'An open invite is waiting for that email.',
   'needs-email': () => 'This server sends no email.',
   limit: () => 'There are too many already.',
   changed: () => 'That changed while you were editing it.'
@@ -344,6 +346,37 @@ export async function revokeInvitesFor(c: PoolClient, email: string, p: { actor:
   return await tookBack(c, rows, p)
 }
 
+async function stillOpen(c: PoolClient, id: string, now: number): Promise<boolean> {
+  const { rowCount } = await c.query('SELECT 1 FROM invites WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2', [id, now])
+  return rowCount === 1
+}
+
+// One open invite per address (docs/adr/0013), under the administration lock, so of two asked for at once the second
+// sees the first. One that is open stays: its link is in someone's hands, and no screen would say it stopped. One that
+// lets nobody in, since what it gives is no longer there, goes, or it could come back beside the new one. `besides`:
+// the one being renewed.
+async function onlyInviteFor(c: PoolClient, email: string | null, p: { actor: string; besides?: string; now: number }): Promise<string[]> {
+  if (email === null) {
+    return []
+  }
+  const { rows } = await c.query<Pick<InviteRow, 'access' | 'created_by' | 'hash' | 'role' | 'scoped'>>(
+    `SELECT hash, role, created_by, access, access IS NOT NULL AS scoped FROM invites
+      WHERE email = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2 AND hash IS DISTINCT FROM $3 FOR UPDATE`,
+    [email, p.now, p.besides ?? null]
+  )
+  for (const invite of rows) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one client, one query at a time
+    if (await validInvite(c, invite)) {
+      refuse('email-invited')
+    }
+  }
+  if (rows.length === 0) {
+    return []
+  }
+  await c.query('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = ANY($1)', [rows.map((r) => r.hash), p.now])
+  return await tookBack(c, rows, { actor: p.actor, now: p.now, reason: 'replaced' })
+}
+
 const toRole = (r: RoleRow, holderIds: string[]): RoleView => ({
   id: r.id,
   name: r.name,
@@ -432,6 +465,7 @@ export class PostgresAdministration {
   // `needsEmail`: this server sends email, so an invite for one person says their address.
   private readonly emails: Pick<InviteEmails, 'queue'> | undefined
   private readonly needsEmail: boolean
+  private readonly justMade = new JustMade()
 
   constructor(private readonly pool: Pool, emails?: Pick<InviteEmails, 'queue'>, { needsEmail = false }: { needsEmail?: boolean } = {}) {
     this.emails = emails
@@ -896,7 +930,8 @@ export class PostgresAdministration {
   // A new invite for a member, by whoever may invite, or for an admin, by the owner. Its code is shown once: only its
   // hash is kept, and is its id. With an email, whoever proves to read it may accept the invite too. It is never
   // written on an account that exists: only its own person confirms one there (email-sign-in.ts). With teams, whoever
-  // accepts it comes into those (invite-teams.ts).
+  // accepts it comes into those (invite-teams.ts). An address has one open invite: the same request again, just after,
+  // gets that one, and any other is refused.
   createInvite(actorId: string, p: { role: Exclude<Role, 'owner'>; name?: string; email?: string; about?: string; access?: PersonAccess; teams?: string[] }, now = Date.now()): Promise<NewInvite & Effects> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
@@ -910,7 +945,14 @@ export class PostgresAdministration {
       const name = cleanName(typeof p.name === 'string' ? p.name : '')
       if (name.length > MAX_NAME) refuse('name-long')
       if (name && (await nameTaken(c, name))) refuse('name-taken')
+      const about = cut((typeof p.about === 'string' ? p.about : '').trim(), 500).text
       const email = await this.invitedEmail(c, p.email)
+      const asked = JSON.stringify([actor.id, email, p.role, name, about, access, teams])
+      const made = email === null ? undefined : this.justMade.same(asked, now)
+      if (made && (await stillOpen(c, made.id, now))) {
+        return { ...made, ...NONE }
+      }
+      const invitesRevoked = await onlyInviteFor(c, email, { actor: actor.id, now })
       await requireInviteSpace(c, now)
       const code = newInviteCode()
       const id = hashSecret(code)
@@ -918,11 +960,15 @@ export class PostgresAdministration {
       const invite = await c.query<{ first: boolean }>(
         `INSERT INTO invites (hash, role, name, about, created_by, created_at, expires_at, access, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING NOT EXISTS (SELECT 1 FROM invites WHERE hash <> $1) AND NOT EXISTS (SELECT 1 FROM shared_invites) AS first`,
-        [id, p.role, name || null, cut((typeof p.about === 'string' ? p.about : '').trim(), 500).text, actor.id, now, expiresAt, access, email]
+        [id, p.role, name || null, about, actor.id, now, expiresAt, access, email]
       )
       await keepTeams(c, id, teams)
       await audit(c, { actor: actor.id, kind: 'invite.created', target: id, detail: { role: p.role, ...(teams.length > 0 ? { teams } : {}) }, at: now })
-      return { id, code, expiresAt, ...(await this.emailInvite(c, { email, id, maker: actor.id, now })), ...NONE, ...(invite.rows[0]!.first ? { summaryFloor: now } : {}) }
+      const invited = { id, code, expiresAt, ...(await this.emailInvite(c, { email, id, maker: actor.id, now })) }
+      if (email !== null) {
+        this.justMade.keep(asked, invited, now)
+      }
+      return { ...invited, notices: [], invitesRevoked, ...(invite.rows[0]!.first ? { summaryFloor: now } : {}) }
     })
   }
 
@@ -961,6 +1007,7 @@ export class PostgresAdministration {
         refuse('invalid')
       }
       const email = old.email ?? (await this.invitedEmail(c, said))
+      const replaced = await onlyInviteFor(c, email, { actor: actor.id, besides: inviteId, now })
       if (Number(old.expires_at) <= now) await requireInviteSpace(c, now)
       const code = newInviteCode()
       const id = hashSecret(code)
@@ -970,7 +1017,7 @@ export class PostgresAdministration {
       await c.query('INSERT INTO invites (hash, role, name, about, access, created_by, created_at, expires_at, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', [id, old.role, old.name, old.about, access, actor.id, now, expiresAt, email])
       await keepTeams(c, id, teams)
       await audit(c, { actor: actor.id, kind: 'invite.renewed', target: id, detail: { from: inviteId, role: old.role, ...(teams.length > 0 ? { teams } : {}) }, at: now })
-      return { id, code, expiresAt, ...(await this.emailInvite(c, { email, id, maker: actor.id, now })), notices: [], invitesRevoked: [inviteId] }
+      return { id, code, expiresAt, ...(await this.emailInvite(c, { email, id, maker: actor.id, now })), notices: [], invitesRevoked: [inviteId, ...replaced] }
     })
   }
 
