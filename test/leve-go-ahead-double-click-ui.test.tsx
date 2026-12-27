@@ -365,6 +365,7 @@ beforeEach(() => {
   setLang("pt");
   told.mockClear();
   auth = "oauth";
+  store.navigate({ kind: "home" });
   cards = [];
   questions = [];
   people = [ANA];
@@ -417,10 +418,6 @@ describe.each([
       page,
       both(approval("one"), approval("two", { highRisk: true }))
     );
-    await act(async () => {
-      store.navigate({ kind: "home" });
-      await settled();
-    });
     await click(go, 1);
     await click(go, 2);
     expect(store.getState().view).toStrictEqual({ kind: "home" });

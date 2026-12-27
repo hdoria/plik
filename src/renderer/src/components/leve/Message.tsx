@@ -387,7 +387,7 @@ function LeveOk({ approval, agent }: { approval: Approval; agent?: Agent | undef
       </div>
       <div className="lvq__actions">
         {approval.highRisk || noWayBack(approval) || asksKey(approval) ? (
-          <button className="lv-btn lv-btn--go" onClick={see}>
+          <button className="lv-btn lv-btn--go" onClick={ownClick(see)}>
             {L('ui.leve.message.seeAndDecide')}
           </button>
         ) : (

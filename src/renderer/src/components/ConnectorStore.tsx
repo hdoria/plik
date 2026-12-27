@@ -8,7 +8,7 @@ import { CATALOG, catalogInput, CATEGORIES, entryOf, isBuiltin, MS365_VERSION, o
 import { LOGOS } from '../connector-logos'
 import { iconFromFile, imageFromClipboard } from '../connector-icon'
 import { CONNECT_ACCOUNT, addConnector, addGitHubConnector, setMyConnectorGitHub, agentById, authorizeConnector, connectMyAccount, decideApproval, disconnectMyAccount, isPersonal, myAccountOn, openExternal, ownApp, personName, setConnectorIcon, setMyConnectorToken, setOwnApp, sharesConnectors, toast, useStore, type Approval, type Connector } from '../store'
-import { ownClick } from '../repeat-click'
+import { ownClick, ownSubmit } from '../repeat-click'
 import { confirmDialog } from './Dialogs'
 import { GitHubSignIn } from './GitHubSignIn'
 import { Modal } from './Modal'
@@ -795,7 +795,7 @@ export function ConnectAccountCard({ approval, compact }: { approval: Approval; 
             >
               <input type="password" autoComplete="new-password" spellCheck={false} aria-label={L('ui.connectorStore.yourConnectornameToken', { connectorName: approval.connectorName })} value={token} placeholder={L('ui.connectorStore.pasteYourToken')} onChange={(e) => setToken(e.target.value)} />
               <div className="row approval__buttons">
-                <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !token.trim()}>
+                <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !token.trim()} onClick={ownSubmit}>
                   {busy ? L('ui.connectorStore.connecting') : L('ui.connectorStore.connectMyAccount')}
                 </button>
                 {later}
