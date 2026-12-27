@@ -50,6 +50,7 @@ The app also shows a version's section after an update: of each item, what is in
 
 ### Fixed
 
+- **A menu opened near the edge of the window no longer jumps.** Part of it showed past the edge for an instant before it moved into place.
 - **On PostgreSQL, the page keeps saying that a memory you are changing was deleted.** With more memories than the page shows at once, the notice went away as soon as the list was read again, and **Save** came back, only to be refused. Now the notice stays until a list has that memory again. What you wrote stays there to be copied, as before.
 - **On PostgreSQL, an email address has one open invite at a time.** Two people who invited the same address together, or a second click on a slow connection, left two open invites for it. Now a second click gets the same link. Whoever invites an address that already has an open invite is told so, and the first link keeps working. To change the role or the access, cancel the invite and make another.
 - **The desktop app says which link stopped.** A link for several people that had already stopped showed the words for one person's invite. One that stopped after the person confirmed their email left them at their name. Now the app says that the link stopped, and whoever already has an account signs in from there.
