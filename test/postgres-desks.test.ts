@@ -541,6 +541,35 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ).resolves.toBe(L("core.desks.changed"));
     }, 60_000);
 
+    it("loses nothing to a page that is behind", async () => {
+      const { agentId, box, maker, role } = await opened();
+      const behind = await now(owner, agentId);
+      const mine = await take(maker, agentId);
+      box.shows = "a draft";
+      await expect(
+        outcome(desks.change(maker, { ...behind, step: "close" }))
+      ).resolves.toBe(L("core.desks.changed"));
+      await desks.picture(maker, { ...mine, after: 0 });
+      await admin.changePersonRoles(owner, maker, { add: [], remove: [role] });
+      desks.recheck();
+      await vi.waitFor(async () => {
+        await expect(state(owner, agentId)).resolves.toMatchObject({
+          state: "hidden",
+        });
+      });
+      const late = [behind, mine].flatMap((ask) => [
+        { ...ask, step: "clear" } as const,
+        { ...ask, step: "close" } as const,
+      ]);
+      const all = await Promise.all(
+        late.map(async (ask) => await outcome(desks.change(owner, ask)))
+      );
+      expect(new Set(all)).toStrictEqual(new Set([L("core.desks.changed")]));
+      await expect(seen(owner, await take(owner, agentId))).resolves.toBe(
+        "a draft"
+      );
+    }, 60_000);
+
     it("closes when nobody uses it or watches, and only then", async () => {
       const { agentId, box } = await opened({
         checkMs: 50,

@@ -19,7 +19,7 @@ export interface Control {
 }
 
 export type Ask =
-  | { do: "clear" }
+  | { do: "clear"; turn: number }
   | { do: "hide" }
   | { do: "return"; clean: boolean; personId: string; turn: number }
   | { do: "take"; personId: string };
@@ -68,11 +68,31 @@ export function begin(now: Control, ask: Ask): Began | "busy" | "changed" {
       : "changed";
   }
   if (ask.do === "clear") {
-    return standing.is === "hidden" ? passes({ is: "shown" }, true) : "changed";
+    return standing.is === "hidden" && now.turn === ask.turn
+      ? passes({ is: "shown" }, true)
+      : "changed";
   }
   return standing.is === "held"
     ? passes({ is: "hidden" }, false, { is: "hidden" })
     : "changed";
+}
+
+// Why this person may not close it, with what they know of it. Whoever took it
+// since then may have left something there.
+export function whyOpen(
+  now: Control,
+  personId: string,
+  turn: number
+): "busy" | "changed" | undefined {
+  if (now.to !== undefined) {
+    return "busy";
+  }
+  if (now.turn !== turn) {
+    return "changed";
+  }
+  return now.standing.is === "held" && !isHolder(now, personId)
+    ? "busy"
+    : undefined;
 }
 
 // The box passed it on. Refused at the last moment, it goes back to how it was:

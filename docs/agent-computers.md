@@ -346,6 +346,7 @@ Taking it is stricter than asking the agent for work, because the desktop may ha
 - **It is shown to the others again only when it is given back.** Two minutes without a request from whoever has it, or the loss of their access, leaves it hidden. Then somebody who may take it does, and finds it as it was left, or closes everything without looking.
 - **The server checks who asks at each picture,** again just before it goes out, before each group of clicks and keys, and every 5 seconds.
 - **The [history](postgres-administration.md) has each opening, each time somebody watches and each time somebody takes it.** It is written first: if it can't be, there is no picture and no control. It never has what was typed or shown.
+- **A page that is behind closes nothing.** Closing it, or everything on it, is refused when somebody took it since the page last knew.
 - **If the box doesn't confirm that it was passed on, the desktop closes.**
 
 It closes after 15 minutes with nobody using or watching it, and after 12 hours in any case. The limits are in `src/shared/desks.ts` and `src/runner/protocol.ts`. After the server restarts there is none open, and nothing asked of one from before counts for the next.

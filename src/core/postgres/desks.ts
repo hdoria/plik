@@ -23,7 +23,15 @@ import type { AuditKind } from "../../shared/administration";
 import { DESK_LIMITS } from "../../shared/desks";
 import type { DeskState, DeskStep, DeskView } from "../../shared/desks";
 import { L } from "../../shared/lang";
-import { acts, begin, FIRST, isHolder, sees, settle } from "../desk-control";
+import {
+  acts,
+  begin,
+  FIRST,
+  isHolder,
+  sees,
+  settle,
+  whyOpen,
+} from "../desk-control";
 import type { Ask, Control } from "../desk-control";
 import { isAdmin } from "../policy-people";
 import { DeskHands } from "../runners/desk-hands";
@@ -123,7 +131,10 @@ const because = (error: unknown, still: () => void): unknown => {
   return said(error);
 };
 
-const busy = (): SaidRefusal => new SaidRefusal(() => L("core.desks.busy"));
+const refusalOf = (why: "busy" | "changed"): SaidRefusal =>
+  why === "busy"
+    ? new SaidRefusal(() => L("core.desks.busy"))
+    : new DeskChangedError();
 
 function stateOf({ control, here, id }: Desk): DeskState {
   const { standing, to, turn } = control;
@@ -201,11 +212,11 @@ export class PostgresDesks {
     }
     const desk = this.at(asked);
     if (step === "close") {
-      this.close(desk, personId);
+      this.close(desk, personId, turn);
     } else if (step === "take") {
       await this.take(desk, personId);
     } else if (step === "clear") {
-      await this.pass(desk, { do: "clear" });
+      await this.pass(desk, { do: "clear", turn });
     } else {
       const clean = step === "return-clean";
       await this.pass(desk, { clean, do: "return", personId, turn });
@@ -331,11 +342,8 @@ export class PostgresDesks {
     grant: () => Promise<boolean> = async () => await Promise.resolve(true)
   ): Promise<boolean> {
     const began = begin(desk.control, ask);
-    if (began === "busy") {
-      throw busy();
-    }
-    if (began === "changed") {
-      throw new DeskChangedError();
+    if (typeof began === "string") {
+      throw refusalOf(began);
     }
     const { turn } = began.control;
     desk.control = began.control;
@@ -370,12 +378,10 @@ export class PostgresDesks {
     return isGranted;
   }
 
-  private close(desk: Desk, personId: string): void {
-    const { standing, to } = desk.control;
-    const isOthers =
-      standing.is === "held" && !isHolder(desk.control, personId);
-    if (to !== undefined || isOthers) {
-      throw busy();
+  private close(desk: Desk, personId: string, turn: number): void {
+    const why = whyOpen(desk.control, personId, turn);
+    if (why !== undefined) {
+      throw refusalOf(why);
     }
     this.drop(desk);
   }
