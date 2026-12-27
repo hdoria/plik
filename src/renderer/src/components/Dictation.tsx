@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import { L } from '../../../shared/lang'
+import { isRepeat } from '../repeat-click'
 import { cancelTranscribe, transcribe, useStore, voiceStatus } from '../store'
 import { canRecord, NoSound, record, type Recording } from '../voice'
 import { useVoice, VoicePopover } from './VoiceSetup'
@@ -163,12 +164,17 @@ export function useDictation(insert: (text: string) => void, setNote: (note: str
 }
 
 // `clock={false}`: where the button sits inside a field, the time goes elsewhere (the decisions card's footer).
-// `ignores`: a press that would start a recording and wasn't meant for it. What had the focus keeps it.
+// `ignores`: a press that would start a recording, or open the balloon that turns dictation on, and wasn't meant for
+// it. What had the focus keeps it.
 export function VoiceButton({ controls, state, clock = true, ignores }: { controls: DictationControls; state: DictationState; clock?: boolean; ignores?: (e: MouseEvent) => boolean }): ReactNode {
   const platform = useStore((s) => s.platform)
   const hidden = useStore((s) => !!s.settings.voice?.hidden)
   const status = useVoice()
   const [open, setOpen] = useState(false)
+  // Whether the press that a click comes from is one to ignore. Enter, Space and a screen reader click with no press.
+  // A finger that was down before the button came up, or that fell beside it, tells it only of the mouse events that
+  // follow: of those, a second tap is the one to ignore.
+  const pressIgnored = useRef(false)
   // Once it's turned on from the balloon, the balloon says how to use it, then gets out of the way.
   if (!canRecord() || hidden || !status) return null // no secure context, or the person hid it
   if (!status.ready)
@@ -179,7 +185,22 @@ export function VoiceButton({ controls, state, clock = true, ignores }: { contro
           aria-label={L('ui.conversation.dictateMessages')}
           aria-expanded={open}
           title={status.downloading ? L('ui.conversation.downloadingTheVoiceModel') : L('ui.conversation.dictateMessagesTurnOn')}
-          onClick={() => setOpen(!open)}
+          onPointerDown={(e) => {
+            pressIgnored.current = !open && ignores?.(e) === true
+          }}
+          onMouseDown={(e) => {
+            pressIgnored.current ||= !open && isRepeat(e) && ignores?.(e) === true
+            if (pressIgnored.current) {
+              e.preventDefault()
+            }
+          }}
+          onClick={(e) => {
+            const isIgnored = e.detail > 0 && pressIgnored.current
+            pressIgnored.current = false
+            if (!isIgnored) {
+              setOpen(!open)
+            }
+          }}
         >
           <Icon name="mic" size={15} />
         </button>
