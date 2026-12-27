@@ -4,7 +4,14 @@
 // without it settles the question. At most two are asked for: that row, and the one that was after it. When it is too far
 // back to bring everything since (REOPEN_MOST), the core says so, and the conversation opens at its end, as when the core
 // says no. No answer decides nothing: it is asked for again (ask-again.ts), and the place waits for it.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { RefObject } from "react";
 
 import { askAgain } from "./ask-again";
@@ -148,14 +155,19 @@ const writes = (target: EventTarget | null): boolean =>
   (target.isContentEditable ||
     /^(?:INPUT|SELECT|TEXTAREA)$/u.test(target.tagName));
 
-// A person's hand on the list: with the mouse, a finger or the keyboard. `up`: towards what is further back.
+// A wheel says neither when a movement begins nor when it ends: this long without a word from it, and the next is another.
+const WHEEL_STILL_MS = 200;
+
+// A person's hand on the list: with the mouse, a finger or the keyboard. `up`: towards what is further back. `begins`:
+// another movement, and not the rest of one. A finger's begins as it touches, which the browser tells of as a press.
 export const onHand = (
   el: HTMLElement,
   signal: AbortSignal,
-  heard: (up: boolean) => void
+  heard: (up: boolean, begins: boolean) => void
 ): void => {
   const options = { passive: true, signal };
   let finger = 0;
+  let wheeledAt = Number.NEGATIVE_INFINITY;
   el.addEventListener(
     "touchstart",
     ({ touches }) => {
@@ -167,7 +179,7 @@ export const onHand = (
     "touchmove",
     ({ touches }) => {
       const now = touches[0]?.clientY ?? finger;
-      heard(now > finger);
+      heard(now > finger, false);
       finger = now;
     },
     options
@@ -175,35 +187,32 @@ export const onHand = (
   el.addEventListener(
     "pointerdown",
     () => {
-      heard(false);
+      heard(false, true);
     },
     options
   );
   el.addEventListener(
     "wheel",
     ({ deltaY }) => {
-      heard(deltaY < 0);
+      const now = performance.now();
+      heard(deltaY < 0, now - wheeledAt >= WHEEL_STILL_MS);
+      wheeledAt = now;
     },
     options
   );
   window.addEventListener(
     "keydown",
-    ({ key, shiftKey, target }) => {
+    ({ key, repeat, shiftKey, target }) => {
       if (KEYS.has(key) && !writes(target)) {
-        heard(UP_KEYS.has(key) || (key === " " && shiftKey));
+        heard(UP_KEYS.has(key) || (key === " " && shiftKey), !repeat);
       }
     },
     { signal }
   );
 };
 
-// For what a list asks for and gets no answer to: asked for again when the network comes back, and for a hand on it that
-// moves nothing, which no scroll tells of: at the top and still going up, or with nothing to scroll. A hand that does
-// move the list is on its way somewhere else. `drawn`: the list is on the screen.
-export function useLost(
-  list: RefObject<HTMLElement | null>,
-  drawn: boolean
-): AskAgain {
+// For what is asked for and gets no answer: asked for again when the network comes back.
+export function useAskAgain(): AskAgain {
   const again = useMemo(() => askAgain(), []);
   useEffect(() => {
     window.addEventListener("online", again.back);
@@ -211,13 +220,28 @@ export function useLost(
       window.removeEventListener("online", again.back);
     };
   }, [again]);
+  return again;
+}
+
+// A hand on the list that moves nothing, which no scroll tells of: at the top and still going up, or with nothing to
+// scroll. A hand that does move the list is on its way somewhere else. `drawn`: the list is on the screen. `again`: what
+// is asked for by it. `still`: how it asks.
+export function useStillHand(
+  list: RefObject<HTMLElement | null>,
+  { again, drawn }: { again: AskAgain; drawn: boolean },
+  still: () => void
+): void {
+  const heard = useEffectEvent(still);
   useEffect(() => {
     const done = new AbortController();
     const el = drawn ? list.current : null;
     if (el) {
-      onHand(el, done.signal, (up) => {
+      onHand(el, done.signal, (up, begins) => {
+        if (begins) {
+          again.moves();
+        }
         if (el.scrollTop <= 0 && (up || el.scrollHeight <= el.clientHeight)) {
-          again.want();
+          heard();
         }
       });
     }
@@ -225,6 +249,15 @@ export function useLost(
       done.abort();
     };
   }, [again, drawn, list]);
+}
+
+// For what a list asks for and gets no answer to: asked for again as above, and for a hand that moves nothing.
+export function useLost(
+  list: RefObject<HTMLElement | null>,
+  drawn: boolean
+): AskAgain {
+  const again = useAskAgain();
+  useStillHand(list, { again, drawn }, again.want);
   return again;
 }
 
