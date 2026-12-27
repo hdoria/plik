@@ -27,6 +27,9 @@ const EXCEPTIONS: Record<string, string[]> = {
     "whatsapp",
   ],
   "the person's own email is changed on the page": ["my_email"],
+  "the team that came with the installation is seen on the page": [
+    "ready_team",
+  ],
 };
 
 const root = path.join(import.meta.dirname, "..");

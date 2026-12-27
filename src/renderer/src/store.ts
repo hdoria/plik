@@ -175,6 +175,8 @@ export interface State {
   needsName: boolean // a server's first access: the owner says what the agents call them
   // What a new installation still lacks, for its owner (components/FirstSetup.tsx).
   firstSetup: FirstSetup | null
+  // Whether a team that came with the installation waits for me, its owner (components/ReadyTeam.tsx).
+  readyTeam: boolean
   // What receives someone an invite just brought (components/ArrivalCard.tsx).
   arrival: Arrival | null
   settings: Settings
@@ -312,6 +314,7 @@ let state: State = {
   leaves: [],
   tasks: null,
   firstSetup: null,
+  readyTeam: false,
   arrival: null,
   needsName: false,
   settings: {
@@ -1414,6 +1417,9 @@ function apply(e: CoreEvent): void {
       case 'my_email': {
         return { ...s, myEmailRev: s.myEmailRev + 1 }
       }
+      case 'ready_team': {
+        return { ...s, readyTeam: false }
+      }
       case 'team_board': {
         return { ...s, teamBoardRevs: { ...s.teamBoardRevs, [e.id]: (s.teamBoardRevs[e.id] ?? 0) + 1 } }
       }
@@ -1629,6 +1635,7 @@ export async function start(): Promise<void> {
       recents: restoredIds('recent', snap.conversations),
       needsName: !!snap.needsName,
       firstSetup: snap.postgres?.firstSetup ?? null,
+      readyTeam: snap.postgres?.readyTeam === true,
       arrival: snap.postgres?.arrival ?? null,
       webhookPort: snap.webhookPort ?? 47717,
       defaultWorkspace: snap.defaultWorkspace ?? true,
@@ -2193,25 +2200,12 @@ export async function openSetupAgent(id: string): Promise<void> {
   })
 }
 
-// Reads again what the first setup still lacks. Nothing: it closes, over its agent's conversation when it was on the screen.
-// `made`: the agent it just made, whose news may have come, and closed it, before the answer that says which it is.
-let settling = false
+// The reading on its way, which whoever asks meanwhile waits for: it reads again when it was asked again.
+let settling: Promise<void> | undefined
 let settleAsked = 0
 let madeAgent: string | undefined
-export async function settleFirstSetup(made?: string): Promise<void> {
-  settleAsked += 1
+async function readFirstSetup(): Promise<void> {
   const asked = settleAsked
-  if (state.firstSetup === null) {
-    if (made !== undefined) {
-      await openSetupAgent(made)
-    }
-    return
-  }
-  madeAgent = made ?? madeAgent
-  if (settling) {
-    return
-  }
-  settling = true
   try {
     const firstSetup = await call('firstSetup')
     const shown = getState().firstSetup
@@ -2226,15 +2220,41 @@ export async function settleFirstSetup(made?: string): Promise<void> {
     set((s) => ({ ...s, firstSetup: firstSetup && { ...firstSetup, later: s.firstSetup?.later ?? firstSetup.later } }))
   } catch (error) {
     if (asked === settleAsked) {
+      settling = undefined
       throw error
     }
-  } finally {
-    settling = false
   }
   // Something changed while the answer was on its way.
-  if (asked !== settleAsked) {
-    await settleFirstSetup()
+  if (asked !== settleAsked && getState().firstSetup !== null) {
+    await readFirstSetup()
+  } else {
+    settling = undefined
   }
+}
+
+// Reads again what the first setup still lacks. Nothing: it closes, over its agent's conversation when it was on the screen.
+// `made`: the agent it just made, whose news may have come, and closed it, before the answer that says which it is.
+export async function settleFirstSetup(made?: string): Promise<void> {
+  settleAsked += 1
+  if (state.firstSetup === null) {
+    if (made !== undefined) {
+      await openSetupAgent(made)
+    }
+    return
+  }
+  madeAgent = made ?? madeAgent
+  if (settling) {
+    // Whoever started it says what went wrong. Whoever made an agent hears it too, to read again: nothing here has it yet.
+    await (made === undefined ? Promise.allSettled([settling]) : settling)
+    return
+  }
+  settling = readFirstSetup()
+  await settling
+}
+
+// The team that came with the installation waits no more: I chose, here or elsewhere.
+export const readyTeamGone = (): void => {
+  set((s) => ({ ...s, readyTeam: false }))
 }
 
 // The app opens, or the setup does, even when the choice couldn't be kept for the next time.

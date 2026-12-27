@@ -22,18 +22,24 @@ export interface FirstSetupFacts {
   hadAi: boolean;
   mark: unknown;
   owner: boolean;
+  // A team that came with the installation waits for them (ready-team.ts).
+  team: boolean;
 }
 
-// Null: nothing is missing, or it isn't this person's to do.
+// Null: nothing is missing, or it isn't this person's to do. A team that waits
+// opens it on an installation that had an AI from the start, as with a key in the
+// server's settings. Not on one with an agent: there a notice says that it waits.
 export const firstSetupOf = ({
   agentId,
   hadAgent,
   hadAi,
   mark,
   owner,
+  team,
 }: FirstSetupFacts): FirstSetup | null => {
   const began = FIRST_SETUP_MARKS.some((m) => m === mark);
-  if (!owner || (hadAgent && hadAi) || (!began && (hadAgent || hadAi))) {
+  const older = hadAgent || (hadAi && !team);
+  if (!owner || (hadAgent && hadAi) || (!began && older)) {
     return null;
   }
   const later = mark === "later";

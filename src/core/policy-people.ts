@@ -517,6 +517,9 @@ export const NEEDS: Record<Method, Need> = {
   // PostgreSQL only, which answers nothing but to the owner.
   firstSetup: 'anyone',
   putOffFirstSetup: 'anyone',
+  readyTeam: 'anyone',
+  bringReadyTeam: 'anyone',
+  refuseReadyTeam: 'anyone',
   arrival: 'anyone',
   endArrival: 'anyone',
   setWorkspacePicture: 'admin',
