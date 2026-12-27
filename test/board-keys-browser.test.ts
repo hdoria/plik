@@ -349,6 +349,50 @@ describe.skipIf(!browser)("the keys of the board", () => {
     });
   });
 
+  it("stay on the card, which stays in its place, when another comes to wait", async () => {
+    await visit("", async (page) => {
+      const top = async (card: string): Promise<number | undefined> =>
+        await page
+          .locator(`[data-card="${card}"]`)
+          .evaluate((el) => el.getBoundingClientRect().top);
+      // What it asks is older than what the others do.
+      const comes = async (): Promise<void> => {
+        await page.evaluate(() => window.board?.asks("one"));
+        await expect.poll(async () => await column(page, ONE)).toBe("you");
+        await settle(page);
+      };
+      const goes = async (): Promise<void> => {
+        await page.evaluate(() => window.board?.answered("one"));
+        await expect.poll(async () => await column(page, ONE)).toBe("doing");
+      };
+      await goes();
+      await tabTo(page, TWO);
+      // The cards slid up as it left.
+      await page.waitForTimeout(700);
+      const before = await top(TWO);
+      await comes();
+      await isOn(page, TWO);
+      await expect(top(TWO)).resolves.toBe(before);
+      await press(page, "ArrowDown", "ArrowDown");
+      await isOn(page, ONE);
+      await goes();
+      // The same, with a card open beside the board.
+      await tabTo(page, TWO);
+      await press(page, "Enter");
+      await expect.poll(async () => await panel(page)).toBe("Do two");
+      await comes();
+      await expect(panel(page)).resolves.toBe("Do two");
+      await press(page, "Escape");
+      await expect.poll(async () => await panel(page)).toBeNull();
+      await isOn(page, TWO);
+      await expect(top(TWO)).resolves.toBe(before);
+      await press(page, "a");
+      await expect
+        .poll(async () => await told(page))
+        .toStrictEqual(["approved two"]);
+    });
+  });
+
   it("start nothing from a routine, which the arrows also go through", async () => {
     await visit("", async (page) => {
       await press(page, "ArrowDown", "ArrowDown", "ArrowDown");
