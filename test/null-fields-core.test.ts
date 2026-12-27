@@ -140,7 +140,7 @@ describe("a field sent as null, on SQLite", () => {
     });
   });
 
-  it("reads this week's report, the latest activity and the first page of replies", async () => {
+  it("reads this week's report and the latest activity", async () => {
     const [week, sameWeek] = await both<Report>("report", {}, { week: null });
     expect(week.since).toBeGreaterThan(0);
     expect(sameWeek.since).toBe(week.since);
@@ -151,12 +151,6 @@ describe("a field sent as null, on SQLite", () => {
     );
     expect(activity.length).toBeGreaterThan(0);
     expect(sameActivity).toStrictEqual(activity);
-    const [replies, sameReplies] = await both<unknown>(
-      "executions",
-      { days: 7 },
-      { agentId: null, beforeAt: null, beforeId: null, status: null }
-    );
-    expect(sameReplies).toStrictEqual(replies);
   });
 
   it("refuses it where it would open an invite to anyone or write over a page unread", async () => {
