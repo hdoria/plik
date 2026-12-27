@@ -16,6 +16,7 @@ import { agentChat } from "../src/core/postgres/agent-chat";
 import { AgentMemories, keepMemory } from "../src/core/postgres/agent-memories";
 import type { AttachmentRoom } from "../src/core/postgres/attachment-room";
 import { PostgresChannels } from "../src/core/postgres/channels";
+import { PostgresDocuments } from "../src/core/postgres/documents";
 import { madeFile } from "../src/core/postgres/made-files";
 import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
 import { openAiService } from "../src/core/postgres/openai-responses";
@@ -32,6 +33,7 @@ import {
   writingRule,
 } from "../src/shared/agent-made-files";
 import { AGENT_LIMITS, routineFailureNote } from "../src/shared/agents";
+import { noAccess } from "../src/shared/docs";
 import { L, setLang } from "../src/shared/lang";
 import type { Message, RoutineInput } from "../src/shared/types";
 import {
@@ -88,15 +90,16 @@ const makes = (args: object = {}) => {
 const both = () => [makes(), makes({ name: "Other" })];
 const unclear = () => makes({ format: "exe" });
 const PAGE = "Open calls";
-const opensPage = () => {
+const looksUp = (name: string, args: object) => {
   serial += 1;
   return {
-    arguments: JSON.stringify({ page: PAGE }),
+    arguments: JSON.stringify(args),
     call_id: `call_${serial}`,
-    name: "wiki_read",
+    name,
     type: "function_call",
   };
 };
+const opensPage = () => looksUp("wiki_read", { page: PAGE });
 const names = (body: Body | undefined): string[] =>
   body?.tools?.map((tool) => tool.name) ?? [];
 
@@ -703,23 +706,25 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const roomy = { person: 1024 ** 3, team: 1024 ** 4 };
 
       // An agent that reads the wiki, someone with a routine of theirs in their own conversation with it, and a channel
-      // where an administrator wrote one that the owner runs too.
+      // where an administrator wrote one that another runs too.
       const desk = async (handle: string, room: AttachmentRoom = roomy) => {
         await edit("seven calls wait");
         const d = await setup(handle, room);
         await server.agents.update(owner, d.agent.id, { wiki: "read" });
-        const writer = await newcomer();
-        await new PostgresAdministration(pool).setBaseRole(
-          owner,
-          writer,
-          "admin"
-        );
+        const [writer, runner] = [await newcomer(), await newcomer()];
+        const administration = new PostgresAdministration(pool);
+        await administration.setBaseRole(owner, writer, "admin");
+        await administration.setBaseRole(owner, runner, "admin");
         const channel = await new PostgresChannels(
           pool,
           server.chat
         ).createChannel(
           { id: owner },
-          { agentIds: [d.agent.id], name: handle, people: [writer, d.actor] }
+          {
+            agentIds: [d.agent.id],
+            name: handle,
+            people: [writer, runner, d.actor],
+          }
         );
         const routines = new PostgresRoutines(pool);
         const input = {
@@ -798,6 +803,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           channel,
           remove,
           run,
+          runner,
           save,
           shared: shared.id,
           thread,
@@ -841,12 +847,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(opens(owner, file?.id)).resolves.toBeUndefined();
       }, 60_000);
 
-      it("goes out in a channel, also when someone else runs it, and only its readers open it", async () => {
+      it("goes out in a channel, on the clock and when someone else runs it, and only its readers open it", async () => {
         const d = await desk("routine-room");
         const stranger = await newcomer();
-        for (const by of [owner, d.writer]) {
+        for (const [by, due] of [
+          [d.runner, false],
+          [d.writer, true],
+        ] as const) {
           // oxlint-disable-next-line eslint/no-await-in-loop -- one run after the other
           const { end, id } = await d.run(by, {
+            due,
             routine: d.shared,
             steps: [opensPage, ...sheet],
           });
@@ -882,11 +892,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           reason: "revoked",
         },
         {
+          how: "whoever runs it is no longer an administrator",
+          lose: async (d) =>
+            await new PostgresAdministration(pool).setBaseRole(
+              owner,
+              d.runner,
+              "member"
+            ),
+          reason: "revoked",
+        },
+        {
           how: "whoever wrote it is taken out of the channel",
           lose: async (d) => {
             await server.chat.setChannelPeople(
               { id: owner },
-              { id: d.channel, people: [owner, d.actor] }
+              { id: d.channel, people: [owner, d.actor, d.runner] }
             );
           },
           reason: "revoked",
@@ -941,7 +961,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           const d = await desk(
             `routine-loss-${losses.findIndex((l) => l.how === how)}`
           );
-          const { end, id } = await d.run(owner, {
+          const { end, id } = await d.run(d.runner, {
             routine: d.shared,
             steps: [
               opensPage,
@@ -959,6 +979,59 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
         60_000
       );
+
+      it("leaves neither when someone comes into the channel who can't read what it was made from", async () => {
+        const d = await desk("routine-newcomer");
+        const docs = new PostgresDocuments(pool, {
+          extract: async (_name, bytes) => await Promise.resolve(String(bytes)),
+        });
+        const { value: folder } = await docs.saveFolder(owner, {
+          access: {
+            ...noAccess(),
+            agents: { [d.agent.id]: "read" },
+            people: {
+              [d.actor]: "view",
+              [d.runner]: "view",
+              [d.writer]: "view",
+            },
+          },
+          name: "Violet calls",
+          needsApproval: false,
+          parentId: null,
+          rule: "",
+        });
+        await docs.add(owner, {
+          data: Buffer.from("violet calls of the team").toString("base64"),
+          folderId: folder.id,
+          name: "calls.txt",
+        });
+        const late = await newcomer();
+        const { end, id } = await d.run(d.runner, {
+          routine: d.shared,
+          steps: [
+            () => looksUp("docs_search", { folder: null, query: "violet" }),
+            () => makes(),
+            async () => {
+              await server.chat.setChannelPeople(
+                { id: owner },
+                {
+                  id: d.channel,
+                  people: [owner, d.actor, d.runner, d.writer, late],
+                }
+              );
+              return says("The violet calls");
+            },
+          ],
+        });
+        expect(JSON.stringify(bodies[2]?.input)).toContain("calls of the team");
+        expect(end).toMatchObject({
+          reason: "revoked",
+          status: "refused",
+          text: null,
+        });
+        await expect(kept(d.channel)).resolves.toBe(0);
+        await expect(d.thread(late, id)).resolves.toStrictEqual([]);
+      }, 60_000);
 
       it("makes it again from the page as it is when that is edited meanwhile", async () => {
         const d = await desk("routine-edited");

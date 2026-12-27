@@ -473,7 +473,7 @@ The person who asked can edit a proposal's text on its card and approve what the
 - The proposal keeps the name, the request and the times as the server would, cleaned and cut to its limits, without hidden text. The card shows all of it, with the server's time zone.
 - Approving saves the routine through `saveRoutine`, the rule behind the editor, and turns it on. An agent that already has 10 routines on, or a date that passed while the proposal waited, ends it as `failed`. The person's pages read the routines again, and the card opens them.
 - The team's history gets the entry any personal routine gets, without the agent, the name or the times.
-- A run of a routine is offered only [what it may look up](postgres-routines.md#what-a-run-looks-up), so a routine never proposes another one.
+- A run of a routine is offered only [what it may look up](postgres-routines.md#what-a-run-looks-up) and [a file to make](postgres-routines.md#a-file-from-a-run), so a routine never proposes another one.
 
 ### A page of the wiki
 
