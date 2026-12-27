@@ -32,6 +32,7 @@ import { servePeople } from "../src/server/postgres-people";
 import { emailWriter } from "../src/server/sign-in-email";
 import type { InviteMail } from "../src/shared/administration";
 import { setLang } from "../src/shared/lang";
+import { inviteBeside } from "./helpers/older-invites";
 import { waitFor } from "./helpers/postgres-page";
 import {
   cleanProof,
@@ -74,9 +75,18 @@ const quiet = (): void => {
 const mailsTo = (email: string): Mail[] =>
   mails.filter(({ to }) => to === email);
 
-const invite = async (email: string, now?: number) =>
-  await admin.createInvite(FIXTURE.owner, { email, role: "member" }, now);
+const invite = async (email: string, now?: number, name?: string) =>
+  await admin.createInvite(
+    FIXTURE.owner,
+    { email, role: "member", ...(name === undefined ? {} : { name }) },
+    now
+  );
 type Made = Awaited<ReturnType<typeof invite>>;
+
+// Leaves an address free for another invite, and its messages where they are.
+async function setAside(id: string): Promise<void> {
+  await pool.query("UPDATE invites SET email = NULL WHERE hash = $1", [id]);
+}
 
 // Someone else who may invite.
 async function colleague(): Promise<string> {
@@ -594,7 +604,10 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
     [
       "lets its person in, with the others for the same address",
       async (email: string, { code }: Made): Promise<void> => {
-        await invite(email);
+        await inviteBeside({ admin, pool }, FIXTURE.owner, {
+          email,
+          role: "member",
+        });
         await expect(queued()).resolves.toBe(3);
         const joined = await people.join(code, `Pessoa Convidada ${email}`);
         expect(joined).toHaveProperty("key");
@@ -681,9 +694,11 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
       const said: (InviteMail | undefined)[] = [];
       for (const at of [0, 1, 2, 3, HOUR, HOUR, HOUR, 2 * HOUR, DAY + 1]) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
-        const made = await invite(email, start + at);
+        const made = await invite(email, start + at, `Vez ${said.length}`);
         said.push(made.mail);
         expect(made.code).not.toBe("");
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+        await setAside(made.id);
       }
       expect(said).toStrictEqual([
         "waiting",
@@ -721,9 +736,10 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
       const email = address();
       for (let n = 0; n < 4; n += 1) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
-        await expect(invite(email, now)).resolves.toMatchObject({
-          mail: "failed",
-        });
+        const made = await invite(email, now, `Vez ${n}`);
+        expect(made.mail).toBe("failed");
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+        await setAside(made.id);
       }
       const maker = await colleague();
       const theirs = await admin.createInvite(

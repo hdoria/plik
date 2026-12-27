@@ -3340,6 +3340,7 @@
   "server.postgresPeople.noOneChangesTheirOwnAccess": "No one changes their own role or access here.",
   "server.postgresPeople.sharedLinkNeedsEmail": "This server sends no email, and the link for several people confirms each person's email.",
   "server.postgresPeople.thatChangedWhileYouWereEditing": "That changed while you were editing it. Close it, open it again and save.",
+  "server.postgresPeople.thatEmailIsInvited": "That email already has an open invite. In the list of invites, make another link for it or cancel it. If you don't see the invite there, ask an admin.",
   "server.postgresPeople.thatNameIsTaken": "That name is already in use.",
   "server.postgresPeople.thatNameIsTooLong": "That name is too long.",
   "server.postgresPeople.thatNoLongerExists": "That no longer exists. The list was updated.",
