@@ -35,7 +35,7 @@ import { documentReader, linkReader, readersWaitOn, serverReadings } from './doc
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
-import { paramsError } from '../shared/rpc-shapes'
+import { paramsError, withoutNulls } from '../shared/rpc-shapes'
 import { expireQuestions } from '../core/postgres/agent-questions'
 import { dismissJoinedNotice, inboxFor } from '../core/postgres/inbox'
 import { readNotices } from '../core/postgres/notices-to-read'
@@ -964,10 +964,12 @@ export class PostgresChatPages {
     }
   }
 
-  private async answer(person: Person, method: string, params: unknown, device?: string): Promise<unknown> {
+  private async answer(person: Person, method: string, sent: unknown, device?: string): Promise<unknown> {
     if (this.stopping) throw new Error('Server shutting down')
-    const answer = this.methods.get(method as Method)
+    const asked = method as Method
+    const answer = this.methods.get(asked)
     if (!answer) return Promise.reject(new Refusal(`${method} is not available on PostgreSQL yet`))
+    const params = withoutNulls(asked, sent)
     // The HTTP call has already returned 204. Drain its work before releasing the database.
     const pending = Promise.resolve().then(() => answer({ person, params, now: Date.now(), stopped: this.stopped.signal, ...(device !== undefined ? { device } : {}) }))
     this.active.add(pending)

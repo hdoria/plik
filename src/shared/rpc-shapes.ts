@@ -479,6 +479,19 @@ const EITHER: Partial<Record<Method, [string[], string[]]>> = {
   setChannelPeople: [['people'], ['add', 'remove']]
 }
 
+// The params as a handler reads them. Every door passes a call through here, so null in a field that may be left out is
+// the field left out, for all of them. A field that takes null as an answer (`|null`) keeps it, and so does a required
+// one, which paramsError refuses.
+export function withoutNulls(method: Method, params: unknown): unknown {
+  if (typeof params !== 'object' || params === null || Array.isArray(params)) {
+    return params
+  }
+  const given = Object.entries(params)
+  const mayBeLeftOut = new Set(Object.entries(SHAPES[method]).flatMap(([key, spec]) => (spec.endsWith('?') && !spec.includes('|null') ? [key] : [])))
+  const kept = given.filter(([key, v]) => v !== null || !mayBeLeftOut.has(key))
+  return kept.length === given.length ? params : Object.fromEntries(kept)
+}
+
 // Why these params don't fit the method (undefined: they do). No params at all is `{}`.
 export function paramsError(method: Method, params: unknown): string | undefined {
   const shape = SHAPES[method]
