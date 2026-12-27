@@ -10056,9 +10056,6 @@
     },
     "unicorn/prefer-string-replace-all": {
       "count": 1
-    },
-    "unicorn/text-encoding-identifier-case": {
-      "count": 2
     }
   },
   "src/core/postgres/drizzle.ts": {

@@ -4,6 +4,7 @@ import type * as unpdf from 'unpdf'
 import { describe, expect, it, vi } from 'vitest'
 import { L } from '../src/shared/lang'
 import { extractAttachment, extractFile, extractLink, extractPublicPage, MAX_FILE, MAX_PAGE, MAX_TEXT, MAX_ZIP_READ, parseCsv } from '../src/core/wiki-extract'
+import { windowsFile } from './helpers/windows-file'
 import { wordFile } from './helpers/word-file'
 
 // What a cut text ends with.
@@ -63,6 +64,10 @@ describe('reading files and links', () => {
     await expect(extractFile('a.txt', Buffer.from([0x49, 0xfe, 0xfd, 0x6b, 0x20, 0xdd, 0xe7]))).resolves.toBe('Işık İç')
     // One broken character doesn't make the others into something else.
     await expect(extractFile('a.txt', Buffer.concat([Buffer.from('São '), Buffer.from([0xff])]))).resolves.toBe('São \uFFFD')
+    // Nor does one that was lost before the file was saved.
+    await expect(extractFile('a.txt', Buffer.from('S\uFFFDo Paulo'))).resolves.toBe('S\uFFFDo Paulo')
+    // An É and the quote after it are also a letter of UTF-8: the other letters say which it is.
+    await expect(extractFile('a.txt', windowsFile('“AÇAÍ DO CAFÉ”'))).resolves.toBe('“AÇAÍ DO CAFÉ”')
   })
 
   it('keeps readable public pages and refuses binary and unlabelled downloads', async () => {
