@@ -18,13 +18,17 @@ export type FilesReach = "seen" | "read" | "mixed" | "computers";
 export interface FilesOffer {
   items: readonly object[];
   reach: FilesReach;
+  // Those of them with a computer.
+  there: string;
   to: string;
 }
 
 export const stands = (chosen: FilesOffer, now: FilesOffer): boolean =>
   chosen.items === now.items &&
   chosen.to === now.to &&
-  chosen.reach === now.reach;
+  chosen.reach === now.reach &&
+  // Mixed, whoever got a computer since would get every file.
+  (now.reach !== "mixed" || chosen.there === now.there);
 
 // What would go of what is attached to a message that calls these many agents,
 // so many of them with a computer. Undefined: nothing that all of them can open.

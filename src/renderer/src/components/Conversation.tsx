@@ -4725,13 +4725,13 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const callees = onPostgres() ? callsWith(text) : []
   const calleeIds = callees.map((a) => a.id).join(' ')
   const [computing, computingNow] = useAgentsWithComputer(callees.length > 0 && images.length > 0)
-  const withOne = (ids: readonly string[]): number => callees.filter((a) => ids.includes(a.id)).length
-  const reachOf = (items: typeof images, ids: readonly string[]) => filesReach(items.map((a) => ({ name: a.name, picture: !isFile(a) })), withOne(ids), callees.length)
+  const withOne = (ids: readonly string[]): string[] => callees.filter((a) => ids.includes(a.id)).map((a) => a.id)
+  const reachOf = (items: typeof images, ids: readonly string[]) => filesReach(items.map((a) => ({ name: a.name, picture: !isFile(a) })), withOne(ids).length, callees.length)
   const reach = reachOf(images, computing)
   const shareable = agentsOff === undefined && callees.length > 0 && reach !== undefined
-  const offered = { items: images, reach: reach ?? 'seen' as const, to: calleeIds }
+  const offered = { items: images, reach: reach ?? 'seen' as const, there: withOne(computing).join(' '), to: calleeIds }
   const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared, refused: filesRefused } = useFilesChoice({ draft, text }, shareable, offered)
-  const words = filesWords(offered.reach, withOne(computing))
+  const words = filesWords(offered.reach, withOne(computing).length)
   // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts).
   const searchers = callees.filter(searchesWeb)
   const { choose: chooseSearch, chosen: searches, sent: searchSent } = useSearchChoice({ draft, files: shareFiles, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
@@ -4790,7 +4790,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     if (uploading || leaving) return
     const now = draft.read()
     // What was chosen on the screen, if what would go now is still the same.
-    const agreed = shareFiles && stands(offered, { items: now.items, reach: reachOf(now.items, computingNow()) ?? 'seen', to: callsWith(now.text).map((a) => a.id).join(' ') })
+    const agreed = shareFiles && stands(offered, { items: now.items, reach: reachOf(now.items, computingNow()) ?? 'seen', there: withOne(computingNow()).join(' '), to: callsWith(now.text).map((a) => a.id).join(' ') })
     const leave = agreed ? { any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
     // Agreed for who gets it now, and never beside files.

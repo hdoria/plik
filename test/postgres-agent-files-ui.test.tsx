@@ -720,13 +720,18 @@ describe('sending pictures and PDFs to an agent', () => {
 
   it('holds for those files, those agents and what the option said, and for nothing else', () => {
     const items = [pdf]
-    const chosen: FilesOffer = { items, reach: 'computers', to: 'a1 a2' }
-    expect(stands(chosen, { items, reach: 'computers', to: 'a1 a2' })).toBeTruthy()
+    const chosen: FilesOffer = { items, reach: 'computers', there: 'a1 a2', to: 'a1 a2' }
+    expect(stands(chosen, { items, reach: 'computers', there: 'a1 a2', to: 'a1 a2' })).toBeTruthy()
     expect(stands(chosen, { ...chosen, reach: 'seen' })).toBeFalsy()
     expect(stands({ ...chosen, reach: 'seen' }, chosen)).toBeFalsy()
     expect(stands(chosen, { ...chosen, reach: 'read' })).toBeFalsy()
     expect(stands(chosen, { ...chosen, items: [pdf] })).toBeFalsy()
     expect(stands(chosen, { ...chosen, to: 'a1' })).toBeFalsy()
+    // Who has a computer matters only where the others get less.
+    const mixed: FilesOffer = { items, reach: 'mixed', there: 'a1', to: 'a1 a2 a3' }
+    expect(stands(mixed, { ...mixed })).toBeTruthy()
+    expect(stands(mixed, { ...mixed, there: 'a1 a2' })).toBeFalsy()
+    expect(stands({ ...mixed, reach: 'seen' }, { ...mixed, reach: 'seen', there: 'a1 a2' })).toBeTruthy()
   })
 
   it('is offered for a document the server reads, says what goes, and sends it as any file', async () => {

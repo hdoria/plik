@@ -26,7 +26,8 @@ const clip = (s: string): string => {
 }
 
 // A text as it was written: UTF-8, or the letters of Windows, in which Excel saves a CSV. They are read as Turkish ones,
-// the same as the Western ones but for six that only Icelandic has. A text that is UTF-8 but for a broken character stays so.
+// the same as the Western ones but for a few, such as the Icelandic ð and þ. A text that is UTF-8 but for a broken character
+// stays so.
 function plainText(data: Buffer): string {
   const text = new TextDecoder().decode(data)
   return text.includes('\uFFFD') && !/[\u0080-\uFFFC\uFFFE-\u{10FFFF}]/u.test(text) ? new TextDecoder('windows-1254').decode(data) : text
