@@ -88,6 +88,24 @@ describe("a desktop's pictures", () => {
     expect(isScreen(jpegOf("x").subarray(0, -1))).toBeFalsy();
     expect(isScreen(Buffer.from("<html></html>"))).toBeFalsy();
     expect(isScreen(Buffer.alloc(0))).toBeFalsy();
+    // One that hides a size that browsers would read before it.
+    const fair = jpegOf("x");
+    const large = jpegOf("x", { height: 60_000, width: 60_000 }).subarray(-15);
+    for (const hides of [
+      [0xff],
+      [0xff, 0x01],
+      [0xff, 0xd0],
+      [0xff, 0xd8],
+      [0xff, 0xda, 0, 2],
+      [0xff, 0xc3, 0, 2],
+      [0xff, 0xe0, 0, 0],
+    ]) {
+      const start = Buffer.from([0xff, 0xd8, ...hides]);
+      expect(
+        isScreen(Buffer.concat([start, large, fair.subarray(2)]))
+      ).toBeFalsy();
+      expect(isScreen(Buffer.concat([start, fair.subarray(2)]))).toBeFalsy();
+    }
     // Whole, and says no size.
     expect(isScreen(Buffer.from([0xff, 0xd8, 0xff, 0xd9]))).toBeFalsy();
   });

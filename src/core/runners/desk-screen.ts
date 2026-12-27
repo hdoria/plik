@@ -14,8 +14,12 @@ const PICTURE_MS = 35_000;
 
 const START = 0xff_d8;
 const MARK = 0xff;
-// The parts of a JPEG that say its size, in the ways browsers read.
-const SIZES: ReadonlySet<number> = new Set([0xc0, 0xc1, 0xc2]);
+// The part of a JPEG that says its size, and all that the box's own program puts
+// before it. Anything else, such as a part without a length, could make this
+// read another size than a browser does.
+const SIZE_PART = 0xc0;
+const BEFORE: ReadonlySet<number> = new Set([0xc4, 0xdb, 0xe0, 0xfe]);
+const LEAST = 2;
 const SIZED = 9;
 
 // Its first part with a size says the desktop's: a small file may claim a
@@ -26,13 +30,18 @@ export function isScreen(jpeg: Buffer): boolean {
   }
   let at = 2;
   while (at + SIZED <= jpeg.length && jpeg[at] === MARK) {
-    if (SIZES.has(jpeg[at + 1] ?? 0)) {
+    const part = jpeg[at + 1] ?? 0;
+    const length = jpeg.readUInt16BE(at + 2);
+    if (part === SIZE_PART) {
       return (
         jpeg.readUInt16BE(at + 5) === SIZE.height &&
         jpeg.readUInt16BE(at + 7) === SIZE.width
       );
     }
-    at += 2 + jpeg.readUInt16BE(at + 2);
+    if (!BEFORE.has(part) || length < LEAST) {
+      return false;
+    }
+    at += 2 + length;
   }
   return false;
 }
