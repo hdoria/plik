@@ -288,6 +288,7 @@ What the two sides may count on:
 - **Bytes, in order, and nothing else.** Neither the link nor the server reads them, and no log has them. Where one image ends and the next begins is for who writes them to say.
 - **Whoever doesn't read holds back whoever writes.** About 1 MB may wait to be read in each direction, besides what the machines' own sockets hold. A line that is full doesn't hold back another, so what must arrive at once has a line of its own.
 - **An end and a cut are different.** When a side ends the line, all it wrote before arrives, and the other sees an end. The line is then over for both: what the other was still sending is lost. When the line breaks, it closes with no end. It never fails with an error, and says nothing of why.
+- **It ends with the server.** When the server stops, or dies, the line closes at once on both sides. The environment ends when the link hears from a server that knows nothing of it, or after 60 seconds with none. A machine that disappears without closing its connections is noticed in up to a minute.
 - **It never comes back by itself.** Whoever still wants it asks for another. That goes through the checks again.
 - **It is cut with the environment:** when the computer closes, when its time is over, when the runner's key is taken away, and when [someone may no longer use it](#who-may-use-it), which is checked every 5 seconds also with no step under way.
 - **A line that can't be had leaves the environment as it was,** unless the runner is away or the environment is gone.

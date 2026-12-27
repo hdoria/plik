@@ -140,14 +140,9 @@ describe("a live line", () => {
     });
   };
 
-  beforeEach(async () => {
+  // A server that just started, with nothing in its memory.
+  const starts = async (port = 0): Promise<number> => {
     runners = new Runners();
-    box = new FakeBox("1");
-    said = [];
-    times = undefined;
-    gate = Promise.resolve();
-    wires = [];
-    paths = [];
     const known = new Map([
       [KEY, "runner"],
       [OTHER, "other"],
@@ -173,14 +168,23 @@ describe("a live line", () => {
         new RunnerLive({ runnerOf, runners }, times).upgrade(req, socket, head);
       }
     });
-    server.listen(0, "127.0.0.1");
+    server.listen(port, "127.0.0.1");
     await once(server, "listening");
     const at = server.address();
     if (at === null || typeof at === "string") {
       throw new Error("The server has no port");
     }
-    url = new URL(`http://127.0.0.1:${at.port}/team/`);
-    url.pathname = "/";
+    return at.port;
+  };
+
+  beforeEach(async () => {
+    box = new FakeBox("1");
+    said = [];
+    times = undefined;
+    gate = Promise.resolve();
+    wires = [];
+    paths = [];
+    url = new URL(`http://127.0.0.1:${await starts()}/`);
     stop = new AbortController();
     done = serve({
       boxes: [box],
@@ -322,6 +326,43 @@ describe("a live line", () => {
     await pause(200);
     expect(paths).toHaveLength(1);
   });
+
+  it.each([
+    [
+      "is told to stop",
+      (): void => {
+        runners.stop();
+      },
+    ],
+    [
+      "dies",
+      (): void => {
+        for (const wire of wires) {
+          wire.destroy();
+        }
+      },
+    ],
+  ])(
+    "is over, with its environment, when the server %s and starts again",
+    async (_how, ends) => {
+      const live = await attach(await opened());
+      const there = inBox();
+      ends();
+      server.closeAllConnections();
+      server.close();
+      await Promise.all([closed(live), letGo(there)]);
+      await starts(Number(url.port));
+      await soon(() => {
+        expect(box.env).toBeUndefined();
+      });
+      // Asked for again, it is another environment and another line.
+      box.attached.clear();
+      const next = await attach(await opened());
+      inBox().write("an image");
+      await expect(bytesOf(next)).resolves.toBe("an image");
+      expect(box.opened.filter((env) => env === "one")).toHaveLength(2);
+    }
+  );
 
   it("closes when the box's side breaks", async () => {
     const live = await attach(await opened());
