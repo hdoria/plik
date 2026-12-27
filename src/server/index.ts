@@ -1193,12 +1193,25 @@ try {
   })
   // The key agents search the web with never goes to an origin of the company's own network: `internal` is for connectors.
   const search = new PostgresWebSearch(pool, { fetch: remoteFetch(), sealer: sealer(key, database.installation.id, 'web search v1') })
-  computers = new PostgresComputers(pool, { network: reachesInternet(process.env), runners, server: publicUrl })
+  computers = new PostgresComputers(pool, {
+    changed: () => {
+      postgresChat?.computersChanged()
+    },
+    network: reachesInternet(process.env),
+    runners,
+    say: (line) => {
+      process.stdout.write(`[server] ${line}\n`)
+    },
+    server: publicUrl
+  })
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, roomNear: push.room, waits: push.waits, readyTeam: readyTeamFile(dataDir), agents: { service, connectors, computers, search } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
   serveWebSearch(postgresChat, search)
-  runners.changed = () => postgresChat?.computersChanged()
+  runners.changed = () => {
+    postgresChat?.computersChanged()
+    computers?.look()
+  }
   serveComputers(postgresChat, computers)
   await postgresChat.start()
   serveChannels(postgresChat, pool)

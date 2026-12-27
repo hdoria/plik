@@ -387,6 +387,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query("DELETE FROM runners");
       await sql.query("DELETE FROM computer_access");
       await sql.query("DELETE FROM agent_pause");
+      // An installation has only so many at work.
+      await sql.query(
+        "UPDATE agents SET archived_at = created_at WHERE archived_at IS NULL"
+      );
       await pool.end();
     });
 
@@ -1621,11 +1625,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const withNetwork = async (): Promise<void> => {
       await door.close();
       runners = new Runners();
-      computers = new PostgresComputers(pool, {
+      const now = new PostgresComputers(pool, {
         network: true,
         runners,
         server: "https://popos.example",
+        settleMs: 150,
       });
+      runners.changed = () => {
+        now.look();
+      };
+      computers = now;
       door = await runnerDoor(computers, runners);
     };
     const WHY = "Install the package that reads the old format";
@@ -2196,6 +2205,67 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       60_000
     );
+
+    // Their computer, with shorter waits than usual.
+    const fast = async (box: FakeBox) => {
+      const { id, key } = await computers.add(owner, `Main ${(serial += 1)}`);
+      const link = door.link(key, [box], true, { lookMs: 40, openMs: 1500 });
+      await vi.waitFor(() => {
+        expect(runners.line(id).free("code", true)).toBe(1);
+      }, SOON);
+      return { id, link };
+    };
+
+    it("tells the model that the internet went away while it waited, and not that it is busy", async () => {
+      await withNetwork();
+      const box = new FakeBox("1");
+      const { link } = await fast(box);
+      const s = await server();
+      const d = await desk(s);
+      const { id } = cardOf(await d.ask([asksNetwork]));
+      s.sent.length = 0;
+      s.steps.push(async (sent) => {
+        link.isOut = true;
+        return await runs("ls")(sent);
+      }, say("I can't"));
+      await s.tools.decide(d.person.id, id, "approved");
+      await s.settle();
+      expect(s.sent[1]).toContain("computer_offline");
+      expect(s.sent[1]).not.toContain("computer_busy");
+      expect(box.ran).toStrictEqual([]);
+      await expect(d.reply()).resolves.toMatchObject({ status: "done" });
+    }, 60_000);
+
+    it("says that the internet is out to who approves it and to the model, which can't ask for it", async () => {
+      await withNetwork();
+      const box = new FakeBox("1");
+      const { id: main, link } = await fast(box);
+      const s = await server();
+      const d = await desk(s);
+      const { id } = cardOf(await d.ask([asksNetwork]));
+      // What a check waits for.
+      box.writes = "42\n";
+      link.isOut = true;
+      await vi.waitFor(async () => {
+        // The link says it with its next question.
+        await computers.check(owner, main);
+        const view = await computers.list(owner);
+        expect(view.runners).toMatchObject([{ offline: true }]);
+      }, 15_000);
+      await expect(
+        refusal(s.tools.decide(d.person.id, id, "approved"))
+      ).resolves.toBe(L("core.computers.offline"));
+      expect(cardOf(await d.reply())).toMatchObject({ status: "pending" });
+      s.sent.length = 0;
+      box.ran.length = 0;
+      await d.ask([runs("ls"), say("Listed")]);
+      expect(offers(s.sent[0], RUN_SPEC)).toBeTruthy();
+      expect(offers(s.sent[0], network)).toBeFalsy();
+      expect(s.sent[0]).toContain(
+        "The internet of your computer isn't working"
+      );
+      expect(box.ran).toStrictEqual(["ls"]);
+    }, 60_000);
 
     it("ends what runs with the internet once they may no longer", async () => {
       await withNetwork();
