@@ -43,10 +43,10 @@ Consequências, que a tela precisa dizer a quem vai entrar numa conta:
 
 ## A caixa
 
-A área roda num tipo próprio de caixa, `desk`, com as regras da caixa de código: sem rede, sistema só de leitura, sem privilégios, com limite de memória, processador e processos, e conferida pela sonda antes de cada uso. Três diferenças:
+A área roda num tipo próprio de caixa, `desk`, com as regras da caixa de código: sem rede, sistema só de leitura, sem privilégios, com limite de memória, processador e processos, e conferida pela sonda antes de cada uso. As provas de que a caixa de código volta vazia continuam valendo para ela. A `desk` tem provas próprias: a pasta de um agente nunca aparece na caixa de outro. Três diferenças:
 
 - **Dura mais que uma resposta.** A pessoa entra numa conta entre uma resposta e outra. A área fecha depois de 15 minutos sem ninguém ver nem o agente agir, e em 12 horas de qualquer modo. Um reinício do servidor também a fecha.
-- **Guarda a pasta da pessoa.** A caixa continua sem volume, porque uma pasta montada passaria de um agente ao outro por engano de configuração, e a sonda a recusa. Ao abrir, o elo entrega à caixa o pacote guardado daquele agente. Ao fechar, e de tempos em tempos, recebe outro. O elo trata o pacote como bytes: não o abre. Ele fica num volume que só o elo alcança, com tamanho máximo por agente.
+- **Guarda a pasta da pessoa.** A caixa continua sem volume, porque uma pasta montada passaria de um agente ao outro por engano de configuração, e a sonda a recusa. Ao abrir, o elo entrega à caixa o pacote guardado daquele agente. Ao fechar, e de tempos em tempos, recebe outro. O elo trata o pacote como bytes: não o abre. Ele fica num volume que só o elo alcança, com tamanho máximo por agente, sem os caches dos programas. Vai e volta por um caminho próprio, porque os arquivos de hoje têm no máximo 32 MB. Os programas têm até 15 segundos para fechar antes da cópia.
 - **Não tem terminal, interpretador nem compilador para o agente.** As pastas em que se grava não deixam executar (`noexec`). Quem precisa rodar código usa a outra caixa. Sem isso, um programa deixado ali leria as teclas da pessoa: no X11, um programa da mesma sessão enxerga os outros.
 
 Se a caixa morre sem fechar, perde-se o que mudou desde o último pacote guardado. O pacote fica fora do backup, como o perfil do navegador, e a restauração começa com a área vazia.
@@ -104,7 +104,7 @@ Este é o maior risco do desenho. No ADR 0016 a caixa termina com a resposta e n
 
 **A regra:** sem aprovação, a área não tem internet. Uma aprovação a abre até a resposta terminar. Quem assume o controle pode abri-la para si, até devolver, porque sem internet não dá para entrar em conta nenhuma. A rede interna fica sempre fechada.
 
-**O sim cobre tudo o que o agente fizer naquela resposta**, inclusive enviar, publicar e apagar com as contas abertas. O servidor não consegue segurar cada envio de um programa qualquer, e o cartão de aprovação diz isso com essas palavras.
+**O sim cobre tudo o que o agente fizer naquela resposta**, inclusive enviar, publicar e apagar com as contas abertas. O servidor não consegue segurar cada envio de um programa qualquer, e o cartão de aprovação diz isso com essas palavras. Ele diz também que o sim **alcança o que ficou guardado de outras respostas**. No computador que roda código, só pode sair o que entrou naquela.
 
 | O que segura | O que não segura |
 | --- | --- |
@@ -119,7 +119,9 @@ Cliques em botões que dizem enviar, pagar, publicar ou apagar pedem aprovação
 
 Rotina e resposta que ninguém pediu não usam a área.
 
-**O Chrome só entra na área depois da #529 e do teste de ataque.** Ele precisa de um perfil de seccomp próprio e, dentro da área, não passa pela trava de envios do ADR 0017. Para trabalho num site, o navegador dos agentes continua sendo o caminho recomendado.
+**A área só pode ser ligada com internet depois de um teste de ataque independente**, que inclua a pasta guardada e as contas abertas.
+
+**O Chrome só entra na área depois da #529 e desse teste.** Ele precisa de um perfil de seccomp próprio e, dentro da área, não passa pela trava de envios do ADR 0017. Para trabalho num site, o navegador dos agentes continua sendo o caminho recomendado.
 
 ## O custo
 
@@ -136,5 +138,5 @@ Cada parte é um PR, desligado até a última:
 3. Quem pode, turnos e histórico no banco, e a tela de ver, assumir e devolver.
 4. A pasta guardada e o apagar.
 5. O uso pelo agente, por texto.
-6. A internet com aprovação, depois da #529.
+6. A internet com aprovação, depois da #529 e do teste de ataque.
 7. O Chrome na área e a leitura por imagem, cada um com sua revisão.
