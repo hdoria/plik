@@ -316,7 +316,10 @@ export class RunnerLine {
 
   // ---------- the server ----------
 
-  // Handed over when this returns. What it returns ends with the answer.
+  // Handed over when this returns. What it returns ends with the answer. The
+  // environment ends with a step that isn't answered in `ms`, so that has to be
+  // more than the link itself gives the step: for `pass`, more than
+  // BOX_LIMITS.passMs.
   async ask(
     request: JobRequest,
     kind: BoxKind,

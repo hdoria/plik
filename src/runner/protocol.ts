@@ -5,6 +5,8 @@ import { once } from "node:events";
 import { Transform } from "node:stream";
 import type { Readable } from "node:stream";
 
+import { PASS_MS } from "./desk/passing.ts";
+
 // Each kind has boxes of its own: code never runs where a browser keeps
 // somebody's sign-ins. The link knows a box's kind by where its socket is
 // mounted, never by what the box says.
@@ -28,6 +30,11 @@ export const BOX_LIMITS = {
   deskMs: 12 * 60 * 60_000,
   // Characters of a command's output, of each of its two streams.
   output: 30_000,
+  // What the link gives a desktop to pass on, since whatever is on one that took
+  // longer is lost: a handover, the one before it that may be under way, and
+  // some for a slow machine. A third that waits for both isn't counted, so ask
+  // for one at a time.
+  passMs: 2 * PASS_MS + 10_000,
   path: 1000,
   runMs: 10 * 60_000,
 } as const;
@@ -44,7 +51,7 @@ export type BoxRequest =
   | { op: "out"; env: string }
   // Of a desktop: from now on it is of this turn, and what was asked in another
   // is refused. fresh: nothing of the one before is left on it. Answered once
-  // all that is done.
+  // all that is done, which may take BOX_LIMITS.passMs.
   | { op: "pass"; env: string; fresh: boolean; turn: number }
   // What its own check finds (desk/probe.ts).
   | { op: "probe"; env: string }

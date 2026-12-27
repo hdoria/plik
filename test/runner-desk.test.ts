@@ -27,7 +27,7 @@ import {
 } from "../src/runner/desk/acts.ts";
 import { empty, keepFiles, remove } from "../src/runner/desk/files.ts";
 import { linesOf } from "../src/runner/desk/lines.ts";
-import { PASSING, Turns } from "../src/runner/desk/passing.ts";
+import { PASS_MS, PASSING, Turns } from "../src/runner/desk/passing.ts";
 import type { Steps } from "../src/runner/desk/passing.ts";
 import {
   bmpOf,
@@ -62,6 +62,7 @@ const words = (act: Record<string, unknown>): string[] | undefined => {
 const screen = (over: Partial<Steps> = {}) => {
   const did: string[] = [];
   let up = false;
+  let clock = 0;
   // Programs that are open, and whether they end when they are asked to.
   let opened = 0;
   let polite = true;
@@ -84,14 +85,16 @@ const screen = (over: Partial<Steps> = {}) => {
     },
     forget: note("forget"),
     left: () => ({ all: opened + (up ? 3 : 0), opened }),
+    now: () => clock,
     release: note("release"),
     stands: () => up,
     start: note("start", () => {
       up = true;
     }),
     tidy: note("tidy"),
-    wait: async () => {
+    wait: async (ms) => {
       did.push("wait");
+      clock += ms;
       await Promise.resolve();
     },
     ...over,
@@ -168,6 +171,37 @@ describe("a desktop that passes on", () => {
     await expect(passing).resolves.toBeTruthy();
     expect(at.waits()).toBe(ASKED);
     expect(at.did()).toContain("force");
+  });
+
+  it("fits in what the link waits, also behind another, when every step takes all it may", async () => {
+    let clock = 0;
+    let gone = 0;
+    const takes = (ms: number) => async (): Promise<void> => {
+      clock += ms;
+      await Promise.resolve();
+    };
+    const at = screen({
+      ask: takes(PASSING.toolMs),
+      force: () => {
+        gone = clock + PASSING.forceMs;
+      },
+      left: () => ({ all: clock < gone ? 1 : 0, opened: 1 }),
+      now: () => clock,
+      // An act that was under way, and what the last turn held down.
+      release: takes(2 * PASSING.handsMs),
+      start: takes(PASSING.startMs),
+      tidy: takes(2 * PASSING.tidyMs),
+      wait: async (ms) => {
+        await takes(ms)();
+      },
+    });
+    await expect(at.turns.pass(1, true)).resolves.toBeTruthy();
+    expect(clock).toBe(PASS_MS);
+    clock = 0;
+    await Promise.all([at.turns.pass(2, true), at.turns.pass(3, true)]);
+    expect(at.turns.is(3)).toBeTruthy();
+    expect(clock).toBe(2 * PASS_MS);
+    expect(clock).toBeLessThan(BOX_LIMITS.passMs);
   });
 
   it("is nobody's again when something is still running", async () => {

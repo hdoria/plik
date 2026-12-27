@@ -332,6 +332,8 @@ Whoever uses it has a number, the turn, which only goes up. The server says who 
 
 When it can't confirm one of these, the box ends the environment, and nobody gets that screen.
 
+A handover takes about a second when the programs close by themselves. On a slow machine, with a program that refuses to close, its steps may add up to 85 seconds. The link waits a bit over twice that, 180 seconds, because the one before may still be under way. Whatever asks for `pass` at the server has to wait longer than the link does, and ask for one at a time: past either limit the environment ends, with the files in it.
+
 Everything is lost when the environment ends, the folder too. Nothing keeps it yet.
 
 ## Remove it

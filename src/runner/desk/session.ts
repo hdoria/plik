@@ -9,6 +9,7 @@ import { endAll } from "../holder.ts";
 import { LET_GO } from "./acts.ts";
 import { did } from "./did.ts";
 import { Hands } from "./hands.ts";
+import { PASSING } from "./passing.ts";
 import type { Steps } from "./passing.ts";
 import { Pictures, SIZE } from "./picture.ts";
 import { FILES, SCREEN, STATE, USER } from "./programs.ts";
@@ -23,10 +24,7 @@ const XVFB =
   );
 // What is seen behind the windows.
 const BEHIND = "#3d4a5c";
-const START_MS = 20_000;
 const LOOK_MS = 150;
-const SHORT_MS = 5000;
-const TIDY_MS = 15_000;
 
 const SCREEN_ENV = { DISPLAY: ":0", LANG: "C.UTF-8", PATH: "/usr/bin" };
 // Everything the programs get from here.
@@ -77,14 +75,18 @@ const over = async (act: Promise<unknown>): Promise<void> => {
   }
 };
 
+const now = (): number => performance.now();
+
 const inScreen = async (
   name: string,
-  words: readonly string[]
+  words: readonly string[],
+  end = Number.POSITIVE_INFINITY
 ): Promise<void> => {
   await did(`/usr/bin/${name}`, words, {
     env: SCREEN_ENV,
     gid: SCREEN,
-    timeout: SHORT_MS,
+    // None at all is what 0 would be.
+    timeout: Math.max(1, Math.min(PASSING.toolMs, Math.ceil(end - now()))),
     uid: SCREEN,
   });
 };
@@ -94,10 +96,10 @@ const until = async (words: readonly string[], end: number): Promise<void> => {
   for (;;) {
     try {
       // oxlint-disable-next-line no-await-in-loop -- one try after the other
-      await inScreen("xdotool", words);
+      await inScreen("xdotool", words, end);
       return;
     } catch (error) {
-      if (Date.now() >= end) {
+      if (now() >= end) {
         throw error;
       }
       // oxlint-disable-next-line no-await-in-loop -- as above
@@ -128,7 +130,7 @@ const tidy = async (): Promise<void> => {
     // oxlint-disable-next-line no-await-in-loop -- one user after the other
     await did(process.execPath, [`${HERE}/tidy.ts`, String(uid)], {
       env: {},
-      timeout: TIDY_MS,
+      timeout: PASSING.tidyMs,
     });
   }
 };
@@ -147,6 +149,7 @@ export class Session implements Steps {
   readonly pictures = new Pictures();
   readonly ask = ask;
   readonly forget = forget;
+  readonly now = now;
   readonly tidy = tidy;
   readonly wait = wait;
   // Of the screen that is there now.
@@ -220,7 +223,7 @@ export class Session implements Steps {
   };
 
   readonly start = async (): Promise<void> => {
-    const end = Date.now() + START_MS;
+    const end = now() + PASSING.startMs;
     const screen = spawn("/usr/bin/Xvfb", XVFB, {
       env: SCREEN_ENV,
       gid: SCREEN,
@@ -229,7 +232,7 @@ export class Session implements Steps {
     });
     this.always = [screen];
     await until(["getdisplaygeometry"], end);
-    await inScreen("xsetroot", ["-solid", BEHIND]);
+    await inScreen("xsetroot", ["-solid", BEHIND], end);
     this.always.push(begin("icewm"));
     const bar = ["search", "--onlyvisible", "--name", "TaskBar"];
     await until(bar, end);

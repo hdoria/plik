@@ -15,6 +15,8 @@ export interface Steps {
   // How many processes of the desktop are left, and of those how many are not
   // the desktop itself.
   left: () => { all: number; opened: number };
+  // A clock that only goes on, in milliseconds.
+  now: () => number;
   // Lets go of what the last turn held down, once its last act is over.
   release: () => Promise<void>;
   // The screen and what is always on it. Rejects when it isn't there in time.
@@ -25,13 +27,34 @@ export interface Steps {
   wait: (ms: number) => Promise<void>;
 }
 
+// Every limit of a handover is here, so that whoever waits for one can tell how
+// long that may take.
 export const PASSING = {
   // For the programs to end by themselves.
   askMs: 15_000,
   // For what was forced to be gone.
   forceMs: 5000,
+  // For one act of the hands.
+  handsMs: 5000,
   lookMs: 100,
+  // For the screen and what is always on it to be there, all in all.
+  startMs: 20_000,
+  // For each of the two users to throw away what is theirs.
+  tidyMs: 15_000,
+  // For one word to the screen, such as asking the programs to end.
+  toolMs: 5000,
 } as const;
+
+// The most one takes when it goes well, from an act that was still under way to
+// the new screen. One that keeps what is open takes less.
+export const PASS_MS =
+  // That act, and letting go after it.
+  2 * PASSING.handsMs +
+  PASSING.toolMs +
+  PASSING.askMs +
+  PASSING.forceMs +
+  2 * PASSING.tidyMs +
+  PASSING.startMs;
 
 export class Turns {
   // Undefined: nobody has it.
@@ -103,7 +126,8 @@ export class Turns {
   }
 
   private async until(done: () => boolean, ms: number): Promise<boolean> {
-    for (let waited = 0; waited < ms; waited += PASSING.lookMs) {
+    const end = this.steps.now() + ms;
+    while (this.steps.now() < end) {
       if (done()) {
         return true;
       }

@@ -5,9 +5,9 @@ import { spawn } from "node:child_process";
 import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 
+import { PASSING } from "./passing.ts";
 import { SCREEN } from "./programs.ts";
 
-const DONE_MS = 5000;
 // It answers this one, and so says that it did all that came before.
 const SAY = "getmouselocation";
 
@@ -45,7 +45,7 @@ export class Hands {
       await new Promise<void>((resolve, reject) => {
         timer = setTimeout(() => {
           reject(new Error("The hands didn't answer"));
-        }, DONE_MS);
+        }, PASSING.handsMs);
         this.told = resolve;
         this.tool.stdin.write(`${words}\n${SAY}\n`);
       });

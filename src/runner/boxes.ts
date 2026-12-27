@@ -17,8 +17,6 @@ const GRACE_MS = 10_000;
 const SHORT_MS = 10_000;
 const FILE_MS = 60_000;
 const PROBE_MS = 15_000;
-// For what was open to end, and a new screen to come up (desk/passing.ts).
-const PASS_MS = 60_000;
 
 export class Box {
   readonly kind: BoxKind;
@@ -70,7 +68,7 @@ export class Box {
   // The desktop is this turn's and nobody else's. When this fails, whatever is
   // on it is nobody's: the environment has to end.
   async pass(env: string, turn: number, fresh: boolean): Promise<void> {
-    await tell(this.door, { env, fresh, op: "pass", turn }, PASS_MS);
+    await tell(this.door, { env, fresh, op: "pass", turn }, BOX_LIMITS.passMs);
   }
 
   // What the check of a desktop finds. Any other runs it as a command.

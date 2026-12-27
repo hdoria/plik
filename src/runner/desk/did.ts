@@ -18,7 +18,14 @@ export async function did(
 ): Promise<string> {
   // oxlint-disable-next-line promise/avoid-new -- a process has events, not promises
   return await new Promise((resolve, reject) => {
-    const o = { ...as, cwd: "/", encoding: "utf-8", maxBuffer: MOST } as const;
+    const o = {
+      ...as,
+      cwd: "/",
+      encoding: "utf-8",
+      // One that takes no notice would go past its time.
+      killSignal: "SIGKILL",
+      maxBuffer: MOST,
+    } as const;
     execFile(program, words, o, (error, said) => {
       if (error === null) {
         resolve(said);
