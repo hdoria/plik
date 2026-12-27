@@ -1,0 +1,72 @@
+// What a screen asked for and got no answer to, asked for again: a little later each time, and a few times only. After
+// the last one, the network coming back or the person asks. A server that went away needs none of this: the page starts
+// over once it answers (src/server's bridge). The browser tells of the network on this computer, and nothing tells of a
+// single request that was lost.
+const WAITS_MS = [1000, 2000, 4000, 8000, 16_000];
+// A hand on a list says so many times a second.
+const APART_MS = 1000;
+
+export interface AskAgain {
+  // The answer came, or none did.
+  answered: (came: boolean) => void;
+  // It was asked for, by whatever led to it: nothing is left to ask until it is answered.
+  asked: () => void;
+  // The network came back.
+  back: () => void;
+  // The person wants it now.
+  want: () => void;
+  // How to ask, until what this returns is called: nothing is asked for a screen that is gone.
+  watch: (ask: () => void) => () => void;
+}
+
+export const askAgain = (): AskAgain => {
+  let ask: (() => void) | undefined;
+  let lostAt: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let tries = 0;
+  const asked = (): void => {
+    clearTimeout(timer);
+    lostAt = undefined;
+  };
+  const again = (): void => {
+    if (lostAt !== undefined) {
+      asked();
+      ask?.();
+    }
+  };
+  return {
+    answered: (came) => {
+      asked();
+      if (came) {
+        tries = 0;
+      }
+      if (came || !ask) {
+        return;
+      }
+      lostAt = performance.now();
+      const wait = WAITS_MS[tries];
+      tries += 1;
+      if (wait !== undefined) {
+        timer = setTimeout(again, wait);
+      }
+    },
+    asked,
+    back: () => {
+      // From the first wait again, also for one still on its way: it may be lost to the drop that just ended.
+      tries = 0;
+      again();
+    },
+    want: () => {
+      if (lostAt !== undefined && performance.now() - lostAt >= APART_MS) {
+        again();
+      }
+    },
+    watch: (how) => {
+      ask = how;
+      return () => {
+        ask = undefined;
+        asked();
+      };
+    },
+  };
+};
