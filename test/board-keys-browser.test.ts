@@ -1,0 +1,459 @@
+// The keys of the board, in a real browser: only there do Tab, a click and the keyboard's place on the page go together
+// as they do for a person. Enter, A, S, 1 to 4 and the arrows act on the card the keyboard is in, on the screen's own
+// code (test/fixtures/board-keys.tsx). Playwright's Chromium when this machine has it, otherwise the Chrome installed;
+// with neither, skipped.
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { chromium } from "playwright";
+import type { Browser, Page } from "playwright";
+import { createServer } from "vite";
+import type { ViteDevServer } from "vite";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import type { BoardKeys } from "./fixtures/board-keys";
+
+declare global {
+  interface Window {
+    board?: BoardKeys;
+  }
+}
+
+const FIXTURE = "test/fixtures/board-keys.tsx";
+const launch = async (): Promise<Browser | undefined> => {
+  try {
+    return await chromium.launch(
+      existsSync(chromium.executablePath()) ? {} : { channel: "chrome" }
+    );
+  } catch {
+    return undefined;
+  }
+};
+const browser = await launch();
+vi.setConfig({
+  expect: { poll: { timeout: 10_000 } },
+  hookTimeout: 120_000,
+  testTimeout: 60_000,
+});
+
+let server: ViteDevServer;
+let address = "";
+
+const visit = async (
+  search: string,
+  check: (page: Page) => Promise<void>
+): Promise<void> => {
+  const context = await browser?.newContext({
+    viewport: { height: 900, width: 1400 },
+  });
+  const page = await context?.newPage();
+  if (!page) {
+    throw new Error("There is no browser");
+  }
+  page.setDefaultTimeout(30_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await page.goto(`${address}?${search}`);
+    await page.waitForSelector('[data-card="t:water"]');
+    await check(page);
+    expect(errors).toStrictEqual([]);
+  } finally {
+    await context?.close();
+  }
+};
+
+// The card the keyboard is in, and the ones with the mark around them.
+const at = async (page: Page): Promise<string | undefined> =>
+  await page.evaluate(
+    () =>
+      document.activeElement?.closest<HTMLElement>("[data-card]")?.dataset.card
+  );
+const marked = async (page: Page): Promise<(string | undefined)[]> =>
+  await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("[data-card].focus")].map(
+      (card) => card.dataset.card
+    )
+  );
+const isOn = async (page: Page, card: string): Promise<void> => {
+  await expect.poll(async () => await at(page)).toBe(card);
+  await expect.poll(async () => await marked(page)).toStrictEqual([card]);
+};
+const isNowhere = async (page: Page): Promise<void> => {
+  await expect.poll(async () => await marked(page)).toStrictEqual([]);
+  await expect(at(page)).resolves.toBeUndefined();
+};
+const told = async (page: Page): Promise<string[] | undefined> =>
+  await page.evaluate(() => window.board?.told);
+const column = async (page: Page, card: string): Promise<string | undefined> =>
+  await page.evaluate(
+    (id) =>
+      document
+        .querySelector(`[data-card="${id}"]`)
+        ?.closest<HTMLElement>("[data-col]")?.dataset.col,
+    card
+  );
+const panel = async (page: Page): Promise<string | null> =>
+  await page.evaluate(
+    () => document.querySelector(".bd-side")?.getAttribute("aria-label") ?? null
+  );
+const press = async (page: Page, ...keys: string[]): Promise<void> => {
+  for (const key of keys) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one key after the other
+    await page.keyboard.press(key);
+  }
+};
+// Tab, until the keyboard is on this card itself.
+const tabTo = async (page: Page, card: string): Promise<void> => {
+  for (let stops = 0; stops < 60; stops += 1) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one stop after the other
+    await page.keyboard.press("Tab");
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one stop after the other
+    const here = await page.evaluate(() =>
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement.dataset.card
+        : undefined
+    );
+    if (here === card) {
+      return;
+    }
+  }
+  throw new Error(`Tab never got to ${card}`);
+};
+// Whatever a key sets off is told by now: the page asks for one more thing, and the answer came.
+const settle = async (page: Page): Promise<void> => {
+  await page.waitForTimeout(150);
+};
+// Nothing was answered, started or opened by any of the board's keys.
+const doNothing = async (page: Page): Promise<void> => {
+  const before = await told(page);
+  await press(page, "a", "s", "1", "2", "Enter");
+  await settle(page);
+  await expect(told(page)).resolves.toStrictEqual(before);
+  await expect(panel(page)).resolves.toBeNull();
+};
+
+const ONE = "m:q-one";
+const TWO = "m:q-two";
+const DAY = "m:q-day";
+const DUG = "m:q-dug";
+const SOWN = "m:q-sown";
+const LOST = "m:q-lost";
+// From the first to-do to the first request that waits, with the arrows.
+const TO_ONE = ["ArrowDown", "ArrowRight", "ArrowRight"];
+
+describe.skipIf(!browser)("the keys of the board", () => {
+  beforeAll(async () => {
+    server = await createServer({
+      appType: "custom",
+      cacheDir: path.join(tmpdir(), "board-keys-vite"),
+      configFile: false,
+      optimizeDeps: {
+        entries: [FIXTURE],
+        include: ["react/jsx-runtime", "react/jsx-dev-runtime"],
+      },
+      oxc: { jsx: { runtime: "automatic" } },
+      resolve: { dedupe: ["react", "react-dom"] },
+      server: { hmr: false, host: "127.0.0.1", port: 0 },
+    });
+    server.middlewares.use((request, response, next) => {
+      if (!/^\/(?:\?.*)?$/u.test(request.url ?? "")) {
+        next();
+        return;
+      }
+      response.setHeader("Content-Type", "text/html");
+      response.end(
+        `<!doctype html><html><body><div id="root"></div><script type="module" src="/${FIXTURE}"></script></body></html>`
+      );
+    });
+    await server.listen();
+    address = server.resolvedUrls?.local[0] ?? "";
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+    await server.close();
+  });
+
+  it("open the card that Tab got to, with the arrows used before or not", async () => {
+    await visit("", async (page) => {
+      await tabTo(page, TWO);
+      await isOn(page, TWO);
+      await press(page, "Enter");
+      await expect.poll(async () => await panel(page)).toBe("Do two");
+      await press(page, "Escape");
+      await expect.poll(async () => await panel(page)).toBeNull();
+      await press(page, "ArrowUp");
+      await isOn(page, ONE);
+      await tabTo(page, DAY);
+      await isOn(page, DAY);
+      await press(page, "Enter");
+      await expect.poll(async () => await panel(page)).toBe("Do day");
+      await expect(told(page)).resolves.toStrictEqual([]);
+    });
+  });
+
+  it("answer the card that Tab got to, and not the one the arrows were on", async () => {
+    await visit("", async (page) => {
+      await press(page, ...TO_ONE);
+      await isOn(page, ONE);
+      await tabTo(page, TWO);
+      await isOn(page, TWO);
+      await press(page, "a");
+      await expect
+        .poll(async () => await told(page))
+        .toStrictEqual(["approved two"]);
+      await tabTo(page, DAY);
+      await press(page, "2");
+      await expect
+        .poll(async () => await told(page))
+        .toStrictEqual([
+          "approved two",
+          'choose day {"chosen":[1]}',
+          "send day",
+        ]);
+      await expect(panel(page)).resolves.toBeNull();
+    });
+  });
+
+  it.each(["", "pg"])(
+    "start the to-do that Tab got to, and not the one the arrows were on (%s)",
+    async (search) => {
+      await visit(search, async (page) => {
+        await press(page, "ArrowDown");
+        await isOn(page, "t:buy");
+        await tabTo(page, "t:water");
+        await isOn(page, "t:water");
+        await press(page, "s");
+        await expect
+          .poll(async () => await told(page))
+          .toStrictEqual(["start water"]);
+      });
+    }
+  );
+
+  it("act on the card around the button the keyboard is on, but for Enter", async () => {
+    await visit("", async (page) => {
+      await press(page, ...TO_ONE);
+      await tabTo(page, TWO);
+      // Approve, then Refuse.
+      await press(page, "Tab", "Tab");
+      await isOn(page, TWO);
+      await press(page, "ArrowDown");
+      await isOn(page, DAY);
+      await press(page, "ArrowUp", "Tab", "Tab", "Enter");
+      await expect
+        .poll(async () => await told(page))
+        .toStrictEqual(["refused two"]);
+      await expect(panel(page)).resolves.toBeNull();
+      await tabTo(page, ONE);
+      await press(page, "Tab", "Tab", "a");
+      await expect
+        .poll(async () => await told(page))
+        .toStrictEqual(["refused two", "approved one"]);
+      await expect(panel(page)).resolves.toBeNull();
+      // The one that cancels a part of the work, where only Enter and Space are its own too.
+      await tabTo(page, DUG);
+      await press(page, "Tab");
+      await expect(
+        page.locator(":focus", { hasText: "Cancel request" }).count()
+      ).resolves.toBe(1);
+      await press(page, "ArrowDown");
+      await isOn(page, TWO);
+    });
+  });
+
+  it("go on with the arrows from the card that has the keyboard", async () => {
+    await visit("", async (page) => {
+      await press(page, "ArrowDown");
+      await tabTo(page, TWO);
+      await press(page, "ArrowDown");
+      await isOn(page, DAY);
+      await press(page, "ArrowLeft");
+      await isOn(page, DUG);
+      await press(page, "ArrowRight", "ArrowRight");
+      await isOn(page, SOWN);
+      // A click also takes the keyboard to the card.
+      await page.locator(`[data-card="${TWO}"] .bd-c-title`).click();
+      await press(page, "Escape", "ArrowUp");
+      await isOn(page, ONE);
+      await expect(told(page)).resolves.toStrictEqual([]);
+    });
+  });
+
+  it("answer nothing with the keyboard elsewhere, and the arrows go back to where they were", async () => {
+    await visit("", async (page) => {
+      await press(page, ...TO_ONE);
+      await isOn(page, ONE);
+      // On nothing, after a click beside the cards.
+      await page.locator("h1").click();
+      await isNowhere(page);
+      await doNothing(page);
+      await press(page, "ArrowDown");
+      await isOn(page, TWO);
+      await tabTo(page, "t:water");
+      await page.locator("h1").click();
+      await isNowhere(page);
+      await doNothing(page);
+      // On a button of the page.
+      await page.locator(".bd-help-btn").focus();
+      await isNowhere(page);
+      const before = await told(page);
+      await press(page, "a", "s", "1");
+      await settle(page);
+      await expect(told(page)).resolves.toStrictEqual(before);
+      // In a field.
+      await press(page, "/", "a", "1", "s");
+      await isNowhere(page);
+      await expect(told(page)).resolves.toStrictEqual([]);
+      await expect(page.locator(".bd-field input").inputValue()).resolves.toBe(
+        "a1s"
+      );
+    });
+  });
+
+  it("start nothing from a routine, which the arrows also go through", async () => {
+    await visit("", async (page) => {
+      await press(page, "ArrowDown", "ArrowDown", "ArrowDown");
+      await isOn(page, "r:seeds");
+      await doNothing(page);
+      await isOn(page, "r:seeds");
+      await press(page, "ArrowUp");
+      await isOn(page, "t:water");
+      // Tab still leaves it out: there is nothing to do there.
+      await press(page, "Tab", "Tab");
+      await isOn(page, DUG);
+      await expect(told(page)).resolves.toStrictEqual([]);
+    });
+  });
+
+  it("go with the card to another column, and to no other once it is gone", async () => {
+    await visit("", async (page) => {
+      await press(page, ...TO_ONE, "a");
+      await expect.poll(async () => await column(page, ONE)).toBe("doing");
+      await isOn(page, ONE);
+      await press(page, "a");
+      await settle(page);
+      await expect(told(page)).resolves.toStrictEqual(["approved one"]);
+      await tabTo(page, TWO);
+      // From one of its buttons, answered by someone else.
+      await press(page, "Tab");
+      await page.evaluate(() => {
+        window.board?.answered("two");
+      });
+      await expect.poll(async () => await column(page, TWO)).toBe("doing");
+      await isOn(page, TWO);
+      await tabTo(page, "t:buy");
+      await page.evaluate(() => {
+        window.board?.dropTask("buy");
+      });
+      await expect
+        .poll(async () => await column(page, "t:buy"))
+        .toBeUndefined();
+      await isNowhere(page);
+      await doNothing(page);
+      await expect(told(page)).resolves.toStrictEqual(["approved one"]);
+    });
+  });
+
+  it("are back on the card once it closes, and on none if it isn't on the board", async () => {
+    await visit("", async (page) => {
+      await tabTo(page, TWO);
+      await press(page, "Enter");
+      const field = page.locator(".bd-composer textarea");
+      await field.click();
+      // The open card keeps its mark meanwhile, and no key answers it from there.
+      await expect(marked(page)).resolves.toStrictEqual([TWO]);
+      await press(page, "Escape");
+      await isOn(page, TWO);
+      await press(page, "a");
+      await expect
+        .poll(async () => await told(page))
+        .toStrictEqual(["approved two"]);
+      await page.locator(".bd-stuck-row button", { hasText: "See" }).click();
+      await expect.poll(async () => await panel(page)).toBe("Do lost");
+      await page.locator(".bd-side .bd-by").click();
+      await press(page, "Escape");
+      await expect.poll(async () => await panel(page)).toBeNull();
+      await isNowhere(page);
+      // It asks for a yes by now, which nobody read.
+      await page.evaluate(() => {
+        window.board?.asks("lost");
+      });
+      await expect.poll(async () => await column(page, LOST)).toBe("you");
+      await isNowhere(page);
+      await doNothing(page);
+    });
+  });
+
+  it("are back on the to-do whose start was refused", async () => {
+    await visit("pg", async (page) => {
+      await page.evaluate(() => {
+        window.board?.refuse("Not now");
+      });
+      await press(page, "ArrowDown");
+      await tabTo(page, "t:water");
+      await press(page, "Tab", "Enter");
+      await expect
+        .poll(async () => await told(page))
+        .toStrictEqual(["start water"]);
+      // Off meanwhile, the button lost the keyboard to nothing else. The to-do may be open beside the board (#883).
+      await press(page, "Escape");
+      await isOn(page, "t:water");
+      await press(page, "s");
+      await expect
+        .poll(async () => await told(page))
+        .toStrictEqual(["start water", "start water"]);
+    });
+  });
+
+  it("open on PostgreSQL what Tab got to, and answer nothing there", async () => {
+    await visit("pg", async (page) => {
+      await press(page, "ArrowDown");
+      await tabTo(page, "reply:q-one:cedar");
+      await press(page, "a", "1", "s");
+      await settle(page);
+      await expect(told(page)).resolves.toStrictEqual([]);
+      await tabTo(page, "t:water");
+      await press(page, "Enter");
+      await expect.poll(async () => await panel(page)).toBe("To do: water");
+      await press(page, "Escape");
+      await expect.poll(async () => await panel(page)).toBeNull();
+      await isOn(page, "t:water");
+      await tabTo(page, "reply:q-dug:cedar");
+      await press(page, "Enter");
+      await expect
+        .poll(async () => await page.evaluate(() => window.board?.view()))
+        .toBe("conversation");
+      await expect(told(page)).resolves.toStrictEqual([]);
+    });
+  });
+
+  it.each(["papel", "desktop"])(
+    "show a line around the card they are on, in the look %s",
+    async (skin) => {
+      await visit(`skin=${skin}`, async (page) => {
+        const line = async (card: string): Promise<string> =>
+          await page
+            .locator(`[data-card="${card}"]`)
+            .evaluate((el) => getComputedStyle(el).outlineStyle);
+        await expect(line("t:buy")).resolves.toBe("none");
+        await press(page, "ArrowDown");
+        await expect(line("t:buy")).resolves.toBe("solid");
+        await press(page, "ArrowDown", "ArrowDown");
+        await expect(line("t:buy")).resolves.toBe("none");
+        await expect(line("r:seeds")).resolves.toBe("solid");
+        await tabTo(page, ONE);
+        await expect(line(ONE)).resolves.toBe("solid");
+        await press(page, "ArrowRight");
+        await expect(line(SOWN)).resolves.toBe("solid");
+        // Back on the card once it is answered, from a button in it.
+        await tabTo(page, TWO);
+        await press(page, "Tab", "Enter");
+        await expect.poll(async () => await column(page, TWO)).toBe("doing");
+        await expect.poll(async () => await line(TWO)).toBe("solid");
+      });
+    }
+  );
+});

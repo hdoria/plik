@@ -1,6 +1,6 @@
 // On a finished card of the board: the file the team delivered, when it is kept in Documentos. One small line
 // that opens the document; the card itself keeps opening from the rest of its surface.
-import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { navigate } from '../../store'
 import { FileBadge } from './doc-ui'
@@ -10,13 +10,11 @@ function Line({ docId }: { docId: string }): ReactNode {
   const { tree } = useDocs()
   const doc = tree?.docs.find((d) => d.id === docId && !d.trashedAt)
   if (!doc) return null
-  const stop = (e: MouseEvent | KeyboardEvent): void => e.stopPropagation()
   return (
     <button
       className="dc-board-doc"
       title={L('ui.docs.docBoardLine.openInDocuments')}
-      onClick={(e) => (stop(e), navigate({ kind: 'documents', folder: doc.folderId, doc: doc.id }))}
-      onKeyDown={stop}
+      onClick={(e) => (e.stopPropagation(), navigate({ kind: 'documents', folder: doc.folderId, doc: doc.id }))}
     >
       <FileBadge kind={doc.kind} size={20} />
       <span>{doc.name}</span>

@@ -14,6 +14,7 @@ import { canContinue } from '../../../shared/run-progress'
 import { boardCards, costOf, dayStart, liveStep, stepsOf, storyOf, tasksOf, type BoardCard, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
 import { isRepeat, ownClick } from '../repeat-click'
+import { cardAt, useBoardFocus } from '../use-board-focus'
 import { useRequestFocus } from '../use-request-focus'
 import { answerDecision, cancelQuestion, continueRun, getState, isTeam, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation } from '../store'
 import { onPostgres, serves } from '../served'
@@ -189,13 +190,13 @@ export function BoardPage(): ReactNode {
   const [allStuck, setAllStuck] = useState(false)
   const [only, setOnly] = useState<string | null>(null)
   const [q, setQ] = useState('')
-  const [focus, setFocus] = useState<string | null>(null)
   const [pop, setPop] = useState<{ x: number; y: number; kind: 'pick' | 'help'; task?: string } | null>(null)
   const [preview, setPreview] = useState<string[] | null>(null) // the to-dos' order while one is dragged
   const [moved, setMoved] = useState<Record<string, number>>({}) // a to-do's new place, until the list comes back
   const [over, setOver] = useState<string | null>(null) // the column or agent a dragged to-do is over
   const root = useRef<HTMLDivElement>(null)
   const colsRef = useRef<HTMLDivElement>(null)
+  const { last: lastFocus, mark, marked, watch } = useBoardFocus(colsRef, open)
   const addRef = useRef<HTMLInputElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
@@ -449,7 +450,7 @@ export function BoardPage(): ReactNode {
   }
   const closeOpen = (): void => away(() => setOpen(null))
   const openCard = (id: string): void => {
-    setFocus(id)
+    mark(id)
     const card = taskById.get(id)
     if (pg && card) return away(() => {
       navigate({ kind: 'conversation', id: card.conversationId })
@@ -474,15 +475,20 @@ export function BoardPage(): ReactNode {
         const r = root.current?.querySelector('.bd-help-btn')?.getBoundingClientRect()
         return setPop(pop?.kind === 'help' ? null : { x: (r?.right ?? 600) - 300, y: r?.bottom ?? 80, kind: 'help' })
       }
+      // The keys act on the card the keyboard is in, and on no other.
+      const here = cardAt(el)
+      // On a button, Enter is the button's. Held down, a key acts once: what it answered is gone by then, and another
+      // question may be in its place.
+      if (e.key === 'Enter') return here !== null && !e.repeat && !el?.closest?.('button, a') ? openCard(here) : undefined
       if (open) return
       const order = COLS.map((c) => [...(colsRef.current?.querySelectorAll<HTMLElement>(`[data-col="${c.id}"] [data-card]`) ?? [])].map((x) => x.dataset.card!))
-      const ci = order.findIndex((l) => focus && l.includes(focus))
-      const ri = ci >= 0 ? order[ci]!.indexOf(focus!) : -1
+      const from = here ?? lastFocus.current
+      const ci = order.findIndex((l) => from && l.includes(from))
+      const ri = ci >= 0 ? order[ci]!.indexOf(from!) : -1
       const go = (c: number, r: number): boolean => {
         const l = order[c]
         if (!l?.length) return false
         const id = l[Math.max(0, Math.min(l.length - 1, r))]!
-        setFocus(id)
         const node = colsRef.current?.querySelector<HTMLElement>(`[data-card="${id}"]`)
         node?.focus({ preventScroll: true })
         node?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
@@ -499,17 +505,14 @@ export function BoardPage(): ReactNode {
         }
         return
       }
-      // Held down, a key acts once: what it answered is gone by then, and another question may be in its place.
-      if (!focus || e.repeat) return
-      // On a button, Enter is the button's.
-      if (e.key === 'Enter') return el?.closest?.('button, a') ? undefined : openCard(focus)
-      if (focus.startsWith('t:')) {
-        const t = tasks.find((x) => `t:${x.id}` === focus)
+      if (!here || e.repeat) return
+      if (here.startsWith('t:')) {
+        const t = tasks.find((x) => `t:${x.id}` === here)
         if (t && e.key.toLowerCase() === 's' && canStart) void start(t)
         return
       }
-      const t = taskById.get(focus)
-      const c = t?.asking ?? t ?? byId.get(focus)
+      const t = taskById.get(here)
+      const c = t?.asking ?? t ?? byId.get(here)
       if (!c?.last) return
       if (e.key.toLowerCase() === 'a' && c.state === 'approval' && can.decide) {
         const a = inbox.approvals.get(c.last.run?.approvalId ?? '')
@@ -562,13 +565,13 @@ export function BoardPage(): ReactNode {
   }
 
   const renderCard = (c: BoardTask): ReactNode => (
-    <CardView key={c.id} c={c} ctx={ctx} focus={focus === c.id} fresh={fresh.has(c.id)} onOpen={() => (justDragged.current ? undefined : openCard(c.id))} onDecide={decide} onCancel={(id) => void cancelQuestion(id)} onAnswer={answerOne} />
+    <CardView key={c.id} c={c} ctx={ctx} focus={marked === c.id} fresh={fresh.has(c.id)} onOpen={() => (justDragged.current ? undefined : openCard(c.id))} onDecide={decide} onCancel={(id) => void cancelQuestion(id)} onAnswer={answerOne} />
   )
   const renderTask = (t: Task): ReactNode => {
     const a = t.agentId ? agents.get(t.agentId) : undefined
     const conv = t.conversationId ? convs.get(t.conversationId) : undefined
     return (
-      <div key={t.id} data-card={`t:${t.id}`} tabIndex={0} className={`bd-card task ${focus === `t:${t.id}` ? 'focus' : ''}`} onPointerDown={(e) => onTaskDown(e, t)} onClick={() => !justDragged.current && openCard(`t:${t.id}`)} aria-label={t.title}>
+      <div key={t.id} data-card={`t:${t.id}`} tabIndex={0} className={`bd-card task ${marked === `t:${t.id}` ? 'focus' : ''}`} onPointerDown={(e) => onTaskDown(e, t)} onClick={() => !justDragged.current && openCard(`t:${t.id}`)} aria-label={t.title}>
         <div className="bd-c-top"><Face agent={a} /><span className="nm">{a?.name ?? L('ui.board.noAgent')}</span><span className="time">{ago(t.createdAt)}</span></div>
         <div className="bd-c-title">{t.title}</div>
         <div className="bd-c-foot">{t.dueAt ? <span>{L('ui.board.by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('ui.board.you')}</span>}{takesTask(conv, t.agentId) ? <Where conv={conv} /> : t.conversationId && <span className="where">{L('ui.board.channelUnavailable')}</span>}</div>
@@ -592,7 +595,7 @@ export function BoardPage(): ReactNode {
         {rs.map((r) => {
           const a = agents.get(r.agentId)
           return (
-            <div key={`r:${r.id}`} data-card={`r:${r.id}`} className="bd-card routine" aria-label={r.name}>
+            <div key={`r:${r.id}`} data-card={`r:${r.id}`} tabIndex={-1} className={`bd-card routine ${marked === `r:${r.id}` ? 'focus' : ''}`} aria-label={r.name}>
               <div className="bd-c-top"><Face agent={a} /><span className="nm">{a?.name}</span><span className="time"><Clock /> {new Date(r.nextAt!).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}</span></div>
               <div className="bd-c-title">{r.name}</div>
               <div className="bd-c-foot">{L('ui.board.routine')}<Where conv={convs.get(r.conversationId)} /></div>
@@ -692,7 +695,7 @@ export function BoardPage(): ReactNode {
         )}
       </div>
       <div className="bd-wrap" onPointerDown={(e) => open && !(e.target as HTMLElement).closest('[data-card], button, input, a') && closeOpen()}>
-        <div className="bd-cols" ref={colsRef}>
+        <div className="bd-cols" ref={colsRef} {...watch}>
           {COLS.map((col) => {
             const n = col.id === 'todo' ? shownTasks.length + shownRoutines.length : shownCards.filter((c) => c.column === col.id).length
             return (
@@ -984,9 +987,11 @@ function CardView({ c, ctx, focus, fresh, onOpen, onDecide, onCancel }: { c: Boa
       // Held down, it presses a button again and again, which may be the one of the task's next part by then.
       e.preventDefault()
     } else if (e.key === ' ' && e.target === e.currentTarget) {
-      // On a button, Space is the button's.
+      // On a button, Space is the button's. Held down on one, it is over the card once that is answered.
       e.preventDefault()
-      onOpen()
+      if (!e.repeat) {
+        onOpen()
+      }
     }
   }
   return (

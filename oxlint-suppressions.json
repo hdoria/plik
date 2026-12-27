@@ -22758,12 +22758,9 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 2
-    },
-    "typescript/strict-boolean-expressions": {
       "count": 1
     },
-    "unicorn/consistent-function-scoping": {
+    "typescript/strict-boolean-expressions": {
       "count": 1
     }
   },
@@ -44873,7 +44870,7 @@
       "count": 6
     },
     "typescript/promise-function-async": {
-      "count": 7
+      "count": 6
     },
     "typescript/return-await": {
       "count": 1
@@ -44894,7 +44891,7 @@
       "count": 1
     },
     "unicorn/no-useless-undefined": {
-      "count": 4
+      "count": 3
     },
     "unicorn/numeric-separators-style": {
       "count": 1

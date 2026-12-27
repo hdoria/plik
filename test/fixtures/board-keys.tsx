@@ -1,0 +1,336 @@
+// The board, over a core that answers from a list, for a browser to press its keys (test/board-keys-browser.test.ts).
+// With `?pg`, the board of an installation whose data is in PostgreSQL. `skin` is the look it wears.
+import { createRoot } from "react-dom/client";
+
+import { BoardPage } from "../../src/renderer/src/components/Board";
+import {
+  getState,
+  navigate,
+  start,
+  useStore,
+} from "../../src/renderer/src/store";
+import { toAgent } from "../../src/shared/agents";
+import type { BoardReplyProgress } from "../../src/shared/agents";
+import type {
+  CoreEvent,
+  Method,
+  Params,
+  Request,
+  Result,
+  Snapshot,
+} from "../../src/shared/rpc";
+import { DEFAULT_SKIN } from "../../src/shared/skins";
+import type {
+  Agent,
+  Approval,
+  Conversation,
+  Delegation,
+  Inbox,
+  Message,
+  Run,
+  Task,
+} from "../../src/shared/types";
+
+import "../../src/renderer/src/styles.css";
+import "../../src/renderer/src/skins.css";
+import "../../src/renderer/src/completo.css";
+
+const query = new URLSearchParams(location.search);
+const pg = query.has("pg");
+document.documentElement.dataset.skin = query.get("skin") ?? DEFAULT_SKIN;
+document.documentElement.dataset.theme = query.get("theme") ?? "light";
+
+const NOW = Date.now();
+const LATER = NOW + 3_600_000;
+const cedar: Agent = toAgent(
+  {
+    createdAt: 1,
+    handle: "cedar",
+    id: "cedar",
+    instructions: "",
+    name: "Cedar",
+    updatedAt: 1,
+    wiki: "none",
+  },
+  false
+);
+const dm: Conversation = {
+  id: "dm",
+  kind: "dm",
+  members: ["cedar"],
+  name: "Cedar",
+  owner: "raven",
+};
+let tasks: Task[] = ["buy", "water"].map((id, position) => ({
+  agentId: "cedar",
+  createdAt: 1,
+  id,
+  owner: "raven",
+  position,
+  title: `To do: ${id}`,
+}));
+
+// What was asked of the agent, and how each reply goes. In this order they wait for the person.
+const REPLIES: Record<string, Partial<Run>> = {
+  day: { status: "waiting_input" },
+  dug: { status: "working" },
+  lost: { endedAt: NOW, error: "The service is down", status: "failed" },
+  one: { approvalId: "one", status: "waiting_approval" },
+  sown: { endedAt: NOW, status: "done" },
+  two: { approvalId: "two", status: "waiting_approval" },
+};
+const IDS = ["one", "two", "day", "dug", "sown", "lost"];
+const replyOf = (id: string, run: Partial<Run>): Message => ({
+  at: NOW - 1000 + IDS.indexOf(id) * 2 + 1,
+  author: { id: "cedar", kind: "agent" },
+  conversationId: "dm",
+  id,
+  run: { replyTo: `q-${id}`, status: "done", steps: [], ...run },
+  text: run.status === "done" ? "All done." : "",
+});
+const messages: Message[] = IDS.flatMap((id, n): Message[] => {
+  const request: Message = {
+    at: NOW - 1000 + n * 2,
+    author: { id: "raven", kind: "person" },
+    conversationId: "dm",
+    id: `q-${id}`,
+    text: `Do ${id}`,
+  };
+  // On PostgreSQL there is a message only once the agent answered.
+  return pg ? [request] : [request, replyOf(id, REPLIES[id] ?? {})];
+});
+const approvalOf = (id: string): Approval => ({
+  agentId: "cedar",
+  args: {},
+  connectorId: "tracker",
+  connectorName: "Tracker",
+  conversationId: "dm",
+  createdAt: NOW - 1000 + IDS.indexOf(id) * 2,
+  expiresAt: LATER,
+  hash: id,
+  highRisk: false,
+  id,
+  messageId: id,
+  state: "pending",
+  tool: "send",
+  why: `Because of ${id}.`,
+});
+let approvals = pg ? [] : ["one", "two"].map(approvalOf);
+let questions: Inbox["questions"] = pg
+  ? []
+  : [
+      {
+        agentId: "cedar",
+        askedTo: "raven",
+        confirm: "yes",
+        conversationId: "dm",
+        createdAt: NOW - 1000 + IDS.indexOf("day") * 2,
+        deadlineAt: LATER,
+        decisions: [
+          {
+            kind: "single",
+            options: [{ label: "Monday" }, { label: "Friday" }],
+            question: "Which day?",
+          },
+        ],
+        id: "day",
+        requestedBy: "raven",
+        state: "open",
+        text: "Which day?",
+      },
+    ];
+// A part of what the agent is doing, which the person may cancel on its card.
+const handed: Delegation = {
+  conversationId: "dm",
+  createdAt: NOW,
+  from: "cedar",
+  id: "part",
+  originConversationId: "dm",
+  originMessageId: "dug",
+  requestedBy: "raven",
+  rootId: "q-dug",
+  state: "open",
+  text: "Dig the other half",
+  to: "cedar",
+};
+const boardReplies: BoardReplyProgress[] = [
+  {
+    agentId: "cedar",
+    answerId: null,
+    approvalUntil: null,
+    conversationId: "dm",
+    finishedAt: null,
+    requestId: "q-dug",
+    status: "running",
+  },
+  // It asks in the conversation, where it is answered.
+  {
+    agentId: "cedar",
+    answerId: null,
+    approvalUntil: LATER,
+    conversationId: "dm",
+    finishedAt: null,
+    requestId: "q-one",
+    status: "done",
+  },
+];
+const METHODS: Method[] = [
+  "snapshot",
+  "tasks",
+  "saveTask",
+  "removeTask",
+  "startTask",
+];
+
+const snapshot = (): Snapshot => ({
+  agents: [cedar],
+  approvals,
+  artifacts: [],
+  browsers: [],
+  computers: [],
+  connectors: [],
+  conversations: [dm],
+  delegations: pg ? [] : [handed],
+  inbox: { approvals, questions },
+  isolatedComputers: false,
+  memories: [],
+  messages,
+  packaged: false,
+  people: [{ about: "", id: "raven", name: "Raven", role: "owner" }],
+  platform: "linux",
+  routines: [
+    {
+      agentId: "cedar",
+      conversationId: "dm",
+      createdAt: 1,
+      enabled: true,
+      id: "seeds",
+      name: "Seeds",
+      nextAt: NOW,
+      prompt: "Say which seeds came in.",
+      schedule: { days: [1, 2, 3, 4, 5], time: "09:00" },
+    },
+  ],
+  settings: {
+    ...getState().settings,
+    language: "en",
+    viewMode: "completo",
+  },
+  skills: [],
+  you: "raven",
+  ...(pg
+    ? {
+        postgres: {
+          agents: { manage: false, service: "available" },
+          boardReplies,
+          methods: METHODS,
+          pendingDms: [],
+        },
+      }
+    : {}),
+});
+
+const { port1, port2 } = new MessageChannel();
+const tell = (event: CoreEvent): void => {
+  port2.postMessage({ event });
+};
+const goesOn = (id: string, run: Partial<Run>): void => {
+  tell({
+    inbox: { approvals, questions },
+    type: "inbox",
+  });
+  tell({ message: replyOf(id, run), type: "message" });
+};
+const dropTask = (id: string): void => {
+  tasks = tasks.filter((t) => t.id !== id);
+  tell({ for: "raven", type: "tasks" });
+};
+const answered = (id: string): void => {
+  approvals = approvals.filter((a) => a.id !== id);
+  questions = questions.filter((q) => q.id !== id);
+  goesOn(id, { status: "working" });
+};
+
+// What the core was told, in order.
+const told: string[] = [];
+let refusal: string | undefined;
+const answers: { [M in Method]?: (params: Params<M>) => Result<M> } = {
+  answerDecision: ({ answer, messageId }) => {
+    told.push(`choose ${messageId} ${JSON.stringify(answer)}`);
+  },
+  decideApproval: ({ decision, id }) => {
+    told.push(`${decision} ${id}`);
+    answered(id);
+  },
+  snapshot,
+  startTask: ({ id }) => {
+    told.push(`start ${id}`);
+    if (refusal !== undefined) {
+      throw new Error(refusal);
+    }
+    dropTask(id);
+    return { conversationId: "dm" };
+  },
+  submitDecisions: ({ messageId }) => {
+    told.push(`send ${messageId}`);
+    answered(messageId);
+  },
+  tasks: () => tasks,
+};
+const answer = ({ method, params }: Request): unknown =>
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what this method is asked with (src/shared/rpc.ts)
+  (answers[method] as ((p: unknown) => unknown) | undefined)?.(params);
+port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
+  try {
+    port2.postMessage({ id: data.id, result: answer(data) });
+  } catch (error) {
+    port2.postMessage({
+      error: error instanceof Error ? error.message : "",
+      id: data.id,
+    });
+  }
+});
+port2.start();
+
+const board = {
+  // Someone else answers it, from another page.
+  answered,
+  // The to-do goes, from another page.
+  dropTask,
+  // What had stopped asks for a yes.
+  asks: (id: string): void => {
+    approvals = [...approvals, approvalOf(id)];
+    goesOn(id, { approvalId: id, status: "waiting_approval" });
+  },
+  refuse: (why: string): void => {
+    refusal = why;
+  },
+  told,
+  view: (): string | undefined => getState().view?.kind,
+};
+export type BoardKeys = typeof board;
+Object.assign(window, {
+  board,
+  tucano: {
+    connect: () => {
+      window.postMessage("core:port", "*", [port1]);
+    },
+    onNavigate: () => {
+      /* No notice is touched here. */
+    },
+    viewing: () => null,
+    workspaces: { list: async () => ({ list: [], selected: "garden" }) },
+  },
+});
+
+const Screen = () => {
+  const kind = useStore((s) => s.view?.kind);
+  return kind === "conversation" ? <p>The conversation</p> : <BoardPage />;
+};
+
+await start();
+const host = document.querySelector("#root");
+if (host) {
+  navigate({ kind: "board" });
+  createRoot(host).render(<Screen />);
+}
