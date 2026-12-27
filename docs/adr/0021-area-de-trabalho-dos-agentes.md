@@ -260,7 +260,30 @@ Rotina e resposta que ninguém pediu não usam a área.
 
 ## O custo
 
-**Por medir, fora do servidor do piloto**, antes do PR da imagem: memória parada e com um programa aberto, processador por pessoa vendo, tamanho do pacote guardado, tempo para abrir e fechar, banda e idade da imagem. Os limites deste texto (15 minutos, 12 horas, 10 minutos de espera, tamanho do pacote e número de caixas) saem dessa medida.
+Medido em 27/12/2026 na caixa `desk`, em três rodadas, fora do servidor do piloto. A máquina tem um Apple M2, **mais rápido que o servidor do piloto: estes números não provam que ele aguenta**. Vale o pior caso. O processador da caixa é a parte do limite dela, que é um processador.
+
+| O que | Medido |
+| --- | --- |
+| Memória da caixa parada | 240 MB |
+| Memória com todos os programas abertos | 694 MB no pico, 45% do limite de 1.536 MB |
+| Processador com a área parada | 0,5% |
+| Abrir | 0,8 segundo. Até 9,9 segundos logo depois de fechar uma que durou meio segundo |
+| Passar limpando | 0,9 segundo, e 2,1 com vários programas perguntando se é para salvar |
+
+**A tela é pedida no máximo 10 vezes por segundo, uma vez por área.** Com um texto rolando sem parar:
+
+|  | 5 por segundo | 10 por segundo | 30 por segundo |
+| --- | --- | --- | --- |
+| Processador da caixa, uma pessoa vendo | 29% | 33% | 41% |
+| Banda por pessoa | 0,22 MB/s | 0,45 MB/s | 1,37 MB/s |
+| Processador do banco, dez pessoas vendo | 8% | 15% | 26% |
+| Transações por segundo, dez pessoas vendo | 104 | 200 | 587 |
+| Do gesto à imagem no servidor, p95, com a tela parada antes | 292 ms | 181 ms | 154 ms |
+| O mesmo, num gesto atrás do outro | 217 ms | 111 ms | 110 ms |
+
+Dez por segundo custa ao banco pouco mais da metade de 30, e quem digita sem parar vê a tela tão cedo quanto com 30.
+
+**Falta medir**, no PR que constrói cada parte: tamanho do pacote guardado, tempo para fechar guardando e o custo no servidor do piloto. Os limites deste texto (15 minutos, 12 horas, 10 minutos de espera, tamanho do pacote e número de caixas) são confirmados com isso.
 
 Só como referência, o agentes.chat publicou para o desenho dele de 150 a 190 MB com a área parada e cerca de 780 MB com um navegador de duas abas. Como a pasta gravável daqui fica em memória, o pacote guardado soma a esse número.
 
