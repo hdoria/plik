@@ -67,8 +67,8 @@ const WINDOW = `<!doctype html><div id="root"></div><script>
     if (data.kind === "call" || data.kind === "open") asked += 1;
   });
 </script>`;
-// Chrome forgets which button had the focus in the page as the question takes it. An app that minds the keyboard goes
-// back to it after the answer, as these do. Firefox goes back by itself.
+// A browser forgets which button had the focus in the page as the question takes it. An app that minds the keyboard goes
+// back to it after the answer, as these do. In the Firefox that comes with Playwright the page never loses the focus.
 const APP = wrapMiniApp(`
   <button onclick="tucano.call('send', {}).catch(() => {}).finally(() => this.focus())">Cobrar</button>
   <button onclick="tucano.open('https://a.example/').finally(() => this.focus())">Ver</button>`);
