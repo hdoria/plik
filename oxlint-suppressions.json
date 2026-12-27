@@ -21298,7 +21298,7 @@
   },
   "src/renderer/src/components/Update.tsx": {
     "curly": {
-      "count": 6
+      "count": 5
     },
     "import/consistent-type-specifier-style": {
       "count": 2
