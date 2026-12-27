@@ -629,7 +629,7 @@ describe("a runner connected to a server", () => {
     leaky.leak = { leaves: true };
     start(boxes, KEY, { times: { lookMs: 50 } });
     const line = await connected();
-    // As a check by hand does: a box the link is checking right now is taken.
+    // As a check by hand does, once the link is not in the middle of its own.
     await soon(async () => {
       await leaky.open("by hand");
     });
