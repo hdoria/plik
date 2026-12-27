@@ -443,24 +443,44 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     }
   );
 
-  it("goes back to a message that is still there, on this page or on one before it", async () => {
-    await visit("", async (page) => {
-      await readUpTo(page, "long-235");
-      await open(page, "other");
-      await open(page, "long");
-      const same = { offset: -10, row: "long-235" };
-      await expect.poll(async () => await where(page)).toMatchObject(same);
-      await readUpTo(page, "long-130");
-      await open(page, "other");
-      await restart(page);
-      await open(page, "long");
-      await expect
-        .poll(async () => await where(page))
-        .toMatchObject({ offset: -10, row: "long-130" });
-      const asks = await asked(page);
-      expect(asks?.at(0)).toBe("long-130");
-    });
-  });
+  it.each(["", ...TALKS])(
+    "goes back to a message that is still there, on this page or on one before it (%s)",
+    async (mode) => {
+      await visit(mode, async (page) => {
+        await readUpTo(page, "long-235");
+        await open(page, "other");
+        await open(page, "long");
+        const same = { offset: -10, row: "long-235" };
+        await expect.poll(async () => await where(page)).toMatchObject(same);
+        await readUpTo(page, "long-130");
+        await open(page, "other");
+        await restart(page);
+        await open(page, "long");
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ offset: -10, row: "long-130" });
+        const asks = await asked(page);
+        expect(asks?.at(0)).toBe("long-130");
+      });
+    },
+    180_000
+  );
+
+  it.each(TALKS)(
+    "reads on to the first message, a page at a time, and stays where the person is (%s)",
+    async (mode) => {
+      await visit(mode, async (page) => {
+        await readUpTo(page, "long-3");
+        await expect(asked(page)).resolves.toStrictEqual(["page", "page"]);
+        await page.waitForTimeout(500);
+        await expect(where(page)).resolves.toMatchObject({
+          offset: -10,
+          row: "long-3",
+        });
+      });
+    },
+    180_000
+  );
 
   // The whole page rises a few pixels as it opens (.main > * in styles.css), and the page before is asked for meanwhile.
   it("stays on the message when the page before comes after the screen has risen", async () => {
@@ -1521,7 +1541,8 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     });
   });
 
-  // With one line on the screen, which leaves nothing to scroll. The simple screen asks for no page before.
+  // With one line on the screen, which leaves nothing to scroll. In the simple screen, only a talk
+  // between people asks for the page before.
   describe("after the server said no to what is further back", () => {
     const short = `web&quiet=${mostlyRuns(0)}`;
 
@@ -1942,20 +1963,24 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       }, 180_000);
     });
 
-    it("asks only for the message, and not for the place, when one is chosen while the place is looked for", async () => {
-      await visit("web", async (page) => {
-        await openLost(page);
-        await lookFor(page, "long-50");
-        await expect.poll(async () => await refusals(page)).toBe(2);
-        await giveUp(page);
-        await refuse(page, false);
-        await reconnect(page);
-        await comesTo(page, "long-50");
-        await page.clock.fastForward(600_000);
-        await page.waitForTimeout(500);
-        await expect(messagesOf(page)).resolves.toStrictEqual(["long-50"]);
-      });
-    }, 180_000);
+    it.each(["web", ...TALKS])(
+      "asks only for the message, and not for the place, when one is chosen while the place is looked for (%s)",
+      async (mode) => {
+        await visit(mode, async (page) => {
+          await openLost(page);
+          await lookFor(page, "long-50");
+          await expect.poll(async () => await refusals(page)).toBe(2);
+          await giveUp(page);
+          await refuse(page, false);
+          await reconnect(page);
+          await comesTo(page, "long-50");
+          await page.clock.fastForward(600_000);
+          await page.waitForTimeout(500);
+          await expect(messagesOf(page)).resolves.toStrictEqual(["long-50"]);
+        });
+      },
+      180_000
+    );
 
     // The message it answers is looked for in the conversation, and brings its replies.
     it.each(TALKS)(
@@ -2030,6 +2055,20 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
             await comesTo(page, "long-5");
             await found(page, "long-20");
             await page.waitForTimeout(500);
+            await expect(page.locator(replies).count()).resolves.toBe(0);
+          });
+        }, 180_000);
+
+        it("opens no replies for whoever scrolls up to it after the server said no", async () => {
+          await visit(mode, async (page) => {
+            await deny(page);
+            await searchFor(page, "Old reply 2");
+            await expect
+              .poll(async () => await asked(page))
+              .toContain("denied");
+            await page.waitForTimeout(500);
+            await allow(page);
+            await readUpTo(page, "long-20");
             await expect(page.locator(replies).count()).resolves.toBe(0);
           });
         }, 180_000);

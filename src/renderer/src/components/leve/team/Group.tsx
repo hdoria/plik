@@ -60,6 +60,7 @@ export function GroupTalk({ id, focus }: { id: string; focus?: string }): ReactN
   const [sheet, setSheet] = useState<SheetKind>(null)
   // Opened on a message from before what's here, from the search or a link: the list asks for it, as in Completo.
   const further = focus !== undefined && !timeline.some((m) => m.id === focus)
+  const older = Boolean(state.history[id])
   // The replies of a message from further back open when it comes. Once it isn't looked for any more they don't: they
   // would open over what the person went on to read.
   const dropReplies = useCallback(() => {
@@ -145,7 +146,7 @@ export function GroupTalk({ id, focus }: { id: string; focus?: string }): ReactN
             keeper && conv.people && conv.keptAt && <KeeperBanner conv={conv} onPass={() => setSheet('pass')} />
           )}
           <div className="lv-chat__body">
-            <MessageList messages={timeline} replies={replies} conversationId={id} focus={focus} focusKey={state.chosenAt} further={further} onMissed={dropReplies} empty={false} />
+            <MessageList messages={timeline} replies={replies} conversationId={id} older={older} focus={focus} focusKey={state.chosenAt} further={further} onMissed={dropReplies} empty={false} />
           </div>
           {!conv.archived && (
             <div className="lv-chat__compose lvt-compose">
