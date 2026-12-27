@@ -230,7 +230,7 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
     const [download] = await Promise.all([member.waitForEvent('download'), member.locator('.artifact-card', { hasText: 'notas.txt' }).getByRole('button', { name: 'Baixar' }).click()])
     expect(download.suggestedFilename()).toBe('notas.txt')
     expect(readFileSync((await download.path())!, 'utf8')).toBe(NOTES)
-    // So does a CSV as Excel saves it in Portuguese, with its accents.
+    // So does a CSV in the letters of Windows, with its accents.
     const sheet = windowsFile('Cliente,Cidade\r\nJosé Açaí,São João\r\n')
     await owner.locator('.composer input[type="file"]').setInputFiles({ buffer: sheet, mimeType: 'text/csv', name: 'planilha.csv' })
     await owner.locator('.composer__file-name', { hasText: 'planilha.csv' }).waitFor()
