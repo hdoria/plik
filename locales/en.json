@@ -3318,6 +3318,8 @@
   "server.people.alreadyHere": "Who's already here",
   "server.people.companyHint": "If the company already gave you an account, sign in with it. You confirm your name next.",
   "server.people.deadOpen": "I already have access: open {product}",
+  "server.people.deadSignIn": "Sign in with my email",
+  "server.people.deadUsed": "If you already joined with this invite, sign in with the email it was sent to.",
   "server.people.haveApp": "Have {product} on this computer?",
   "server.people.hi": "Hi!",
   "server.people.hiName": "Hi, {name}!",

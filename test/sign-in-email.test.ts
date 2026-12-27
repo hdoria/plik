@@ -271,6 +271,19 @@ describe("the page", () => {
     }
   });
 
+  it("has the way in by email for whoever already used the invite", () => {
+    const link = { code: "um-convite", own: true };
+    const document = page({ step: "dead" }, { link });
+    expect(document.querySelector("a.go")?.getAttribute("href")).toBe(
+      "./?lang=en"
+    );
+    expect(document.querySelector("main")?.textContent).toMatch(
+      /already used.*sign in with the email it was sent to/u
+    );
+    const shared = page({ step: "dead" }, { link: { ...link, own: false } });
+    expect(shared.querySelector("a.go")).toBeNull();
+  });
+
   // The company's account takes one person's invite, and not the other link.
   it.each([
     [true, "./sign-in/company?invite=um-convite&lang=en"],

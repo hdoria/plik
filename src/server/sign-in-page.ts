@@ -187,6 +187,16 @@ interface Said {
   title: string;
 }
 
+// Of one person's invite that stopped, the page says the same whatever became of
+// it: that it was used would tell whoever holds a forwarded link that the address
+// is of someone here. So the way in for whoever used it is on it always.
+function deadInner(page: SignInPage): string {
+  const front = `./?lang=${esc(page.lang)}`;
+  return page.link?.own === true
+    ? `<p>${esc(L("server.people.deadUsed"))}</p><a class="go alone" href="${front}">${esc(L("server.people.deadSignIn"))}</a>`
+    : `<div class="more"><a class="link" href="${front}">${esc(L("server.people.deadOpen", { product: page.brand.name }))}</a></div>`;
+}
+
 // What a link that stopped says: which of them it was tells why it may have.
 const deadText = ({ link }: SignInPage): string =>
   link?.own === false
@@ -257,7 +267,7 @@ function said(page: SignInPage, step: SignInStep): Said {
   const product = page.brand.name;
   if (step.step === "dead") {
     return {
-      inner: `<div class="more"><a class="link" href="./?lang=${esc(page.lang)}">${esc(L("server.people.deadOpen", { product }))}</a></div>`,
+      inner: deadInner(page),
       text: deadText(page),
       title: L("shared.invite.deadTitle"),
     };

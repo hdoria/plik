@@ -3318,6 +3318,8 @@
   "server.people.alreadyHere": "Quem já está aqui",
   "server.people.companyHint": "Se a empresa já te deu uma conta, entre com ela. Você confirma o nome em seguida.",
   "server.people.deadOpen": "Já tenho acesso: abrir {product}",
+  "server.people.deadSignIn": "Entrar com meu e-mail",
+  "server.people.deadUsed": "Se você já entrou por este convite, entre agora com o e-mail em que ele chegou.",
   "server.people.haveApp": "Tem o {product} neste computador?",
   "server.people.hi": "Oi!",
   "server.people.hiName": "Oi, {name}!",
