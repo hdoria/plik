@@ -8,6 +8,7 @@ import path from "node:path";
 import { parseHTML } from "linkedom";
 import { describe, expect, it } from "vitest";
 
+import { newInviteCode } from "../src/core/people-rules";
 import { networkOf } from "../src/core/postgres/email-limits";
 import { emailSecrets } from "../src/core/postgres/email-secrets";
 import { DEFAULT_PAGE_BRAND } from "../src/server/brand";
@@ -166,6 +167,14 @@ describe("the messages", () => {
       expect(subject).not.toBe("");
     }
   );
+
+  // Apps that find a link in a text may leave its last "-" out.
+  it("never have an invite's link that ends in a sign", () => {
+    const codes = Array.from({ length: 2000 }, newInviteCode);
+    expect(
+      codes.filter((code) => !/^[\w-]{31}[a-z\d]$/iu.test(code))
+    ).toStrictEqual([]);
+  });
 
   it("invite nobody without the address to open, and still carry the codes", () => {
     const write = emailWriter(undefined);
