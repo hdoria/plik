@@ -4,7 +4,6 @@ import { useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { approvalNeeded, effectiveAccess } from '../../../../shared/doc-access'
 import type { DocFolder, DocsTree } from '../../../../shared/docs'
-import { isNewEscape } from '../../held-key'
 import { call } from '../../rpc'
 import { onPostgres, serves } from '../../served'
 import { amAdmin, getState, navigate, toast, useStore } from '../../store'
@@ -319,7 +318,8 @@ function RuleLine({ folder, may }: { folder: DocFolder; may: boolean }): ReactNo
             placeholder={L('ui.docs.docFolder.eGSignedContractsNameWith')}
             onChange={(e) => (setText(e.target.value), setError(''))}
             onKeyDown={(e) => {
-              if (isNewEscape(e)) (setEditing(false), setText(folder.rule), setError(''))
+              // Not the one that gives up on an accent: that is the keyboard's.
+              if (e.key === 'Escape' && !e.nativeEvent.isComposing) (setEditing(false), setText(folder.rule), setError(''))
               else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !busy && text.trim() !== rule) save()
             }}
           />

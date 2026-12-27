@@ -1,6 +1,6 @@
 // The fields that Esc closes or clears with what was written in them. The Esc that gives up on an accent, or on any
-// character being composed, is the keyboard's: the words stay, also while that Esc is held down, and a new one does
-// what it always did.
+// character being composed, is the keyboard's: the words stay, and a new one does what it always did. Held down, the
+// rest of it reaches no field (test/held-esc.test.ts). What the browser itself does with it: test/held-esc-browser.test.ts.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { ReactNode } from "react";
@@ -154,7 +154,7 @@ const ANSWERS: Record<string, unknown> = {
 };
 vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
   ...(await original()),
-  call: vi.fn<(method: string) => Promise<never>>(
+  call: vi.fn<(method: string, params?: unknown) => Promise<never>>(
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each part reads its own answer
     async (method) => ANSWERS[method] as never
   ),
@@ -185,9 +185,8 @@ interface Field {
   // The button that opens it.
   opens?: string;
   show: () => ReactNode;
-  // What the page keeps from the browser: the Esc still held down, or each one that isn't new. A search field is
-  // cleared by the browser itself, with any Esc.
-  takes?: "each" | "held";
+  // The browser itself clears a search field with any Esc: there, the page keeps it from the browser.
+  takes?: true;
 }
 const FIELDS: Record<string, Field> = {
   "a memory of an agent": {
@@ -202,7 +201,7 @@ const FIELDS: Record<string, Field> = {
     at: 'input[type="search"]',
     left: "",
     show: () => <SettingsPage />,
-    takes: "each",
+    takes: true,
   },
   "changes asked for in a file": {
     at: ".dc-ask-changes textarea",
@@ -215,7 +214,6 @@ const FIELDS: Record<string, Field> = {
     left: undefined,
     opens: "Rename",
     show: () => <AiProvidersCard />,
-    takes: "held",
   },
   "the rule of a folder": {
     at: ".dc-rule textarea",
@@ -317,15 +315,10 @@ describe.each(Object.entries(FIELDS))("%s", (_, field) => {
     setLang("pt");
   });
 
-  it("keeps its words with the Esc that gives up on an accent, held too, until another one", async () => {
+  it("keeps its words with the Esc that gives up on an accent, until another one", async () => {
     await open(field);
     await expect(press("Escape", { isComposing: true })).resolves.toBe(
-      field.takes === "each"
-    );
-    expect(words(field.at)).toBe("caf");
-    await press("Escape", { repeat: true });
-    await expect(press("Escape", { repeat: true })).resolves.toBe(
-      field.takes !== undefined
+      field.takes === true
     );
     expect(words(field.at)).toBe("caf");
     expect(active()).toBe(document.querySelector(field.at));

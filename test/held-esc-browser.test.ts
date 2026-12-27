@@ -237,6 +237,20 @@ describe.skipIf(!browser)("an Esc held down", () => {
     });
   });
 
+  it("leaves a search as it is when it only gives up on an accent", async () => {
+    await open("settings", ".settings-search", "?sqlite");
+    const search = page.locator(".settings-search input");
+    await search.fill("caf");
+    await compose("´");
+    await goDown();
+    await compose("");
+    await holdOn();
+    await expect(search.inputValue()).resolves.toBe("caf");
+    await letGo();
+    await goDown();
+    await expect.poll(async () => await search.inputValue()).toBe("");
+  });
+
   it("closes the list of who an agent answers to, and then its panel", async () => {
     await open("wiki", ".wk-stage", "?sqlite");
     await page.getByRole("button", { exact: true, name: "Org chart" }).click();

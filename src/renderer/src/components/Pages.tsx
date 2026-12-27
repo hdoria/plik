@@ -145,7 +145,6 @@ import { searchSettings, settingsGroups, settingsGroupLabel, settingsStructure, 
 import { workspaceLabel } from '../../../shared/workspaces'
 import exportSkill from '../assets/tucano-export-skill.md?raw'
 import { dayLabel, daySummary, exceptionCount, groupHistory, type HistoryGroup, type HistoryStatus } from '../approval-history'
-import { isNewEscape } from '../held-key'
 import { radioKeys } from '../radio-keys'
 import { ACCESS_REQUEST, CONNECT_ACCOUNT, MAX_RESERVES, REACH_PER_DAY, lastFollower, reservesOf, skillAgentsFor, type Approval, type ConnectorScope, type Reserve } from '../../../shared/types'
 
@@ -3967,11 +3966,11 @@ function SettingsSearchField({ value, onChange }: { value: string; onChange: (va
         aria-label={L('ui.pages.searchSettings')}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (isNewEscape(e)) {
-            onChange('')
-          } else if (e.key === 'Escape') {
-            // By itself, the browser clears a search field with any Esc, the one that gives up on an accent too.
+          if (e.key === 'Escape' && e.nativeEvent.isComposing) {
+            // It only gives up on an accent, but the browser itself clears a search field with any Esc.
             e.preventDefault()
+          } else if (e.key === 'Escape') {
+            onChange('')
           }
         }}
       />

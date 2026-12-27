@@ -214,12 +214,12 @@ function Rename({
           setRefusal(null);
         }}
         onKeyDown={(e) => {
+          // Not the one that gives up on an accent: that is the keyboard's.
           if (e.key === "Escape" && !e.nativeEvent.isComposing) {
             e.preventDefault();
             e.stopPropagation();
-            // A save already sent goes through: leaving now would hide it. Still
-            // held, it may be the press that gave up on a character.
-            if (!busy && !e.repeat) {
+            // A save already sent goes through: leaving now would hide it.
+            if (!busy) {
               onDone();
             }
           }

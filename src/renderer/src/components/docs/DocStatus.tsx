@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import type { Doc, DocsTree } from '../../../../shared/docs'
-import { isNewEscape, stopHeldKey } from '../../held-key'
+import { stopHeldKey } from '../../held-key'
 import { ownClick } from '../../repeat-click'
 import { call } from '../../rpc'
 import { toast } from '../../store'
@@ -59,7 +59,8 @@ function AskChanges({ busy, onSend, onCancel }: { busy: boolean; onSend: (note: 
         aria-label={L('ui.docs.docStatus.whatNeedsToChange')}
         onChange={(e) => setNote(e.target.value)}
         onKeyDown={(e) => {
-          if (isNewEscape(e)) onCancel()
+          // Not the one that gives up on an accent: that is the keyboard's.
+          if (e.key === 'Escape' && !e.nativeEvent.isComposing) onCancel()
           else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (ready || busy)) (e.preventDefault(), ready && !e.repeat && onSend(note.trim()))
         }}
       />
