@@ -135,6 +135,6 @@ describe('archiving an agent, and the wiki on its page, on PostgreSQL', () => {
     await page('perfil')
     await click(button('ui.dialogs.save')!)
     await flush()
-    expect(calls).toEqual([{ method: 'updateAgent', params: { id: 'a1', wiki: 'read' } }])
+    expect(calls).toEqual([{ method: 'updateAgent', params: { id: 'a1', was: { wiki: 'none' }, wiki: 'read' } }])
   })
 })
