@@ -22,6 +22,9 @@ export function filesWithout(files: readonly Artifact[], conversationId: string,
   return files.filter((f) => f.conversationId !== conversationId && !(f.messageId !== null && messages.has(f.messageId)))
 }
 
+/** What a search found, but for what is in a conversation this person lost since. */
+export const foundWithout = <T extends { readonly conversationId: string }>(hits: readonly T[], gone: (conversationId: string) => boolean): T[] => hits.filter((hit) => !gone(hit.conversationId))
+
 /** The conversation of a draft, by its key (Store.draft). */
 export const conversationOf = (draft: string): string => draft.slice(0, draft.indexOf('|'))
 

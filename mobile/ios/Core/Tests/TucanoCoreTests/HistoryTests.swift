@@ -135,6 +135,19 @@ struct HistoryTests {
         #expect(ids(h) == ["c1", "c2", "d1"] && !h.gone("c"))
     }
 
+    @Test("a conversation that went stays out of a whole state that no longer has it, until news of it comes")
+    func staysOut() throws {
+        var h = try opened()
+        h.leave("c")
+        h.open(try make(Snapshot.self, #"{"conversations":[{"id":"d","kind":"channel"}],"since":{"d":10},"messages":[{"id":"d1","conversationId":"d","at":13}]}"#), asked: h.asking(), keep: true)
+        #expect(h.gone("c") && !h.gone("d"))
+        h.told(try conversation("c"))
+        #expect(!h.gone("c"))
+        h.leave("c")
+        h.clear()
+        #expect(!h.gone("c"))
+    }
+
     @Test("pages read before a new whole state stay when the two meet")
     func pagesStay() throws {
         var h = try opened()
@@ -143,6 +156,146 @@ struct HistoryTests {
         h.open(try make(Snapshot.self, opening), asked: h.asking(), keep: true)
         let next = try older(&h, "c")
         #expect(ids(h).contains("c0") && next.before == 5)
+    }
+
+    private func stayed(_ rows: [Message]) throws -> History {
+        var h = try opened()
+        try h.join(older(&h, "c"), rows, since: 1)
+        h.open(try make(Snapshot.self, opening), asked: h.asking(), keep: true)
+        return h
+    }
+    private func again(_ h: inout History) throws -> History.Page {
+        let page = h.again("c")
+        return try #require(page)
+    }
+
+    @Test("pages that stayed are read again: what was changed there with no line shows, and what was deleted goes")
+    func pagesAgain() throws {
+        var h = try stayed([message("o1", at: 3), message("o2", at: 5), message("o3", at: 6), message("r1", at: 9, #","threadId":"o1""#), message("r2", at: 8, #","threadId":"o1""#)])
+        #expect(h.stale == ["c"])
+        let page = try again(&h), other = h.again("d")
+        #expect(page.before == 7 && page.through == "o1" && other == nil)
+        var better = try message("o1", at: 3)
+        better.text = "better"
+        try h.renew(page, [better, message("o3", at: 6, #","deletedAt":9"#), message("r1", at: 9, #","threadId":"o1""#), message("new", at: 8, #","threadId":"o1""#)], since: 0)
+        #expect(ids(h) == ["c1", "c2", "d1", "new", "o1", "o3", "r1"])
+        #expect(h.messages["o1"]?.text == "better" && h.messages["o3"]?.deleted == true && h.stale.isEmpty)
+        // Where the conversation starts here is as it was.
+        let next = try older(&h, "c")
+        #expect(!h.whole.contains("c") && next.before == 1)
+    }
+
+    @Test("pages go on from where the server stopped, when the message to go back to is gone")
+    func pagesGoOn() throws {
+        var h = try stayed([message("o1", at: 3), message("o2", at: 5), message("o3", at: 7)])
+        try h.renew(again(&h), [message("o3", at: 7)], since: 7)
+        #expect(ids(h) == ["c1", "c2", "d1", "o1", "o2", "o3"]) // from before it, nothing is known yet
+        let rest = try again(&h)
+        #expect(rest.before == 7)
+        try h.renew(rest, [message("o2", at: 5)], since: 0)
+        #expect(ids(h) == ["c1", "c2", "d1", "o2", "o3"] && h.stale.isEmpty)
+    }
+
+    @Test("pages read again lose the replies deleted in the thread they end at, and none of a thread that is not in them")
+    func pagesEnd() throws {
+        var h = try stayed([message("o1", at: 3), message("r1", at: 7, #","threadId":"o1""#), message("r2", at: 8, #","threadId":"o1""#), message("twin", at: 3), message("r3", at: 9, #","threadId":"twin""#)])
+        try h.renew(again(&h), [message("o1", at: 3), message("r1", at: 7, #","threadId":"o1""#)], since: 3)
+        #expect(ids(h) == ["c1", "c2", "d1", "o1", "r1", "r3", "twin"] && h.stale.isEmpty)
+    }
+
+    @Test("pages read again don't undo what changed since they were asked for")
+    func pagesAndChanges() throws {
+        var h = try stayed([message("o1", at: 3), message("o2", at: 5), message("o3", at: 6)])
+        let page = try again(&h)
+        var best = try message("o1", at: 3), said = try message("o3", at: 6)
+        best.text = "best"
+        said.text = "said again"
+        h.changed(best)
+        h.removed(["o2"])
+        h.heard(try message("late", at: 4))
+        h.heard(said)
+        try h.renew(page, [message("o1", at: 3), message("o2", at: 5)], since: 0) // without o3, which the news since says is there
+        #expect(ids(h) == ["c1", "c2", "d1", "late", "o1", "o3"])
+        #expect(h.messages["o1"]?.text == "best" && h.messages["o3"]?.text == "said again")
+    }
+
+    @Test("pages lose nothing by an answer that says nothing sure, nor a reply whose thread starts out of what is here")
+    func pagesInDoubt() throws {
+        var h = try stayed([message("o1", at: 3), message("alone", at: 5, #","threadId":"far""#)])
+        for since in [nil, 6, 9] as [Double?] {
+            let page = try again(&h)
+            #expect(throws: History.WrongPage.self) { try h.renew(page, [], since: since) }
+        }
+        #expect(ids(h) == ["alone", "c1", "c2", "d1", "o1"] && h.stale == ["c"])
+        try h.renew(again(&h), [message("o1", at: 3)], since: 2)
+        #expect(ids(h).contains("alone"))
+    }
+
+    @Test("pages go with their conversation, and one asked for before it went does not count")
+    func pagesGo() throws {
+        var h = try stayed([message("o1", at: 3)])
+        let page = try again(&h)
+        h.leave("c")
+        #expect(h.stale.isEmpty && !h.counts(page))
+    }
+
+    /// `many` messages of c from before the state that comes, half of them in one thread. It meets the one before: with
+    /// them, nothing would be missing.
+    private func longer(_ many: Int, openInTabs: Set<String> = [], since: Double = 0) throws -> History {
+        var h = try opened()
+        var rows = [try message("root", at: 2)]
+        for i in 0..<(many - 1) { rows.append(try message("o\(i)", at: 2 + Double(i + 1) / 2000, i % 2 == 1 ? #","threadId":"root""# : "")) }
+        try h.join(older(&h, "c"), rows, since: since)
+        try h.join(older(&h, "d"), [message("p1", "d", at: 3)], since: 0)
+        h.open(try make(Snapshot.self, opening), asked: h.asking(), keep: true, openInTabs: openInTabs)
+        return h
+    }
+
+    @Test("pages stay up to a thousand messages in a conversation not open in any tab, replies too")
+    func pagesUpToTheMost() throws {
+        let h = try longer(1000)
+        #expect(h.messages.count == 1004 && h.stale.sorted() == ["c", "d"] && h.whole.contains("c"))
+    }
+
+    @Test("pages all go with one more, and come again from where the new state starts, with no hole")
+    func pagesPastTheMost() throws {
+        for since in [0, 1] as [Double] {
+            var h = try longer(1001, since: since)
+            #expect(ids(h) == ["c1", "c2", "d1", "p1"] && h.stale == ["d"]) // the other conversation keeps its own
+            let none = h.again("c")
+            #expect(!h.whole.contains("c") && h.whole.contains("d") && none == nil)
+            let next = try older(&h, "c")
+            #expect(next.before == 10)
+            try h.join(next, [message("root", at: 2), message("o1", at: 3, #","threadId":"root""#)], since: 0)
+            #expect(ids(h) == ["c1", "c2", "d1", "o1", "p1", "root"] && h.whole.contains("c"))
+        }
+    }
+
+    @Test("pages of every conversation open in a tab all stay")
+    func pagesOpenInTabs() throws {
+        let h = try longer(1001, openInTabs: ["c", "d"])
+        #expect(h.messages.count == 1005 && h.stale.sorted() == ["c", "d"] && h.whole.contains("c"))
+    }
+
+    @Test("a conversation is open in a tab with a screen of its own or of a thread, also under another screen")
+    func openInTabs() {
+        // As the app's routes: a conversation, a thread of one, and what is of none.
+        let of = { (screen: String) in screen.hasPrefix("chat ") || screen.hasPrefix("thread ") ? String(screen.split(separator: " ")[1]) : nil }
+        let tabs = [["today"], ["chat c", "agent a"], ["chat d", "thread e m0", "chat c"], []]
+        #expect(tabs.conversations(of) == ["c", "d", "e"])
+        #expect([["today"], []].conversations(of).isEmpty)
+    }
+
+    @Test("older messages that are here already come as they are now")
+    func pagesOverOnesHere() throws {
+        // The windows don't meet: what is here from before is not where the next page starts.
+        var h = try opened()
+        try h.join(older(&h, "c"), [message("o1", at: 3), message("o2", at: 5)], since: 1)
+        h.open(try make(Snapshot.self, #"{"conversations":[{"id":"c","kind":"channel"}],"since":{"c":40},"messages":[{"id":"c9","conversationId":"c","at":41}]}"#), asked: h.asking(), keep: true)
+        var better = try message("o1", at: 3)
+        better.text = "better"
+        try h.join(older(&h, "c"), [better], since: 0)
+        #expect(ids(h) == ["c9", "o1"] && h.messages["o1"]?.text == "better")
     }
 
     @Test("a thread's summary from before people came in shows only in a direct conversation")
@@ -168,6 +321,16 @@ struct HistoryTests {
         #expect(Access.files(files, without: "c", ["c1"]).map(\.id) == ["3", "4"])
         #expect(Access.drafts(["c|", "c|c1", "cc|", "d|c"], of: "c") == ["c|", "c|c1"])
         #expect(["c|", "c|c1"].map(Access.conversation(ofDraft:)) == ["c", "c"])
+    }
+
+    @Test("what an open search found in a conversation goes with it, and only that")
+    func found() throws {
+        var h = try opened()
+        let hits = try make([MessageHit].self, #"[{"messageId":"c1","conversationId":"c","snippet":"x","author":"Ana","at":1,"where":"c"},{"messageId":"d1","conversationId":"d","snippet":"x","author":"Ana","at":1,"where":"d"},{"messageId":"e1","conversationId":"e","snippet":"x","author":"Ana","at":1,"where":"e"}]"#)
+        #expect(Access.found(hits, without: h.gone).map(\.id) == ["c1", "d1", "e1"])
+        h.leave("c")
+        // One the app doesn't know of may be this person's: only a loss takes it.
+        #expect(Access.found(hits, without: h.gone).map(\.id) == ["d1", "e1"])
     }
 
     @Test("without managing agents, the ones in test go with their direct conversations, and the others lose their instructions")

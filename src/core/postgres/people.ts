@@ -13,6 +13,7 @@
 // still requires a separate policy and is refused here.
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
+import { noCodeWords } from '../../shared/invite-words'
 import { inLang, isLang, L, type Lang } from '../../shared/lang'
 import { isPersonPictureContent } from '../../shared/person-picture'
 import { maskedEmail } from '../../shared/sign-in-email'
@@ -26,6 +27,7 @@ import type { InviteRow } from './invite-rows'
 import { addressSpent, joinedBy, spendInvite, teamsGiven } from './invite-spend'
 import { joinTeams } from './invite-teams'
 import { keepKey } from './device-keys'
+import { bornAsking } from './invite-birth'
 import { holder, linkStands, lockAdministration, PostgresAdministration, revokeInvitesFor, shareAdministration } from './administration'
 import { historyLimit, openingFor, type Opening } from './opening'
 import { NAME_LOCK, nameTaken } from './person-names'
@@ -59,7 +61,7 @@ export interface PostgresPeopleOptions {
   // anyone else's is.
   ownerViewMode?: () => Settings['viewMode'] | Promise<Settings['viewMode']>
   // This installation sends codes by email: an invite made for an address lets in only whoever proved that one
-  // (docs/adr/0013), whatever asks for it.
+  // (docs/adr/0013), whatever asks for it. Without it, so does one that was made asking (invite-birth.ts).
   emailCodes?: boolean
 }
 
@@ -73,12 +75,13 @@ interface PersonRow {
 
 // Why a join let no one in. Said in the page's language only at the end: the language is the process's, and
 // only synchronous code may swap it (src/shared/lang.ts).
-type Refusal = 'invalid' | 'noName' | 'nameLong' | 'nameTaken' | 'unproved'
+type Refusal = 'invalid' | 'noName' | 'nameLong' | 'nameTaken' | 'noCode' | 'unproved'
 const REFUSALS: Record<Refusal, () => string> = {
   invalid: () => L('core.people.thatInviteIsNoLongerValid'),
   noName: () => L('core.people.tellUsYourName'),
   nameLong: nameLongError,
   nameTaken: nameTakenError,
+  noCode: noCodeWords,
   // Only an app from before the code gets here: the ones of now ask for it first.
   unproved: () => L('core.people.linkInOlderApp')
 }
@@ -236,20 +239,28 @@ export class PostgresPeople {
       const invite = await openInvite(c, code, now)
       const info = await this.infoOf(c, invite)
       const address = invite && this.addressToProve(invite)
-      return typeof address === 'string' ? { ...info, codeTo: maskedEmail(address) } : info
+      return typeof address === 'string' ? { ...info, codeTo: maskedEmail(address), ...this.withoutCode() } : info
     }, READ)
   }
 
   // The address someone must prove to come in by this invite, if any. The link for several people has none of its
   // own: whoever comes by it proves theirs (email-sign-in.ts).
   private addressToProve(invite: InviteRow): string | null {
-    return this.options.emailCodes === true ? invite.email : null
+    return this.options.emailCodes === true || bornAsking(invite) ? invite.email : null
   }
 
-  // `email`: the address they proved, if they did.
-  private lacksProof(invite: InviteRow, email: string | undefined): boolean {
+  // Of one that asks for a code: whether none can be sent now.
+  private withoutCode(): Pick<InviteInfo, 'noCode'> {
+    return this.options.emailCodes === true ? {} : { noCode: true }
+  }
+
+  // `email`: the address they proved, if they did. null: nothing is missing.
+  private lacksProof(invite: InviteRow, email: string | undefined): Refusal | null {
     const address = this.addressToProve(invite)
-    return address !== null && email !== address
+    if (address === null || email === address) {
+      return null
+    }
+    return this.options.emailCodes === true ? 'unproved' : 'noCode'
   }
 
   // The same of the link for several people. Unset: this code was never one. Empty: it lets nobody in any more.
@@ -258,7 +269,8 @@ export class PostgresPeople {
     const hash = hashSecret(code)
     return await transaction(this.pool, async (c) => {
       const { rowCount } = await c.query('SELECT 1 FROM shared_invites WHERE hash = $1', [hash])
-      return rowCount === 1 ? await this.infoOf(c, await openSharedInvite(c, hash, now)) : undefined
+      const link = await openSharedInvite(c, hash, now)
+      return rowCount === 1 ? { ...(await this.infoOf(c, link)), ...(link && this.withoutCode()) } : undefined
     }, READ)
   }
 
@@ -317,8 +329,9 @@ export class PostgresPeople {
         return 'invalid'
       }
       const { came, invite, email } = held
-      if (this.lacksProof(invite, email)) {
-        return 'unproved'
+      const lacking = this.lacksProof(invite, email)
+      if (lacking) {
+        return lacking
       }
       if (!clean) return 'noName'
       if (clean.length > MAX_NAME) return 'nameLong'

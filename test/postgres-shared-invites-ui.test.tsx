@@ -283,6 +283,21 @@ test("the page says who made it, until when, and how many joined, and follows it
   expect(page()).toContain(L("ui.sharedInvite.endedPersonGone"));
 });
 
+test("a link that would work says that it waits while the server sends no email", async () => {
+  state = { available: true, link: open() };
+  await show();
+  expect(row()).not.toContain(L("ui.sharedInvite.waitsHow"));
+  state = { available: false, link: open() };
+  await news();
+  expect(row()).toContain(L("ui.sharedInvite.waitsHow"));
+  expect(row()).toContain(L("ui.sharedInvite.stale"));
+  // One that is over says only that.
+  state = { available: false, link: open({ status: "expired" }) };
+  await news();
+  expect(row()).toContain(L("ui.peopleRoles.expired"));
+  expect(row()).not.toContain(L("ui.sharedInvite.waitsHow"));
+});
+
 test("making another says that the one there stops, and turns off only that one", async () => {
   state = { available: true, link: open() };
   await show();

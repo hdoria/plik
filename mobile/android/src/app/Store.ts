@@ -3,9 +3,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { delay } from '../core/L'
 import { Link } from '../core/Link'
-import { comesBack, contentOf, conversationOf, filesWithout, revives, withoutManaging } from '../core/Access'
-import { History } from '../core/History'
+import { comesBack, contentOf, conversationOf, filesWithout, foundWithout, revives, withoutManaging } from '../core/Access'
+import { History, type OlderPage } from '../core/History'
 import { pushHandle } from '../core/Push'
+import { OneWrite } from '../core/OneWrite'
 import { Outgoing, mayRepeat, type SendEnd, afterSend } from '../core/Outgoing'
 import { SameSend } from '../core/SameSend'
 import {
@@ -46,6 +47,7 @@ import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
+import { KeptFiles } from '../core/KeptFiles'
 import { inSession } from '../core/InSession'
 import { refused } from '../core/InviteDesk'
 import { ReadingPlaces, placeName } from '../core/ReadingPlaces'
@@ -123,6 +125,13 @@ export class LiveText {
 export function useLive(live: LiveText): string {
   return useSyncExternalStore(live.subscribe, live.getText)
 }
+
+/** A picture fetched: as a data URI for expo-image, and its size in pixels (null until known). */
+export type Picture = { readonly uri: string; readonly width: number | null; readonly height: number | null }
+
+/** What the pictures kept may weigh together, and each: drawn, width × height × 4 (the Kotlin's ImageBitmap); its text until then. */
+const PICTURES = 48 * 1024 * 1024
+const weightOf = (p: Picture): number => (p.width != null && p.height != null ? p.width * p.height * 4 : p.uri.length)
 
 export type Phase = 'connecting' | 'live' | 'offline' | 'signedOut'
 
@@ -222,6 +231,7 @@ export class Store {
   set phase(v: Phase) {
     this.set('phase', v)
     if (v === 'signedOut') {
+      this.copying.drop()
       eraseOffline(this.server.id)
       this.offline.reset()
       this.places.left()
@@ -254,7 +264,7 @@ export class Store {
       this.s.connectors = []
       this.forgetConnections(true)
       this.forgetAi()
-      this.s.artifacts = []
+      this.artifacts = []
       this.s.revision++
       this.replyBook.left()
       this.toldWell = new Told()
@@ -350,7 +360,8 @@ export class Store {
   private readonly prefsKey: string
   private drafts = new Map<string, string>()
 
-  constructor(readonly server: Server, token: string) {
+  /** `tabs`: the navigation, which knows the conversations with a screen alive in any tab (Nav). */
+  constructor(readonly server: Server, token: string, private readonly tabs: { readonly conversations: ReadonlySet<string> } = { conversations: new Set() }) {
     this.offline = new Offline(server.id)
     const cached = this.offline.recent()
     this.places = new ReadingPlaces(server.id, { kept: this.offline.places(), person: cached?.you ?? null, save: (kept) => this.offline.savePlaces(kept) })
@@ -497,6 +508,7 @@ export class Store {
   }
 
   stop(): void {
+    this.copying.now()
     this.stopTokens?.()
     this.stopTokens = null
     this.pushJob?.abort()
@@ -578,6 +590,7 @@ export class Store {
   /** The app went away: nothing is on screen for the server. */
   pause(): void {
     this.foreground = false
+    this.copying.now()
     if (Notifications.liveServer === this.server.id) Notifications.liveServer = null
     this.pausedAt = Date.now()
     this.elapsed.away()
@@ -612,7 +625,8 @@ export class Store {
         }
         if (!this.foreground && this.registeredToken != null) return
         if (incoming.conversationId && (this.silenced(incoming.conversationId) || this.history.gone(incoming.conversationId))) return
-        void Notifications.post(this.server, incoming.title, incoming.body, incoming.conversationId, this.openConversation, this.foreground)
+        void Notifications.post(this.server, incoming.title, incoming.body, incoming.conversationId, this.openConversation, this.foreground,
+          () => this.phase === 'signedOut' || this.history.gone(incoming.conversationId))
         break
       case 'response':
         break
@@ -653,7 +667,7 @@ export class Store {
       this.s.arrival = snap.arrival
       this.arrivalReads.told()
       this.s.served = snap.served
-      this.history.open(snap, asked, this.loaded)
+      this.history.open(snap, asked, this.loaded, this.tabs.conversations)
       this.s.agentAccess = this.accessMeanwhile ?? snap.agentAccess
       this.s.agents = snap.agents
       const before = this.conversations
@@ -661,7 +675,7 @@ export class Store {
       this.s.memories = snap.memories
       this.s.connectors = snap.connectors
       this.skillBook.opened(snap.skills)
-      this.s.artifacts = snap.artifacts.filter((a) => !this.history.gone(a.conversationId))
+      this.artifacts = snap.artifacts.filter((a) => !this.history.gone(a.conversationId))
       this.s.people = snap.people
       this.s.former = snap.former
       this.s.you = snap.you
@@ -705,6 +719,7 @@ export class Store {
         void this.readArrival()
       }
       this.keepCopy()
+      void this.renewPages()
       void this.flushQueue()
       this.registerPush()
       return true
@@ -741,7 +756,10 @@ export class Store {
           this.artifacts = this.artifacts.filter((a) => a.messageId !== m.id)
           void this.readInbox()
         }
-        if (this.history.changed(m)) this.bump()
+        if (this.history.changed(m)) {
+          this.bump()
+          if (m.deleted) this.copying.soon()
+        }
         break
       }
       case 'threadSummary': if (this.history.summed(e.rootId, e.text, e.at)) this.bump(); break
@@ -782,6 +800,7 @@ export class Store {
       case 'messagesRemoved':
         this.history.removed(e.ids)
         this.bump()
+        this.copying.soon()
         break
       case 'routine': this.routines = upsert(this.routines, e.routine, (x) => x.id); break
       case 'routineRemoved': this.routines = this.routines.filter((r) => r.id !== e.id); break
@@ -793,7 +812,7 @@ export class Store {
       case 'memoryRemoved': this.memories = this.memories.filter((m) => m.id !== e.id); break
       case 'connector': this.connectors = upsert(this.connectors, e.connector, (x) => x.id); break
       case 'connectorRemoved': this.connectors = this.connectors.filter((c) => c.id !== e.id); break
-      case 'artifact': this.s.artifacts = upsert(this.s.artifacts, e.artifact, (x) => x.id); this.changed(); break
+      case 'artifact': this.artifacts = upsert(this.artifacts, e.artifact, (x) => x.id); break
       case 'agentComputers': this.computers.news(); break
       case 'settings':
         for (const key of Object.keys(e.settings.raw)) this.picks.heard(key)
@@ -880,9 +899,7 @@ export class Store {
   private lose(id: string): void {
     const messages = this.history.leave(id)
     this.conversations = this.conversations.filter((c) => c.id !== id)
-    const files = filesWithout(this.artifacts, id, messages)
-    for (const a of this.artifacts) if (!files.includes(a)) this.fetched.delete(a.path)
-    this.artifacts = files
+    this.artifacts = filesWithout(this.artifacts, id, messages)
     this.clearPhone(id)
     void Notifications.leave(this.server, (shown) => shown === id)
     this.showWords(id)
@@ -913,8 +930,12 @@ export class Store {
     for (const id of lost) this.lose(id)
   }
 
+  /** The copy again, soon: something in it went. With no copy (this server left the phone meanwhile), there is nothing to take out. */
+  private readonly copying = new OneWrite(() => { if (this.offline.hasCopy) this.keepCopy() })
+
   /** What is here now, for the next time the app opens without a line. */
   private keepCopy(): void {
+    this.copying.drop()
     try {
       this.offline.cache({ you: this.you, people: this.people, agents: this.agents, conversations: this.conversations, served: this.s.served, messages: this.stored.values() })
     } catch { /* The connection remains usable without the disk. */ }
@@ -1129,18 +1150,47 @@ export class Store {
     if (asked === null) return 'none'
     const over = (): 'stale' | 'lost' => (this.closed || this.phase === 'signedOut' || this.history.gone(conversationId) ? 'lost' : 'stale')
     try {
-      const o = obj(await this.link.call('olderMessages', { conversationId, before: asked.before, ...(through ? { through } : {}) }))
+      const page = await this.readPage(asked, through)
       if (!this.history.counts(asked)) return over()
-      if (!Array.isArray(o?.messages)) throw new Error('Invalid history')
-      const page = Message.list(o.messages)
-      this.history.join(asked, page, num(o.since) ?? null)
+      this.history.join(asked, page.messages, page.since)
       this.bumpRevision()
-      return page.length > 0 ? 'came' : 'none'
+      return page.messages.length > 0 ? 'came' : 'none'
     } catch (e) {
       if (isCancel(e)) throw e
       if (!this.history.counts(asked)) return over()
       this.problem = t('Não consegui trazer as mensagens anteriores.')
       return 'lost'
+    }
+  }
+
+  private async readPage(page: OlderPage, through = page.through): Promise<{ messages: Message[]; since: number | null }> {
+    const o = obj(await this.link.call('olderMessages', { conversationId: page.conversationId, before: page.before, ...(through ? { through } : {}) }))
+    if (!Array.isArray(o?.messages)) throw new Error('Invalid history')
+    return { messages: Message.list(o.messages), since: num(o.since) ?? null }
+  }
+
+  private renewals = 0
+  /**
+   * The pages from before the whole state that came, as they are now: nothing else says what was changed or deleted there
+   * while there was no line. One at a time, the conversation on screen first. One with no answer stays for the next whole state.
+   */
+  private async renewPages(): Promise<void> {
+    const mine = ++this.renewals
+    const open = this.openConversation
+    for (const id of this.history.stale.sort((a, b) => Number(b === open) - Number(a === open))) {
+      for (let page = this.history.again(id); page !== null; page = this.history.again(id)) {
+        try {
+          const now = await this.readPage(page)
+          if (this.closed || mine !== this.renewals) return
+          if (!this.history.counts(page)) break
+          this.history.renew(page, now.messages, now.since)
+        } catch {
+          if (this.closed || mine !== this.renewals) return
+          break
+        }
+        this.bumpRevision()
+        this.copying.soon()
+      }
     }
   }
 
@@ -1603,6 +1653,9 @@ export class Store {
   wikiPage(title: string): Promise<WikiPage> { return this.request('wikiPage', { title }, WikiPage) }
   async wikiSearch(q: string): Promise<WikiHit[]> { return this.has('wiki') ? this.request('wikiSearch', { q }, WikiHit.list) : [] }
 
+  /** The open search shows nothing of a conversation this person lost since. */
+  found<T extends { readonly conversationId: string }>(hits: readonly T[]): T[] { return foundWithout(hits, (id) => this.history.gone(id)) }
+
   focusMessage: string | null = null
   openResult(m: Message): void {
     this.focusMessage = m.id
@@ -1624,16 +1677,23 @@ export class Store {
 
   /** What an agent showed with a message (or, without one, all of them). */
   get artifacts(): Artifact[] { return this.s.artifacts }
-  set artifacts(v: Artifact[]) { this.set('artifacts', v) }
+  set artifacts(v: Artifact[]) {
+    this.set('artifacts', v)
+    const paths = v.map((a) => a.path)
+    this.files.only(paths)
+    this.pictures.only(paths)
+  }
   artifactsOf(messageId: string): Artifact[] { return this.s.artifacts.filter((a) => a.messageId === messageId) }
 
+  private readonly files = new KeptFiles<Uint8Array>()
+  /** The pictures already drawn: scrolling back doesn't decode them again. */
+  readonly pictures = new KeptFiles<Picture>(PICTURES, weightOf)
   /** A file of the server's, signed in; pictures are kept while the app runs. */
-  private fetched = new Map<string, Uint8Array>()
   async fetch(path: string): Promise<Uint8Array> {
-    const kept = this.fetched.get(path)
+    const kept = this.files.get(path)
     if (kept) return kept
     const d = await this.link.fetch(path)
-    if (d.length < 8_000_000) this.fetched.set(path, d)
+    if (d.length < 8_000_000) this.files.put(path, d)
     return d
   }
 

@@ -339,6 +339,46 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
         expect(await older(before, elsewhere.id)).toStrictEqual({ messages: all.slice(8, 108), since: all[8]!.at })
         expect(await older(before, all[207]!.id)).toStrictEqual({ messages: [], since: before })
       })
+
+      // What a conversation asks as it opens where the person stopped (src/shared/reading-places.ts).
+      const reopen = async (since: number, through: string): Promise<unknown> =>
+        await answerRpc(chat, owner, 'olderMessages', { conversationId: 'general', before: since, reopening: true, through })
+
+      it('goes back up to 1,000 messages to where someone stopped, and past them only says that it is too far', async () => {
+        const all = roots(1102)
+        const first = await open()
+        const since = first.since?.general ?? 0
+        expect(since).toBe(all[1002]!.at)
+        await expect(reopen(since, all[2]!.id)).resolves.toStrictEqual({ messages: all.slice(2, 1002), since: all[2]!.at })
+        // Nothing comes, and what is further back is still there to ask for.
+        await expect(reopen(since, all[1]!.id)).resolves.toStrictEqual({ far: true, messages: [], since })
+        // Someone who comes for that message gets it, and so do the phone apps, which never say that they reopen.
+        await expect(older(since, all[1]!.id)).resolves.toStrictEqual({ messages: all.slice(1, 1002), since: all[1]!.at })
+        // One that is gone brings a page, as always.
+        await expect(reopen(since, 'gone')).resolves.toStrictEqual({ messages: all.slice(902, 1002), since: all[902]!.at })
+      })
+
+      it('counts the replies that would come too, but never refuses to reopen what one page brings', async () => {
+        const all = roots(301)
+        const replies = Array.from({ length: 900 }, (_, i) => post(`reply ${i}`, { author: scribe, threadId: all[200]!.id }))
+        // Asked from the message after that thread on: the thread is the last thing that would come.
+        const since = all[201]!.at
+        await open()
+        await expect(reopen(since, all[101]!.id)).resolves.toStrictEqual({ messages: [...all.slice(101, 201), ...replies], since: all[101]!.at })
+        await expect(reopen(since, all[100]!.id)).resolves.toStrictEqual({ far: true, messages: [], since })
+        const more = Array.from({ length: 200 }, (_, i) => post(`more ${i}`, { author: scribe, threadId: all[200]!.id }))
+        await admin.query('DELETE FROM messages')
+        await open()
+        await expect(reopen(since, all[101]!.id)).resolves.toStrictEqual({ messages: [...all.slice(101, 201), ...replies, ...more], since: all[101]!.at })
+      })
+
+      it('refuses to reopen for who does not read the conversation, and a request that is not one', async () => {
+        const all = roots(2)
+        const other = post('elsewhere', { conversationId: 'ops' })
+        await open()
+        await expect(answerRpc(chat, { id: 'peer' }, 'olderMessages', { conversationId: 'ops', before: other.at + 1, reopening: true, through: other.id })).rejects.toBeInstanceOf(Refusal)
+        await expect(answerRpc(chat, owner, 'olderMessages', { conversationId: 'general', before: all[1]!.at, reopening: 'yes', through: all[0]!.id })).rejects.toBeInstanceOf(Refusal)
+      })
     })
   })
 

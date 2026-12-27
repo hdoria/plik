@@ -6,7 +6,17 @@ export interface OlderPage {
   readonly conversationId: string
   readonly before: number
   readonly asked: number
+  /** Back to this message, for a page already here that is read again. */
+  readonly through?: string
 }
+
+/**
+ * How many messages from before a whole state a conversation not open in any tab keeps, replies too: keeping them is
+ * reading them again, with every new line, on mobile data. With more, all of them go, and come again when they are
+ * scrolled to. One open in a tab loses none, also under another screen: its screen is alive, with the place and the
+ * thread it was showing.
+ */
+const MOST_KEPT = 1000
 
 /**
  * The messages this person may read, and how far back each conversation goes here. What was asked for before a
@@ -24,7 +34,9 @@ export class History {
   private readonly left = new Map<string, number>()
   private readonly out = new Set<string>()
   private readonly direct = new Set<string>()
-  /** What changed since the snapshot, here or not. Null: deleted for good. */
+  /** The pages from before the snapshot that stayed: what changed in them while there was no line, nothing else says. */
+  private readonly kept = new Map<string, { readonly before: number; readonly from: number; readonly through: string; readonly ids: Set<string> }>()
+  /** What came or changed since the snapshot, here or not. Null: deleted for good. */
   private readonly changes = new Map<string, { readonly at: number; readonly message: Message | null }>()
   /** The latest summary of each thread since the snapshot, its first message here or not. */
   private readonly summaries = new Map<string, { readonly at: number; readonly text: string; readonly written: number }>()
@@ -44,7 +56,9 @@ export class History {
     this.index = new MessageIndex()
     this.cursors = new Map()
     this.complete = new Set()
+    this.kept.clear()
     this.forgetNews(Number.POSITIVE_INFINITY)
+    this.out.clear()
     this.floor = 0
     this.opened = ++this.clock
   }
@@ -57,13 +71,17 @@ export class History {
 
   /**
    * The snapshot takes the place of what is here. `keep`: what is here came from the server too, and the pages before
-   * the snapshot's stay. A conversation lost while it was on its way stays out.
+   * the snapshot's stay, but for the ones of a conversation with too many and not `openInTabs`. A conversation lost
+   * while it was on its way stays out.
    */
-  open(snap: Snapshot, asked: number, keep: boolean): void {
+  open(snap: Snapshot, asked: number, keep: boolean, openInTabs: ReadonlySet<string> = new Set()): void {
     this.forgetNews(asked)
     this.opened = ++this.clock
     this.floor = snap.summaryFloor
-    for (const c of snap.conversations) this.name(c)
+    for (const c of snap.conversations) {
+      if (!this.left.has(c.id)) this.out.delete(c.id) // lost before this was asked for: it is this person's again
+      this.name(c)
+    }
     const fresh = new Map<string, Message>()
     for (const old of snap.messages) {
       const m = this.asNow(old, asked)
@@ -73,13 +91,33 @@ export class History {
     const bounds = new Map(Object.entries(snap.since ?? {}))
     if (!snap.since) for (const m of snap.messages) bounds.set(m.conversationId, Math.min(bounds.get(m.conversationId) ?? Infinity, m.at))
     for (const id of this.out) bounds.delete(id)
-    if (keep) for (const m of this.messages.values()) if (!fresh.has(m.id) && m.at < (bounds.get(m.conversationId) ?? -Infinity)) fresh.set(m.id, this.visible(m))
+    const before = new Map<string, Message[]>()
+    if (keep) for (const m of this.messages.values()) {
+      if (fresh.has(m.id) || m.at >= (bounds.get(m.conversationId) ?? -Infinity)) continue
+      const there = before.get(m.conversationId)
+      if (there === undefined) before.set(m.conversationId, [m])
+      else there.push(m)
+    }
+    const dropped = new Set([...before].filter(([chat, there]) => there.length > MOST_KEPT && !openInTabs.has(chat)).map(([chat]) => chat))
+    const stayed = [...before].flatMap(([chat, there]) => (dropped.has(chat) ? [] : there.map((m) => this.visible(m))))
+    for (const m of stayed) fresh.set(m.id, m)
+    this.kept.clear()
+    for (const m of stayed) {
+      // A page is of messages outside threads, each with its thread.
+      const { at, id } = (m.threadId !== null && fresh.get(m.threadId)) || m
+      const page = this.kept.get(m.conversationId)
+      this.kept.set(m.conversationId, {
+        ids: (page?.ids ?? new Set<string>()).add(m.id),
+        before: Math.max(page?.before ?? 0, at + 1),
+        ...(page === undefined || at < page.from ? { from: at, through: id } : { from: page.from, through: page.through }),
+      })
+    }
     const complete = new Set(snap.since ? snap.conversations.map((c) => c.id).filter((id) => !bounds.has(id) && !this.gone(id)) : [])
     // Preserve previously loaded pages only with evidence that both continuous windows overlap.
     if (keep && snap.since) for (const m of snap.messages) {
       const chat = m.conversationId
       const start = bounds.get(chat)
-      if (start == null || m.at < start || !this.messages.has(m.id)) continue
+      if (start == null || m.at < start || !this.messages.has(m.id) || dropped.has(chat)) continue
       const prior = this.cursors.get(chat)
       if (this.complete.has(chat)) complete.add(chat)
       else if (prior != null && m.at >= prior) bounds.set(chat, Math.min(start, prior))
@@ -90,10 +128,7 @@ export class History {
   }
 
   private forgetNews(before: number): void {
-    for (const [id, at] of this.left) if (at < before) {
-      this.left.delete(id)
-      this.out.delete(id)
-    }
+    for (const [id, at] of this.left) if (at < before) this.left.delete(id)
     for (const [id, change] of this.changes) if (change.at < before) this.changes.delete(id)
     for (const [id, summary] of this.summaries) if (summary.at < before) this.summaries.delete(id)
     this.direct.clear()
@@ -116,6 +151,7 @@ export class History {
     this.out.add(conversationId)
     this.cursors.delete(conversationId)
     this.complete.delete(conversationId)
+    this.kept.delete(conversationId)
     for (const [id, change] of this.changes) if (change.message?.conversationId === conversationId) this.changes.delete(id)
     const lost = [...this.messages.values()].filter((m) => m.conversationId === conversationId).map((m) => m.id)
     this.index.remove(lost)
@@ -124,7 +160,9 @@ export class History {
 
   /** A message came. */
   heard(m: Message): void {
-    if (!this.gone(m.conversationId)) this.index.put(this.visible(m))
+    if (this.gone(m.conversationId)) return
+    this.changes.set(m.id, { at: ++this.clock, message: m })
+    this.index.put(this.visible(m))
   }
 
   /** A message changed. One from further back comes changed with its page. True when it is here. */
@@ -173,11 +211,47 @@ export class History {
     if (next !== 0 && next >= page.before) throw new Error('Invalid cursor')
     if (next === 0) this.complete.add(page.conversationId)
     else this.cursors.set(page.conversationId, next)
+    this.settle(page, messages, since)
+  }
+
+  /** The conversations with pages from before the snapshot, still to read again. */
+  get stale(): string[] { return [...this.kept.keys()] }
+
+  /** To read them again, from the last one. Null: they are as the server has them. */
+  again(conversationId: string): OlderPage | null {
+    const kept = this.kept.get(conversationId)
+    return kept === undefined ? null : { conversationId, before: kept.before, asked: ++this.clock, through: kept.through }
+  }
+
+  /** What is there now takes the place of what was. Where the conversation starts here doesn't change. Throws as `join`. */
+  renew(page: OlderPage, messages: readonly Message[], since: number | null): void {
+    if (since === null || since >= page.before) throw new Error('Invalid cursor')
+    const kept = this.kept.get(page.conversationId)
+    // Without the message it was to go back to, deleted meanwhile, the server brings only one more page.
+    this.settle(page, messages, since)
+    if (kept !== undefined && since > kept.from) this.kept.set(page.conversationId, { ...kept, before: since })
+    else this.kept.delete(page.conversationId)
+  }
+
+  /**
+   * A page as the server has it, back to `since`, but for what changed since it was asked for. What stayed from before
+   * the snapshot and isn't there was deleted for good; a thread whose first message isn't here is in no page that can be told.
+   * At `since` itself a server may leave out messages of that same moment, but a thread that came, came whole.
+   */
+  private settle(page: OlderPage, messages: readonly Message[], since: number | null): void {
+    const there = new Set(messages.map((m) => m.id))
+    const lost: string[] = []
+    if (since !== null) for (const id of this.kept.get(page.conversationId)?.ids ?? []) {
+      const m = this.messages.get(id)
+      if (m === undefined || there.has(id) || (this.changes.get(id)?.at ?? 0) > page.asked) continue
+      const start = m.threadId === null ? m : this.messages.get(m.threadId)
+      if (start !== undefined && start.at < page.before && (since === 0 || start.at > since || there.has(start.id))) lost.push(m.id)
+    }
     for (const old of messages) {
-      if (this.messages.has(old.id)) continue
       const m = this.asNow(old, page.asked)
       if (m !== null) this.index.put(this.visible(m))
     }
+    this.index.remove(lost)
   }
 
   /** One that was read, with what changed since it was asked for. Null: deleted for good. */

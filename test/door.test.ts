@@ -543,6 +543,41 @@ describe("one person's invite that asks for the code", () => {
     }
   );
 
+  it("says so before anything is asked where no code can go", async () => {
+    const door = await opened({ invite: [200, { ...own, noCode: true }] });
+    expect(door.view()).toMatchObject({
+      fields: [],
+      links: [{ do: "elsewhere" }],
+      text: "It asks for a code by email, and this server isn’t sending email. Ask whoever invited you for another invite.",
+      title: "This invite can’t be accepted right now",
+    });
+    expect(door.view()).not.toHaveProperty("go");
+    expect(asks()).toHaveLength(0);
+    // Opened again once email is back, it asks.
+    reply = server({ email: [200, asked], invite: [200, own] });
+    await door.openInvite(ORIGIN, CODE);
+    expect(door.view()).toMatchObject({ go: { do: "email" } });
+  });
+
+  it.each(["email", "code", "join"])(
+    "says so when email stops by the time of the %s",
+    async (what) => {
+      const door = await opened({
+        code: [200, { flow: PROVEN, join: { by: "Bia", role: "member" } }],
+        [what]: [503, { error: "no-email" }],
+      });
+      await door.act({ do: "email" });
+      await door.act({ code: "123456", do: "code" });
+      await door.act({ do: "join", person: "Duda Reis" });
+      expect(door.view()).toMatchObject({
+        fields: [],
+        title: "This invite can’t be accepted right now",
+      });
+      expect(door.view()).not.toHaveProperty("go");
+      expect(kept).toHaveLength(0);
+    }
+  );
+
   it("that stopped at the name says so with its own words", async () => {
     const door = await opened({
       code: [200, { flow: PROVEN, join: { by: "Bia", role: "member" } }],

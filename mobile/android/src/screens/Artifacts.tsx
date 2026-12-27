@@ -4,7 +4,7 @@ import { Image, type ImageContentFit } from 'expo-image';
 import { Directory, File, Paths } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Secrets } from '../app/Secrets';
-import { useStoreRef, type Store } from '../app/Store';
+import { useStoreRef, type Picture, type Store } from '../app/Store';
 import { type Artifact } from '../core/Models';
 import { parseURI } from '../core/URI';
 import { Icon, IconTile, Icons, type IconName } from '../ui/Design';
@@ -137,45 +137,6 @@ export function absolute(store: Store, link: string): string {
   }
 }
 
-/** A picture fetched: as a data URI for expo-image, and its size in pixels (null until known). */
-type Picture = { readonly uri: string; readonly width: number | null; readonly height: number | null };
-
-/** The pictures already drawn, while the app runs: scrolling back doesn't decode them again. */
-const Pictures = {
-  max: 48 * 1024 * 1024,
-  used: 0,
-  cache: new Map<string, Picture>(),
-
-  get(key: string): Picture | null {
-    const p = this.cache.get(key);
-    if (p === undefined) return null;
-    // The most recent last, as an LRU keeps it.
-    this.cache.delete(key);
-    this.cache.set(key, p);
-    return p;
-  },
-
-  put(key: string, p: Picture): void {
-    const old = this.cache.get(key);
-    if (old !== undefined) {
-      this.used -= sizeOf(old);
-      this.cache.delete(key);
-    }
-    this.cache.set(key, p);
-    this.used += sizeOf(p);
-    for (const [k, v] of this.cache) {
-      if (this.used <= this.max || k === key) break;
-      this.cache.delete(k);
-      this.used -= sizeOf(v);
-    }
-  },
-};
-
-/** What a picture weighs here: drawn, width × height × 4 (the Kotlin's ImageBitmap); its text until then. */
-function sizeOf(p: Picture): number {
-  return p.width != null && p.height != null ? p.width * p.height * 4 : p.uri.length;
-}
-
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 function base64(bytes: Uint8Array): string {
@@ -275,11 +236,11 @@ export function RemoteImage({
   const store = useStoreRef();
   const T = useTheme();
   const key = `${store.server.id}|${path}`;
-  const [shown, setShown] = useState<{ key: string; image: Picture | null; failed: boolean }>(() => ({ key, image: Pictures.get(key), failed: false }));
-  const current = shown.key === key ? shown : { key, image: Pictures.get(key), failed: false };
+  const [shown, setShown] = useState<{ key: string; image: Picture | null; failed: boolean }>(() => ({ key, image: store.pictures.get(path), failed: false }));
+  const current = shown.key === key ? shown : { key, image: store.pictures.get(path), failed: false };
 
   useEffect(() => {
-    const kept = Pictures.get(key);
+    const kept = store.pictures.get(path);
     setShown({ key, image: kept, failed: false });
     if (kept != null) return;
     let live = true;
@@ -292,7 +253,7 @@ export function RemoteImage({
       }
       if (!live) return;
       if (p != null) {
-        Pictures.put(key, p);
+        store.pictures.put(path, p);
         setShown({ key, image: p, failed: false });
       } else setShown({ key, image: null, failed: true });
     })();
@@ -324,7 +285,7 @@ export function RemoteImage({
           const { width, height } = e.source;
           if (width > 0 && height > 0 && (width !== image.width || height !== image.height)) {
             const next = { ...image, width, height };
-            Pictures.put(key, next);
+            store.pictures.put(path, next);
             setShown({ key, image: next, failed: false });
           }
         }}

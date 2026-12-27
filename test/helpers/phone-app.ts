@@ -110,6 +110,8 @@ export interface PhoneMessage {
   /** A routine's request whose run found nothing new. */
   noNews: boolean;
   text: string;
+  /** The first message of its thread, for a reply. */
+  threadId: string | null;
 }
 
 /** A memory of an agent, as the app read it. */
@@ -335,6 +337,8 @@ export interface PhoneStore {
   language: string | null;
   leftStep: (step: string, later?: boolean) => Promise<void>;
   library: { active: readonly PhoneSkill[]; standing: string };
+  /** Brings the page before what is here. */
+  loadOlder: (conversationId: string) => Promise<boolean>;
   managesAgents: boolean;
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;

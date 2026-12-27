@@ -14,7 +14,7 @@ O convite de uma pessoa continua à parte. Nas instalações que enviam e-mail e
 - **Suspender, remover ou sair também desliga o link.** Quem saiu pode ter o link e voltaria com outro e-mail. A tela diz por que ele foi desligado, e quem quiser cria outro.
 - **Quem já entrou continua**, qualquer que seja o fim do link.
 - **Uma restauração desliga o link**, como faz com os convites: a cópia não sabe se ele foi desligado depois dela.
-- **Sem envio de e-mail não há link.** A opção não aparece, e a tela diz a quem administra o que falta.
+- **Sem envio de e-mail não há link.** A opção não aparece, e a tela diz a quem administra o que falta. Um link feito antes de o envio parar [espera ele voltar](0013-entrada-por-e-mail.md#o-link-de-um-convite): ninguém entra por ele, e a lista o mostra parado.
 
 ## Uma tabela própria
 

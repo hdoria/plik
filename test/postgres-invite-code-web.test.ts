@@ -29,6 +29,7 @@ const SITE = "https://popos.example.com";
 const STOPPED = "Este convite não vale mais";
 const NOT_YOURS =
   "Se esse endereço não for o seu, peça outro convite a quem te chamou.";
+const WAITS = "Este convite não pode ser aceito agora";
 const OLDER_APP =
   "Este link confirma seu e-mail antes de você entrar. Abra-o no navegador.";
 
@@ -54,13 +55,30 @@ const settings = () => ({
   TUCANO_URL: `${SITE}/`,
 });
 
-async function enter(): Promise<void> {
+// A browser with the owner in it.
+async function signedIn(): Promise<Page> {
   const link = /\S+pair\S*|^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "";
-  const context = await browser.newContext({ serviceWorkers: "block" });
+  const context = await browser.newContext({
+    locale: "pt-BR",
+    serviceWorkers: "block",
+  });
   const page = await context.newPage();
   await page.goto(link.replace(SITE, server.url));
   await page.locator("form button").first().click();
   await page.waitForURL(`${server.url}/`);
+  return page;
+}
+
+// On the page with the invites.
+async function deskOf(): Promise<Page> {
+  const page = await signedIn();
+  await page.getByRole("button", { name: "Pessoas e papéis" }).click();
+  return page;
+}
+
+async function enter(): Promise<void> {
+  const page = await signedIn();
+  const context = page.context();
   const cookies = await context.cookies(server.url);
   await context.close();
   owner = await openPage(server.url, {
@@ -110,6 +128,28 @@ async function shoot(page: Page, name: string): Promise<void> {
   expect({ fits, name }).toStrictEqual({ fits: true, name });
   if (SHOTS !== "") {
     await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+  }
+}
+
+// On a computer and on a phone, in the light and in the dark.
+async function shootAll(
+  page: Page,
+  name: string,
+  ready: () => Promise<void>
+): Promise<void> {
+  for (const width of [1280, 390]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one page
+      await page.setViewportSize({ height: 860, width });
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one page
+      await page.emulateMedia({ colorScheme });
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one page
+      await ready();
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one page
+      await page.waitForTimeout(300);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one page
+      await shoot(page, `${name}-${width}-${colorScheme}`);
+    }
   }
 }
 
@@ -196,6 +236,8 @@ describe.skipIf(!builtServerReady)("one person's invite", () => {
         .getByRole("link", { name: "Abrir no app" })
         .getAttribute("href");
       expect(parsePairing(app ?? "")).toMatchObject({ invite: made.code });
+      // On a phone too: "este aparelho", and never "este computador".
+      await expect(main.textContent()).resolves.toContain("neste aparelho?");
       // Opening it asked for nothing.
       expect(codesTo(made.email)).toHaveLength(0);
       await shoot(page, "invite-start");
@@ -485,26 +527,176 @@ describe.skipIf(!builtServerReady)("one person's invite", () => {
     }
   });
 
+  it("waits while the server sends no email, and comes back with it", async () => {
+    const made = await invited("Iris");
+    const over = await invited();
+    await owner.call("revokeInvite", { id: over.id });
+    const many = await owner.call<{ code: string }>("createSharedInvite", {});
+    secrets.push(many.code);
+    const before = await written();
+    owner.close();
+    await server.stop();
+    await server.start({ TUCANO_URL: `${SITE}/` });
+
+    // The page says so, with nothing of who made it or whom it is for.
+    const page = await newPage(390);
+    for (const code of [made.code, many.code]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one page
+      const opened = await page.goto(at(code));
+      expect(opened?.status()).toBe(200);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one page
+      await page.getByRole("heading", { name: WAITS }).waitFor();
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one page
+      const said = await page.locator("main").textContent();
+      expect(said).toContain("Peça outro convite a quem te chamou.");
+      expect(said).not.toMatch(/Iris|Ana Prado|@/u);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one page
+      await expect(page.locator("form").count()).resolves.toBe(0);
+    }
+    await shootAll(page, "no-code-page", async () => {
+      await page.goto(at(made.code));
+    });
+    // One that is over reads as one that never was.
+    const texts: (string | null)[] = [];
+    for (const code of [over.code, "x".repeat(43)]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one page
+      const opened = await page.goto(at(code));
+      expect(opened?.status()).toBe(410);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one page
+      texts.push(await page.locator("main").textContent());
+    }
+    expect(texts[0]).toBe(texts[1]);
+
+    // Whatever asks to come in by it.
+    const door = new Door({
+      canKeep: () => true,
+      changed: () => {},
+      door: (origin) =>
+        new ServerDoor(origin, { name: "Mac", platform: "macos" }),
+      keep: async () => {
+        await Promise.reject(new Error("nobody came in"));
+      },
+      lang: () => "pt",
+      server: () => {},
+    });
+    await door.openInvite(server.url, made.code);
+    expect(door.view()).toMatchObject({ fields: [], title: WAITS });
+    expect(door.view()).not.toHaveProperty("go");
+    const read = await fetch(`${at(made.code)}&lang=pt`, {
+      headers: { accept: "application/json" },
+    });
+    await expect(read.json()).resolves.toMatchObject({
+      codeTo: "p•••@example.com",
+      noCode: true,
+    });
+    await expect(
+      post("sign-in", { do: "email", invite: made.code, lang: "pt" })
+    ).resolves.toStrictEqual({ said: { error: "no-email" }, status: 503 });
+    const joined = await post("join", {
+      code: made.code,
+      lang: "pt",
+      name: "Iris Lima",
+    });
+    expect(joined.status).toBe(400);
+    expect(JSON.stringify(joined.said)).toContain(WAITS);
+    for (const what of ["join", "sign-in"]) {
+      // The form of a page opened before.
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one after another
+      const form = await fetch(`${server.url}/${what}`, {
+        body: new URLSearchParams({
+          code: made.code,
+          do: "email",
+          invite: made.code,
+          lang: "pt",
+          name: "Iris Lima",
+        }),
+        headers: { origin: server.url },
+        method: "POST",
+        redirect: "manual",
+      });
+      expect(form.status).toBe(303);
+      expect(form.headers.get("location")).toContain(`?invite=${made.code}`);
+    }
+    await expect(written()).resolves.toStrictEqual(before);
+
+    // The list of whoever invites says which need another link, and one made
+    // now asks for the name alone.
+    const desk = await deskOf();
+    const row = desk.locator(".people-roles__invite", {
+      hasText: made.email,
+    });
+    await row.getByText("Precisa de outro link").waitFor();
+    await desk
+      .locator('[data-testid="shared-invite"]')
+      .getByText("Este servidor não está enviando e-mail")
+      .waitFor();
+    await shootAll(desk, "list", async () => {
+      await row.scrollIntoViewIfNeeded();
+    });
+    await enter();
+    const other = await invited("Lia");
+    await page.goto(at(other.code));
+    await page.locator("#name").fill("Lia Lima");
+    await page.keyboard.press("Enter");
+    await page.waitForURL(`${server.url}/`);
+    await expect(
+      rowsOf("SELECT role FROM people WHERE name = 'Lia Lima'")
+    ).resolves.toStrictEqual([{ role: "member" }]);
+
+    // The link for several people, once it is late, reads as any that stopped.
+    await rowsOf("UPDATE shared_invites SET created_at = 0, expires_at = 1");
+    const late = await page.goto(at(many.code));
+    expect(late?.status()).toBe(410);
+    await expect(page.getByText(WAITS).count()).resolves.toBe(0);
+
+    // Email is back: so is the same invite.
+    owner.close();
+    await desk.context().close();
+    await server.stop();
+    await server.start(settings());
+    const back = await newPage(390);
+    await toName(back, made);
+    await back.locator("#name").fill("Iris Lima");
+    await back.keyboard.press("Enter");
+    await back.waitForURL(`${server.url}/`);
+    await expect(hereAs("Iris Lima")).resolves.toStrictEqual([
+      { email: made.email, role: "member" },
+    ]);
+  }, 300_000);
+});
+
+describe.skipIf(!builtServerReady)("where email was never sent", () => {
+  beforeAll(async () => {
+    server = await builtServer("Horta");
+    server.command("owner", "Ana Prado");
+    await server.start({ TUCANO_URL: `${SITE}/` });
+    await withoutFirstSetup(server.admin);
+    browser = await chromium.launch();
+    await enter();
+  }, 300_000);
+
+  afterAll(async () => {
+    owner?.close();
+    await browser?.close();
+    await server?.clean();
+  }, LATE);
+
   it(
-    "asks for the name alone once the server sends no email",
+    "an invite from before the update still asks for the name alone",
     async () => {
-      const made = await invited("Iris");
+      const made = await invited("Noa");
+      await rowsOf("UPDATE invites SET needs_code = NULL");
       owner.close();
       await server.stop();
       await server.start({ TUCANO_URL: `${SITE}/` });
-      const answer = await fetch(at(made.code), {
-        headers: { accept: "application/json" },
-      });
-      await expect(answer.json()).resolves.not.toHaveProperty("codeTo");
       const page = await newPage();
       await page.goto(at(made.code));
-      await page.locator("#name").fill("Iris Lima");
+      await page.locator("#name").fill("Noa Lima");
       await page.keyboard.press("Enter");
       await page.waitForURL(`${server.url}/`);
-      const here = await rowsOf(
-        "SELECT role FROM people WHERE name = 'Iris Lima'"
-      );
-      expect(here).toStrictEqual([{ role: "member" }]);
+      await expect(
+        rowsOf("SELECT role FROM people WHERE name = 'Noa Lima'")
+      ).resolves.toStrictEqual([{ role: "member" }]);
     },
     LATE
   );

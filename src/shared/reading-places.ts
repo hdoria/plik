@@ -9,3 +9,9 @@ export const READING_PLACES = {
   end: ".reading",
   start: "popos.places.",
 } as const;
+
+// The most messages, replies included, that a conversation brings to open where
+// the person stopped. Past them it opens at its end, as on a first visit: with
+// 10,000 it took several times as long to open (#821). A single page is never
+// too many, for scrolling up brings it too.
+export const REOPEN_MOST = 1000;

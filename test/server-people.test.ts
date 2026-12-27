@@ -228,6 +228,13 @@ describe('the invite page', () => {
     expect(blank).toContain('(opcional)')
   })
 
+  it('asks about the app on this device, a phone or a computer, in every language it speaks', () => {
+    const [pt, en, tr] = (['pt', 'en', 'tr'] as const).map((lang) => page(lang, { appLink: 'x://y' }))
+    expect(pt).toContain(`Tem o ${PRODUCT.displayName} neste aparelho?`)
+    expect(en).toContain(`Have ${PRODUCT.displayName} on this device?`)
+    expect(tr).toContain(`Bu cihazda ${PRODUCT.displayName} var mı?`)
+  })
+
   it("leads to the company's sign-in with the code and the language, only where there is one", () => {
     expect(page('pt', { company: true })).toContain('href="./sign-in/company?invite=k7Qm&amp;lang=pt">Entrar com a conta da empresa</a>')
     expect(page('en', { company: true, code: 'a"&b' })).toContain('href="./sign-in/company?invite=a%22%26b&amp;lang=en"')

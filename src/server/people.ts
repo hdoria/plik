@@ -267,7 +267,7 @@ export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owne
     (live && people ? `<div class="list"><span class="kick">${esc(L('server.people.alreadyHere'))}</span>${people}</div>` : '') +
     (live && agents ? `<div class="list"><span class="kick">${esc(L('server.people.theAgents', { leve }))}</span>${agents}</div>` : '') +
     '</section>'
-  // Someone on a computer may have the app: its link opens there, and the app asks before it connects.
+  // Whoever opens it may have the app there: its link opens it, and the app asks before it connects.
   const app = o.appLink === undefined ? '' : `<p class="app">${esc(L('server.people.haveApp', { product }))} <a href="${esc(o.appLink)}">${esc(L('server.people.openInApp'))}</a></p>`
   const company = o.company === true
     ? `<div class="go"><a class="company" href="${esc(`./sign-in/company?invite=${encodeURIComponent(o.code)}&lang=${o.lang}`)}">${esc(L('shared.signIn.company'))}</a><span>${esc(L('server.people.companyHint'))}</span></div>`

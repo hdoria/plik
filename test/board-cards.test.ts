@@ -22,8 +22,13 @@ const input = (messages: Message[], o: Partial<BoardInput> = {}): BoardInput => 
 const approval = (id: string, createdAt: number): Approval => ({
   id, createdAt, hash: id, agentId: 'theo', conversationId: 'dados', messageId: id, connectorId: 'tracker', connectorName: 'Tracker', tool: 'close', args: {}, why: '', highRisk: false, state: 'pending', expiresAt: NOW + 60 * MIN
 })
+const question = (id: string, createdAt: number): Inbox['questions'][number] => ({
+  id, createdAt, agentId: 'nina', conversationId: 'cont', text: 'Posto?', askedTo: 'ana', requestedBy: 'ana', state: 'open', deadlineAt: NOW + 60 * MIN
+})
 const partReply = (to: string, id: string, at: number, a: Approval | undefined): Message =>
   reply(to === 'theo' ? 'dados' : 'cont', to, at, { handed: id, ...(a ? { status: 'waiting_approval', approvalId: a.id } : { status: 'working' }) }, { threadId: id === 'd1' ? 'root1' : 'root2' })
+// The request of each card, and the reply its answer goes to.
+const asks = (cards: ReturnType<typeof boardCards>): unknown[] => cards.flatMap((c) => (c.ask ? [{ ask: c.ask.id, reply: c.last?.id, state: c.state }] : []))
 const asked = (tasks: ReturnType<typeof tasksOf>): (string | undefined)[] => tasks.map((t) => t.asking?.last?.run?.approvalId)
 
 describe('the board’s cards', () => {
@@ -230,10 +235,64 @@ describe('one task, one card', () => {
     expect(asked(tasksOf(parts(undefined, undefined), both))).toStrictEqual([undefined])
   })
 
+  it('asks next what a part open by itself shows, and only next', () => {
+    const cards = parts(approval('theo', NOW - 20 * MIN), approval('nina', NOW - 10 * MIN))
+    const nina = cards.find((c) => c.agentId === 'nina')
+    expect(asked(tasksOf(cards, [], nina))).toStrictEqual(['nina'])
+    expect(asked(tasksOf(cards, tasksOf(cards), nina))).toStrictEqual(['theo'])
+  })
+
+  it('a part open by itself goes on asking what it shows once its task leaves the board', () => {
+    const { msgs, d } = split()
+    const nina = partReply('nina', 'd2', NOW - 40 * MIN, approval('nina', NOW - 10 * MIN))
+    // Nina handed a part of hers to Theo, who asked before her.
+    const theo = partReply('theo', 'd3', NOW - 30 * MIN, approval('theo', NOW - 20 * MIN))
+    const delegations = [d('d2', 'nina', 'open'), { ...d('d3', 'theo', 'open'), originMessageId: nina.id }]
+    const cards = (messages: Message[]): ReturnType<typeof boardCards> =>
+      boardCards(input(messages, { delegations, inbox: { approvals: [approval('nina', NOW - 10 * MIN), approval('theo', NOW - 20 * MIN)], questions: [] } }), NOW)
+    const whole = cards([...msgs, nina, theo])
+    const page = tasksOf(whole)
+    const opened = whole.find((c) => c.agentId === 'nina')
+    expect(asked(page)).toStrictEqual(['theo'])
+    expect(asked(tasksOf(whole, page, opened))).toStrictEqual(['theo'])
+    expect(asked(tasksOf(cards([nina, theo]), page, opened))).toStrictEqual(['nina'])
+  })
+
   it('a part that asks again once answered waits its turn', () => {
     const page = tasksOf(parts(approval('theo', NOW - 20 * MIN), approval('nina', NOW - 10 * MIN)))
     expect(asked(page)).toStrictEqual(['theo'])
     expect(asked(tasksOf(parts(approval('theo again', NOW - 5 * MIN), approval('nina', NOW - 10 * MIN)), page))).toStrictEqual(['nina'])
+  })
+
+  // Nina's part, with two replies that wait on someone: one above the other in the conversation.
+  describe.each(['approval', 'question'] as const)('two replies of one part that wait: %s', (kind) => {
+    const { msgs, d } = split()
+    const waits = (id: string, at: number): Message => ({
+      ...reply('cont', 'nina', at, { handed: 'd2', ...(kind === 'approval' ? { status: 'waiting_approval', approvalId: id } : { status: 'waiting_input', question: 'Posto?' }) }, { threadId: 'root2' }),
+      id
+    })
+    const replies = [waits('above', NOW - 50 * MIN), waits('below', NOW - 40 * MIN)]
+    // `mine`: when each one that waits on me was asked. The other waits on someone else.
+    const cards = (mine: Record<string, number>, shown?: ReturnType<typeof boardCards>): ReturnType<typeof boardCards> => {
+      const all = Object.entries(mine)
+      const inbox: Inbox = kind === 'approval' ? { approvals: all.map((a) => approval(...a)), questions: [] } : { approvals: [], questions: all.map((q) => question(...q)) }
+      return boardCards(input([...msgs, ...replies], { delegations: [d('d2', 'nina', 'open')], inbox }), NOW, shown)
+    }
+    const only = (id: string): unknown[] => [{ ask: id, reply: id, state: kind }]
+
+    it.each([{ asked: 'before', at: NOW - 20 * MIN }, { asked: 'after', at: NOW - 5 * MIN }])('go on asking what is shown when the one above, asked $asked it, comes to me', ({ at }) => {
+      const page = cards({ below: NOW - 10 * MIN })
+      expect(asks(page)).toStrictEqual(only('below'))
+      const both = cards({ above: at, below: NOW - 10 * MIN }, page)
+      expect(asks(both)).toStrictEqual(only('below'))
+      expect(asks(cards({ above: at }, both))).toStrictEqual(only('above'))
+      expect(asks(cards({}, both))).toStrictEqual([])
+    })
+
+    it('ask what was asked first when nothing is shown, wherever it is in the conversation', () => {
+      expect(asks(cards({ above: NOW - 10 * MIN, below: NOW - 20 * MIN }))).toStrictEqual(only('below'))
+      expect(asks(cards({ above: NOW - 20 * MIN, below: NOW - 10 * MIN }))).toStrictEqual(only('above'))
+    })
   })
 
   it('while the parts run, the task is in Fazendo and its crew is who is on it now', () => {

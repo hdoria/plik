@@ -145,6 +145,8 @@ export interface PendingInvite {
   email?: string
   // Only when this server was asked to email it.
   mail?: InviteMail
+  // It asks for a code this server can't send now, so whoever it is for needs another link.
+  needsAnother?: true
   about: string
   createdBy: string
   createdAt: number

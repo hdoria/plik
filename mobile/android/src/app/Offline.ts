@@ -191,6 +191,7 @@ export class Offline {
     } catch { /* The conversation opens at its end. */ }
     try { this.remove('places') } catch { /* Nothing more to do with this disk. */ }
   }
+  get hasCopy(): boolean { return this.file('recent').exists }
   recent(): Snapshot | null {
     try {
       const file = this.file('recent')

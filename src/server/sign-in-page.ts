@@ -29,6 +29,8 @@ export type SignInStep =
       step: "join";
     }
   | { email: string; resendIn: number; step: "code" }
+  // The link asks for a code, and this server sends no email now.
+  | { step: "no-code" }
   | { step: "no-email" };
 
 export interface SignInPage {
@@ -226,7 +228,7 @@ const invitedTitle = ({ by = "" }: InviteInfo, product: string): string =>
     ? L("shared.invite.youWereInvited", { product })
     : L("shared.invite.byInvitedYou", { by });
 
-// Someone on a computer may have the app, as on the page of any invite.
+// Whoever opens it may have the app there, as on the page of any invite.
 const appNote = ({ brand, link }: SignInPage): string =>
   link?.app === undefined
     ? ""
@@ -263,8 +265,29 @@ function inviteSaid(
   };
 }
 
+// A link that asks for a code while none can go: nothing of who made it or whom it
+// is for. The company's account proves an address without one, so it still takes
+// one person's invite.
+function noCodeSaid(page: SignInPage): Said {
+  if (page.company === true && page.link?.own === true) {
+    return {
+      inner: companyLink(page, true),
+      text: L("shared.invite.noCodeCompany"),
+      title: L("shared.invite.youWereInvited", { product: page.brand.name }),
+    };
+  }
+  return {
+    inner: "",
+    text: L("shared.invite.noCodeText"),
+    title: L("shared.invite.noCodeTitle"),
+  };
+}
+
 function said(page: SignInPage, step: SignInStep): Said {
   const product = page.brand.name;
+  if (step.step === "no-code") {
+    return noCodeSaid(page);
+  }
   if (step.step === "dead") {
     return {
       inner: deadInner(page),

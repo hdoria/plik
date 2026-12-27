@@ -279,14 +279,17 @@ export async function signInDoorPage(
 
 // GET /?invite= with the code of a link that asks for a code by email first.
 // Opening it spends nothing, and every step of coming in by it stays at this
-// address.
+// address. `isOpen`: whether the link still lets someone in, which is all there is
+// to say where its code can't go out.
 export async function linkPage(
   v: Visit & { link: OpenedLink },
-  picked: string | null
+  picked: string | null,
+  isOpen: boolean
 ): Promise<void> {
   const secret = cookie(v.req, "signin");
   const flow = await v.door.emails?.flow(secret);
-  const step = await stepOf(v, secret, flow);
+  const without: SignInStep = { step: isOpen ? "no-code" : "dead" };
+  const step = v.door.emails ? await stepOf(v, secret, flow) : without;
   show(v, v.door.langOf(v.req, picked), step, { status: 200 });
 }
 
@@ -329,7 +332,7 @@ interface Posted extends Visit {
 
 // ---------- a browser's forms ----------
 
-const here = ({ lang, link }: Posted): string =>
+const here = ({ lang, link }: Pick<Posted, "lang" | "link">): string =>
   `./?${link === undefined ? "" : `invite=${encodeURIComponent(link.code)}&`}lang=${lang}`;
 
 async function atEmail(
@@ -673,7 +676,10 @@ export async function signInPost(v: Visit): Promise<void> {
   const { invite = "" } = fields;
   const { emails } = v.door;
   if (!emails) {
-    if (isForm) {
+    if (isForm && invite !== "") {
+      // Its page says what became of it.
+      back(v.res, here({ lang, link: { code: invite, own: true } }));
+    } else if (isForm) {
       show(v, lang, { step: "no-email" }, { status: 503 });
     } else {
       json(v.res, 503, { error: "no-email" });

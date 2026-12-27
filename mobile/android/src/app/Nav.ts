@@ -119,6 +119,11 @@ export class Nav {
     return this._stacks
   }
 
+  /** The conversations with a screen in any tab, shown or not: every screen in a stack is alive, a thread's too. */
+  get conversations(): ReadonlySet<string> {
+    return new Set(this._stacks.flat().flatMap(({ route }) => (route.kind === 'chat' ? [route.id] : route.kind === 'thread' ? [route.conversationId] : [])))
+  }
+
   get current(): readonly Entry[] {
     return this._stacks[this._tab]
   }

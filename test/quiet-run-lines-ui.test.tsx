@@ -68,9 +68,9 @@ vi.mock(import("open-bot-avatar/dom"), () => ({
 }));
 
 let state: State;
-const loadOlder = vi.fn<(id: string, through?: string) => Promise<boolean>>(
-  async () => await Promise.resolve(true)
-);
+const loadOlder = vi.fn<
+  (id: string, through?: string, reopening?: boolean) => Promise<boolean>
+>(async () => await Promise.resolve(true));
 vi.mock(import("../src/renderer/src/store"), async (original) => ({
   ...(await original()),
   getState: () => state,
@@ -388,7 +388,7 @@ describe("the line of a routine's runs with nothing new, on the screen", () => {
     );
     const end = slowPage();
     await render([d], { older: true });
-    expect(loadOlder).toHaveBeenCalledWith(garden.id, "b");
+    expect(loadOlder).toHaveBeenCalledWith(garden.id, "b", true);
     // The page came with an earlier run of the same line too.
     await render([a, b, c, d], { older: true });
     await end();

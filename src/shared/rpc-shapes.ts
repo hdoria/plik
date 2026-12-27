@@ -33,7 +33,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   leaveCall: { callId: 's', entry: 's' },
   declineCall: { callId: 's' },
   typing: { conversationId: 's', threadId: 's?', opened: 'b?' },
-  olderMessages: { conversationId: 's', before: 'n', through: 's?' },
+  olderMessages: { conversationId: 's', before: 'n', through: 's?', reopening: 'b?' },
   threadMessages: { rootId: 's' },
   runSteps: { ids: 'S' },
   stepOutput: { messageId: 's', stepId: 's' },

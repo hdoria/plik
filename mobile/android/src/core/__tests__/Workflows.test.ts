@@ -107,7 +107,7 @@ test('reopening an old thread keeps the cursor at 101, with no holes or duplicat
   await store.reload()
   expect(store.timeline('c').map((m) => m.id)).toEqual(rows.map((m) => m.id))
   expect(store.thread('m1').map((m) => m.id)).toEqual(['reply'])
-  expect(pages).toBe(1)
+  expect(pages).toBe(2) // the page that stayed is read again, for what changed there with no line
   expect(store.wholeHistory.has('c')).toBe(true)
 })
 

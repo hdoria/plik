@@ -17,7 +17,7 @@ import { openSite } from "../src/server/open-site";
 import { askedFrom, emailText, emailWriter } from "../src/server/sign-in-email";
 import { signInPage } from "../src/server/sign-in-page";
 import type { SignInPage, SignInStep } from "../src/server/sign-in-page";
-import { inLang, LANGS } from "../src/shared/lang";
+import { inLang, L, LANGS } from "../src/shared/lang";
 import {
   maskedEmail,
   signInEmail,
@@ -337,6 +337,34 @@ describe("the page", () => {
     expect(ways({ company: true })).toBe(1);
     expect(ways({ company: false })).toBe(0);
   });
+
+  it.each(LANGS)(
+    "says that the invite waits where no code can go, and nothing else of it (%s)",
+    (lang) => {
+      const link = { app: "popos://x", by: "Bia", code: "um-convite" };
+      const words = (more: Partial<SignInPage>): string => {
+        const document = page({ step: "no-code" }, { lang, ...more });
+        expect(document.querySelector("form")).toBeNull();
+        return document.querySelector("main")?.textContent ?? "";
+      };
+      const own = words({ link: { ...link, own: true } });
+      expect(own).toContain(inLang(lang, () => L("shared.invite.noCodeTitle")));
+      expect(own).not.toContain("Bia");
+      // The link for several people takes no account of the company's.
+      const many = { company: true, link: { ...link, own: false } };
+      expect(words(many)).toBe(own);
+      const company = page(
+        { step: "no-code" },
+        { company: true, lang, link: { ...link, own: true } }
+      );
+      expect(company.querySelector("a.go")?.getAttribute("href")).toBe(
+        `./sign-in/company?invite=um-convite&lang=${lang}`
+      );
+      expect(company.querySelector("main")?.textContent).toContain(
+        inLang(lang, () => L("shared.invite.noCodeCompany"))
+      );
+    }
+  );
 
   it("asks for no email on a server that sends none, and says how to come in", () => {
     const document = page({ step: "no-email" });

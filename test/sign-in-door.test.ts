@@ -84,7 +84,7 @@ const server = createServer((req, res) => {
   const code = new URL(req.url ?? "/", "http://x").searchParams.get("invite");
   void (code === null
     ? signInDoorPage(visit, null, false)
-    : linkPage({ ...visit, link: { code, own: false } }, null));
+    : linkPage({ ...visit, link: { code, own: false } }, null, true));
 });
 let origin = "";
 // Whoever is signed in on the browser that asks.

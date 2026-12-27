@@ -17608,7 +17608,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 9
+      "count": 8
     },
     "typescript/promise-function-async": {
       "count": 2
@@ -18875,7 +18875,7 @@
   },
   "src/renderer/src/components/MessageMenu.tsx": {
     "curly": {
-      "count": 10
+      "count": 9
     },
     "import/consistent-type-specifier-style": {
       "count": 4
@@ -20764,7 +20764,7 @@
       "count": 9
     },
     "no-void": {
-      "count": 8
+      "count": 7
     },
     "prefer-arrow-callback": {
       "count": 2
@@ -26872,7 +26872,7 @@
       "count": 7
     },
     "curly": {
-      "count": 213
+      "count": 212
     },
     "default-case": {
       "count": 1
@@ -30175,7 +30175,7 @@
       "count": 3
     },
     "no-inline-comments": {
-      "count": 257
+      "count": 256
     },
     "typescript/consistent-type-definitions": {
       "count": 5

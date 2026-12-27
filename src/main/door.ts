@@ -131,7 +131,11 @@ export class Door {
         ...(codeTo === undefined ? {} : { codeTo }),
         ...(joinsAs === undefined ? {} : { joinsAs }),
       };
-      this.#go({ at: "email", email: "" });
+      if (invite.noCode) {
+        this.#withoutEmail();
+      } else {
+        this.#go({ at: "email", email: "" });
+      }
     } else if (typeof invite === "object") {
       this.#server = { door };
       this.#toJoin(invite, { code });
@@ -181,7 +185,7 @@ export class Door {
     }
     this.#server = { door, name: hello.name };
     if (!hello.email) {
-      this.#go({ at: "no-email" });
+      this.#withoutEmail();
     }
     return hello.email;
   }
@@ -226,7 +230,7 @@ export class Door {
         resendAt: Date.now() + asked.resendIn * 1000,
       });
     } else if (asked.status === "no-email") {
-      this.#go({ at: "no-email" });
+      this.#withoutEmail();
     } else if (asked.status === "closed") {
       this.#stopped(email);
     } else if (asked.status === "limited") {
@@ -237,6 +241,12 @@ export class Door {
       this.#error =
         asked.status === "bad-email" ? L("shared.signIn.badEmail") : noAnswer();
     }
+  }
+
+  // The server sends no email: nobody signs in by it, and a link that asks for a
+  // code waits.
+  #withoutEmail(): void {
+    this.#go({ at: this.#link === undefined ? "no-email" : "no-code" });
   }
 
   // The link they came by lets nobody in anymore. Someone who has an account
@@ -270,6 +280,8 @@ export class Door {
       this.#toJoin(used.invite, { flow: used.flow });
     } else if (used.status === "closed") {
       this.#stopped(step.email);
+    } else if (used.status === "no-email") {
+      this.#withoutEmail();
     } else if (used.status === "unreachable") {
       this.#error = noAnswer();
     } else if (used.status === "wrong" && used.left > 0) {
@@ -315,6 +327,8 @@ export class Door {
       );
     } else if (joined.status === "closed") {
       this.#stopped("");
+    } else if (joined.status === "no-email") {
+      this.#withoutEmail();
     } else {
       this.#error =
         joined.status === "refused"
