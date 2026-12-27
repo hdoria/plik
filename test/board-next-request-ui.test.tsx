@@ -327,6 +327,14 @@ const write = async (el: HTMLInputElement, text: string): Promise<void> => {
   });
 };
 
+// Not every browser takes the focus from a button that is off for a moment, and
+// none leaves it on one that is gone.
+const stayOn = async (el: Element | undefined): Promise<void> => {
+  if (el?.isConnected === true) {
+    await focus(el);
+  }
+};
+
 interface Asks {
   agent?: Partial<Agent>;
   approvals?: Approval[];
@@ -417,6 +425,7 @@ beforeEach(() => {
   root = createRoot(document.querySelector("#root")!);
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await focus(undefined);
   await act(async () => {
     root.unmount();
@@ -466,6 +475,22 @@ describe("The next request of the task", () => {
     });
     expect(panel().querySelector("[data-approval='two']")).not.toBeNull();
     expect(panel().textContent).not.toContain(failed);
+  });
+
+  it("is not approved by whoever was holding to approve the one before", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await open(calls({ highRisk: true }));
+    await focus(button(L("ui.conversation.holdToApproveHighRiskAction")));
+    await press("Enter");
+    // Answered somewhere else.
+    await change(() => {
+      settle("one");
+    });
+    expect(panel().querySelector("[data-approval='two']")).not.toBeNull();
+    await change(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(told).not.toHaveBeenCalled();
   });
 
   it("has nothing chosen of the question before", async () => {
@@ -570,9 +595,7 @@ describe.each(ANSWERS)("The keyboard on $what", ({ asks, at, before }) => {
     await focus(pressed);
     await press("Enter");
     await change(noop);
-    // It was off while the answer was on its way, and not every browser takes the
-    // focus from it for that. Only once it is gone does it keep nothing.
-    await focus(pressed);
+    await stayOn(pressed);
     await press("Enter", { repeat: true });
     await change(noop);
     expect(answered()).toStrictEqual(["one"]);
@@ -617,6 +640,29 @@ describe("Where the keyboard is", () => {
     expect(active().className).toContain("bd-box");
   });
 
+  it("is nowhere once the last answer that took its time is in", async () => {
+    await open({ approvals: [approval("one")] });
+    await focus(button(approve()));
+    slow = new Gate();
+    await press("Enter");
+    slow.open();
+    await change(noop);
+    expect(told).toHaveBeenCalledOnce();
+    // The board is still there, without the request.
+    expect(panel().querySelector(".bd-box")).toBeNull();
+    expect(active()).toBe(document.body);
+  });
+
+  it("is nowhere once the card is closed with the request in it", async () => {
+    await open(calls());
+    await focus(button(approve()));
+    // On nothing, as after a click beside it.
+    await focus(undefined);
+    await press("Escape");
+    expect(panel()).toBeNull();
+    expect(document.querySelector("[data-card]")).not.toBeNull();
+  });
+
   it("goes to the next request when it only comes later", async () => {
     await open({ approvals: [approval("one")] });
     await focus(button(approve()));
@@ -650,6 +696,18 @@ describe("Where the keyboard is", () => {
     });
     expect(panel().querySelector("[data-approval='two']")).not.toBeNull();
     expect(active()).toBe(message());
+  });
+
+  it("is not brought back to the request by whoever left it", async () => {
+    await open(calls());
+    await focus(button(approve()));
+    await focus(message());
+    await focus(undefined);
+    await change(() => {
+      settle("one");
+    });
+    expect(panel().querySelector("[data-approval='two']")).not.toBeNull();
+    expect(active()).toBe(document.body);
   });
 });
 
