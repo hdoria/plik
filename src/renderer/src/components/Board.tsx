@@ -6,7 +6,7 @@
 // On PostgreSQL (served.ts) the page offers only what the server answers: the to-dos are kept there, a to-do goes
 // to its agent's DM alone, and it starts only while agents answer on that server. A started to-do opens its DM
 // when the answer comes, if the person is still on the board.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { CONNECT_ACCOUNT, MAX_TASK_NOTES, MAX_TASK_TITLE, type Approval, type Inbox, type Task } from '../../../shared/types'
 import { headsOf, sectorName, sectorOf } from '../../../shared/org'
@@ -119,15 +119,26 @@ const useInbox = (): { approvals: Map<string, Approval>; questions: Map<string, 
 }
 
 // What a task asks of me is one thing for the keys, its card and the card open beside the board, and it stays until I
-// answer it: another part may ask at any moment, and what I was about to answer would be something I haven't read.
-const useTasks = (cards: BoardCard[]): BoardTask[] => {
-  const [page, setPage] = useState(() => ({ cards, tasks: tasksOf(cards) }))
-  if (page.cards === cards) {
-    return page.tasks
+// answer it: another reply may ask at any moment, and what I was about to answer would be something I haven't read.
+// `open`: the card open beside the board. A part opened by itself shows a request that its task may not.
+type ReadCards = (shown: BoardCard[]) => BoardCard[]
+interface Cards {
+  cards: BoardCard[]
+  tasks: BoardTask[]
+}
+const useCards = (read: ReadCards, open: string | null): Cards => {
+  const [page, setPage] = useState((): Cards & { read: ReadCards } => {
+    const cards = read([])
+    return { cards, read, tasks: tasksOf(cards) }
+  })
+  if (page.read === read) {
+    return page
   }
-  const tasks = tasksOf(cards, page.tasks)
-  setPage({ cards, tasks })
-  return tasks
+  const part = page.tasks.some((t) => t.id === open) ? undefined : page.cards.find((c) => c.id === open)
+  const cards = read([...page.tasks.flatMap((t) => t.asking ?? []), ...(part ? [part] : [])])
+  const next = { cards, read, tasks: tasksOf(cards, page.tasks) }
+  setPage(next)
+  return next
 }
 
 export function BoardPage(): ReactNode {
@@ -158,13 +169,14 @@ export function BoardPage(): ReactNode {
   const convs = useMemo(() => new Map(conversations.map((c) => [c.id, c])), [conversations])
   const progress = useBoardReplies()
   const boardReplies = useMemo(() => conversations.flatMap((c) => progress.get(c.id) ?? []), [conversations, progress])
-  const cards = useMemo(
-    () => boardCards({ you, boardReplies, agents: agentsAll, messages, delegations, inbox: inboxRaw, name: (id) => personName({ you, people, me, former }, id) }, minute * 60_000),
+  const readCards = useCallback(
+    (shown: BoardCard[]) => boardCards({ you, boardReplies, agents: agentsAll, messages, delegations, inbox: inboxRaw, name: (id) => personName({ you, people, me, former }, id) }, minute * 60_000, shown),
     [you, boardReplies, agentsAll, messages, delegations, inboxRaw, people, me, former, minute]
   )
-  const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards])
+  const [open, setOpen] = useState<string | null>(null) // a card's id, or "t:<task id>"
   // One task, one card: a request split among agents shows once, in every view.
-  const tasksAll = useTasks(cards)
+  const { cards, tasks: tasksAll } = useCards(readCards, open)
+  const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards])
   const taskById = useMemo(() => new Map(tasksAll.map((t) => [t.id, t])), [tasksAll])
   const ctx: Ctx = { agents, convs, cards: byId, tasks: taskById, inbox, can }
   // A to-do starts where the server takes it, with an agent to give it to and, on PostgreSQL, agents that answer.
@@ -177,7 +189,6 @@ export function BoardPage(): ReactNode {
   const [allStuck, setAllStuck] = useState(false)
   const [only, setOnly] = useState<string | null>(null)
   const [q, setQ] = useState('')
-  const [open, setOpen] = useState<string | null>(null) // a card's id, or "t:<task id>"
   const [focus, setFocus] = useState<string | null>(null)
   const [pop, setPop] = useState<{ x: number; y: number; kind: 'pick' | 'help'; task?: string } | null>(null)
   const [preview, setPreview] = useState<string[] | null>(null) // the to-dos' order while one is dragged
