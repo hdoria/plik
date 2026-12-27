@@ -49,6 +49,17 @@ const where = async (page: Page): Promise<ReturnType<Talk["where"]>> => {
   }
   return seen;
 };
+// How far the first message on the screen is from the top of the list, to the fraction of a pixel.
+const exactly = async (page: Page): Promise<number> => {
+  const { row } = await where(page);
+  return await page.evaluate((id) => {
+    const list = document.querySelector(".messages");
+    const top = list
+      ?.querySelector(`:scope > [data-id="${id}"]`)
+      ?.getBoundingClientRect().top;
+    return (top ?? Number.NaN) - (list?.getBoundingClientRect().top ?? 0);
+  }, row);
+};
 const asked = async (page: Page): Promise<string[] | undefined> =>
   await page.evaluate(() => window.talk?.asks);
 const unread = async (page: Page): Promise<number | undefined> =>
@@ -314,6 +325,45 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         .toMatchObject({ offset: -10, row: "long-130" });
       const asks = await asked(page);
       expect(asks?.at(0)).toBe("long-130");
+    });
+  });
+
+  // The whole page rises a few pixels as it opens (.main > * in styles.css), and the page before is asked for meanwhile.
+  it("stays on the message when the page before comes after the screen has risen", async () => {
+    await visit("web", async (page) => {
+      await readUpTo(page, "long-130");
+      await restart(page);
+      await page.evaluate(() => {
+        window.talk?.hold();
+      });
+      await open(page, "long");
+      const rise = await page.evaluateHandle(() => {
+        const rising = document
+          .querySelector("#root > div")
+          ?.animate([{ transform: "translateY(4px)" }, {}], 150);
+        rising?.pause();
+        return rising;
+      });
+      // The messages back to the place come, and then those before them are on their way.
+      await page.evaluate(() => {
+        window.talk?.answer();
+        window.talk?.hold();
+      });
+      const coming = page.locator(".messages__older");
+      await coming.waitFor({ state: "attached" });
+      await rise.evaluate((rising) => {
+        rising?.finish();
+      });
+      await page.evaluate(() => {
+        window.talk?.answer();
+      });
+      await page.locator('.messages > [data-id="long-120"]').waitFor({
+        state: "attached",
+      });
+      await page.waitForTimeout(500);
+      await expect(where(page)).resolves.toMatchObject({ row: "long-130" });
+      const down = await exactly(page);
+      expect(Math.abs(down + 10)).toBeLessThan(1);
     });
   });
 
