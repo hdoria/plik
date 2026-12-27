@@ -100,7 +100,7 @@ function DialogBody(): ReactNode {
     return <WorkspaceManager onClose={copy ? () => openDialog({ kind: 'workspaces', edit: copy }) : close} create={dialog.create} copy={copy} />
   }
   if (dialog?.kind === 'shortcuts') return <Shortcuts onClose={close} />
-  if (dialog?.kind === 'search') return <Search key={dialog.conversationId} conversationId={dialog.conversationId} onClose={close} />
+  if (dialog?.kind === 'search') return <EachSearch asked={dialog} onClose={close} />
   if (dialog?.kind === 'archived') return <Archived onClose={close} />
   if (dialog?.kind === 'oauth') return <OAuthDialog id={dialog.id} url={dialog.url} onClose={close} />
   if (dialog?.kind === 'feedback') return <FeedbackDialog {...(dialog.image ? { image: dialog.image } : {})} {...(dialog.draft ? { draft: dialog.draft } : {})} {...(dialog.from ? { from: dialog.from } : {})} onClose={close} />
@@ -870,6 +870,15 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
       </div>
     </div>
   )
+}
+
+// Each time it is asked for, the search starts over, also in the same conversation: its limit may have been taken off.
+function EachSearch({ asked, onClose }: { asked: Extract<State['dialog'], { kind: 'search' }>; onClose: () => void }): ReactNode {
+  const [last, setLast] = useState({ asked, time: 0 })
+  if (last.asked !== asked) {
+    setLast({ asked, time: last.time + 1 })
+  }
+  return <Search key={last.time} conversationId={asked.conversationId} onClose={onClose} />
 }
 
 // ---------- the right-click menu ----------
