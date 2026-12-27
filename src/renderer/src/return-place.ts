@@ -2,10 +2,13 @@
 // there once that one is known to be gone. "Not in the list" alone doesn't say which: it can also be further back, on a
 // page still to come. Asked for the messages back to it (olderMessages), the core brings it if it exists, so an answer
 // without it settles the question. At most two are asked for: that row, and the one that was after it. When it is too far
-// back to bring everything since (REOPEN_MOST), the core says so, and the conversation opens at its end.
-import { useEffect, useState } from "react";
+// back to bring everything since (REOPEN_MOST), the core says so, and the conversation opens at its end. No answer decides
+// nothing: it is asked for again (ask-again.ts), and the place waits for it.
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
+import { askAgain } from "./ask-again";
+import type { AskAgain } from "./ask-again";
 import { NOTICED } from "./reading-places";
 import type { Position } from "./reading-places";
 import { idsOf, lineRun } from "./routine-runs";
@@ -63,11 +66,16 @@ export function returnTo(
   return asks > 0 && next !== undefined ? undefined : "end";
 }
 
-// `older`: this screen reads further back. Once found, the place is that one: what comes or goes after doesn't move it.
+// `lost`: for what this asks for and gets no answer to. `older`: this screen reads further back. Once found, the place is
+// that one: what comes or goes after doesn't move it.
 export function useReturn(
   rows: Shown[],
   saved: Position | undefined,
-  { conversationId, older }: { conversationId: string; older: boolean }
+  {
+    conversationId,
+    lost,
+    older,
+  }: { conversationId: string; lost: AskAgain; older: boolean }
 ): { far: boolean; nearest: string | undefined; place: Return | undefined } {
   const cut = useStore((s) => Boolean(s.history[conversationId]));
   const [asks, setAsks] = useState(2);
@@ -92,20 +100,30 @@ export function useReturn(
   useEffect(() => {
     let here = true;
     const ask = async (id: string): Promise<void> => {
+      lost.asked();
       const answered = await loadOlder(conversationId, lineRun(id), true);
-      if (here && answered === "far") {
+      if (!here) {
+        return;
+      }
+      lost.answered(answered !== false);
+      if (answered === "far") {
         setFar(true);
-      } else if (here && answered === true) {
+      } else if (answered) {
         setAsks((left) => left - 1);
       }
     };
-    if (waiting && through !== undefined) {
-      void ask(through);
-    }
+    const askNow = (): void => {
+      if (waiting && through !== undefined) {
+        void ask(through);
+      }
+    };
+    const leave = lost.watch(askNow);
+    askNow();
     return () => {
       here = false;
+      leave();
     };
-  }, [conversationId, through, waiting]);
+  }, [conversationId, lost, through, waiting]);
   return { far, nearest, place };
 }
 
@@ -118,53 +136,123 @@ const KEYS = new Set([
   "PageDown",
   "PageUp",
 ]);
+const UP_KEYS = new Set(["ArrowUp", "Home", "PageUp"]);
 const writes = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
   (target.isContentEditable ||
     /^(?:INPUT|SELECT|TEXTAREA)$/u.test(target.tagName));
 
-// A person's hand on the list: with the mouse, a finger or the keyboard.
+// A person's hand on the list: with the mouse, a finger or the keyboard. `up`: towards what is further back.
 export const onHand = (
   el: HTMLElement,
   signal: AbortSignal,
-  heard: () => void
+  heard: (up: boolean) => void
 ): void => {
-  for (const kind of ["pointerdown", "touchmove", "wheel"]) {
-    el.addEventListener(kind, heard, { passive: true, signal });
-  }
+  const options = { passive: true, signal };
+  let finger = 0;
+  el.addEventListener(
+    "touchstart",
+    ({ touches }) => {
+      finger = touches[0]?.clientY ?? 0;
+    },
+    options
+  );
+  el.addEventListener(
+    "touchmove",
+    ({ touches }) => {
+      const now = touches[0]?.clientY ?? finger;
+      heard(now > finger);
+      finger = now;
+    },
+    options
+  );
+  el.addEventListener(
+    "pointerdown",
+    () => {
+      heard(false);
+    },
+    options
+  );
+  el.addEventListener(
+    "wheel",
+    ({ deltaY }) => {
+      heard(deltaY < 0);
+    },
+    options
+  );
   window.addEventListener(
     "keydown",
-    ({ key, target }) => {
+    ({ key, shiftKey, target }) => {
       if (KEYS.has(key) && !writes(target)) {
-        heard();
+        heard(UP_KEYS.has(key) || (key === " " && shiftKey));
       }
     },
     { signal }
   );
 };
 
-// Whether looking for the place is over before it is found. Someone who scrolls meanwhile has gone somewhere else: that is
-// where they are now, and what is found later doesn't take them from it. The list moves by itself too, so only a scroll
-// that follows a hand counts. So does a message they came for (`focus`), and a notice (reading-places.ts), which takes
-// the list to its end at any time (`toEnd`).
+// For what a list asks for and gets no answer to: asked for again when the network comes back, and for a hand on it that
+// moves nothing, which no scroll tells of: at the top and still going up, or with nothing to scroll. A hand that does
+// move the list is on its way somewhere else. `drawn`: the list is on the screen.
+export function useLost(
+  list: RefObject<HTMLElement | null>,
+  drawn: boolean
+): AskAgain {
+  const again = useMemo(() => askAgain(), []);
+  useEffect(() => {
+    window.addEventListener("online", again.back);
+    return () => {
+      window.removeEventListener("online", again.back);
+    };
+  }, [again]);
+  useEffect(() => {
+    const done = new AbortController();
+    const el = drawn ? list.current : null;
+    if (el) {
+      onHand(el, done.signal, (up) => {
+        if (el.scrollTop <= 0 && (up || el.scrollHeight <= el.clientHeight)) {
+          again.want();
+        }
+      });
+    }
+    return () => {
+      done.abort();
+    };
+  }, [again, drawn, list]);
+  return again;
+}
+
+// Whether looking for the place is over before it is found. Someone who scrolls or writes meanwhile has gone somewhere
+// else: that is where they are now, and what is found later doesn't take them from it. The list moves by itself too, so
+// only a scroll that follows a hand counts. So does a message they came for (`focus`), and a notice (reading-places.ts),
+// which takes the list to its end at any time (`toEnd`). `mine`: the newest message, when they said it, for what is sent
+// without typing.
 export function useReturnOver(
   list: RefObject<HTMLElement | null>,
   {
     focus,
     looking,
+    mine,
     name,
     toEnd,
   }: {
     focus: string | undefined;
     looking: boolean;
+    mine: string | undefined;
     name: string;
     toEnd: () => void;
   }
 ): boolean {
   const [over, setOver] = useState(false);
+  const had = useRef(mine);
   if (looking && focus !== undefined && !over) {
     setOver(true);
   }
+  useEffect(() => {
+    if (looking && mine !== undefined && mine !== had.current) {
+      setOver(true);
+    }
+  }, [looking, mine]);
   useEffect(() => {
     const done = new AbortController();
     const { signal } = done;
@@ -174,6 +262,14 @@ export function useReturnOver(
       onHand(el, signal, () => {
         hand = true;
       });
+      // In the field under the list, or in a row of it.
+      el.parentElement?.addEventListener(
+        "input",
+        () => {
+          setOver(true);
+        },
+        { signal }
+      );
       el.addEventListener(
         "scroll",
         () => {
