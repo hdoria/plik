@@ -33281,7 +33281,7 @@
       "count": 1
     },
     "unicorn/no-await-expression-member": {
-      "count": 7
+      "count": 5
     },
     "vitest/no-conditional-expect": {
       "count": 1
@@ -33290,7 +33290,7 @@
       "count": 7
     },
     "vitest/prefer-to-be-truthy": {
-      "count": 7
+      "count": 5
     }
   },
   "test/chrome-wall-window.test.ts": {
