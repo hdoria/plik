@@ -12,6 +12,7 @@ import type { Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import { ADMINISTRATION_LOCK, PostgresAdministration } from '../src/core/postgres/administration'
+import { PostgresAttachmentRoom } from '../src/core/postgres/attachment-release'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import type { AiServices } from '../src/core/postgres/ai-services'
 import { FILES_RULE } from '../src/core/postgres/files-note'
@@ -577,6 +578,36 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
     await runner.settle()
     expect(await replyOf(second)).toEqual({ status: 'refused', reason: 'revoked', shares_files: true })
     expect(fake.bodies).toHaveLength(0)
+  }, 60_000)
+
+  it('says that the files of its message were taken away to make room, and tells of them in a later call', async () => {
+    const fake = fakeService()
+    const queue = await server(alpha, { service: fake.service, limits: { running: 0 } })
+    const ana = await newcomer(queue)
+    const agent = await queue.agents.create(FIXTURE.owner, { name: 'Roomy', handle: 'roomy' })
+    const dm = await queue.agents.openDm(ana, agent.id)
+    await send(queue, ana, { conversationId: dm.id, text: 'read it', images: [image('a.png')], shareFiles: true })
+    const asked = await lastRequest(dm.id)
+    // Files alone, which call nobody.
+    await send(queue, ana, { conversationId: dm.id, text: '', files: [file('b.pdf', PDF), file('c.pdf', PDF)] })
+    const room = new PostgresAttachmentRoom(queue.pool, queue.chat)
+    const { people, until } = await room.report(FIXTURE.owner)
+    const mark = people.find((p) => p.id === ana)?.part?.mark
+    await expect(room.release(FIXTURE.owner, { mark, personId: ana, until })).resolves.toMatchObject({ files: 3 })
+
+    const runner = await server(alpha, { service: fake.service })
+    await runner.settle()
+    await expect(replyOf(asked)).resolves.toStrictEqual({ status: 'failed', reason: 'files-removed', shares_files: true })
+    expect(fake.bodies).toHaveLength(0)
+    const { rows: [note] } = await sql.query<{ text: string }>("SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent'", [dm.id])
+    expect(note?.text).toBe(L('core.agentNotes.filesRemoved'))
+
+    await send(runner, ana, { conversationId: dm.id, text: 'and now?' })
+    await runner.settle()
+    expect(fake.bodies[0]?.input.map((t) => t.content).slice(0, 2)).toStrictEqual([
+      'read it\n[Came with this message, and was removed from the chat since: 1 file]',
+      '[Came with this message, and was removed from the chat since: 2 files]'
+    ])
   }, 60_000)
 
   it('answers a message sent while the file of the one before was still being read', async () => {

@@ -527,8 +527,41 @@
 .page__scroll:has(.agent-page__save) {
   scroll-padding-bottom: 76px;
 }
+.page__scroll:has(.agent-page__changed) {
+  scroll-padding-bottom: 50vh;
+}
 .agent-page__save .field__error {
   margin: 0;
+}
+/* What someone else made of a field, over the buttons: long instructions scroll inside. */
+.agent-page__changed {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.agent-page__changed ul {
+  display: grid;
+  gap: 8px;
+  max-height: 34vh;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.agent-page__changed li {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.agent-page__changed blockquote {
+  flex: 1 1 240px;
+  max-height: 20vh;
+  margin: 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--border-strong);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 /* The keyboard's place on the way back from the note, with the ring an approval's title gets. */
 .agent-page__save .field__error:focus-visible {

@@ -296,7 +296,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await d.ask({ text: "And the clause?" });
       await s.settle();
       expect(JSON.stringify(sent[1])).not.toMatch(/amber clause|January/u);
-      expect(JSON.stringify(sent[1])).toContain("can't open: 4 files]");
+      expect(JSON.stringify(sent[1])).toContain(
+        "can't open: 3 files, 1 CSV file]"
+      );
       expect(sent[1]?.instructions).not.toContain(DOCUMENTS_RULE);
       await expect(endings(d.conversationId)).resolves.toStrictEqual([
         DONE,

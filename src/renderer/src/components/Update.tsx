@@ -1,9 +1,9 @@
-// A newer desktop app: a note at the foot of the sidebar once it's downloaded, the state in
+// A newer desktop app: a note at the foot of the sidebar once it's downloaded or couldn't go in, the state in
 // Settings, and what's new once it's running. The main process looks and downloads (src/main/updates.ts).
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import { L, lang, locale } from '../../../shared/lang'
-import { PRODUCT } from '../../../shared/product'
+import { displayNameProblem, PRODUCT } from '../../../shared/product'
 import { calledBy, hasPage, newsPages, newsSince, shouldMarkSeen, type NewsPage } from '../../../shared/release-notes'
 import type { UpdateState } from '../../../shared/types'
 import { brand, productName } from '../brand'
@@ -53,6 +53,12 @@ const notes = (version?: string): string => (version ? `${RELEASES}/tag/v${versi
 // before this: that one is PopOS, because a company's own app (docs/desktop-client.md) had not come out in any version yet.
 const onReleases = (u: UpdateState | null): boolean => u?.onReleases !== false
 
+// What to call the app: the name that it says it goes by, since PRODUCT here is the server's. It comes from outside this
+// page, so it is checked like the other names people read. An app that doesn't say, or says what isn't a name, is called
+// what it was before.
+export const appName = (u: UpdateState): string =>
+  u.appName !== undefined && displayNameProblem(u.appName, 'appName', 40) === undefined ? u.appName : PRODUCT.displayName
+
 // A newer version that the app couldn't put in. Without one it only failed to look, and there is none to get.
 const notPutIn = (u: UpdateState): boolean => u.status === 'error' && u.errorKind === 'other' && u.next !== undefined
 
@@ -73,32 +79,6 @@ export const useWorking = (): number => useStore((s) => workingAgents(s).size)
 
 export const workingNote = (n: number): string => (n === 1 ? L('ui.update.n1AgentWorkingRestartOnce') : L('ui.update.nAgentsWorkingRestartOnce', { n }))
 
-export function UpdateNote(): ReactNode {
-  const u = useUpdate()
-  const working = useWorking()
-  if (u?.status !== 'ready') return null
-  const { notes: changes } = links(u)
-  return (
-    <div className="update-note">
-      <div className="update-note__text">
-        <strong>{L('ui.update.tucanoNextIsReady', { app: PRODUCT.displayName, next: u.next })}</strong>
-        {working > 0 ? (
-          <span className="muted small">{workingNote(working)}</span>
-        ) : (
-          changes !== undefined && (
-            <a href={changes} target="_blank" rel="noreferrer">
-              {L('ui.update.changed')}
-            </a>
-          )
-        )}
-      </div>
-      <button className={`btn btn--sm ${working > 0 ? '' : 'btn--primary'}`} onClick={() => window.tucano.installUpdate()}>
-        {working > 0 ? L('ui.update.restartAnyway') : L('ui.update.restart')}
-      </button>
-    </div>
-  )
-}
-
 export function status(u: UpdateState): string {
   switch (u.status) {
     case 'off':
@@ -106,19 +86,72 @@ export function status(u: UpdateState): string {
     case 'checking':
       return L('ui.update.checkingForUpdates')
     case 'downloading':
-      return L('ui.update.downloadingTucanoNextPercent', { app: PRODUCT.displayName, next: u.next, percent: u.percent ?? 0 })
+      return L('ui.update.downloadingTucanoNextPercent', { app: appName(u), next: u.next, percent: u.percent ?? 0 })
     case 'ready':
-      return L('ui.update.tucanoNextIsReadyRestart', { app: PRODUCT.displayName, next: u.next })
+      return L('ui.update.tucanoNextIsReadyRestart', { app: appName(u), next: u.next })
     case 'error':
       if (notPutIn(u)) {
         return onReleases(u) ? L('ui.update.couldntUpdateOnItsOwnDownload') : L('ui.update.couldntUpdateOnItsOwnAsk')
       }
-      return u.errorKind === 'offline' ? L('ui.update.noInternetConnectionTucano', { app: PRODUCT.displayName }) : L('ui.update.couldntCheckForUpdatesTry')
+      return u.errorKind === 'offline' ? L('ui.update.noInternetConnectionTucano', { app: appName(u) }) : L('ui.update.couldntCheckForUpdatesTry')
     default:
       return u.checkedAt
         ? L('ui.update.itsTheLatestVersionChecked', { ago: ago(u.checkedAt) })
-        : L('ui.update.tucanoLooksForNewVersions', { app: PRODUCT.displayName })
+        : L('ui.update.tucanoLooksForNewVersions', { app: appName(u) })
   }
+}
+
+// Under the version that is ready: who a restart would cut off, or what it brings.
+function ReadyMore({ u, working }: { u: UpdateState; working: number }): ReactNode {
+  const { notes: changes } = links(u)
+  if (working > 0) {
+    return <span className="muted small">{workingNote(working)}</span>
+  }
+  return changes === undefined ? null : (
+    <a href={changes} target="_blank" rel="noreferrer">
+      {L('ui.update.changed')}
+    </a>
+  )
+}
+
+// What the page says by itself, on any screen: a version is ready, or is there and didn't go in. While the app looks,
+// downloads or has nothing new, it says nothing. The app looks again every few hours, so there is nothing here to press for
+// that, nor to close: the note goes when the state changes. Its words are read aloud as they come in, so their place is on
+// the page from the start, empty, and what changes beside them stays out of it.
+export function UpdateNote(): ReactNode {
+  const u = useUpdate()
+  const working = useWorking()
+  const ready = u?.status === 'ready'
+  const failed = u !== null && notPutIn(u)
+  const download = u === null ? undefined : links(u).download
+  return (
+    <div className={ready || failed ? `update-note ${failed ? 'update-note--failed' : ''}` : 'sr-only'}>
+      <div className="update-note__text">
+        <span role="status">
+          {ready && <strong>{L('ui.update.tucanoNextIsReady', { app: appName(u), next: u.next })}</strong>}
+          {failed && (
+            <>
+              <strong>
+                {appName(u)} {u.next}
+              </strong>{' '}
+              {status(u)}
+            </>
+          )}
+        </span>
+        {ready && <ReadyMore u={u} working={working} />}
+      </div>
+      {ready && (
+        <button className={`btn btn--sm ${working > 0 ? '' : 'btn--primary'}`} onClick={() => window.tucano.installUpdate()}>
+          {working > 0 ? L('ui.update.restartAnyway') : L('ui.update.restart')}
+        </button>
+      )}
+      {download !== undefined && (
+        <a className="btn btn--sm btn--primary" href={download} target="_blank" rel="noreferrer">
+          {L('ui.update.downloadFromReleases')}
+        </a>
+      )}
+    </div>
+  )
 }
 
 export function UpdateSettings(): ReactNode {

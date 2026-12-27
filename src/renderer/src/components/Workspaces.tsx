@@ -308,7 +308,7 @@ export function SidebarFoot(): ReactNode {
   const parts = useSidebarParts()
   const fresh = parts.fresh('connectors')
   const onFeedback = useStore((s) => s.dialog?.kind === 'feedback')
-  // None served, no foot: its line and padding go too (`.sidebar__foot:empty`).
+  // None served, no foot: its line and padding go too, unless the update note is there (`.sidebar__foot`).
   if (!serves('sendFeedback') && !serves('connectorCatalog') && !serves('vaultKeys')) { return null }
   return (
     <div className="sidebar__foot-rows">

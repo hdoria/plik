@@ -280,7 +280,7 @@ async function erase(
     return undefined;
   }
   await c.query(
-    "UPDATE messages SET text = '', edited_at = NULL, deleted_at = $2 WHERE id = $1",
+    "UPDATE messages SET text = '', edited_at = NULL, files_removed = NULL, deleted_at = $2 WHERE id = $1",
     [message.id, now]
   );
   await c.query("DELETE FROM message_attachments WHERE message_id = $1", [

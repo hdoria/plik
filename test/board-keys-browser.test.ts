@@ -143,6 +143,42 @@ const LOST = "m:q-lost";
 // From the first to-do to the first request that waits, with the arrows.
 const TO_ONE = ["ArrowDown", "ArrowRight", "ArrowRight"];
 
+const WATER = '[data-card="t:water"]';
+// The ways to start a to-do from its card.
+const STARTS = [
+  {
+    go: async (page: Page): Promise<void> => {
+      await page.locator(`${WATER} .bd-go`).click();
+    },
+    how: "a click",
+  },
+  ...["Enter", "Space"].map((key) => ({
+    go: async (page: Page): Promise<void> => {
+      await tabTo(page, "t:water");
+      await press(page, "Tab", key);
+    },
+    how: `${key} on it`,
+  })),
+  {
+    go: async (page: Page): Promise<void> => {
+      await tabTo(page, "t:water");
+      await press(page, "s");
+    },
+    how: "S on the card",
+  },
+];
+const saysWhy = async (page: Page): Promise<void> => {
+  await expect
+    .poll(async () => await page.evaluate(() => window.board?.said()))
+    .toStrictEqual(["Not now"]);
+};
+const noOneOn = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    window.board?.free("water");
+  });
+  await page.locator(`${WATER} .nm`).getByText("No agent").waitFor();
+};
+
 describe.skipIf(!browser)("the keys of the board", () => {
   beforeAll(async () => {
     server = await createServer({
@@ -500,13 +536,109 @@ describe.skipIf(!browser)("the keys of the board", () => {
         .toStrictEqual(["start water"]);
       // On again once the refusal is back. Until then, S asks for nothing.
       await page.waitForSelector('[data-card="t:water"] .bd-go:enabled');
-      // Off meanwhile, the button lost the keyboard to nothing else. The to-do may be open beside the board (#883).
-      await press(page, "Escape");
+      // Off meanwhile, the button lost the keyboard to nothing else.
       await isOn(page, "t:water");
       await press(page, "s");
       await expect
         .poll(async () => await told(page))
         .toStrictEqual(["start water", "start water"]);
+    });
+  });
+
+  describe("the button that starts a to-do", () => {
+    it.each(STARTS)("only starts it, with $how", async ({ go }) => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.hold();
+          window.board?.refuse("Not now");
+        });
+        await go(page);
+        await page.waitForSelector(`${WATER} .bd-go:disabled`);
+        await expect(panel(page)).resolves.toBeNull();
+        await page.evaluate(() => {
+          window.board?.letGo();
+        });
+        await saysWhy(page);
+        await page.waitForSelector(`${WATER} .bd-go:enabled`);
+        await expect(told(page)).resolves.toStrictEqual(["start water"]);
+        await expect(panel(page)).resolves.toBeNull();
+        await isOn(page, "t:water");
+      });
+    });
+
+    it.each(STARTS)("only asks who does it, with $how", async ({ go }) => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        await go(page);
+        await page.locator(".bd-pop").getByText("Who does it?").waitFor();
+        await settle(page);
+        await expect(panel(page)).resolves.toBeNull();
+        await expect(told(page)).resolves.toStrictEqual([]);
+      });
+    });
+
+    it("starts once with a double click, also on its letter while it is off", async () => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.hold();
+          window.board?.refuse("Not now");
+        });
+        await page.locator(`${WATER} .bd-go kbd`).dblclick();
+        await page.waitForSelector(`${WATER} .bd-go:disabled`);
+        await settle(page);
+        await expect(panel(page)).resolves.toBeNull();
+        await page.evaluate(() => {
+          window.board?.letGo();
+        });
+        await page.waitForSelector(`${WATER} .bd-go:enabled`);
+        await settle(page);
+        await expect(told(page)).resolves.toStrictEqual(["start water"]);
+        await expect(panel(page)).resolves.toBeNull();
+      });
+    });
+
+    it("still asks who does it after a double click", async () => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        // As fast as a person: the question is on the screen by the second press.
+        await page.locator(`${WATER} .bd-go`).dblclick({ delay: 60 });
+        await settle(page);
+        await expect(page.locator(".bd-pop").count()).resolves.toBe(1);
+        await expect(panel(page)).resolves.toBeNull();
+      });
+    });
+
+    it("leaves the rest of the card to open the to-do", async () => {
+      await visit("pg", async (page) => {
+        for (const part of [".bd-c-title", ".bd-c-top", ".bd-c-foot"]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one part after the other
+          await page.locator(`${WATER} ${part}`).click();
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one part after the other
+          await expect.poll(async () => await panel(page)).toBe("To do: water");
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one part after the other
+          await press(page, "Escape");
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one part after the other
+          await expect.poll(async () => await panel(page)).toBeNull();
+        }
+        await expect(told(page)).resolves.toStrictEqual([]);
+      });
+    });
+
+    it("leaves open the to-do that was open", async () => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.refuse("Not now");
+        });
+        await page.locator('[data-card="t:buy"] .bd-c-title').click();
+        await expect.poll(async () => await panel(page)).toBe("To do: buy");
+        await page.locator(`${WATER} .bd-go`).click();
+        await saysWhy(page);
+        await expect(panel(page)).resolves.toBe("To do: buy");
+        await expect(told(page)).resolves.toStrictEqual(["start water"]);
+        await press(page, "Escape");
+        await expect.poll(async () => await panel(page)).toBeNull();
+        await isOn(page, "t:buy");
+      });
     });
   });
 

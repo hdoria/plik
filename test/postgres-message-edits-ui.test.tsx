@@ -166,7 +166,7 @@ const { createRoot } = await import("react-dom/client");
 const { ConversationView } =
   await import("../src/renderer/src/components/Conversation");
 const { useFoundHits } = await import("../src/renderer/src/components/Dialogs");
-const { forgetEdit } = await import("../src/renderer/src/own-messages");
+const { closeEdit } = await import("../src/renderer/src/own-messages");
 const store = await import("../src/renderer/src/store");
 // The fields that took the keyboard, by their names.
 let focused: (string | null)[] = [];
@@ -191,7 +191,7 @@ beforeEach(() => {
   inThread.mockReset().mockResolvedValue([]);
   search.mockReset().mockResolvedValue([]);
   focused = [];
-  forgetEdit(mine.id);
+  closeEdit(mine.id);
   root = createRoot(document.querySelector("#root")!);
 });
 afterEach(async () => {
@@ -506,13 +506,23 @@ describe("changing", () => {
 
   it("sends once while the server is still to answer", async () => {
     await show([mine]);
-    edit.mockReturnValueOnce(new Promise(noop));
+    let take = noop;
+    edit.mockReturnValueOnce(
+      // oxlint-disable-next-line promise/avoid-new -- answered below
+      new Promise((resolve) => {
+        take = resolve;
+      })
+    );
     await click(editButton());
     await type("On Tuesday");
     await press("Enter");
     await press("Enter");
     expect(edit).toHaveBeenCalledOnce();
     expect(save()!.hasAttribute("disabled")).toBeTruthy();
+    await act(async () => {
+      take();
+    });
+    expect(field()).toBeNull();
   });
 });
 
@@ -621,6 +631,24 @@ describe("deleting", () => {
     await expect(open(other, deleted)).resolves.toStrictEqual([true, true]);
     const edited = { attachments: [photo], editedAt: 20, text: "On Tuesday" };
     await expect(open(photo, edited)).resolves.toStrictEqual([true, true]);
+  });
+
+  it("keeps its words when its files were taken away to make room, and says so", async () => {
+    await show([{ ...mine, attachments: [photo] }]);
+    await act(async () => {
+      store.openPanel({ kind: "artifact", id: photo.id });
+    });
+    await changed({ filesRemoved: 1 });
+    expect(store.getState().artifacts).toStrictEqual([]);
+    expect(store.getState().panel).toBeNull();
+    const line = L("ui.ownMessage.filesRemoved", { count: 1 });
+    expect(row(mine.id)?.textContent).toContain(mine.text);
+    expect(row(mine.id)?.textContent).toContain(line);
+    // One that was only a file is not left with nothing.
+    await changed({ filesRemoved: 1, text: "" });
+    expect(row(mine.id)?.textContent).toContain(line);
+    await changed({ deletedAt: 20, text: "" });
+    expect(row(mine.id)?.textContent).not.toContain(line);
   });
 
   it("is said where its first words were, under what it answered", async () => {

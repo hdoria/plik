@@ -1273,7 +1273,7 @@ function apply(e: CoreEvent): void {
           return { ...s, messagesRev }
         }
         const messages = messagesIn(s, id).map((m) => (m.id === message.id ? visibleSummary(s, message) : m))
-        const files = new Set(message.deletedAt === undefined ? [] : s.artifacts.filter((a) => a.messageId === message.id).map((a) => a.id))
+        const files = new Set(message.deletedAt === undefined && message.filesRemoved === undefined ? [] : s.artifacts.filter((a) => a.messageId === message.id).map((a) => a.id))
         return {
           ...s,
           messages: { ...s.messages, [id]: messages },
