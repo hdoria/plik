@@ -725,3 +725,16 @@ const KEPT: Record<string, [string, RegExp][]> = {
 it.each(Object.entries(KEPT))('on the iPhone, %s', (_, asks) => {
   for (const [file, how] of asks) expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(how)
 })
+
+// What goes with a conversation this person lost is the Core's to say (HistoryTests, NoticeTests). That the iPhone asks it, and with what,
+// is read here: its Store has no tests of its own. Android's are run (Leaving.test.ts).
+const LOST: Record<string, [string, RegExp][]> = {
+  'a notice looks again at whether its conversation went': [
+    ['Store.swift', /await Notice\.give\(lost: \{ phase == \.signedOut \|\| history\.gone\(conversationId\) \}\) \{\s+try\? await center\.add\(UNNotificationRequest\(identifier: id, /],
+    ['Store.swift', /\} take: \{\s+center\.removePendingNotificationRequests\(withIdentifiers: \[id\]\)\s+center\.removeDeliveredNotifications\(withIdentifiers: \[id\]\)\s+\}/],
+  ],
+}
+
+describe.each(Object.entries(LOST))('a conversation lost, on the iPhone: %s', (_, reads) => {
+  it.each(reads)('%s', (file, code) => expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code))
+})

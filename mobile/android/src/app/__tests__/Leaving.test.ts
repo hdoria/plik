@@ -7,6 +7,7 @@ import { Offline, eraseOffline } from '../Offline'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 import phoneStorage, { disk, notifications, storage } from './phone'
+import * as phoneParts from './phone'
 
 /**
  * What a phone keeps of a conversation or of a permission this person no longer has: nothing, on the screens or on the
@@ -186,6 +187,26 @@ describe('a conversation this person lost', () => {
     await news({ type: 'conversation_removed', id: 'c' })
     await settled()
     expect([...notifications.values()].map((d) => `${String(d.server)} ${String(d.conversation)}`).sort()).toEqual(['other c', 'other e', 's d'])
+  })
+
+  test.each([
+    ['still asking the phone whether it may', 'getPermissionsAsync'],
+    ['still being given to the phone', 'scheduleNotificationAsync'],
+  ] as const)('takes the notice that came just before, %s', async (_, slow) => {
+    let go = (): void => {}
+    const parts = phoneParts as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+    const real = parts[slow]!
+    const wait = vi.spyOn(parts, slow).mockImplementation((...a) => new Promise((done) => { go = () => done(real(...a)) }))
+    await line.hear({ kind: 'notify', title: 'Ana', body: 'words of c', conversationId: 'c' })
+    await settled()
+    await news({ type: 'conversation_removed', id: 'c' })
+    // A whole state that no longer has it doesn't make it pass for one this person reads.
+    state = { ...state, conversations: [channel('d')], messages: [message('d1', 'd', 13)], artifacts: [] }
+    await store.reload()
+    go()
+    await settled()
+    wait.mockRestore()
+    expect([...notifications.values()]).toEqual([])
   })
 
   test('brings nothing back with news that comes late', async () => {

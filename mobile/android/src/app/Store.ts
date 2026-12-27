@@ -612,7 +612,8 @@ export class Store {
         }
         if (!this.foreground && this.registeredToken != null) return
         if (incoming.conversationId && (this.silenced(incoming.conversationId) || this.history.gone(incoming.conversationId))) return
-        void Notifications.post(this.server, incoming.title, incoming.body, incoming.conversationId, this.openConversation, this.foreground)
+        void Notifications.post(this.server, incoming.title, incoming.body, incoming.conversationId, this.openConversation, this.foreground,
+          () => this.phase === 'signedOut' || this.history.gone(incoming.conversationId))
         break
       case 'response':
         break

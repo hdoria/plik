@@ -1,6 +1,7 @@
 import * as N from 'expo-notifications';
 import { useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
+import { giveNotice } from '../core/Notice';
 import { t } from '../ui/L10n';
 import type { Server } from './Servers';
 
@@ -76,21 +77,24 @@ export const Notifications = {
     }
   },
 
-  /** Posts one, unless it's about the conversation on screen with the app open. */
-  async post(server: Server, title: string, body: string, conversationId: string | null, open: string | null, foreground: boolean): Promise<void> {
+  /** Posts one, unless it's about the conversation on screen with the app open. `lost`: this person no longer reads its conversation. */
+  async post(server: Server, title: string, body: string, conversationId: string | null, open: string | null, foreground: boolean, lost: () => boolean = () => false): Promise<void> {
     if (foreground && conversationId != null && conversationId === open) return;
     // Only once the person said yes (from the card on Hoje): asking out of nowhere is worse.
     if (!(await Notifications.allowed())) return;
     await channel();
     const data: Record<string, string> = { server: server.id };
     if (conversationId != null) data.conversation = conversationId;
+    // One per conversation: a newer one takes the place of the one before.
+    const identifier = 'tucano-' + hash(conversationId ?? title);
     try {
-      await N.scheduleNotificationAsync({
-        // One per conversation: a newer one takes the place of the one before.
-        identifier: 'tucano-' + hash(conversationId ?? title),
-        content: { title, body, data, autoDismiss: true },
-        trigger: Platform.OS === 'android' ? { channelId: CHANNEL } : null,
-      });
+      await giveNotice(lost, async () => {
+        await N.scheduleNotificationAsync({
+          identifier,
+          content: { title, body, data, autoDismiss: true },
+          trigger: Platform.OS === 'android' ? { channelId: CHANNEL } : null,
+        });
+      }, () => N.dismissNotificationAsync(identifier));
     } catch {}
   },
 

@@ -1898,7 +1898,13 @@ final class Store: PreferenceKeeper {
         Task {
             let center = UNUserNotificationCenter.current()
             guard PushCenter.allowed(await center.notificationSettings().authorizationStatus) else { return }
-            try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            let id = UUID().uuidString
+            await Notice.give(lost: { phase == .signedOut || history.gone(conversationId) }) {
+                try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+            } take: {
+                center.removePendingNotificationRequests(withIdentifiers: [id])
+                center.removeDeliveredNotifications(withIdentifiers: [id])
+            }
         }
     }
 }
