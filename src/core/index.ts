@@ -3345,19 +3345,11 @@ const api: Handlers = {
     if (!mayEditChannel(ctx.person, conv, db.ownerId())) throw new Error(channelEditError())
     assertChannelVisible(db, ctx.person, conv)
     const typed = label?.trim()
-    // Left out, the #name stays as it is now. Empty, it comes from the label.
-    const asked = typeof name === 'string' ? channelName(name) || channelName(typed ?? '') : undefined
-    if (asked === '') {
-      throw new Error(L('core.index.giveTheChannelAName'))
-    }
-    // Nothing asked: nothing to save, and no one to tell.
-    if ([asked, label, topic, threads].every((part) => part === undefined)) {
-      return
-    }
+    const asked = channelName(name) || channelName(typed ?? '')
+    if (!asked) throw new Error(L('core.index.giveTheChannelAName'))
+    const clean = typed ? freeChannelName(asked, id) : askedChannelName(ctx, asked, id)
     db.tx(() => {
-      if (asked !== undefined) {
-        db.renameConversation(id, typed ? freeChannelName(asked, id) : askedChannelName(ctx, asked, id))
-      }
+      db.renameConversation(id, clean)
       if (label !== undefined) db.setLabel(id, typed)
       if (topic !== undefined) db.setTopic(id, topic.trim() || undefined)
       if (threads !== undefined) db.setThreads(id, threads)

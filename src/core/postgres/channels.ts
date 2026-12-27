@@ -154,20 +154,16 @@ export class PostgresChannels {
     return out.id
   }
 
-  // A channel's new #name, from `name`, or from `label` when it is empty. Left out, it stays as it is once the channel
-  // is locked, so a page that didn't hear of a new one never brings the old one back. Taken by another channel the
-  // caller reads and asked by hand: refused. Taken only where they don't read, or made from a label: numbered. The
-  // label itself, topic and reply preference commit together with the name.
-  async renameChannel(who: Pick<Person, 'id'>, p: { id: string; name?: string; label?: string; topic?: string; threads?: boolean }): Promise<void> {
+  // A channel's new #name, from `name`, or from `label` when no name is given. Taken by another channel the caller
+  // reads and asked by hand: refused. Taken only where they don't read, or made from a label: numbered. The label
+  // itself, topic and reply preference commit together with the name.
+  async renameChannel(who: Pick<Person, 'id'>, p: { id: string; name: string; label?: string; topic?: string; threads?: boolean }): Promise<void> {
     return this.edit(who.id, p.id, 'channel', async (c, conv, at) => {
       const typed = p.label?.trim()
-      const rest = changed(textChange(conv, 'label', typed), textChange(conv, 'topic', p.topic), threadsChange(conv, p.threads))
-      if (typeof p.name !== 'string') {
-        return rest
-      }
       const explicit = channelName(p.name)
       const asked = explicit || channelName(typed ?? '')
       if (!asked) throw new Refusal(L('core.index.giveTheChannelAName'))
+      const rest = changed(textChange(conv, 'label', typed), textChange(conv, 'topic', p.topic), threadsChange(conv, p.threads))
       if (asked === conv.name) return rest
       await c.query('SELECT pg_advisory_xact_lock($1)', [CHANNEL_NAMES_LOCK])
       const name = await freeName(c, at, asked, !explicit, conv.id)

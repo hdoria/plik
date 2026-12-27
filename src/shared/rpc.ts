@@ -150,8 +150,7 @@ export interface Api {
   // label: the name as it was typed (the #slug comes from it, made free when taken); people: a closed channel,
   // read only by them and by whoever makes it; agentIds: the agents it starts with.
   createChannel(p: { name: string; threads?: boolean; label?: string; topic?: string; people?: string[]; agentIds?: string[] }): string
-  // `name` left out: the #name stays as it is by then. Empty: it comes from the label. Throws a message when the name is taken.
-  renameChannel(p: { id: string; name?: string; label?: string; topic?: string; threads?: boolean }): void
+  renameChannel(p: { id: string; name: string; label?: string; topic?: string; threads?: boolean }): void // throws a message when the name is taken
   // Who reads a channel. `people`: exactly these (its keeper always stays), which closes it; null opens it to everyone,
   // while no one else was ever in it. Or who comes in (`add`) and who goes out (`remove`) of a closed one, over whoever
   // is in it by then. One way or the other, never both.

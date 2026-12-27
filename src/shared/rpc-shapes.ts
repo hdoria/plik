@@ -49,7 +49,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setAgentModels: { agentIds: 'S', modelId: 's' },
   saveAgent: { agent: 'o', channelIds: 'S' },
   createChannel: { name: 's', threads: 'b?', label: 's?', topic: 's?', people: 'S?', agentIds: 'S?' },
-  renameChannel: { id: 's', name: 's?', label: 's?', topic: 's?', threads: 'b?' },
+  renameChannel: { id: 's', name: 's', label: 's?', topic: 's?', threads: 'b?' },
   setChannelPeople: { id: 's', people: 'S|null?', add: 'S?', remove: 'S?' },
   leaveChannel: { id: 's', to: 's?' },
   passChannel: { id: 's', to: 's' },
