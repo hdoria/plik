@@ -882,7 +882,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     describe("a limit that is near", () => {
       it.each(LIMITS)(
-        "is told of once, at 80%% of the one of the %s",
+        "is told of once, at four fifths of the one of the %s",
         async (of) => {
           await setLimit(of, 100_000);
           await callingFor(WHO, giving(answered(79_999)));
@@ -1000,7 +1000,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
 
       it.each(LIMITS)(
-        "is told of once a call doesn't fit in the one of the %s, and again at 80%%",
+        "is told of once a call doesn't fit in the one of the %s, and again at four fifths",
         async (of) => {
           const big = { maxOutputTokens: 60_000 };
           const reply = giving(answered(1));
@@ -1034,7 +1034,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
 
       it.each(LIMITS)(
-        "is told of once when a call doesn't fit past 80%% of a new one of the %s",
+        "is told of once when a call doesn't fit past four fifths of a new one of the %s",
         async (of) => {
           await callingFor(WHO, giving(answered(85_000)));
           await setLimit(of, 100_000);
