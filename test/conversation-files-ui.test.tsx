@@ -472,6 +472,38 @@ describe("letting an agent open files of the conversation", () => {
     expect(spoken()).toBe(L("ui.conversationFiles.cleared"));
   });
 
+  it("goes once only one of the agents it calls got a computer", async () => {
+    shows([message(ana, ["a.pdf"])], "ch1");
+    await render("ch1");
+    await types("ch1", "@lia @rex look");
+    await chooses(0);
+    expect(picked()).toContain("a.pdf");
+    server.computers = ["a1"];
+    fake = { ...fake, computersRev: 1 };
+    await render("ch1");
+    expect(picked()).toBeUndefined();
+    expect(spoken()).toBe(L("ui.conversationFiles.cleared"));
+    // Then the other one instead: as many of them, and not the same.
+    await chooses(0);
+    server.computers = ["a2"];
+    fake = { ...fake, computersRev: 2 };
+    await render("ch1");
+    expect(picked()).toBeUndefined();
+  });
+
+  it("goes as the list has it, whatever the order of the clicks", async () => {
+    shows([message(ana, ["a.pdf"]), message(bia, ["b.pdf"])]);
+    await render("dm1");
+    await types("dm1", "Compare them");
+    await chooses(1, 0);
+    await submits("dm1");
+    await types("dm1", "Compare them");
+    await chooses(0, 1);
+    await submits("dm1");
+    expect(went(0).files).toHaveLength(2);
+    expect(went(1).files).toStrictEqual(went(0).files);
+  });
+
   it("says by the choice why the server refused it, and keeps the words and the choice", async () => {
     server.says = { code: FILES_CHOSEN, error: "Someone can't open it." };
     shows([message(ana, ["old.pdf"])]);
@@ -536,9 +568,16 @@ describe("letting an agent open files of the conversation", () => {
     shows([message(ana, ["old.pdf"])], "ch1");
     await render("ch1");
     await types("ch1", "@lia look");
-    expect(search()?.disabled).toBeFalsy();
+    const box = search();
+    if (box === null) {
+      throw new Error("No search");
+    }
+    box.checked = true;
+    await press(box);
+    expect(search()?.checked).toBeTruthy();
     await chooses(0);
     expect(search()?.disabled).toBeTruthy();
+    expect(search()?.checked).toBeFalsy();
     await submits("ch1");
     expect(sent[0]?.[10]).toBeFalsy();
     expect(went().files).toHaveLength(1);

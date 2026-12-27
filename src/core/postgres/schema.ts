@@ -545,7 +545,7 @@ export const agentReplies = pgTable(
     // 0094: whether every file of it does, to the agent's computer (docs/agent-computers.md) or, without one, as text the
     // server read (reply-documents.ts).
     sharesAnyFile: boolean('shares_any_file').notNull().default(false),
-    // 0112: files of earlier messages that the person chose for it, and the message each came with (chosen-files.ts).
+    // 0113: files of earlier messages that the person chose for it, and the message each came with (chosen-files.ts).
     chosenFiles: text('chosen_files').array(),
     chosenFrom: text('chosen_from').array(),
     sharesPersonalDocs: boolean('shares_personal_docs').notNull().default(false),

@@ -35,15 +35,18 @@ function standing(r: RunnerView): {
       tone: "tag tag--warn",
     };
   }
+  const offline = r.offline === true;
   const hints = [
+    ...(offline ? [L("ui.computers.offlineHint")] : []),
     ...(r.refused > 0 ? [L("ui.computers.refusedHint", { n: r.refused })] : []),
     ...(r.silent > 0 ? [L("ui.computers.silentHint", { n: r.silent })] : []),
   ];
   const isolated = r.ready > 0 || r.refused === 0;
+  const connected = L(offline ? "ui.computers.offline" : "ui.computers.on");
   return {
     ...(hints.length > 0 ? { hint: hints.join(" ") } : {}),
-    label: isolated ? L("ui.computers.on") : L("ui.computers.refused"),
-    tone: r.ready > 0 ? "tag tag--ok" : "tag tag--warn",
+    label: isolated ? connected : L("ui.computers.refused"),
+    tone: r.ready > 0 && !offline ? "tag tag--ok" : "tag tag--warn",
   };
 }
 

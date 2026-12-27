@@ -1,15 +1,15 @@
 // The files already in a conversation that a person lets the agents a message
 // of theirs calls read (docs/postgres-agents.md, "A file already in the
-// conversation"). One rule, asked when that message is written, each time the
-// files are about to leave and again before the answer is published: each came
-// with a message from before that one, where it was written, which the person
-// reads now and so does everyone who will read the answer. Who sent it doesn't
-// matter: whoever asks could save it and attach it again.
+// conversation"). One rule, asked when that message is written and then all
+// along the answer, until it is published: each came with a message from before
+// that one, where it was written, which the person reads now and so does
+// everyone who will read the answer. Who sent it doesn't matter: whoever asks
+// could save it and attach it again.
 import type { PoolClient } from "pg";
 
 import type { Conversation, Person } from "../../shared/types";
 import type { AttachmentKind } from "./attachments";
-import { everyReaderSees, READS_MESSAGE } from "./message-readers";
+import { everyReaderSees } from "./message-readers";
 import { historyLimit } from "./opening";
 
 // The message that asks, by whom and where.
@@ -41,10 +41,7 @@ const ASKS =
   "JOIN messages q ON q.id = $2 AND q.conversation_id = m.conversation_id";
 const FROM_HERE = `m.conversation_id = $3 AND m.seq < q.seq AND m.deleted_at IS NULL AND m.author_kind IN ('person', 'agent')
     AND (m.thread_id IS NOT DISTINCT FROM q.thread_id OR m.id = q.thread_id)
-    AND m.at >= $4
-    AND NOT EXISTS (SELECT 1 FROM conversation_people cp
-                     WHERE $5::boolean AND cp.conversation_id = m.conversation_id AND cp.person_id = $6
-                       AND NOT (cp.kept_access OR ${READS_MESSAGE}))`;
+    AND m.at >= $4`;
 
 const placeOf = async (
   c: PoolClient,
@@ -52,13 +49,7 @@ const placeOf = async (
 ): Promise<unknown[]> => {
   // The owner alone reads a channel from before the installation's first invite.
   const everything = conversation.kind !== "channel" || person.role === "owner";
-  return [
-    requestId,
-    conversation.id,
-    everything ? 0 : await historyLimit(c),
-    conversation.people !== undefined,
-    person.id,
-  ];
+  return [requestId, conversation.id, everything ? 0 : await historyLimit(c)];
 };
 
 // The ids a client asked for, each once. Undefined: one of them can't be a
@@ -88,7 +79,8 @@ export async function chosenFiles(
   return files.length === ids.length ? files : undefined;
 }
 
-// Whether everyone who reads the conversation reads each of these messages.
+// Whether everyone who reads the conversation, whoever asks included, was there
+// for each of these messages.
 export async function readByAll(
   c: PoolClient,
   conversation: Conversation,

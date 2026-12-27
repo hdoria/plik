@@ -20,7 +20,6 @@ import { L } from "../../shared/lang";
 import { cleanName, hashSecret } from "../people-rules";
 import { isAdmin } from "../policy-people";
 import type { RunnerLine } from "../runners/line.ts";
-import type { Runners } from "../runners/runners.ts";
 import {
   audit,
   lockAdministration,
@@ -35,6 +34,8 @@ import type { Tx } from "./drizzle";
 import { OneEachError } from "./one-each-error";
 import { CODE, Computer } from "./open-computer";
 import type { Network, Permit } from "./open-computer";
+import { RunnerInternet } from "./runner-internet";
+import type { RunnerInternetOptions } from "./runner-internet";
 import { SaidRefusal } from "./said-refusal";
 import { agents, computerAccess, runners as runnersTable } from "./schema";
 import { transaction } from "./transaction";
@@ -48,11 +49,10 @@ const CHECK_MS = 10_000;
 // the history tells: a script may try as many as it likes.
 const BLOCKED_TOLD = 10;
 
-export interface ComputersOptions {
+export interface ComputersOptions extends RunnerInternetOptions {
   // Whether a person may let one reach the internet. The operator's to say, and
   // off until then: no screen changes it.
   network?: boolean;
-  runners: Runners;
   // Where a runner finds this server.
   server: string;
 }
@@ -187,6 +187,7 @@ const newRunnerKey = (): string =>
   `popos-runner-${randomBytes(32).toString("base64url")}`;
 
 export class PostgresComputers {
+  private readonly internet: RunnerInternet;
   private readonly o: ComputersOptions;
   private readonly pool: Pool;
   // What each person has open, until it is closed. It may have ended on its
@@ -196,6 +197,15 @@ export class PostgresComputers {
   constructor(pool: Pool, o: ComputersOptions) {
     this.pool = pool;
     this.o = o;
+    this.internet = new RunnerInternet(pool, o);
+  }
+
+  // To be called when a runner says something new. Where nobody may approve the
+  // internet, nobody misses it.
+  look(): void {
+    if (this.o.network === true) {
+      this.internet.look();
+    }
   }
 
   // The runner a key was made for. Asked on every request its link makes.
@@ -237,6 +247,7 @@ export class PostgresComputers {
             connected,
             id,
             name,
+            ...(this.internet.isOut(id) ? { offline: true } : {}),
             ready: how("closed"),
             refused: how("open"),
             silent: how("silent"),
@@ -399,15 +410,19 @@ export class PostgresComputers {
   }
 
   // Whether an answer may have the internet on its own, asked the same way. Away:
-  // it could, but no computer connected now has a way out.
+  // it could, but no computer connected now has a way out. Offline: one had it
+  // and lost it.
   async network(
     c: PoolClient,
     who: ComputerUser
-  ): Promise<"away" | "no" | "yes"> {
+  ): Promise<"away" | "no" | "offline" | "yes"> {
     if (this.o.network !== true || !(await mayCompute(c, who))) {
       return "no";
     }
-    return this.o.runners.has(CODE, true) ? "yes" : "away";
+    if (this.o.runners.has(CODE, true)) {
+      return "yes";
+    }
+    return this.internet.anyOut() ? "offline" : "away";
   }
 
   // The agents that may have it on theirs for this person, whatever keeps one
@@ -488,7 +503,7 @@ export class PostgresComputers {
   ): Promise<Computer> {
     const { runners } = this.o;
     const network = o.network === true;
-    let last = new JobError(runners.without(CODE, network));
+    let last: JobError | undefined;
     for (const [runner, line] of runners.withRoom(CODE, network)) {
       const computer = this.on(
         runner,
@@ -508,10 +523,21 @@ export class PostgresComputers {
         if (!(error instanceof JobError)) {
           throw error;
         }
-        last = error;
+        // One whose internet is out says nothing of the others.
+        if (last === undefined || error.code !== "offline") {
+          last = error;
+        }
       }
     }
-    throw last;
+    throw last ?? new JobError(this.without(network));
+  }
+
+  // Why none of them has room.
+  private without(network: boolean): JobProblem {
+    const why = this.o.runners.without(CODE, network);
+    return network && why === "away" && this.internet.anyOut()
+      ? "offline"
+      : why;
   }
 
   private on(

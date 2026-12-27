@@ -109,16 +109,15 @@ export interface ChosenLeave {
 interface Place {
   // Another conversation has another one.
   draft: object;
-  everywhere: boolean;
   files: readonly ConversationFile[];
   text: string;
+  // Those of them with a computer.
+  there: string;
   to: string;
 }
 
 const isSame = (last: Place, now: Place): boolean =>
-  last.draft === now.draft &&
-  last.everywhere === now.everywhere &&
-  last.to === now.to;
+  last.draft === now.draft && last.there === now.there && last.to === now.to;
 
 interface Held {
   cleared: boolean;
@@ -149,8 +148,12 @@ export function useChosenFiles(now: Place) {
   };
   return {
     choose: (id: string, on: boolean): void => {
-      const others = held.ids.filter((other) => other !== id);
-      setLast({ cleared: false, ids: on ? [...others, id] : others, now });
+      // As the list has them, whatever the order of the ticks: the same choice is
+      // the same message sent again (Attachments.tsx).
+      const ids = now.files
+        .map((f) => f.id)
+        .filter((one) => (one === id ? on : held.ids.includes(one)));
+      setLast({ cleared: false, ids, now });
     },
     cleared: held.cleared,
     // The server said no: these agents aren't those it was made for.

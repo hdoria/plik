@@ -63,6 +63,8 @@ interface Asker {
 // A box that has just ended takes some seconds to come back.
 const OPEN_MS = 25_000;
 const AGAIN_MS = 500;
+// How often a way out that may only be coming back is asked whether it is there.
+const LOOKS = 3;
 // For what starts with the link, or was ended when it did, to be there.
 const BACK_MS = 5000;
 const CALL_MS = 60_000;
@@ -106,6 +108,8 @@ class Link {
   private hold = new Set<string>();
   // The ways out that answered when they were last asked.
   private readonly leading = new Set<AnyOut>();
+  // The kinds of box that ever had one, since the link started.
+  private readonly led = new Set<BoxKind>();
   private readonly id = randomUUID();
   private readonly kept: Kept;
   private lastSaid = "";
@@ -358,7 +362,7 @@ class Link {
   private async open(job: Job & { op: "open" }): Promise<void> {
     const { env, kind, lifeMs, network = false } = job;
     if (network && !this.hasOut(kind)) {
-      throw new JobError("away");
+      throw new JobError(this.led.has(kind) ? "offline" : "away");
     }
     const asker = { env, isTrying: false, kind, network };
     this.askers.add(asker);
@@ -399,6 +403,10 @@ class Link {
       Date.now() >= until || !this.hold.has(env) || this.o.signal.aborted;
     let refused = 0;
     do {
+      // Found gone while it waited.
+      if (network && !this.hasOut(kind)) {
+        throw new JobError("offline");
+      }
       const free = this.free(kind, network);
       refused = 0;
       for (const box of free) {
@@ -426,6 +434,9 @@ class Link {
       // oxlint-disable-next-line no-await-in-loop -- as above
       await this.rest(AGAIN_MS);
     } while (!isOver());
+    if (network && !(await this.answersOut(kind))) {
+      throw new JobError("offline");
+    }
     const busy = [...this.envs.values()].some((box) => box.kind === kind);
     throw new JobError(busy ? "taken" : "away");
   }
@@ -457,6 +468,24 @@ class Link {
     return this.o.boxes.some(
       (box) => box.kind === kind && this.outOf(box) !== undefined
     );
+  }
+
+  // Whether one that was there still is, in use or not. The last look at them may
+  // be from before it stopped.
+  private async answersOut(kind: BoxKind): Promise<boolean> {
+    for (let n = 0; n < LOOKS && !this.o.signal.aborted; n += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one look after the other
+      await this.rest(n === 0 ? 0 : AGAIN_MS);
+      const outs = [...this.leading].filter((out) => out.kind === kind);
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      const there = await Promise.all(
+        outs.map(async (out) => await out.isThere())
+      );
+      if (there.includes(true)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private async tried(
@@ -631,6 +660,7 @@ class Link {
   private leads(out: AnyOut, is: boolean): void {
     if (this.leading.has(out) !== is) {
       this.leading[is ? "add" : "delete"](out);
+      this.led.add(out.kind);
       this.o.say(
         `${out.kind} ${out.name}: ${is ? "has a" : "lost its"} way out`
       );

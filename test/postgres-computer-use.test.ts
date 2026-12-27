@@ -47,7 +47,11 @@ import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { Runners } from "../src/core/runners/runners.ts";
 import { RUN_ONLINE_SPEC, RUN_SPEC } from "../src/shared/agent-computer-tools";
-import { FILES_OTHER_AGENTS } from "../src/shared/agent-files";
+import {
+  AGENT_FILES,
+  FILES_CHOSEN,
+  FILES_OTHER_AGENTS,
+} from "../src/shared/agent-files";
 import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
 import { FILE_SPEC } from "../src/shared/agent-made-files";
 import { SERVICE_TOOLS } from "../src/shared/agent-service-tools";
@@ -56,6 +60,7 @@ import { failureNote } from "../src/shared/agents";
 import type { AgentLimits, AgentReplyView } from "../src/shared/agents";
 import { AI_CATALOG } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
+import { MESSAGE_ATTACHMENTS } from "../src/shared/message-attachments";
 import { TOOL_SPECS } from "../src/shared/tool-approvals";
 import { MEMORY_PROMPT_BUDGET } from "../src/shared/types";
 import { FakeBox } from "./helpers/fake-box";
@@ -156,6 +161,10 @@ const beforeNetwork = (reply?: AgentReplyView) => {
 
 // Long enough for a busy machine: one second isn't.
 const SOON = { timeout: 15_000 };
+const tooMany = (max: number): object => ({
+  code: FILES_CHOSEN,
+  message: L("core.postgresAgentFiles.chosenTooMany", { max }),
+});
 const started = async (box: FakeBox | undefined): Promise<void> => {
   await vi.waitFor(() => {
     expect(box?.busy).toBeTruthy();
@@ -387,10 +396,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query("DELETE FROM runners");
       await sql.query("DELETE FROM computer_access");
       await sql.query("DELETE FROM agent_pause");
-      // An installation has only so many of them.
+      // An installation has only so many at work.
       await sql.query(
-        "UPDATE agents SET archived_at = $1 WHERE archived_at IS NULL",
-        [Date.now()]
+        "UPDATE agents SET archived_at = created_at WHERE archived_at IS NULL"
       );
       await pool.end();
     });
@@ -1414,9 +1422,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     }, 60_000);
 
-    // A spreadsheet sent before, without words for anybody.
-    const sentBefore = async (d: Awaited<ReturnType<typeof desk>>) => {
-      await d.send({ files: [csv], text: "" });
+    // Sent before, without words for anybody.
+    const sentBefore = async (
+      d: Awaited<ReturnType<typeof desk>>,
+      files: (typeof csv)[] = [csv]
+    ) => {
+      await d.send({ files, text: "" });
       const { rows } = await sql.query<{ id: string }>(
         `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
           WHERE m.conversation_id = $1`,
@@ -1446,6 +1457,78 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await d.ask([read, say("Gone")]);
       expect(s.sent[0]).toContain("can't open: 1 CSV file]");
       expect(s.sent[1]).not.toContain("Fictional;1234");
+    }, 60_000);
+
+    it("ends what runs once the message with a file the person chose is deleted", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const chosen = await sentBefore(d);
+      s.steps.push(runs("wait"), say("I could not"));
+      await d.send(chosen);
+      await started(box);
+      const { rows } = await sql.query<{ messageId: string }>(
+        `SELECT message_id AS "messageId" FROM message_attachments WHERE id = ANY($1)`,
+        [chosen.chosenFiles]
+      );
+      await new PostgresMessageEdits(pool, s.chat, () => {}).delete(
+        d.person.id,
+        { messageId: rows[0]?.messageId ?? "" },
+        Date.now()
+      );
+      await ended(box);
+      await s.settle();
+      expect(s.sent).toHaveLength(1);
+      await expect(d.reply()).resolves.toMatchObject({
+        reason: "revoked",
+        status: "refused",
+      });
+    }, 60_000);
+
+    it("tells of a chosen file that only its computer opens, when that went away before the answer", async () => {
+      await connected();
+      const queue = await server({ limits: { running: 0 } });
+      const d = await desk(queue);
+      const chosen = await sentBefore(d, [csv, bundle]);
+      await d.send(chosen);
+      await queue.replies.stop();
+      const s = await server({
+        with: new PostgresComputers(pool, {
+          runners: new Runners(),
+          server: "https://popos.example",
+        }),
+      });
+      await s.settle();
+      expect(s.sent).toHaveLength(1);
+      expect(s.sent[0]).toContain("Fictional;1234");
+      expect(s.sent[0]).toContain(
+        "which came along with this one and you have now: CSV file]"
+      );
+      expect(s.sent[0]).toContain(
+        "which came along with this one and you can't open: file]"
+      );
+      const [view] = await s.replies.replies(d.person.id, d.dm.id);
+      expect(view).toMatchObject({ status: "done" });
+    }, 60_000);
+
+    it("counts chosen files with the attached ones in what goes to it", async () => {
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const chosen = await sentBefore(d, [csv, csv, csv]);
+      const asks = async (more: Record<string, unknown>) =>
+        await d.ask([say("Added up")], { ...chosen, ...more });
+      await expect(
+        asks({ ...agreed, files: [csv, csv, csv, csv] })
+      ).rejects.toMatchObject(tooMany(MESSAGE_ATTACHMENTS.count));
+      // Let go only as pictures and PDFs, those go to the model alone.
+      await expect(
+        asks({ images: [plan], shareFiles: true })
+      ).rejects.toMatchObject(tooMany(AGENT_FILES.count));
+      s.steps.length = 0;
+      await asks({ ...agreed, files: [csv, csv, csv] });
+      expect(s.sent).toHaveLength(1);
+      expect(s.sent[0]).toContain("/work/sales (6).csv");
     }, 60_000);
 
     it("says that something from outside was read once a file was chosen, now or before", async () => {
@@ -1672,11 +1755,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const withNetwork = async (): Promise<void> => {
       await door.close();
       runners = new Runners();
-      computers = new PostgresComputers(pool, {
+      const now = new PostgresComputers(pool, {
         network: true,
         runners,
         server: "https://popos.example",
+        settleMs: 150,
       });
+      runners.changed = () => {
+        now.look();
+      };
+      computers = now;
       door = await runnerDoor(computers, runners);
     };
     const WHY = "Install the package that reads the old format";
@@ -2277,6 +2365,67 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       60_000
     );
+
+    // Their computer, with shorter waits than usual.
+    const fast = async (box: FakeBox) => {
+      const { id, key } = await computers.add(owner, `Main ${(serial += 1)}`);
+      const link = door.link(key, [box], true, { lookMs: 40, openMs: 1500 });
+      await vi.waitFor(() => {
+        expect(runners.line(id).free("code", true)).toBe(1);
+      }, SOON);
+      return { id, link };
+    };
+
+    it("tells the model that the internet went away while it waited, and not that it is busy", async () => {
+      await withNetwork();
+      const box = new FakeBox("1");
+      const { link } = await fast(box);
+      const s = await server();
+      const d = await desk(s);
+      const { id } = cardOf(await d.ask([asksNetwork]));
+      s.sent.length = 0;
+      s.steps.push(async (sent) => {
+        link.isOut = true;
+        return await runs("ls")(sent);
+      }, say("I can't"));
+      await s.tools.decide(d.person.id, id, "approved");
+      await s.settle();
+      expect(s.sent[1]).toContain("computer_offline");
+      expect(s.sent[1]).not.toContain("computer_busy");
+      expect(box.ran).toStrictEqual([]);
+      await expect(d.reply()).resolves.toMatchObject({ status: "done" });
+    }, 60_000);
+
+    it("says that the internet is out to who approves it and to the model, which can't ask for it", async () => {
+      await withNetwork();
+      const box = new FakeBox("1");
+      const { id: main, link } = await fast(box);
+      const s = await server();
+      const d = await desk(s);
+      const { id } = cardOf(await d.ask([asksNetwork]));
+      // What a check waits for.
+      box.writes = "42\n";
+      link.isOut = true;
+      await vi.waitFor(async () => {
+        // The link says it with its next question.
+        await computers.check(owner, main);
+        const view = await computers.list(owner);
+        expect(view.runners).toMatchObject([{ offline: true }]);
+      }, 15_000);
+      await expect(
+        refusal(s.tools.decide(d.person.id, id, "approved"))
+      ).resolves.toBe(L("core.computers.offline"));
+      expect(cardOf(await d.reply())).toMatchObject({ status: "pending" });
+      s.sent.length = 0;
+      box.ran.length = 0;
+      await d.ask([runs("ls"), say("Listed")]);
+      expect(offers(s.sent[0], RUN_SPEC)).toBeTruthy();
+      expect(offers(s.sent[0], network)).toBeFalsy();
+      expect(s.sent[0]).toContain(
+        "The internet of your computer isn't working"
+      );
+      expect(box.ran).toStrictEqual(["ls"]);
+    }, 60_000);
 
     it("ends what runs with the internet once they may no longer", async () => {
       await withNetwork();

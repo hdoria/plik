@@ -525,7 +525,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(sent).toStrictEqual([]);
     }, 60_000);
 
-    it("isn't there for whoever came into a closed channel after it", async () => {
+    it("goes only while everyone who reads the answer was there for it, whoever asks included", async () => {
       const { sent, service } = ai();
       const s = await server(service);
       const [ana, late] = [await joins(s), await joins(s)];
@@ -541,14 +541,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { id: c.id, people: [owner, ana, late] }
       );
       const before = await written(c.id);
-      await expect(refusal(c.asks(late, [early]))).resolves.toStrictEqual(
-        GONE()
-      );
-      // Whoever does read it hears why it can't go: the other would read the
-      // answer.
-      await expect(refusal(c.asks(ana, [early]))).resolves.toStrictEqual(
-        chosen("chosenUnread")
-      );
+      for (const who of [late, ana]) {
+        // oxlint-disable-next-line no-await-in-loop -- one message after the other
+        await expect(refusal(c.asks(who, [early]))).resolves.toStrictEqual(
+          chosen("chosenUnread")
+        );
+      }
       await expect(written(c.id)).resolves.toBe(before);
 
       // Sent again now, everyone there opens it.
