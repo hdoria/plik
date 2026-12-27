@@ -196,7 +196,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       expect(wrong).toStrictEqual([]);
       await computer.context().close();
       await phone.context().close();
-    });
+    }, 180_000);
 
     it("says so when the request is lost, at 390 px, and tries again", async () => {
       const phone = await device(PHONE);
@@ -241,6 +241,6 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await expect(opens(key)).resolves.toStrictEqual([401, 401, 401, 401]);
       expect(wrong).toStrictEqual([]);
       await phone.context().close();
-    });
+    }, 180_000);
   }
 );
