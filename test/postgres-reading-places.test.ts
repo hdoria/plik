@@ -13,7 +13,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
+import { pageErrors } from "./helpers/page-errors";
 import { openPage } from "./helpers/postgres-page";
 
 const LATE = 120_000;
@@ -24,7 +26,7 @@ vi.setConfig({ expect: { poll: { timeout: 20_000 } } });
 let server: BuiltServer;
 let browser: Browser;
 let mine: BrowserContext;
-const problems: string[] = [];
+const problems: (() => string[])[] = [];
 
 const idOf = async (sql: string): Promise<string> => {
   const { rows } = await server.admin.query<{ id: string }>(sql);
@@ -53,9 +55,7 @@ const newContext = async (): Promise<BrowserContext> =>
 const newPage = async (context: BrowserContext): Promise<Page> => {
   const page = await context.newPage();
   page.setDefaultTimeout(20_000);
-  page.on("pageerror", (error) => {
-    problems.push(error.message);
-  });
+  problems.push(pageErrors(page));
   return page;
 };
 
@@ -160,7 +160,10 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
           await route.continue();
         }
       );
-      await page.goto(/^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "");
+      await firstNavigation(
+        page,
+        /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
+      );
       await page.locator("form button").first().click();
       await page.locator(FIELD).waitFor();
       await expect
@@ -201,7 +204,10 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
           asked.push(...(through === undefined ? [] : [through]));
         }
       });
-      await page.goto(/^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "");
+      await firstNavigation(
+        page,
+        /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
+      );
       await page.locator("form button").first().click();
       await page.locator(FIELD).waitFor();
       await expect
@@ -260,7 +266,7 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
       const invite = await people.createInvite(owner, { role: "member" });
       const hers = await newContext();
       const door = await newPage(hers);
-      await door.goto(`${server.url}/?invite=${invite.code}`);
+      await firstNavigation(door, `${server.url}/?invite=${invite.code}`);
       await door.locator("#name").fill("Bia Lima");
       await door.locator('form[action="./join"] button').click();
       await door.locator(FIELD).waitFor();
@@ -295,7 +301,7 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
       await page.reload();
       await page.locator("h1").waitFor();
       await expect(kept(page)).resolves.toStrictEqual({});
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );

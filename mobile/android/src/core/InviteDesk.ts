@@ -15,6 +15,9 @@ export interface InviteLine {
  */
 export const refused = (e: unknown): boolean => e instanceof Error && 'offline' in e && e.offline === false && !('code' in e && e.code === 'failed')
 
+/** Which refusal of the server's it is, by its code: its words change with the language. */
+export const refusedAs = (e: unknown, code: string): boolean => refused(e) && e instanceof Error && 'code' in e && e.code === code
+
 /** The server's no because the invite isn't open: used, cancelled, or with another link by now. */
 const notOpen = (e: unknown): boolean => refused(e) && e instanceof Error && 'code' in e && e.code === 'not-found'
 

@@ -16,7 +16,9 @@ import ExcelJS from 'exceljs'
 import pg from 'pg'
 import { chromium, type Browser, type Page, type Request } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { firstNavigation } from './helpers/first-navigation'
 import { makeAgent } from './helpers/make-agent'
+import { pageErrors } from './helpers/page-errors'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -104,9 +106,8 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     await ctx.route('**/*', (route) => (new URL(route.request().url()).origin === url() ? route.continue() : route.abort()))
     const page: Page = await ctx.newPage()
     page.setDefaultTimeout(20_000)
-    const errors: string[] = []
+    const errors = pageErrors(page)
     const failed: string[] = []
-    page.on('pageerror', (e) => errors.push(e.message))
     page.on('response', (r) => {
       const path = new URL(r.url()).pathname
       if (r.status() >= 400 && path !== '/favicon.ico') failed.push(`${r.status()} ${path}`)
@@ -116,7 +117,7 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     }
 
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await page.goto(`${url()}/?code=${code}`)
+    await firstNavigation(page, `${url()}/?code=${code}`)
     await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./pair"] button').click()])
     await page.locator(FIELD).waitFor()
     const ownerId = (await admin.query<{ id: string }>("SELECT id FROM people WHERE role = 'owner'")).rows[0]!.id
@@ -258,7 +259,7 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     await checkPersonalRoutine(page, admin, ownerId, agentId, message.conversation_id)
     await checkArrival(page, admin, ownerId, message.conversation_id)
     await checkReports(page, admin)
-    expect(errors).toEqual([])
+    expect(errors()).toEqual([])
     expect(failed).toEqual([])
   }, 300_000)
 })

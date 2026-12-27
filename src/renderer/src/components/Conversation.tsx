@@ -157,7 +157,7 @@ import { describeRoutine, when } from './Routines'
 import { Popover } from './Popover'
 import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reactions'
 import { useKeptLines } from '../routine-lines'
-import { onHand, useLost, useReturn, useReturnOver } from '../return-place'
+import { onHand, useAskAgain, useLost, useReturn, useReturnOver, useStillHand } from '../return-place'
 import { useSought } from '../sought-message'
 import { foundNothing, idsOf, lineRun, runId, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { Proposals } from './Tuca'
@@ -555,7 +555,8 @@ const NOBODY = new Set<string>()
 // `older`: there's more before the first message, loaded as the scroll gets near the top.
 // `focus` / `focusKey`: bring one message into view and flash it, and again every time the key changes
 // (pressing the same drawer row twice moves again instead of doing nothing). `further`: that message is not here, and has
-// to be asked for. `bare`: with nothing in it, it says nothing.
+// to be asked for. `onMissed`: it is not coming, because they went elsewhere or the answer came without it. `bare`: with
+// nothing in it, it says nothing.
 // An empty group with more than one person here (one rule, the same the field's hint and placeholder say):
 // who is in it, and that an agent acts only when called with @, its answer in a thread (in the Leve, right
 // below the message; between two people, in the conversation itself). In the Leve's words: colleagues, groups.
@@ -606,13 +607,13 @@ const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id 
 // How far down its list a row is. Not down the window: the whole page rises a few pixels as it opens.
 const downIn = (list: HTMLElement, row: HTMLElement): number => row.getBoundingClientRect().top - list.getBoundingClientRect().top
 
-type MessageListProps = { bare?: boolean; rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; further?: boolean; lead?: ReactNode; threadOpen?: string }
+type MessageListProps = { bare?: boolean; rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; further?: boolean; onMissed?: () => void; lead?: ReactNode; threadOpen?: string }
 
 export function MessageList(props: MessageListProps): ReactNode {
   return <ConversationRows key={props.conversationId} {...props} />
 }
 
-function ConversationRows({ bare, rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, further, lead, threadOpen }: MessageListProps): ReactNode {
+function ConversationRows({ bare, rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, further, onMissed, lead, threadOpen }: MessageListProps): ReactNode {
   // An answer sent from a decisions card shows on the card, not again as a message (Decisions.asShown).
   const everything = useStore((s) => messagesIn(s, conversationId)) // a list: the store compares a Map as always equal
   const messages = useMemo(() => asShown(all, cardAnswers(everything)), [all, everything])
@@ -678,6 +679,12 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   })
   const filled = messages.length > 0
   const { gone: focusGone, leave: leaveFocus, looking: seeking } = useSought(ref, { conversationId, drawn: filled, id: further ? focus : undefined, mine, chosenAt: focusKey })
+  const missed = further === true && !seeking
+  useEffect(() => {
+    if (missed) {
+      onMissed?.()
+    }
+  }, [missed, onMissed])
   const toEnd = useCallback((): void => {
     leaveFocus()
     cancelAnimationFrame(holding.current)
@@ -719,7 +726,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   // A row that draws nothing is no place to go back to.
   const drawn = useMemo(() => (saved ? shown.filter((row) => !(row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id)))) : shown), [saved, shown, obvious, chain])
   const lostPlace = useLost(ref, filled)
-  const lostPage = useLost(ref, filled)
+  const lostPage = useAskAgain()
   const [pageAsks, setPageAsks] = useState(0)
   useEffect(() => lostPage.watch(() => {
     setPageAsks((n) => n + 1)
@@ -855,6 +862,8 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     if (grown > 0 && Math.abs(el.scrollTop - was.top) < 2) el.scrollTop = was.top + grown
   }, [first, oldest])
 
+  // At once, before `loading` is drawn: a hand says more than one thing meanwhile, and one answer counts once.
+  const asking = useRef(false)
   const more = (el: HTMLDivElement): void => {
     // Still on the way: where someone goes on scrolling to meanwhile is the place to keep.
     const was = before.current
@@ -865,7 +874,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
         was.y = downIn(el, was.row)
       }
     }
-    if (loading || windowed.top || el.scrollTop > NEAR_TOP || (!start && !older)) return
+    if (loading || asking.current || windowed.top || el.scrollTop > NEAR_TOP || (!start && !older)) return
     const top = el.querySelector<HTMLElement>(':scope > [data-id]') ?? undefined
     // An open line grows from inside, above its first run.
     const row = top?.querySelector<HTMLElement>('.no-news__run') ?? top
@@ -875,10 +884,12 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       return
     }
     setLoading(true)
+    asking.current = true
     lostPage.asked()
     const ask = async (): Promise<void> => {
       const came = await loadOlder(conversationId)
       lostPage.answered(came === 'refused' ? came : came !== false)
+      asking.current = false
       setLoading(false)
     }
     void ask()
@@ -886,14 +897,22 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   // Too little to scroll: the page before comes without waiting for a scroll (once per page, and after a failure when
   // it is time to ask again; with enough to scroll, the next scroll asks). Not while it looks for the place to go back
   // to, or for the message someone came for: that asks for its own, and when it is too far back nothing comes of it.
+  const searching = (looking && !over) || seeking
   const tried = useRef<{ first?: string; oldest?: string; asks: number }>({ asks: 0 })
   useEffect(() => {
     const el = ref.current
     const same = tried.current.first === first && tried.current.oldest === oldest
-    if (!el || loading || (looking && !over) || seeking || (same && tried.current.asks === pageAsks)) return
+    if (!el || loading || searching || (same && tried.current.asks === pageAsks)) return
     tried.current = { first, oldest, asks: pageAsks }
     if (!same || el.scrollHeight - el.clientHeight <= NEAR_TOP) {
       more(el)
+    }
+  })
+  // At the top and still going up, the page before is asked for even if nothing was lost: the scroll that took them there
+  // may have been told of while the list was busy, and there is no other.
+  useStillHand(ref, { again: lostPage, drawn: filled }, () => {
+    if (ref.current && !searching && lostPage.ready()) {
+      more(ref.current)
     }
   })
 
@@ -1888,8 +1907,12 @@ function TryAgain({ messageId }: { messageId: string }): ReactNode {
             autoFocus
             onChange={(e) => setNote(e.target.value)}
             onKeyDown={(e) => {
+              // The keyboard's: it may only end a character, or give up on it. An Esc held down goes on after that.
+              if (e.nativeEvent.isComposing) {
+                return
+              }
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && typed) retry(typed)
-              if (e.key === 'Escape') {
+              if (e.key === 'Escape' && !e.repeat) {
                 // A thread's panel closes on Esc too: this one is the field's.
                 e.preventDefault()
                 setOpen(false)
@@ -2543,10 +2566,11 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
   }, [rootId, latest])
   useReadThread(rootId, root?.conversationId === conv.id)
   // Esc closes it, unless something on top (a menu, a window) takes the key first. Held down, that same Esc comes again
-  // once what it closed is gone: only a new press is for the thread.
+  // once what it closed is gone: only a new press is for the thread. Nor is it the one that gives up on a character
+  // being composed.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || e.repeat || e.defaultPrevented || escTakenAbove()) return
+      if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented || escTakenAbove()) return
       // Over the whole page, the first Esc brings the conversation back; the next one closes it.
       if (getState().panelWide) widenPanel(false)
       else openPanel(null)
@@ -3697,8 +3721,12 @@ export function RunSteps({ message, initiallyOpen = false }: { message: Message;
               autoFocus
               onChange={(e) => setSteerNote(e.target.value)}
               onKeyDown={(e) => {
+                // The keyboard's: it may only end a character, or give up on it. An Esc held down goes on after that.
+                if (e.nativeEvent.isComposing) {
+                  return
+                }
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && steerTyped) steer(steerTyped)
-                if (e.key === 'Escape') {
+                if (e.key === 'Escape' && !e.repeat) {
                   // A thread's panel closes on Esc too: this one is the field's.
                   e.preventDefault()
                   setSteerOpen(false)
@@ -4604,10 +4632,11 @@ function useInSight(field: RefObject<HTMLElement | null>, selector: string | und
 }
 
 // Enter still held may be the press that opened this conversation, on a draft not read again yet, or that picked someone
-// in the list of @: only a new one sends. In that list (`listed`), only a new Enter or Tab picks. With the list closed,
-// Shift+Enter goes on breaking the line.
-const isStillHeld = ({ key, repeat, shiftKey }: Pick<KeyboardEvent, 'key' | 'repeat' | 'shiftKey'>, listed: boolean): boolean =>
-  repeat && (key === 'Enter' ? listed || !shiftKey : listed && key === 'Tab')
+// in the list of @: only a new one sends. With someone to pick there (`canPick`), only a new Enter or Tab picks; without,
+// Shift+Enter goes on breaking the line. Esc still held may be the press that gave up on a character being composed: only
+// a new one does anything.
+const isStillHeld = ({ key, repeat, shiftKey }: Pick<KeyboardEvent, 'key' | 'repeat' | 'shiftKey'>, canPick: boolean): boolean =>
+  repeat && (key === 'Enter' ? canPick || !shiftKey : key === 'Escape' || (canPick && key === 'Tab'))
 
 // `threadId`: it answers in the thread that message started, not in the conversation.
 // `tools`: a screen's own control in the bar (the Tuca's model, on his builder screen), in place of the hint.
@@ -4773,6 +4802,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const personOptions = mention && !isDm && team ? peopleHandles(people).filter((x) => x.person.id !== you && (readers === undefined || readers.split(' ').includes(x.person.id)) && x.handle.startsWith(fold(mention.query))) : []
   const options: { key: string; handle: string; agent?: Agent; person?: Person }[] = [...agentOptions.map((a) => ({ key: a.id, handle: a.handle, agent: a })), ...personOptions.map((x) => ({ key: x.person.id, handle: x.handle, person: x.person }))]
   const outsiders = mention && !pgChannel ? allAgents.filter((a) => !members.includes(a) && a.handle.startsWith(mention.query.toLowerCase())) : []
+  const isListed = options.length > 0 || outsiders.length > 0
   const agentsOff = useAgentsOff()
   // On PostgreSQL, with an agent that answers: the person may send this message's pictures, PDFs and documents to the
   // agents it calls, only by choosing so, each message (src/shared/agent-files.ts), and any file when all of them have a
@@ -4908,7 +4938,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
         </div>
       )}
       {dragging && !inThread && <DropOverlay who={L('ui.conversation.agentsSeeTheContentAlong')} />}
-      {mention && (options.length > 0 || outsiders.length > 0) && (
+      {isListed && (
         <div className="mention-menu" role="listbox">
           {agentsOff !== undefined && agentOptions.length > 0 && <div className="mention-menu__hint">{agentsOff}</div>}
           {options.map((o, i) => (
@@ -4988,18 +5018,22 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
                 return
               }
               if (e.key === 'Escape' && voice !== 'idle') return voiceControls.cancel()
+              // The keyboard's: it may only end a character, choose another or give up on it.
+              if (e.nativeEvent.isComposing) {
+                return
+              }
               if (isStillHeld(e, options.length > 0)) {
                 e.preventDefault()
                 return
               }
-              if (mention && options.length > 0) {
+              // The list is gone by the time a thread's panel hears the key: it would close too.
+              if (isListed && e.key === 'Escape') return (e.preventDefault(), setMention(null))
+              if (options.length > 0) {
                 if (e.key === 'ArrowDown') return (e.preventDefault(), setActive((active + 1) % options.length))
                 if (e.key === 'ArrowUp') return (e.preventDefault(), setActive((active - 1 + options.length) % options.length))
                 if (e.key === 'Enter' || e.key === 'Tab') return (e.preventDefault(), pick(options[active]!))
-                // The list is gone by the time a thread's panel hears the key: it would close too.
-                if (e.key === 'Escape') return (e.preventDefault(), setMention(null))
               }
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
                 submit()
               }

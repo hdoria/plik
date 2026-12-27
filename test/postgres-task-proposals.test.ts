@@ -971,8 +971,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       expect(rows).toStrictEqual([]);
 
-      // The agent hears what became of it. A run reads the request alone, and proposes nothing:
-      // all it can add is its own answer as a file.
+      // The agent hears what became of it. A run reads the request alone, and proposes no other routine:
+      // it can ask for a to-do, or add its own answer as a file.
       await s.say(page, dm, "thanks");
       expect(s.asked.at(-1)?.instructions).toContain(
         `Routine "${ROUTINE.name}": they approved it and it went to their routines.`
@@ -982,6 +982,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.asked.at(-1)?.input).toHaveLength(1);
       expect(JSON.stringify(s.asked.at(-1)?.input)).toContain(ROUTINE.request);
       expect(s.asked.at(-1)?.tools?.map((t) => t.name)).toStrictEqual([
+        "create_task",
         "make_file",
       ]);
     }, 90_000);

@@ -1,5 +1,6 @@
-// The month's limits on AI use that are near, "For you"
-// (docs/postgres-reports.md#monthly-limit): the real page, sidebar and store,
+// What is nearly used up, "For you": the month's limits on AI use
+// (docs/postgres-reports.md#monthly-limit) and the room for files
+// (docs/server.md, "When it is nearly full"). The real page, sidebar and store,
 // with the server replaced at the RPC boundary.
 import { parseHTML } from "linkedom";
 import { act } from "react";
@@ -9,7 +10,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import { L } from "../src/shared/lang";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
-import type { Inbox, InboxLimit } from "../src/shared/types";
+import type { Inbox, InboxFileRoom, InboxLimit } from "../src/shared/types";
 
 const noop = (): void => {};
 const { document, window } = parseHTML(
@@ -75,6 +76,8 @@ const empty: Inbox = { approvals: [], questions: [] };
 let emit: (e: CoreEvent) => void = noop;
 let snapshot: Result<"snapshot">;
 const dismiss = vi.fn<(asked: Params<"dismissAiLimit">) => Promise<void>>();
+const dismissRoom =
+  vi.fn<(asked: Params<"dismissAttachmentRoom">) => Promise<void>>();
 const inbox = vi.fn<() => Promise<Inbox>>();
 type Answers = {
   [M in Method]?: (params: Params<M>) => Promise<Result<M>>;
@@ -82,6 +85,9 @@ type Answers = {
 const answers: Answers = {
   dismissAiLimit: async (asked) => {
     await dismiss(asked);
+  },
+  dismissAttachmentRoom: async (asked) => {
+    await dismissRoom(asked);
   },
   inbox,
   snapshot: async () => await Promise.resolve(snapshot),
@@ -111,6 +117,7 @@ let root: Root;
 beforeEach(() => {
   active = null;
   dismiss.mockReset().mockResolvedValue(undefined);
+  dismissRoom.mockReset().mockResolvedValue(undefined);
   inbox.mockReset().mockResolvedValue(empty);
   root = createRoot(document.querySelector("#root")!);
 });
@@ -121,7 +128,10 @@ afterEach(async () => {
   });
 });
 
-async function show(limits?: InboxLimit[]): Promise<void> {
+async function show(
+  limits?: InboxLimit[],
+  fileRoom?: InboxFileRoom
+): Promise<void> {
   snapshot = {
     ...postgresSnapshot(
       {
@@ -145,7 +155,11 @@ async function show(limits?: InboxLimit[]): Promise<void> {
         prefs: { language: "en" },
       }
     ),
-    inbox: { ...empty, ...(limits === undefined ? {} : { limits }) },
+    inbox: {
+      ...empty,
+      ...(limits === undefined ? {} : { limits }),
+      ...(fileRoom === undefined ? {} : { fileRoom }),
+    },
   };
   await act(async () => {
     await store.start();
@@ -169,6 +183,8 @@ const press = async (el: HTMLElement | null | undefined): Promise<void> => {
     el!.click();
   });
 };
+// What the page says with nothing on it.
+const nothing = (): string => L("ui.pages.whenAnAgentNeedsYourApproval");
 const usedHere = (): string => L("ui.limitsNear.usedHere", { percent: 85 });
 const amount = (used: string, limit: string): string =>
   L("ui.limitsNear.amount", { limit, used });
@@ -178,7 +194,7 @@ const dismissal = (what: string): string =>
 test("says whose each is and how much of it is used, and counts them among what waits", async () => {
   await show([here, agents, persons]);
   expect(text()).toContain(L("ui.limitsNear.title", { count: 3 }));
-  expect(text()).not.toContain(L("ui.notices.nothingHere"));
+  expect(text()).not.toContain(nothing());
   expect(
     rows().map((r) => r.querySelector(".to-read__open")?.textContent)
   ).toStrictEqual([
@@ -265,4 +281,67 @@ test("hears of one while the page is open, and lets go of it once the limit chan
     await Promise.resolve();
   });
   expect(rows()).toHaveLength(0);
+});
+
+const GIB = 1024 ** 3;
+const files: InboxFileRoom = { limit: 4 * GIB, since: 7, used: 3.31 * GIB };
+const roomSays = (percent: number): string =>
+  L("ui.roomNear.used", { percent });
+
+test("says how much of the room for files is used, counts it among what waits, and opens where some is freed", async () => {
+  await show([here], files);
+  expect(text()).not.toContain(nothing());
+  expect(store.inboxCount(store.getState())).toBe(2);
+  const [, row] = rows();
+  expect(row?.querySelector(".to-read__open")?.textContent).toBe(
+    roomSays(82) + L("ui.roomNear.amount", { limit: "4 GB", used: "3.3 GB" })
+  );
+  await press(row?.querySelector<HTMLElement>(".to-read__open"));
+  expect(store.getState().view).toMatchObject({ kind: "usage" });
+});
+
+test("dismisses the rise it shows, says so when it can't, and keeps the keyboard's place", async () => {
+  await show(undefined, files);
+  expect(text()).not.toContain(nothing());
+  dismissRoom.mockRejectedValueOnce(new Error("Offline"));
+  await press(button(dismissal(roomSays(82))));
+  expect(store.getState().toasts.at(-1)?.text).toBe(L("ui.limitsNear.failed"));
+  expect(rows()).toHaveLength(1);
+
+  await press(button(dismissal(roomSays(82))));
+  expect(dismissRoom.mock.calls).toStrictEqual([
+    [{ since: 7 }],
+    [{ since: 7 }],
+  ]);
+  expect(rows()).toHaveLength(0);
+  const place = document.querySelector(".answer-place");
+  expect(place?.getAttribute("aria-label")).toBe(L("ui.attachmentRoom.title"));
+  expect(active).toBe(place);
+  expect(text()).toContain(nothing());
+  expect(store.inboxCount(store.getState())).toBe(0);
+});
+
+test("keeps another rise that came while the first was being dismissed", async () => {
+  await show(undefined, files);
+  const later = { ...files, since: 9, used: 5 * GIB };
+  dismissRoom.mockImplementationOnce(async () => {
+    inbox.mockResolvedValueOnce({ ...empty, fileRoom: later });
+    emit({ type: "inbox" });
+    await Promise.resolve();
+  });
+  await press(button(dismissal(roomSays(82))));
+  // Never more than all of it.
+  expect(button(dismissal(roomSays(100)))).toBeDefined();
+  expect(store.getState().inbox.fileRoom).toStrictEqual(later);
+});
+
+test("keeps the keyboard's place when somebody else frees the room", async () => {
+  await show(undefined, files);
+  button(dismissal(roomSays(82)))?.focus();
+  await act(async () => {
+    emit({ type: "inbox" });
+    await Promise.resolve();
+  });
+  expect(rows()).toHaveLength(0);
+  expect(active).toBe(document.querySelector(".answer-place"));
 });

@@ -25,7 +25,7 @@ import type { ActReads, ConnectorUse } from "./connector-use";
 import { openTo, stillPlaced } from "./document-proposals";
 import type { Open } from "./document-proposals";
 import { drizzleOn } from "./drizzle";
-import { toolsWith } from "./offered-tools";
+import { askable, toolsWith } from "./offered-tools";
 import { proposedReads, REPLY_ASKED, stillProposed } from "./proposal-standing";
 import type { Proposed, ProposedReads } from "./proposal-standing";
 import { agentReplies } from "./schema";
@@ -79,7 +79,7 @@ async function toolStands(
       ? "yes"
       : "revoked";
   }
-  if (proposal.tool === "create_document") {
+  if (proposal.tool === "create_document" && askable(asked, proposal.tool)) {
     return at.folders === undefined ||
       stillPlaced(await at.folders(asked, still.personal), proposal.args)
       ? "yes"
@@ -134,8 +134,8 @@ const byId = <T extends { id: string }>(
 ): ReadonlyMap<string, T> => new Map(found.map((one) => [one.id, one]));
 
 // All that these proposals of one person take, read at once: as many queries for a hundred as for one, but for the
-// services that some of them call, read once for each agent and each service, and the folders of a document, once for
-// each agent in each conversation.
+// services that some of them call, read once for each agent, routine and service, the routine that asked for one, which
+// has one waiting at a time, and the folders of a document, once for each agent in each conversation.
 async function readTogether(
   c: PoolClient,
   personId: string,

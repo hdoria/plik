@@ -7,7 +7,8 @@ export type PushLevel = (typeof PUSH_LEVELS)[number];
 // Why a device is told, the most pressing first. All but `message` are for
 // its person: something to approve, a question to answer, their name, an
 // answer in a thread they follow, what someone wrote only to them, a file in
-// Documentos that waits for their yes, a month's limit on AI use that is near.
+// Documentos that waits for their yes, a month's limit on AI use that is near,
+// the team's room for files nearly full.
 export type PushWhy =
   | "approval"
   | "question"
@@ -16,6 +17,7 @@ export type PushWhy =
   | "direct"
   | "document"
   | "limit"
+  | "room"
   | "message";
 
 // What a touch opens, by its ids: a conversation, on that thread when there is

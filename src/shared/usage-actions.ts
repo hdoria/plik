@@ -409,6 +409,7 @@ export const COUNTED: Record<Method, boolean> = {
   setAiLimitOf: false,
   dismissAiLimit: false,
   attachmentRoom: false,
+  dismissAttachmentRoom: false,
   releaseAttachmentRoom: false,
   myAttachmentRoom: false,
   connectAiAccount: false,

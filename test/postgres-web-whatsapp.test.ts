@@ -11,6 +11,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
 import type { Snapshot } from '../src/shared/rpc'
 import type { WhatsAppState } from '../src/shared/whatsapp'
+import { firstNavigation } from './helpers/first-navigation'
+import { pageErrors } from './helpers/page-errors'
 import { openPage, type Page, waitFor } from './helpers/postgres-page'
 import { cleanProof, connection, ensureRoot, ensureServer, freePort, proofInstallation } from './helpers/postgres-proof'
 
@@ -229,10 +231,9 @@ describe.skipIf(!enabled)('WhatsApp on the PostgreSQL web server', () => {
       await ctx.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort())
       await ctx.addCookies([{ name: 'tucano', value: ownerKey, url: base, httpOnly: true }])
       const page = await ctx.newPage()
-      const errors: string[] = []
-      page.on('pageerror', e => errors.push(e.message))
+      const errors = pageErrors(page)
       page.setDefaultTimeout(15_000)
-      await page.goto(base)
+      await firstNavigation(page, base)
       await page.getByRole('button', { name: 'Pessoas e papéis' }).click()
       await page.getByRole('button', { name: 'Adicionar número' }).click()
       await page.locator('.wa-modal input').fill(number.name)
@@ -261,7 +262,7 @@ describe.skipIf(!enabled)('WhatsApp on the PostgreSQL web server', () => {
       await page.getByRole('button', { name: 'Remover número' }).click()
       await page.getByRole('dialog').getByRole('button', { name: 'Remover número' }).click()
       await page.getByText('Nenhum número ainda').waitFor()
-      expect(errors).toEqual([])
+      expect(errors()).toEqual([])
     } finally {
       await browser.close()
     }

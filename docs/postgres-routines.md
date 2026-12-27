@@ -39,7 +39,7 @@ A shared routine has two people: whoever saved it last wrote the request, and Ru
 
 The server checks all of this at every run, before each call to the provider and before posting. If a source or someone's access goes meanwhile, the answer isn't posted. Nothing a run read is kept for the next one. Its answer goes in a thread under its own request, and a run in a channel takes only the recent messages outside threads, so the next one doesn't get that answer. Nor can it look that thread up: a [search](postgres-agents.md#looking-up-an-earlier-thread) finds only threads that a person opened.
 
-A run can hand over [a file](#a-file-from-a-run). It offers nothing else: no proposal, question, [script](agent-computers.md) or [web page](adr/0018-paginas-da-web.md), and no web search, since nobody is there to approve or to answer. An agent that has [the web on](postgres-agents.md#reading-a-web-page) is [told so](#a-request-that-needs-the-web). A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
+A run can hand over [a file](#a-file-from-a-run) and [ask for one change](#a-change-it-asks-for), in a connected service or here, which waits for whoever saved the routine. It offers nothing else: no channel, routine or memory, no question, [script](agent-computers.md) or [web page](adr/0018-paginas-da-web.md), and no web search, since nobody is there to answer. An agent that has [the web on](postgres-agents.md#reading-a-web-page) is [told so](#a-request-that-needs-the-web). A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
 
 ### What its page says
 
@@ -48,6 +48,7 @@ A routine's card, and its page in the simple look (Leve), say what it can look u
 - **Who gets an answer:** whoever sees the routine. Anyone else gets the same refusal as for a routine that doesn't exist.
 - **What it lists:** the kinds of source the next run on the clock would be offered, from the functions the run itself goes through. It never names a page, a folder, a document, a skill or a thread. A service isn't there when it waits for a new sign-in, when it has no tool that only reads, or when the [allowed destinations](postgres-destinations.md) leave it out: a run would get nothing from it.
 - **Names of services:** only for administrators and for the person the routine runs for, who already see them in the connectors and while an answer of theirs uses one. Anyone else in the channel reads that there is a connected service, and not how many.
+- **What it may ask for:** the page says that whatever it would create or change waits for the approval of whoever saved the routine last. Every routine may ask for a to-do at least, so it is always there, but for one that needs a review.
 - **When it needs a review:** whoever saved it last can no longer run it. The page says so, and lists nothing.
 
 It is what holds when the page asks. Every run checks again.
@@ -56,17 +57,44 @@ The phone apps say the same in a routine's screen, under **Sources**. A person w
 
 ### Connected services
 
-"Sum up the open calls every Monday" reads the calls where they are. In a [connected service](postgres-connectors.md) a run finds tools and calls the ones that only read. It asks for no change, even when its agent may write there: the request isn't offered, the server refuses one that comes all the same, and nothing is left waiting for an approval.
+"Sum up the open calls every Monday" reads the calls where they are. In a [connected service](postgres-connectors.md) a run finds tools and calls the ones that only read. One that changes something never runs during the answer: it becomes [a request](#a-change-it-asks-for).
 
 As in any answer, a run reads one service or the team's own knowledge, never both. The [team's history](postgres-team-history.md) has each reading, under the person the run was for, and says that a routine made it.
 
-Nobody looks at what a run reads or sends, and it repeats, so give an agent that has routines only the services they need. Three risks stay:
+Nobody looks at what a run reads or sends, and it repeats, so give an agent that has routines only the services they need. Four risks stay:
 
 - **What goes to the service.** A hostile text in it can lead the agent to put in its next readings, to that same service, what the run was given: the agent's instructions, the request, what the service already said and, in a channel, its recent messages. Each reading takes up to 2,000 characters, and a run makes up to 12.
 - **What the agent posts.** The same text can shape the answer, links included, and what goes in [a file](#a-file-from-a-run), where nothing can be clicked or run.
 - **A tool marked wrong.** A service that says a tool only reads when it changes something has it run on every schedule.
+- **What it asks for.** The same text can shape a request to the service and, in a channel, a recent message of anyone there can shape any request. The card shows exactly what would be written and says that it came from a routine. For a service, it also warns that something from outside may have been read before it. It doesn't warn of the channel's messages. Nothing is written until a person approves, and they are the last check: read a routine's request as one that a stranger may have written.
 
 The [decision](adr/0011-conectores-remotos.md#rotinas) says why a routine may read by itself all the same.
+
+### A change it asks for
+
+"Every morning, open one issue with the servers that are down" ends with a request on a card: the service, the tool, exactly what would be sent, and the routine's name. Nothing is written until someone approves, and then once. It works in a DM and in a channel, on the clock and with Run now. A run may ask for one of these:
+
+| What | When | What approving does |
+| --- | --- | --- |
+| A change in a [connected service](postgres-connectors.md#approve-a-change) | The agent has **Read and write** there | The service gets the call |
+| [A to-do](postgres-agents.md#a-to-do-for-the-persons-board) | Always | It goes on the board of whoever approves |
+| [A page of the wiki](postgres-agents.md#a-page-of-the-wiki), new or changed | The agent reads the wiki. To change a page, the run reads it first | The page is saved, under their name |
+| [A document](postgres-agents.md#a-document) | There is a folder that the agent reads and they may change | A new file goes in that folder |
+
+Each keeps the rules it has when a person asks for it. So a to-do and a document come before the run looks anything up, and a page after it read only the wiki: words from outside never begin a change here. Once a run looked elsewhere, it is told that nothing can be asked for any more, and to say so if its request needed a change. So "read the calls and note a to-do about the oldest" ends with an answer in the chat and no to-do. Channels, routines and memories aren't for a routine to ask for.
+
+- **Who decides:** only whoever saved the routine last, who answers for its request. They have 24 hours. In a channel, nobody else gets the card or what it says, administrators included: they read that something was proposed to whoever saved the routine, and of what kind.
+- **Who a run asks for:** only a run for that same person asks. On the clock, that is every run. When another administrator clicks Run now, the run goes with their access, is offered nothing to ask for and only reads, and says so if the request needs a change. One click leaves nothing for another person to decide, and gives nobody the approval of a request they didn't write. Whoever wants to decide saves the routine.
+- **How they hear of it:** the run is posted and counts as unread for them, even if they don't follow the routine. It is never a run with nothing new. The card is where they decide on any other proposal, on the page and in the phone apps, and the conversation shows that it waits.
+- **One at a time**, whatever it is. While a request waits, the next runs only read, are told that one waits, and may end with nothing new. In the last three hours of the 24, a run may ask again, and its request takes the place of the one that waits: otherwise, a routine that runs once a day would ask only every other day. It may also ask again when nobody can approve the one that waits: an access, the tool, the page or the folder it needs changed, somebody took the title of the new page, the service was signed in to again, or the team no longer allows its address. Two runs at once leave one request waiting. If the first one's is approved before the second is posted, the second's still comes, and needs its own approval.
+- **What the next run hears:** when the last request was approved and made, refused, or sent without the service confirming it, so that it doesn't ask for the same again. It hears of what kind it was: for a service, its name and the tool. In a DM it also hears the title or the name the agent gave it, and never the words the person put in its place. In a channel others read what the agent says, so it hears no name. It gets no more of what was in it, and is told to keep that to itself.
+- **Checked again when they approve:** they are still whoever saved the routine and can still run it, the routine is as it was and wasn't turned off, everyone in the channel sees the agent, and what the request needs is still there: the agent's access to the service and the same tool, the wiki and the page as the run read it, or the folder as the card shows it. Otherwise nothing is written, and the card says why.
+- **It ends with the routine.** A save that [ends its runs](#changed-while-it-runs), turning it off or deleting it ends the request at once. Another name or other times leave it waiting. A routine that runs only once turns itself off as it starts, and its request stays.
+- **In the [team's history](postgres-team-history.md),** the decision goes under whoever took it, and says that a routine asked.
+- **A new attempt** at a routine's answer asks for nothing.
+- **When it asks in vain,** the run says what wasn't made and what whoever saved the routine can do: check the title or the whole path of the folder in its request, and what the agent reads.
+
+`src/core/postgres/offered-tools.ts` has which of the workspace's own tools a run is offered (`askable`). `src/core/postgres/routine-requests.ts` has whether it may ask now (`askingOf`), what gives way to a new request (`giveWay`) and what ends with the routine (`endRequests`). A request belongs to a routine through the message its run began with, so there is no column for it.
 
 ### A file from a run
 
@@ -151,7 +179,7 @@ Deleting a routine ends what it is running. So does a save, when someone turns i
 - its agent or its destination changed;
 - someone else saved a shared one, even as it was. A run reads only what [both its people](#what-a-run-looks-up) may have, and now whoever wrote the request is another.
 
-A run that was waiting or under way then posts nothing, looks nothing else up and calls the provider no more. Its place goes to the next one that waits. On the page and in the phone apps, whoever it ran for reads that the answer was cancelled because the routine was changed, turned off or deleted. A run that ends because someone lost access, or because what it read changed, says that instead, and so do the runs that a save had ended before the page told the two apart. The next run, on its schedule or with Run now, asks what the routine says by then. A provider can still charge for the call that was dropped.
+A run that was waiting or under way then posts nothing, looks nothing else up and calls the provider no more. [What the routine asked for](#a-change-it-asks-for) and nobody decided ends too. Its place goes to the next one that waits. On the page and in the phone apps, whoever it ran for reads that the answer was cancelled because the routine was changed, turned off or deleted. A run that ends because someone lost access, or because what it read changed, says that instead, and so do the runs that a save had ended before the page told the two apart. The next run, on its schedule or with Run now, asks what the routine says by then. A provider can still charge for the call that was dropped.
 
 - **Any other save ends nothing:** one that changes nothing, or only the name or the times. The request counts as the server keeps it, so spaces around it are no change.
 - **One that was already off** isn't turned off by a save. That includes one that runs only once, which the clock turns off as its run starts: that run goes on when only the name or the date changes, or when the routine is turned on again. Another request still ends it, and so does turning the routine on and then off.

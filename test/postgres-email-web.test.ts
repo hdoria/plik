@@ -15,8 +15,10 @@ import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { fakeSmtp } from "./helpers/fake-smtp";
 import type { FakeMail, FakeSmtp } from "./helpers/fake-smtp";
+import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { losingDoor } from "./helpers/lost-answer";
+import { pageErrors } from "./helpers/page-errors";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import { withoutTabId } from "./helpers/tab-ids";
 
@@ -46,7 +48,7 @@ let smtp: FakeSmtp;
 let browser: Browser;
 // Every address the browser asked for, and what went wrong on its pages.
 const visited: string[] = [];
-const problems: string[] = [];
+const problems: (() => string[])[] = [];
 
 // The first thing the app asks for.
 const opens = (request: Request): boolean =>
@@ -90,9 +92,7 @@ async function newPage(width = 1280): Promise<Page> {
   page.on("request", (request) => {
     visited.push(request.url());
   });
-  page.on("pageerror", (error) => {
-    problems.push(error.message);
-  });
+  problems.push(pageErrors(page));
   return page;
 }
 
@@ -118,7 +118,7 @@ async function shoot(page: Page, name: string): Promise<void> {
 
 async function signIn(page: Page, email: string): Promise<void> {
   const had = mailsTo(email).length;
-  await page.goto(server.url);
+  await firstNavigation(page, server.url);
   await page.locator("#email").fill(email);
   await page.keyboard.press("Enter");
   await page.locator("#code").fill(await codeTo(email, had));
@@ -129,7 +129,7 @@ async function signIn(page: Page, email: string): Promise<void> {
 async function ownerPage(): Promise<Page> {
   const link = /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "";
   const page = await newPage();
-  await page.goto(link);
+  await firstNavigation(page, link);
   await page.locator("form button").first().click();
   await page.locator(APP).waitFor();
   return page;
@@ -423,7 +423,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await shoot(desk, "settings-not-sent");
       const door = await newPage(390);
       const asked = mailsTo(ANA_NEW).length;
-      await door.goto(server.url);
+      await firstNavigation(door, server.url);
       await door.locator("#email").fill(ANA_NEW);
       await door.keyboard.press("Enter");
       await door.locator("#code").waitFor();
@@ -533,7 +533,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         async () => await navigator.clipboard.readText()
       );
       const guest = await newPage();
-      await guest.goto(invite);
+      await firstNavigation(guest, invite);
       const toApp = guest.getByRole("link", { name: "Abrir no app" });
       const link = new URL((await toApp.getAttribute("href")) ?? "");
       expect(link.protocol).toBe("popos:");
@@ -577,7 +577,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await desk.locator(APP).waitFor();
       await desk.unrouteAll({ behavior: "ignoreErrors" });
       expect(asked).toBeGreaterThan(1);
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
       await desk.context().close();
     },
     LATE
@@ -607,7 +607,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await desk.locator(APP).waitFor();
       await desk.unrouteAll({ behavior: "ignoreErrors" });
       expect(answers).toContain(204);
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
       await desk.context().close();
     },
     LATE
@@ -759,7 +759,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       const atCode = async (): Promise<Page> => {
         const page = await newPage();
         const had = mailsTo(GIL).length;
-        await page.goto(door.url);
+        await firstNavigation(page, door.url);
         await page.locator("#email").fill(GIL);
         await page.keyboard.press("Enter");
         await page.locator("#code").fill(await codeTo(GIL, had));
@@ -1034,7 +1034,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       ).rejects.toThrow(/TUCANO_SMTP_FROM/u);
       await server.start({});
       const page = await newPage(390);
-      await page.goto(server.url);
+      await firstNavigation(page, server.url);
       await page.getByText("abra o convite que mandaram").waitFor();
       await expect(page.locator("form").count()).resolves.toBe(0);
       await shoot(page, "phone-no-email");
@@ -1084,6 +1084,6 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
     ]) {
       expect(kept).not.toContain(secret);
     }
-    expect(problems).toStrictEqual([]);
+    expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   });
 });

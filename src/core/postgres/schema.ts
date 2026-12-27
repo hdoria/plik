@@ -700,6 +700,21 @@ export const messageAttachments = pgTable(
   ]
 )
 
+// 0111: the team's room for them is nearly full, and whoever runs the installation was told (attachment-room-near.ts).
+export const attachmentRoomNear = pgTable(
+  'attachment_room_near',
+  {
+    singleton: boolean('singleton').primaryKey().default(true),
+    since: int8('since').notNull(),
+    room: int8('room').notNull(),
+    seenBy: text('seen_by').array().notNull().default(sql.raw(`'{}'::text[]`))
+  },
+  () => [
+    check('attachment_room_near_singleton_check', sql.raw('singleton')),
+    check('attachment_room_near_room_check', sql.raw('(room > 0)'))
+  ]
+)
+
 // 0069: a person's reactions to a message (src/shared/reactions.ts).
 export const messageReactions = pgTable(
   'message_reactions',

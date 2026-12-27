@@ -58,6 +58,7 @@ private extension CardNote {
         case .documentWaits: String(localized: "Nessa pasta, o que você salva aguarda a aprovação de um administrador.")
         case .documentReaders: String(localized: "Quem vê essa pasta pode ler o documento. Nada é salvo antes da sua aprovação.")
         case .memoryHere: String(localized: "Vale só para as próximas respostas nesta conversa, e quem lê a conversa pode ler esta memória. Nada é guardado antes da sua aprovação.")
+        case .fromRoutine: String(localized: "Quem pediu foi uma rotina que você salvou por último, então só você pode aprovar.")
         case .serviceAccount: String(localized: "Vai com a conta conectada a este serviço, que é a mesma para todos aqui.")
         case .serviceExactly: String(localized: "É exatamente isto que vai para o serviço, uma vez, e só se você aprovar.")
         case .serviceAfterCode: String(localized: "Um agente pode ter rodado código nesta conversa antes deste pedido e lido arquivos enviados aqui. O que está escrito num arquivo pode mudar o pedido, então confira os dados.")
@@ -105,6 +106,10 @@ extension Ending {
         case .serviceUnknown: String(localized: "O resultado é desconhecido: foi enviado, mas o serviço não confirmou. Confira lá antes de pedir de novo. Não será enviado outra vez.")
         case .serviceReconnected: String(localized: "Nada foi enviado: alguém entrou de novo neste serviço depois da proposta, talvez com outra conta. Peça de novo ao agente.")
         case .serviceBlocked: String(localized: "Nada foi enviado: este serviço, ou o endereço que renova a entrada dele, não está entre os destinos que a sua equipe permite. O dono ou um administrador pode incluir, e aí é só pedir de novo ao agente.")
+        case .routineExpiredSent: String(localized: "Nada foi enviado: o prazo acabou ou um pedido mais novo da rotina tomou o lugar deste.")
+        case .routineRevokedSent: String(localized: "Nada foi enviado: a rotina foi mudada, desligada ou apagada, ou mudou um acesso de que ela precisa.")
+        case .routineExpiredSaved: String(localized: "Nada foi salvo: o prazo acabou ou um pedido mais novo da rotina tomou o lugar deste.")
+        case .routineRevokedSaved: String(localized: "Nada foi salvo: a rotina foi mudada, desligada ou apagada, ou mudou um acesso de que ela precisa.")
         case .unseen: String(localized: "Este pedido terminou, mas esta versão do app não mostra como. Confira no computador.")
         }
     }

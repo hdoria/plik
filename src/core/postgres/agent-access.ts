@@ -24,7 +24,7 @@ export interface Asked {
   conversation: Conversation
   agent: AgentRecord
   seq: string
-  routine?: { id: string; scope: string; owner: string }
+  routine?: { id: string; name: string; scope: string; owner: string }
   requestThreadId: string | null
   joinedAfter: string | null
 }
@@ -104,7 +104,7 @@ export const askedReads = (c: PoolClient, locks: boolean): AskedReads => ({
   // A run from before they kept the routine's revision (0099) is of the one every routine had then, 0.
   routine: async (message, agentId) => {
     const { rows } = await c.query<NonNullable<Asked['routine']>>(
-      `SELECT id, scope, owner FROM routines WHERE id = $1 AND agent_id = $2 AND conversation_id = $3 AND revision = coalesce($4, 0)${locks ? ' FOR SHARE' : ''}`,
+      `SELECT id, name, scope, owner FROM routines WHERE id = $1 AND agent_id = $2 AND conversation_id = $3 AND revision = coalesce($4, 0)${locks ? ' FOR SHARE' : ''}`,
       [message.author_id, agentId, message.conversation_id, message.routine_revision]
     )
     return rows[0]

@@ -170,7 +170,7 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
 
 const { createRoot } = await import("react-dom/client");
 const store = await import("../src/renderer/src/store");
-const { closeEdit } = await import("../src/renderer/src/own-messages");
+const { forgetMessageEdits } = await import("../src/renderer/src/own-messages");
 const { ConversationView, MessageRow } =
   await import("../src/renderer/src/components/Conversation");
 
@@ -268,7 +268,7 @@ const onItsWay = (): { refuse: () => void; take: () => void } => {
 beforeEach(() => {
   setLang("en");
   edit.mockReset().mockResolvedValue(undefined);
-  closeEdit(ASKED.id);
+  forgetMessageEdits();
   root = createRoot(document.querySelector("#root")!);
 });
 afterEach(async () => {
@@ -615,9 +615,10 @@ describe("an answer that comes late", () => {
     const { take } = await sendAndLeave(NEW_WORDS);
     await enter(ASKED.text);
     await hit("Enter");
-    expect(asked()).toStrictEqual([NEW_WORDS, ASKED.text]);
     take();
     await settle();
+    expect(asked()).toStrictEqual([NEW_WORDS, ASKED.text]);
+    expect(field()).toBeNull();
   });
 
   it("refused with no field open, says why and gives the words back to Edit, until they are left", async () => {
@@ -726,17 +727,20 @@ describe("an answer that comes late", () => {
   );
 
   it.each([true, false])(
-    "is only for its own words, with others sent since (made: %s)",
+    "is only for its own words, with others saved since, which go then (made: %s)",
     async (isMade) => {
       await open();
       const first = await sendAndLeave(NEW_WORDS);
       const second = onItsWay();
       await enter(NEWER);
       await hit("Enter");
+      expect(isOff()).toBeTruthy();
+      expect(asked()).toStrictEqual([NEW_WORDS]);
       (isMade ? first.take : first.refuse)();
       await settle();
       expect(field()!.value).toBe(NEWER);
       expect(isOff()).toBeTruthy();
+      expect(asked()).toStrictEqual([NEW_WORDS, NEWER]);
       second.take();
       await settle();
       expect(field()).toBeNull();
@@ -744,13 +748,13 @@ describe("an answer that comes late", () => {
     }
   );
 
-  it("gives back the last words sent, whichever the server refuses first", async () => {
+  it("gives back the last words saved, with those before them refused too", async () => {
     await open();
     const first = await sendAndLeave(NEW_WORDS);
     const second = await sendAndLeave(NEWER);
-    second.refuse();
-    await settle();
     first.refuse();
+    await settle();
+    second.refuse();
     await settle();
     await enter();
     expect(field()!.value).toBe(NEWER);
