@@ -80,6 +80,7 @@ import { wikiTakes } from '../core/WikiMessages'
 import { L10n, t } from '../ui/L10n'
 import { endingWords, endsWell } from '../ui/ProposalEnding'
 import { Route } from './Nav'
+import { Network } from './Network'
 import { Notifications } from './Notifications'
 import type { Server } from './Servers'
 
@@ -521,6 +522,7 @@ export class Store {
     if (this.stopIncoming !== null || this.closed) return
     this.stopTokens = Notifications.watchToken((token) => this.registerPush(token))
     this.stopIncoming = this.link.incoming((i) => this.handle(i))
+    this.watchNetwork()
   }
 
   stop(): void {
@@ -532,6 +534,7 @@ export class Store {
     if (Notifications.liveServer === this.server.id) Notifications.liveServer = null
     this.stopIncoming?.()
     this.stopIncoming = null
+    this.watchNetwork()
     this.timeInbox()
     this.link.stop()
   }
@@ -542,6 +545,17 @@ export class Store {
   }
 
   private foreground = true
+  private stopNetwork: (() => void) | null = null
+
+  /** The line hears of the network while there is one to keep and the app is in sight. Back in it, the next try goes at once anyway. */
+  private watchNetwork(): void {
+    if (this.foreground && this.stopIncoming !== null) {
+      this.stopNetwork ??= Network.watch((now) => this.link.network(now))
+      return
+    }
+    this.stopNetwork?.()
+    this.stopNetwork = null
+  }
 
   /** A conversation came on screen, or went: its notifications quiet, read on the server. */
   opened(conversationId: string): void {
@@ -577,6 +591,7 @@ export class Store {
    */
   resume(): void {
     this.foreground = true
+    this.watchNetwork()
     const away = this.pausedAt !== null ? (Date.now() - this.pausedAt) / 1000 : null
     this.pausedAt = null
     this.elapsed.back()
@@ -612,6 +627,7 @@ export class Store {
   /** The app went away: nothing is on screen for the server. */
   pause(): void {
     this.foreground = false
+    this.watchNetwork()
     this.copying.now()
     if (Notifications.liveServer === this.server.id) Notifications.liveServer = null
     this.pausedAt = Date.now()

@@ -286,6 +286,20 @@ it("on Android, a copied link carries when it was copied by the clock that no on
   expect(pin).not.toMatch(/\.timestamp|currentTimeMillis/)
 })
 
+// What a network that comes back does is the Core's to say (LineWait.test.ts), and when it is listened to, the Store's (ComingBack.test.ts).
+it('on Android, the app hears each network the phone gets, and that it has none, only while someone listens', () => {
+  const said = (path: string): string => readFileSync(join(mobile, 'android', path), 'utf8')
+  const native = said('modules/tucano-pin/android/src/main/java/sh/tucano/pin/TucanoPinModule.kt')
+  expect(native).toMatch(/OnStartObserving\("onNetwork"\) \{ watchNetwork\(\) \}\s+OnStopObserving\("onNetwork"\) \{ leaveNetwork\(\) \}\s+OnDestroy \{ leaveNetwork\(\) \}/)
+  expect(native).toMatch(/fun onAvailable\(network: Network\) = sendEvent\("onNetwork", mapOf\("network" to network\.networkHandle\.toString\(\)\)\)/)
+  expect(native).toMatch(/fun onLost\(network: Network\) = sendEvent\("onNetwork", mapOf\("network" to null\)\)/)
+  expect(native).toMatch(/registerDefaultNetworkCallback\(callback\) \}\.isSuccess\) watching = callback/)
+  expect(native).toMatch(/watching\?\.let \{ runCatching \{ connectivity\.unregisterNetworkCallback\(it\) \} \}\s+watching = null/)
+  expect(said('modules/tucano-pin/index.ts')).toMatch(/addListener\('onNetwork', \(e\) => heard\(e\.network \?\? null\)\);\s+return \(\) => sub\.remove\(\);/)
+  expect(said('src/app/Platform.ts')).toMatch(/\n {2}Network\.watch = TucanoPin\.watchNetwork;\n/)
+  expect(JSON.parse(said('app.json')).expo.android.permissions).toContain('android.permission.ACCESS_NETWORK_STATE')
+})
+
 // Whoever is invited has the phone they have.
 it('both apps ask for the camera of any phone, in every language', () => {
   const said = (path: string): string => readFileSync(join(mobile, path), 'utf8')
