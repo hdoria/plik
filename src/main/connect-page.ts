@@ -4,8 +4,9 @@
 //
 // It reaches main only through src/preload/connect.ts, and only draws: where the
 // person is in signing in comes from door.ts, words included, and a link they
-// paste is asked about by main, with the server's address. It loads nothing,
-// not even its own mark, which it paints dot by dot.
+// paste is asked about by main, with the server's address. What it says of a
+// newer version of the app comes from update-note.ts the same way. It loads
+// nothing, not even its own mark, which it paints dot by dot.
 import { IDENTITY } from "../shared/identity";
 import { L, tagOf } from "../shared/lang";
 import type { Lang } from "../shared/lang";
@@ -62,7 +63,7 @@ button{font:inherit;cursor:pointer;color:inherit}button:disabled{cursor:default}
 .link:disabled{color:var(--ink3);text-decoration:none}
 .more{display:flex;flex-wrap:wrap;column-gap:20px;align-items:center;margin-top:12px;color:var(--ink3);font-size:14px}.more:empty{display:none}
 #host{font-weight:600;color:var(--ink2);overflow-wrap:anywhere}#host:has(~ .link ~ .link){flex-basis:100%}
-:is(input,button,summary):focus-visible{outline:2px solid var(--go-ink);outline-offset:2px}
+:is(a,input,button,summary):focus-visible{outline:2px solid var(--go-ink);outline-offset:2px}
 .err,.note{margin:16px 0 0;padding:12px 14px;border-radius:12px;color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
 .err{color:var(--bad);font-weight:550;box-shadow:inset 0 0 0 1px currentColor}
 details{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}summary{cursor:pointer;font-size:14px;min-height:28px;color:var(--ink2)}
@@ -71,6 +72,9 @@ details{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}summar
 ul{list-style:none;margin:0;padding:0}
 li{display:flex;align-items:center;gap:8px;padding:8px 0}li+li{border-top:1px solid var(--line)}
 li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#update.is-empty{position:absolute;width:0;padding:0;box-shadow:none}
+#update p{display:inline}#update-progress{font-variant-numeric:tabular-nums;color:var(--ink3)}
+#update .plain{display:inline-flex;align-items:center;margin-top:12px;font-weight:600;color:inherit;text-decoration:none}
 small{display:block;max-width:420px;font-size:13px;color:var(--ink3);text-align:center;text-wrap:pretty}
 `;
 
@@ -202,13 +206,42 @@ $('pair').onsubmit = async (e) => {
     $('connect').disabled = false
   }
 }
+// Text already there stays as it is: what reads the page aloud says it again each time it is written.
+async function renderUpdate() {
+  const note = await api.update()
+  const { download, progress, restart, text } = note || { text: '' }
+  $('update').classList.toggle('is-empty', !note)
+  if ($('update-text').textContent !== text) $('update-text').textContent = text
+  $('update-progress').textContent = progress || ''
+  $('restart').hidden = !restart
+  $('restart').textContent = restart || ''
+  $('download').hidden = !download
+  if (download) Object.assign($('download'), { href: download.url, textContent: download.label })
+}
+// Enter asks as it is let go, like Space: held down, it would go on to answer the app's question.
+let pressed = false
+$('restart').onclick = () => api.installUpdate()
+$('restart').onkeydown = (e) => {
+  if (e.key !== 'Enter') return
+  e.preventDefault()
+  if (!e.repeat) pressed = true
+}
+$('restart').onkeyup = (e) => {
+  if (e.key === 'Enter' && pressed) api.installUpdate()
+  pressed = false
+}
+$('restart').onblur = () => {
+  pressed = false
+}
 $('back').onclick = () => api.back()
 api.onChanged(render)
+api.onUpdate(renderUpdate)
 if (mark) {
   const dots = Uint8ClampedArray.from(atob(mark.dots), (c) => c.charCodeAt(0))
   $('mark').getContext('2d').putImageData(new ImageData(dots, mark.side, mark.side), 0, 0)
 }
 void render()
+void renderUpdate()
 `;
 
 function markup(page: ConnectPage): string {
@@ -219,7 +252,9 @@ function markup(page: ConnectPage): string {
   const link = esc(L("main.connect.link"));
   return [
     `<div id="top"></div><div id="bar"><button id="back" type="button" class="plain">${esc(L("main.connect.back"))}</button><span id="bar-name"></span></div>`,
-    `<div class="wrap"><main>${mark}<h1 id="title"></h1><p id="text"></p><p class="note" id="note" role="alert" hidden></p><p class="err" id="err" role="alert" hidden></p>`,
+    `<div class="wrap"><section id="update" class="is-empty"><p id="update-text" role="status"></p> <span id="update-progress"></span>`,
+    `<div><button id="restart" type="button" class="plain" hidden></button><a id="download" class="plain" target="_blank" rel="noreferrer" hidden></a></div></section>`,
+    `<main>${mark}<h1 id="title"></h1><p id="text"></p><p class="note" id="note" role="alert" hidden></p><p class="err" id="err" role="alert" hidden></p>`,
     `<form id="door"></form><div class="more" id="more"></div>`,
     `<details id="with-link"><summary>${esc(L("main.connect.haveLink"))}</summary><p>${esc(L("main.connect.lead"))}</p>`,
     `<form id="pair"><input id="link" type="password" aria-label="${link}" placeholder="${link}" autocomplete="off" spellcheck="false" required><button id="connect" type="submit" class="plain">${esc(L("main.servers.connect"))}</button></form>`,

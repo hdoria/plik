@@ -24,7 +24,9 @@ function load(o: { mac?: boolean; localKept?: boolean; servers?: Server[]; pair?
     open: (id: string) => calls.push(['open', id]),
     back: () => calls.push(['back']),
     forget: async (id: string) => (calls.push(['forget', id]), true),
-    onChanged: (cb: () => void) => void (changed = cb)
+    onChanged: (cb: () => void) => void (changed = cb),
+    onUpdate: () => {},
+    update: async () => null
   }
   Object.assign(window, { tucanoConnect: api })
   const script = document.querySelector('script')!.textContent!

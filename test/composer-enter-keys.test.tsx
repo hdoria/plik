@@ -101,12 +101,13 @@ describe('the keys that send from the message field', () => {
     expect(modeOf()).toBeUndefined()
   })
 
-  it('no modifier steers, queues or interrupts: Ctrl, Alt and Shift+Alt with Enter send the same plain prompt', async () => {
+  it('no modifier steers, queues or interrupts: Ctrl or Alt with Enter sends the same plain prompt, and Shift+Alt sends nothing', async () => {
     await act(async () => root.render(<Composer conversationId="c1" members={[]} placeholder="Mensagem" />))
-    for (const held of [{ ctrlKey: true }, { altKey: true }, { altKey: true, shiftKey: true }]) {
+    for (const [held, sends] of [[{ ctrlKey: true }, 1], [{ altKey: true }, 1], [{ altKey: true, shiftKey: true }, 0]] as const) {
       sent.length = 0
       await type('isto')
       await press({ key: 'Enter', ...held })
+      expect(sent).toHaveLength(sends)
       expect(modeOf()).toBeUndefined()
     }
   })

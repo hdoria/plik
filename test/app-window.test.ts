@@ -1,22 +1,46 @@
 // The desktop app from its entry (src/main/index.ts), as far as its window goes:
 // what closing it, hiding it and opening it again tell the servers' pages. And
-// how such a page hears of it (src/preload/server.ts).
+// how such a page hears of it (src/preload/server.ts). And who hears of a newer
+// version of the app, and may have it ask to restart.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import type { UpdateState } from "../src/shared/types";
 
 const fake = vi.hoisted(() => ({
+  // The questions the app put to the person, and what answers the open one.
+  answer: (_button: number): void => undefined,
+  asked: [] as string[],
   exposed: new Map<string, object>(),
   // What the app answers a page's questions with.
   handled: new Map<string, (event: object) => unknown>(),
+  // What the app does with what a page only tells it.
+  heard: new Map<string, (event: object) => unknown>(),
+  installed: vi.fn<() => void>(),
+  // What the app's own page was sent, and what the servers' pages were.
+  sent: [] as unknown[][],
+  told: [] as unknown[][],
+  update: undefined as unknown,
+  updated: (_state: unknown): void => undefined,
   // Whether the window closed since the server last got the camera.
   closedSince: false,
   said: [] as string[],
   switches: [] as string[],
 }));
+
+type Changed = (state: unknown) => void;
 
 // Takes any call, and answers with itself.
 const { anything, telling } = vi.hoisted(() => ({
@@ -59,7 +83,7 @@ const { anything, telling } = vi.hoisted(() => ({
 
 const app = telling();
 const page = telling();
-const windows: ReturnType<typeof telling>[] = [];
+const windows: (ReturnType<typeof telling> & { webContents: object })[] = [];
 vi.mock(import("electron"), () => {
   const rest = anything();
   Object.assign(app, {
@@ -97,6 +121,8 @@ vi.mock(import("electron"), () => {
         },
         webContents: {
           ...telling(),
+          mainFrame: { url: "popos://desktop/connect" },
+          send: (...said: unknown[]) => fake.sent.push(said),
           setWindowOpenHandler: vi.fn<() => void>(),
         },
       };
@@ -113,12 +139,25 @@ vi.mock(import("electron"), () => {
         fake.exposed.set(name, given);
       },
     },
-    dialog: rest,
+    dialog: {
+      showMessageBox: async (
+        _window: object,
+        { message }: { message: string }
+      ) =>
+        await new Promise((resolve) => {
+          fake.asked.push(message);
+          fake.answer = (response) => {
+            resolve({ response });
+          };
+        }),
+    },
     ipcMain: {
       handle: (channel: string, answer: (event: object) => unknown) => {
         fake.handled.set(channel, answer);
       },
-      on: vi.fn<() => void>(),
+      on: (channel: string, does: (event: object) => unknown) => {
+        fake.heard.set(channel, does);
+      },
     },
     ipcRenderer: {
       ...page,
@@ -151,6 +190,7 @@ vi.mock(import("../src/main/servers"), () => {
         restore: vi.fn<() => void>(),
         serverOf: (_page: unknown, url: string) =>
           url === "https://ana.example.com/" ? "ana" : undefined,
+        tell: (...said: unknown[]) => fake.told.push(said),
         windowClosed: () => fake.said.push("closed"),
         windowOpening: () => fake.said.push("opening"),
       };
@@ -162,8 +202,13 @@ vi.mock(import("../src/main/servers"), () => {
 vi.mock(import("../src/main/updates"), () => {
   const updates: unknown = {
     // oxlint-disable-next-line eslint/prefer-arrow-callback -- made with `new`, which an arrow refuses
-    Updates: vi.fn<() => object>(function made() {
-      return { start: vi.fn<() => void>() };
+    Updates: vi.fn<(changed: Changed) => object>(function made(changed) {
+      fake.updated = changed;
+      return {
+        get: () => fake.update,
+        install: fake.installed,
+        start: vi.fn<() => void>(),
+      };
     }),
   };
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a stand-in for what the entry uses
@@ -263,5 +308,156 @@ describe("the app's window", () => {
     stop();
     fake.closedSince = false;
     await expect(inPage("windowClosed")).resolves.toBeFalsy();
+  });
+});
+
+const CONNECT = "popos://desktop/connect";
+const ANA = "https://ana.example.com/";
+interface Asker {
+  sender: object;
+  senderFrame: object;
+}
+// A page of its own, at an address.
+const at = (url: string): Asker => {
+  const mainFrame = { url };
+  return { sender: { mainFrame }, senderFrame: mainFrame };
+};
+// The app's own page, as it is in the window: at its address, or where it went.
+const ownPage = (url = CONNECT): Asker => {
+  const sender = windows.at(-1)?.webContents ?? {};
+  const senderFrame = { url };
+  Object.assign(sender, { mainFrame: senderFrame });
+  return { sender, senderFrame };
+};
+// Everyone else who might ask as the app's own page does.
+const others: [string, () => Asker][] = [
+  ["a server's page", () => at(ANA)],
+  ["another page at that address", () => at(CONNECT)],
+  [
+    "a page inside the app's own",
+    () => ({ ...ownPage(), senderFrame: { url: CONNECT } }),
+  ],
+  ["the app's window at another address", () => ownPage(ANA)],
+];
+
+const now = (state: Partial<UpdateState>): void => {
+  fake.update = { version: "1.0.0", ...state };
+  fake.updated(fake.update);
+};
+const reads = (who: Asker): unknown =>
+  fake.handled.get("connect:update")?.(who);
+const asks = (who: Asker, channel = "connect:update-install"): void => {
+  fake.heard.get(channel)?.(who);
+};
+const answers = async (button: number): Promise<void> => {
+  fake.answer(button);
+  await setTimeout(0);
+};
+const [RESTART, LATER] = [0, 1];
+
+describe("a newer version of the app", () => {
+  beforeEach(() => {
+    now({ next: "2.0.0", status: "ready" });
+    fake.asked.length = 0;
+    fake.sent.length = 0;
+    fake.told.length = 0;
+    fake.installed.mockClear();
+  });
+
+  it("is said to the page on screen as it changes, and read by the app's own page whenever it opens", () => {
+    now({ next: "2.0.0", percent: 40, status: "downloading" });
+    expect(fake.sent).toStrictEqual([["connect:update"]]);
+    expect(fake.told).toStrictEqual([["server:update", fake.update]]);
+    expect(reads(ownPage())).toStrictEqual({
+      progress: "40%",
+      text: "Downloading PopOS 2.0.0…",
+    });
+  });
+
+  it.each(others)(
+    "isn't told to %s that asks as the app's own does",
+    (_, who) => {
+      expect(reads(who())).toBeNull();
+    }
+  );
+
+  it.each(others)("asks nothing when %s wants the restart", (_, who) => {
+    asks(who());
+    expect(fake.asked).toStrictEqual([]);
+  });
+
+  it.each([
+    ["the app's own page", "connect:update-install", ownPage],
+    ["a server's page", "server:update-install", () => at(ANA)],
+  ])(
+    "goes in only after the person says so, asked by %s",
+    async (_, channel, who) => {
+      asks(who(), channel);
+      expect(fake.asked).toStrictEqual(["Restart to install PopOS 2.0.0?"]);
+      expect(fake.installed).not.toHaveBeenCalled();
+      await answers(LATER);
+      expect(fake.installed).not.toHaveBeenCalled();
+      asks(who(), channel);
+      await answers(RESTART);
+      expect(fake.installed).toHaveBeenCalledOnce();
+    }
+  );
+
+  it("asks one question at a time, whoever wants the restart", async () => {
+    asks(ownPage());
+    asks(ownPage());
+    asks(at(ANA), "server:update-install");
+    expect(fake.asked).toHaveLength(1);
+    await answers(LATER);
+    asks(ownPage());
+    expect(fake.asked).toHaveLength(2);
+    await answers(LATER);
+  });
+
+  it("asks again after the window closed under the question, which nobody then answers", async () => {
+    asks(ownPage());
+    expect(fake.asked).toHaveLength(1);
+    windows.at(-1)?.say("closed");
+    app.say("activate");
+    await setTimeout(0);
+    expect(fake.installed).not.toHaveBeenCalled();
+    asks(ownPage());
+    expect(fake.asked).toHaveLength(2);
+    await answers(RESTART);
+    expect(fake.installed).toHaveBeenCalledOnce();
+  });
+
+  it("asks nothing before it is ready", () => {
+    now({ next: "2.0.0", percent: 99, status: "downloading" });
+    asks(ownPage());
+    expect(fake.asked).toStrictEqual([]);
+  });
+
+  it("gives a server's page nothing beyond what it had", async () => {
+    await import("../src/preload/server");
+    await import("../src/preload/connect");
+    const names = (bridge: string): string[] =>
+      Object.keys(fake.exposed.get(bridge) ?? {}).filter((name) =>
+        /update/iu.test(name)
+      );
+    expect(names("tucanoDesktop")).toStrictEqual([
+      "updateState",
+      "onUpdate",
+      "checkUpdates",
+      "installUpdate",
+    ]);
+    expect(names("tucanoConnect")).toStrictEqual([
+      "update",
+      "onUpdate",
+      "installUpdate",
+    ]);
+    const channels = [...fake.handled.keys(), ...fake.heard.keys()];
+    expect(channels.filter((name) => /update/u.test(name))).toStrictEqual([
+      "server:update-state",
+      "connect:update",
+      "server:update-check",
+      "server:update-install",
+      "connect:update-install",
+    ]);
   });
 });
