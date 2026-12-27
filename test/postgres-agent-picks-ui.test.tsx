@@ -650,7 +650,7 @@ describe("the channels and skills on an agent's page", () => {
     });
     await save();
     expect(sent).toStrictEqual([
-      ["updateAgent", { id: "desk", wiki: "read" }],
+      ["updateAgent", { id: "desk", was: { wiki: "none" }, wiki: "read" }],
       ["setChannelMembers", { id: "buying", remove: ["desk"] }],
     ]);
   });

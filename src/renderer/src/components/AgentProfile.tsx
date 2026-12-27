@@ -2,7 +2,7 @@
 // at the top, what it does and the model it answers through. Nothing reaches
 // the server before the save, which sends only what changed here.
 import { useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import { AGENT_LIMITS } from "../../../shared/agents";
 import {
@@ -13,6 +13,7 @@ import { L } from "../../../shared/lang";
 import type { Agent } from "../../../shared/types";
 import {
   discardEdits,
+  dropEdit,
   editAgent,
   editsOf,
   editsRefused,
@@ -20,23 +21,28 @@ import {
   editsUnanswered,
   editsWhere,
   fieldsOf,
+  goOver,
   keepRefusal,
   refusalFound,
   savingEdits,
   seekRefusal,
   unansweredPicks,
+  useChangedFields,
   useRefusal,
   useSavingEdits,
+  wasOf,
 } from "../agent-edits";
-import type { AgentEdits, AgentFields } from "../agent-edits";
+import type { AgentEdits, AgentField, AgentFields } from "../agent-edits";
 import { isPick, picksOf, sendPicks } from "../agent-picks";
 import type { AnyRow, PickKey } from "../agent-picks";
+import { usePlaceBack } from "../place-back";
 import { opensAgent, readAccess, useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
-import { NoAnswer, Refused } from "../rpc-errors";
+import { FailedError, NoAnswer, Refused } from "../rpc-errors";
 import { serves } from "../served";
 import { agentById, getState, navigate, openDialog, toast } from "../store";
 import { AgentAiField } from "./AgentAi";
+import { ChangedMeanwhile, FIELD_NAMES, useSeen } from "./AgentChanged";
 import { AgentHero } from "./AgentHero";
 import { lookOf } from "./AgentIdentityFields";
 import { ReleaseAgent } from "./AgentTest";
@@ -293,10 +299,14 @@ const closes = (error: unknown, sent: AgentEdits): boolean =>
 // On its page, or in a note on the screen they went to meanwhile. Whoever the
 // page is closed to by now reads neither the agent's name nor the server's
 // words, which may say it. Without `why`, some of it never went.
-const refuse = (id: string, why?: string, closed = false): void => {
+const refuse = (
+  id: string,
+  why?: string,
+  { changed = false, closed = false } = {}
+): void => {
   const agent = agentById(getState(), id);
   const opens = opensAgent(readAccess(), agent);
-  if (opens && keepRefusal(id, why)) {
+  if (opens && keepRefusal(id, why, changed)) {
     return;
   }
   // To the server, an archived agent isn't there to change either.
@@ -319,21 +329,22 @@ const refuse = (id: string, why?: string, closed = false): void => {
 // One that was already there when the page opened was said before, by a note or
 // by this page: it isn't said again, and gets the focus only from the note.
 const Reason = ({
+  at,
   known,
   wanted,
   why,
 }: {
+  at: RefObject<HTMLSpanElement | null>;
   known: boolean;
   wanted: boolean;
   why: string;
 }): ReactNode => {
-  const at = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (wanted) {
       at.current?.focus();
       refusalFound();
     }
-  }, [wanted]);
+  }, [at, wanted]);
   return (
     <span
       className="field__error grow"
@@ -346,6 +357,27 @@ const Reason = ({
   );
 };
 
+// The button that let theirs go goes with it, and so may the whole bar.
+const Kept = ({ kept }: { kept: { field: AgentField } }): ReactNode => {
+  const at = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    at.current?.focus();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each one says it was done again
+  }, [kept]);
+  return (
+    <span className="sr-only" ref={at} role="status" tabIndex={-1}>
+      {L("ui.agentPage.keptTheirs", { field: L(FIELD_NAMES[kept.field]) })}
+    </span>
+  );
+};
+
+const saveWords = (saving: boolean, over: boolean): string => {
+  if (saving) {
+    return L("ui.pages.saving");
+  }
+  return L(over ? "ui.agentPage.saveOver" : "ui.dialogs.save");
+};
+
 // Under every tab, while something here is not saved. `rows`: what a refused
 // channel, skill or service is called, unless that didn't come.
 export const SaveEdits = ({
@@ -355,6 +387,10 @@ export const SaveEdits = ({
 }: Edited & { rows: AnyRow[] }): ReactNode => {
   const saving = useSavingEdits(agent.id);
   const { refusal, wanted } = useRefusal(agent.id);
+  const changed = useChangedFields(agent, edits);
+  const seen = useSeen(changed);
+  const place = usePlaceBack<HTMLSpanElement>(saving);
+  const [kept, setKept] = useState<{ field: AgentField }>();
   // The one that was already here when the page opened.
   const [found, setFound] = useState(refusal);
   if (found !== undefined && found !== refusal) {
@@ -369,17 +405,34 @@ export const SaveEdits = ({
       refuse(agent.id, L("ui.postgresAgents.nameNeeded"));
       return;
     }
-    savingEdits(agent.id, edits);
+    if (!seen()) {
+      return;
+    }
+    if (changed.length > 0) {
+      goOver(agent.id, changed);
+    }
     const fields = editsWhere(edits, (field) => !isPick(field));
+    const was = wasOf(agent, asked(fields));
+    savingEdits(agent.id, edits);
     let saved: Agent | undefined;
     try {
       if (Object.keys(fields).length > 0) {
-        saved = await call("updateAgent", { id: agent.id, ...asked(fields) });
+        saved = await call("updateAgent", {
+          id: agent.id,
+          ...asked(fields),
+          was,
+        });
       }
     } catch (error) {
-      const end = error instanceof NoAnswer ? editsUnanswered : editsRefused;
-      if (end(agent, edits)) {
-        refuse(agent.id, message(error), closes(error, edits));
+      const ours =
+        error instanceof NoAnswer
+          ? editsUnanswered(agent, edits)
+          : editsRefused(agent, edits, error instanceof FailedError);
+      if (ours) {
+        refuse(agent.id, message(error), {
+          changed: error instanceof Refused && error.code === "changed",
+          closed: closes(error, edits),
+        });
       }
       return;
     }
@@ -412,38 +465,59 @@ export const SaveEdits = ({
   };
   const none = Object.keys(edits).length === 0;
   // A refusal stays to be read when what it refused left the page meanwhile.
-  if (none && refusal === undefined) {
-    return null;
-  }
+  const bar = !none || refusal !== undefined;
   return (
-    <div className="agent-page__save">
-      {refusal === undefined ? (
-        <span className="grow" role="status">
-          {L("ui.agentPage.unsaved")}
-        </span>
-      ) : (
-        <Reason known={refusal === found} wanted={wanted} why={refusal.why} />
+    <>
+      {kept !== undefined && <Kept kept={kept} />}
+      {bar && (
+        <div className="agent-page__save">
+          {changed.length > 0 && (
+            <ChangedMeanwhile
+              agent={agent}
+              at={place}
+              changed={changed}
+              onKeep={(field) => {
+                dropEdit(agent.id, field);
+                setKept({ field });
+              }}
+              refused={refusal?.changed === true}
+              wanted={wanted}
+            />
+          )}
+          {refusal === undefined || (refusal.changed && changed.length > 0) ? (
+            <span className="grow" role="status">
+              {L("ui.agentPage.unsaved")}
+            </span>
+          ) : (
+            <Reason
+              at={place}
+              known={refusal === found}
+              wanted={wanted}
+              why={refusal.why}
+            />
+          )}
+          <button
+            className="btn btn--ghost btn--sm"
+            disabled={saving}
+            onClick={() => {
+              discardEdits(agent.id);
+            }}
+            type="button"
+          >
+            {L("ui.teams.discard")}
+          </button>
+          <button
+            className="btn btn--primary btn--sm"
+            disabled={saving || none}
+            onClick={() => {
+              void save();
+            }}
+            type="button"
+          >
+            {saveWords(saving, changed.length > 0)}
+          </button>
+        </div>
       )}
-      <button
-        className="btn btn--ghost btn--sm"
-        disabled={saving}
-        onClick={() => {
-          discardEdits(agent.id);
-        }}
-        type="button"
-      >
-        {L("ui.teams.discard")}
-      </button>
-      <button
-        className="btn btn--primary btn--sm"
-        disabled={saving || none}
-        onClick={() => {
-          void save();
-        }}
-        type="button"
-      >
-        {L(saving ? "ui.pages.saving" : "ui.dialogs.save")}
-      </button>
-    </div>
+    </>
   );
 };

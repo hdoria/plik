@@ -256,4 +256,81 @@ describe("what is not saved on an agent's page", () => {
     await reload();
     expect(page.editsOf("a1")).toStrictEqual({});
   });
+
+  it("knows what each field said when this person began, through a reload", async () => {
+    page.editAgent(agent, { "channel:c1": true, name: "Front" });
+    page.editAgent(agent, { name: "Front desk", role: "Greets" });
+    agents = [{ ...agent, name: "Till" }];
+    await reload();
+    expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({
+      name: "Desk",
+      role: "",
+    });
+    expect(page.wasOf(agent, { role: "Greets" })).toStrictEqual({ role: "" });
+  });
+
+  it("knows the new value once this person goes over it", () => {
+    page.editAgent(agent, { name: "Front" });
+    agents = [{ ...agent, name: "Till" }];
+    page.goOver("a1", [{ field: "name", now: "Till" }]);
+    expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({
+      name: "Till",
+    });
+  });
+
+  // The page reloads by itself when its line comes back.
+  it("knows a value it sent as its own, though the answer never came", async () => {
+    page.editAgent(agent, { name: "Front" });
+    page.savingEdits("a1", page.editsOf("a1"));
+    await reload();
+    page.editAgent(agent, { name: "Front desk" });
+    agents = [{ ...agent, name: "Front" }];
+    expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({
+      name: "Front",
+    });
+    agents = [agent];
+    expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({
+      name: "Desk",
+    });
+  });
+
+  it.each([
+    ["refused was never written", false, "Desk"],
+    ["stopped halfway may have been", true, "Front"],
+  ])("knows that a save %s", (_what, stopped, was) => {
+    page.editAgent(agent, { name: "Front" });
+    const sent = page.editsOf("a1");
+    page.savingEdits("a1", sent);
+    page.editsRefused(agent, sent, stopped);
+    // Someone else wrote the same, or it is this person's own.
+    agents = [{ ...agent, name: "Front" }];
+    page.editAgent(agent, { name: "Front desk" });
+    expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({ name: was });
+  });
+
+  it("says what it knew of the search that goes with the web", () => {
+    const searches: Agent = { ...agent, web: true, webSearch: true };
+    page.editAgent(searches, { web: false });
+    expect(page.wasOf(searches, page.editsOf("a1"))).toStrictEqual({
+      web: true,
+      webSearch: true,
+    });
+  });
+
+  it("claims to know nothing of edits another version of the page left", async () => {
+    page.editAgent(agent, { name: "Front", role: "Greets" });
+    const whole = kept.get(KEY) ?? "";
+    const older = whole.replace(/,"known":.*/u, "}");
+    expect(whole).toContain('"known":{"a1":{"name":["Desk"],"role":[""]}}');
+    kept.set(KEY, older);
+    await reload();
+    expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({});
+    kept.set(
+      KEY,
+      older.replace(/\}$/u, ',"known":{"a1":{"name":[3],"role":""}}}')
+    );
+    await reload();
+    expect(page.editsOf("a1")).toStrictEqual({ name: "Front", role: "Greets" });
+    expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({});
+  });
 });

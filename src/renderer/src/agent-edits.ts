@@ -2,11 +2,12 @@
 // (components/PostgresAgentPage.tsx): only the fields that differ from what the
 // server says, so a save leaves the others as another manager may have left
 // them. Kept while they go to another screen, and in this tab through a reload,
-// for the account that typed them.
+// for the account that typed them. With each field goes what this person knows of
+// it, so that what someone else made of it meanwhile is shown before it is lost.
 import { useLayoutEffect, useSyncExternalStore } from "react";
 
 import { AGENT_COLORS } from "../../shared/agents";
-import type { AgentLook } from "../../shared/agents";
+import type { AgentLook, AgentWas } from "../../shared/agents";
 import { aiChoice } from "../../shared/ai-providers";
 import type { AiChoice } from "../../shared/ai-providers";
 import { AGENT_EFFORTS } from "../../shared/effort";
@@ -36,8 +37,15 @@ export interface AgentFields {
 // connected service, one key each (agent-picks.ts).
 export type AgentEdits = Partial<AgentFields> & Picks;
 
+export type AgentField = keyof AgentFields;
+// What this person knows of each field they are changing, the latest last: what
+// it said when they began, or when they were shown it again, and what they sent,
+// which the server may have. Anything else there is someone else's.
+type Known = Partial<Record<AgentField, unknown[]>>;
+
 const KEY = TAB_TEXTS.agentEdits;
 const NONE: AgentEdits = {};
+const NOTHING: Known = {};
 
 export const fieldsOf = (agent: Agent): AgentFields => ({
   ai: agent.ai ?? null,
@@ -61,6 +69,19 @@ const serverHas = (agent: Agent): AgentEdits => ({
 const same = (a: unknown, b: unknown): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
 
+const FIELDS: readonly AgentField[] = [
+  "name",
+  "role",
+  "handle",
+  "look",
+  "instructions",
+  "ai",
+  "effort",
+  "wiki",
+  "web",
+  "webSearch",
+];
+
 export const editsWhere = (
   edits: AgentEdits,
   keeps: (field: string, value: unknown) => boolean
@@ -83,6 +104,33 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 
 const isLook = (v: unknown): v is AgentLook =>
   isObject(v) && AGENT_COLORS.some((c) => c === v.color);
+
+// A value as the server writes it, to know one that this person sent when it
+// comes back.
+const written = (field: AgentField, value: unknown): unknown => {
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (field === "handle") {
+      return text.replace(/^@/u, "").toLowerCase();
+    }
+    return field === "instructions" ? text : text.replaceAll(/\s+/gu, " ");
+  }
+  if (field === "look" && isLook(value)) {
+    const { avatar, avatarFinish, color, customColor } = value;
+    return [color, customColor, avatar?.id, avatarFinish];
+  }
+  const choice = field === "ai" ? aiChoice(value) : undefined;
+  return choice === undefined
+    ? value
+    : [choice.provider, choice.model, choice.account];
+};
+
+const isAmong = (
+  field: AgentField,
+  value: unknown,
+  values: readonly unknown[]
+): boolean =>
+  values.some((v) => same(written(field, v), written(field, value)));
 
 // An earlier version of the page may have written what this one reads.
 function readEdits(v: unknown): AgentEdits {
@@ -110,11 +158,29 @@ function readEdits(v: unknown): AgentEdits {
   };
 }
 
+// The same, and only of what is still an edit.
+function readKnown(v: unknown, of: AgentEdits): Known {
+  const found: Known = {};
+  for (const field of FIELDS) {
+    const values = isObject(v) ? v[field] : undefined;
+    if (Array.isArray(values) && Object.hasOwn(of, field)) {
+      const read = values.flatMap((value: unknown): unknown[] =>
+        Object.values(readEdits({ [field]: value }))
+      );
+      if (read.length > 0) {
+        found[field] = read;
+      }
+    }
+  }
+  return found;
+}
+
 const accountNow = (): string =>
   JSON.stringify([sessionScope(), getState().you]);
 
 let account: string | undefined;
 let edits = new Map<string, AgentEdits>();
+let known = new Map<string, Known>();
 // What is on its way to the server, by agent.
 const sending = new Map<string, AgentEdits>();
 // The picks whose save got no answer, as they were sent, by agent: the server may
@@ -123,6 +189,8 @@ const unanswered = new Map<string, Picks>();
 // Why the last save was refused, by agent, in the words shown: until something
 // changes there, or is saved or discarded. Only while this page is open.
 export interface Refusal {
+  // Someone else changed what was sent: what is there now says more than `why`.
+  changed: boolean;
   why: string;
 }
 const refusals = new Map<string, Refusal>();
@@ -136,15 +204,21 @@ const listeners = new Set<() => void>();
 let signedOut = false;
 
 function restore(): Map<string, AgentEdits> {
+  known = new Map();
   try {
     const kept: unknown = JSON.parse(sessionStorage.getItem(KEY) ?? "null");
     if (!isObject(kept) || kept.account !== account) {
       // Someone else's in this tab are not left for the next person to find.
       sessionStorage.removeItem(KEY);
     } else if (isObject(kept.edits)) {
-      return new Map(
+      const found = new Map(
         Object.entries(kept.edits).map(([id, e]) => [id, readEdits(e)])
       );
+      const knew = isObject(kept.known) ? kept.known : {};
+      known = new Map(
+        [...found].map(([id, e]) => [id, readKnown(knew[id], e)])
+      );
+      return found;
     }
   } catch {
     // Nothing kept, or storage is off: the page starts from what the server says.
@@ -172,14 +246,43 @@ export const dropOthersEdits = (): void => {
   }
 };
 
+const only = (some: Known, keeps: (field: AgentField) => boolean): Known =>
+  Object.fromEntries(
+    FIELDS.flatMap((field) =>
+      some[field] !== undefined && keeps(field) ? [[field, some[field]]] : []
+    )
+  );
+
 const tell = (): void => {
   for (const listener of listeners) {
     listener();
   }
 };
 
+const knownOf = (id: string): Known => known.get(id) ?? NOTHING;
+
+const keepInTab = (all: Map<string, AgentEdits>): void => {
+  try {
+    if (all.size === 0) {
+      sessionStorage.removeItem(KEY);
+    } else {
+      sessionStorage.setItem(
+        KEY,
+        JSON.stringify({
+          account,
+          edits: Object.fromEntries(all),
+          known: Object.fromEntries(known),
+        })
+      );
+    }
+  } catch {
+    // Storage is off or full: they last while the page is open.
+  }
+};
+
 // Every change goes through here, so a page that was signed out keeps no more.
-function put(id: string, next: AgentEdits): void {
+// `knows`: of the fields in `next`, and nothing of any other is kept.
+function put(id: string, next: AgentEdits, knows: Known = knownOf(id)): void {
   if (signedOut) {
     return;
   }
@@ -187,21 +290,15 @@ function put(id: string, next: AgentEdits): void {
   refusals.delete(id);
   if (Object.keys(next).length === 0) {
     all.delete(id);
+    known.delete(id);
   } else {
     all.set(id, next);
+    known.set(
+      id,
+      only(knows, (field) => Object.hasOwn(next, field))
+    );
   }
-  try {
-    if (all.size === 0) {
-      sessionStorage.removeItem(KEY);
-    } else {
-      sessionStorage.setItem(
-        KEY,
-        JSON.stringify({ account, edits: Object.fromEntries(all) })
-      );
-    }
-  } catch {
-    // Storage is off or full: they last while the page is open.
-  }
+  keepInTab(all);
   tell();
 }
 
@@ -209,6 +306,7 @@ function put(id: string, next: AgentEdits): void {
 export const forgetAgentEdits = (): void => {
   signedOut = true;
   edits.clear();
+  known.clear();
   sending.clear();
   unanswered.clear();
   refusals.clear();
@@ -241,8 +339,79 @@ const standing = (id: string, some: AgentEdits, from: AgentEdits): AgentEdits =>
   );
 
 export const editAgent = (agent: Agent, change: AgentEdits): void => {
-  const next = { ...editsOf(agent.id), ...change };
-  put(agent.id, standing(agent.id, next, serverHas(agent)));
+  const typed = editsOf(agent.id);
+  const next = { ...typed, ...change };
+  const fields = fieldsOf(agent);
+  const knows: Known = { ...knownOf(agent.id) };
+  for (const field of FIELDS) {
+    if (Object.hasOwn(change, field) && !Object.hasOwn(typed, field)) {
+      knows[field] = [fields[field]];
+    }
+  }
+  put(agent.id, standing(agent.id, next, serverHas(agent)), knows);
+};
+
+// A field this person is changing that is no longer as they know it.
+export interface ChangedField {
+  field: AgentField;
+  now: unknown;
+}
+
+// Nothing of one whose edit came from a page before this: what it had read is
+// not known. Nor of one that someone else left as this person wants it.
+const changedIn = (
+  agent: Agent,
+  some: AgentEdits,
+  knows: Known
+): ChangedField[] => {
+  const fields = fieldsOf(agent);
+  return FIELDS.flatMap((field) => {
+    const now = fields[field];
+    const values = knows[field];
+    return Object.hasOwn(some, field) &&
+      values !== undefined &&
+      !isAmong(field, now, [...values, some[field]])
+      ? [{ field, now }]
+      : [];
+  });
+};
+
+// This person was shown them, and goes over them.
+export const goOver = (id: string, changed: readonly ChangedField[]): void => {
+  const knows: Known = { ...knownOf(id) };
+  for (const { field, now } of changed) {
+    knows[field] = [now];
+  }
+  put(id, editsOf(id), knows);
+};
+
+// Theirs goes, and the page shows what is there.
+export const dropEdit = (id: string, field: AgentField): void => {
+  put(
+    id,
+    editsWhere(editsOf(id), (f) => f !== field)
+  );
+};
+
+// What this person had read of the fields they are about to send. One that this
+// page hears of only now goes as they knew it, and the server refuses it.
+export const wasOf = (agent: Agent, sent: AgentEdits): AgentWas => {
+  const now = fieldsOf(agentById(getState(), agent.id) ?? agent);
+  const knows = knownOf(agent.id);
+  const was = FIELDS.flatMap((field): [string, unknown][] => {
+    const values = knows[field];
+    if (!Object.hasOwn(sent, field) || values === undefined) {
+      return [];
+    }
+    return [
+      [field, isAmong(field, now[field], values) ? now[field] : values.at(-1)],
+    ];
+  });
+  // The web takes the search away with it.
+  if (sent.web === false && sent.webSearch === undefined) {
+    was.push(["webSearch", fieldsOf(agent).webSearch]);
+  }
+  return Object.fromEntries(was);
 };
 
 // Without the picks that change nothing any more, by the `rows` on the page: a
@@ -293,11 +462,39 @@ export const dropSettled = (id: string, rows: AnyRow[], all = false): void => {
   }
 };
 
+// What is sent is this person's from now on, whatever comes of the answer: the
+// page may be gone by then, with only this tab's storage left.
 export const savingEdits = (id: string, sent: AgentEdits): void => {
-  mine();
+  const all = mine();
   refusals.delete(id);
   sending.set(id, sent);
+  if (!signedOut) {
+    known.set(id, withSent(knownOf(id), sent));
+    keepInTab(all);
+  }
   tell();
+};
+
+const withSent = (knows: Known, sent: AgentEdits): Known => {
+  const next: Known = { ...knows };
+  for (const field of FIELDS) {
+    if (next[field] !== undefined && Object.hasOwn(sent, field)) {
+      next[field] = [...next[field], sent[field]];
+    }
+  }
+  return next;
+};
+
+// Refused, it was never written.
+const withoutSent = (knows: Known, sent: AgentEdits): Known => {
+  const next: Known = { ...knows };
+  for (const field of FIELDS) {
+    const values = next[field] ?? [];
+    if (values.length > 1 && same(values.at(-1), sent[field])) {
+      next[field] = values.slice(0, -1);
+    }
+  }
+  return next;
 };
 
 // Whether the answer is to that save, and not to one of who was here before.
@@ -331,20 +528,33 @@ export const editsSaved = (
   done: AgentEdits = sent
 ): boolean => {
   const ours = answered(saved.id, sent);
+  const isDone = (field: string): boolean => Object.hasOwn(done, field);
   if (ours) {
     settleDoubt(saved.id, done);
     const typed = differing(editsOf(saved.id), done);
     const now = { ...serverHas(saved), ...asPicks(picksOf(done)) };
-    put(saved.id, standing(saved.id, typed, now));
+    // The page may hear of it only after this, and shows what was there till then.
+    const knows = withSent(knownOf(saved.id), editsWhere(now, isDone));
+    put(saved.id, standing(saved.id, typed, now), knows);
   }
   return ours;
 };
 
-export const editsRefused = (agent: Agent, sent: AgentEdits): boolean => {
+// `stopped`: nobody said no, and it may have been written before the server
+// stopped.
+export const editsRefused = (
+  agent: Agent,
+  sent: AgentEdits,
+  stopped = false
+): boolean => {
   const ours = answered(agent.id, sent);
   if (ours) {
     const now = agentById(getState(), agent.id) ?? agent;
-    put(agent.id, standing(agent.id, editsOf(agent.id), serverHas(now)));
+    put(
+      agent.id,
+      standing(agent.id, editsOf(agent.id), serverHas(now)),
+      stopped ? knownOf(agent.id) : withoutSent(knownOf(agent.id), sent)
+    );
   }
   return ours;
 };
@@ -378,14 +588,43 @@ export const editsUnanswered = (
 
 // Once the edits are as the refusal left them. Without `why` the page only says
 // that they are not saved. False when nobody is there to read it: they left.
-export const keepRefusal = (id: string, why?: string): boolean => {
+export const keepRefusal = (
+  id: string,
+  why?: string,
+  changed = false
+): boolean => {
   if (why !== undefined) {
     mine();
-    refusals.set(id, { why });
+    refusals.set(id, { changed, why });
     tell();
   }
   return watched.has(id);
 };
+
+// Once the page hears of a save, what was there before is known no more: back
+// again, it is someone else's.
+onStore(() => {
+  for (const [id, knows] of known) {
+    const agent = agentById(getState(), id);
+    const fields = agent && fieldsOf(agent);
+    const heard = FIELDS.filter((field) => {
+      const values = knows[field] ?? [];
+      return (
+        fields !== undefined &&
+        values.length > 1 &&
+        isAmong(field, fields[field], values.slice(-1))
+      );
+    });
+    if (heard.length > 0) {
+      known.set(id, {
+        ...knows,
+        ...Object.fromEntries(
+          heard.map((field) => [field, knows[field]?.slice(-1)])
+        ),
+      });
+    }
+  }
+});
 
 // An agent that left this person takes its reason, which may name it.
 onStore(() => {
@@ -420,6 +659,14 @@ const subscribe = (listener: () => void): (() => void) => {
 
 export const useAgentEdits = (id: string): AgentEdits =>
   useSyncExternalStore(subscribe, () => editsOf(id));
+
+export const useChangedFields = (
+  agent: Agent,
+  some: AgentEdits
+): ChangedField[] => {
+  const knows = useSyncExternalStore(subscribe, () => knownOf(agent.id));
+  return changedIn(agent, some, knows);
+};
 
 // Known here, for who leaves the page and comes back before the answer.
 export const useSavingEdits = (id: string): boolean =>
