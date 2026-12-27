@@ -480,8 +480,10 @@ describe("The next request of the task", () => {
   it("is not approved by whoever was holding to approve the one before", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await open(calls({ highRisk: true }));
-    await focus(button(L("ui.conversation.holdToApproveHighRiskAction")));
+    const hold = button(L("ui.conversation.holdToApproveHighRiskAction"));
+    await focus(hold);
     await press("Enter");
+    expect(hold?.className).toContain("is-holding");
     // Answered somewhere else.
     await change(() => {
       settle("one");
@@ -698,7 +700,7 @@ describe("Where the keyboard is", () => {
     expect(active()).toBe(message());
   });
 
-  it("is not brought back to the request by whoever left it", async () => {
+  it("is not taken back by the request from whoever left it", async () => {
     await open(calls());
     await focus(button(approve()));
     await focus(message());
