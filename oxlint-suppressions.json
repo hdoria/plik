@@ -16620,7 +16620,7 @@
       "count": 13
     },
     "jsx-a11y/click-events-have-key-events": {
-      "count": 2
+      "count": 1
     },
     "jsx-a11y/no-noninteractive-tabindex": {
       "count": 2
@@ -44893,11 +44893,8 @@
     "vitest/prefer-strict-equal": {
       "count": 35
     },
-    "vitest/prefer-to-be-falsy": {
-      "count": 1
-    },
     "vitest/prefer-to-be-truthy": {
-      "count": 2
+      "count": 1
     }
   },
   "test/postgres-brand-server.test.ts": {
