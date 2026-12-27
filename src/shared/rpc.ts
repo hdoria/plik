@@ -6,6 +6,7 @@ import type { AgentDraft } from './agent-draft'
 import type { AgentFileExport, AgentFileImport, AgentFilePreview } from './agent-transfer'
 import type { AgentMemoryList } from './agent-memories'
 import type { LimitOf, LimitWarning, MonthlyLimit } from './ai-limit'
+import type { AttachmentRoomReport, MyAttachmentRoom, ReleasedRoom } from './attachment-room'
 import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
@@ -592,6 +593,14 @@ export interface Api {
   setAiLimitOf: (p: { of: LimitOf; id: string; tokens: number | null }) => void
   // A limit that is near leaves what is "For you" (Inbox.limits), for this administrator alone. `limit`: the one it shows.
   dismissAiLimit: (p: { of: LimitWarning['of']; id?: string; limit: number }) => void
+  // The room the files of messages take (src/shared/attachment-room.ts), PostgreSQL's. For the owner and administrators:
+  // how much there is and whose.
+  attachmentRoom: () => AttachmentRoomReport
+  // Theirs too, and never undone: the files of a person where the caller doesn't read or, without one, what only the team
+  // has. `until` and `mark`: of what they confirmed, from the report above.
+  releaseAttachmentRoom: (p: { personId?: string; until: number; mark: string }) => ReleasedRoom
+  // The caller's own, and the messages whose files take the most.
+  myAttachmentRoom: () => MyAttachmentRoom
   // A subscription to answer through (src/shared/ai-accounts.ts): an account by the name given, and the start of its
   // sign-in on the provider's own page.
   connectAiAccount: (p: { provider: PlanProvider; name: string }) => { id: string; signIn: AiSignIn }

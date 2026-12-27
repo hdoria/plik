@@ -293,8 +293,8 @@ function EditedMark({ message }: { message: Message }): ReactNode {
   );
 }
 
-// A message's words as it was left: the ones it has, with a mark when they are not the first; open to change; or what
-// stands where they were.
+// A message's words as it was left: the ones it has, with a mark when they are not the first, and a line for the files
+// taken away to make room; open to change; or what stands where they were.
 export function MessageWords({
   children,
   editing,
@@ -327,6 +327,11 @@ export function MessageWords({
   return (
     <>
       {children}
+      {message.filesRemoved !== undefined && (
+        <p className="msg__gone">
+          {L("ui.ownMessage.filesRemoved", { count: message.filesRemoved })}
+        </p>
+      )}
       <EditedMark message={message} />
     </>
   );

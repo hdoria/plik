@@ -81,6 +81,7 @@ export type ServiceFailure = Exclude<
   | "files-unsupported"
   | "page-edited"
   | "approval-late"
+  | "files-removed"
 >;
 
 // An answer, `cut` when the provider stopped it at the token limit, with the

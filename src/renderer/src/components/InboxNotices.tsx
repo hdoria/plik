@@ -57,7 +57,12 @@ function whoWrote(s: State, { author }: InboxNotice): string {
     : productName();
 }
 
-function open({ conversationId, id, threadId }: InboxNotice): void {
+// To a message, wherever it is.
+export function openMessage({
+  conversationId,
+  id,
+  threadId,
+}: Pick<InboxNotice, "conversationId" | "id" | "threadId">): void {
   navigate({
     id: conversationId,
     kind: "conversation",
@@ -90,7 +95,7 @@ const ToRead = ({
       <button
         className="to-read__open"
         onClick={() => {
-          open(notice);
+          openMessage(notice);
         }}
         type="button"
       >
