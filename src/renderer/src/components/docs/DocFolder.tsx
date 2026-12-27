@@ -18,7 +18,7 @@ import { DocResults } from './DocResults'
 import { DocTrash } from './DocTrash'
 import { DocRow, NameDialog, Sending, menuAt } from './doc-ui'
 import { ACCEPT, type useDocUpload } from './upload'
-import { childFolders, countIn, docsIn, folderColor, mayEdit, trail, type AccessWords } from './useDocs'
+import { childFolders, countIn, docsIn, folderColor, folderOf, mayEdit, trail, treeNow, type AccessWords } from './useDocs'
 
 export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree; folder: DocFolder; words: AccessWords; upload: ReturnType<typeof useDocUpload> }): ReactNode {
   const admin = useStore(amAdmin)
@@ -57,13 +57,25 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
   }
   // Only a folder the person can change and that isn't a personal root gets the menu.
   const canMenu = may && !(folder.privateTo && !folder.parentId)
+  // The open menu keeps this from when it opened, and someone else may have renamed, filled, emptied, moved or deleted
+  // the folder since: it is read again. Gone: the page says so, and there is nothing to ask.
   const removeFolder = async (): Promise<void> => {
-    if (files.length || subs.length) return toast(L('ui.docs.docFolder.emptyTheFolderBeforeDeleting'))
-    if (!(await confirmDialog({ title: L('ui.docs.docFolder.deleteTheFolderName', { name: folder.name }), confirm: L('ui.docs.docFolder.deleteFolder'), danger: true }))) return
     try {
-      await call('docFolderRemove', { id: folder.id })
+      const latest = await treeNow()
+      const now = folderOf(latest, folder.id)
+      if (!now) {
+        return
+      }
+      if (docsIn(latest, now.id).length || childFolders(latest, now.id).length) {
+        toast(L('ui.docs.docFolder.emptyTheFolderBeforeDeleting'))
+        return
+      }
+      if (!(await confirmDialog({ title: L('ui.docs.docFolder.deleteTheFolderName', { name: now.name }), confirm: L('ui.docs.docFolder.deleteFolder'), danger: true }))) {
+        return
+      }
+      await call('docFolderRemove', { id: now.id })
       toast(L('ui.docs.docFolder.folderDeleted'))
-      navigate(folder.parentId ? { kind: 'documents', folder: folder.parentId } : { kind: 'documents' })
+      navigate(now.parentId ? { kind: 'documents', folder: now.parentId } : { kind: 'documents' })
     } catch (e) {
       toast(`${L('ui.docs.docFolder.iCouldntDeleteTheFolder')} ${message(e)}`.trim())
     }
