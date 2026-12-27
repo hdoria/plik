@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Pool } from 'pg'
@@ -7,17 +6,9 @@ import { describe, expect, it } from 'vitest'
 import { PostgresStartupError } from '../src/core/postgres/installation'
 import { loadMigrations } from '../src/core/postgres/migrations'
 import { activateOwner, checkDatabase, OWNER_KEY_FILE, revocationsDir, serverDatabase, startPostgres, writeKeyFile, type PostgresDatabase } from '../src/server/postgres-mode'
+import { freePort } from './helpers/postgres-proof'
 
 const DB_URL = 'postgres://chat_app:s3cret@db.internal:6543/chat'
-
-async function closedPort(): Promise<number> {
-  const server = createServer()
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const address = server.address()
-  await new Promise<void>((resolve) => server.close(() => resolve()))
-  if (!address || typeof address === 'string') throw new Error('no port')
-  return address.port
-}
 
 describe('the database a server starts on', () => {
   it('refuses to start without a URL: there is no SQLite to fall back on', () => {
@@ -75,7 +66,7 @@ describe('starting on PostgreSQL', () => {
 
   it('fails with a connection error when PostgreSQL cannot be reached', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'pg-server-'))
-    const starting = startPostgres(database(await closedPort()), { dataDir, key: Buffer.alloc(32, 1), migrations: loadMigrations() })
+    const starting = startPostgres(database(await freePort()), { dataDir, key: Buffer.alloc(32, 1), migrations: loadMigrations() })
     await expect(starting).rejects.toBeInstanceOf(PostgresStartupError)
     await expect(starting).rejects.toMatchObject({ reason: 'connection' })
     expect(readdirSync(dataDir)).toEqual([])
@@ -86,7 +77,7 @@ describe('starting on PostgreSQL', () => {
       const dataDir = mkdtempSync(join(tmpdir(), 'pg-server-'))
       mkdirSync(join(dataDir, 'restore'))
       writeFileSync(join(dataDir, 'restore', marker), '{}')
-      const starting = startPostgres(database(await closedPort()), { dataDir, key: Buffer.alloc(32, 1), migrations: loadMigrations() })
+      const starting = startPostgres(database(await freePort()), { dataDir, key: Buffer.alloc(32, 1), migrations: loadMigrations() })
       await expect(starting).rejects.toThrow(/confirmed restore is waiting/)
       await expect(starting).rejects.not.toBeInstanceOf(PostgresStartupError)
       expect(readdirSync(join(dataDir, 'restore'))).toEqual([marker])
@@ -120,7 +111,7 @@ describe("the owner's key file", () => {
 
   it('is not written when PostgreSQL cannot be reached', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'pg-owner-'))
-    const parsed = serverDatabase({ TUCANO_DATABASE_URL: `postgres://chat_app:unused@127.0.0.1:${await closedPort()}/chat`, TUCANO_INSTALLATION_ID: 'acme-1' })
+    const parsed = serverDatabase({ TUCANO_DATABASE_URL: `postgres://chat_app:unused@127.0.0.1:${await freePort()}/chat`, TUCANO_INSTALLATION_ID: 'acme-1' })
     const revocations = mkdtempSync(join(tmpdir(), 'pg-owner-registry-'))
     await expect(activateOwner(parsed, { dataDir, key: Buffer.alloc(32, 1), migrations: loadMigrations(), name: 'Ana Ficticia', revocations })).rejects.toMatchObject({ reason: 'connection' })
     expect(readdirSync(dataDir)).toEqual([])

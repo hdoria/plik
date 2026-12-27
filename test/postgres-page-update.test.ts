@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { ACCESS_SHIM, RELOAD_SHIM } from "../src/server/web-shim";
 import { firstNavigation } from "./helpers/first-navigation";
+import { freePort } from "./helpers/postgres-proof";
 
 const SOURCE = readFileSync(
   path.join(import.meta.dirname, "../src/server/index.ts"),
@@ -103,13 +104,15 @@ const listen = async (
     }
     answer(pathname, res);
   });
+  // The next version opens at the same address.
+  if (port === 0) {
+    port = await freePort();
+  }
   await new Promise<void>((resolve, reject) => {
     next.once("error", reject);
     next.listen(port, "127.0.0.1", resolve);
   });
   lines = 0;
-  const at = next.address();
-  port = at === null || typeof at === "string" ? 0 : at.port;
   server = next;
 };
 

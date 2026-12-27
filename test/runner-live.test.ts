@@ -21,6 +21,7 @@ import { JobError, WIRE } from "../src/runner/wire.ts";
 import { answerRunner } from "../src/server/runner-door.ts";
 import { RunnerLive } from "../src/server/runner-live.ts";
 import { FakeBox } from "./helpers/fake-box";
+import { freePort } from "./helpers/postgres-proof";
 
 const KEY = `popos-runner-${"a".repeat(43)}`;
 const OTHER = `popos-runner-${"b".repeat(43)}`;
@@ -141,7 +142,7 @@ describe("a live line", () => {
   };
 
   // A server that just started, with nothing in its memory.
-  const starts = async (port = 0): Promise<number> => {
+  const starts = async (port: number): Promise<void> => {
     runners = new Runners();
     const known = new Map([
       [KEY, "runner"],
@@ -170,11 +171,6 @@ describe("a live line", () => {
     });
     server.listen(port, "127.0.0.1");
     await once(server, "listening");
-    const at = server.address();
-    if (at === null || typeof at === "string") {
-      throw new Error("The server has no port");
-    }
-    return at.port;
   };
 
   const links = async (to: URL): Promise<void> => {
@@ -197,7 +193,9 @@ describe("a live line", () => {
     gate = Promise.resolve();
     wires = [];
     paths = [];
-    url = new URL(`http://127.0.0.1:${await starts()}/`);
+    const port = await freePort();
+    await starts(port);
+    url = new URL(`http://127.0.0.1:${port}/`);
     stop = new AbortController();
     done = links(url);
   });
