@@ -11,7 +11,6 @@ import { knowledgeFor } from "./agent-knowledge";
 import { activeAgent, ownerIdIn, presentPerson } from "./agents";
 import { conversationAt } from "./chat";
 import { availableServices } from "./connector-use";
-import type { Service } from "./connector-use";
 import { blockedPlace } from "./destinations";
 import { Refusal } from "./refusal";
 import { canManageRoutine, routinesFor } from "./routines";
@@ -38,22 +37,17 @@ const gone = (): never => {
   throw new Refusal(L("core.index.thatRoutineNoLongerExists"));
 };
 
-// What a run gets from a service: nothing from an address the team blocks (ConnectorUse.serve), something to look up
-// with a tool that only reads, and a change to ask for with any other, where the agent may write.
-const givenBy = async (
+// Whether a run gets anything from a service: not without a tool that only reads, nor from an address the team blocks
+// (ConnectorUse.serve).
+const givesSomething = async (
   c: PoolClient,
-  { level, row }: Service
-): Promise<{ changes: boolean; reads: boolean }> => {
-  const { rows } = await c.query<{ reads: boolean }>(
-    "SELECT DISTINCT reads FROM connector_tools WHERE connector_id = $1",
-    [row.id]
+  { id, origin }: { id: string; origin: string }
+): Promise<boolean> => {
+  const { rows } = await c.query(
+    "SELECT 1 FROM connector_tools WHERE connector_id = $1 AND reads LIMIT 1",
+    [id]
   );
-  const open =
-    rows.length > 0 && (await blockedPlace(c, row.origin)) === undefined;
-  return {
-    changes: open && level === "write" && rows.some((tool) => !tool.reads),
-    reads: open && rows.some((tool) => tool.reads),
-  };
+  return rows.length > 0 && (await blockedPlace(c, origin)) === undefined;
 };
 
 async function sourcesOf(
@@ -98,26 +92,23 @@ async function sourcesOf(
     offered.includes(tool) ? [kind] : []
   );
   const services: string[] = [];
-  let asks = false;
-  for (const service of await availableServices(c, run)) {
+  for (const { name, row } of await availableServices(c, run)) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- one connection, and a handful of services
-    const { changes, reads } = await givenBy(c, service);
-    asks ||= changes;
-    if (reads) {
-      services.push(service.name);
+    if (await givesSomething(c, row)) {
+      services.push(name);
     }
   }
-  const changes = asks ? { changes: true as const } : {};
+  // Every run may ask whoever saved the routine for a to-do at least (offered-tools.ts).
   if (services.length === 0) {
-    return { kinds, ...changes };
+    return { changes: true, kinds };
   }
   // A service's name goes to whoever already reads it: the administrators, who see every connector, and the person the
   // routine runs for, who sees the one an answer of theirs is using (reply-steps.ts). Anyone else in the channel reads
   // only that there is one, as an agent's note there names none.
   const named = isAdmin(viewer) || viewer.id === writer.id;
   return {
+    changes: true,
     kinds: [...kinds, "services"],
-    ...changes,
     ...(named ? { services } : {}),
   };
 }

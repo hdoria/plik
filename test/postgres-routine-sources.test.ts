@@ -50,7 +50,7 @@ import type { ProofInstallation } from "./helpers/postgres-proof";
 
 const { owner } = FIXTURE;
 const TOKEN = "fixture-service-token-that-opens-nothing-AbC1";
-const NOTHING = { kinds: [] };
+const NOTHING = { changes: true, kinds: [] };
 const REVIEW = { kinds: [], review: true };
 
 // The kind of source of each tool a run may be offered.
@@ -75,7 +75,9 @@ const offeredTo = (request?: ReplyRequest): RoutineSources => {
     ),
   ].map((found) => found.groups?.name ?? "");
   const order = ["wiki", "documents", "skills", "threads", "services"] as const;
+  const asks = request?.tools?.some((t) => t.name === "create_task");
   return {
+    ...(asks === true ? { changes: true } : {}),
     kinds: order.filter((k) => kinds.has(k)),
     ...(named.length === 0 ? {} : { services: named }),
   };
@@ -332,6 +334,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await connect(`Tracker ${made}`, agentId, "read");
       await connect(`Agenda ${made}`, agentId, "write");
       const all = {
+        changes: true,
         kinds: ["wiki", "documents", "skills", "threads", "services"],
         services: [`Agenda ${made}`, `Tracker ${made}`],
       };
@@ -347,6 +350,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await folder(agentId, writer, reader);
       await connect(`Ledger ${(made += 1)}`, agentId, "read");
       const all = {
+        changes: true,
         kinds: ["wiki", "documents", "services"],
         services: [`Ledger ${made}`],
       };
@@ -354,6 +358,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(told(writer, id)).resolves.toStrictEqual(all);
       await expect(told(owner, id)).resolves.toStrictEqual(all);
       await expect(told(reader, id)).resolves.toStrictEqual({
+        changes: true,
         kinds: all.kinds,
       });
       await expect(onTime(id)).resolves.toStrictEqual(all);
@@ -376,7 +381,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         mode: "picked",
         sectors: [],
       });
-      const wiki = { kinds: ["wiki"] };
+      const wiki = { changes: true, kinds: ["wiki"] };
       await expect(told(writer, id)).resolves.toStrictEqual(wiki);
       await expect(onTime(id)).resolves.toStrictEqual(wiki);
       // They read the channel, and not what this agent's routine says.
@@ -396,7 +401,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const room = await channel(agentId, writer, actor);
       const inRoom = await save(actor, agentId, room);
       const shared = await save(writer, agentId, room, "channel");
-      const wiki = { kinds: ["wiki"] };
+      const wiki = { changes: true, kinds: ["wiki"] };
       await expect(told(actor, own)).resolves.toStrictEqual(wiki);
       await expect(told(actor, inRoom)).resolves.toStrictEqual(wiki);
       await expect(told(actor, shared)).resolves.toStrictEqual(wiki);
@@ -454,6 +459,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const { id: agentId } = await agent();
         await connect(`Desk ${(made += 1)}`, agentId, "read");
         const all = {
+          changes: true,
           kinds: ["wiki", "services"],
           services: [`Desk ${made}`],
         };
@@ -489,7 +495,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("leaves out a service whose address the team doesn't let agents reach", async () => {
       const { id: agentId } = await agent();
       await connect(`Files ${(made += 1)}`, agentId, "read");
-      const all = { kinds: ["wiki", "services"], services: [`Files ${made}`] };
+      const all = {
+        changes: true,
+        kinds: ["wiki", "services"],
+        services: [`Files ${made}`],
+      };
       const room = await channel(agentId);
       const id = await save(owner, agentId, room, "channel");
       const only = async (restricted: boolean): Promise<void> => {
@@ -504,6 +514,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await only(true);
       try {
         await expect(told(owner, id)).resolves.toStrictEqual({
+          changes: true,
           kinds: ["wiki"],
         });
       } finally {
@@ -528,7 +539,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       } finally {
         fake.tools = tools;
       }
-      // Only that it may ask for a change.
       await expect(told(owner, id)).resolves.toStrictEqual({
         changes: true,
         kinds: ["wiki"],
@@ -541,46 +551,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
-    it("says that it may ask for a change only while the agent may make one", async () => {
-      const { id: agentId } = await agent("none");
-      const room = await channel(agentId);
-      const id = await save(owner, agentId, room, "channel");
-      const { tools } = fake;
-      fake.tools = [
-        ...tools,
-        {
-          description: "Opens a call",
-          inputSchema: { type: "object" },
-          name: "open_call",
-        },
-      ];
-      const name = `Desk ${(made += 1)}`;
-      try {
-        await connect(name, agentId, "read");
-      } finally {
-        fake.tools = tools;
-      }
-      const reads = { kinds: ["services"], services: [name] };
-      await expect(told(owner, id)).resolves.toStrictEqual(reads);
-      const { connections } = await connectors.list(owner);
-      await connectors.setAccess(owner, {
-        agentId,
-        id: connections.find((c) => c.name === name)?.id,
-        level: "write",
-      });
-      await expect(told(owner, id)).resolves.toStrictEqual({
-        ...reads,
-        changes: true,
-      });
-    }, 60_000);
-
     it("leaves out a service that waits for a new sign-in, until someone signs in again", async () => {
       const { id: agentId } = await agent();
       const room = await channel(agentId);
       const id = await save(owner, agentId, room, "channel");
       const name = `Tickets ${(made += 1)}`;
-      const all = { kinds: ["wiki", "services"], services: [name] };
-      const wiki = { kinds: ["wiki"] };
+      const all = {
+        changes: true,
+        kinds: ["wiki", "services"],
+        services: [name],
+      };
+      const wiki = { changes: true, kinds: ["wiki"] };
       const { auth } = fake;
       try {
         fake.auth = { token: TOKEN };
@@ -627,6 +608,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           [room]
         );
         await expect(told(owner, id)).resolves.toStrictEqual({
+          changes: true,
           kinds: ["wiki", "services"],
           services: [`Board ${made}`],
         });

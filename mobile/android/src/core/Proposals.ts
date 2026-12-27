@@ -14,7 +14,7 @@ export type Proposed =
   | { readonly tool: 'edit_wiki_page'; readonly title: string; readonly before: string; readonly after: string }
   | { readonly tool: 'create_document'; readonly name: string; readonly content: string; readonly folder?: string; readonly waits: boolean }
   | { readonly tool: 'remember'; readonly text: string }
-  | { readonly tool: 'service_propose'; readonly service: string; readonly call: string; readonly sent: string; readonly routine?: string; readonly ranCode: boolean; readonly readOutside: boolean }
+  | { readonly tool: 'service_propose'; readonly service: string; readonly call: string; readonly sent: string; readonly ranCode: boolean; readonly readOutside: boolean }
 
 /** A field of the card: `kind` is what this app calls it, and the rest is the agent's. */
 export type CardField =
@@ -28,7 +28,7 @@ export type TextKind =
 /** What this app says of it before it is decided. */
 export type CardNote =
   | 'channelOnlyYou' | 'taskByAgent' | 'taskUnassigned' | 'taskOnlyYou' | 'routineHere' | 'routineOnlyYou' | 'pageRest' | 'pageEveryone'
-  | 'documentNoFolder' | 'documentWaits' | 'documentReaders' | 'memoryHere' | 'serviceFromRoutine' | 'serviceAccount' | 'serviceExactly' | 'serviceAfterCode' | 'serviceAfterReading' | 'serviceAfterBoth'
+  | 'documentNoFolder' | 'documentWaits' | 'documentReaders' | 'memoryHere' | 'fromRoutine' | 'serviceAccount' | 'serviceExactly' | 'serviceAfterCode' | 'serviceAfterReading' | 'serviceAfterBoth'
 
 export interface ProposalCard {
   readonly tool: Proposed['tool']
@@ -56,7 +56,7 @@ export type Ending =
   | 'expiredCreated' | 'expiredSaved' | 'expiredKept' | 'expiredSent'
   | 'revokedCreated' | 'revokedSaved' | 'revokedKept' | 'revokedSent'
   | 'pageChanged' | 'documentChanged' | 'serviceChanged' | 'serviceRunning' | 'serviceUnknown' | 'serviceReconnected' | 'serviceBlocked'
-  | 'routineExpired' | 'routineRevoked'
+  | 'routineExpiredSaved' | 'routineExpiredSent' | 'routineRevokedSaved' | 'routineRevokedSent'
   /** This phone can't say how. */
   | 'unseen'
 
@@ -150,7 +150,7 @@ function proposedIn(tool: string, f: Fields): Proposed | null {
     case 'remember':
       return { tool, text: f.words('text') }
     case 'service_propose':
-      return { tool, service: f.words('service'), call: f.words('call'), sent: f.words('arguments'), routine: f.maybe('routine'), ranCode: f.flag('ranCode'), readOutside: f.flag('readOutside') }
+      return { tool, service: f.words('service'), call: f.words('call'), sent: f.words('arguments'), ranCode: f.flag('ranCode'), readOutside: f.flag('readOutside') }
     default:
       return null
   }
@@ -169,6 +169,8 @@ export class ToolProposal {
     readonly what: Proposed | null,
     /** What the server takes other words for, as it sent it. */
     readonly editable: JSON | undefined,
+    /** The routine whose run asked for it, by its name then: nobody was there to ask. */
+    readonly routine: string | undefined,
   ) {}
 
   /** It waits for this person, whether or not this phone can show it. */
@@ -186,16 +188,17 @@ export class ToolProposal {
     if (this.what === null) return 'unseen'
     if (this.what.tool === 'create_document' && this.what.waits && this.status === 'done') return 'documentDoneWaits'
     // One that a routine asked for ends this way for other reasons too.
-    if (this.what.tool === 'service_propose' && this.what.routine !== undefined) {
-      if (this.status === 'expired') return 'routineExpired'
-      if (this.status === 'revoked') return 'routineRevoked'
+    if (this.routine !== undefined) {
+      const sent = this.what.tool === 'service_propose'
+      if (this.status === 'expired') return sent ? 'routineExpiredSent' : 'routineExpiredSaved'
+      if (this.status === 'revoked') return sent ? 'routineRevokedSent' : 'routineRevokedSaved'
     }
     return ENDINGS[this.what.tool][this.status] ?? 'unseen'
   }
 
   /** The same, with these words in place of the agent's. */
   as(what: Proposed): ToolProposal {
-    return new ToolProposal(this.id, this.tool, this.status, this.createdAt, this.edited, what, this.editable)
+    return new ToolProposal(this.id, this.tool, this.status, this.createdAt, this.edited, what, this.editable, this.routine)
   }
 
   static decode(json: JSON): ToolProposal {
@@ -204,6 +207,7 @@ export class ToolProposal {
     f.skip('id', 'tool', 'status', 'state', 'result', 'createdAt', 'expiresAt', 'decidedAt', 'edited', 'editable')
     const tool = str(at(o, 'tool')) ?? ''
     const what = proposedIn(tool, f)
+    const routine = f.maybe('routine')
     const createdAt = at(o, 'createdAt')
     return new ToolProposal(
       str(at(o, 'id')) ?? '',
@@ -213,6 +217,7 @@ export class ToolProposal {
       at(o, 'edited') === true,
       f.whole ? what : null,
       at(o, 'editable'),
+      routine,
     )
   }
 }
@@ -253,8 +258,8 @@ function shown(p: Proposed): { fields: CardField[]; notes: CardNote[] } {
       return { fields: texts(['memory', p.text]), notes: ['memoryHere'] }
     case 'service_propose':
       return {
-        fields: texts(['service', p.service], ['action', p.call], ['routine', p.routine], ['sent', p.sent]),
-        notes: [...(p.routine === undefined ? [] : ['serviceFromRoutine' as const]), 'serviceAccount', 'serviceExactly', ...cameBefore(p)],
+        fields: texts(['service', p.service], ['action', p.call], ['sent', p.sent]),
+        notes: ['serviceAccount', 'serviceExactly', ...cameBefore(p)],
       }
   }
 }
@@ -268,7 +273,10 @@ export function briefOf(text: string): string {
 /** All a card shows of what it would do. Null when this phone can't show all of it. */
 export function cardOf(p: ToolProposal): ProposalCard | null {
   if (p.what === null) return null
-  const { fields, notes } = shown(p.what)
+  const what = shown(p.what)
+  // Right before the notes, of which the first says who may approve what it asked for.
+  const fields = [...what.fields, ...texts(['routine', p.routine])]
+  const notes: CardNote[] = p.routine === undefined ? what.notes : ['fromRoutine', ...what.notes]
   const said = fields.map((f) => ('text' in f ? f.text : '')).join('\n')
   const first = fields[0]
   return { tool: p.what.tool, fields, notes: p.waits ? notes : [], long: said.length > 280 || said.split('\n').length > 7, words: JSON.stringify(fields), brief: first !== undefined && 'text' in first ? briefOf(first.text) : '' }

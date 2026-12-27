@@ -67,7 +67,7 @@ struct RoutineSourcesWordsTests {
 
     @Test("one that may ask for a change in a service says who approves it, whether or not it looks anything up")
     func asks() throws {
-        let asks = "Para mudar algo num serviço, ela pede a aprovação de quem a salvou por último. O acesso é conferido a cada execução e na hora da aprovação."
+        let asks = "Para criar ou mudar algo, ela pede a aprovação de quem a salvou por último. O acesso é conferido a cada execução e na hora da aprovação."
         #expect(try said(#"{"kinds":["services"],"changes":true}"#).note == asks)
         #expect(try said(#"{"kinds":[],"changes":true}"#) == .init(text: "Ela não tem nenhuma fonte para consultar sozinha.", note: asks))
         #expect(try said(#"{"kinds":[],"review":true,"changes":true}"#).note == nil)

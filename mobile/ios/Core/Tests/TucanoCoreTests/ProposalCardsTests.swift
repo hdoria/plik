@@ -156,13 +156,16 @@ struct ProposalSightTests {
         #expect(try at("09:00") != at("10:00"))
     }
 
-    @Test("asked for by a routine, says which one and who may approve it")
-    func fromRoutine() throws {
-        let p = try proposal("service_propose", #"{"routine":"Morning issues"}"#)
+    @Test("asked for by a routine, says who may approve it first, and names the routine last", arguments: ["create_task", "create_wiki_page", "edit_wiki_page", "create_document", "service_propose"])
+    func fromRoutine(_ tool: String) throws {
+        let p = try proposal(tool, #"{"routine":"Morning issues"}"#)
+        let alone = try proposal(tool)
+        let card = try #require(alone.card)
         #expect(p.decidable)
-        #expect(fields(p) == [.text(.service, "Mail"), .text(.action, "send_message"), .text(.routine, "Morning issues"), .text(.sent, "{\n  \"to\": \"a@example.com\"\n}")])
-        #expect(p.card?.notes == [.serviceFromRoutine, .serviceAccount, .serviceExactly])
-        #expect(try !proposal("service_propose", #"{"routine":7}"#).decidable)
+        #expect(p.card?.fields == card.fields + [.text(.routine, "Morning issues")])
+        #expect(p.card?.notes == [.fromRoutine] + card.notes)
+        #expect(p.card?.brief == card.brief)
+        #expect(try !proposal(tool, #"{"routine":7}"#).decidable)
     }
 
     @Test("is named in short by its first field")
@@ -249,9 +252,14 @@ struct ProposalEndingsTests {
         #expect(try proposal("create_document", #"{"waits":true}"#, status: "done").ending == .documentDoneWaits)
     }
 
-    @Test("of a routine that asked for it, the routine may be why nothing was sent")
+    @Test("of a routine that asked for it, the routine may be why nothing was made")
     func fromRoutine() throws {
-        #expect(try ["expired", "revoked", "done", "refused"].map { try proposal("service_propose", #"{"routine":"Morning issues"}"#, status: $0).ending } == [.routineExpired, .routineRevoked, .serviceDone, .refusedSent])
+        func ends(_ tool: String) throws -> [Ending?] {
+            try ["expired", "revoked", "done", "refused"].map { try proposal(tool, #"{"routine":"Morning issues"}"#, status: $0).ending }
+        }
+        #expect(try ends("service_propose") == [.routineExpiredSent, .routineRevokedSent, .serviceDone, .refusedSent])
+        #expect(try ends("create_task") == [.routineExpiredSaved, .routineRevokedSaved, .taskDone, .refusedCreated])
+        #expect(try ends("create_document") == [.routineExpiredSaved, .routineRevokedSaved, .documentDone, .refusedSaved])
     }
 
     @Test("one still waiting has not ended, and a way this phone does not know is said to be so")

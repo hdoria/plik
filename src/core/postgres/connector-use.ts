@@ -37,6 +37,7 @@ import { blockedPlace, tellBlocked } from "./destinations";
 import { drizzleOn } from "./drizzle";
 import { NAME_LOCK } from "./person-names";
 import { Refusal } from "./refusal";
+import { mayPropose } from "./routine-requests";
 import { writerStillRuns } from "./routine-writer";
 import { agents, connectorAccess, connectors, connectorTools } from "./schema";
 import { transaction } from "./transaction";
@@ -50,8 +51,6 @@ export interface Service {
   name: string;
   // What this answer may do there.
   level: KeptLevel;
-  // What its agent was given there.
-  given: KeptLevel;
   grantedAt: number;
 }
 
@@ -277,11 +276,6 @@ const missing = (
       )
     : [];
 
-// Whether this answer may leave a change for its person to approve: any answer
-// to someone who asked, and a routine's run for whoever saved it last.
-const mayPropose = ({ person, routine }: Asked): boolean =>
-  routine === undefined || routine.owner === person.id;
-
 // What the agent was given. In a channel only while everyone who reads it
 // sees the agent, as with its skills: an answer there is for all of them.
 // A routine asks for a change only when it runs for whoever saved it last, who
@@ -317,7 +311,6 @@ async function granted(
   }
   const proposes = mayPropose(a);
   return rows.map(({ access: { grantedAt, level }, row }) => ({
-    given: level,
     grantedAt,
     level: proposes ? level : "read",
     name: row.name,

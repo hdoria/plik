@@ -366,7 +366,7 @@ describe("a proposal that wasn't made", () => {
     ).toBe(`Nenhum arquivo foi feito. Nenhuma tarefa foi criada. ${reason}`);
   });
 
-  it("says who may ask for a change in a service from a routine, and when", () => {
+  it("says who may ask for a change from a routine, and when", () => {
     const nothing = "Nada foi mudado no serviço conectado.";
     const refusal: ProposalRefusal = {
       called: ["service_propose"],
@@ -393,10 +393,59 @@ describe("a proposal that wasn't made", () => {
         "yes"
       )
     ).toBe(
-      `Nenhum arquivo foi feito. ${nothing} A rotina roda de novo no próximo horário, se houver, ou por Rodar agora.`
+      `Nenhum arquivo foi feito. ${nothing} Numa execução, só peço uma coisa, sozinha, e antes de consultar outra fonte.`
     );
     expect(routineRunNote({ ...refusal, why: "blocked" }, false, "yes")).toBe(
       `${nothing} Este serviço não está entre os destinos que a sua equipe permite. O dono ou um administrador pode incluir em Destinos permitidos.`
+    );
+    // It is given none to change.
+    expect(routineRunNote(refusal, false, "yes")).toBe(
+      `${nothing} Isso eu não faço numa rotina.`
+    );
+  });
+
+  it("says why a routine got no to-do, page or document it asked for, and who can help", () => {
+    const check =
+      "Quem salvou a rotina pode conferir no pedido dela o título da página ou o caminho inteiro da pasta, e se eu leio a wiki ou essa pasta.";
+    const passage =
+      "Quem salvou a rotina pode conferir no pedido dela o trecho a mudar: ele precisa ser curto e aparecer uma vez só na página.";
+    const again =
+      "A rotina roda de novo no próximo horário, se houver, ou por Rodar agora.";
+    const alone =
+      "Numa execução, só peço uma coisa, sozinha, e antes de consultar outra fonte.";
+    const cases: [ProposalRefusal, string][] = [
+      [{ called: ["create_document"], why: "folder" }, check],
+      [{ called: ["create_document"], why: "access" }, check],
+      [{ called: ["create_document"], why: "unclear" }, again],
+      [{ called: ["create_document"], why: "together" }, alone],
+      [{ called: ["create_wiki_page"], why: "taken" }, check],
+      [{ called: ["create_wiki_page"], why: "cut" }, again],
+      [{ called: ["edit_wiki_page"], why: "unread" }, check],
+      [{ called: ["edit_wiki_page"], why: "passage" }, passage],
+      [{ called: ["edit_wiki_page"], why: "long" }, passage],
+      [{ called: ["create_task"], why: "together" }, alone],
+      [{ called: ["create_task", "service_propose"], why: "together" }, alone],
+      // Next to something no routine asks for, that is the reason.
+      [
+        { called: ["create_task", "create_channel"], why: "together" },
+        "Isso eu não faço numa rotina.",
+      ],
+    ];
+    for (const [refusal, said] of cases) {
+      expect([
+        refusal,
+        routineRunNote(refusal, false, "yes").endsWith(said),
+      ]).toStrictEqual([refusal, true]);
+      expect(routineRunNote(refusal, false, "waits")).not.toContain(check);
+    }
+    expect(
+      routineRunNote(
+        { called: ["create_task"], why: "unavailable" },
+        false,
+        "others"
+      )
+    ).toBe(
+      "Nenhuma tarefa foi criada. Só uma execução para quem salvou esta rotina por último pode pedir uma mudança."
     );
   });
 

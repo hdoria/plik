@@ -269,15 +269,38 @@ const notMade = (told: readonly string[], some: boolean): string[] => {
   return missed.includes(rest) ? [rest] : missed;
 };
 
-// Why a run asks for no change in a service at all (MayAsk, routine-requests.ts).
+// Why a run asks for no change at all (MayAsk, routine-requests.ts).
 const CANT_ASK: Readonly<Record<string, string>> = {
   others: "shared.toolApprovals.routineAskOthers",
   waits: "shared.toolApprovals.routineAskWaits",
 };
 
+// What a run may ask for, when it may (askable, offered-tools.ts).
+const ASKED_IN_ROUTINE: readonly string[] = [
+  "create_document",
+  "create_task",
+  "create_wiki_page",
+  "edit_wiki_page",
+  "service_propose",
+];
+// Why it asked in vain, where the next run would too unless somebody changes something. After any other, that one may
+// get it.
+const TO_CHECK = "shared.toolApprovals.routineCheckRequest";
+const PASSAGE = "shared.toolApprovals.routineCheckPassage";
+const STAYS: Partial<Record<ProposalRefusal["why"], string>> = {
+  access: TO_CHECK,
+  blocked: WHY.blocked,
+  folder: TO_CHECK,
+  long: PASSAGE,
+  passage: PASSAGE,
+  taken: TO_CHECK,
+  together: "shared.toolApprovals.routineAskFirst",
+  unavailable: "shared.toolApprovals.notMadeInRoutine",
+  unread: TO_CHECK,
+};
+
 // What a routine's run says instead of the note below: nobody is there to ask for it again. A file needs no approval and
-// a change in a service may wait for one (`mayAsk`), so the next run may get them. Nothing else is for a routine.
-// `some` as below.
+// a change may wait for one (`mayAsk`). Nothing else is for a routine. `some` as below.
 export const routineRunNote = (
   { called, why }: ProposalRefusal,
   some = false,
@@ -293,10 +316,8 @@ export const routineRunNote = (
   let next = "shared.toolApprovals.notMadeInRoutine";
   if (only(FILE_TOOL)) {
     next = "core.agentNotes.routineRunsAgain";
-  } else if (mayAsk !== undefined && only(FILE_TOOL, "service_propose")) {
-    next =
-      CANT_ASK[mayAsk] ??
-      (why === "blocked" ? WHY.blocked : "core.agentNotes.routineRunsAgain");
+  } else if (mayAsk !== undefined && only(FILE_TOOL, ...ASKED_IN_ROUTINE)) {
+    next = CANT_ASK[mayAsk] ?? STAYS[why] ?? "core.agentNotes.routineRunsAgain";
   }
   return [...new Set(said), next].map((key) => L(key)).join(" ");
 };

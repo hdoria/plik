@@ -2956,6 +2956,48 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(fake.calls.map((c) => c.name)).toStrictEqual([READ.name]);
     }, 60_000);
 
+    it("asks for one thing at a time, in a service or here, and for either once that one is decided", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      const task = {
+        agent_does_it: false,
+        due: null,
+        notes: null,
+        title: "Prune the pears",
+      };
+      const both = async (are: boolean): Promise<void> => {
+        await run([say("Two pears")]);
+        for (const tool of ["create_task", "service_propose"]) {
+          expect([tool, s.sent[0]?.includes(`"name":"${tool}"`)]).toStrictEqual(
+            [tool, are]
+          );
+        }
+      };
+      await both(true);
+      await run([propose()]);
+      const first = await askedOf(d);
+      await both(false);
+      await s.tools.decide(d.actor, first?.id ?? "", "refused");
+      await both(true);
+      await run([calling("create_task", task)]);
+      await expect(askedOf(d)).resolves.toMatchObject({
+        routine: "Issues",
+        tool: "create_task",
+      });
+      await both(false);
+      expect(s.sent[0]).toContain(String.raw`\"Tracker\" (read only)`);
+      await expect(standing(d.dm.id)).resolves.toStrictEqual([
+        "refused",
+        "pending",
+      ]);
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
     it("lets a routine ask again when nobody can approve what waits any more, and lists no change while one can", async () => {
       const fake = await service();
       const s = await server();

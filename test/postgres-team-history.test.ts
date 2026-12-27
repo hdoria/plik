@@ -111,6 +111,15 @@ describe('team history for a signed-in page', () => {
     ])
   })
 
+  it('says that a routine asked for what somebody approved of an agent, and never which', async () => {
+    const { call } = scripted([['owner']], [
+      ['1', '1', 'a', 'agent.proposal', 'c', '{"agent":"Clio","tool":"create_task","edited":"yes","routine":"yes","routineId":"secret","title":"secret"}']
+    ])
+    await expect(call('activity')).resolves.toStrictEqual([
+      { id: '1', at: 1, personId: 'a', kind: 'agent.proposal', detail: { agent: 'Clio', edited: 'yes', routine: 'yes', tool: 'create_task' } }
+    ])
+  })
+
   it('shows only the names a team document entry may show, and never its target', async () => {
     const { call } = scripted([['owner']], [
       ['5', '5', 'a', 'document.folder_access', null, '{"name":"Finance › Payroll","people":["b"]}'],

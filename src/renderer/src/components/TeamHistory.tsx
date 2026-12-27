@@ -205,7 +205,8 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     }
     case 'agent.proposal': {
       const what = L(APPROVED[text('tool') ?? ''] ?? 'ui.teamHistory.approvedTask', { agent: text('agent') ?? L('ui.people.agent') })
-      return text('edited') === undefined ? what : L('ui.teamHistory.withOwnWords', { what })
+      const how = text('edited') === undefined ? what : L('ui.teamHistory.withOwnWords', { what })
+      return text('routine') === undefined ? how : L('ui.teamHistory.fromRoutine', { what: how })
     }
     case 'document.folder_access':
       return name ? L('ui.people.changedWhoSeesTheFolderNamed', { named: name }) : L('ui.people.changedWhoSeesAFolderInDocuments')

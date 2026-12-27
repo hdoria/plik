@@ -39,8 +39,10 @@ export function endingWords(ending: Ending): string {
     serviceUnknown: t('O resultado é desconhecido: foi enviado, mas o serviço não confirmou. Confira lá antes de pedir de novo. Não será enviado outra vez.'),
     serviceReconnected: t('Nada foi enviado: alguém entrou de novo neste serviço depois da proposta, talvez com outra conta. Peça de novo ao agente.'),
     serviceBlocked: t('Nada foi enviado: este serviço, ou o endereço que renova a entrada dele, não está entre os destinos que a sua equipe permite. O dono ou um administrador pode incluir, e aí é só pedir de novo ao agente.'),
-    routineExpired: t('Nada foi enviado: o prazo acabou ou um pedido mais novo da rotina tomou o lugar deste.'),
-    routineRevoked: t('Nada foi enviado: a rotina foi mudada, desligada ou apagada, ou mudou um acesso de que ela precisa.'),
+    routineExpiredSent: t('Nada foi enviado: o prazo acabou ou um pedido mais novo da rotina tomou o lugar deste.'),
+    routineRevokedSent: t('Nada foi enviado: a rotina foi mudada, desligada ou apagada, ou mudou um acesso de que ela precisa.'),
+    routineExpiredSaved: t('Nada foi salvo: o prazo acabou ou um pedido mais novo da rotina tomou o lugar deste.'),
+    routineRevokedSaved: t('Nada foi salvo: a rotina foi mudada, desligada ou apagada, ou mudou um acesso de que ela precisa.'),
     unseen: t('Este pedido terminou, mas esta versão do app não mostra como. Confira no computador.'),
   };
   return words[ending];

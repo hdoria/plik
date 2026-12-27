@@ -129,9 +129,18 @@ describe('what a proposal shows before it is decided', () => {
   test('asked for by a routine, says which one and who may approve it', () => {
     const p = proposal('service_propose', { routine: 'Morning issues' })
     expect(p.decidable).toBe(true)
-    expect(fields(p)).toEqual([['service', 'Mail'], ['action', 'send_message'], ['routine', 'Morning issues'], ['sent', '{\n  "to": "a@example.com"\n}']])
-    expect(cardOf(p)?.notes).toEqual(['serviceFromRoutine', 'serviceAccount', 'serviceExactly'])
-    expect(proposal('service_propose', { routine: 7 }).decidable).toBe(false)
+    expect(fields(p)).toEqual([['service', 'Mail'], ['action', 'send_message'], ['sent', '{\n  "to": "a@example.com"\n}'], ['routine', 'Morning issues']])
+    expect(cardOf(p)?.notes).toEqual(['fromRoutine', 'serviceAccount', 'serviceExactly'])
+  })
+
+  test.each(['create_task', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'service_propose'])('%s that a routine asked for says it first, and names the routine last', (tool) => {
+    const p = proposal(tool, { routine: 'Morning issues' })
+    const alone = proposal(tool)
+    expect(p.decidable).toBe(true)
+    expect(fields(p)).toEqual([...fields(alone), ['routine', 'Morning issues']])
+    expect(cardOf(p)?.notes).toEqual(['fromRoutine', ...(cardOf(alone)?.notes ?? [])])
+    expect(cardOf(p)?.brief).toBe(cardOf(alone)?.brief)
+    expect(proposal(tool, { routine: 7 }).decidable).toBe(false)
   })
 
   test('is named in short by its first field', () => {
@@ -217,12 +226,14 @@ describe('how a proposal ended', () => {
     expect([ending('edit_wiki_page', 'changed'), ending('create_document', 'changed')]).toEqual(['pageChanged', 'documentChanged'])
   })
 
-  test('of a routine that asked for it, the routine may be why nothing was sent', () => {
+  test('of a routine that asked for it, the routine may be why nothing was made', () => {
     const ran = { routine: 'Morning issues' }
-    expect(['expired', 'revoked', 'done', 'refused'].map((s) => ending('service_propose', s, ran))).toEqual([
-      'routineExpired', 'routineRevoked', 'serviceDone', 'refusedSent',
-    ])
+    const ends = (tool: string) => ['expired', 'revoked', 'done', 'refused'].map((s) => ending(tool, s, ran))
+    expect(ends('service_propose')).toEqual(['routineExpiredSent', 'routineRevokedSent', 'serviceDone', 'refusedSent'])
+    expect(ends('create_task')).toEqual(['routineExpiredSaved', 'routineRevokedSaved', 'taskDone', 'refusedCreated'])
+    expect(ends('create_document')).toEqual(['routineExpiredSaved', 'routineRevokedSaved', 'documentDone', 'refusedSaved'])
     expect(ending('service_propose', 'revoked')).toBe('revokedSent')
+    expect(ending('create_task', 'revoked')).toBe('revokedCreated')
   })
 
   test('one still waiting has not ended, and a way this phone does not know is said to be so', () => {
@@ -257,6 +268,8 @@ describe('changing the words before approving', () => {
     const c = reworded(channel, { name: '#Lançamento de Verão', topic: '' })
     expect(c?.texts).toEqual({ name: 'lancamento-de-verao', topic: '' })
     expect(fields(c!.proposal)).toEqual([['channel', 'lancamento-de-verao']])
+    const run = proposal('create_task', { routine: 'Morning issues', editable: { tool: 'create_task', args: { title: 'Call the printer', notes: 'Ask for\ntwo proofs', due: '2026-12-31', byAgent: true } } })
+    expect(reworded(run, { title: 'Call her' })?.proposal.routine).toBe('Morning issues')
     const k = reworded(task, { title: '  Call\nher ', notes: 'Ask for\ntwo proofs' })
     expect(k?.texts).toEqual({ title: 'Call her' })
     expect(fields(k!.proposal)?.[2]).toEqual(['due', '2026-12-31'])

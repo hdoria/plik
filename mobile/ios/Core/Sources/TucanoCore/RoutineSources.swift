@@ -26,7 +26,7 @@ public struct RoutineSources: Decodable, Equatable, Sendable {
                 ? String(localized: "Quem salvou esta rotina por último não pode mais rodá-la. Um administrador precisa revisar e salvar.", bundle: Words.bundle)
                 : String(localized: "Você não tem mais permissão para chamar este agente aqui, e a rotina não roda sem ela.", bundle: Words.bundle))
         }
-        let asks = changes ? String(localized: "Para mudar algo num serviço, ela pede a aprovação de quem a salvou por último. O acesso é conferido a cada execução e na hora da aprovação.", bundle: Words.bundle) : nil
+        let asks = changes ? String(localized: "Para criar ou mudar algo, ela pede a aprovação de quem a salvou por último. O acesso é conferido a cada execução e na hora da aprovação.", bundle: Words.bundle) : nil
         if kinds.isEmpty { return Said(text: String(localized: "Ela não tem nenhuma fonte para consultar sozinha.", bundle: Words.bundle), note: asks) }
         var own: [String] = []
         for kind in kinds where kind != "services" {

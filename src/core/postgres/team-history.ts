@@ -34,7 +34,7 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'ai.account_removed': ['name'],
   'ai.account_audience': ['name', 'audience'],
   'ai.account_renamed': ['name', 'was'],
-  'agent.proposal': ['agent', 'tool', 'edited'],
+  'agent.proposal': ['agent', 'tool', 'edited', 'routine'],
   'connector.connected': ['name'],
   'connector.reconnected': ['name'],
   'connector.checked': ['name'],

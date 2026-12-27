@@ -213,15 +213,42 @@ describe('a proposal over the field on PostgreSQL', () => {
     })
     await flush()
     expect(serviceSays()).toStrictEqual([
-      L('ui.toolApprovals.serviceFromRoutine', { name: 'Morning issues' }),
+      L('ui.toolApprovals.fromRoutine', { name: 'Morning issues' }),
       L('ui.toolApprovals.serviceExactly'),
       L('ui.toolApprovals.serviceAfterReading')
     ])
     for (const [status, key] of [['expired', 'serviceRoutineExpired'], ['revoked', 'serviceRoutineRevoked'], ['refused', 'serviceRefused'], ['done', 'serviceDone']] as const) {
       hear('dm', reply({ ...call, state: 'approved', status }))
       expect(serviceCard()?.querySelector('.approval__decided')?.textContent).toBe(L(`ui.toolApprovals.${key}`))
-      expect(serviceSays()[0]).toBe(L('ui.toolApprovals.serviceCameFromRoutine', { name: 'Morning issues' }))
+      expect(serviceSays()[0]).toBe(L('ui.toolApprovals.cameFromRoutine', { name: 'Morning issues' }))
     }
+  })
+
+  it.each<[string, ToolProposalView, string]>([
+    ['a to-do', { createdAt: 1, expiresAt: 2, id: 'p3', state: 'pending', status: 'pending', title: 'Prune', tool: 'create_task' }, 'taskDone'],
+    ['a page', { body: 'Ripe', createdAt: 1, expiresAt: 2, id: 'p5', state: 'pending', status: 'pending', title: 'Pears', tool: 'create_wiki_page' }, 'pageDone'],
+    ['a change to a page', { after: 'Friday', before: 'Monday', createdAt: 1, expiresAt: 2, id: 'p5', state: 'pending', status: 'pending', title: 'Pears', tool: 'edit_wiki_page' }, 'pageDone'],
+    ['a document', { content: 'Ripe', createdAt: 1, expiresAt: 2, id: 'p6', name: 'Pears.md', state: 'pending', status: 'pending', tool: 'create_document' }, 'documentDone']
+  ])('says that %s came from a routine, who decides it and, once over, what else may have ended it', async (_, card, done) => {
+    const asked = { ...card, routine: 'Morning round' }
+    stored = [reply(asked)]
+    setAgentAccess({ manage: false, service: 'available' })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    const shown = (): Element | null => document.querySelector(`[data-proposal="${card.id}"]`)
+    // Right under its title, before what it would write.
+    const first = (): string | null | undefined => shown()?.querySelector('h3 + *')?.textContent
+    expect(first()).toBe(L('ui.toolApprovals.fromRoutine', { name: 'Morning round' }))
+    for (const [status, key] of [['expired', 'routineAskExpired'], ['revoked', 'routineAskRevoked'], ['done', done]] as const) {
+      hear('dm', reply({ ...asked, state: 'approved', status }))
+      expect(shown()?.querySelector('.approval__decided')?.textContent).toContain(L(`ui.toolApprovals.${key}`))
+      expect(first()).toBe(L('ui.toolApprovals.cameFromRoutine', { name: 'Morning round' }))
+    }
+    hear('dm', reply(card))
+    expect(shown()?.textContent).not.toContain('Morning round')
   })
 
   it('says what the internet would open and why the agent asks, and how it ended', async () => {

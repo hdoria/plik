@@ -169,7 +169,18 @@ test('says which agent proposed what somebody approved, by what it was', async (
   const said = rows().map((r) => r.textContent ?? '')
   for (const [at, [, key]] of kinds.entries()) {
     expect(said[at]).toContain(L(`ui.teamHistory.${key}`, { agent: 'Desk' }))
+    expect(said[at]).not.toContain('rotina')
   }
+})
+
+test('says that a routine asked for what somebody approved', async () => {
+  const task = { ...entry, detail: { agent: 'Desk', routine: 'yes', tool: 'create_task' }, id: 'task', kind: 'agent.proposal', target: 'a1' }
+  activity.mockResolvedValueOnce([task, own(task)])
+  await open()
+  const what = L('ui.teamHistory.approvedTask', { agent: 'Desk' })
+  const said = rows().map((r) => r.textContent ?? '')
+  expect(said[0]).toContain(`${what} (pedido de uma rotina)`)
+  expect(said[1]).toContain(`${L('ui.teamHistory.withOwnWords', { what })} (pedido de uma rotina)`)
 })
 
 it('hides old names if purge is refused and retries reads only', async () => {

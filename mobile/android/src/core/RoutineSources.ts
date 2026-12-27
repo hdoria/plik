@@ -11,7 +11,7 @@ export class RoutineSources {
     readonly services: readonly string[] | null,
     /** Whoever saved it last can't run it any more: nothing is looked up until it is reviewed and saved. */
     readonly review: boolean,
-    /** It may also ask whoever saved it last to approve a change in a service. */
+    /** It may also ask whoever saved it last to approve a change. */
     readonly changes: boolean = false,
   ) {}
 
@@ -51,7 +51,7 @@ export function saySources({ kinds, services, review, changes }: RoutineSources,
       note: null,
     }
   }
-  const asks = say('Para mudar algo num serviço, ela pede a aprovação de quem a salvou por último. O acesso é conferido a cada execução e na hora da aprovação.')
+  const asks = say('Para criar ou mudar algo, ela pede a aprovação de quem a salvou por último. O acesso é conferido a cada execução e na hora da aprovação.')
   if (kinds.length === 0) return { text: say('Ela não tem nenhuma fonte para consultar sozinha.'), note: changes ? asks : null }
   const service = (): string => {
     if (services === null || services.length === 0) return say('um serviço conectado')
