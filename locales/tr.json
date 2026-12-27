@@ -9244,6 +9244,7 @@
   "ui.update.checkForUpdates": "Güncellemeleri denetle",
   "ui.update.checkingForUpdates": "Güncellemeler denetleniyor…",
   "ui.update.couldntCheckForUpdatesTry": "Güncellemeler denetlenemedi. Daha sonra yeniden dene.",
+  "ui.update.couldntUpdateOnItsOwnAsk": "Kendiliğinden güncellenemedi. Yeni sürümü bu uygulamayı sana verenden iste.",
   "ui.update.couldntUpdateOnItsOwnDownload": "Kendiliğinden güncellenemedi. En son sürümü Sürümler sayfasından indir.",
   "ui.update.downloadFromReleases": "Sürümler sayfasından indir",
   "ui.update.downloadingTucanoNextPercent": "{app} {next} indiriliyor… %{percent}",

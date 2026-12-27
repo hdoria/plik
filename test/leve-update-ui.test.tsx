@@ -101,11 +101,27 @@ describe('a new version in Leve', () => {
 
   it('when it cannot update by itself, Ajustes links to the download', async () => {
     await render(<LeveSettings />)
-    await update({ version: '0.3.2', status: 'error', errorKind: 'other' })
+    await update({ version: '0.3.2', status: 'error', errorKind: 'other', next: '0.3.3' })
     expect(versionRow()!.textContent).toContain('Baixe a versão nova em Releases')
     const link = [...versionRow()!.querySelectorAll('a')].find((a) => a.textContent === 'Baixar')
     expect(link!.getAttribute('href')).toBe('https://github.com/hdoria/popos/releases/latest')
     expect(button('Procurar', versionRow()!)).toBeUndefined()
+  })
+
+  it("in a company's own app, or when it only failed to look, has nothing to download", async () => {
+    await render(<LeveSettings />)
+    await update({ version: '0.3.2', status: 'error', errorKind: 'other', next: '0.3.3', onReleases: false })
+    expect(versionRow()?.textContent).toContain('Peça a versão nova a quem te passou este app')
+    expect(versionRow()?.querySelector('a')).toBeNull()
+    expect(button('Procurar', versionRow())).toBeDefined()
+    await update({ version: '0.3.2', status: 'error', errorKind: 'other' })
+    expect(versionRow()?.textContent).toContain('Não deu pra procurar uma versão nova agora')
+    expect(versionRow()?.querySelector('a')).toBeNull()
+
+    await render(<LeveApp />)
+    await update({ version: '0.3.2', status: 'ready', next: '0.3.3', onReleases: false })
+    expect(card()?.textContent).toContain('0.3.3 pronto')
+    expect(card()?.querySelector('a')).toBeNull()
   })
 
   it('after an update, opens what is new, as in Completo', async () => {

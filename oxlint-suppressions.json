@@ -21309,9 +21309,6 @@
     "no-inline-comments": {
       "count": 1
     },
-    "no-nested-ternary": {
-      "count": 1
-    },
     "react/button-has-type": {
       "count": 6
     },

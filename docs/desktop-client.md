@@ -165,12 +165,18 @@ the server kept when the sign-in started. An app from before this link says that
 ## A newer version
 
 With `TUCANO_UPDATE_URL` set, the app looks 20 seconds after it opens and every 4 hours, and downloads what it finds. A server's
-page shows by itself only that it is ready, and the rest in Settings. The connection page has no settings, so it shows:
+page shows by itself only that it is ready, and the rest in Settings, which don't open on a server on PostgreSQL yet. The
+connection page has no settings, so it shows:
 
 - While it comes down, how far it is. A screen reader hears that once, not each percentage.
 - When it is ready, a button to restart. Otherwise it goes in the next time the app quits.
 - When it couldn't be put in, a link to the releases page. [A company's own app](#a-companys-own-app) isn't there, so its
   page says to ask whoever gave it out.
+
+A server's page also says to ask, in a company's own app (`src/renderer/src/components/Update.tsx`). It has no link to PopOS's
+releases there, not even for what changed, because each version's page has PopOS to download. When the app only failed to
+look, Settings says so, with no download. The page comes from the server and can't tell which app it is in, so the app says
+it: `onReleases` in the state it sends (`src/main/updates.ts`). An app from before that field is taken as PopOS.
 
 Up to date, without internet, when it only failed to look, or without `TUCANO_UPDATE_URL`, the connection page says nothing.
 The words come from `src/main/update-note.ts`. They come in without moving the focus from what is being typed.
@@ -259,6 +265,8 @@ the connection page Enter asks as it is let go, so a key held down doesn't go on
 - `test/desktop-client-page.test.ts` runs the connection page's script against a stand-in bridge.
 - `test/desktop-update-page.test.ts` runs that page in a browser with a newer version: where the keyboard stays, what is read
   aloud and a key held down. `test/app-window.test.ts` checks who may read that and ask to restart.
+- `test/update-links-ui.test.tsx` checks what a server's page says of a newer version, and where it links to, in PopOS and in
+  a company's own app.
 - `test/door.test.ts` runs the way in against a stand-in server, and `test/desktop-door-page.test.ts` its page.
 - `test/postgres-email-desktop.test.ts` drives the built app against the built server, PostgreSQL and a stand-in SMTP
   server: by email, by an invite's link and signing in again. It needs a screen, so CI skips it.

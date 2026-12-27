@@ -11414,6 +11414,7 @@
   "ui.update.checkForUpdates": "Check for updates",
   "ui.update.checkingForUpdates": "Checking for updates…",
   "ui.update.couldntCheckForUpdatesTry": "Couldn’t check for updates. Try again later.",
+  "ui.update.couldntUpdateOnItsOwnAsk": "Couldn’t update on its own. Ask whoever gave you this app for the new version.",
   "ui.update.couldntUpdateOnItsOwnDownload": "Couldn’t update on its own. Download the latest version from Releases.",
   "ui.update.downloadFromReleases": "Download from Releases",
   "ui.update.downloadingTucanoNextPercent": "Downloading {app} {next}… {percent}%",
