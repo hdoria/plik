@@ -214,11 +214,12 @@ function Rename({
           setRefusal(null);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Escape") {
+          if (e.key === "Escape" && !e.nativeEvent.isComposing) {
             e.preventDefault();
             e.stopPropagation();
-            // A save already sent goes through: leaving now would hide it.
-            if (!busy) {
+            // A save already sent goes through: leaving now would hide it. Still
+            // held, it may be the press that gave up on a character.
+            if (!busy && !e.repeat) {
               onDone();
             }
           }

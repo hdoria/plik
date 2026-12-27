@@ -214,6 +214,7 @@ const press = async (input: Element | null, key: string): Promise<void> => {
   await act(async () => {
     handlers(input).onKeyDown({
       key,
+      nativeEvent: { isComposing: false },
       preventDefault: ignore,
       stopPropagation: ignore,
     });

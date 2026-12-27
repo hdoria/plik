@@ -19448,7 +19448,7 @@
       "count": 3
     },
     "typescript/no-confusing-void-expression": {
-      "count": 230
+      "count": 229
     },
     "typescript/no-dynamic-delete": {
       "count": 3
@@ -19472,7 +19472,7 @@
       "count": 144
     },
     "typescript/strict-void-return": {
-      "count": 10
+      "count": 9
     },
     "unicorn/catch-error-name": {
       "count": 15

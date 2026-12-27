@@ -14,6 +14,7 @@ import type {
 } from "../../../shared/agent-memories";
 import { L, locale } from "../../../shared/lang";
 import { deletedAfter } from "../deleted-memories";
+import { isNewEscape } from "../held-key";
 import { usePlaceBack } from "../place-back";
 import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
@@ -186,7 +187,7 @@ const EditMemory = ({
           setText(e.target.value);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Escape" && !busy) {
+          if (isNewEscape(e) && !busy) {
             onCancel();
           }
         }}

@@ -1,5 +1,11 @@
 import type { KeyboardEvent } from "react";
 
+// An Esc for the field it is pressed in, to close it or to clear it. The one that
+// gives up on a character being composed, such as an accent, is the keyboard's. Still
+// held down, it comes again, by then out of the composition, and is nobody's.
+export const isNewEscape = (event: KeyboardEvent): boolean =>
+  event.key === "Escape" && !event.repeat && !event.nativeEvent.isComposing;
+
 // What goes on writing in a field, or erasing, for as long as it is held down.
 // The arrows and Tab only go through it.
 const WRITES = /^(?:.|Backspace|Delete|Enter)$/u;
