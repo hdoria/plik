@@ -25,7 +25,6 @@ export type Route =
   | { readonly kind: 'wikiReview' }
   | { readonly kind: 'wikiSources' }
   | { readonly kind: 'wikiSchema' }
-  | { readonly kind: 'advanced' }
   | { readonly kind: 'aiAccounts' }
   | { readonly kind: 'aiAccount'; readonly id: string }
   | { readonly kind: 'people' }
@@ -52,7 +51,6 @@ export const Route = {
   WikiReview: { kind: 'wikiReview' } as Route,
   WikiSources: { kind: 'wikiSources' } as Route,
   WikiSchema: { kind: 'wikiSchema' } as Route,
-  Advanced: { kind: 'advanced' } as Route,
   AiAccounts: { kind: 'aiAccounts' } as Route,
   AiAccount: (id: string): Route => ({ kind: 'aiAccount', id }),
   People: { kind: 'people' } as Route,
@@ -71,7 +69,7 @@ export const Route = {
       case 'skill': case 'skills': return 'skills'
       case 'routines': return 'routines'
       case 'chat': case 'thread': case 'agent': case 'connector': case 'connectors': case 'approvals': case 'inbox':
-      case 'usage': case 'advanced': case 'aiAccounts': case 'aiAccount': case 'people': case 'computers': return null
+      case 'usage': case 'aiAccounts': case 'aiAccount': case 'people': case 'computers': return null
     }
   },
 

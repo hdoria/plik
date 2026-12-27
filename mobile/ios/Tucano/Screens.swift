@@ -815,7 +815,7 @@ enum Route: Hashable {
     case connector(String)
     case skill(String)
     case aiAccount(String)
-    case routines, memory, approvals, connectors, wikiChanges, skills, inbox, usage, wikiReview, wikiSources, wikiSchema, advanced, aiAccounts, people, computers
+    case routines, memory, approvals, connectors, wikiChanges, skills, inbox, usage, wikiReview, wikiSources, wikiSchema, aiAccounts, people, computers
 
     /// The area the screen belongs to, which this server may not have. nil: every server has it, or it asks by itself.
     var area: Served.Area? {
@@ -824,7 +824,7 @@ enum Route: Hashable {
         case .memory: .memory
         case .skill, .skills: .skills
         case .routines: .routines
-        case .chat, .thread, .agent, .connector, .connectors, .approvals, .inbox, .usage, .advanced, .aiAccounts, .aiAccount, .people, .computers: nil
+        case .chat, .thread, .agent, .connector, .connectors, .approvals, .inbox, .usage, .aiAccounts, .aiAccount, .people, .computers: nil
         }
     }
 
