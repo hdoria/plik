@@ -80,6 +80,18 @@ describe("what it takes from the answers", () => {
     // An invite for one that was used, cancelled or is past its time.
     [{ owner: "Ana" }, null, "stopped"],
     [{ codeTo: "r•••@example.com", owner: "Ana" }, null, "stopped"],
+    // It asks for a code, and the server sends no email now.
+    [{ ...said, noCode: true, owner: "Ana", shared: true }, "no-code", null],
+    [
+      { ...said, codeTo: "r•••@example.com", noCode: true, owner: "Ana" },
+      null,
+      "no-code",
+    ],
+    // One that is over waits for nothing.
+    [{ noCode: true, owner: "Ana", shared: true }, "stopped", null],
+    [{ noCode: true, owner: "Ana" }, null, "stopped"],
+    // One that asks for no code needs no email.
+    [{ noCode: true, owner: "Ana", role: "member" }, null, null],
   ] as const)("of the link: %o", async (body, shared, own) => {
     const info = await door(200, body).at.read();
     expect(info).toStrictEqual(
@@ -98,6 +110,21 @@ describe("what it takes from the answers", () => {
       new Pairing.InviteInfo("Ana", "Rui", null, own)
     );
   });
+
+  it.each([undefined, false, null, "true", 1])(
+    "of a server that doesn't say that no code can go, the same as before: %o",
+    async (noCode) => {
+      const codeTo = "r•••@example.com";
+      const own = { ...said, codeTo, noCode, owner: "Ana" };
+      await expect(door(200, own).at.read()).resolves.toStrictEqual(
+        new Pairing.InviteInfo("Ana", null, null, { codeTo, invited })
+      );
+      const shared = { ...said, noCode, owner: "Ana", shared: true };
+      await expect(door(200, shared).at.read()).resolves.toStrictEqual(
+        new Pairing.InviteInfo("Ana", null, invited)
+      );
+    }
+  );
 
   it.each([{ codeTo: "" }, { codeTo: 7 }, { codeTo: null }])(
     "of an invite with no address to send to, only a name: %o",
@@ -183,6 +210,9 @@ describe("what it takes from the answers", () => {
     [410, { error: "gone" }, { status: "gone" }],
     [410, { error: "invite" }, { status: "closed" }],
     [429, "", { status: "too-many" }],
+    [503, { error: "no-email" }, { status: "no-email" }],
+    [503, "", { status: "unreachable" }],
+    [503, { error: "other" }, { status: "unreachable" }],
     [500, { error: "code?" }, { status: "unreachable" }],
     [200, { key: "short" }, { status: "unreachable" }],
     [200, null, { status: "unreachable" }],
@@ -205,6 +235,9 @@ describe("what it takes from the answers", () => {
       { status: "refused", why: "That name is taken." },
     ],
     [429, "", { status: "too-many" }],
+    [503, { error: "no-email" }, { status: "no-email" }],
+    [503, "", { status: "unreachable" }],
+    [503, { error: "other" }, { status: "unreachable" }],
     [500, "", { status: "unreachable" }],
     [200, null, { status: "unreachable" }],
     [400, "<html>", { status: "unreachable" }],

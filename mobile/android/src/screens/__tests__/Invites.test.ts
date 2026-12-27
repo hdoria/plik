@@ -23,7 +23,7 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-qrcode-svg', () => ({ default: 'QRCode' }))
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }))
 vi.mock('../../app/Store', () => ({ Refusal, useStore: () => phone.store }))
-vi.mock('../../ui/Design', () => ({ ...named('BigButton', 'GroupLabel', 'Icon', 'Pill', 'QuietButton', 'SoftButton'), card: () => ({}), Icons: {} }))
+vi.mock('../../ui/Design', () => ({ ...named('BigButton', 'Flow', 'GroupLabel', 'Icon', 'Pill', 'QuietButton', 'SoftButton'), card: () => ({}), Icons: {} }))
 vi.mock('../../ui/L10n', () => ({
   L10n: { locale: 'pt-BR' },
   t: (x: string, ...args: unknown[]) => args.reduce<string>((text, a) => text.replace('%@', String(a)), x),
@@ -570,6 +570,51 @@ describe('the open invites', () => {
     expect(of(await shown(), 'SoftButton').map((p) => p.props.label)).toEqual([
       'Gerar outro link: Júlia', 'Cancelar convite: Júlia', 'Gerar outro link: bia@example.com', 'Cancelar convite: bia@example.com',
     ])
+  })
+
+  test('one whose code can not go says to make another link, to whoever may', async () => {
+    const pills = (all: Piece[]) => of(all, 'Pill').map((p) => p.props.text)
+    const lines = (all: Piece[]) => texts(all).filter((text): text is string => typeof text === 'string' && text.startsWith('Membro · '))
+    const why = 'Este link pede um código por e-mail, e este servidor não está enviando e-mail'
+    answers.openInvites = [row('A', { needsAnother: true, mail: 'failed' }), row('B', { needsAnother: true, canRenew: false }), row('C', { mail: 'sent' })]
+    let all = await shown()
+    expect(pills(all)).toEqual(['Precisa de outro link', 'Precisa de outro link'])
+    expect(lines(all).map((line) => line.split(' · ').at(-1))).toEqual([`${why}. Gere outro link`, why, 'E-mail enviado'])
+    expect(of(all, 'SoftButton', 'Gerar outro link')).toHaveLength(2)
+    // A server that makes no other: neither the button nor the promise of it.
+    change({ serves: (m: string) => m !== 'renewInvite' })
+    all = await shown()
+    expect(lines(all).map((line) => line.split(' · ').at(-1))).toEqual([why, why, 'E-mail enviado'])
+    expect(of(all, 'SoftButton', 'Gerar outro link')).toHaveLength(0)
+  })
+
+  test('an expired one says so first, and nothing of its email', async () => {
+    answers.openInvites = [row('A', { expired: true, needsAnother: true }), row('B', { expired: true, mail: 'failed' }), row('C', { mail: 'failed' })]
+    const all = await shown()
+    expect(of(all, 'Pill').map((p) => p.props.text)).toEqual(['Vencido', 'Precisa de outro link', 'Vencido', 'Envio não confirmado'])
+    expect(texts(all).filter((text) => String(text).includes('confirmar o envio'))).toHaveLength(1)
+  })
+
+  test('the marks go together below a title that leaves no room for them, and are read after it', async () => {
+    const long = 'maria.fernanda.albuquerque@comercial.example.com'
+    answers.openInvites = [row('A', { name: long, expired: true, needsAnother: true })]
+    const all = await shown()
+    const name = only(all.filter((p) => p.type === 'Text' && p.props.children === long), 'Text')
+    const [first, second] = of(all, 'Pill')
+    const marks = first?.within.at(-1)
+    expect(second?.within.at(-1)).toBe(marks)
+    // Both wrap: the marks as one thing beside the title, and one mark after the other where they are.
+    expect([name.within.at(-1)?.type, marks?.type]).toEqual(['Flow', 'Flow'])
+    expect(marks?.within.at(-1)).toBe(name.within.at(-1))
+    // The title asks for the room its words need, so it's the marks that go down, never the words that break to fit beside them.
+    const style = Object.assign({}, ...(name.props.style as object[])) as Record<string, unknown>
+    expect([style.flexGrow, style.flex, style.flexBasis]).toEqual([1, undefined, undefined])
+    expect(all.indexOf(name)).toBeLessThan(all.indexOf(first!))
+  })
+
+  test('one with no marks leaves no empty line under its title', async () => {
+    answers.openInvites = [row('A')]
+    expect(of(await shown(), 'Flow')).toHaveLength(1)
   })
 
   test('signed out, nothing stays: not the list, not a link, not a question', async () => {

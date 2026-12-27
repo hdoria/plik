@@ -45,6 +45,30 @@ describe('InvitesTests', () => {
     expect(() => OpenInvite.list([{ role: 'member' }])).toThrow()
   })
 
+  // As the server's page does (PeopleRoles.tsx).
+  test('one whose code can not go needs another link, and says it before anything of its email', () => {
+    const says = (extra: Record<string, JSON>) => {
+      const i = invite(extra)
+      return [i.marks, i.note(true), i.note(false)]
+    }
+    expect(says({ needsAnother: true })).toEqual([['needs-another'], 'make-another', 'needs-another'])
+    for (const mail of ['waiting', 'sent', 'failed']) {
+      expect(says({ needsAnother: true, mail })).toEqual([['needs-another'], 'make-another', 'needs-another'])
+    }
+    expect(says({ needsAnother: true, expired: true, mail: 'failed' })).toEqual([['expired', 'needs-another'], 'make-another', 'needs-another'])
+    expect(says({ expired: true })).toEqual([['expired'], null, null])
+    expect(says({ expired: true, mail: 'failed' })).toEqual([['expired'], null, null])
+  })
+
+  test('from a server that does not say it, an invite is as it was', () => {
+    const servers: Record<string, JSON>[] = [{}, { needsAnother: false }, { needsAnother: null }, { needsAnother: 'true' }]
+    for (const older of servers) {
+      expect([invite(older).needsAnother, invite(older).marks, invite(older).note(true)]).toEqual([false, [], null])
+      const marks = (['waiting', 'sent', 'failed'] as const).map((mail) => [invite({ ...older, mail }).marks, invite({ ...older, mail }).note(true), invite({ ...older, mail }).note(false)])
+      expect(marks).toEqual([[[], 'waiting', 'waiting'], [[], 'sent', 'sent'], [['mail-failed'], 'failed', 'failed']])
+    }
+  })
+
   test("what goes up is only what was filled in, and a member's access always goes with whoever may set it", () => {
     const none = { mode: 'picked', sectors: [], agents: [], channels: [] }
     expect(new InviteDraft().params(scoping)).toEqual({ role: 'member', access: none })

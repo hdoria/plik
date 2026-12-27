@@ -56,7 +56,7 @@ struct InviteSheet: View {
                     case .email: emailField
                     case .code: codeField
                     case .one, .name: nameFields
-                    case .reading, .confirm, .stopped: EmptyView()
+                    case .reading, .confirm, .noCode, .stopped: EmptyView()
                     }
 
                     if let words = desk.problem?.words {
@@ -78,7 +78,7 @@ struct InviteSheet: View {
                 .buttonStyle(.big)
                 .disabled(desk.busy || !ready)
                 .opacity(ready ? 1 : 0.5)
-                if desk.step != .stopped {
+                if !desk.over {
                     Text("Seu acesso é só seu. Dá pra sair e apagar seus dados quando quiser.")
                         .font(.system(size: 13)).foregroundStyle(Theme.text3).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -120,6 +120,7 @@ struct InviteSheet: View {
         case .confirm: String(localized: "Confirme seu e-mail")
         case .email: String(localized: "E-mail")
         case .code: String(localized: "Confira seu e-mail")
+        case .noCode: String(localized: "Este convite não pode ser aceito agora")
         case .stopped: String(localized: "Este convite não vale mais")
         }
     }
@@ -131,6 +132,7 @@ struct InviteSheet: View {
         case .confirm: "\(String(localized: "Vamos enviar um código para \(desk.codeTo ?? "") e confirmar que é você.")) \(Self.notYours)"
         case .email: String(localized: "Digite seu e-mail para receber um código e confirmar que é você.")
         case .code: desk.codeTo == nil ? sent : "\(sent) \(Self.notYours)"
+        case .noCode: String(localized: "Ele pede um código por e-mail, e este servidor não está enviando e-mail. Peça outro convite a quem te chamou.")
         case .stopped:
             desk.several ? String(localized: "O link venceu, foi desligado ou já trouxe todas as pessoas que podia. Peça outro a quem te chamou.")
                 : String(localized: "Ele já foi usado, passou de 7 dias ou foi cancelado. Peça um link novo a quem te chamou.")
@@ -147,7 +149,7 @@ struct InviteSheet: View {
         case .reading, .one, .name: String(localized: "Entrar no time")
         case .confirm, .email: String(localized: "Receber código")
         case .code: String(localized: "Entrar")
-        case .stopped: String(localized: "Fechar")
+        case .noCode, .stopped: String(localized: "Fechar")
         }
     }
 
@@ -157,7 +159,7 @@ struct InviteSheet: View {
         case .one, .name: !filled(name).isEmpty
         case .email: !filled(email).isEmpty
         case .code: code.count == JoinDesk.codeLength
-        case .confirm, .stopped: true
+        case .confirm, .noCode, .stopped: true
         }
     }
 
@@ -173,7 +175,7 @@ struct InviteSheet: View {
         case .email: Task { await desk.sendCode(email) }
         case .code: enter { await desk.enter(code) }
         case .name: enter { await desk.join(name) }
-        case .stopped: dismiss()
+        case .noCode, .stopped: dismiss()
         }
     }
 
@@ -260,7 +262,7 @@ struct InviteSheet: View {
     /// Who invited, to where, and what they come in as when the link says it: the dark card.
     private var invitation: some View {
         let owner = desk.owner
-        let by = desk.step == .stopped ? nil : desk.invited.map { $0.by ?? "" } ?? owner
+        let by = desk.over ? nil : desk.invited.map { $0.by ?? "" } ?? owner
         return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
                 if let by, !by.isEmpty {
