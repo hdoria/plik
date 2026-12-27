@@ -48,7 +48,7 @@ const placeOf = (el: Element): Place => {
 
 // How far from the finger to look, both ways: to the end of its reach, in steps that
 // miss no button of 16 pixels or more. A press on one is no farther than this from
-// a point where it was seen.
+// a point where it was seen, save at a corner, where it is taken for a second tap.
 const STEPS = [-40, -24, -8, 8, 24, 40];
 const STEP_PX = 18;
 
