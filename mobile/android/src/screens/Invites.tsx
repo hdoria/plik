@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import { Pressable, ScrollView, Share, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import QRCodeSvg from 'react-native-qrcode-svg'
+import { copyInviteLink } from '../app/CopiedLinks'
 import { Refusal, type Store, useStore } from '../app/Store'
 import { InviteAccess } from '../core/InviteAccess'
 import { aboutEmail, InviteDesk, MadeInvite } from '../core/InviteDesk'
@@ -13,7 +14,6 @@ import { L10n, t } from '../ui/L10n'
 import { Confirm, Sheet } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
 import { FormColumn, FormError, FormField, FormSection, FormSheet, FormToggle, rememberHaptics } from './TeamKit'
-import { youCopy } from './YouForms'
 
 // Inviting someone, and the invites no one used yet, as the page does it
 // (src/renderer/src/components/PeopleRoles.tsx). The rules are in core/Invites.ts. (Invites.swift)
@@ -386,6 +386,8 @@ function InviteReady({ ready, several = false, onDismiss }: { ready: MadeInvite;
   const insets = useSafeAreaInsets()
   const haptics = rememberHaptics()
   const [copied, setCopied] = useState(false)
+  // Copied at least once, and it won't stay there: it says so until the sheet closes.
+  const [leaves, setLeaves] = useState(false)
   useEffect(() => {
     if (!copied) return
     const timer = setTimeout(() => setCopied(false), 2000)
@@ -422,11 +424,16 @@ function InviteReady({ ready, several = false, onDismiss }: { ready: MadeInvite;
           title={copied ? t('Link copiado') : t('Copiar o link')}
           color={T.text}
           onClick={() => {
-            youCopy(ready.link)
+            setLeaves(copyInviteLink(ready.link))
             haptics.success()
             setCopied(true)
           }}
         />
+        {leaves ? (
+          <Text accessibilityLiveRegion="polite" style={[body(13), { color: T.text2, textAlign: 'center' }]}>
+            {t('Depois de %@ minutos, o app tira o link copiado da área de transferência. Se o app estiver fechado, isso acontece quando você voltar a ele.', String(INVITE_LIMITS.copiedMinutes))}
+          </Text>
+        ) : null}
         <Text style={[body(13), { color: T.text3, textAlign: 'center' }]}>{several ? t('Quem tiver este link entra no servidor. Mande só para quem deve estar aqui.') : t('Vale por 7 dias, pra uma pessoa.')}</Text>
       </View>
     </Sheet>

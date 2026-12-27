@@ -5,7 +5,7 @@ import type { JSON as Json } from '../../core/Models'
 import { InviteMaker, InvitesCard, SharedInviteCard } from '../Invites'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, copied: [] as string[], shared: [] as string[] }))
+const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, copied: [] as string[], shared: [] as string[], takesBack: true }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
 const Refusal = vi.hoisted(
   () =>
@@ -34,7 +34,12 @@ vi.mock('../TeamKit', () => ({
   ...named('FormColumn', 'FormError', 'FormField', 'FormSection', 'FormSheet', 'FormToggle'),
   rememberHaptics: () => ({ success: () => {}, selection: () => {} }),
 }))
-vi.mock('../YouForms', () => ({ youCopy: (text: string) => void phone.copied.push(text) }))
+vi.mock('../../app/CopiedLinks', () => ({
+  copyInviteLink: (text: string) => {
+    phone.copied.push(text)
+    return phone.takesBack
+  },
+}))
 
 const CODE = 'AbCdEfGhIjKlMnOpQrStUv'
 const LINK = `https://ana.example.com/?invite=${CODE}`
@@ -83,6 +88,7 @@ beforeEach(() => {
   asked = []
   closed = 0
   phone.copied = []
+  phone.takesBack = true
   phone.shared = []
   answers = { myAccess: owner, openInvites: [], teams: [], invitePerson: made('h9') }
   phone.store = {
@@ -174,6 +180,30 @@ describe('inviting someone', () => {
     only(all, 'QuietButton', 'Copiar o link').props.onClick!()
     only(all, 'BigButton').props.onClick!()
     expect([phone.copied, phone.shared.map((m) => m.endsWith(LINK))]).toEqual([[LINK], [true]])
+  })
+
+  const LEAVES = /^Depois de 10 minutos, o app tira o link copiado da área de transferência/
+  const leaves = (all: Piece[]) => texts(all).filter((x) => typeof x === 'string' && LEAVES.test(x)).length
+
+  test('once copied, the link says when it leaves the clipboard, until the sheet closes', async () => {
+    expect(leaves(await create())).toBe(0)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      only(onScreen(screen), 'QuietButton', 'Copiar o link').props.onClick!()
+      expect(of(onScreen(screen), 'QuietButton', 'Link copiado')).toHaveLength(1)
+      vi.advanceTimersByTime(5000) // the button is back to its words
+      const all = onScreen(screen)
+      expect([of(all, 'QuietButton', 'Copiar o link').length, leaves(all)]).toEqual([1, 1])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('where the app cannot take it back, nothing is promised', async () => {
+    phone.takesBack = false
+    only(await create(), 'QuietButton', 'Copiar o link').props.onClick!()
+    const all = await shown()
+    expect([phone.copied, of(all, 'QuietButton', 'Link copiado').length, leaves(all)]).toEqual([[LINK], 1, 0])
   })
 
   test.each([
