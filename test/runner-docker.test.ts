@@ -1120,6 +1120,19 @@ time.sleep(20)`;
     expect(said).toStrictEqual({ first: "done\n", second: "busy" });
   }, 60_000);
 
+  it("take nobody for longer than code may run, and the next as ever", () => {
+    const said = inLink(`await ready(box);
+      const long = await problem(box.open("long", ${BOX_LIMITS.lifeMs + 1}));
+      const inside = await problem(sh("long", "true"));
+      await opened(box, "one", ${BOX_LIMITS.lifeMs});
+      return { inside, long, next: (await sh("one", "echo done")).stdout };`);
+    expect(said).toStrictEqual({
+      inside: "not-open",
+      long: "invalid",
+      next: "done\n",
+    });
+  }, 60_000);
+
   it("give back only files the code itself could read", () => {
     const said = inLink(`await opened(box, "files");
       await sh("files", "ln -s /etc/shadow shadow; ln -s /link/box.sock door; mkfifo pipe; mkdir folder; ln -s /proc/1/environ first; head -c 5000 /dev/zero > big; : > empty");

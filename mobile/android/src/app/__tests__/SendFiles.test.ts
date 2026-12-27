@@ -87,6 +87,8 @@ beforeEach(async () => {
     if (method === 'snapshot') return { you: 'me', people: [{ id: 'me', name: 'Me', role }], agents, conversations, postgres }
     if (method === 'agentsWithComputer') return computing
     if (method === 'agentComputers') return computers
+    // No thread here is on the phone: a reply asks for it before it goes.
+    if (method === 'threadMessages') return ['c', 'd'].map((conversationId) => ({ id: (params as { rootId: string }).rootId, conversationId, author: { kind: 'person', id: 'me' }, text: 'first', at: 1 }))
     if (method === 'sendMessage') {
       sent.push(params as Json)
       return answer()

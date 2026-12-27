@@ -141,6 +141,8 @@ export interface AgentFilePreview extends AgentFileTeam {
 // `channels` and `routines`: how many came in. A server from before them says none.
 export interface AgentFileImport {
   agents: { id: string; name: string }[];
+  // Nothing came in: on the first setup, `agents` is the one another page made.
+  before?: true;
   channels?: number;
   routines?: number;
   skills: number;

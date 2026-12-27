@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Spreadsheets
+Icon=libreoffice-calc
+Exec=/usr/lib/libreoffice/program/oosplash --norestore --nologo --calc %U
+MimeType=application/vnd.oasis.opendocument.spreadsheet;application/vnd.ms-excel;application/vnd.ms-excel.sheet.macroEnabled.12;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;text/csv;
+StartupNotify=false

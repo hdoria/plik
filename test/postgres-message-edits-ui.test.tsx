@@ -741,7 +741,7 @@ describe("its reactions", () => {
           arrive = resolve;
         })
       );
-      let done: Promise<void> | undefined;
+      let done: Promise<boolean> | undefined;
       await act(async () => {
         done = store.loadThread(mine.id);
       });

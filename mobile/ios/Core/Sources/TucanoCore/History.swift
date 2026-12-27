@@ -194,9 +194,23 @@ public struct History: Sendable {
     }
 
     /// The page still counts: this person didn't lose the conversation since, even for a moment, and no snapshot came.
-    public func counts(_ page: Page) -> Bool {
-        page.asked > max(opened, left[page.conversationId] ?? 0)
+    public func counts(_ page: Page) -> Bool { counts(page.conversationId, asked: page.asked) }
+    public func counts(_ conversationId: String, asked: Int) -> Bool { asked > max(opened, left[conversationId] ?? 0) }
+
+    /// A thread as the server has it, asked for on its own. Without its first message, that one was deleted for good, or is
+    /// not this person's to read, and leaves this phone too. True when it is here.
+    public mutating func joinThread(_ conversationId: String, _ rootId: String, asked: Int, _ read: [Message]) -> Bool {
+        for old in read where old.conversationId == conversationId {
+            guard let m = asNow(old, asked) else { continue }
+            index.put(visible(m))
+            kept[conversationId]?.ids.remove(m.id)
+        }
+        if !read.contains(where: { $0.id == rootId }), (changes[rootId]?.at ?? 0) <= asked { removed([rootId]) }
+        return messages[rootId] != nil
     }
+
+    /// It is here, and as the server has it: not from a page still to be read again.
+    public func sure(_ id: String) -> Bool { messages[id] != nil && !kept.values.contains { $0.ids.contains(id) } }
 
     public struct WrongPage: Error {}
 

@@ -23,7 +23,7 @@ export function DelegationActions({ delegation, board, label }: { delegation?: D
   }
   const button = board ? 'bd-btn quiet sm' : 'link'
   return (
-    <span className={board ? 'delegation-actions bd-close-actions' : 'delegation-actions'} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+    <span className={board ? 'delegation-actions bd-close-actions' : 'delegation-actions'} onClick={(event) => event.stopPropagation()} onKeyDown={board === true ? undefined : (event) => event.stopPropagation()}>
       {label && <span className="muted small bd-close-actions__label">{label}</span>}
       <button type="button" className={button} disabled={busy} onClick={() => void cancel()}>{L('ui.delegationActions.cancelRequest')}</button>
     </span>

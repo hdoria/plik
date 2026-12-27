@@ -7,8 +7,9 @@ import { text } from "node:stream/consumers";
 import { setTimeout } from "node:timers/promises";
 
 import { BoxError } from "../../src/runner/box-error.ts";
+import type { BoxProblem } from "../../src/runner/box-error.ts";
 import type { AnyBox } from "../../src/runner/boxes.ts";
-import type { Ran } from "../../src/runner/protocol.ts";
+import type { BoxKind, Ran } from "../../src/runner/protocol.ts";
 
 export const mount = (at: string): Record<string, unknown> => ({
   at,
@@ -44,6 +45,18 @@ export const CLOSED = {
   sockets: [],
   user: 10_002,
   writes: [],
+};
+
+// The same of a desktop, and what only its check looks for.
+export const CLOSED_DESK = {
+  ...CLOSED,
+  hidden: [],
+  keeps: [],
+  macros: false,
+  mounts: [...CLOSED.mounts, mount("/screen")],
+  programs: ["/usr/bin/icewm", "/usr/lib/libreoffice/program/soffice.bin"],
+  runs: [],
+  user: 10_005,
 };
 
 const said = (stdout: string): Ran => ({
@@ -83,7 +96,7 @@ const pair = async (): Promise<[Socket, Socket]> => {
 };
 
 export class FakeBox implements AnyBox {
-  readonly kind = "code";
+  readonly kind: BoxKind;
   readonly name: string;
   // Every environment it was opened for, in order.
   readonly opened: string[] = [];
@@ -103,8 +116,34 @@ export class FakeBox implements AnyBox {
   private readonly files = new Map<string, Uint8Array>();
   private readonly ended = new Set<() => void>();
 
-  constructor(name: string) {
+  // Whether a desktop was ever started where it would be.
+  there = true;
+  // Each turn it was passed to, and whether nothing was to be left.
+  readonly passes: { fresh: boolean; turn: number }[] = [];
+  // Set, it can't be passed on, and why.
+  stuck: BoxProblem | undefined;
+
+  constructor(name: string, kind: BoxKind = "code") {
+    this.kind = kind;
     this.name = name;
+  }
+
+  isThere(): boolean {
+    return this.there;
+  }
+
+  async probe(env: string): Promise<unknown> {
+    this.mine(env);
+    return await Promise.resolve({ ...CLOSED_DESK, ...this.leak });
+  }
+
+  async pass(env: string, turn: number, fresh: boolean): Promise<void> {
+    this.mine(env);
+    await setTimeout(0);
+    if (this.stuck !== undefined) {
+      throw new BoxError(this.stuck);
+    }
+    this.passes.push({ fresh, turn });
   }
 
   // Whether the environment it was last opened for has a network.

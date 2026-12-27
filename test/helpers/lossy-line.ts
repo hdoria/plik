@@ -4,8 +4,6 @@ import { once } from "node:events";
 import { createServer, request } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { freePort } from "./postgres-proof";
-
 export interface LossyLine {
   close: () => Promise<void>;
   /** The next `method` reaches the server, and the line falls before its answer. Down: it stays so until `up`. */
@@ -74,9 +72,12 @@ export const lossyLine = async (server: string): Promise<LossyLine> => {
       pass(asked, answer, Buffer.concat(parts));
     });
   });
-  const port = await freePort();
-  line.listen(port, "127.0.0.1");
+  line.listen(0, "127.0.0.1");
   await once(line, "listening");
+  const address = line.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("The line has no port");
+  }
   return {
     close: async () => {
       line.closeAllConnections();
@@ -87,7 +88,7 @@ export const lossyLine = async (server: string): Promise<LossyLine> => {
       losing = { method, stays };
     },
     lost: () => lost,
-    origin: `http://127.0.0.1:${String(port)}`,
+    origin: `http://127.0.0.1:${String(address.port)}`,
     up: () => {
       down = false;
     },

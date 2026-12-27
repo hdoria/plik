@@ -26,7 +26,8 @@ Object.assign(globalThis, {
 });
 
 const { call, connect } = await import("../src/renderer/src/rpc");
-const { NoAnswer, Refused } = await import("../src/renderer/src/rpc-errors");
+const { FailedError, NoAnswer, Refused } =
+  await import("../src/renderer/src/rpc-errors");
 
 beforeAll(async () => {
   await connect(vi.fn<() => void>());
@@ -48,7 +49,15 @@ test("a refusal keeps which one it is", async () => {
 test("a server that failed has its words, and is no refusal", async () => {
   const failed = await failure({ code: FAILED, error: "Try again." });
   expect(failed).toMatchObject({ message: "Try again." });
+  expect(failed).toBeInstanceOf(FailedError);
   expect(failed).not.toBeInstanceOf(Refused);
+});
+
+test("a refusal that doesn't say which one it is isn't taken for a failure", async () => {
+  const refused = await failure({ error: "Not yours to read." });
+  expect(refused).toMatchObject({ message: "Not yours to read." });
+  expect(refused).not.toBeInstanceOf(FailedError);
+  expect(refused).not.toBeInstanceOf(NoAnswer);
 });
 
 test("no answer is neither", async () => {

@@ -20,7 +20,7 @@ const say = (line: string): void => {
 };
 
 async function check(): Promise<boolean> {
-  const boxes = boxesAt("/boxes");
+  const boxes = boxesAt("/boxes").filter((box) => box.isThere());
   const found = await Promise.all(boxes.map(checked));
   for (const [i, { kind, name }] of boxes.entries()) {
     say(`${kind} ${name}: ${found[i]?.says}`);

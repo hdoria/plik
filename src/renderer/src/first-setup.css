@@ -110,6 +110,33 @@
   gap: 12px;
   margin-top: 28px;
 }
+.first-setup__file {
+  margin-top: 8px;
+}
+.first-setup__file .agent-transfer__pick {
+  margin: 0;
+}
+.first-setup .first-setup__note {
+  margin: 16px 0 0;
+}
+/* A team to read before it comes in: the page scrolls, and the buttons stay. */
+.first-setup:has(> .first-setup__card--wide) {
+  padding-bottom: 0;
+}
+.first-setup__card--wide {
+  width: min(100%, 640px);
+}
+.agent-transfer__body.first-setup__team {
+  overflow: visible;
+}
+.first-setup__card--wide .first-setup__foot {
+  position: sticky;
+  bottom: 0;
+  margin-top: 16px;
+  padding: 14px 0 calc(env(safe-area-inset-bottom) + 20px);
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
 @media (max-width: 640px) {
   .first-setup__card {
     margin: 0 auto;

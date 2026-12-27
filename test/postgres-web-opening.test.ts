@@ -75,7 +75,7 @@ it.skipIf(!enabled)('measures a web opening with warm and empty PostgreSQL pools
     const keys = people.map(() => 'p_' + randomBytes(32).toString('base64url'))
     writeFileSync(join(data, 'server.key'), db.secrets.serverKey, { mode: 0o600 })
     const server = spawn(process.execPath, ['--no-experimental-sqlite', 'out/main/server.js'], {
-      stdio: 'ignore',
+      stdio: ['ignore', 'pipe', 'ignore'],
       env: {
         PATH: process.env.PATH, TUCANO_HOST: '127.0.0.1', TUCANO_PORT: String(port), TUCANO_DATA: data,
         TUCANO_REVOCATIONS: defaultRevocations(root), TUCANO_INSTALLATION_ID: db.identity.id, TUCANO_INSTALLATION_NAME: db.identity.name,
@@ -83,16 +83,17 @@ it.skipIf(!enabled)('measures a web opening with warm and empty PostgreSQL pools
         TUCANO_DATABASE_URL: `postgres://${app.user}:${app.password}@${app.host}:${app.port}/${app.database}`
       }
     })
+    let output = ''
+    server.stdout.setEncoding('utf-8').on('data', (text: string) => { output += text })
     try {
       for (const [i, person] of people.entries()) {
         await admin.query('INSERT INTO person_keys (hash, person_id, created_at) VALUES ($1,$2,$3)', [hashSecret(keys[i]!), person, Date.now()])
       }
-      // Never echo server output or the generated database URL on failure.
-      await expect.poll(async () => {
+      // Its own word that it listens, since another server could answer at a port taken by mistake. Never echo its
+      // output or the generated database URL on failure.
+      await expect.poll(() => {
         if (server.exitCode !== null || server.signalCode !== null) return 'server exited before listening: ' + (server.exitCode ?? server.signalCode)
-        const page = await fetch(base).catch(() => undefined)
-        await page?.body?.cancel()
-        return page?.status ?? 'waiting'
+        return output.includes('Tucano server: http') ? 'listening' : 'waiting'
       }, { timeout: 30_000 }).not.toBe('waiting')
       if (server.exitCode !== null || server.signalCode !== null) throw new Error('Server stopped before opening the chat (' + (server.exitCode ?? server.signalCode) + ')')
       const anonymous = await fetch(base)

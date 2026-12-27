@@ -32,6 +32,7 @@ The slug names the containers, the volumes and the folder. It can't change later
 |---|---|
 | `--domain`, `--brand` | Required the first time. Use absolute paths for the brand. |
 | `--owner "Name"` | Activates the first owner if the installation has nobody. With someone already there, it changes nothing. If an earlier activation was cut short, its unused key is renamed first. |
+| `--agents <file>` | Leaves an [agents file](agent-transfer.md) for the owner. See [With a team ready](#with-a-team-ready). |
 | `--dry-run` | Checks and reports only. |
 | `--root <folder>` | Where the installations keep their files. The default is `~/.config/popos/installations`. It can't be inside a Git checkout. |
 | `--image <ref>` | Runs that image instead of building one. See [published images](#published-images). |
@@ -60,6 +61,22 @@ docker exec popos-acme-server-1 node out/main/server.js pair
 ```
 
 [server.md](server.md#activating-the-owner) explains both commands.
+
+### With a team ready
+
+`--agents` hands over a team in the same command. It takes a file that someone [exported from another installation](agent-transfer.md), or the team file that Tucano exports, and the owner finds it on [their first entry](first-setup.md#a-team-that-came-with-the-installation).
+
+```bash
+npm run new-client -- acme --domain chat.acme.com --brand /srv/brands/acme --owner "Example Owner" --agents /srv/teams/support.json
+```
+
+Nothing in the file comes in by itself. The owner sees all of it and confirms, and only then are there agents: in test, with no access, their channels closed and their routines off.
+
+- A file that isn't there, is too long, was cut short, comes from a newer version or isn't an agents file is refused before anything is written, on a `--dry-run` too. The server reads the rest. If it refuses the file then, the installation stays whole, the last lines say why, and the exit code is `1`. Solve it and run the command again.
+- The command says how many agents, skills, channels and routines the file has, and never what is in it.
+- Run again with `--agents`, another file takes the place of one still waiting. Once the installation has or had an agent, or when this is the last file the owner turned down, nothing is kept and the command says so. The owner can still import it from **New agent**.
+- An installation keeps its image, and a server from before this option takes no file: [move it to another version](#move-to-another-version) first.
+- A [restore](backup.md) doesn't bring back a file that was still waiting. Run the command again with it.
 
 ## What it makes
 

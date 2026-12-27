@@ -174,7 +174,10 @@ export function EditMessage({ message, onDone }: { message: Message; onDone: () 
             onDone()
           } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault()
-            void send()
+            // Not the one that opened it, still held down: once answered, the message goes again even as it was.
+            if (!e.repeat) {
+              void send()
+            }
           }
         }}
       />

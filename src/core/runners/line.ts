@@ -307,14 +307,19 @@ export class RunnerLine {
     asked.reject(new JobError(code));
     const { op } = asked.job;
     const ended = op === "attach" ? NONE_LEFT : ENDED;
-    if (op === "open" || ended.has(code)) {
+    // A desktop that couldn't be passed on may show what the one before left.
+    const isLost = op === "pass" && code !== "invalid";
+    if (op === "open" || isLost || ended.has(code)) {
       this.close(asked.job.env);
     }
   }
 
   // ---------- the server ----------
 
-  // Handed over when this returns. What it returns ends with the answer.
+  // Handed over when this returns. What it returns ends with the answer. The
+  // environment ends with a step that isn't answered in `ms`, so that has to be
+  // more than the link itself gives the step: for `pass`, more than
+  // BOX_LIMITS.passMs.
   async ask(
     request: JobRequest,
     kind: BoxKind,

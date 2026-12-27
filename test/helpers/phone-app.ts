@@ -270,6 +270,9 @@ export interface PhoneWikiDesk {
   ) => Promise<PhoneWikiEnd>;
 }
 
+/** Where the first message of a thread is, for the app. */
+export type PhoneThreadStanding = "gone" | "here" | "looking" | "unsure";
+
 /** What the app holds and shows, live. */
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
@@ -339,6 +342,11 @@ export interface PhoneStore {
   library: { active: readonly PhoneSkill[]; standing: string };
   /** Brings the page before what is here. */
   loadOlder: (conversationId: string) => Promise<boolean>;
+  /** Asks the server for a thread whose first message isn't here. */
+  lookForThread: (
+    conversationId: string,
+    rootId: string
+  ) => Promise<PhoneThreadStanding>;
   managesAgents: boolean;
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
@@ -375,6 +383,8 @@ export interface PhoneStore {
     params?: Record<string, unknown>
   ) => Promise<unknown>;
   retryPending: (item: PhoneSend) => void;
+  /** What a conversation's screen shows, or a thread's. */
+  rows: (conversationId: string, thread: string | null) => PhoneMessage[];
   send: (
     text: string,
     conversationId: string,
@@ -395,6 +405,10 @@ export interface PhoneStore {
   stop: () => void;
   team: { id: string; name: string }[];
   tellAbout: (name: string, about: string) => Promise<void>;
+  threadStanding: (
+    conversationId: string,
+    rootId: string
+  ) => PhoneThreadStanding;
   theme: string;
   /** The ids of what Today asks. */
   todaySends: object;

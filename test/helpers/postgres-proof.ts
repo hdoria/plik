@@ -15,7 +15,9 @@
 // already names one is never given a new one.
 import { execFile } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, type Stats, writeFileSync } from 'node:fs'
+import type { Server } from 'node:net'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
@@ -165,13 +167,56 @@ function openRoot(root: string): { path: string; id: string } {
   return { path, id: rootId(path) }
 }
 
+// Where freePort looks: below the ports a system gives out by itself (by default from 32768 on Linux, and from 49152 on
+// macOS and Windows), to an outgoing connection or to whoever listens on port 0. One of those could be taken before the
+// test opens it, or while its server restarts on it.
+const FIRST_PORT = 20_000
+const PORT_PAIRS = 6384
+
+// A server on this local port, or undefined when it isn't free. EACCES: Windows keeps it for itself.
+async function listenOn(port: number): Promise<Server | undefined> {
+  const server = createServer((socket) => socket.destroy())
+  try {
+    server.listen(port, '127.0.0.1')
+    await once(server, 'listening')
+    return server
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && (error.code === 'EADDRINUSE' || error.code === 'EACCES')) {
+      return undefined
+    }
+    throw error
+  }
+}
+
+// Tests run at the same time in processes of their own, so what tells the others that a port was given is the one after
+// it: this process listens there until it ends.
+async function claimPort(port: number): Promise<boolean> {
+  const claim = await listenOn(port + 1)
+  if (claim === undefined) {
+    return false
+  }
+  const server = await listenOn(port)
+  if (server === undefined) {
+    claim.close()
+    return false
+  }
+  claim.unref()
+  server.close()
+  await once(server, 'close')
+  return true
+}
+
+// The port of a server that opens later, maybe more than once. A server that can say its port should listen on 0 instead.
 export async function freePort(): Promise<number> {
-  const server = createServer()
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const address = server.address()
-  await new Promise<void>((resolve) => server.close(() => resolve()))
-  if (!address || typeof address === 'string') throw new Error('No free local port')
-  return address.port
+  const start = Math.floor(Math.random() * PORT_PAIRS)
+  for (let tried = 0; tried < PORT_PAIRS; tried += 1) {
+    const port = FIRST_PORT + ((start + tried) % PORT_PAIRS) * 2
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one port after the other
+    if (await claimPort(port)) {
+      return port
+    }
+  }
+  throw new Error('No free local port')
 }
 
 export function homeOf(path: string, name: string): string {

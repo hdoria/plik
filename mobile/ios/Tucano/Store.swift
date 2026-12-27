@@ -67,6 +67,7 @@ final class Store: PreferenceKeeper {
                 drafts.removeAll()
                 openDrafts.removeAll()
                 history.clear()
+                threadRoots.opened()
                 replyBook.left()
                 toldWell = Told()
                 toldBadly = Told()
@@ -143,6 +144,7 @@ final class Store: PreferenceKeeper {
     // The messages, read only through `revision`: their changes come together at most ten times
     // a second (bump). The screens stay still while agents write.
     @ObservationIgnored private var history = History()
+    private let threadRoots = ThreadRoots()
     private var index: MessageIndex { history.index }
     private var stored: [String: Message] { history.messages }
     var messages: [String: Message] { _ = revision; return stored }
@@ -353,6 +355,7 @@ final class Store: PreferenceKeeper {
             served = snap.served
             let before = (conversations: conversations, messages: stored)
             history.open(snap, asked: asked, keep: loaded, openInTabs: openInTabs)
+            threadRoots.opened()
             agentAccess = accessMeanwhile ?? snap.agentAccess
             agents = snap.agents
             conversations = snap.conversations.filter { !history.gone($0.id) }
@@ -473,6 +476,7 @@ final class Store: PreferenceKeeper {
             withdrawInbox()
         case .messagesRemoved(let ids):
             history.removed(ids)
+            threadRoots.removed(ids)
             bump()
             copying.soon()
         case .routine(let r): upsert(&routines, r)
@@ -699,6 +703,12 @@ final class Store: PreferenceKeeper {
         return index.timeline(conversationId, flat: flat)
     }
 
+    /// What a conversation's screen shows, or a thread's.
+    func rows(_ conversationId: String, thread rootId: String?) -> [Message] {
+        _ = revision
+        return index.rows(conversationId, thread: rootId, flat: conversation(conversationId)?.isChannel == false)
+    }
+
     /// The latest reply in a thread, for the chip that opens it.
     func lastReply(to rootId: String) -> Message? {
         _ = revision
@@ -850,6 +860,38 @@ final class Store: PreferenceKeeper {
             problem = String(localized: "Não consegui trazer as mensagens anteriores.")
             return .lost
         }
+    }
+
+    /// Where the first message of a thread is, as far as this phone knows.
+    func threadStanding(_ conversationId: String, _ rootId: String) -> ThreadStanding {
+        threadRoots.standing(rootId, in: conversationId, root: messageById(rootId), online: phase != .offline)
+    }
+
+    /// A screen that looks for a thread asks again when this changes (ThreadRoots.round).
+    var threadRound: Int { threadRoots.round }
+
+    /// Asks the server for a thread whose first message isn't here, or may not be there any more.
+    @discardableResult
+    func lookForThread(_ conversationId: String, _ rootId: String) async -> ThreadStanding {
+        await threadRoots.look(rootId) { [self] in
+            let asked = history.asking()
+            var counts: Bool { history.counts(conversationId, asked: asked) }
+            do {
+                let thread = try await link.call(.threadMessages(rootId), as: [Message].self)
+                if counts { return history.joinThread(conversationId, rootId, asked: asked, thread) ? .here : .gone }
+            } catch {
+                if counts { throw error }
+            }
+            return stopped || phase == .signedOut || history.gone(conversationId) ? .unsure : .stale
+        }
+        revision += 1
+        return threadStanding(conversationId, rootId)
+    }
+
+    /// Where a reply would go now. One that waited asks the server first when the thread's first message isn't here for sure.
+    func threadForReply(_ item: PendingSend) async -> ThreadStanding {
+        guard let thread = item.thread else { return .here }
+        return await ThreadRoots.forReply(sure: { history.sure(thread) }, look: { await lookForThread(item.conversation, thread) })
     }
 
     private func readPage(_ conversationId: String, before: Double, through: String?) async throws -> (messages: [Message], since: Double?) {
