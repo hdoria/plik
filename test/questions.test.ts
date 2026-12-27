@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   answerLabel,
+  cleanAnswer,
   describeQuestions,
   draftAnswer,
   firstUnanswered,
@@ -15,6 +16,7 @@ import {
   type Decision
 } from '../src/shared/questions'
 import type { Message, Run } from '../src/shared/types'
+import { keptAt, longAt } from './helpers/cuts'
 
 const pagination: Decision = { question: 'Paginação no menu?', kind: 'single', options: [{ label: 'Busca remota' }, { label: 'Scroll infinito' }] }
 const parts: Decision = { question: 'O que remover?', kind: 'multiple', options: [{ label: 'Nó tag' }, { label: 'getUsedTags' }, { label: 'declaredTagIds' }] }
@@ -170,6 +172,13 @@ describe('headline and description', () => {
     expect(questionHeadline([deadline])).toBe('Pra quando?')
     expect(questionHeadline([pagination, parts, deadline])).toBe('Paginação no menu? (+2)')
   })
+  it('keeps a long context and a long answer with no half of an emoji where they are cut', () => {
+    const contexts = longAt(599).map((context) => parseQuestions({ questions: [{ question: 'Pra quando?', context, kind: 'text' }] }))
+    expect(contexts).toMatchObject(keptAt(599).map((context) => ({ questions: [{ context: `${context}…` }] })))
+    expect(longAt(10_000).map((text) => cleanAnswer(deadline, { text }))).toStrictEqual(keptAt(10_000).map((text) => ({ text })))
+    expect(longAt(10_000).map((other) => cleanAnswer(pagination, { other }))).toStrictEqual(keptAt(10_000).map((other) => ({ other })))
+  })
+
   it('describes the decisions for the agent context, a lone text question exactly as before', () => {
     expect(describeQuestions([deadline])).toBe('Pra quando?')
     expect(describeQuestions([pagination, deadline])).toBe('1. Paginação no menu? (Busca remota | Scroll infinito); 2. Pra quando?')

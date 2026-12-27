@@ -1614,7 +1614,7 @@ const wakeAgent = (agentId: string, inbound: Inbound): void => {
   if (!agent || agent.archived || !inbound.messages.length) return
   const conv = db.conversation(dmWith(agentId, db.ownerId()))
   if (!conv) return
-  const clip = (t: string, n: number): string => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
+  const clip = (t: string, n: number): string => (t.length > n ? `${cut(t, n - 1).text}…` : t)
   const hm = (at: number): string => new Date(at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
   const { chat, messages } = inbound
   const last = messages[messages.length - 1]!
@@ -3345,11 +3345,19 @@ const api: Handlers = {
     if (!mayEditChannel(ctx.person, conv, db.ownerId())) throw new Error(channelEditError())
     assertChannelVisible(db, ctx.person, conv)
     const typed = label?.trim()
-    const asked = channelName(name) || channelName(typed ?? '')
-    if (!asked) throw new Error(L('core.index.giveTheChannelAName'))
-    const clean = typed ? freeChannelName(asked, id) : askedChannelName(ctx, asked, id)
+    // Left out, the #name stays as it is now. Empty, it comes from the label.
+    const asked = typeof name === 'string' ? channelName(name) || channelName(typed ?? '') : undefined
+    if (asked === '') {
+      throw new Error(L('core.index.giveTheChannelAName'))
+    }
+    // Nothing asked: nothing to save, and no one to tell.
+    if ([asked, label, topic, threads].every((part) => part === undefined)) {
+      return
+    }
     db.tx(() => {
-      db.renameConversation(id, clean)
+      if (asked !== undefined) {
+        db.renameConversation(id, typed ? freeChannelName(asked, id) : askedChannelName(ctx, asked, id))
+      }
       if (label !== undefined) db.setLabel(id, typed)
       if (topic !== undefined) db.setTopic(id, topic.trim() || undefined)
       if (threads !== undefined) db.setThreads(id, threads)
@@ -4617,7 +4625,7 @@ const api: Handlers = {
   searchMessages: ({ q, conversationId }, ctx) => searchGate.run(ctx.person.id, () => searchMessagesFor(db, people, ctx.person, q, undefined, conversationId)),
   wikiAddNote: ({ text, title }, ctx) => {
     if (title && /\u0000/.test(title)) throw new Error(L('core.index.thatTitleHasCharactersThat'))
-    const first = cleanTitle(text.trim().split('\n')[0]!.replace(/^#+\s*/, '')).slice(0, 60)
+    const first = cut(cleanTitle(text.trim().split('\n')[0]!.replace(/^#+\s*/, '')), 60).text
     const src = wiki.addSource({ title: cleanTitle(title ?? '') || first || L('core.index.note'), text, kind: 'note', by: ctx.person.id, status: 'reading' })
     bg(curator.ingest(src.id), 'wikiIngest')
     return src

@@ -10573,6 +10573,7 @@
   "ui.sidebar.newChannelShortcut": "Novo canal ({shortcut})",
   "ui.sidebar.newGroup": "Novo grupo",
   "ui.sidebar.newGroupWithThisChannel": "Novo grupo com este canal",
+  "ui.sidebar.newHere": "novo",
   "ui.sidebar.noSector": "Sem setor",
   "ui.sidebar.open": "Abrir",
   "ui.sidebar.orgChart": "Organograma",
