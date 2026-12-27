@@ -5,12 +5,14 @@
 import { and, eq, ne } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
+import type { LimitWarning } from "../../shared/ai-limit";
 import type { Lang } from "../../shared/lang";
 import { isLang, SOURCE_LANG } from "../../shared/lang";
 import type { PushLevel, PushSubscribed, PushWhy } from "../../shared/push";
 import type { NewMessage } from "../message-routing";
 import type { PushAddress } from "../web-push/send";
 import { ownerIdIn, presentPerson } from "./agents";
+import { limitsNear, sameLimit } from "./ai-limit-warnings";
 import { conversationAt } from "./chat";
 import { deviceIdFromHash } from "./devices";
 import { loadWorld, seen } from "./document-access";
@@ -156,6 +158,23 @@ async function decidingOf(
   return rows.map(targetOf);
 }
 
+// The devices of whoever runs the installation, whatever else each is told of.
+// All of them, or the one named.
+const ADMINISTERING = `SELECT d.key_hash, d.endpoint, d.p256dh, d.auth, d.lang, k.person_id, 'limit' AS why
+  FROM people p
+  JOIN person_keys k ON k.person_id = p.id
+  JOIN push_devices d ON d.key_hash = k.hash
+ WHERE p.active AND p.role IN ('owner', 'admin') AND ($1::text IS NULL OR d.key_hash = $1)
+ ORDER BY d.key_hash`;
+
+async function administeringOf(
+  c: Pool | PoolClient,
+  keyHash: string | null
+): Promise<PushTarget[]> {
+  const { rows } = await c.query<TargetRow>(ADMINISTERING, [keyHash]);
+  return rows.map(targetOf);
+}
+
 export class PostgresPushDevices {
   readonly #pool: Pool;
 
@@ -272,6 +291,36 @@ export class PostgresPushDevices {
         }
         const world = await loadWorld(c, person);
         return waitingWhere(world, seen(world)).includes(file.folderId)
+          ? now
+          : undefined;
+      },
+      READ
+    );
+  }
+
+  // Of whoever runs the installation, the devices to tell of a limit.
+  async administering(): Promise<PushTarget[]> {
+    return await administeringOf(this.#pool, null);
+  }
+
+  // The same device, if it is still to be told of one of these limits, asked
+  // right before each notice leaves. While it waited, its person may have lost
+  // the role or dismissed them, and each may be another limit by now, or of a
+  // month that turned: read again as their inbox does.
+  async stillNear(
+    warnings: LimitWarning[],
+    { keyHash, personId, to }: PushTarget
+  ): Promise<PushTarget | undefined> {
+    return await transaction(
+      this.#pool,
+      async (c): Promise<PushTarget | undefined> => {
+        const targets = await administeringOf(c, keyHash);
+        const now = targets.find((o) => o.to.endpoint === to.endpoint);
+        if (now === undefined) {
+          return undefined;
+        }
+        const near = await limitsNear(c, personId, Date.now());
+        return near.some((n) => warnings.some((w) => sameLimit(n, w)))
           ? now
           : undefined;
       },

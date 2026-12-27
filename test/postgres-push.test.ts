@@ -25,6 +25,7 @@ import {
 } from "vitest";
 
 import { PostgresAgents } from "../src/core/postgres/agents";
+import { monthOf } from "../src/core/postgres/ai-limit";
 import { deviceIdOf } from "../src/core/postgres/devices";
 import { openAiService } from "../src/core/postgres/openai-responses";
 import type { HttpAnswer } from "../src/core/postgres/openai-responses";
@@ -35,6 +36,7 @@ import { serveMessageEdits } from "../src/server/postgres-message-edits";
 import { servePeople } from "../src/server/postgres-people";
 import { servePush, startPush } from "../src/server/postgres-push";
 import type { Push } from "../src/server/postgres-push";
+import type { LimitWarning } from "../src/shared/ai-limit";
 import type { Doc, DocFolder, FolderAccess } from "../src/shared/docs";
 import { L } from "../src/shared/lang";
 import type { PushLevel } from "../src/shared/push";
@@ -369,6 +371,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const REPLY = "New reply in a thread you follow.";
     const DIRECT = "You have a new direct message.";
     const DOCUMENT = "A document is waiting for your approval.";
+    const LIMIT = "A monthly AI limit is almost used up.";
 
     beforeAll(async () => {
       root = path.join(mkdtempSync(path.join(tmpdir(), "pg-push-")), "proof");
@@ -1069,6 +1072,126 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ["push: could not read whom a notice is for"],
         ]);
         expect(logged).toStrictEqual([]);
+      });
+    });
+
+    describe("a month's limit on AI use that is near", () => {
+      // Of an agent, marked as the call that left it there does.
+      const AGENT = "agent-near";
+      const warning: LimitWarning = { id: AGENT, limit: 1000, of: "agent" };
+      const limitTo = async (tokens: number): Promise<void> => {
+        await sql.query(
+          "INSERT INTO ai_agent_limits (agent_id, tokens) VALUES ($1, $2) ON CONFLICT (agent_id) DO UPDATE SET tokens = excluded.tokens",
+          [AGENT, tokens]
+        );
+      };
+      const inMonth = async (now: number): Promise<void> => {
+        await sql.query("DELETE FROM ai_agent_months");
+        await sql.query(
+          "INSERT INTO ai_agent_months (month, agent_id, tokens, near_of) VALUES ($1, $2, 800, 1000)",
+          [monthOf(now), AGENT]
+        );
+      };
+
+      beforeEach(async () => {
+        await sql.query("DELETE FROM push_devices");
+        await sql.query(
+          "INSERT INTO agents (id, name, handle, created_at, updated_at) VALUES ($1, 'Payroll', $1, 1, 1) ON CONFLICT (id) DO NOTHING",
+          [AGENT]
+        );
+        await limitTo(1000);
+        await inMonth(Date.now());
+      });
+      afterEach(async () => {
+        await sql.query(
+          "DELETE FROM ai_agent_limits; DELETE FROM ai_agent_months"
+        );
+      });
+
+      it("tells the owner and administrators, on both levels, and nobody else", async () => {
+        const [bia, caio, dora] = [
+          await newcomer(),
+          await admin(),
+          await admin(),
+        ];
+        await boss.subscribe("all");
+        const member = await on(bia, "all");
+        const mine = await on(caio, "mine");
+        const none = await on(dora, "off");
+        push.limits([warning]);
+        await expect(told(boss, mine, member, none)).resolves.toStrictEqual([
+          [LIMIT],
+          [LIMIT],
+          [],
+          [],
+        ]);
+      });
+
+      it("says neither whose nor how much, in the language of the device", async () => {
+        await boss.subscribe("mine", { lang: "pt" });
+        push.limits([warning]);
+        await settle();
+        expect(got).toStrictEqual([
+          {
+            endpoint: boss.endpoint,
+            note: {
+              again: true,
+              body: "Um limite mensal de IA está acabando.",
+              page: "approvals",
+              tag: "limit",
+              title: "Pomar",
+            },
+          },
+        ]);
+      });
+
+      it.each<[string, (id: string, phone: Device) => Promise<unknown>]>([
+        [
+          "they are no longer an administrator",
+          async (id) => await boss.page.call("setRole", { id, role: "member" }),
+        ],
+        [
+          "they were suspended",
+          async (id) => await boss.page.call("suspendPerson", { id }),
+        ],
+        [
+          "they turned the device off",
+          async (_, phone) => await phone.subscribe("off"),
+        ],
+        [
+          "it is another limit",
+          async () => {
+            await limitTo(2000);
+          },
+        ],
+        [
+          "they dismissed it",
+          async (id) =>
+            await sql.query("UPDATE ai_agent_months SET seen_by = $1", [[id]]),
+        ],
+        [
+          "the month turned",
+          async () => {
+            await inMonth(Date.now() - 40 * 86_400_000);
+          },
+        ],
+      ])("waits for another try and %s: leaves once", async (_, change) => {
+        const id = await admin();
+        const phone = await on(id, "mine");
+        const went = meanwhile(phone, async () => await change(id, phone));
+        push.limits([{ ...warning, id: "agent-gone" }, warning]);
+        await expect(told(phone)).resolves.toStrictEqual([[LIMIT]]);
+        expect(went()).toBe("ok");
+      });
+
+      it("isn't told of when none of them is near any more", async () => {
+        await boss.subscribe("all");
+        push.limits([
+          { ...warning, limit: 999 },
+          { ...warning, id: "agent-gone" },
+          { limit: 1000, of: "installation" },
+        ]);
+        await expect(told(boss)).resolves.toStrictEqual([[]]);
       });
     });
 

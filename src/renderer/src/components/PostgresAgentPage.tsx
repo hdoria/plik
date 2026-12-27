@@ -57,6 +57,7 @@ import {
   ArchivedNote,
   SaveEdits,
 } from "./AgentProfile";
+import { AgentAiLimit, setsAiLimits } from "./AiLimitOf";
 import { useDocs } from "./docs/useDocs";
 import { Card, Page, Tabs, Toggle, useTab } from "./Pages";
 import { PersonAvatar } from "./PersonPicture";
@@ -625,7 +626,14 @@ const Pane = ({
       </>
     );
   }
-  return <AgentProfile agent={agent} edits={edits} />;
+  return (
+    <>
+      <AgentProfile agent={agent} edits={edits} />
+      {runs && !agent.archived && setsAiLimits() && (
+        <AgentAiLimit agent={agent} />
+      )}
+    </>
+  );
 };
 
 const Opened = ({ agent }: { agent: Agent }): ReactNode => {

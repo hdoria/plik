@@ -7,6 +7,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { createPortal } from 'react-dom'
 import { AGENT_LIMITS, LASTING_FAILURES } from '../../../shared/agents'
 import type { AgentReplyView, ReplyFailure } from '../../../shared/agents'
+import type { LimitOf } from '../../../shared/ai-limit'
 import { L } from '../../../shared/lang'
 import type { Agent } from '../../../shared/types'
 import { SEARCH_SERVICE } from '../../../shared/web-search'
@@ -49,6 +50,15 @@ const FAILURE_KEYS: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'page-edited': 'ui.postgresAgents.failPageEdited',
   'approval-late': 'ui.postgresAgents.failApprovalLate'
 }
+// Whose limit of the month it was, when not the installation's.
+const LIMIT_KEYS: Record<LimitOf, string> = {
+  agent: 'ui.postgresAgents.failAgentLimit',
+  person: 'ui.postgresAgents.failPersonLimit'
+}
+const failureKey = ({ limitOf, reason }: AgentReplyView): string | undefined => {
+  if (reason === undefined || reason === 'revoked') return undefined
+  return reason === 'spending-limit' && limitOf !== undefined ? LIMIT_KEYS[limitOf] : FAILURE_KEYS[reason]
+}
 
 function canAttempt(r: AgentReplyView): boolean {
   if (r.attemptUnavailable) return false
@@ -71,8 +81,8 @@ function said(r: AgentReplyView, name: string): string | undefined {
   if (choosing && r.status === 'failed' && (r.reason === 'empty' || r.reason === 'incomplete' || r.reason === 'interrupted')) {
     return L('ui.channelAnswers.notChosen')
   }
-  if (r.status === 'failed' && r.reason && r.reason !== 'revoked') return L(FAILURE_KEYS[r.reason], { name: choosing ? L('ui.channelAnswers.chooser') : name })
-  return undefined
+  const key = r.status === 'failed' ? failureKey(r) : undefined
+  return key === undefined ? undefined : L(key, { name: choosing ? L('ui.channelAnswers.chooser') : name })
 }
 
 // Over the field: how the latest request ended and what the person can do with it. What goes on shows in the
@@ -111,7 +121,7 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
       <ToolProposals replies={replies} />
       <AgentQuestions conversationId={conversationId} replies={replies} />
       <ReplyLines replies={replies.filter((r) => !r.leadOut)} offline={access.service !== 'available'} paused={paused} dmAgent={dmAgent} />
-      {access.service === 'available' && !paused && <LeadOut because={FAILURE_KEYS} reply={replies.find((r) => r.leadOut)} />}
+      {access.service === 'available' && !paused && <LeadOut because={failureKey} reply={replies.find((r) => r.leadOut)} />}
     </>
   )
 }

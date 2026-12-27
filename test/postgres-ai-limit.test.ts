@@ -35,10 +35,19 @@ import type {
   ReplyRequest,
   Transport,
 } from "../src/core/ai/service";
-import { PostgresAdministration } from "../src/core/postgres/administration";
+import {
+  lockAdministration,
+  PostgresAdministration,
+} from "../src/core/postgres/administration";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
 import { aiKeys } from "../src/core/postgres/ai-keys";
-import { limited, monthOf, roomFor } from "../src/core/postgres/ai-limit";
+import {
+  limited,
+  monthOf,
+  nothingGoing,
+  roomFor,
+} from "../src/core/postgres/ai-limit";
+import { limitsNear } from "../src/core/postgres/ai-limit-warnings";
 import { measured } from "../src/core/postgres/ai-usage";
 import type { AiUse } from "../src/core/postgres/ai-usage";
 import { drizzleOn } from "../src/core/postgres/drizzle";
@@ -51,14 +60,26 @@ import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveMessageEdits } from "../src/server/postgres-message-edits";
 import { serveTeamHistory } from "../src/server/postgres-team-history";
 import { AGENT_LIMITS } from "../src/shared/agents";
-import { isAiLimit, LEAST_ROOM, MAX_AI_LIMIT } from "../src/shared/ai-limit";
-import type { MonthlyLimit } from "../src/shared/ai-limit";
+import type { AgentReplyView } from "../src/shared/agents";
+import {
+  isAiLimit,
+  LEAST_ROOM,
+  LIMITS_OF,
+  MAX_AI_LIMIT,
+} from "../src/shared/ai-limit";
+import type {
+  LimitOf,
+  LimitWarning,
+  MonthlyLimit,
+} from "../src/shared/ai-limit";
 import { AI_CATALOG } from "../src/shared/ai-providers";
 import type { AiChoice } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
 import type {
   ActivityEntry,
   Agent,
+  Inbox,
+  InboxLimit,
   Person,
   UsageReport,
 } from "../src/shared/types";
@@ -80,6 +101,7 @@ import {
 import type { ProofInstallation } from "./helpers/postgres-proof";
 
 const MIGRATION = 70;
+const OWN_MIGRATION = 108;
 const KEY = "fixture-ai-key-that-opens-nothing-1234";
 const { general } = FIXTURE;
 const person = (id: string, name: string, role: Person["role"]): Person => ({
@@ -139,24 +161,34 @@ const limitOf = async (page: Page): Promise<MonthlyLimit | undefined> => {
   const { limit } = await page.call<UsageReport>("usage");
   return limit;
 };
+const limitsOf = async (page: Page): Promise<InboxLimit[] | undefined> => {
+  const { limits } = await page.call<Inbox>("inbox");
+  return limits;
+};
+const news = (page: Page): number =>
+  page.events().filter((e) => e.type === "inbox").length;
 
 // The month as a sum, without a database: each statement adds or takes away
 // what it was given. `taking` runs while a call waits for its room.
 const sumOf = (taking = (): void => {}) => {
   const month = { held: 0, tokens: 0 };
+  const query = async (
+    sql: string,
+    [, tokens = 0, held = 0]: [string?, number?, number?] = []
+  ) => {
+    await Promise.resolve();
+    if (sql.startsWith("INSERT")) {
+      taking();
+      month.tokens += tokens;
+      month.held += tokens;
+    } else if (sql.startsWith("UPDATE")) {
+      month.tokens -= tokens;
+      month.held -= held;
+    }
+    return { rowCount: 1, rows: [] };
+  };
   const pool = {
-    query: async (sql: string, [, tokens, held]: [string, number, number?]) => {
-      if (sql.startsWith("INSERT")) {
-        await Promise.resolve();
-        taking();
-        month.tokens += tokens;
-        month.held += tokens;
-      } else {
-        month.tokens -= tokens;
-        month.held -= held ?? 0;
-      }
-      return { rowCount: 1 };
-    },
+    connect: async () => await Promise.resolve({ query, release: () => {} }),
   };
   // oxlint-disable-next-line no-unsafe-type-assertion -- all that `limited` asks of it
   return { month, pool: pool as unknown as Pool };
@@ -369,7 +401,53 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [tokens]
       );
     };
+    // What one agent and one person used this month, and how much of it is held.
+    const WHO = { agent: "agent-counted", person: bia.id };
+    const ownUse = async (of: LimitOf, id = WHO[of]) => {
+      const { rows } = await sql.query<{ held: number; used: number }>(
+        `SELECT tokens::int AS used, held::int AS held FROM ai_${of}_months WHERE ${of}_id = $1 AND month = $2`,
+        [id, monthOf(Date.now())]
+      );
+      return rows[0] ?? { held: 0, used: 0 };
+    };
+    const ownLimit = async (
+      of: LimitOf,
+      tokens: number,
+      id = WHO[of]
+    ): Promise<void> => {
+      await sql.query(
+        `INSERT INTO ai_${of}_limits (${of}_id, tokens) VALUES ($1, $2) ON CONFLICT (${of}_id) DO UPDATE SET tokens = excluded.tokens`,
+        [id, tokens]
+      );
+    };
+    // The same in all three: the installation's, the agent's and the person's.
+    const everywhere = async () => [
+      { held: await held(), used: await used() },
+      await ownUse("agent"),
+      await ownUse("person"),
+    ];
+    const LIMITS = ["installation", ...LIMITS_OF] as const;
+    const setLimit = async (
+      of: (typeof LIMITS)[number],
+      tokens: number
+    ): Promise<void> => {
+      await (of === "installation" ? limitTo(tokens) : ownLimit(of, tokens));
+    };
     const failed = vi.fn<(error: unknown) => void>();
+    const near = vi.fn<(warnings: LimitWarning[]) => void>();
+    const callingFor = async (
+      counts: Partial<typeof WHO>,
+      reply: AgentService["reply"],
+      more: Partial<ReplyRequest> = {}
+    ): Promise<ReplyOutcome> =>
+      await limited(
+        { model: "small", reply },
+        pool,
+        failed,
+        undefined,
+        counts,
+        near
+      ).reply({ ...request, ...more }, AbortSignal.timeout(20_000));
     // One call of a service that answers `reply`.
     const calling = async (
       reply: AgentService["reply"],
@@ -397,9 +475,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     beforeEach(async () => {
       failed.mockReset();
+      near.mockReset();
       await sql.query(
-        "DELETE FROM ai_limit; DELETE FROM ai_months; DELETE FROM ai_usage; DELETE FROM activity WHERE kind = 'ai.limit'"
+        "DELETE FROM ai_limit; DELETE FROM ai_months; DELETE FROM ai_agent_limits; DELETE FROM ai_agent_months; DELETE FROM ai_person_limits; DELETE FROM ai_person_months; DELETE FROM ai_usage; DELETE FROM activity WHERE kind IN ('ai.limit', 'ai.agent_limit', 'person.ai_limit')"
       );
+      for (const id of [WHO.agent, "agent-other"]) {
+        await sql.query(
+          "INSERT INTO agents (id, name, handle, created_at, updated_at) VALUES ($1, $1, $1, 1, 1) ON CONFLICT (id) DO NOTHING",
+          [id]
+        );
+      }
       for (const { id, name, role } of [admin, bia]) {
         await sql.query(
           "INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, $3, 1) ON CONFLICT (id) DO UPDATE SET role = excluded.role, removed_at = NULL, purged_at = NULL",
@@ -595,11 +680,459 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(used()).resolves.toBe(ROOM);
     });
 
+    it.each<[string, ReplyOutcome, number, number]>([
+      ["answered with a count", answered(7), 7, 0],
+      ["used more than its room", answered(ROOM + 9), ROOM + 9, 0],
+      ["answered without a count", answered(), ROOM, ROOM],
+      ["was cut", { ok: false, reason: "timeout", tokens: 3 }, ROOM, ROOM - 3],
+      ["never left", { ok: false, reason: "network", unsent: true }, 0, 0],
+    ])(
+      "counts a call that %s for the agent and the person too",
+      async (_name, outcome, counted, unsure) => {
+        await expect(callingFor(WHO, giving(outcome))).resolves.toBe(outcome);
+        const same = { held: unsure, used: counted };
+        await expect(everywhere()).resolves.toStrictEqual([same, same, same]);
+        // Without an agent, or without anyone, only the others count.
+        await callingFor({ person: WHO.person }, giving(answered(5)));
+        await callingFor({}, giving(answered(2)));
+        await expect(everywhere()).resolves.toStrictEqual([
+          { held: unsure, used: counted + 7 },
+          same,
+          { held: unsure, used: counted + 5 },
+        ]);
+        expect(failed).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each(LIMITS)(
+      "takes room in all three months or in none, when the limit without it is of the %s",
+      async (of) => {
+        const reply = giving(answered());
+        const over = {
+          ok: false,
+          reason: "spending-limit",
+          unsent: true,
+          ...(of === "installation" ? {} : { limitOf: of }),
+        };
+        const none = { held: 0, used: 0 };
+        for (const tokens of [ROOM - 1, 0]) {
+          await setLimit(of, tokens);
+          await expect(callingFor(WHO, reply)).resolves.toStrictEqual(over);
+        }
+        expect(reply).not.toHaveBeenCalled();
+        await expect(everywhere()).resolves.toStrictEqual([none, none, none]);
+
+        await setLimit(of, ROOM);
+        await expect(callingFor(WHO, reply)).resolves.toMatchObject({
+          ok: true,
+        });
+        await expect(callingFor(WHO, reply)).resolves.toStrictEqual(over);
+        expect(reply).toHaveBeenCalledOnce();
+        const one = { held: ROOM, used: ROOM };
+        await expect(everywhere()).resolves.toStrictEqual([one, one, one]);
+      }
+    );
+
+    it("holds nobody to the limit of another agent or another person", async () => {
+      await ownLimit("agent", 0);
+      await ownLimit("person", 0);
+      await expect(
+        callingFor(
+          { agent: "agent-other", person: admin.id },
+          giving(answered(7))
+        )
+      ).resolves.toMatchObject({ ok: true });
+      await expect(ownUse("person", admin.id)).resolves.toStrictEqual({
+        held: 0,
+        used: 7,
+      });
+    });
+
+    // Both wait at the same row, so neither can have read the month before the
+    // other took its room.
+    it.each(LIMITS)(
+      "sends one of two calls at once when the limit of the %s has room for one",
+      async (of) => {
+        await setLimit(of, ROOM + ROOM - 1);
+        const { go, reply } = holding(answered(1));
+        const lock = await sql.connect();
+        const outcomes: ReplyOutcome[] = [];
+        const both: Promise<void>[] = [];
+        try {
+          await lock.query("BEGIN; LOCK TABLE ai_person_months");
+          both.push(
+            ...[1, 2].map(async () => {
+              outcomes.push(await callingFor(WHO, reply));
+            })
+          );
+          await waitFor("the two of them", async () => {
+            const { rows } = await sql.query(
+              "SELECT 1 FROM pg_locks WHERE relation = 'ai_person_months'::regclass AND NOT granted"
+            );
+            return rows.length === 2;
+          });
+          await lock.query("COMMIT");
+        } finally {
+          lock.release(true);
+        }
+        await waitFor("the refusal", () => outcomes.length === 1);
+        expect(outcomes).toMatchObject([{ reason: "spending-limit" }]);
+        expect(reply).toHaveBeenCalledOnce();
+        const one = { held: ROOM, used: ROOM };
+        await expect(everywhere()).resolves.toStrictEqual([one, one, one]);
+        go();
+        await Promise.all(both);
+        const after = { held: 0, used: 1 };
+        await expect(everywhere()).resolves.toStrictEqual([
+          after,
+          after,
+          after,
+        ]);
+      },
+      // Past the wait above, which says what never came.
+      30_000
+    );
+
+    it("never has calls of several people to several agents wait for each other", async () => {
+      const people = [owner.id, admin.id, bia.id];
+      const agents = [WHO.agent, "agent-other"];
+      const pairs = people.flatMap((who) =>
+        agents.map((agent) => ({ agent, person: who }))
+      );
+      const outcomes = await Promise.all(
+        [...pairs, ...pairs.toReversed(), ...pairs].map(
+          async (counts) => await callingFor(counts, giving(answered(1)))
+        )
+      );
+      expect(outcomes.every((o) => o.ok)).toBeTruthy();
+      expect(failed).not.toHaveBeenCalled();
+      await expect(used()).resolves.toBe(18);
+      await expect(ownUse("agent")).resolves.toStrictEqual({
+        held: 0,
+        used: 9,
+      });
+      await expect(ownUse("person")).resolves.toStrictEqual({
+        held: 0,
+        used: 6,
+      });
+    });
+
+    it("leaves nothing of a person purged while their call was out, and settles the installation's month", async () => {
+      await ownLimit("person", ROOM);
+      const { go, reply } = holding(answered(9));
+      const out = callingFor(WHO, reply);
+      await waitFor("the call", () => reply.mock.calls.length === 1);
+      await sql.query("UPDATE people SET removed_at = 1 WHERE id = $1", [
+        bia.id,
+      ]);
+      // They were an administrator once, and dismissed what everyone was told.
+      for (const months of ["ai_agent_months", "ai_months"]) {
+        await sql.query(`UPDATE ${months} SET seen_by = $1`, [
+          [owner.id, bia.id],
+        ]);
+      }
+      await new PostgresAdministration(pool).purgePerson(owner.id, bia.id);
+      go();
+      await expect(out).resolves.toMatchObject({ ok: true });
+      // Nor does one of theirs still on its way write it again.
+      const late = giving(answered(3));
+      await expect(callingFor(WHO, late)).resolves.toStrictEqual({
+        ok: false,
+        reason: "unavailable",
+        unsent: true,
+      });
+      expect(late).not.toHaveBeenCalled();
+      const left = await sql.query(
+        "SELECT person_id FROM ai_person_months WHERE person_id = $1 UNION ALL SELECT person_id FROM ai_person_limits WHERE person_id = $1",
+        [bia.id]
+      );
+      expect(left.rows).toStrictEqual([]);
+      const seen = await sql.query(
+        "SELECT seen_by FROM ai_agent_months UNION ALL SELECT seen_by FROM ai_months"
+      );
+      expect(seen.rows).toStrictEqual([
+        { seen_by: [owner.id] },
+        { seen_by: [owner.id] },
+      ]);
+      const same = { held: 0, used: 9 };
+      await expect(everywhere()).resolves.toStrictEqual([
+        same,
+        same,
+        { held: 0, used: 0 },
+      ]);
+    });
+
+    // Whose limit it is, as a warning says it.
+    const warningOf = (
+      of: (typeof LIMITS)[number],
+      limit: number
+    ): LimitWarning => ({
+      limit,
+      of,
+      ...(of === "installation" ? {} : { id: WHO[of] }),
+    });
+    const toldOf = (): LimitWarning[] =>
+      near.mock.calls.flatMap(([warnings]) => warnings);
+    const nearNow = async (now = Date.now()): Promise<InboxLimit[]> =>
+      await transaction(pool, async (c) => await limitsNear(c, owner.id, now));
+    const names = async (): Promise<string[]> => {
+      const all = await nearNow();
+      return all.map((l) => l.name ?? "").toSorted();
+    };
+
+    describe("a limit that is near", () => {
+      it.each(LIMITS)(
+        "is told of once, at four fifths of the one of the %s",
+        async (of) => {
+          await setLimit(of, 100_000);
+          await callingFor(WHO, giving(answered(79_999)));
+          expect(near).not.toHaveBeenCalled();
+          await expect(nearNow()).resolves.toStrictEqual([]);
+          await callingFor(WHO, giving(answered(1)));
+          expect(near.mock.calls).toStrictEqual([[[warningOf(of, 100_000)]]]);
+          await callingFor(WHO, giving(answered(9000)));
+          // Nor is it once nothing fits any more.
+          await expect(
+            callingFor(WHO, giving(answered(1)), { maxOutputTokens: 20_000 })
+          ).resolves.toMatchObject({ reason: "spending-limit" });
+          expect(near).toHaveBeenCalledOnce();
+          // Nor does the room of one in progress show as used.
+          const { go, reply } = holding(answered(0));
+          const out = callingFor(WHO, reply);
+          await waitFor("the call", () => reply.mock.calls.length === 1);
+          await expect(nearNow()).resolves.toMatchObject([
+            { limit: 100_000, of, used: 89_000 },
+          ]);
+          go();
+          await out;
+          expect(near).toHaveBeenCalledOnce();
+          expect(failed).not.toHaveBeenCalled();
+        }
+      );
+
+      it("is told of with the others the same call left near", async () => {
+        for (const of of LIMITS) {
+          await setLimit(of, 10_000);
+        }
+        await callingFor(WHO, giving(answered(8000)));
+        expect(near).toHaveBeenCalledOnce();
+        expect(toldOf()).toStrictEqual([
+          warningOf("person", 10_000),
+          warningOf("agent", 10_000),
+          warningOf("installation", 10_000),
+        ]);
+      });
+
+      it.each(LIMITS)(
+        "is told of once by two calls that end together, for the %s",
+        async (of) => {
+          await setLimit(of, 100_000);
+          const table = of === "installation" ? "ai_months" : `ai_${of}_months`;
+          const { go, reply } = holding(answered(80_000));
+          const both = [callingFor(WHO, reply), callingFor(WHO, reply)];
+          await waitFor("the calls", () => reply.mock.calls.length === 2);
+          const lock = await sql.connect();
+          try {
+            await lock.query(`BEGIN; LOCK TABLE ${table}`);
+            go();
+            await waitFor("both at the same row", async () => {
+              const { rows } = await sql.query(
+                "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE ai_%'"
+              );
+              return rows.length === 2;
+            });
+            await lock.query("COMMIT");
+          } finally {
+            lock.release(true);
+          }
+          await Promise.all(both);
+          expect(toldOf()).toStrictEqual([warningOf(of, 100_000)]);
+        },
+        30_000
+      );
+
+      it.each(LIMITS)(
+        "isn't told of for the room of a call in progress, for the %s",
+        async (of) => {
+          await setLimit(of, 100_000);
+          const { go, reply } = holding(answered(3));
+          const long = callingFor(WHO, reply, { maxOutputTokens: 85_000 });
+          await waitFor("the call", () => reply.mock.calls.length === 1);
+          await callingFor(WHO, giving(answered(1)));
+          // No room beside that one, which will give it back.
+          await expect(
+            callingFor(WHO, giving(answered(1)), { maxOutputTokens: 9000 })
+          ).resolves.toMatchObject({ reason: "spending-limit" });
+          go();
+          await long;
+          expect(near).not.toHaveBeenCalled();
+          await expect(nearNow()).resolves.toStrictEqual([]);
+        }
+      );
+
+      it("counts what may have been billed for a call that was cut, and for those of a server that went down", async () => {
+        const cut = giving({ ok: false, reason: "timeout" });
+        await limitTo(5 * ROOM);
+        for (let i = 0; i < 3; i += 1) {
+          await callingFor(WHO, cut);
+        }
+        expect(near).not.toHaveBeenCalled();
+        await callingFor(WHO, cut);
+        expect(toldOf()).toStrictEqual([warningOf("installation", 5 * ROOM)]);
+
+        near.mockReset();
+        await limitTo(10 * ROOM);
+        const { go, reply } = holding(answered(0));
+        const lost = [1, 2, 3].map(async () => await callingFor(WHO, reply));
+        await waitFor("the calls", () => reply.mock.calls.length === 3);
+        await callingFor(WHO, giving(answered(0)));
+        expect(near).not.toHaveBeenCalled();
+        await nothingGoing(pool);
+        await callingFor(WHO, giving(answered(ROOM)));
+        expect(toldOf()).toStrictEqual([warningOf("installation", 10 * ROOM)]);
+        // One of them that still ended, on a server that hadn't gone yet.
+        go();
+        await Promise.all(lost);
+        expect(failed).not.toHaveBeenCalled();
+        await expect(everywhere()).resolves.toStrictEqual(
+          LIMITS.map(() => ({ held: 4 * ROOM, used: 5 * ROOM }))
+        );
+      });
+
+      it.each(LIMITS)(
+        "is told of once a call doesn't fit in the one of the %s, and again at four fifths",
+        async (of) => {
+          const big = { maxOutputTokens: 60_000 };
+          const reply = giving(answered(1));
+          // Smaller than any call, before anything was used.
+          await setLimit(of, 9);
+          for (let i = 0; i < 2; i += 1) {
+            await expect(callingFor(WHO, reply)).resolves.toMatchObject({
+              reason: "spending-limit",
+            });
+          }
+          expect(toldOf()).toStrictEqual([warningOf(of, 9)]);
+          await expect(nearNow()).resolves.toMatchObject([
+            { limit: 9, short: true, used: 0 },
+          ]);
+
+          await setLimit(of, 100_000);
+          await callingFor(WHO, giving(answered(50_000)));
+          await callingFor(WHO, reply, big);
+          await callingFor(WHO, reply, big);
+          expect(reply).not.toHaveBeenCalled();
+          expect(toldOf().slice(1)).toStrictEqual([warningOf(of, 100_000)]);
+          await expect(nearNow()).resolves.toMatchObject([
+            { limit: 100_000, short: true, used: 50_000 },
+          ]);
+          await callingFor(WHO, giving(answered(30_000)));
+          expect(toldOf().slice(2)).toStrictEqual([warningOf(of, 100_000)]);
+          const [now] = await nearNow();
+          expect(now).toMatchObject({ limit: 100_000, used: 80_000 });
+          expect(now).not.toHaveProperty("short");
+        }
+      );
+
+      it.each(LIMITS)(
+        "is told of once when a call doesn't fit past four fifths of a new one of the %s",
+        async (of) => {
+          await callingFor(WHO, giving(answered(85_000)));
+          await setLimit(of, 100_000);
+          await callingFor(WHO, giving(answered(1)), {
+            maxOutputTokens: 50_000,
+          });
+          expect(toldOf()).toStrictEqual([warningOf(of, 100_000)]);
+          const [now] = await nearNow();
+          expect(now).not.toHaveProperty("short");
+          await callingFor(WHO, giving(answered(1)));
+          expect(near).toHaveBeenCalledOnce();
+        }
+      );
+
+      it.each(LIMITS)(
+        "is none when the %s has zero, or no limit",
+        async (of) => {
+          await callingFor(WHO, giving(answered(90_000)));
+          await setLimit(of, 0);
+          await expect(
+            callingFor(WHO, giving(answered(1)))
+          ).resolves.toMatchObject({ reason: "spending-limit" });
+          expect(near).not.toHaveBeenCalled();
+          await expect(nearNow()).resolves.toStrictEqual([]);
+        }
+      );
+
+      it("is another one once the limit changes, and none in another month", async () => {
+        await ownLimit("agent", 10_000);
+        await callingFor(WHO, giving(answered(8000)));
+        const nextMonth = new Date();
+        nextMonth.setMonth(nextMonth.getMonth() + 1, 1);
+        await expect(nearNow(nextMonth.getTime())).resolves.toStrictEqual([]);
+        await expect(nearNow()).resolves.toHaveLength(1);
+
+        await ownLimit("agent", 20_000);
+        await expect(nearNow()).resolves.toStrictEqual([]);
+        await callingFor(WHO, giving(answered(7999)));
+        expect(near).toHaveBeenCalledOnce();
+        await callingFor(WHO, giving(answered(1)));
+        expect(toldOf().slice(1)).toStrictEqual([warningOf("agent", 20_000)]);
+        // Lowered under what was used, it is told of at the next call.
+        await ownLimit("agent", 15_000);
+        await callingFor(WHO, giving(answered(1)));
+        expect(toldOf().slice(2)).toStrictEqual([warningOf("agent", 15_000)]);
+        await sql.query("DELETE FROM ai_agent_limits");
+        await expect(nearNow()).resolves.toStrictEqual([]);
+      });
+
+      it("never costs anyone their answer", async () => {
+        await limitTo(10_000);
+        near.mockImplementation(() => {
+          throw new Error("nobody hears");
+        });
+        await expect(
+          callingFor(WHO, giving(answered(8000)))
+        ).resolves.toMatchObject({ ok: true, text: "Hi" });
+        await limitTo(9);
+        await expect(
+          callingFor(WHO, giving(answered(1)))
+        ).resolves.toStrictEqual({
+          ok: false,
+          reason: "spending-limit",
+          unsent: true,
+        });
+        expect(failed).toHaveBeenCalledTimes(2);
+      });
+
+      it("isn't of an agent set aside, nor of someone suspended or gone", async () => {
+        await ownLimit("agent", 10_000);
+        await ownLimit("person", 10_000);
+        await callingFor(WHO, giving(answered(8000)));
+        await expect(names()).resolves.toStrictEqual(
+          [bia.name, WHO.agent].toSorted()
+        );
+        await sql.query("UPDATE people SET suspended_at = 1 WHERE id = $1", [
+          bia.id,
+        ]);
+        await expect(names()).resolves.toStrictEqual([WHO.agent]);
+        await sql.query(
+          "UPDATE people SET suspended_at = NULL, removed_at = 1 WHERE id = $1",
+          [bia.id]
+        );
+        await sql.query("UPDATE agents SET archived_at = 1 WHERE id = $1", [
+          WHO.agent,
+        ]);
+        await expect(names()).resolves.toStrictEqual([]);
+        await sql.query("UPDATE agents SET archived_at = NULL WHERE id = $1", [
+          WHO.agent,
+        ]);
+      });
+    });
+
     // A server with its pages, whose AI service answers from `outputs`, each
     // held until the test lets it go when `hold` says so.
     const server = async (outputs: Output[] = [], tokens = 30) => {
       const calls: { go: () => void; sent: string }[] = [];
-      const o = { hold: false };
+      const o: { hold: boolean; near?: () => Promise<void> } = { hold: false };
       const transport: Transport = async (_url, { body, signal }) => {
         const gate = new EventTarget();
         const output = outputs.shift() ?? words("Noted.");
@@ -629,6 +1162,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           Buffer.from(alpha.secrets.serverKey, "base64"),
           alpha.identity.id
         ),
+        limitNear: () => {
+          void o.near?.();
+        },
         probe: async () =>
           await Promise.resolve({
             json: async () => await Promise.resolve({}),
@@ -643,6 +1179,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         installation: { name: "Pomar" },
         log: () => {},
       });
+      o.near = async () => {
+        await pages.limitNear();
+      };
       serveAi(pages, ai);
       serveTeamHistory(pages, pool);
       serveChannels(pages, pool);
@@ -851,6 +1390,396 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
+    const NOTES = {
+      agent: "core.agentNotes.agentLimit",
+      person: "core.agentNotes.personLimit",
+    } as const satisfies Record<LimitOf, string>;
+
+    it.each(LIMITS_OF)(
+      "stops only what the limit of one %s covers, and says whose it was without a number",
+      async (of) => {
+        const s = await server();
+        const boss = await s.page(owner);
+        const other = await s.page(bia);
+        const agent = await agentOf(boss);
+        const free = await agentOf(boss);
+        const ask = async (page: Page, agentId: string) => {
+          const id = await page.call<string>("openDm", { agentId });
+          await page.call("sendMessage", {
+            conversationId: id,
+            text: "Hello?",
+          });
+          const { said, ...reply } = await last(s, id);
+          const [view] = await page.call<AgentReplyView[]>("agentReplies", {
+            conversationId: id,
+          });
+          return { limitOf: view?.limitOf, said: said[0], ...reply };
+        };
+        await boss.call("setAiLimitOf", {
+          id: of === "agent" ? agent.id : bia.id,
+          of,
+          tokens: 123,
+        });
+        const stopped = {
+          limitOf: of,
+          reason: "spending-limit",
+          receipts: [],
+          said: L(NOTES[of]),
+          status: "failed",
+        };
+        const went = { limitOf: undefined, reason: null, status: "done" };
+        await expect(ask(other, agent.id)).resolves.toMatchObject(stopped);
+        await expect(ask(boss, agent.id)).resolves.toMatchObject(
+          of === "agent" ? stopped : went
+        );
+        await expect(ask(other, free.id)).resolves.toMatchObject(
+          of === "agent" ? went : stopped
+        );
+        await expect(ask(boss, free.id)).resolves.toMatchObject(went);
+        expect(L(NOTES[of])).not.toMatch(/\d/u);
+
+        // What each used is on the agent and on whoever asked.
+        await expect(
+          boss.call("aiLimitOf", { id: free.id, of: "agent" })
+        ).resolves.toStrictEqual({
+          held: 0,
+          limit: null,
+          used: of === "agent" ? 60 : 30,
+        });
+        await expect(
+          boss.call("aiLimitOf", { id: owner.id, of: "person" })
+        ).resolves.toStrictEqual({
+          held: 0,
+          limit: null,
+          used: of === "agent" ? 30 : 60,
+        });
+
+        await boss.call("setAiLimitOf", {
+          id: of === "agent" ? agent.id : bia.id,
+          of,
+          tokens: null,
+        });
+        await expect(ask(other, agent.id)).resolves.toMatchObject(went);
+      },
+      60_000
+    );
+
+    it("counts a routine for whoever set it going: its owner on time, and whoever ran it by hand", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const agent = await agentOf(boss);
+      await sql.query(
+        "UPDATE conversations SET agent_ids = ARRAY[$1] WHERE id = $2",
+        [agent.id, general]
+      );
+      const routine = await new PostgresRoutines(pool).save(owner.id, {
+        agentId: agent.id,
+        conversationId: general,
+        enabled: true,
+        name: "Morning",
+        prompt: "Say good morning",
+        schedule: { days: [1], time: "09:00" },
+        scope: "channel",
+      });
+      const run = async (by: string) => {
+        await s.pages.chat.runRoutine({ id: by }, routine.id);
+        return await last(s, general);
+      };
+      const usedBy = async () => [
+        await ownUse("person", owner.id),
+        await ownUse("person", admin.id),
+        await ownUse("agent", agent.id),
+      ];
+      const [none, one, two] = [0, 30, 60].map((n) => ({
+        held: 0,
+        used: n,
+      }));
+      await expect(run(owner.id)).resolves.toMatchObject({ status: "done" });
+      await expect(usedBy()).resolves.toStrictEqual([one, none, one]);
+      await expect(run(admin.id)).resolves.toMatchObject({ status: "done" });
+      await expect(usedBy()).resolves.toStrictEqual([one, one, two]);
+
+      // Neither spends the other's month, nor is stopped by their limit.
+      await ownLimit("person", 0, owner.id);
+      const before = s.calls.length;
+      const stopped = await run(owner.id);
+      expect(stopped).toMatchObject({
+        reason: "spending-limit",
+        status: "failed",
+      });
+      expect(stopped.said[0]).toBe(L("core.agentNotes.routinePersonLimit"));
+      expect(s.calls).toHaveLength(before);
+      await expect(run(admin.id)).resolves.toMatchObject({ status: "done" });
+      await ownLimit("agent", 0, agent.id);
+      await expect(run(admin.id)).resolves.toMatchObject({
+        reason: "spending-limit",
+      });
+      expect(s.calls).toHaveLength(before + 1);
+      await new PostgresRoutines(pool).remove(owner.id, routine.id);
+    }, 60_000);
+
+    it("lets the owner and administrators set the limit of any agent or person, and everyone read their own", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const manager = await s.page(admin);
+      const other = await s.page(bia);
+      const agent = await agentOf(boss);
+      const denied = L("server.postgresPeople.youDontHavePermission");
+      const mine = { id: bia.id, of: "person" };
+      const its = { id: agent.id, of: "agent" };
+      const free = { held: 0, limit: null, used: 0 };
+      for (const page of [boss, manager]) {
+        for (const of of [mine, its, { id: owner.id, of: "person" }]) {
+          await expect(page.call("aiLimitOf", of)).resolves.toStrictEqual(free);
+          await page.call("setAiLimitOf", { ...of, tokens: 700 });
+          await expect(boss.call("aiLimitOf", of)).resolves.toStrictEqual({
+            ...free,
+            limit: 700,
+          });
+          await page.call("setAiLimitOf", { ...of, tokens: null });
+        }
+      }
+      await boss.call("setAiLimitOf", { ...mine, tokens: 700 });
+      await expect(other.call("aiLimitOf", mine)).resolves.toStrictEqual({
+        ...free,
+        limit: 700,
+      });
+      // The same words whether or not there is any such agent or person.
+      for (const of of [
+        its,
+        { id: owner.id, of: "person" },
+        { id: "nobody", of: "person" },
+        { id: "nobody", of: "agent" },
+        // Their own id says nothing of an agent.
+        { id: bia.id, of: "agent" },
+      ]) {
+        await expect(refused(other.call("aiLimitOf", of))).resolves.toBe(
+          denied
+        );
+        await expect(
+          refused(other.call("setAiLimitOf", { ...of, tokens: null }))
+        ).resolves.toBe(denied);
+      }
+      await expect(
+        refused(other.call("setAiLimitOf", { ...mine, tokens: null }))
+      ).resolves.toBe(denied);
+      await expect(boss.call("aiLimitOf", mine)).resolves.toMatchObject({
+        limit: 700,
+      });
+
+      for (const [method, params] of [
+        ["aiLimitOf", { id: "nobody", of: "person" }],
+        ["aiLimitOf", { id: "nobody", of: "agent" }],
+        ["aiLimitOf", { id: agent.id, of: "installation" }],
+        ["setAiLimitOf", { id: agent.id, of: "installation", tokens: 5 }],
+        ["setAiLimitOf", { id: "nobody", of: "person", tokens: 5 }],
+        ["setAiLimitOf", { ...its, tokens: -1 }],
+        ["setAiLimitOf", { ...its, tokens: 1.5 }],
+        ["setAiLimitOf", { ...its, tokens: MAX_AI_LIMIT + 1 }],
+      ] as const) {
+        await expect(refused(boss.call(method, params))).resolves.not.toBe(
+          "ok"
+        );
+      }
+      await expect(boss.call("aiLimitOf", its)).resolves.toStrictEqual(free);
+      // Nor is the installation's touched by any of it.
+      await expect(limitOf(boss)).resolves.toMatchObject({ limit: null });
+    }, 60_000);
+
+    it("says For you that a limit is near, only to the owner and administrators, until each dismisses it", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const manager = await s.page(admin);
+      const other = await s.page(bia);
+      const agent = await agentOf(boss);
+      const dm = await other.call<string>("openDm", { agentId: agent.id });
+      const denied = L("server.postgresPeople.youDontHavePermission");
+      // The service counts 30 for each answer: the call takes far more room.
+      await sql.query(
+        "INSERT INTO ai_agent_months (month, agent_id, tokens) VALUES ($1, $2, 799970)",
+        [monthOf(Date.now()), agent.id]
+      );
+      const its = { id: agent.id, limit: 1_000_000, of: "agent" };
+      await boss.call("setAiLimitOf", {
+        id: agent.id,
+        of: "agent",
+        tokens: its.limit,
+      });
+      await expect(limitsOf(boss)).resolves.toBeUndefined();
+      await other.call("sendMessage", { conversationId: dm, text: "Hi" });
+      await s.settle();
+      const warning = { ...its, name: agent.name, used: 800_000 };
+      for (const page of [boss, manager]) {
+        await waitFor("the news", () => news(page) === 1);
+        await expect(limitsOf(page)).resolves.toStrictEqual([warning]);
+        const snapshot = await page.call<{ inbox: Inbox }>("snapshot", {});
+        expect(snapshot.inbox.limits).toStrictEqual([warning]);
+      }
+      await expect(limitsOf(other)).resolves.toBeUndefined();
+      expect(news(other)).toBe(0);
+
+      // Theirs alone, and only the one on their page.
+      await expect(refused(other.call("dismissAiLimit", its))).resolves.toBe(
+        denied
+      );
+      for (const wrong of [
+        { ...its, limit: 1 },
+        { ...its, id: "nobody" },
+        { limit: its.limit, of: "installation" },
+        { ...its, of: "person" },
+      ]) {
+        await manager.call("dismissAiLimit", wrong);
+      }
+      for (const wrong of [
+        { limit: its.limit, of: "agent" },
+        { ...its, of: "installation" },
+        { ...its, of: "team" },
+        { ...its, limit: 1.5 },
+      ]) {
+        await expect(
+          refused(manager.call("dismissAiLimit", wrong))
+        ).resolves.not.toBe("ok");
+      }
+      await expect(limitsOf(manager)).resolves.toStrictEqual([warning]);
+      await manager.call("dismissAiLimit", its);
+      await manager.call("dismissAiLimit", its);
+      await expect(limitsOf(manager)).resolves.toBeUndefined();
+      await expect(limitsOf(boss)).resolves.toStrictEqual([warning]);
+      expect([news(manager), news(boss)]).toStrictEqual([2, 1]);
+
+      // Another limit is another warning, for whoever dismissed that one too.
+      await boss.call("setAiLimitOf", {
+        id: agent.id,
+        of: "agent",
+        tokens: 900_000,
+      });
+      await expect(limitsOf(boss)).resolves.toBeUndefined();
+      await other.call("sendMessage", { conversationId: dm, text: "Hi" });
+      await s.settle();
+      await expect(limitsOf(manager)).resolves.toStrictEqual([
+        { ...warning, limit: 900_000, used: 800_030 },
+      ]);
+      // Nor does an administrator who lost the role read it, or dismiss it.
+      await sql.query("UPDATE people SET role = 'member' WHERE id = $1", [
+        admin.id,
+      ]);
+      await expect(limitsOf(manager)).resolves.toBeUndefined();
+      await expect(
+        refused(manager.call("dismissAiLimit", { ...its, limit: 900_000 }))
+      ).resolves.toBe(denied);
+      await boss.call("setAiLimitOf", {
+        id: agent.id,
+        of: "agent",
+        tokens: null,
+      });
+      await expect(limitsOf(boss)).resolves.toBeUndefined();
+    }, 60_000);
+
+    it("refuses an administrator who lost the role while the change waited, or before a read", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const manager = await s.page(admin);
+      const its = { id: bia.id, of: "person" };
+      const denied = L("server.postgresPeople.youDontHavePermission");
+      const lock = await pool.connect();
+      try {
+        await lock.query("BEGIN");
+        await lockAdministration(lock);
+        await lock.query("UPDATE people SET role = 'member' WHERE id = $1", [
+          admin.id,
+        ]);
+        const change = refused(
+          manager.call("setAiLimitOf", { ...its, tokens: 5 })
+        );
+        await waitFor("the change to wait", async () => {
+          const { rows } = await sql.query(
+            "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+          );
+          return rows.length > 0;
+        });
+        await lock.query("COMMIT");
+        await expect(change).resolves.toBe(denied);
+      } finally {
+        lock.release(true);
+      }
+      await expect(refused(manager.call("aiLimitOf", its))).resolves.toBe(
+        denied
+      );
+      await expect(boss.call("aiLimitOf", its)).resolves.toMatchObject({
+        limit: null,
+      });
+    }, 60_000);
+
+    it("writes each change in the team's history, with what it was, and tells the open pages", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const manager = await s.page(admin);
+      const other = await s.page(bia);
+      const agent = await agentOf(boss);
+      const its = { id: agent.id, of: "agent" };
+      const mine = { id: bia.id, of: "person" };
+      const steps: [Page, typeof its, number | null][] = [
+        [boss, its, 5000],
+        // The same again is no change.
+        [manager, its, 5000],
+        [manager, its, 0],
+        [manager, mine, 700],
+        [boss, mine, null],
+      ];
+      for (const [page, of, tokens] of steps) {
+        await page.call("setAiLimitOf", { ...of, tokens });
+      }
+      await waitFor(
+        "the news",
+        () => other.events().filter((e) => e.type === "ai").length >= 5
+      );
+      const history = async (kind: string) => {
+        const entries = await boss.call<ActivityEntry[]>("activity", { kind });
+        return entries
+          .map((e) => [e.personId, e.target, e.detail])
+          .toReversed();
+      };
+      await expect(history("ai.agent_limit")).resolves.toStrictEqual([
+        [owner.id, undefined, { agent: agent.name, tokens: 5000 }],
+        [admin.id, undefined, { agent: agent.name, tokens: 0, was: 5000 }],
+      ]);
+      await expect(history("person.ai_limit")).resolves.toStrictEqual([
+        [admin.id, bia.id, { tokens: 700 }],
+        [owner.id, bia.id, { was: 700 }],
+      ]);
+      await expect(refused(other.call("activity", {}))).resolves.not.toBe("ok");
+    }, 60_000);
+
+    it("shows no limit to someone who only manages people", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const other = await s.page(bia);
+      const agent = await agentOf(boss);
+      const people = new PostgresAdministration(pool);
+      const { role } = await people.createRole(owner.id, {
+        name: "Keeps the list",
+        permissions: ["manage_members"],
+      });
+      await people.setPersonRoles(owner.id, bia.id, [role.id]);
+      const of = [
+        { id: agent.id, of: "agent" },
+        { id: admin.id, of: "person" },
+      ];
+      for (const one of of) {
+        await boss.call("setAiLimitOf", { ...one, tokens: 700 });
+        await expect(refused(other.call("aiLimitOf", one))).resolves.toBe(
+          L("server.postgresPeople.youDontHavePermission")
+        );
+        await boss.call("setAiLimitOf", { ...one, tokens: null });
+      }
+      const seen = await people.audit(bia.id);
+      // It is theirs to read, and has no word of a limit.
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.filter((e) => /limit/u.test(e.kind))).toStrictEqual([]);
+      await people.setPersonRoles(owner.id, bia.id, []);
+      await people.deleteRole(owner.id, role.id);
+    }, 60_000);
+
     it("stops an answer that has no room for its next round, once", async () => {
       const read: Output = {
         arguments: JSON.stringify({ page: "Harvest" }),
@@ -1031,7 +1960,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ): Promise<ReplyOutcome> => {
         const service = await transaction(
           pool,
-          async (c) => await s.ai.resolve(drizzleOn(c), choice, [owner.id])
+          async (c) =>
+            await s.ai.resolve(drizzleOn(c), choice, [owner.id], undefined)
         );
         if (typeof service === "string") {
           throw new TypeError(service);
@@ -1084,7 +2014,23 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(last(s, dm)).resolves.toMatchObject({ status: "done" });
       await expect(used()).resolves.toBe(30);
 
+      const each = { held: 0, used: 30 };
       await other.call("deleteConversation", { id: dm });
+      await expect(ownUse("person")).resolves.toStrictEqual(each);
+      await boss.call("archiveAgent", { archived: true, id: agent.id });
+      await boss.call("deleteAgent", { id: agent.id });
+      await expect(ownUse("agent", agent.id)).resolves.toStrictEqual(each);
+      // Nobody sets the limit of an agent that is gone.
+      await expect(
+        refused(
+          boss.call("setAiLimitOf", { id: agent.id, of: "agent", tokens: 5 })
+        )
+      ).resolves.not.toBe("ok");
+      await boss.call("setAiLimitOf", {
+        id: bia.id,
+        of: "person",
+        tokens: 700,
+      });
       const { rows } = await sql.query(
         "SELECT 1 FROM reply_receipts r JOIN agent_replies a ON a.id = r.reply_id WHERE a.conversation_id = $1",
         [dm]
@@ -1099,6 +2045,53 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         limit: null,
         used: 30,
       });
+      // Of the person purged, neither the count nor the limit.
+      const left = await sql.query(
+        "SELECT person_id FROM ai_person_months UNION ALL SELECT person_id FROM ai_person_limits"
+      );
+      expect(left.rows).toStrictEqual([]);
+    }, 60_000);
+
+    it("starts each agent and each person from the counts there are, on an installation already in use", async () => {
+      const { drop, pool: old } = await scratchDatabase(alpha, sql);
+      try {
+        const all = loadMigrations();
+        await migrate(
+          old,
+          all.filter((m) => m.version < OWN_MIGRATION)
+        );
+        await old.query(`
+          INSERT INTO people (id, name, role, created_at, removed_at, purged_at) VALUES ('ana', 'Ana', 'owner', 1, NULL, NULL), ('bia', 'Bia', 'member', 1, NULL, NULL), ('gone', '', 'member', 1, 1, 1);
+          INSERT INTO agents (id, name, handle, created_at, updated_at) VALUES ('a', 'A', 'agent-a', 1, 1), ('b', 'B', 'agent-b', 1, 1);
+          INSERT INTO conversations (id, name, kind, created_at) VALUES ('c', 'c', 'channel', 1);
+          INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) VALUES ('q', 'c', 'person', 'ana', '?', 1), ('p', 'c', 'person', 'bia', '?', 1);
+          CREATE TEMP TABLE times AS SELECT (extract(epoch FROM date_trunc('month', now())) * 1000)::bigint AS start;
+          INSERT INTO agent_replies (id, request_id, conversation_id, agent_id, requested_by, status, reason, created_at, finished_at)
+            SELECT 'now', 'q', 'c', 'a', 'ana', 'failed', 'timeout', 1, start FROM times
+            UNION ALL SELECT 'before', 'p', 'c', 'b', 'bia', 'cancelled', NULL, 1, start - 1 FROM times;
+          INSERT INTO reply_receipts (reply_id, round, model, tokens, ms, status) VALUES ('now', 1, 'm', 10, 1, 'ok'), ('now', 2, 'm', NULL, 1, 'failed'), ('before', 1, 'm', 1000, 1, 'ok');
+          INSERT INTO ai_usage (purpose, model, tokens, ms, status, at, person_id)
+            SELECT 'wiki', 'm', 5, 1, 'ok', start, 'ana' FROM times
+            UNION ALL SELECT 'wiki', 'm', 500, 1, 'ok', start - 1, 'bia' FROM times
+            UNION ALL SELECT 'wiki', 'm', 7, 1, 'ok', start, 'gone' FROM times`);
+        await migrate(old, all);
+        const { rows } = await old.query(
+          `SELECT whose, month = to_char(now(), 'YYYY-MM') AS now, tokens::int AS tokens, held::int AS held FROM (
+             SELECT agent_id AS whose, month, tokens, held FROM ai_agent_months UNION ALL SELECT person_id, month, tokens, held FROM ai_person_months) m ORDER BY whose`
+        );
+        expect(rows).toStrictEqual([
+          { held: 0, now: true, tokens: 10, whose: "a" },
+          { held: 0, now: true, tokens: 15, whose: "ana" },
+          { held: 0, now: false, tokens: 1000, whose: "b" },
+          { held: 0, now: false, tokens: 1500, whose: "bia" },
+        ]);
+        const limits = await old.query(
+          "SELECT 1 FROM ai_agent_limits UNION ALL SELECT 1 FROM ai_person_limits"
+        );
+        expect(limits.rows).toStrictEqual([]);
+      } finally {
+        await drop();
+      }
     }, 60_000);
 
     it("starts from the counts there are, each in its month, on an installation already in use", async () => {

@@ -150,6 +150,19 @@ describe("a notice", () => {
     });
   });
 
+  it("of a limit leads to what is For you, and no other page is taken from a notice", async () => {
+    const one = worker(HOME);
+    const sent = { again: true, body: "Near.", tag: "limit", title: "Pomar" };
+    await expect(
+      one.push(() => ({ ...sent, page: "approvals" })).then(plain)
+    ).resolves.toMatchObject({ options: { data: { page: "approvals" } } });
+    await expect(
+      one.push(() => ({ ...sent, page: "settings" })).then(plain)
+    ).resolves.toMatchObject({
+      options: { data: { conversationId: "", threadId: "" } },
+    });
+  });
+
   it.each<[string, () => unknown]>([
     [
       "not JSON",
@@ -198,12 +211,23 @@ describe("a touch", () => {
     });
   });
 
-  it("leads the page already open to the file, or to the conversation", async () => {
+  it("opens what is For you", async () => {
+    const one = worker(HOME);
+    await one.touch({ page: "approvals" });
+    expect(one.opened).toStrictEqual([`${HOME}#/approvals`]);
+    const [address = ""] = one.opened;
+    expect(hashToView(new URL(address).hash)).toStrictEqual({
+      kind: "approvals",
+    });
+  });
+
+  it("leads the page already open to the file, to the conversation or to what is For you", async () => {
     const tab: Tab = { focused: false, told: [], url: `${HOME}#/settings` };
     const one = worker(HOME, [tab]);
     await one.touch({ documentId: "d-1", folderId: "f-1" });
     await one.touch({ conversationId: "c-1", threadId: "m-1" });
     await one.touch({ conversationId: "c-2", threadId: "" });
+    await one.touch({ page: "approvals" });
     await one.touch({});
     expect(one.opened).toStrictEqual([]);
     // What the page does with each, as its script has it (index.ts).
@@ -217,6 +241,7 @@ describe("a touch", () => {
     const script = `const goes = (kind) => (...ids) => { went.push([kind, ...ids]) }
       const toConversation = goes("conversation")
       const toDocument = goes("document")
+      const toPage = goes("page")
     ${openPush}
       for (const said of [...told, { openPush: undefined }]) openPush(said.openPush)
       went`;
@@ -224,6 +249,7 @@ describe("a touch", () => {
       ["document", "f-1", "d-1"],
       ["conversation", "c-1", "m-1"],
       ["conversation", "c-2", null],
+      ["page", "approvals"],
     ]);
   });
 

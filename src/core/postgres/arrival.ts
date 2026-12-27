@@ -38,7 +38,12 @@ const answering = async (
       let answer = answers.get(key);
       if (answer === undefined) {
         // oxlint-disable-next-line no-await-in-loop -- one connection, one question at a time
-        const service = await services.resolve(db, choice, [person.id]);
+        const service = await services.resolve(
+          db,
+          choice,
+          [person.id],
+          agent.id
+        );
         answer = typeof service !== "string";
         answers.set(key, answer);
       }

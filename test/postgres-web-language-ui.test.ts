@@ -16,6 +16,7 @@ import { PRODUCT } from "../src/shared/product";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { withoutFirstSetup } from "./helpers/first-setup";
+import { Gate } from "./helpers/gate";
 
 const LATE = 60_000;
 const SHOTS = process.env.LANGUAGE_SHOTS ?? "";
@@ -172,25 +173,25 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
     async (code, width) => {
       await save(code);
       const { asked, errors, page } = await device(width);
-      // The app is held, for the server's own screen to be seen.
-      const held: (() => void)[] = [];
+      // The app is held, for the server's own screen to be seen. Once let go, all
+      // that the page asks for comes, however late and however many times: when
+      // the network loses the texts, the page asks for them again on its own.
+      const comes = new Gate();
       await page.route(TEXTS, async (route) => {
-        await new Promise<void>((resolve) => {
-          held.push(resolve);
-        });
+        await comes.passed();
         await route.fallback();
       });
       await page.goto(server.url, { waitUntil: "commit" });
       const title = page.locator(".boot-wait__title");
       await title.waitFor();
+      // Looked at with its texts asked for and held, not before the page got there.
+      await expect.poll(() => asked).toContain(code);
       await expect(title.textContent()).resolves.toBe(LOADING[code]);
       await expect(page.locator("html").getAttribute("lang")).resolves.toBe(
         TAGS[code]
       );
       await shot(page, `opening-${code}-${width}`);
-      for (const letGo of held) {
-        letGo();
-      }
+      comes.open();
       await composer(page).waitFor();
       await shot(page, `chat-${code}-${width}`);
       expect(new Set(asked)).toStrictEqual(new Set([code]));

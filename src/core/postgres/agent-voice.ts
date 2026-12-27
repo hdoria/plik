@@ -218,7 +218,7 @@ async function answerAloud(
   ) {
     return outcome;
   }
-  return inPlace(outcome.reason, outcome.until);
+  return inPlace(outcome.reason, outcome.until, outcome.limitOf);
 }
 
 // Who is in this call with whom, while both may be. `closing`: also in the
@@ -388,7 +388,7 @@ export class AgentVoice {
             this.o.services,
             drizzleOn(c),
             { personId: on.person.id, purpose: "call-reply" },
-            on.agent.ai ?? null
+            on.agent
           ),
         };
       }

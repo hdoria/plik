@@ -6,11 +6,11 @@ import { type JSON, arr, obj, str } from './Models'
  */
 const LISTED_ONLY: ReadonlySet<string> = new Set([
   'addRunner', 'agentComputers', 'agentMemories', 'agentReplies', 'agentsWithComputer', 'aiAccountSignIn',
-  'aiOptions', 'aiSettings', 'arrival', 'askMyEmail', 'cancelAgentReply', 'cancelAiAccount', 'channelSummary',
+  'aiLimitOf', 'aiOptions', 'aiSettings', 'arrival', 'askMyEmail', 'cancelAgentReply', 'cancelAiAccount', 'channelSummary',
   'checkAiProvider', 'checkConnection', 'checkRunner', 'closeSharedInvite', 'companySignIn', 'confirmMyEmail', 'connectAiAccount',
   'connectAiProvider', 'connectCompanySignIn', 'connectService', 'connectionTools', 'connections',
   'continueAgentReply', 'createAgent', 'createSharedInvite', 'declineCall', 'deleteRole', 'deleteTeam', 'disconnectCompanySignIn',
-  'docAddVersion', 'draftAgent', 'editAgentMemory', 'effectiveAccess', 'endArrival', 'exportAgents',
+  'dismissAiLimit', 'docAddVersion', 'draftAgent', 'editAgentMemory', 'effectiveAccess', 'endArrival', 'exportAgents',
   'finishAiAccount', 'firstSetup', 'importAgentFile', 'invitePerson', 'joinCall', 'leaveCall',
   'linkCompanyAccount', 'listRoutines', 'listSkills', 'moveTeamCard', 'myAccess', 'myAiAccounts',
   'myCompanyAccount', 'myEmail', 'openInvites', 'pauseAgents', 'peopleAndRoles', 'previewAgentFile',
@@ -19,6 +19,7 @@ const LISTED_ONLY: ReadonlySet<string> = new Set([
   'removeTeamCardComment', 'renameAiAccount', 'renameConnection', 'retryAgentReply', 'routineRuns',
   'routineSources', 'saveRole',
   'saveTeam', 'saveTeamCard', 'saveTeamCardComment', 'setAiAccountAudience', 'setAiDefault', 'setAiLimit',
+  'setAiLimitOf',
   'setChannelAnswers', 'setComputerAccess', 'setConnectionAccess', 'setDestinations', 'setMemberPermissions',
   'setMyFold', 'setMyLanguage', 'setMySkin', 'setMyTheme', 'setMyTyping', 'setPersonRoles', 'setTeamColumns',
   'setTeamGrants', 'setTeamManagers', 'setTeamPeople', 'setWebPush', 'setWorkspacePicture', 'sharedInvite', 'signInAiAccount',

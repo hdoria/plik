@@ -31,6 +31,7 @@ Nobody else's reply ends with theirs, not even in the same conversation. The exc
 - The [pages of the wiki](postgres-agents.md#a-page-of-the-wiki) an agent proposed to them, wherever they asked for them. The ones they approved stay in the wiki.
 - The topic of a channel that an agent proposed to them, wherever they asked for it. The proposal and the channel's name stay, and so does the channel they approved, with its topic.
 - Their name on what the AI spent for them outside an agent's reply. [The totals](postgres-reports.md#behind-the-scenes) stay.
+- Their own [monthly AI limit](postgres-reports.md#monthly-limit) and what they used of it. The installation's month and the agents' don't drop, and the team's history still says who set the limit, and to what.
 - Their name on the cards of a [team's board](postgres-team-board.md) and on [what they said there](postgres-team-board.md#comments). The cards and the comments stay.
 - Their place on the lists of who may use each [agent's browser](postgres-browser.md), which removal already takes away.
 - Profile description, picture, preferences, access settings and device records. Only revoked key hashes and their revocation records remain so an old cookie still gets a signed-out response.
