@@ -458,14 +458,18 @@ export function BoardPage(): ReactNode {
   }
   const openCard = (id: string): void => {
     // Once it closes, the keyboard goes back to its card only if it was there: "See" opens one that nobody is on.
-    mark(cardAt(document.activeElement) === id ? id : null)
+    // Not before it opens: an open to-do that couldn't be saved stays, and so does its mark.
+    const from = cardAt(document.activeElement) === id ? id : null
     const card = taskById.get(id)
     if (pg && card) return away(() => {
       navigate({ kind: 'conversation', id: card.conversationId })
       if (card.threadId) openThread(card.threadId, card.last?.id)
     })
-    if (id === open) return
-    away(() => setOpen(id))
+    if (id === open) return mark(from)
+    away(() => {
+      mark(from)
+      setOpen(id)
+    })
   }
   useEffect(() => {
     const key = (e: KeyboardEvent): void => {

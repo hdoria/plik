@@ -448,6 +448,31 @@ describe.skipIf(!browser)("the keys of the board", () => {
     });
   });
 
+  it("are back on the to-do that stayed open, and not on the card that didn't open", async () => {
+    await visit("", async (page) => {
+      await tabTo(page, "t:water");
+      await press(page, "Enter");
+      const title = page.locator(".bd-side .title-in");
+      await title.fill("Water it all");
+      await page.evaluate(() => {
+        window.board?.refuse("Not now");
+      });
+      await page.locator(`[data-card="${TWO}"] .bd-c-title`).click();
+      await settle(page);
+      await expect(panel(page)).resolves.toBe("To do: water");
+      await title.click();
+      await page.evaluate(() => {
+        window.board?.refuse();
+      });
+      await press(page, "Escape");
+      await expect.poll(async () => await panel(page)).toBeNull();
+      await isOn(page, "t:water");
+      await press(page, "a");
+      await settle(page);
+      await expect(told(page)).resolves.toStrictEqual(["save Water it all"]);
+    });
+  });
+
   it("stay on the card while the button they were on is off", async () => {
     await visit("", async (page) => {
       await tabTo(page, DUG);

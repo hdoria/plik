@@ -274,6 +274,9 @@ const answers: { [M in Method]?: (params: Params<M>) => Result<M> } = {
     if (!before) {
       throw new Error("There is no such to-do");
     }
+    if (refusal !== undefined) {
+      throw new Error(refusal);
+    }
     const after: Task = { ...before, title: task.title };
     told.push(`save ${after.title}`);
     tasks = tasks.map((t) => (t === before ? after : t));
@@ -320,7 +323,8 @@ const board = {
     approvals = [...approvals, approvalOf(id)];
     goesOn(id, { approvalId: id, status: "waiting_approval" });
   },
-  refuse: (why: string): void => {
+  // From now on what is asked of a to-do is refused, or no longer.
+  refuse: (why?: string): void => {
     refusal = why;
   },
   told,
