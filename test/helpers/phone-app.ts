@@ -581,8 +581,12 @@ export interface PhoneApp {
   InviteRights: { decode: (json: unknown) => object };
   InviteTeam: { list: (json: unknown) => readonly object[] };
   JoinDesk: new (door: PhoneJoinDoor) => PhoneJoinDesk;
+  /** Between a line that ended and the next: the longest wait, in seconds. */
+  LineWait: { LONGEST: number };
   Link: {
     Failure: { Refused: new (why: string) => Error };
+    /** How long it waits for the server to take a line, in milliseconds. */
+    OPENING: number;
     new (
       origin: string,
       token: string,
@@ -702,6 +706,7 @@ const FROM = {
   "core/Invites.ts": ["InviteDraft", "InviteRights", "InviteTeam"],
   "core/JoinDesk.ts": ["JoinDesk"],
   "core/JoinDoor.ts": ["serverJoinDoor"],
+  "core/LineWait.ts": ["LineWait"],
   "core/RoutineForm.ts": ["RoutineForm"],
   "core/SharedInviteDesk.ts": ["SharedInviteDesk"],
   "core/SignInDesk.ts": ["SignInDesk"],
