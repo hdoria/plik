@@ -78,6 +78,12 @@ describe('the pages from before a whole state', () => {
     expect([ids(), h.stale]).toEqual([['c1', 'd1', 'o2', 'o3'], []])
   })
 
+  test('lose the replies deleted in the thread the page ends at, and none of a thread that is not in it', () => {
+    stay(message('o1', 3), message('r1', 7, { threadId: 'o1' }), message('r2', 8, { threadId: 'o1' }), message('twin', 3), message('r3', 9, { threadId: 'twin' }))
+    h.renew(h.again('c')!, read([row('o1', 3), row('r1', 7, { threadId: 'o1' })]), 3)
+    expect([ids(), h.stale]).toEqual([['c1', 'd1', 'o1', 'r1', 'r3', 'twin'], []])
+  })
+
   test('do not undo what changed since they were asked for', () => {
     stay(message('o1', 3), message('o2', 5), message('o3', 6))
     const page = h.again('c')!

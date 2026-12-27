@@ -228,13 +228,14 @@ public struct History: Sendable {
 
     /// A page as the server has it, back to `since`, but for what changed since it was asked for. What stayed from
     /// before the snapshot and isn't there was deleted for good; a thread whose first message isn't here is in no page that can be told.
+    /// At `since` itself a server may leave out messages of that same moment, but a thread that came, came whole.
     private mutating func settle(_ page: Page, _ read: [Message], _ since: Double?) {
         let there = Set(read.map(\.id))
         var lost: [String] = []
         if let since {
             for id in kept[page.conversationId]?.ids ?? [] where !there.contains(id) && (changes[id]?.at ?? 0) <= page.asked {
                 guard let m = messages[id], let start = m.threadId == nil ? m : messages[m.threadId ?? ""] else { continue }
-                if start.at < page.before && (since == 0 || start.at > since) { lost.append(m.id) }
+                if start.at < page.before && (since == 0 || start.at > since || there.contains(start.id)) { lost.append(m.id) }
             }
         }
         for old in read { if let now = asNow(old, page.asked) { index.put(visible(now)) } }

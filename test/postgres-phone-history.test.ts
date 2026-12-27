@@ -190,4 +190,37 @@ describe.skipIf(!PROOF)("the older messages on a phone", () => {
     expect(store.messageById("old-150")?.text).toBe("words 150");
     expect(store.problem).toBeNull();
   }, 120_000);
+
+  it("lose a reply deleted in the oldest thread there, with more before it", async () => {
+    const readBack = async (): Promise<PhoneStore> => {
+      const store = await signedIn();
+      await expect(store.loadOlder(CHAT)).resolves.toBeTruthy();
+      return store;
+    };
+    const first = await readBack();
+    const [oldest] = [...first.messages.values()]
+      .filter((m) => m.conversationId === CHAT && m.threadId === null)
+      .toSorted((a, b) => a.at - b.at);
+    if (oldest === undefined) {
+      throw new Error("Nothing came");
+    }
+    await sql.query(
+      `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id)
+       SELECT 'last-' || n, $1, 'person', $2, 'last ' || n, $3::bigint + n, $4 FROM generate_series(1, 2) n`,
+      [CHAT, FIXTURE.owner, oldest.at, oldest.id]
+    );
+    const store = await readBack();
+    expect(store.messageById("last-1")?.text).toBe("last 1");
+
+    await away(store, async () => {
+      await sql.query("DELETE FROM messages WHERE id = 'last-1'");
+    });
+    await vi.waitFor(() => {
+      expect(store.messageById("last-1")).toBeNull();
+    }, SOON);
+    expect(store.messageById("last-2")?.text).toBe("last 2");
+    expect(store.messageById(oldest.id)).not.toBeNull();
+    expect(store.messageById("old-2")).toBeNull();
+    expect(store.problem).toBeNull();
+  }, 120_000);
 });

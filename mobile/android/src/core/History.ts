@@ -236,6 +236,7 @@ export class History {
   /**
    * A page as the server has it, back to `since`, but for what changed since it was asked for. What stayed from before
    * the snapshot and isn't there was deleted for good; a thread whose first message isn't here is in no page that can be told.
+   * At `since` itself a server may leave out messages of that same moment, but a thread that came, came whole.
    */
   private settle(page: OlderPage, messages: readonly Message[], since: number | null): void {
     const there = new Set(messages.map((m) => m.id))
@@ -244,7 +245,7 @@ export class History {
       const m = this.messages.get(id)
       if (m === undefined || there.has(id) || (this.changes.get(id)?.at ?? 0) > page.asked) continue
       const start = m.threadId === null ? m : this.messages.get(m.threadId)
-      if (start !== undefined && start.at < page.before && (since === 0 || start.at > since)) lost.push(m.id)
+      if (start !== undefined && start.at < page.before && (since === 0 || start.at > since || there.has(start.id))) lost.push(m.id)
     }
     for (const old of messages) {
       const m = this.asNow(old, page.asked)

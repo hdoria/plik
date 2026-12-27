@@ -110,6 +110,8 @@ export interface PhoneMessage {
   /** A routine's request whose run found nothing new. */
   noNews: boolean;
   text: string;
+  /** The first message of its thread, for a reply. */
+  threadId: string | null;
 }
 
 /** A memory of an agent, as the app read it. */

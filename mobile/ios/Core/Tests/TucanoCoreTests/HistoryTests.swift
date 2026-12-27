@@ -196,6 +196,13 @@ struct HistoryTests {
         #expect(ids(h) == ["c1", "c2", "d1", "o2", "o3"] && h.stale.isEmpty)
     }
 
+    @Test("pages read again lose the replies deleted in the thread they end at, and none of a thread that is not in them")
+    func pagesEnd() throws {
+        var h = try stayed([message("o1", at: 3), message("r1", at: 7, #","threadId":"o1""#), message("r2", at: 8, #","threadId":"o1""#), message("twin", at: 3), message("r3", at: 9, #","threadId":"twin""#)])
+        try h.renew(again(&h), [message("o1", at: 3), message("r1", at: 7, #","threadId":"o1""#)], since: 3)
+        #expect(ids(h) == ["c1", "c2", "d1", "o1", "r1", "r3", "twin"] && h.stale.isEmpty)
+    }
+
     @Test("pages read again don't undo what changed since they were asked for")
     func pagesAndChanges() throws {
         var h = try stayed([message("o1", at: 3), message("o2", at: 5), message("o3", at: 6)])
