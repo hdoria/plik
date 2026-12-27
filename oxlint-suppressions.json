@@ -9431,10 +9431,10 @@
   },
   "src/core/postgres/attachments.ts": {
     "curly": {
-      "count": 12
+      "count": 11
     },
     "no-use-before-define": {
-      "count": 3
+      "count": 2
     },
     "prefer-named-capture-group": {
       "count": 1
@@ -10113,9 +10113,6 @@
     },
     "unicorn/no-useless-undefined": {
       "count": 2
-    },
-    "unicorn/text-encoding-identifier-case": {
-      "count": 1
     }
   },
   "src/core/postgres/inbox.ts": {
