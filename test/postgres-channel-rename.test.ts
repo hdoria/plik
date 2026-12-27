@@ -333,6 +333,7 @@ describe.skipIf(!PROOF)('renaming a channel on PostgreSQL', () => {
     // With nothing else asked, or by someone who may not edit it, nothing changes and no one hears.
     const before = await channel()
     const closed = await s.channels.createChannel({ id: nina }, { name: 'cotas-fechadas', people: [otto] })
+    const pair = await s.channels.openPair({ id: nina }, { personId: otto })
     await s.chat.idle()
     s.heard.clear()
     await edit(nina, { id })
@@ -342,6 +343,8 @@ describe.skipIf(!PROOF)('renaming a channel on PostgreSQL', () => {
       await expect(edit(otto, { ...change, id })).rejects.toThrow(NOT_YOURS)
       // oxlint-disable-next-line no-await-in-loop -- one channel, in order
       await expect(edit(FIXTURE.owner, { ...change, id: closed })).rejects.toThrow(NOT_AVAILABLE)
+      // oxlint-disable-next-line no-await-in-loop -- one channel, in order
+      await expect(edit(nina, { ...change, id: pair })).rejects.toThrow(NOT_YOURS)
     }
     await s.chat.idle()
     expect([...s.heard.values()].flat()).toStrictEqual([])
