@@ -157,7 +157,7 @@ import { describeRoutine, when } from './Routines'
 import { Popover } from './Popover'
 import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reactions'
 import { useKeptLines } from '../routine-lines'
-import { onHand, useLost, useReturn, useReturnOver } from '../return-place'
+import { onHand, useAskAgain, useLost, useReturn, useReturnOver, useStillHand } from '../return-place'
 import { useSought } from '../sought-message'
 import { foundNothing, idsOf, lineRun, runId, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { Proposals } from './Tuca'
@@ -719,7 +719,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   // A row that draws nothing is no place to go back to.
   const drawn = useMemo(() => (saved ? shown.filter((row) => !(row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id)))) : shown), [saved, shown, obvious, chain])
   const lostPlace = useLost(ref, filled)
-  const lostPage = useLost(ref, filled)
+  const lostPage = useAskAgain()
   const [pageAsks, setPageAsks] = useState(0)
   useEffect(() => lostPage.watch(() => {
     setPageAsks((n) => n + 1)
@@ -886,14 +886,22 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   // Too little to scroll: the page before comes without waiting for a scroll (once per page, and after a failure when
   // it is time to ask again; with enough to scroll, the next scroll asks). Not while it looks for the place to go back
   // to, or for the message someone came for: that asks for its own, and when it is too far back nothing comes of it.
+  const searching = (looking && !over) || seeking
   const tried = useRef<{ first?: string; oldest?: string; asks: number }>({ asks: 0 })
   useEffect(() => {
     const el = ref.current
     const same = tried.current.first === first && tried.current.oldest === oldest
-    if (!el || loading || (looking && !over) || seeking || (same && tried.current.asks === pageAsks)) return
+    if (!el || loading || searching || (same && tried.current.asks === pageAsks)) return
     tried.current = { first, oldest, asks: pageAsks }
     if (!same || el.scrollHeight - el.clientHeight <= NEAR_TOP) {
       more(el)
+    }
+  })
+  // At the top and still going up, the page before is asked for even if nothing was lost: the scroll that took them there
+  // may have been told of while the list was busy, and there is no other.
+  useStillHand(ref, { again: lostPage, drawn: filled }, () => {
+    if (ref.current && !searching && lostPage.ready()) {
+      more(ref.current)
     }
   })
 

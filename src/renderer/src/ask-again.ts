@@ -13,9 +13,10 @@ export interface AskAgain {
   asked: () => void;
   // The network came back.
   back: () => void;
-  // The person's hand begins another movement: it may ask at once, however little ago the last one did. The rest of one that
-  // already asked may not, for a while.
+  // The person's hand begins another movement: it may ask at once, however little ago the last one did.
   moves: () => void;
+  // Whether what the person's hand says now may ask: the rest of a movement that already did may not, for a while.
+  ready: () => boolean;
   // The person wants it now.
   want: () => void;
   // How to ask, until what this returns is called: nothing is asked for a screen that is gone. What is asked for from here
@@ -76,6 +77,7 @@ export const askAgain = (): AskAgain => {
     moves: () => {
       moved = true;
     },
+    ready,
     want: () => {
       if (ready()) {
         again();

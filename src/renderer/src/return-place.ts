@@ -4,7 +4,14 @@
 // without it settles the question. At most two are asked for: that row, and the one that was after it. When it is too far
 // back to bring everything since (REOPEN_MOST), the core says so, and the conversation opens at its end, as when the core
 // says no. No answer decides nothing: it is asked for again (ask-again.ts), and the place waits for it.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { RefObject } from "react";
 
 import { askAgain } from "./ask-again";
@@ -204,13 +211,8 @@ export const onHand = (
   );
 };
 
-// For what a list asks for and gets no answer to: asked for again when the network comes back, and for a hand on it that
-// moves nothing, which no scroll tells of: at the top and still going up, or with nothing to scroll. A hand that does
-// move the list is on its way somewhere else. `drawn`: the list is on the screen.
-export function useLost(
-  list: RefObject<HTMLElement | null>,
-  drawn: boolean
-): AskAgain {
+// For what is asked for and gets no answer: asked for again when the network comes back.
+export function useAskAgain(): AskAgain {
   const again = useMemo(() => askAgain(), []);
   useEffect(() => {
     window.addEventListener("online", again.back);
@@ -218,6 +220,18 @@ export function useLost(
       window.removeEventListener("online", again.back);
     };
   }, [again]);
+  return again;
+}
+
+// A hand on the list that moves nothing, which no scroll tells of: at the top and still going up, or with nothing to
+// scroll. A hand that does move the list is on its way somewhere else. `drawn`: the list is on the screen. `again`: what
+// is asked for by it. `still`: how it asks.
+export function useStillHand(
+  list: RefObject<HTMLElement | null>,
+  { again, drawn }: { again: AskAgain; drawn: boolean },
+  still: () => void
+): void {
+  const heard = useEffectEvent(still);
   useEffect(() => {
     const done = new AbortController();
     const el = drawn ? list.current : null;
@@ -227,7 +241,7 @@ export function useLost(
           again.moves();
         }
         if (el.scrollTop <= 0 && (up || el.scrollHeight <= el.clientHeight)) {
-          again.want();
+          heard();
         }
       });
     }
@@ -235,6 +249,15 @@ export function useLost(
       done.abort();
     };
   }, [again, drawn, list]);
+}
+
+// For what a list asks for and gets no answer to: asked for again as above, and for a hand that moves nothing.
+export function useLost(
+  list: RefObject<HTMLElement | null>,
+  drawn: boolean
+): AskAgain {
+  const again = useAskAgain();
+  useStillHand(list, { again, drawn }, again.want);
   return again;
 }
 
