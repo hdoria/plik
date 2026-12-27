@@ -275,6 +275,21 @@ const says = async (page: Page): Promise<string | null> =>
   await page.locator(".lv-chat__body").textContent();
 const composer = (page: Page) =>
   page.locator(".conversation .composer textarea, .lv-chat textarea");
+// A message is looked for while an agent studies, with nothing of the conversation on the screen.
+const lookFromStudy = async (page: Page): Promise<void> => {
+  await page.clock.install();
+  await refuse(page, true);
+  await page.evaluate(() => {
+    window.talk?.open("long", "long-30");
+  });
+  await expect.poll(async () => await refusals(page)).toBe(1);
+};
+const endStudy = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    window.talk?.endStudy();
+  });
+  await composer(page).waitFor();
+};
 const messagesOf = async (page: Page): Promise<string[]> => {
   const asks = await asked(page);
   return asks?.filter((ask) => ask !== "refused") ?? [];
@@ -1764,17 +1779,72 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     describe("with an agent that is studying, and nothing of the conversation on the screen", () => {
       it("comes to it, also when the first request had no answer, and says nothing meanwhile", async () => {
         await visit("web&leve&studying", async (page) => {
-          await page.clock.install();
-          await refuse(page, true);
-          await page.evaluate(() => {
-            window.talk?.open("long", "long-30");
-          });
-          await expect.poll(async () => await refusals(page)).toBe(1);
+          await lookFromStudy(page);
           await expect(says(page)).resolves.toBe("");
           await refuse(page, false);
           await page.clock.fastForward(1000);
           await comesTo(page, "long-30");
           await expect(messagesOf(page)).resolves.toStrictEqual(["long-30"]);
+        });
+      }, 180_000);
+
+      it.each(["wheel", "key", "finger"] as const)(
+        "asks again for a hand on the empty screen (%s)",
+        async (how) => {
+          await visit("web&leve&studying", async (page) => {
+            await lookFromStudy(page);
+            await giveUp(page);
+            await refuse(page, false);
+            await page.clock.fastForward(5000);
+            await HANDS[how](page, true);
+            await comesTo(page, "long-30");
+            await expect(messagesOf(page)).resolves.toStrictEqual(["long-30"]);
+          });
+        },
+        180_000
+      );
+
+      it("comes to it also when the study ends meanwhile", async () => {
+        await visit("web&leve&studying", async (page) => {
+          await lookFromStudy(page);
+          await endStudy(page);
+          await expect(says(page)).resolves.toBe("");
+          await refuse(page, false);
+          await page.clock.fastForward(1000);
+          await comesTo(page, "long-30");
+        });
+      }, 180_000);
+
+      it("doesn't take away whoever writes once the study ends", async () => {
+        await visit("web&leve&studying", async (page) => {
+          await page.evaluate(() => {
+            window.talk?.hold();
+            window.talk?.open("long", "long-30");
+          });
+          await endStudy(page);
+          await composer(page).pressSequentially("Hello");
+          await page.evaluate(() => {
+            window.talk?.answer();
+          });
+          await found(page, "long-30");
+          await page.waitForTimeout(500);
+          await expect(page.locator(".is-flash").count()).resolves.toBe(0);
+          await expect(where(page)).resolves.toMatchObject({ end: 0 });
+        });
+      }, 180_000);
+
+      it("keeps the place where someone stopped, when they leave before the message comes", async () => {
+        await visit("web&leve&studying", async (page) => {
+          const places = { "chat/long": { id: "long-5", offset: -10 } };
+          await page.evaluate(
+            ([key, value]) => {
+              localStorage.setItem(key, value);
+            },
+            [RAVEN, JSON.stringify(places)] as const
+          );
+          await lookFromStudy(page);
+          await open(page, "other");
+          await expect(kept(page)).resolves.toMatchObject({ [RAVEN]: places });
         });
       }, 180_000);
 

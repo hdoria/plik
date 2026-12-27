@@ -675,8 +675,8 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     const newest = messages.at(-1)
     return newest?.author.kind === 'person' && newest.author.id === s.you ? newest.id : undefined
   })
-  const lostFocus = useLost(ref, messages.length > 0)
-  const { gone: focusGone, leave: leaveFocus, looking: seeking } = useSought(ref, { conversationId, id: further ? focus : undefined, lost: lostFocus, mine, chosenAt: focusKey })
+  const filled = messages.length > 0
+  const { gone: focusGone, leave: leaveFocus, looking: seeking } = useSought(ref, { conversationId, drawn: filled, id: further ? focus : undefined, mine, chosenAt: focusKey })
   const toEnd = useCallback((): void => {
     leaveFocus()
     cancelAnimationFrame(holding.current)
@@ -687,7 +687,8 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   const over = useReturnOver(ref, { focus, looking, mine, name: place, toEnd })
   useLayoutEffect(() => {
     const el = ref.current
-    if (!el) return
+    // With nothing in it, no one stopped anywhere in it.
+    if (!el || !filled) return
     const remember = (): void => {
       const { conversations, you } = getState()
       // Not back there yet: what is on the screen is not where they stopped. Nor is a conversation they lost theirs to keep.
@@ -713,11 +714,11 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       window.removeEventListener('pagehide', remember)
       document.removeEventListener('visibilitychange', hidden)
     }
-  }, [place, saved, conversationId, over, !!messages.length])
+  }, [place, saved, conversationId, over, filled])
   // A row that draws nothing is no place to go back to.
   const drawn = useMemo(() => (saved ? shown.filter((row) => !(row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id)))) : shown), [saved, shown, obvious, chain])
-  const lostPlace = useLost(ref, messages.length > 0)
-  const lostPage = useLost(ref, messages.length > 0)
+  const lostPlace = useLost(ref, filled)
+  const lostPage = useLost(ref, filled)
   const [pageAsks, setPageAsks] = useState(0)
   useEffect(() => lostPage.watch(() => {
     setPageAsks((n) => n + 1)
@@ -909,9 +910,10 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // The card over it (ArrivalCard.tsx) already says where to start.
-  if (messages.length === 0 && (received || bare === true)) {
-    return <div className="messages" />
+  // The card over it (ArrivalCard.tsx) already says where to start. Nor does it say that there is nothing while it looks for
+  // the message someone came for: this is the list it comes to, where they can ask for it again, or go elsewhere.
+  if (messages.length === 0 && (received || bare === true || (seeking && lead === undefined))) {
+    return <div className="messages" ref={seeking ? ref : undefined} />
   }
 
   if (messages.length === 0 && empty && !lead) {

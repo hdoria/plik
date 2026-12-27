@@ -4,24 +4,24 @@
 import { useCallback, useEffect, useState } from "react";
 import type { RefObject } from "react";
 
-import type { AskAgain } from "./ask-again";
-import { useGone } from "./return-place";
+import { useGone, useLost } from "./return-place";
 import { loadOlder } from "./store";
 
-// `id`: the message, while it is not here. `lost`: for the requests that get no answer. `mine`: the newest message, when
-// they said it. `chosenAt`: when it was chosen, so that the same one chosen again is looked for again.
+// `id`: the message, while it is not here. `drawn`: the list has messages. While it looks for one, the list is on the screen
+// without any too. `mine`: the newest message, when they said it. `chosenAt`: when it was chosen, so that the same one
+// chosen again is looked for again.
 export function useSought(
   list: RefObject<HTMLElement | null>,
   {
     conversationId,
+    drawn,
     id,
-    lost,
     mine,
     chosenAt,
   }: {
     conversationId: string;
+    drawn: boolean;
     id: string | undefined;
-    lost: AskAgain;
     mine: string | undefined;
     chosenAt: number | undefined;
   }
@@ -39,6 +39,7 @@ export function useSought(
       setLeft(chosenAt);
     }
   }, [looking, chosenAt]);
+  const lost = useLost(list, drawn || looking);
   useGone(list, { looking, mine }, leave);
   useEffect(() => {
     let here = true;

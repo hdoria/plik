@@ -27,6 +27,7 @@ import type {
   Snapshot,
 } from "../../src/shared/rpc";
 import type {
+  Agent,
   Conversation,
   Message,
   MessageHit,
@@ -183,6 +184,33 @@ const olderMessages = (p: Params<"olderMessages">): Result<"olderMessages"> => {
     since: before.some((m) => m.at < oldest) ? oldest : 0,
   };
 };
+// The agent, and how far its study is.
+const cedar = (state?: "done" | "studying"): Agent => ({
+  ...toAgent(
+    {
+      createdAt: 1,
+      handle: "cedar",
+      id: "cedar",
+      instructions: "",
+      name: "Cedar",
+      updatedAt: 1,
+      wiki: "none",
+    },
+    false
+  ),
+  ...(state
+    ? {
+        specialty: {
+          area: "Trees",
+          sources: [],
+          startedAt: 1,
+          state,
+          threadId: STUDY,
+          topics: [],
+        },
+      }
+    : {}),
+});
 const snapshot = (): Snapshot => {
   const latest = here("long")
     .filter((m) => m.threadId === undefined)
@@ -191,34 +219,7 @@ const snapshot = (): Snapshot => {
     (m) => m.threadId !== undefined && m.threadId !== OLD_ROOT
   );
   return {
-    agents: [
-      {
-        ...toAgent(
-          {
-            createdAt: 1,
-            handle: "cedar",
-            id: "cedar",
-            instructions: "",
-            name: "Cedar",
-            updatedAt: 1,
-            wiki: "none",
-          },
-          false
-        ),
-        ...(studying
-          ? {
-              specialty: {
-                area: "Trees",
-                sources: [],
-                startedAt: 1,
-                state: "studying" as const,
-                threadId: STUDY,
-                topics: [],
-              },
-            }
-          : {}),
-      },
-    ],
+    agents: [cedar(studying ? "studying" : undefined)],
     approvals: [],
     artifacts: [],
     browsers: [],
@@ -387,6 +388,10 @@ const talk = {
   // The server says no to what is asked for further back.
   deny: (on: boolean): void => {
     denying = on;
+  },
+  // The agent's study is over: there is a field to write in.
+  endStudy: (): void => {
+    tell({ agent: cedar("done"), type: "agent" });
   },
   // Until told to answer, what is asked for further back takes its time.
   hold: (): void => {
