@@ -158,6 +158,7 @@ import { Popover } from './Popover'
 import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reactions'
 import { useKeptLines } from '../routine-lines'
 import { onHand, useLost, useReturn, useReturnOver } from '../return-place'
+import { useSought } from '../sought-message'
 import { foundNothing, idsOf, lineRun, runId, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { Proposals } from './Tuca'
 import { FoldToggle } from './Fold'
@@ -269,11 +270,9 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   const timeline = useMemo(() => (chat ? asSaid([...ownTimeline, ...ownTimeline.flatMap((m) => replies.get(m.id) ?? [])]) : ownTimeline), [chat, ownTimeline, replies])
   const older = useStore((s) => !!s.history[id])
   const focus = useStore((s) => (s.view?.kind === 'conversation' && s.view.id === id ? s.view.message : undefined))
+  const chosenAt = useStore((s) => s.chosenAt)
   // Opened on a message from before what's here (a routine's run, a report): it comes first.
-  const focusHere = !!focus && timeline.some((m) => m.id === focus)
-  useEffect(() => {
-    if (focus && !focusHere) void loadOlder(id, focus)
-  }, [id, focus, focusHere])
+  const further = !!focus && !timeline.some((m) => m.id === focus)
   const target = useStore((s) => s.panel?.kind === 'thread' ? s.panel : null)
   const thread = target?.id
   const wide = useStore((s) => s.panelWide)
@@ -284,12 +283,12 @@ export function ConversationView({ id }: { id: string }): ReactNode {
     // In a flat DM the jump goes to the message in the timeline.
     const into = chat ? undefined : threadId
     if (into) openThread(into)
-    setJump((j) => ({ id: messageId, ...(into ? { rootId: into } : {}), n: (j?.n ?? 0) + 1 }))
+    setJump({ id: messageId, ...(into ? { rootId: into } : {}), n: Date.now() })
   }
   // Opened on a message from elsewhere (a notification, the inbox): that's the newest place to be.
   useEffect(() => {
     if (focus) setJump(null)
-  }, [focus])
+  }, [focus, chosenAt])
   const [summaryFor, setSummaryFor] = useState<string | null>(null)
   const showSummary = summaryFor === id
   const calledOnly = useStore(mentionsOnly) && conv?.kind === 'channel'
@@ -459,7 +458,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
 
         {onPostgres() && <CallCard conversationId={id} />}
         {pgChannel && <ArrivalCard conversationId={id} />}
-        <MessageList messages={timeline} replies={chat ? undefined : replies} threadOpen={chat ? undefined : thread} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump && !jump.rootId ? jump.n : undefined} />
+        <MessageList messages={timeline} replies={chat ? undefined : replies} threadOpen={chat ? undefined : thread} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump ? jump.n : chosenAt} further={further && !jump} />
         {dmAgent?.kind === 'tuca' && <GuestStart conversationId={id} />}
         {gone ? (
           <p className="composer-off muted small">{L('ui.conversation.nameWasDeletedTheConversation', { name: gone.name })}</p>
@@ -554,7 +553,8 @@ const NOBODY = new Set<string>()
 // `replies`: a timeline with threads, where each message can start one (its replies by its id).
 // `older`: there's more before the first message, loaded as the scroll gets near the top.
 // `focus` / `focusKey`: bring one message into view and flash it, and again every time the key changes
-// (pressing the same drawer row twice moves again instead of doing nothing).
+// (pressing the same drawer row twice moves again instead of doing nothing). `further`: that message is not here, and has
+// to be asked for.
 // An empty group with more than one person here (one rule, the same the field's hint and placeholder say):
 // who is in it, and that an agent acts only when called with @, its answer in a thread (in the Leve, right
 // below the message; between two people, in the conversation itself). In the Leve's words: colleagues, groups.
@@ -603,13 +603,13 @@ const MESSAGE_BATCH = 16
 const NEAR_TOP = 800
 const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id : row.key)
 
-type MessageListProps = { rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; lead?: ReactNode; threadOpen?: string }
+type MessageListProps = { rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; further?: boolean; lead?: ReactNode; threadOpen?: string }
 
 export function MessageList(props: MessageListProps): ReactNode {
   return <ConversationRows key={props.conversationId} {...props} />
 }
 
-function ConversationRows({ rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, lead, threadOpen }: MessageListProps): ReactNode {
+function ConversationRows({ rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, further, lead, threadOpen }: MessageListProps): ReactNode {
   // An answer sent from a decisions card shows on the card, not again as a message (Decisions.asShown).
   const everything = useStore((s) => messagesIn(s, conversationId)) // a list: the store compares a Map as always equal
   const messages = useMemo(() => asShown(all, cardAnswers(everything)), [all, everything])
@@ -668,16 +668,19 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   // The next frame that keeps the list on the place it went back to.
   const holding = useRef(0)
   const [looking, setLooking] = useState(!!saved)
-  const toEnd = useCallback((): void => {
-    cancelAnimationFrame(holding.current)
-    stick.current = true
-    before.current = null
-    ref.current?.scrollTo({ top: ref.current.scrollHeight })
-  }, [])
   const mine = useStore((s) => {
     const newest = messages.at(-1)
     return newest?.author.kind === 'person' && newest.author.id === s.you ? newest.id : undefined
   })
+  const lostFocus = useLost(ref, messages.length > 0)
+  const { gone: focusGone, leave: leaveFocus, looking: seeking } = useSought(ref, { conversationId, id: further ? focus : undefined, lost: lostFocus, mine, chosenAt: focusKey })
+  const toEnd = useCallback((): void => {
+    leaveFocus()
+    cancelAnimationFrame(holding.current)
+    stick.current = true
+    before.current = null
+    ref.current?.scrollTo({ top: ref.current.scrollHeight })
+  }, [leaveFocus])
   const over = useReturnOver(ref, { focus, looking, mine, name: place, toEnd })
   useLayoutEffect(() => {
     const el = ref.current
@@ -740,9 +743,10 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const received = useArrivalHere(conversationId) && lead === undefined
 
   // Opened on a message (a routine's run, say): scroll to it and flash it once. It may come a moment
-  // later, from further back. Folded into a routine's line, the line opens on it and is what flashes; it can be
-  // taller than the screen, so it brings the run into view by itself (NoNewsLine).
-  const holder = focus ? shown.find((x) => idsOf(x).includes(focus)) : undefined
+  // later, from further back, and then not to whoever went elsewhere meanwhile (sought-message.ts). Folded into a
+  // routine's line, the line opens on it and is what flashes; it can be taller than the screen, so it brings the run
+  // into view by itself (NoNewsLine).
+  const holder = focus && !focusGone ? shown.find((x) => idsOf(x).includes(focus)) : undefined
   const focusAt = holder && rowKey(holder)
   // Anchor by id, not distance from the end: arrivals must never push a row being read off the list.
   const [anchor, setAnchor] = useState(() => {
@@ -876,12 +880,12 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   }
   // Too little to scroll: the page before comes without waiting for a scroll (once per page, and after a failure when
   // it is time to ask again; with enough to scroll, the next scroll asks). Not while it looks for the place to go back
-  // to: that asks for its own, and when it is too far back nothing comes of it.
+  // to, or for the message someone came for: that asks for its own, and when it is too far back nothing comes of it.
   const tried = useRef<{ first?: string; oldest?: string; asks: number }>({ asks: 0 })
   useEffect(() => {
     const el = ref.current
     const same = tried.current.first === first && tried.current.oldest === oldest
-    if (!el || loading || (looking && !over) || (same && tried.current.asks === pageAsks)) return
+    if (!el || loading || (looking && !over) || seeking || (same && tried.current.asks === pageAsks)) return
     tried.current = { first, oldest, asks: pageAsks }
     if (!same || el.scrollHeight - el.clientHeight <= NEAR_TOP) {
       more(el)
@@ -2483,12 +2487,36 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
   const root = useStore((s) => messageById(s, rootId, conv.id))
   const offersSummary = useStore((s) => !!root && (!onPostgres() || (serves('editThreadSummary') && canReadThreadSummary(s, conv, root))))
   const replies = useStore((s) => repliesOf(s, conv.id, rootId))
-  // A thread from before what's here comes from the core; only then is it gone if it isn't there.
+  // A thread from before what's here comes from the core; only then is it gone if it isn't there. No answer doesn't say.
   const [looked, setLooked] = useState<string | null>(null)
+  const panel = useRef<HTMLElement>(null)
+  const missing = !root
+  const lost = useLost(panel, missing)
   useEffect(() => {
-    if (!root) void loadThread(rootId).finally(() => setLooked(rootId))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rootId, !root])
+    let here = true
+    const ask = async (): Promise<void> => {
+      lost.asked()
+      const came = await loadThread(rootId)
+      if (!here) {
+        return
+      }
+      lost.answered(came)
+      if (came) {
+        setLooked(rootId)
+      }
+    }
+    const askNow = (): void => {
+      if (missing) {
+        void ask()
+      }
+    }
+    const leave = lost.watch(askNow)
+    askNow()
+    return () => {
+      here = false
+      leave()
+    }
+  }, [lost, missing, rootId])
   const agents = useStore((s) => s.agents)
   const [showSummary, setShowSummary] = useState(false)
   const delegations = useStore((s) => s.delegations)
@@ -2531,7 +2559,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
   )
   const wide = useStore((s) => s.panelWide)
   return (
-    <aside className={`side-panel side-panel--thread ${wide ? 'is-wide' : ''}`}>
+    <aside ref={panel} className={`side-panel side-panel--thread ${wide ? 'is-wide' : ''}`}>
       {!wide && <PanelResize />}
       <header className="side-panel__head">
         <Icon name="thread" size={14} />

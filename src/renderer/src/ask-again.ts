@@ -15,7 +15,8 @@ export interface AskAgain {
   back: () => void;
   // The person wants it now.
   want: () => void;
-  // How to ask, until what this returns is called: nothing is asked for a screen that is gone.
+  // How to ask, until what this returns is called: nothing is asked for a screen that is gone. What is asked for from here
+  // on starts from the first wait.
   watch: (ask: () => void) => () => void;
 }
 
@@ -63,6 +64,7 @@ export const askAgain = (): AskAgain => {
     },
     watch: (how) => {
       ask = how;
+      tries = 0;
       return () => {
         ask = undefined;
         asked();

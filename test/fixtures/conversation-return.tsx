@@ -4,18 +4,21 @@
 import { createRoot } from "react-dom/client";
 
 import { ConversationView } from "../../src/renderer/src/components/Conversation";
+import { Dialogs } from "../../src/renderer/src/components/Dialogs";
 import { LeveConversation } from "../../src/renderer/src/components/leve/Chat";
 import { placeIn, placeName } from "../../src/renderer/src/reading-places";
 import { closeWithAccess } from "../../src/renderer/src/signed-out";
 import {
   getState,
   navigate,
+  openDialog,
   openThread,
   start,
   useStore,
 } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
 import { REOPEN_MOST } from "../../src/shared/reading-places";
+import { FAILED } from "../../src/shared/rpc";
 import type {
   CoreEvent,
   Params,
@@ -23,7 +26,12 @@ import type {
   Result,
   Snapshot,
 } from "../../src/shared/rpc";
-import type { Conversation, Message, Routine } from "../../src/shared/types";
+import type {
+  Conversation,
+  Message,
+  MessageHit,
+  Routine,
+} from "../../src/shared/types";
 
 import "../../src/renderer/src/styles.css";
 import "../../src/renderer/src/leve.css";
@@ -122,6 +130,18 @@ const all: Message[] = [
   ),
 ];
 
+// Replies to a message from before the last page, which come only when they are asked for.
+const OLD_ROOT = "long-20";
+all.push(
+  ...[1, 2].map((n) => ({
+    ...said("long", 20),
+    at: START + 20 * MINUTE + n,
+    id: `old-reply-${n}`,
+    text: `Old reply ${n}`,
+    threadId: OLD_ROOT,
+  }))
+);
+
 // What was deleted stays so when the page opens again.
 const GONE = "gone";
 const gone = new Set((sessionStorage.getItem(GONE) ?? "").split(","));
@@ -160,7 +180,9 @@ const snapshot = (): Snapshot => {
   const latest = here("long")
     .filter((m) => m.threadId === undefined)
     .slice(-PAGE);
-  const replies = here("long").filter((m) => m.threadId !== undefined);
+  const replies = here("long").filter(
+    (m) => m.threadId !== undefined && m.threadId !== OLD_ROOT
+  );
   return {
     agents: [
       toAgent(
@@ -204,7 +226,42 @@ const snapshot = (): Snapshot => {
   };
 };
 
+// The threads asked for, as `asks`.
+const threadAsks: string[] = [];
+const thread = (rootId: string): Message[] => {
+  threadAsks.push(rootId);
+  return here("long").filter((m) => m.id === rootId || m.threadId === rootId);
+};
+const search = (q: string): MessageHit[] =>
+  here("long")
+    .filter((m) => m.text.includes(q))
+    .map((m) => ({
+      at: m.at,
+      author: "Raven",
+      conversationId: m.conversationId,
+      messageId: m.id,
+      snippet: m.text,
+      where: "long",
+      ...(m.threadId === undefined ? {} : { threadId: m.threadId }),
+    }));
+
+// What the server says when it can't answer, and when it says no.
+class FailureError extends Error {
+  readonly code = FAILED;
+  override name = "FailureError";
+}
 let refusing = false;
+let denying = false;
+const unavailable = (list: string[]): void => {
+  if (refusing) {
+    list.push("refused");
+    throw new FailureError("The core does not answer");
+  }
+  if (denying) {
+    list.push("denied");
+    throw new Error("This conversation is not yours to read");
+  }
+};
 // What was asked for and is not answered yet: undefined when answers come at once.
 let held: (() => void)[] | undefined;
 // What of the messages that came while the conversation was closed is unread, until it is opened.
@@ -223,12 +280,18 @@ const answer = ({ method, params }: Request): unknown => {
     return snapshot();
   }
   if (method === "olderMessages") {
-    if (refusing) {
-      asks.push("refused");
-      throw new Error("The core does not answer");
-    }
+    unavailable(asks);
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what this method is asked with (src/shared/rpc.ts)
     return olderMessages(params as Params<"olderMessages">);
+  }
+  if (method === "threadMessages") {
+    unavailable(threadAsks);
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as above
+    return thread((params as Params<"threadMessages">).rootId);
+  }
+  if (method === "searchMessages") {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as above
+    return search((params as Params<"searchMessages">).q);
   }
   if (method === "markRead" && isShown("long")) {
     unread = 0;
@@ -240,7 +303,11 @@ const respond = (data: Request): void => {
   try {
     port2.postMessage({ id: data.id, result: answer(data) });
   } catch (error) {
-    port2.postMessage({ error: String(error), id: data.id });
+    port2.postMessage({
+      error: String(error),
+      id: data.id,
+      ...(error instanceof FailureError ? { code: error.code } : {}),
+    });
   }
 };
 port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
@@ -296,6 +363,10 @@ const talk = {
     tellUnread();
   },
   asks,
+  // The server says no to what is asked for further back.
+  deny: (on: boolean): void => {
+    denying = on;
+  },
   // Until told to answer, what is asked for further back takes its time.
   hold: (): void => {
     held = [];
@@ -320,9 +391,10 @@ const talk = {
   open: (id: string, message?: string): void => {
     navigate({ id, kind: "conversation", message });
   },
-  thread: (id: string): void => {
-    openThread(id);
+  thread: (id: string, message?: string): void => {
+    openThread(id, message);
   },
+  threadAsks,
   // Up a bit at a time, as a person goes, until 10 px of this message are above the top of the screen.
   readUpTo: async (id: string): Promise<void> => {
     let left = -400;
@@ -383,6 +455,9 @@ const talk = {
       type: "messages_removed",
     });
   },
+  search: (): void => {
+    openDialog({ kind: "search" });
+  },
   shown: (): string | undefined => {
     const { view } = getState();
     return view?.kind === "conversation" ? view.id : undefined;
@@ -427,16 +502,20 @@ const Screen = () => {
   const id = useStore((s) =>
     s.view?.kind === "conversation" ? s.view.id : undefined
   );
+  const focus = useStore((s) =>
+    s.view?.kind === "conversation" ? s.view.message : undefined
+  );
   if (id === undefined) {
     return null;
   }
   return (
     <div style={{ display: "flex", height: "100vh" }}>
       {leve ? (
-        <LeveConversation key={id} id={id} />
+        <LeveConversation key={id} id={id} focus={focus} />
       ) : (
         <ConversationView key={id} id={id} />
       )}
+      <Dialogs />
     </div>
   );
 };

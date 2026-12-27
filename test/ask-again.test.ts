@@ -95,6 +95,18 @@ describe("asking again for what got no answer", () => {
     expect(ask).toHaveBeenCalledOnce();
   });
 
+  it("starts from the first wait again for what is asked for next", () => {
+    const { again, leave } = unanswered();
+    vi.advanceTimersByTime(3_600_000);
+    leave();
+    const ask = vi.fn<() => void>();
+    again.watch(ask);
+    again.asked();
+    again.answered(false);
+    vi.advanceTimersByTime(1000);
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
   it("starts from the first wait for one that the drop that just ended took", () => {
     const { again, times } = unanswered();
     vi.advanceTimersByTime(3_600_000);
