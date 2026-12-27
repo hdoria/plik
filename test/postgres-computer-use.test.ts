@@ -387,6 +387,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query("DELETE FROM runners");
       await sql.query("DELETE FROM computer_access");
       await sql.query("DELETE FROM agent_pause");
+      // An installation has only so many of them.
+      await sql.query(
+        "UPDATE agents SET archived_at = $1 WHERE archived_at IS NULL",
+        [Date.now()]
+      );
       await pool.end();
     });
 
@@ -1409,6 +1414,52 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     }, 60_000);
 
+    // A spreadsheet sent before, without words for anybody.
+    const sentBefore = async (d: Awaited<ReturnType<typeof desk>>) => {
+      await d.send({ files: [csv], text: "" });
+      const { rows } = await sql.query<{ id: string }>(
+        `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
+          WHERE m.conversation_id = $1`,
+        [d.dm.id]
+      );
+      return {
+        chosenFiles: rows.map(({ id }) => id),
+        shareFilesWith: [d.agent.id],
+      };
+    };
+
+    it("puts a file of an earlier message on it once the person chose it", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const chosen = await sentBefore(d);
+      const read = runs("cat /work/sales (2).csv");
+      await d.ask([read, say("Added up")], { ...chosen, ...withSheet });
+      expect(s.sent[0]).toContain(
+        String.raw`[Its files are on your computer: \"/work/sales.csv\"]\n[Files of earlier messages here, which came along with this one and are on your computer: \"/work/sales (2).csv\"]`
+      );
+      expect(s.sent[1]).toContain("Fictional;1234");
+      await ended(box);
+
+      // The next message has none of them.
+      s.sent.length = 0;
+      await d.ask([read, say("Gone")]);
+      expect(s.sent[0]).toContain("can't open: 1 CSV file]");
+      expect(s.sent[1]).not.toContain("Fictional;1234");
+    }, 60_000);
+
+    it("says that something from outside was read once a file was chosen, now or before", async () => {
+      await connected();
+      const s = await server();
+      const d = await asking(s, { computer: true });
+      const chosen = await sentBefore(d);
+      const own = await d.ask([d.propose], chosen);
+      expect(cameBefore(own)).toStrictEqual(READ_ONE);
+      expect(offers(s.sent[0], TOOL_SPECS.remember)).toBeFalsy();
+      const next = await d.ask([d.propose], { text: "Again" });
+      expect(cameBefore(next)).toStrictEqual(READ_ONE);
+    }, 60_000);
+
     it("tells what only its computer got from what went to the model", async () => {
       await connected();
       const s = await server();
@@ -1698,6 +1749,36 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         undefined,
       ]);
     }, 90_000);
+
+    it("has the files the person chose there again", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const chosen = await sentBefore(d);
+      const asked = await d.ask([asksNetwork], chosen);
+      await ended(box);
+      s.sent.length = 0;
+      s.steps.push(runs("cat /work/sales.csv"), say("Added up"));
+      await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+      await s.settle();
+      expect(box?.network).toBeTruthy();
+      expect(s.sent[1]).toContain("Fictional;1234");
+      await ended(box);
+
+      // Another attempt at it, once it failed, has none.
+      await sql.query(
+        `UPDATE agent_replies SET status = 'failed', reason = 'unavailable' WHERE uses_network AND requested_by = $1`,
+        [d.person.id]
+      );
+      s.sent.length = 0;
+      s.steps.push(say("Send it again"));
+      const again = await d.reply();
+      await s.replies.retry(d.person.id, again?.id ?? "");
+      await s.settle();
+      expect(s.sent[0]).toContain("can't open: 1 CSV file]");
+      expect(s.sent[0]).not.toContain("came along with");
+    }, 60_000);
 
     it("gives the files again only to the agent the person allowed, though another took its name before the approval", async () => {
       await withNetwork();

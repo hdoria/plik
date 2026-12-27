@@ -89,7 +89,8 @@ import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { asReacted, forgetReactions, noteReactions, withReactions } from './reacted-messages'
 import { asChanged, forgetChanged, noteChanged } from './changed-messages'
-import { FILES_OTHER_AGENTS } from '../../shared/agent-files'
+import { FILES_CHOSEN, FILES_OTHER_AGENTS } from '../../shared/agent-files'
+import type { ChosenLeave } from './conversation-files'
 import type { FilesLeave } from './files-choice'
 import { newsOf } from './reread'
 import { call, connect, disconnect } from './rpc'
@@ -2497,8 +2498,9 @@ let openNext: { conversationId: string; until: number } | null = null
 // of them have a computer; left out, they go to nobody. It hears when the server refuses because the message calls
 // another agent, and who answers here is read again. `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
 // request alone; apart from `leave`, and left out when not given. `searchWeb`: on PostgreSQL, those of the agents it
-// calls that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md).
-export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), leave?: FilesLeave, sharePersonalDocs = false, searchWeb = false): Promise<boolean> => {
+// calls that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md). `chosen`: files already in
+// the conversation that the person lets those agents open with this message.
+export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), leave?: FilesLeave, sharePersonalDocs = false, searchWeb = false, chosen?: ChosenLeave): Promise<boolean> => {
   if (!(text.trim() || images.length || files.length)) return false
   const conv = state.conversations.find((c) => c.id === conversationId)
   // A stored solo choice survives a join. Don't open an empty thread for ordinary
@@ -2508,15 +2510,19 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
   try {
-    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(leave === undefined ? {} : { shareFiles: true, shareFilesWith: [...leave.to] }), ...(leave?.any === true ? { shareAnyFile: true } : {}), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
+    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(leave === undefined ? {} : { shareFiles: true, shareFilesWith: [...leave.to] }), ...(leave?.any === true ? { shareAnyFile: true } : {}), ...(chosen === undefined ? {} : { chosenFiles: [...chosen.files], shareFilesWith: [...chosen.to] }), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
     sentTyped(conversationId, threadId)
     return true
   } catch (e) {
     if (openNext === opening) openNext = null
-    if (e instanceof Refused && e.code === FILES_OTHER_AGENTS) {
-      void readTeam()
+    const again = e instanceof Refused && e.code === FILES_OTHER_AGENTS
+    if (e instanceof Refused && (again || e.code === FILES_CHOSEN)) {
+      if (again) {
+        void readTeam()
+      }
+      const heard = [again && leave?.refused(e.message), chosen?.refused(e.message, again)]
       // The server's words already say that it wasn't sent.
-      if (leave?.refused(e.message) !== true) {
+      if (!heard.includes(true)) {
         toast(e.message)
       }
       return false

@@ -129,9 +129,12 @@ export interface Api {
   // with the code FILES_OTHER_AGENTS. Left out by clients from before it, whose files go to whoever the message calls.
   // shareAnyFile, with it: every other file too, to the computer of each of them (docs/agent-computers.md), or as text
   // the server reads, from Word files, spreadsheets, CSV and text, to one without a computer
+  // chosenFiles: on PostgreSQL, files already in this conversation, or in this thread, that those agents read with this
+  // message alone, by the ids of their Artifact, whoever sent them. Always with shareFilesWith, and with or without
+  // shareFiles, which is only for the files of the message itself (src/core/postgres/chosen-files.ts)
   // searchWeb: those of them that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md); off
   // unless asked, each message, since what is on the conversation may then be in the words that go out.
-  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; chosenFiles?: string[]; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
   // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.

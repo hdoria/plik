@@ -6,6 +6,11 @@ import type { PoolClient } from "pg";
 import type { Conversation } from "../../shared/types";
 import { historyLimit } from "./opening";
 
+// Of someone in a closed channel (`cp`), whether they came in before a message
+// there (`m`) was written.
+export const READS_MESSAGE =
+  "(m.at >= cp.joined_at AND CASE WHEN cp.joined_after_seq IS NULL THEN m.at > cp.joined_at ELSE m.seq > cp.joined_after_seq END)";
+
 export async function everyReaderSees(
   c: PoolClient,
   conversation: Conversation,
@@ -20,7 +25,7 @@ export async function everyReaderSees(
         AND NOT EXISTS (
           SELECT 1 FROM conversation_people cp JOIN people p ON p.id = cp.person_id
            WHERE $4::boolean AND cp.conversation_id = m.conversation_id AND NOT cp.kept_access AND p.removed_at IS NULL
-             AND NOT (m.at >= cp.joined_at AND CASE WHEN cp.joined_after_seq IS NULL THEN m.at > cp.joined_at ELSE m.seq > cp.joined_after_seq END))`,
+             AND NOT ${READS_MESSAGE})`,
     [
       messageId,
       conversation.id,

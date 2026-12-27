@@ -9258,7 +9258,7 @@
   },
   "src/core/postgres/agent-replies.ts": {
     "class-methods-use-this": {
-      "count": 2
+      "count": 1
     },
     "complexity": {
       "count": 4
@@ -9318,7 +9318,7 @@
       "count": 7
     },
     "typescript/strict-boolean-expressions": {
-      "count": 28
+      "count": 27
     },
     "unicorn/no-await-expression-member": {
       "count": 12
