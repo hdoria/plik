@@ -32,6 +32,7 @@ import { htmlPage, usedPage } from "../src/server/pair-http";
 import { noAccessPage, PAGE_CSP } from "../src/server/people";
 import { signInDoorPage, signInPost } from "../src/server/sign-in-http";
 import { TAB_TEXTS } from "../src/shared/tab-texts";
+import { firstNavigation } from "./helpers/first-navigation";
 
 const TEXTS = Object.values(TAB_TEXTS);
 const WRITTEN = Object.fromEntries(TEXTS.map((key) => [key, `Ana's ${key}`]));
@@ -230,7 +231,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
     async function reloadedSignedOut(at = "/"): Promise<Page> {
       here = { name: "Ana" };
       const page = await opened();
-      await page.goto(origin);
+      await firstNavigation(page, origin);
       here = undefined;
       await (at === "/" ? page.reload() : page.goto(origin + at));
       return page;
@@ -267,7 +268,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       async (at) => {
         here = { name: "Ana" };
         const page = await opened();
-        await page.goto(origin);
+        await firstNavigation(page, origin);
         await page.goto(origin + at);
         await expect(kept(page)).resolves.toStrictEqual({
           ...WRITTEN,
@@ -300,9 +301,9 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
           });
         }
       });
-      await closed.goto(origin);
+      await firstNavigation(closed, origin);
       const still = await opened({ javaScriptEnabled: false });
-      await still.goto(origin);
+      await firstNavigation(still, origin);
       for (const page of [closed, still]) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
         await page.locator("#email").fill("ana@example.com");
