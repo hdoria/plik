@@ -1,0 +1,161 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import type { Http, HttpRequest, HttpResponse, HttpStream } from '../Http'
+import { LineWait } from '../LineWait'
+import { Channel, Link } from '../Link'
+import { obj, parseJSON, plain } from '../Models'
+import type { Incoming } from '../Wire'
+
+describe('how long a line that ended waits', () => {
+  test('one that lasted as long as the last wait starts over from the shortest', () => {
+    const wait = new LineWait()
+    expect([1, 2, 3, 4].map(() => wait.after(20, false))).toEqual([1, 1, 1, 1])
+    // Down for a while, then one that lasts: the waits of before are not held against it.
+    expect([1, 2, 3, 4, 5, 6].map(() => wait.after(null, false))).toEqual([2, 4, 8, 15, 15, 15])
+    expect(wait.after(15, false)).toBe(1)
+  })
+
+  test('one that ended early waits, more each time, with an error or without', () => {
+    for (const closed of [true, false]) {
+      const wait = new LineWait()
+      expect([1, 2, 3, 4, 5, 6].map(() => wait.after(0.1, closed))).toEqual([1, 2, 4, 8, 15, 15])
+      expect(wait.after(14.9, closed)).toBe(15)
+    }
+  })
+
+  test('one that lasted and was closed by the server is tried again at once', () => {
+    const wait = new LineWait()
+    expect([wait.after(1, true), wait.after(60, true)]).toEqual([0, 0])
+    // The next one has to last too.
+    expect([wait.after(0.9, true), wait.after(0.9, true), wait.after(2, true)]).toEqual([1, 2, 0])
+  })
+
+  test('one that never said hello is no line, whatever ended it', () => {
+    const wait = new LineWait()
+    expect([wait.after(null, true), wait.after(null, false), wait.after(null, true)]).toEqual([1, 2, 4])
+  })
+})
+
+/** How the next lines go: how long after opening each ends, and how. `null`: it says no hello. */
+interface Plan {
+  readonly lasts: number
+  readonly closed?: boolean
+  readonly hello?: boolean
+  readonly status?: number
+}
+
+/** A server on the test's clock, by what reaches it. */
+class Scripted implements Http {
+  /** When each attempt came, in seconds. */
+  readonly tries: number[] = []
+  /** When each line ended, in seconds. */
+  readonly ends: number[] = []
+  /** (line, method) of each request. */
+  readonly asked: [string, string][] = []
+  /** What a request gets: 204, 410, or nothing at all. */
+  taken: number | null = 204
+  private lines = 0
+
+  constructor(private readonly plan: (line: number) => Plan) {}
+
+  async stream(): Promise<HttpStream> {
+    this.lines += 1
+    const name = `c${this.lines}`
+    const { lasts, closed = false, hello = true, status = 200 } = this.plan(this.lines)
+    this.tries.push(seconds())
+    let said = !hello
+    return {
+      status,
+      read: () => {
+        if (!said) {
+          said = true
+          return Promise.resolve(`event: hello\ndata: ${name}\n\n`)
+        }
+        return new Promise((resolve, reject) => {
+          setTimeout(() => {
+            this.ends.push(seconds())
+            if (closed) resolve(null)
+            else reject(new Error('the line fell'))
+          }, lasts * 1000)
+        })
+      },
+      close: () => {},
+    }
+  }
+
+  async request(asked: HttpRequest): Promise<HttpResponse> {
+    this.asked.push([asked.url.split('c=')[1] ?? '', plain(obj(parseJSON(String(asked.body)))?.method) ?? ''])
+    if (this.taken === null) await new Promise(() => {})
+    return { status: this.taken ?? 0, text: '', bytes: new Uint8Array() }
+  }
+
+  /** From each end to the attempt after it, in seconds. */
+  get waits(): number[] {
+    return this.ends.flatMap((end, i) => (i + 1 < this.tries.length ? [Math.round((this.tries[i + 1] - end) * 10) / 10] : []))
+  }
+}
+
+const seconds = (): number => performance.now() / 1000
+
+describe('the line on the clock', () => {
+  const lines: Channel<Incoming>[] = []
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    for (const line of lines.splice(0)) line.cancel()
+    vi.useRealTimers()
+  })
+
+  const opened = (plan: (line: number) => Plan, pin: string | null = null) => {
+    const server = new Scripted(plan)
+    const link = new Link('http://tucano.test', 'k', pin, Link.OPENING, server)
+    const line = link.incoming()
+    lines.push(line)
+    const heard: string[] = []
+    void (async () => {
+      for await (const i of line) heard.push(i.kind === 'notify' ? i.body : i.kind)
+    })()
+    return { server, link, heard }
+  }
+  const pass = (s: number) => vi.advanceTimersByTimeAsync(s * 1000)
+
+  test('falling again and again with a good line in between, the wait does not grow', async () => {
+    const { server } = opened(() => ({ lasts: 20 }))
+    await pass(130)
+    expect(server.waits).toEqual([1, 1, 1, 1, 1, 1])
+  })
+
+  test('after a while with no server, the first good line puts the wait back', async () => {
+    const { server } = opened((n) => (n > 1 && n < 7 ? { lasts: 0, hello: false } : { lasts: 20 }))
+    await pass(130)
+    expect(server.waits.slice(0, 7)).toEqual([1, 2, 4, 8, 15, 15, 1])
+  })
+
+  test.each([
+    ['with a hello, no error', { lasts: 0.1, closed: true }],
+    ['with a hello, an error', { lasts: 0.1 }],
+    ['with no hello, no error', { lasts: 0.1, closed: true, hello: false }],
+    ['with no hello for long, no error', { lasts: 30, closed: true, hello: false }],
+    ['with no hello, an error', { lasts: 0.1, hello: false }],
+  ])('a server that takes the line and ends it is tried less and less: %s', async (_, plan) => {
+    const { server, heard } = opened(() => plan)
+    await pass(240)
+    expect(server.waits.slice(0, 6)).toEqual([1, 2, 4, 8, 15, 15])
+    expect(heard).toContain('down') // the app says that it has no line meanwhile
+  })
+
+  test('a server that restarts once after a good line is back as soon as before', async () => {
+    // Closed as it stops, then not there for two attempts.
+    const { server, heard } = opened((n) => (n === 1 ? { lasts: 3600, closed: true } : n < 4 ? { lasts: 0, hello: false } : { lasts: 3600 }))
+    await pass(3610)
+    expect(server.waits).toEqual([0, 1, 2])
+    expect(heard).toEqual(['hello', 'down', 'down', 'hello'])
+  })
+
+  test('what a key no longer taken waits stays as it was, and so does the wait after it', async () => {
+    const { server, heard } = opened((n) => (n === 1 || n > 3 ? { lasts: 0, hello: false } : { lasts: 0, status: 401 }))
+    await pass(65)
+    expect(server.tries.slice(0, 5).map((t) => Math.round(t - server.tries[0]))).toEqual([0, 1, 31, 61, 63])
+    expect(heard).toEqual(['down', 'signed-out', 'signed-out', 'down', 'down'])
+  })
+})

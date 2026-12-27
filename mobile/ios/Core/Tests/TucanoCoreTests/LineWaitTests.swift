@@ -1,0 +1,198 @@
+import Foundation
+import Network
+import Testing
+@testable import TucanoCore
+
+/// How the next line goes: how long after its opening it ends, and how. `hello`: false says none.
+struct LinePlan: Sendable {
+    var lasts: TimeInterval
+    var closed = false
+    var hello = true
+    var status = 200
+}
+
+/// A server whose lines go as planned, by what reaches it.
+final class Planned: @unchecked Sendable {
+    private let listener: NWListener
+    private let plan: @Sendable (Int) -> LinePlan
+    private let lock = NSLock()
+    private var opened: [Date] = []
+    private var ended: [Date] = []
+    private var requests: [String] = []
+    private var status = 204
+    /// Each line asked for, when it was.
+    var tries: [Date] { lock.withLock { opened } }
+    /// From each end to the attempt after it.
+    var waits: [TimeInterval] { lock.withLock { zip(ended, opened.dropFirst()).map { $1.timeIntervalSince($0) } } }
+    /// The body of each request, and the line it named before it ("c1 {…}").
+    var asked: [String] { lock.withLock { requests } }
+    /// What the next requests get: 204, 410, or 0 for nothing at all.
+    func answers(_ now: Int) { lock.withLock { status = now } }
+
+    init(_ plan: @escaping @Sendable (Int) -> LinePlan) throws {
+        self.plan = plan
+        listener = try NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { [weak self] c in
+            c.start(queue: .global())
+            self?.take(c, Data())
+        }
+    }
+
+    private func take(_ c: NWConnection, _ before: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, error in
+            guard let self, let data, error == nil else { return }
+            let all = before + data
+            let text = String(decoding: all, as: UTF8.self)
+            guard let end = text.range(of: "\r\n\r\n") else { return self.take(c, all) }
+            if text.hasPrefix("GET") { return self.line(c) }
+            let head = text.lowercased()
+            let length = head.range(of: #"content-length: \d+"#, options: .regularExpression).flatMap { Int(head[$0].dropFirst(16)) } ?? 0
+            guard text[end.upperBound...].utf8.count >= length else { return self.take(c, all) }
+            let named = text.range(of: #"c=\w+"#, options: .regularExpression).map { String(text[$0].dropFirst(2)) } ?? ""
+            let status = self.lock.withLock {
+                self.requests.append("\(named) \(text[end.upperBound...])")
+                return self.status
+            }
+            guard status != 0 else { return }
+            c.send(content: Data("HTTP/1.1 \(status) Said\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in c.cancel() })
+        }
+    }
+
+    private func line(_ c: NWConnection) {
+        let n = lock.withLock { opened.append(Date()); return opened.count }
+        let plan = plan(n)
+        // A body shorter than it said is an error; one with no length ends when the connection does.
+        let length = plan.closed ? "" : "Content-Length: 1000000\r\n"
+        let hello = plan.hello ? "event: hello\ndata: c\(n)\n\n" : ": \n\n"
+        c.send(content: Data("HTTP/1.1 \(plan.status) Said\r\nContent-Type: text/event-stream\r\n\(length)Connection: close\r\n\r\n\(hello)".utf8), completion: .contentProcessed { _ in })
+        DispatchQueue.global().asyncAfter(deadline: .now() + plan.lasts) { [weak self] in
+            self?.lock.withLock { self?.ended.append(Date()) }
+            c.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in c.cancel() })
+        }
+    }
+
+    func start() async throws -> URL {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<URL, Error>) in
+            listener.stateUpdateHandler = { [listener] state in
+                switch state {
+                case .ready: done.resume(returning: URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")!)
+                case .failed(let e): done.resume(throwing: e)
+                default: break
+                }
+            }
+            listener.start(queue: .global())
+        }
+    }
+
+    func stop() { listener.cancel() }
+}
+
+/// The waits a line asked for, without waiting them. After `enough`, it asks for no more.
+private actor Asked {
+    private(set) var waits: [TimeInterval] = []
+    private let enough: Int
+    init(enough: Int) { self.enough = enough }
+    func rest(_ seconds: TimeInterval) async {
+        waits.append(seconds)
+        if waits.count >= enough { try? await Task.sleep(nanoseconds: 60_000_000_000) }
+    }
+}
+
+/// What came down a line, by its kind.
+private actor Heard {
+    private(set) var kinds: [String] = []
+    func take(_ incoming: Incoming) {
+        switch incoming {
+        case .hello: kinds.append("hello")
+        case .down: kinds.append("down")
+        case .notify(_, let body, _): kinds.append(body)
+        default: break
+        }
+    }
+}
+
+@Suite("How long a line that ended waits")
+struct LineWaitTests {
+    private func waits(_ wait: inout LineWait, _ times: Int, lasted: TimeInterval?, closed: Bool) -> [TimeInterval] {
+        (0..<times).map { _ in wait.after(lasted: lasted, closed: closed) }
+    }
+
+    @Test("one that lasted as long as the last wait starts over from the shortest")
+    func lasted() {
+        var wait = LineWait()
+        #expect(waits(&wait, 4, lasted: 20, closed: false) == [1, 1, 1, 1])
+        // Down for a while, then one that lasts: the waits of before are not held against it.
+        #expect(waits(&wait, 6, lasted: nil, closed: false) == [2, 4, 8, 15, 15, 15])
+        #expect(wait.after(lasted: 15, closed: false) == 1)
+    }
+
+    @Test("one that ended early waits, more each time, with an error or without", arguments: [true, false])
+    func early(closed: Bool) {
+        var wait = LineWait()
+        #expect(waits(&wait, 6, lasted: 0.1, closed: closed) == [1, 2, 4, 8, 15, 15])
+        #expect(wait.after(lasted: 14.9, closed: closed) == 15)
+    }
+
+    @Test("one that lasted and was closed by the server is tried again at once")
+    func closed() {
+        var wait = LineWait()
+        #expect([wait.after(lasted: 1, closed: true), wait.after(lasted: 60, closed: true)] == [0, 0])
+        // The next one has to last too.
+        #expect([wait.after(lasted: 0.9, closed: true), wait.after(lasted: 0.9, closed: true), wait.after(lasted: 2, closed: true)] == [1, 2, 0])
+    }
+
+    @Test("one that never said hello is no line, whatever ended it")
+    func noHello() {
+        var wait = LineWait()
+        #expect([wait.after(lasted: nil, closed: true), wait.after(lasted: nil, closed: false), wait.after(lasted: nil, closed: true)] == [1, 2, 4])
+    }
+
+    /// What the line waited and said, until it waited `times`.
+    private func followed(_ times: Int, _ wait: LineWait = LineWait(), _ plan: @escaping @Sendable (Int) -> LinePlan) async throws -> (waits: [TimeInterval], heard: [String], tries: Int) {
+        let server = try Planned(plan)
+        defer { server.stop() }
+        let asked = Asked(enough: times), said = Heard()
+        let link = Link(origin: try await server.start(), token: "k", wait: wait, rest: { await asked.rest($0) })
+        let incoming = await link.incoming()
+        let reading = Task { for await i in incoming { await said.take(i) } }
+        for _ in 0..<3000 where await asked.waits.count < times { try await Task.sleep(nanoseconds: 10_000_000) }
+        let result = (await asked.waits, await said.kinds, server.tries.count)
+        reading.cancel()
+        await link.stop()
+        return result
+    }
+
+    @Test("falling again and again with a good line in between, the wait does not grow")
+    func falls() async throws {
+        let waits = try await followed(4, LineWait(shortest: 0.2, longest: 3)) { _ in LinePlan(lasts: 1) }.waits
+        #expect(waits == [0.2, 0.2, 0.2, 0.2])
+    }
+
+    @Test("a server that takes the line and ends it is tried less and less", arguments: [
+        LinePlan(lasts: 0, closed: true), LinePlan(lasts: 0), LinePlan(lasts: 0, closed: true, hello: false),
+        LinePlan(lasts: 1.2, closed: true, hello: false), LinePlan(lasts: 0, hello: false),
+    ])
+    func endsEarly(plan: LinePlan) async throws {
+        let (waits, heard, _) = try await followed(6) { _ in plan }
+        #expect(waits == [1, 2, 4, 8, 15, 15])
+        #expect(heard.contains("down")) // the app says that it has no line meanwhile
+    }
+
+    @Test("a server that restarts once after a good line is back as soon as before")
+    func restarts() async throws {
+        // Closed as it stops, then not there for two attempts.
+        let (waits, heard, tries) = try await followed(3, LineWait(shortest: 0.2, longest: 3)) { n in
+            n == 1 ? LinePlan(lasts: 1, closed: true) : n < 4 ? LinePlan(lasts: 0, hello: false) : LinePlan(lasts: 1)
+        }
+        #expect(waits == [0.2, 0.4, 0.2])
+        #expect(tries == 4) // the second one at once
+        #expect(heard.prefix(4) == ["hello", "down", "down", "hello"])
+    }
+
+    @Test("what a key no longer taken waits stays as it was, and so does the wait after it")
+    func signedOut() async throws {
+        let (waits, heard, _) = try await followed(4) { n in n == 1 || n > 3 ? LinePlan(lasts: 0, hello: false) : LinePlan(lasts: 0, status: 401) }
+        #expect(waits == [1, 30, 30, 2])
+        #expect(heard.prefix(3) == ["down", "signed-out", "signed-out"])
+    }
+}

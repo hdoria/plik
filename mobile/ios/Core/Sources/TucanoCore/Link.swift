@@ -17,6 +17,7 @@ public actor Link {
     private var waiting: [Int: CheckedContinuation<JSON?, Error>] = [:]
     private var stream: Task<Void, Never>?
     private var heard = Date()
+    private var helloAt: ContinuousClock.Instant? // since when this line is good; nil: it said no hello yet
     private var movedAt = Date.distantPast // a piece of a large answer came down: whatever else is asked comes behind it
     private var waitedAt = Date.distantPast // the server said that this line's snapshot waits its turn there
     private var continuation: AsyncStream<Incoming>.Continuation?
@@ -25,10 +26,13 @@ public actor Link {
     private var served: Served? // what the server answers, by the last state this line brought; nil: none came yet
 
     /// pin: the certificate's fingerprint, for a computer at home (Pin); nil for a server with a real certificate.
-    public init(origin: URL, token: String, pin: String? = nil, opening: TimeInterval = Link.OPENING, answer: TimeInterval = Link.ANSWER) {
+    public init(origin: URL, token: String, pin: String? = nil, opening: TimeInterval = Link.OPENING, answer: TimeInterval = Link.ANSWER,
+                wait: LineWait = LineWait(), rest: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) {
         self.origin = origin
         patience = answer
         self.opening = opening
+        self.wait = wait
+        self.rest = rest
         self.token = token
         home = pin != nil
         let config = URLSessionConfiguration.default
@@ -99,7 +103,7 @@ public actor Link {
     }
 
     private func run(_ g: Int) async {
-        var wait: UInt64 = 1
+        var wait = self.wait
         while !Task.isCancelled && g == generation {
             // A computer at home that hasn't answered in a few seconds is out of reach (another
             // Wi-Fi, asleep): said, so the app shows it, while this attempt goes on.
@@ -107,20 +111,20 @@ public actor Link {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
                 if !Task.isCancelled { await self?.stillConnecting() }
             } : nil
-            do {
-                try await listen()
-                slow?.cancel()
-                wait = 1
-            } catch Failure.signedOut {
-                slow?.cancel()
+            helloAt = nil
+            var signedOut = false, closed = false
+            do { try await listen(); closed = true } catch Failure.signedOut { signedOut = true } catch {}
+            slow?.cancel()
+            if signedOut {
                 continuation?.yield(.notify(title: "", body: "signed-out", conversationId: nil))
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
-            } catch {
-                slow?.cancel()
-                // Said, so the app stops showing "connecting" to a server it can't reach.
-                if !Task.isCancelled { continuation?.yield(.down) }
-                try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
-                wait = min(wait * 2, 15)
+                await rest(30)
+            } else {
+                let pause = wait.after(lasted: helloAt.map { $0.duration(to: .now) / .seconds(1) }, closed: closed)
+                if pause > 0 {
+                    // Said, so the app stops showing "connecting" to a server it can't reach.
+                    if !Task.isCancelled { continuation?.yield(.down) }
+                    await rest(pause)
+                }
             }
             guard g == generation else { return }
             client = nil
@@ -173,6 +177,7 @@ public actor Link {
             switch incoming {
             case .hello(let id):
                 client = id
+                helloAt = .now
                 served = nil // it may be another version by now
             case .response(let id, let result, let error, let code):
                 if let c = waiting.removeValue(forKey: id) { error.map { c.resume(throwing: Failure.refused($0, code: code)) } ?? c.resume(returning: result) }
@@ -206,6 +211,8 @@ public actor Link {
     }
     public static let OPENING: TimeInterval = 15
     private let opening: TimeInterval
+    private let wait: LineWait
+    private let rest: @Sendable (TimeInterval) async -> Void // waits this many seconds: the tests have their own
     /// How long a call waits for its answer while nothing says it is on its way.
     public static let ANSWER: TimeInterval = 60
     private let patience: TimeInterval

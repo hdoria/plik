@@ -2,6 +2,7 @@ import { type Http, type HttpBody, type HttpStream, Http as HttpDefault, queryCo
 import { CancellationError, delay, L } from './L'
 import { type SignInEnd, SignInReturn } from './Connections'
 import { type DecodableLike, type JSON, at, decoder, encodeJSON, obj, parseJSON, plain } from './Models'
+import { LineWait } from './LineWait'
 import { Pairing } from './Pairing'
 import { Pin } from './Pin'
 import { Served } from './Served'
@@ -53,6 +54,8 @@ export class Link {
   private readonly waiting = new Map<number, Deferred<JSON | null>>()
   private stream: AbortController | null = null
   private heard = now()
+  /** Since when this line is good. Null: it said no hello yet. */
+  private helloAt: number | null = null
   /** When a piece of a large answer last came down. Whatever else is asked comes behind it. */
   private movedAt = -Infinity
   /** When the server last said that this line's snapshot waits its turn there. */
@@ -174,26 +177,32 @@ export class Link {
   }
 
   private async run(g: number, signal: AbortSignal): Promise<void> {
-    let wait = 1
+    const wait = new LineWait()
     while (!signal.aborted && this.current(g)) {
       // A computer at home that hasn't answered in a few seconds is out of reach (another
       // Wi-Fi, asleep): said, so the app shows it, while this attempt goes on.
       const slow = this.home ? setTimeout(() => this.stillConnecting(g), 10_000) : null
+      this.helloAt = null
+      let signedOut = false
+      let closed = false
       try {
         await this.listen(g, signal)
-        if (slow !== null) clearTimeout(slow)
-        wait = 1
+        closed = true
       } catch (e) {
-        if (slow !== null) clearTimeout(slow)
         if (signal.aborted || e instanceof CancellationError) return
-        if (e instanceof Link.Failure.SignedOut) {
-          this.send(g, { kind: 'notify', title: '', body: 'signed-out', conversationId: null })
-          await delay(30_000, signal)
-        } else {
+        signedOut = e instanceof Link.Failure.SignedOut
+      } finally {
+        if (slow !== null) clearTimeout(slow)
+      }
+      if (signedOut) {
+        this.send(g, { kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+        await delay(30_000, signal)
+      } else {
+        const pause = wait.after(this.helloAt === null ? null : (now() - this.helloAt) / 1000, closed)
+        if (pause > 0) {
           // Said, so the app stops showing "connecting" to a server it can't reach.
           this.send(g, { kind: 'down' })
-          await delay(wait * 1000, signal)
-          wait = Math.min(wait * 2, 15)
+          await delay(pause * 1000, signal)
         }
       }
       if (g !== this.generation) return
@@ -272,6 +281,7 @@ export class Link {
       switch (incoming.kind) {
         case 'hello':
           this.client = incoming.client
+          this.helloAt = now()
           this.served = null // it may be another version by now
           this.channel?.trySend(incoming)
           break
