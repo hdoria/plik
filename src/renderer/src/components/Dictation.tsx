@@ -1,5 +1,6 @@
 // Shared by the message composer and the question card. Neither needs to load the other.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { PointerEvent, ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { cancelTranscribe, transcribe, useStore, voiceStatus } from '../store'
 import { canRecord, NoSound, record, type Recording } from '../voice'
@@ -162,7 +163,8 @@ export function useDictation(insert: (text: string) => void, setNote: (note: str
 }
 
 // `clock={false}`: where the button sits inside a field, the time goes elsewhere (the decisions card's footer).
-export function VoiceButton({ controls, state, clock = true }: { controls: DictationControls; state: DictationState; clock?: boolean }): ReactNode {
+// `ignores`: a press that would start a recording and wasn't meant for it.
+export function VoiceButton({ controls, state, clock = true, ignores }: { controls: DictationControls; state: DictationState; clock?: boolean; ignores?: (e: PointerEvent) => boolean }): ReactNode {
   const platform = useStore((s) => s.platform)
   const hidden = useStore((s) => !!s.settings.voice?.hidden)
   const status = useVoice()
@@ -208,6 +210,9 @@ export function VoiceButton({ controls, state, clock = true }: { controls: Dicta
         aria-pressed={on}
         title={on ? L('ui.conversation.clickToFinishEscCancels') : L('ui.conversation.clickToSpeakAndAgainToFinish', { platform })}
         onPointerDown={(e) => {
+          if (state === 'idle' && ignores?.(e) === true) {
+            return
+          }
           e.currentTarget.setPointerCapture(e.pointerId)
           controls.press()
         }}

@@ -15,6 +15,8 @@ import { Icon } from './ui'
 import { RecordingClock, useDictation, VoiceButton } from './Dictation'
 import { canRecord } from '../voice'
 import { isRepeat, ownClick } from '../repeat-click'
+import { stopHeldKey } from '../held-key'
+import { beganElsewhere, followPresses } from '../repeat-press'
 import { decisionKey } from './decision-keys'
 
 type Step = number | 'review'
@@ -36,12 +38,6 @@ const drafts = new Map<string, AnswerDraft>()
 const draftKey = (messageId: string, index: number): string => `${messageId}:${index}`
 
 const inField = (e: KeyboardEvent): boolean => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement
-// Held down, Enter presses the button that has the focus again and again: by then it may be the one that sends.
-const pressOnce = (e: KeyboardEvent): void => {
-  if (e.repeat && e.key === 'Enter' && e.target instanceof HTMLButtonElement) {
-    e.preventDefault()
-  }
-}
 
 export type AskMode = 'answer' | 'view' | 'done'
 
@@ -181,6 +177,9 @@ function Answering({ id, questions, saved, badge, byline, steps, extra }: { id: 
   const [sending, setSending] = useState(false)
   // Once used, moving to the next decision keeps the keyboard on the card.
   const [engaged, setEngaged] = useState(false)
+  // The next decision comes up to the same place: what answered this one may not be over yet.
+  const pressedOn = useRef(new Map<string, EventTarget>())
+  useEffect(followPresses, [])
 
   const send = (reviewed = answers): void => {
     if (sending) return
@@ -269,7 +268,7 @@ function Answering({ id, questions, saved, badge, byline, steps, extra }: { id: 
   )
 
   return (
-    <section className={`ask ask--answer${steps ? ' ask--steps' : ' ticket'}`} aria-label={badge} onKeyDownCapture={pressOnce}>
+    <section className={`ask ask--answer${steps ? ' ask--steps' : ' ticket'}`} aria-label={badge} onKeyDownCapture={(e) => { stopHeldKey(e, pressedOn.current) }}>
       <Head badge={badge} byline={byline} nav={nav} steps={steps} waiting={!steps} close={close} />
       {questions.length > 1 && (
         <div className="ask__progress" aria-hidden>
@@ -349,7 +348,8 @@ function DecisionStep({ draftId, question, answer, last, takeFocus, onAnswer, re
   }
   const [voice, voiceControls] = useDictation(insert, setNote, draftId)
   const speaks = question.kind === 'text' || writing // a field to write into is showing
-  const mic = <VoiceButton controls={voiceControls} state={voice} clock={false} />
+  // The second click of a double click that began outside this field is not for it.
+  const mic = <VoiceButton controls={voiceControls} state={voice} clock={false} ignores={(e) => beganElsewhere(e, (textField.current ?? otherField.current)?.parentElement)} />
 
   const typed = draftAnswer(question, draft)
   const confirm = (): void => {
