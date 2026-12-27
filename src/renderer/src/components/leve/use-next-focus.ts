@@ -7,15 +7,18 @@ import { isLost, STOP } from "./use-sheet-focus";
 // into the choices) takes the focus with it, and Tab starts again from the top
 // of the sheet. With the ref this returns on it and on what comes in its place,
 // the focus goes from one to the other: to the first thing in it Tab stops at,
-// or to itself. Whoever is elsewhere by then stays there.
+// or to itself. Whoever is elsewhere by then stays there. The same for a row that
+// turns into a field, and back.
 export function useNextFocus(): RefCallback<HTMLElement> {
   // Of the focus that went, whether it showed: it does from the keyboard only.
   const gone = useRef<{ shown: boolean }>(undefined);
   return useCallback((el: HTMLElement) => {
-    if (gone.current !== undefined && isLost()) {
+    const before = gone.current;
+    if (before !== undefined && isLost()) {
       // The mouse was on what went, so its place is in sight: nothing scrolls.
       (el.querySelector<HTMLElement>(STOP) ?? el).focus({
-        preventScroll: !gone.current.shown,
+        focusVisible: before.shown,
+        preventScroll: !before.shown,
       });
     }
     gone.current = undefined;
@@ -24,7 +27,13 @@ export function useNextFocus(): RefCallback<HTMLElement> {
     return () => {
       const here = document.activeElement;
       if (here !== null && el.contains(here)) {
-        gone.current = { shown: here.matches(":focus-visible") };
+        gone.current = {
+          // A field shows it to whoever uses the mouse too: what counts is
+          // whether what it came in place of did.
+          shown: here.matches("input")
+            ? before?.shown === true
+            : here.matches(":focus-visible"),
+        };
       }
     };
   }, []);

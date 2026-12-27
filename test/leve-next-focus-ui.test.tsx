@@ -506,7 +506,9 @@ describe("the focus of a button that goes", () => {
     await show(<InviteSheet onClose={stay} onMade={stay} />);
     given.mockClear();
     await enter(button(L("ui.leve.team.inviteSheets.change")));
-    expect(given.mock.calls).toStrictEqual([[{ preventScroll: false }]]);
+    expect(given.mock.calls).toStrictEqual([
+      [{ focusVisible: true, preventScroll: false }],
+    ]);
   });
 
   it("leaves the page where it is for the mouse", async () => {
@@ -514,6 +516,8 @@ describe("the focus of a button that goes", () => {
     given.mockClear();
     await click(button(L("ui.leve.team.inviteSheets.change")));
     expect(active().getAttribute("role")).toBe("radio");
-    expect(given.mock.calls).toStrictEqual([[{ preventScroll: true }]]);
+    expect(given.mock.calls).toStrictEqual([
+      [{ focusVisible: false, preventScroll: true }],
+    ]);
   });
 });

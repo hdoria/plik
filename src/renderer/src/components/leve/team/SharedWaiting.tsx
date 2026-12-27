@@ -69,8 +69,9 @@ function WaitingDoc({ item }: { item: InboxDoc }): ReactNode {
               aria-label={L('ui.leve.team.sharedWaiting.whatNeedsToChange')}
               onChange={(e) => setNote(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Escape') (e.preventDefault(), setAsking(false))
-                else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), decide(false))
+                // Sent by an Enter pressed here, not by the one that opened the field, still held down.
+                if (e.key === 'Escape' && !e.nativeEvent.isComposing) (e.preventDefault(), setAsking(false))
+                else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), !e.repeat && decide(false))
               }}
             />
             <div className="lvt-wait__acts">
