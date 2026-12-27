@@ -158,4 +158,45 @@ describe('the line on the clock', () => {
     expect(server.tries.slice(0, 5).map((t) => Math.round(t - server.tries[0]))).toEqual([0, 1, 31, 61, 63])
     expect(heard).toEqual(['down', 'signed-out', 'signed-out', 'down', 'down'])
   })
+
+  /** What a promise failed with, and when, in seconds. */
+  const failure = async (p: Promise<unknown>): Promise<[unknown, number]> => {
+    const e = await p.then(() => null, (failed: unknown) => failed)
+    return [e, Math.round(seconds())]
+  }
+
+  test('what was asked on a line is refused as it falls, all together, and goes on no other', async () => {
+    const { server, link } = opened(() => ({ lasts: 20 }))
+    await pass(1)
+    const fell = Math.round(seconds()) + 19
+    const all = Promise.all([failure(link.call('wiki')), failure(link.call('sendMessage', { text: 'hi' }))])
+    await pass(60)
+    const offline = [expect.any(Link.Failure.Offline), fell]
+    expect(await all).toEqual([offline, offline])
+    expect(server.asked).toEqual([['c1', 'wiki'], ['c1', 'sendMessage']])
+  })
+
+  test('what is asked during the wait goes once, on the new line', async () => {
+    const { server, link } = opened(() => ({ lasts: 0.5 }))
+    await pass(2) // the second line fell, and the wait is of 2 s
+    expect(link.quiet()).toBe(Infinity)
+    const call = failure(link.call('wiki'))
+    const files = failure(link.call('sendMessage', { text: 'read', shareFiles: true }))
+    await pass(1)
+    expect(server.asked).toEqual([])
+    expect((await files)[0]).toBeInstanceOf(Link.Failure.Gone) // whoever sent it checks it again, on the new line
+    await pass(30)
+    expect(server.asked).toEqual([['c3', 'wiki']])
+    expect((await call)[0]).toBeInstanceOf(Link.Failure.Offline) // taken there, and that line fell too
+  })
+
+  test('what is asked in a longer wait is refused without having gone', async () => {
+    const { server, link } = opened(() => ({ lasts: 0.1 }))
+    await pass(8) // 1, 2 and 4 s went by: the wait is of 8 s
+    const asked = Math.round(seconds())
+    const call = failure(link.call('wiki'))
+    await pass(60)
+    expect(await call).toEqual([expect.any(Link.Failure.Offline), asked + 5])
+    expect(server.asked).toEqual([])
+  })
 })

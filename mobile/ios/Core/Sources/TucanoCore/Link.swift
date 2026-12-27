@@ -115,20 +115,15 @@ public actor Link {
             var signedOut = false, closed = false
             do { try await listen(); closed = true } catch Failure.signedOut { signedOut = true } catch {}
             slow?.cancel()
-            if signedOut {
-                continuation?.yield(.notify(title: "", body: "signed-out", conversationId: nil))
-                await rest(30)
-            } else {
-                let pause = wait.after(lasted: helloAt.map { $0.duration(to: .now) / .seconds(1) }, closed: closed)
-                if pause > 0 {
-                    // Said, so the app stops showing "connecting" to a server it can't reach.
-                    if !Task.isCancelled { continuation?.yield(.down) }
-                    await rest(pause)
-                }
-            }
             guard g == generation else { return }
+            let lasted = helloAt.map { $0.duration(to: .now) / .seconds(1) }
+            let pause = signedOut ? 30 : wait.after(lasted: lasted, closed: closed)
+            // Said, so the app stops showing "connecting" to a server it can't reach.
+            if signedOut { continuation?.yield(.notify(title: "", body: "signed-out", conversationId: nil)) } else if pause > 0 { continuation?.yield(.down) }
+            // Before the wait: no answer comes down a line that ended, and nothing goes on it any more.
             client = nil
             failAll(.offline)
+            if pause > 0 { await rest(pause) }
         }
     }
 

@@ -194,20 +194,16 @@ export class Link {
       } finally {
         if (slow !== null) clearTimeout(slow)
       }
-      if (signedOut) {
-        this.send(g, { kind: 'notify', title: '', body: 'signed-out', conversationId: null })
-        await delay(30_000, signal)
-      } else {
-        const pause = wait.after(this.helloAt === null ? null : (now() - this.helloAt) / 1000, closed)
-        if (pause > 0) {
-          // Said, so the app stops showing "connecting" to a server it can't reach.
-          this.send(g, { kind: 'down' })
-          await delay(pause * 1000, signal)
-        }
-      }
       if (g !== this.generation) return
+      const lasted = this.helloAt === null ? null : (now() - this.helloAt) / 1000
+      const pause = signedOut ? 30 : wait.after(lasted, closed)
+      // Said, so the app stops showing "connecting" to a server it can't reach.
+      if (signedOut) this.send(g, { kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+      else if (pause > 0) this.send(g, { kind: 'down' })
+      // Before the wait: no answer comes down a line that ended, and nothing goes on it any more.
       this.client = null
       this.failAll(new Link.Failure.Offline())
+      if (pause > 0) await delay(pause * 1000, signal)
     }
   }
 

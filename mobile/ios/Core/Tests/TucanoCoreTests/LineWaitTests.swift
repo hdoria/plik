@@ -195,4 +195,87 @@ struct LineWaitTests {
         #expect(waits == [1, 30, 30, 2])
         #expect(heard.prefix(3) == ["down", "signed-out", "signed-out"])
     }
+
+    /// What a call failed with (nil when it didn't).
+    private func failure(_ call: Task<JSON?, Error>) async -> Link.Failure? {
+        do { _ = try await call.value; return nil } catch { return error as? Link.Failure }
+    }
+
+    /// A line whose waits last until the test ends them, with its first one open. The first ends after 1 s, the others stay.
+    private func held() async throws -> (server: Planned, link: Link, gate: Gate, reading: Task<Void, Never>) {
+        let server = try Planned { LinePlan(lasts: $0 == 1 ? 1 : 60) }
+        let gate = Gate()
+        let link = Link(origin: try await server.start(), token: "k", rest: { _ in await gate.wait() })
+        let incoming = await link.incoming()
+        let reading = Task { for await _ in incoming {} }
+        try await until { await link.quiet() < .infinity }
+        return (server, link, gate, reading)
+    }
+
+    private func until(_ done: () async -> Bool) async throws {
+        for _ in 0..<1000 where await !done() { try await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    @Test("what was asked on a line is refused as it falls, all together, and goes on no other")
+    func refusedAtTheFall() async throws {
+        let (server, link, gate, reading) = try await held()
+        let wiki = Task { try await link.call("wiki") }, message = Task { try await link.call("sendMessage", ["text": .string("hi")]) }
+        // The wait is still on: nothing else ends these calls before a minute.
+        #expect(await failure(wiki) == .offline)
+        #expect(await failure(message) == .offline)
+        #expect(await gate.waiting)
+        await gate.open()
+        try await until { await link.quiet() < .infinity }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(server.asked.count == 2)
+        #expect(server.asked.allSatisfy { $0.hasPrefix("c1 ") })
+        reading.cancel()
+        await link.stop()
+        server.stop()
+    }
+
+    @Test("what is asked during the wait goes once, on the new line")
+    func askedInTheWait() async throws {
+        let (server, link, gate, reading) = try await held()
+        try await until { await gate.waiting }
+        #expect(await link.quiet() == .infinity)
+        let wiki = Task { try await link.call("wiki") }
+        // Whoever sent it checks it again, on the new line.
+        #expect(await failure(Task { try await link.call("sendMessage", ["text": .string("read"), "shareFiles": .bool(true)]) }) == .gone)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(server.asked.isEmpty)
+        await gate.open()
+        try await until { !server.asked.isEmpty }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(server.asked.count == 1)
+        #expect(server.asked.first?.hasPrefix("c2 ") == true)
+        await link.stop()
+        #expect(await failure(wiki) == .offline)
+        reading.cancel()
+        server.stop()
+    }
+
+    @Test("what is asked in a longer wait is refused without having gone")
+    func askedInALongWait() async throws {
+        let (server, link, gate, reading) = try await held()
+        try await until { await gate.waiting }
+        #expect(await failure(Task { try await link.call("wiki") }) == .offline)
+        #expect(await gate.waiting)
+        #expect(server.asked.isEmpty)
+        reading.cancel()
+        await link.stop()
+        server.stop()
+    }
+}
+
+/// A wait that lasts until the test opens it, or the line stops.
+private actor Gate {
+    private(set) var waiting = false
+    private var opened = false
+    func open() { opened = true }
+    func wait() async {
+        waiting = true
+        defer { waiting = false }
+        while !opened, !Task.isCancelled { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
 }
