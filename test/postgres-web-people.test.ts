@@ -381,8 +381,8 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     // Reactivated once, she still connects another device, by a code of her own and by the operator's link.
     const asked = await fetch(`${base()}/pair/new`, { headers: { cookie: `tucano=${key}`, origin: base() }, method: 'POST' })
     expect(asked.status).toBe(200)
-    const own = String(Reflect.get(Object(await asked.json()), 'code'))
-    await expect(enter(own)).resolves.toMatchObject({ status: 200 })
+    const own = /"code":"(?<code>[\w-]+)"/u.exec(await asked.text())
+    await expect(enter(own?.[1] ?? '')).resolves.toMatchObject({ status: 200 })
     const made = /\?code=(?<code>[\w-]+)/u.exec(cli('pair', '60', nina.id))
     await expect(enter(made?.[1] ?? '')).resolves.toMatchObject({ status: 200 })
   }, 90_000)
