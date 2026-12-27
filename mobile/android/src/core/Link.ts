@@ -61,6 +61,8 @@ export class Link {
   private doing: 'opening' | 'waiting' | 'refused' = 'opening'
   /** When the last try began, by the phone's date: the other clock stops while the phone sleeps. */
   private triedAt = 0
+  /** Which network the phone was last said to be on. Null: none. */
+  private onNetwork: string | null = null
   /** When a piece of a large answer last came down. Whatever else is asked comes behind it. */
   private movedAt = -Infinity
   /** When the server last said that this line's snapshot waits its turn there. */
@@ -147,10 +149,30 @@ export class Link {
       return false
     }
     if (away === null) return false
-    const tried = (Date.now() - this.triedAt) / 1000
-    if (this.doing === 'waiting') this.openAgain(this.wait.cutShort(tried))
-    else if (this.doing === 'opening' && Link.stale(Math.min(away, tried), 0)) this.openAgain(0)
+    if (this.doing === 'waiting') this.hurry()
+    else if (this.doing === 'opening' && Link.stale(Math.min(away, this.tried()), 0)) this.openAgain(0)
     return false
+  }
+
+  /**
+   * Which network the phone is on now, as the system says it; null: none. One that came back, or another one, cuts a wait
+   * short, as the person coming back to the app does. Nothing else is touched. A try on its way may be going by this very
+   * network, and an open line that lost its own falls by itself. The server that refused the key did answer.
+   */
+  network(now: string | null): void {
+    const back = now !== null && now !== this.onNetwork
+    this.onNetwork = now
+    if (back && this.doing === 'waiting') this.hurry()
+  }
+
+  /** Cuts the wait there is short. */
+  private hurry(): void {
+    this.openAgain(this.wait.cutShort(this.tried()))
+  }
+
+  /** How long ago the last try began, in seconds. */
+  private tried(): number {
+    return (Date.now() - this.triedAt) / 1000
   }
 
   /**

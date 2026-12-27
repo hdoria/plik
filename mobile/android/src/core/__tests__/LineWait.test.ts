@@ -426,12 +426,103 @@ describe('the line on the clock', () => {
     })
   })
 
+  describe('the network comes back with the app open', () => {
+    const down = { lasts: 0, hello: false }
+    const good = { lasts: 3600 }
+
+    test.each([['a server', null], ['a computer at home', 'A'.repeat(43)]])('in a wait, the next try goes at once: %s', async (_, pin) => {
+      const { server, link, heard } = opened((n) => (n < 5 ? down : good), pin)
+      link.network('wifi')
+      link.network(null)
+      await pass(9) // tried at 0, 1, 3 and 7 s: the wait is of 8 s
+      const back = seconds()
+      link.network('wifi')
+      await pass(0.01)
+      expect(server.tries.slice(4)).toEqual([back])
+      expect(heard).toEqual(['down', 'down', 'down', 'down', 'hello'])
+    })
+
+    test('another network in place of the one there was counts too, and the same one said again does not', async () => {
+      const { server, link } = opened(() => down)
+      link.network('wifi')
+      await pass(9)
+      link.network('wifi')
+      await pass(1)
+      expect(server.tries).toHaveLength(4)
+      link.network('mobile')
+      await pass(0.01)
+      expect(server.tries).toHaveLength(5)
+    })
+
+    test('one that goes hurries nothing', async () => {
+      const { server, link } = opened(() => down)
+      link.network('wifi')
+      await pass(9)
+      link.network(null)
+      await pass(5.9)
+      expect(server.tries).toHaveLength(4)
+    })
+
+    test('coming and going, it is one try at a time, a second apart, and no wait starts over', async () => {
+      const { server, link } = opened(() => down)
+      await pass(9)
+      for (let i = 0; i < 20; i++) {
+        link.network(i % 2 === 0 ? 'wifi' : null)
+        await pass(0.2)
+      }
+      expect(gaps(server)).toEqual([1, 2, 4, 2, 1, 1, 1, 1]) // ten times back, in four seconds
+      await pass(14.5)
+      expect(server.tries).toHaveLength(9)
+      await pass(1)
+      expect(server.tries).toHaveLength(10)
+    })
+
+    test('several times in a row, one line', async () => {
+      const { server, link, heard } = opened((n) => (n < 5 ? down : good))
+      await pass(9)
+      for (const now of ['wifi', null, 'wifi', 'mobile', 'wifi']) link.network(now)
+      await pass(30)
+      expect(server.tries).toHaveLength(5)
+      expect(heard.filter((kind) => kind === 'hello')).toHaveLength(1)
+    })
+
+    test('a try on its way is left alone', async () => {
+      const { server, link } = opened(() => ({ lasts: 0, answers: false }))
+      await pass(14)
+      for (const now of ['wifi', null, 'wifi', 'mobile']) link.network(now)
+      await pass(0.9)
+      expect(server.tries).toHaveLength(1)
+      await pass(1.2) // given up after 15 s, as ever
+      expect(server.tries).toHaveLength(2)
+    })
+
+    test('an open line is left alone, and what was asked on it too', async () => {
+      const { server, link, heard } = opened(() => good)
+      await pass(30) // quiet for longer than the server's beat
+      void link.call('wiki').catch(() => {})
+      for (const now of ['wifi', null, 'wifi', 'mobile']) link.network(now)
+      await pass(10)
+      expect([server.tries.length, heard, server.asked]).toEqual([1, ['hello'], [['c1', 'wiki']]])
+    })
+
+    test('a key that the server refused waits its thirty seconds', async () => {
+      const { server, link } = opened(() => ({ lasts: 0, status: 401 }))
+      await pass(10)
+      for (const now of ['wifi', null, 'wifi']) link.network(now)
+      await pass(19.9)
+      expect(server.tries).toHaveLength(1)
+      await pass(0.2)
+      expect(server.tries).toHaveLength(2)
+    })
+  })
+
   test('stopped in a wait, a line opens no other, whatever is said to it late', async () => {
     const { server, link } = opened(() => ({ lasts: 0, hello: false }))
     await pass(9)
     link.stop()
     expect(link.comeBack(6)).toBe(false)
     link.reconnect()
+    link.network('wifi')
     await pass(60)
     expect(server.tries).toHaveLength(4)
   })

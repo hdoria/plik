@@ -389,7 +389,7 @@ struct LineWaitTests {
     }
 }
 
-@Suite("The person comes back to the app")
+@Suite("The person comes back to the app, or the network does")
 struct ComesBackTests {
     private static let down = LinePlan(lasts: 0, hello: false), silent = LinePlan(lasts: 60, answers: false), good = LinePlan(lasts: 60)
 
@@ -524,6 +524,100 @@ struct ComesBackTests {
         await phone.leave()
     }
 
+    @Test("the network comes back in a wait, and the next try goes at once, also to a computer at home", arguments: [nil, String(repeating: "A", count: 43)])
+    func networkBack(pin: String?) async throws {
+        let waited = Asked(enough: 4)
+        let phone = try await Phone(pin: pin, waited: waited) { $0 < 5 ? Self.down : Self.good }
+        for now in ["en0", nil] { await phone.link.network(now) }
+        try await until { await waited.waits.count == 4 }
+        try await pass(1.1)
+        #expect(phone.server.tries.count == 4)
+        let back = Date()
+        await phone.link.network("en0")
+        try await until { await phone.said.kinds.last == "hello" }
+        #expect(phone.server.tries.count == 5)
+        #expect(try #require(phone.server.tries.last).timeIntervalSince(back) < 1) // of a wait of 8 s
+        #expect(await phone.said.kinds == ["down", "down", "down", "down", "hello"])
+        await phone.leave()
+    }
+
+    @Test("another network in place of the one there was counts too; the same one said again, or one that goes, does not")
+    func anotherNetwork() async throws {
+        let waited = Asked(enough: 3)
+        let phone = try await Phone(waited: waited) { _ in Self.down }
+        await phone.link.network("en0")
+        try await until { await waited.waits.count == 3 }
+        try await pass(1.1)
+        await phone.link.network("en0")
+        try await pass(0.3)
+        #expect(phone.server.tries.count == 3)
+        await phone.link.network("pdp_ip0")
+        try await until { await waited.waits.count == 4 }
+        #expect(phone.server.tries.count == 4)
+        try await pass(1.1)
+        await phone.link.network(nil)
+        try await pass(0.3)
+        #expect(phone.server.tries.count == 4)
+        #expect(await waited.waits == [1, 2, 4, 8]) // no wait started over
+        await phone.leave()
+    }
+
+    @Test("a network that comes and goes is one try at a time, a second apart")
+    func comesAndGoes() async throws {
+        let phone = try await Phone { _ in Self.down }
+        try await until { phone.server.tries.count == 3 } // the wait is of 4 s
+        for i in 0..<25 {
+            await phone.link.network(i % 2 == 0 ? "en0" : nil)
+            try await pass(0.1)
+        }
+        let tries = phone.server.tries
+        let gaps = zip(tries, tries.dropFirst()).map { $1.timeIntervalSince($0) }
+        #expect(tries.count > 4)
+        #expect(gaps.allSatisfy { $0 > 0.9 })
+        await phone.leave()
+    }
+
+    @Test("a network that comes several times in a row opens one line, and leaves it alone once it is open")
+    func networkOneLine() async throws {
+        let waited = Asked(enough: 3)
+        let phone = try await Phone(waited: waited) { $0 < 4 ? Self.down : Self.good }
+        try await until { await waited.waits.count == 3 }
+        try await pass(1.1)
+        for now in ["en0", nil, "en0", "pdp_ip0", "en0"] { await phone.link.network(now) }
+        try await until { await phone.said.kinds.last == "hello" }
+        for now in [nil, "en0", "pdp_ip0"] { await phone.link.network(now) }
+        try await pass(0.5)
+        #expect(phone.server.tries.count == 4)
+        #expect(await phone.said.kinds == ["down", "down", "down", "hello"])
+        #expect(await phone.link.quiet() < 60) // the line is still there
+        await phone.leave()
+    }
+
+    @Test("a try on its way is left alone when the network comes")
+    func networkInATry() async throws {
+        let phone = try await Phone { _ in Self.silent }
+        try await until { phone.server.tries.count == 1 }
+        try await pass(1.1)
+        for now in ["en0", nil, "en0", "pdp_ip0"] { await phone.link.network(now) }
+        try await pass(0.5)
+        #expect(phone.server.tries.count == 1)
+        #expect(await phone.said.kinds == [])
+        await phone.leave()
+    }
+
+    @Test("a key that the server refused waits its thirty seconds, whatever the network does")
+    func networkRefused() async throws {
+        let waited = Asked(enough: 1)
+        let phone = try await Phone(waited: waited) { _ in LinePlan(lasts: 0, status: 401) }
+        try await until { await waited.waits.count == 1 }
+        try await pass(1.1)
+        for now in ["en0", nil, "en0"] { await phone.link.network(now) }
+        try await pass(0.5)
+        #expect(phone.server.tries.count == 1)
+        #expect(await waited.waits == [30])
+        await phone.leave()
+    }
+
     @Test("stopped in a wait, a line opens no other, whatever is said to it late")
     func stopped() async throws {
         let waited = Asked(enough: 3)
@@ -533,6 +627,7 @@ struct ComesBackTests {
         await phone.link.stop()
         #expect(await !phone.link.comeBack(away: 6))
         await phone.link.reconnect()
+        await phone.link.network("en0")
         try await pass(0.5)
         #expect(phone.server.tries.count == 3)
         await phone.leave()
