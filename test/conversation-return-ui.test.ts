@@ -105,6 +105,48 @@ const wheel = async (page: Page, by: number): Promise<void> => {
   await page.locator(".messages").hover();
   await page.mouse.wheel(0, by);
 };
+const middle = async (page: Page): Promise<{ x: number; y: number }> => {
+  const box = await page.locator(".messages").boundingBox();
+  if (!box) {
+    throw new Error("The list is not on the screen");
+  }
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+};
+// The ways there are to scroll, whether the list has something to scroll or not.
+const HANDS = {
+  finger: async (page: Page, up: boolean): Promise<void> => {
+    const touch = await page.context().newCDPSession(page);
+    await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    const { x, y: half } = await middle(page);
+    const steps = [-150, -100, -50, 0, 50, 100, 150].map((by) => half + by);
+    const [from = 0, ...moves] = up ? steps : steps.toReversed();
+    await touch.send("Input.dispatchTouchEvent", {
+      touchPoints: [{ x, y: from }],
+      type: "touchStart",
+    });
+    for (const y of moves) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one step after the other
+      await touch.send("Input.dispatchTouchEvent", {
+        touchPoints: [{ x, y }],
+        type: "touchMove",
+      });
+    }
+    await touch.send("Input.dispatchTouchEvent", {
+      touchPoints: [],
+      type: "touchEnd",
+    });
+  },
+  key: async (page: Page, up: boolean): Promise<void> => {
+    await page.locator(".messages").evaluate((list: HTMLElement) => {
+      list.tabIndex = -1;
+      list.focus();
+    });
+    await page.keyboard.press(up ? "PageUp" : "PageDown");
+  },
+  wheel: async (page: Page, up: boolean): Promise<void> => {
+    await wheel(page, up ? -300 : 300);
+  },
+};
 const refuse = async (page: Page, on: boolean): Promise<void> => {
   await page.evaluate((yes) => {
     window.talk?.refuse(yes);
@@ -652,14 +694,118 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       });
     }, 180_000);
 
-    it("asks again when the person tries to scroll a list that has nothing to scroll", async () => {
+    describe.each([
+      // It asks as it touches the list, and what is left of its way moves the place with it.
+      ["finger", /^long-[23]\d /u],
+      ["key", /^long-30 -10$/u],
+      ["wheel", /^long-30 -10$/u],
+    ] as const)("with a %s", (hand, there) => {
+      const move = HANDS[hand];
+
+      it.each([
+        ["with nothing to scroll", short],
+        ["already at its top", "web"],
+      ])(
+        "asks again when the person tries to go up a list %s",
+        async (__, search) => {
+          await visit(search, async (page) => {
+            await openLost(page);
+            await giveUp(page);
+            await refuse(page, false);
+            await page.clock.fastForward(5000);
+            await move(page, true);
+            await expect
+              .poll(async () => {
+                const { offset, row } = await where(page);
+                return `${row} ${offset}`;
+              })
+              .toMatch(there);
+          });
+        },
+        180_000
+      );
+
+      it("doesn't ask for the place on the way down a list that scrolls, which leaves it", async () => {
+        await visit("web", async (page) => {
+          await openLost(page);
+          await giveUp(page);
+          await refuse(page, false);
+          await page.clock.fastForward(5000);
+          const top = await topOf(page);
+          await move(page, false);
+          await expect
+            .poll(async () => await topOf(page))
+            .toBeLessThan(top - 100);
+          await page.clock.fastForward(600_000);
+          await page.waitForTimeout(500);
+          await expect(asked(page)).resolves.not.toContain("long-30");
+          await expect(topOf(page)).resolves.toBeLessThan(top - 100);
+        });
+      }, 180_000);
+    });
+
+    it("doesn't ask for the place on the way up either, when the list is not at its top", async () => {
+      await visit("web", async (page) => {
+        await openLost(page);
+        await giveUp(page);
+        await refuse(page, false);
+        await page.clock.fastForward(5000);
+        const list = page.locator(".messages");
+        // The list moves by itself too, and the place still waits.
+        await list.evaluate((el) => {
+          el.scrollTop = 2000;
+        });
+        await page.waitForTimeout(500);
+        await wheel(page, -300);
+        await expect
+          .poll(async () => await list.evaluate((el) => el.scrollTop))
+          .toBeLessThan(1900);
+        await page.clock.fastForward(600_000);
+        await page.waitForTimeout(500);
+        await expect(asked(page)).resolves.not.toContain("long-30");
+      });
+    }, 180_000);
+
+    it("asks again when the person presses on a list that has nothing to scroll", async () => {
       await visit(short, async (page) => {
         await openLost(page);
         await giveUp(page);
         await refuse(page, false);
         await page.clock.fastForward(5000);
-        await wheel(page, -100);
+        const { x, y } = await middle(page);
+        await page.mouse.move(x, y);
+        await page.mouse.down();
         await expect.poll(async () => await where(page)).toMatchObject(place);
+      });
+    }, 180_000);
+
+    it("asks for the page before when the person goes on up at the top of a list with little to scroll", async () => {
+      await visit(`web&quiet=${mostlyRuns(8)}`, async (page) => {
+        await openLost(page);
+        const scrolled = async (): Promise<number> =>
+          await page.locator(".messages").evaluate((list) => list.scrollTop);
+        await wheel(page, 5000);
+        await expect.poll(scrolled).toBeGreaterThan(0);
+        await page.waitForTimeout(500);
+        await wheel(page, -5000);
+        await expect.poll(scrolled).toBe(0);
+        for (const _ of [1, 2, 3, 4, 5, 6]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one wait after the other
+          await page.clock.fastForward(16_000);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one wait after the other
+          await page.waitForTimeout(200);
+        }
+        await refuse(page, false);
+        await page.clock.fastForward(5000);
+        await page.waitForTimeout(500);
+        await expect(asked(page)).resolves.not.toContain("page");
+        await wheel(page, -100);
+        await expect
+          .poll(
+            async () => await page.evaluate(() => window.talk?.has("long-159"))
+          )
+          .toBe(true);
+        await expect(asked(page)).resolves.not.toContain("long-30");
       });
     }, 180_000);
 

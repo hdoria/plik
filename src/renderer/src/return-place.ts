@@ -136,33 +136,64 @@ const KEYS = new Set([
   "PageDown",
   "PageUp",
 ]);
+const UP_KEYS = new Set(["ArrowUp", "Home", "PageUp"]);
 const writes = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
   (target.isContentEditable ||
     /^(?:INPUT|SELECT|TEXTAREA)$/u.test(target.tagName));
 
-// A person's hand on the list: with the mouse, a finger or the keyboard.
+// A person's hand on the list: with the mouse, a finger or the keyboard. `up`: towards what is further back.
 export const onHand = (
   el: HTMLElement,
   signal: AbortSignal,
-  heard: () => void
+  heard: (up: boolean) => void
 ): void => {
-  for (const kind of ["pointerdown", "touchmove", "wheel"]) {
-    el.addEventListener(kind, heard, { passive: true, signal });
-  }
+  const options = { passive: true, signal };
+  let finger = 0;
+  el.addEventListener(
+    "touchstart",
+    ({ touches }) => {
+      finger = touches[0]?.clientY ?? 0;
+    },
+    options
+  );
+  el.addEventListener(
+    "touchmove",
+    ({ touches }) => {
+      const now = touches[0]?.clientY ?? finger;
+      heard(now > finger);
+      finger = now;
+    },
+    options
+  );
+  el.addEventListener(
+    "pointerdown",
+    () => {
+      heard(false);
+    },
+    options
+  );
+  el.addEventListener(
+    "wheel",
+    ({ deltaY }) => {
+      heard(deltaY < 0);
+    },
+    options
+  );
   window.addEventListener(
     "keydown",
-    ({ key, target }) => {
+    ({ key, shiftKey, target }) => {
       if (KEYS.has(key) && !writes(target)) {
-        heard();
+        heard(UP_KEYS.has(key) || (key === " " && shiftKey));
       }
     },
     { signal }
   );
 };
 
-// For what a list asks for and gets no answer to: asked for again when the network comes back, and for a hand on it, the
-// only way to ask when there is nothing to scroll. `drawn`: the list is on the screen.
+// For what a list asks for and gets no answer to: asked for again when the network comes back, and for a hand on it that
+// moves nothing, which no scroll tells of: at the top and still going up, or with nothing to scroll. A hand that does
+// move the list is on its way somewhere else. `drawn`: the list is on the screen.
 export function useLost(
   list: RefObject<HTMLElement | null>,
   drawn: boolean
@@ -176,8 +207,13 @@ export function useLost(
   }, [again]);
   useEffect(() => {
     const done = new AbortController();
-    if (drawn && list.current) {
-      onHand(list.current, done.signal, again.want);
+    const el = drawn ? list.current : null;
+    if (el) {
+      onHand(el, done.signal, (up) => {
+        if (el.scrollTop <= 0 && (up || el.scrollHeight <= el.clientHeight)) {
+          again.want();
+        }
+      });
     }
     return () => {
       done.abort();
