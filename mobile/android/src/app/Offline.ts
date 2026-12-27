@@ -3,6 +3,7 @@ import { randomUUID } from 'expo-crypto'
 import type { FileLeave } from '../core/AgentFiles'
 import { Snapshot, type JSON, type Message } from '../core/Models'
 import { type QueueState, reopened } from '../core/Outgoing'
+import { erasePlaces, type KeptPlaces } from '../core/ReadingPlaces'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { eraseExports } from './ExportFile'
 import { Links } from './Links'
@@ -32,6 +33,7 @@ export function eraseOffline(id: string) {
   Links.setAppearance('system')
   const folder = directory(id)
   if (folder.exists) folder.delete()
+  erasePlaces(id)
   eraseExports()
   void AsyncStorage.multiRemove(['store-' + id + ':drafts', 'backup-' + id, 'app:language-' + id]).catch(() => {})
 }
@@ -173,6 +175,21 @@ export class Offline {
   }
   saveMuted(ids: string[]) {
     this.write('muted', ids)
+  }
+  /** Where the person stopped reading, as it was written: ReadingPlaces reads it. */
+  places(): unknown {
+    try {
+      return JSON.parse(this.file('places').textSync())
+    } catch {
+      return null
+    }
+  }
+  /** When they can't be written, the ones from before go: what the person lost since would still be in them. */
+  savePlaces(kept: KeptPlaces | null) {
+    try {
+      if (kept !== null) return this.write('places', kept)
+    } catch { /* The conversation opens at its end. */ }
+    try { this.remove('places') } catch { /* Nothing more to do with this disk. */ }
   }
   recent(): Snapshot | null {
     try {

@@ -158,8 +158,10 @@ function Tabs({ nav, switchServer }: { nav: Nav; switchServer: () => void }) {
       if (alive && o.thread && !store.messageById(o.thread)) await store.loadOlder(c, o.thread)
       if (!alive) return
       Notifications.opening = null
+      const thread = o.thread && store.messageById(o.thread)?.conversationId === c ? o.thread : null
+      store.openForNotice(c, thread)
       nav.tab = 1
-      if (store.conversation(c) !== null) nav.only(o.thread && store.messageById(o.thread)?.conversationId === c ? Route.Thread(c,o.thread) : Route.Chat(c), 1)
+      if (store.conversation(c) !== null) nav.only(thread !== null ? Route.Thread(c, thread) : Route.Chat(c), 1)
     })()
     return () => {
       alive = false

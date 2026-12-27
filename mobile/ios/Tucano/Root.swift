@@ -92,10 +92,13 @@ struct RootView: View {
         Task {
             if store.conversation(c) == nil { await store.reload() }
             guard store.conversation(c) != nil else { paths[1] = []; return }
+            store.openForNotice(c, thread: o.thread)
             paths[1] = [.chat(c)]
             if let thread = o.thread {
                 if store.messageById(thread) == nil { await store.loadOlder(c, through: thread) }
-                if paths[1] == [.chat(c)], store.messageById(thread)?.conversationId == c { paths[1].append(.thread(c, thread)) }
+                guard paths[1] == [.chat(c)] else { return }
+                if store.messageById(thread)?.conversationId == c { paths[1].append(.thread(c, thread)) }
+                else { store.openForNotice(c, thread: nil) }
             }
         }
     }

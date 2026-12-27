@@ -3217,7 +3217,7 @@ function HandedChip({ at, asked, from }: { at: DelegationRef; asked?: boolean; f
           <DelegationActions delegation={d} />
         </div>
       ) : pill}
-      {approval && <ApprovalCard approval={approval} compact />}
+      {approval && <ApprovalCard key={approval.id} approval={approval} compact />}
     </>
   )
 }

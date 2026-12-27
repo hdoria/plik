@@ -8411,6 +8411,22 @@
         }
       }
     },
+    "Ir para o fim da conversa": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to the end of the conversation"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ir para o fim da conversa"
+          }
+        }
+      }
+    },
     "Mostrar anteriores": {
       "localizations": {
         "en": {
