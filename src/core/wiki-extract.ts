@@ -324,7 +324,7 @@ export async function extractAttachment(name: string, data: Buffer): Promise<str
           chars += text.length
         } else why = L('core.wikiExtract.zipSkipEmpty')
       } catch (err) {
-        why = (err instanceof Error ? err.message : String(err)).split('\n')[0]!.slice(0, 160)
+        why = cut((err instanceof Error ? err.message : String(err)).split('\n')[0]!, 160).text
       }
     }
     list.push(`- ${path} (${size(e.size)})${why ? ` — ${why}` : ''}`)

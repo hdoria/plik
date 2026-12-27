@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, type Dirent } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, join, relative, sep } from 'node:path'
+import { cut } from '../shared/cut'
 import { L } from '../shared/lang'
 import { frontmatter } from './skill-markdown'
 export { frontmatter } from './skill-markdown'
@@ -135,7 +136,7 @@ export function readLinked(source: string, file?: string): string {
   if (!path.startsWith(dir + sep)) throw new Error(L('core.localSkills.thatFileIsntTheSkills'))
   if (!TEXT.has(extname(path))) throw new Error(L('core.localSkills.onlyTheSkillsTextFilesCan'))
   const text = readFileSync(path, 'utf8')
-  return text.length > MAX_FILE ? `${text.slice(0, MAX_FILE)}\n\n${L('core.localSkills.cutAtMaxfileCharacters', { maxFile: MAX_FILE })}` : text
+  return text.length > MAX_FILE ? `${cut(text, MAX_FILE).text}\n\n${L('core.localSkills.cutAtMaxfileCharacters', { maxFile: MAX_FILE })}` : text
 }
 
 // A .skill file (Claude's export: a zip with <name>/SKILL.md and its files) or a bare SKILL.md,
