@@ -1316,6 +1316,23 @@ describe.skipIf(!ready)("calls on the page", () => {
       await expect(
         shownOf(ana.tab.getByTitle("Dito em uma chamada"))
       ).resolves.toStrictEqual([true, true]);
+      // The mark is in the room kept for the message's tools, and takes none.
+      const mark = ana.tab.locator(".msg--me .msg__spoken");
+      await expect(
+        mark.evaluate((one) => {
+          const tools = one
+            .closest(".msg")
+            ?.querySelector(".msg__tools")
+            ?.getBoundingClientRect();
+          const { bottom, left, top } = one.getBoundingClientRect();
+          return (
+            tools !== undefined &&
+            top >= tools.top &&
+            bottom <= tools.bottom &&
+            left >= tools.right
+          );
+        })
+      ).resolves.toBeTruthy();
       const speaking = await faceIn(seat(ana, "Lia"));
       expect(speaking.covered).toBeFalsy();
       expect(speaking.off).toBeLessThan(2);
