@@ -566,10 +566,13 @@ describe.each(ANSWERS)("The keyboard on $what", ({ asks, at, before }) => {
   it("answers one request with Enter held down", async () => {
     await open(asks);
     await before?.();
-    await focus(at());
+    const pressed = at();
+    await focus(pressed);
     await press("Enter");
-    // Off while the answer was on its way, the buttons are on again.
     await change(noop);
+    // It was off while the answer was on its way, and not every browser takes the
+    // focus from it for that. Only once it is gone does it keep nothing.
+    await focus(pressed);
     await press("Enter", { repeat: true });
     await change(noop);
     expect(answered()).toStrictEqual(["one"]);
