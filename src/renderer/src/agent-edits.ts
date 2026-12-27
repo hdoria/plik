@@ -13,8 +13,8 @@ import { AGENT_EFFORTS } from "../../shared/effort";
 import type { AgentEffort } from "../../shared/effort";
 import { TAB_TEXTS } from "../../shared/tab-texts";
 import type { Agent } from "../../shared/types";
-import { isPick, picksNow, picksOf } from "./agent-picks";
-import type { PickKey, PickRow, Picks } from "./agent-picks";
+import { asPicks, isPick, isService, picksNow, picksOf } from "./agent-picks";
+import type { AnyRow, PickKey, Picks } from "./agent-picks";
 import { lookOf } from "./components/AgentIdentityFields";
 import { sessionScope } from "./session";
 import { agentById, getState, subscribe as onStore } from "./store";
@@ -32,7 +32,8 @@ export interface AgentFields {
   webSearch: boolean;
   wiki: "none" | "read";
 }
-// With the channels and skills it gets or loses, one key each (agent-picks.ts).
+// With the channels and skills it gets or loses, and what it may do with each
+// connected service, one key each (agent-picks.ts).
 export type AgentEdits = Partial<AgentFields> & Picks;
 
 const KEY = TAB_TEXTS.agentEdits;
@@ -105,7 +106,7 @@ function readEdits(v: unknown): AgentEdits {
     ...(typeof v.web === "boolean" ? { web: v.web } : {}),
     ...(typeof v.webSearch === "boolean" ? { webSearch: v.webSearch } : {}),
     ...(v.wiki === "read" || v.wiki === "none" ? { wiki: v.wiki } : {}),
-    ...Object.fromEntries(picksOf(v)),
+    ...asPicks(picksOf(v)),
   };
 }
 
@@ -245,17 +246,20 @@ export const editAgent = (agent: Agent, change: AgentEdits): void => {
 };
 
 // Without the picks that change nothing any more, by the `rows` on the page: a
-// channel or a skill that went away, or that someone else settled. One on its
-// way stays, whatever its row says before the answer.
+// channel, a skill or a service that went away, or that someone else settled. One
+// on its way stays, whatever its row says before the answer, and so does every
+// service while `waits`: what is connected didn't come yet.
 export const editsStanding = (
   id: string,
   some: AgentEdits,
-  rows: PickRow[]
+  rows: AnyRow[],
+  waits = false
 ): AgentEdits =>
   editsWhere(
     some,
     (field, on) =>
       !isPick(field) ||
+      (waits && isService(field)) ||
       rows.some(
         (row) =>
           row.key === field && row.may && (row.on !== on || unsure(id, field))
@@ -265,7 +269,7 @@ export const editsStanding = (
 // A pick someone else settled is done with: it doesn't come back if they undo
 // it later. One whose row is only missing stays, as its list may be on its way
 // again.
-export const dropSettled = (id: string, rows: PickRow[]): void => {
+export const dropSettled = (id: string, rows: AnyRow[]): void => {
   const shows = (field: string, on: unknown): boolean =>
     rows.some((row) => row.key === field && row.on === on);
   // The server had it after all.
@@ -324,7 +328,7 @@ export const editsSaved = (
   if (ours) {
     settleDoubt(saved.id, done);
     const typed = differing(editsOf(saved.id), done);
-    const now = { ...serverHas(saved), ...Object.fromEntries(picksOf(done)) };
+    const now = { ...serverHas(saved), ...asPicks(picksOf(done)) };
     put(saved.id, standing(saved.id, typed, now));
   }
   return ours;

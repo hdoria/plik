@@ -1,7 +1,7 @@
 // One connected service (docs/postgres-connectors.md): what each agent may do
-// with it, the only place that is set, its tools, and what keeps it working.
+// with it, its tools, and what keeps it working.
 import { useEffect, useId, useState } from "react";
-import type { ReactNode, SyntheticEvent } from "react";
+import type { ComponentProps, ReactNode, SyntheticEvent } from "react";
 
 import { isConnectionLevel } from "../../../shared/connections";
 import type {
@@ -83,11 +83,42 @@ const failed = (e: unknown): void => {
   toast(message(e));
 };
 
-const LEVEL: Record<ConnectionLevel, () => string> = {
+export const LEVEL: Record<ConnectionLevel, () => string> = {
   none: () => L("ui.connections.levelNone"),
   read: () => L("ui.connections.levelRead"),
   write: () => L("ui.connections.levelWrite"),
 };
+
+// What an agent may do with a service, here and on the agent's own page
+// (AgentPicks.tsx).
+export const LevelSelect = ({
+  onPick,
+  value,
+  ...rest
+}: Pick<
+  ComponentProps<"select">,
+  "aria-describedby" | "aria-label" | "disabled"
+> & {
+  onPick: (level: ConnectionLevel) => void;
+  value: ConnectionLevel;
+}): ReactNode => (
+  <select
+    {...rest}
+    onChange={(e) => {
+      const { value: picked } = e.target;
+      if (isConnectionLevel(picked)) {
+        onPick(picked);
+      }
+    }}
+    value={value}
+  >
+    {(["none", "read", "write"] as const).map((level) => (
+      <option key={level} value={level}>
+        {LEVEL[level]()}
+      </option>
+    ))}
+  </select>
+);
 
 function Access({ connection: c }: { connection: ConnectionView }): ReactNode {
   const agents = useStore((s) => s.agents);
@@ -116,23 +147,14 @@ function Access({ connection: c }: { connection: ConnectionView }): ReactNode {
         {active.map((a) => (
           <label className="table__row connection__agent" key={a.id}>
             <span className="grow truncate">{a.name}</span>
-            <select
+            <LevelSelect
               aria-describedby={hint}
               disabled={saving === a.id}
-              onChange={(e) => {
-                const { value } = e.target;
-                if (isConnectionLevel(value)) {
-                  pick(a.id, value).catch(failed);
-                }
+              onPick={(level) => {
+                pick(a.id, level).catch(failed);
               }}
               value={c.access.find((x) => x.agentId === a.id)?.level ?? "none"}
-            >
-              {(["none", "read", "write"] as const).map((level) => (
-                <option key={level} value={level}>
-                  {LEVEL[level]()}
-                </option>
-              ))}
-            </select>
+            />
           </label>
         ))}
       </div>

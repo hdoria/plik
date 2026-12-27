@@ -1,4 +1,4 @@
-// The channels and skills an agent's page changes
+// The channels, skills and connected services an agent's page changes
 // (src/renderer/src/components/AgentPicks.tsx), with the real store and a
 // stand-in for the server that keeps its rules: the revision a skill is saved
 // over, and who may change what.
@@ -11,6 +11,10 @@ import { setServed } from "../src/renderer/src/served";
 import { toAgent } from "../src/shared/agents";
 import { afterChange } from "../src/shared/channel-change";
 import type { AddRemove } from "../src/shared/channel-change";
+import type {
+  ConnectionLevel,
+  ConnectionView,
+} from "../src/shared/connections";
 import { L, setLang } from "../src/shared/lang";
 import type { CoreEvent, Method } from "../src/shared/rpc";
 import { lastFollowerError } from "../src/shared/types";
@@ -103,6 +107,26 @@ const skill = (
   updatedAt: 10,
   ...more,
 });
+const service = (
+  name: string,
+  given: Record<string, "read" | "write">,
+  more: Partial<ConnectionView> = {}
+): ConnectionView => ({
+  access: Object.entries(given).map(([agentId, level]) => ({
+    agentId,
+    level,
+  })),
+  auth: "none",
+  checkedAt: 1,
+  id: name.toLowerCase(),
+  leftOut: 0,
+  name,
+  origin: `https://${name.toLowerCase()}.example`,
+  reads: 1,
+  state: "ready",
+  writes: 1,
+  ...more,
+});
 const person = (id: string, role: Person["role"]): Person => ({
   about: "",
   id,
@@ -112,9 +136,11 @@ const person = (id: string, role: Person["role"]): Person => ({
 
 const METHODS: Method[] = [
   "snapshot",
+  "connections",
   "listSkills",
   "saveSkill",
   "setChannelMembers",
+  "setConnectionAccess",
   "updateAgent",
 ];
 const start = () => ({
@@ -132,6 +158,12 @@ const start = () => ({
         { id: "oak", since: 1 },
       ],
     }),
+  ],
+  services: [
+    service("Bank", { books: "write" }),
+    service("CRM", { desk: "write" }),
+    service("Mail", { books: "write", desk: "read" }, { state: "signin" }),
+    service("Shop", {}),
   ],
   skills: [
     skill("greet", []),
@@ -229,6 +261,41 @@ const setMembers = (p: AddRemove & { id: string }): void => {
     }
   }
 };
+const servicesChanged = (): void => {
+  emit({ type: "connections" });
+};
+const setAccess = (p: {
+  agentId: string;
+  id: string;
+  level: ConnectionLevel;
+}): void => {
+  takes(p.id);
+  const { agentId, level } = p;
+  db.services = db.services.map((c) => {
+    const others = c.access.filter((a) => a.agentId !== agentId);
+    const access = level === "none" ? others : [...others, { agentId, level }];
+    return c.id === p.id ? { ...c, access } : c;
+  });
+  heard(p.id);
+  if (onTheWay?.of === "setConnectionAccess") {
+    onTheWay.late.push(servicesChanged);
+  } else {
+    servicesChanged();
+  }
+};
+// How many times the page asked what is connected.
+let reads = 0;
+const connections = (): object => {
+  reads += 1;
+  takes("connections");
+  return {
+    callback: "",
+    connections: structuredClone(db.services),
+    destinations: { domains: [], restricted: false, revision: 0 },
+    refused: [],
+    signedIn: [],
+  };
+};
 const snapshot = () => ({
   agents: db.agents,
   approvals: [],
@@ -247,17 +314,20 @@ const snapshot = () => ({
   you: "fern",
 });
 const answers: Record<string, (params: never) => unknown> = {
+  connections,
   listSkills: () => structuredClone(db.skills),
   saveSkill,
   setChannelMembers: setMembers,
+  setConnectionAccess: setAccess,
   snapshot,
   updateAgent: (params: Partial<Agent>) => {
     takes("desk");
     return { ...agentOf("desk"), ...params };
   },
 };
+const READS = new Set(["connections", "listSkills", "snapshot"]);
 const answerTo = ({ method, params }: Asked): object => {
-  if (method !== "snapshot" && method !== "listSkills") {
+  if (!READS.has(method)) {
     sent.push([method, params]);
     before();
   }
@@ -412,6 +482,70 @@ const has = (name: string): boolean =>
         (c) => `#${c.name}` === name && c.members.includes("desk")
       )
     : db.skills.some((k) => k.name === name && k.agents.includes("desk"));
+
+// The connected services, each with a level.
+const serviceOf = (name: string): HTMLElement => {
+  const select = at.querySelector<HTMLElement>(`select[aria-label="${name}"]`);
+  if (select === null) {
+    throw new Error(`no service ${name}`);
+  }
+  return select;
+};
+// What each service on the page says the agent may do.
+const levels = (): Record<string, string | null | undefined> =>
+  Object.fromEntries(
+    [...at.querySelectorAll("select")].map((select) => [
+      select.getAttribute("aria-label") ?? "",
+      select.querySelector("option[selected]")?.getAttribute("value"),
+    ])
+  );
+// What is said of one besides its level.
+const saidOf = (name: string): string | null | undefined =>
+  document.querySelector(
+    `[id="${serviceOf(name).getAttribute("aria-describedby")}"]`
+  )?.textContent;
+const pick = async (name: string, level: ConnectionLevel): Promise<void> => {
+  const select = serviceOf(name);
+  const option = select.querySelector<HTMLOptionElement>(
+    `option[value="${level}"]`
+  );
+  if (option === null) {
+    throw new Error(`no level ${level}`);
+  }
+  await settle(() => {
+    option.selected = true;
+    select.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+};
+// What the server lets an agent do with one.
+const given = (id: string, agentId = "desk"): ConnectionLevel =>
+  db.services
+    .find((c) => c.id === id)
+    ?.access.find((a) => a.agentId === agentId)?.level ?? "none";
+// What someone else's change makes this page hear.
+const servicesNow = async (...changed: ConnectionView[]): Promise<void> => {
+  db.services = db.services.map((c) => changed.find((n) => n.id === c.id) ?? c);
+  await hear({ type: "connections" });
+};
+const tab = async (id: string): Promise<void> => {
+  await settle(() => {
+    store.setTab("agent", id);
+  });
+};
+const reopen = async (): Promise<void> => {
+  await settle(() => {
+    root.unmount();
+  });
+  root = createRoot(at);
+  await settle(() => {
+    root.render(<PostgresAgentPage id="desk" />);
+  });
+};
+const gives = (id: string, level: string) => [
+  "setConnectionAccess",
+  { agentId: "desk", id, level },
+];
+const nowIs = (level: string): string => L("ui.agentPage.levelNow", { level });
 
 describe("the channels and skills on an agent's page", () => {
   beforeAll(async () => {
@@ -1061,5 +1195,295 @@ describe("the channels and skills on an agent's page", () => {
     delete focus.on;
     await arrive();
     expect(document.activeElement).toBe(document.body);
+  });
+
+  describe("its connected services", () => {
+    beforeEach(async () => {
+      await tab("ferramentas");
+    });
+
+    it("shows an administrator all that is connected, with what the agent may do", () => {
+      expect(levels()).toStrictEqual({
+        Bank: "none",
+        CRM: "write",
+        Mail: "read",
+        Shop: "none",
+      });
+      expect(
+        [...serviceOf("CRM").querySelectorAll("option")].map(
+          (o) => o.textContent
+        )
+      ).toStrictEqual([
+        L("ui.connections.levelNone"),
+        L("ui.connections.levelRead"),
+        L("ui.connections.levelWrite"),
+      ]);
+      expect(saidOf("Mail")).toBe(L("ui.agentPage.stopped"));
+      expect(saidOf("CRM")).toBeUndefined();
+    });
+
+    it("saves with the page only the services that changed, for this agent alone", async () => {
+      await pick("CRM", "read");
+      await pick("Mail", "none");
+      await pick("Shop", "write");
+      expect(sent).toStrictEqual([]);
+      expect(unsaved()).toBeTruthy();
+      await save();
+      expect(sent).toStrictEqual([
+        gives("crm", "read"),
+        gives("mail", "none"),
+        gives("shop", "write"),
+      ]);
+      expect(levels()).toStrictEqual({
+        Bank: "none",
+        CRM: "read",
+        Mail: "none",
+        Shop: "write",
+      });
+      expect(given("mail", "books")).toBe("write");
+      expect(editsOf("desk")).toStrictEqual({});
+      expect(unsaved()).toBeFalsy();
+      expect(saidSaved()).toBeTruthy();
+    });
+
+    it("holds no edit of a level put back", async () => {
+      await pick("CRM", "none");
+      await pick("CRM", "write");
+      expect(editsOf("desk")).toStrictEqual({});
+      expect(unsaved()).toBeFalsy();
+    });
+
+    it("shows what was saved while the list is still to be read again", async () => {
+      await pick("Shop", "read");
+      hold("connections");
+      await save();
+      expect(levels().Shop).toBe("read");
+      expect(unsaved()).toBeFalsy();
+      await arrive();
+      expect(levels().Shop).toBe("read");
+    });
+
+    it("saves the others when one is refused, and names it", async () => {
+      refused.set("crm", "Not yours to change");
+      await pick("CRM", "none");
+      await pick("Shop", "read");
+      await save();
+      expect(why()).toBe("CRM: Not yours to change");
+      expect(saidSaved()).toBeFalsy();
+      expect(editsOf("desk")).toStrictEqual({ "service:crm": "none" });
+      expect(levels()).toMatchObject({ CRM: "none", Shop: "read" });
+      expect(saidOf("CRM")).toBe(nowIs(L("ui.connections.levelWrite")));
+      expect(given("crm")).toBe("write");
+    });
+
+    it("keeps what was picked when the network goes, and sends no more", async () => {
+      lost.add("crm");
+      await pick("CRM", "none");
+      await pick("Shop", "read");
+      await save();
+      expect(sent).toStrictEqual([gives("crm", "none")]);
+      expect(why()).toBe(`CRM: ${L("ui.rpc.noConfirmation")}`);
+      expect(editsOf("desk")).toStrictEqual({
+        "service:crm": "none",
+        "service:shop": "read",
+      });
+      lost.clear();
+      await save();
+      expect(given("crm")).toBe("none");
+      expect(given("shop")).toBe("read");
+      expect(unsaved()).toBeFalsy();
+    });
+
+    it("undoes a save that the page never heard of", async () => {
+      unheard.add("shop");
+      await pick("Shop", "write");
+      await save();
+      expect(given("shop")).toBe("write");
+      await pick("Shop", "none");
+      expect(unsaved()).toBeTruthy();
+      unheard.clear();
+      await save();
+      expect(given("shop")).toBe("none");
+      expect(unsaved()).toBeFalsy();
+    });
+
+    it.each(["none", "read"] as const)(
+      "keeps the level picked while another was on its way: %s",
+      async (level) => {
+        await pick("Shop", "write");
+        hold("setConnectionAccess");
+        await save();
+        await pick("Shop", level);
+        expect(unsaved()).toBeTruthy();
+        await arrive();
+        expect(given("shop")).toBe("write");
+        expect(levels().Shop).toBe(level);
+        expect(unsaved()).toBeTruthy();
+        expect(saidSaved()).toBeFalsy();
+        await save();
+        expect(given("shop")).toBe(level);
+        expect(unsaved()).toBeFalsy();
+      }
+    );
+
+    it("never puts a late answer over a list that came before it", async () => {
+      await pick("Shop", "write");
+      hold("setConnectionAccess");
+      await save();
+      await servicesNow(service("Shop", { desk: "read" }));
+      // The server tells of the change, and only then answers.
+      for (const step of onTheWay?.late ?? []) {
+        onTheWay = undefined;
+        // oxlint-disable-next-line no-await-in-loop -- each list comes before the next step
+        await settle(step);
+      }
+      expect(levels().Shop).toBe("read");
+      expect(unsaved()).toBeFalsy();
+    });
+
+    it("says what someone else set meanwhile, and keeps what was picked", async () => {
+      await pick("Shop", "write");
+      expect(saidOf("Shop")).toBe(nowIs(L("ui.connections.levelNone")));
+      await servicesNow(service("Shop", { desk: "read" }));
+      expect(levels().Shop).toBe("write");
+      expect(saidOf("Shop")).toBe(nowIs(L("ui.connections.levelRead")));
+      expect(unsaved()).toBeTruthy();
+      await save();
+      expect(sent).toStrictEqual([gives("shop", "write")]);
+    });
+
+    it("drops what someone else already settled", async () => {
+      await pick("Shop", "read");
+      await servicesNow(service("Shop", { desk: "read" }));
+      expect(unsaved()).toBeFalsy();
+      // And it doesn't come back when they change their mind.
+      await servicesNow(service("Shop", {}));
+      expect(levels().Shop).toBe("none");
+      expect(unsaved()).toBeFalsy();
+    });
+
+    it("saves from any tab what was picked in this one", async () => {
+      await pick("Shop", "read");
+      await tab("perfil");
+      expect(unsaved()).toBeTruthy();
+      await save();
+      expect(sent).toStrictEqual([gives("shop", "read")]);
+      expect(saidSaved()).toBeTruthy();
+    });
+
+    it("says there is something to save before the list comes, and when it never does", async () => {
+      await pick("Shop", "read");
+      hold("connections");
+      await reopen();
+      expect(levels()).toStrictEqual({});
+      expect(unsaved()).toBeTruthy();
+      await arrive();
+      expect(levels().Shop).toBe("read");
+
+      lost.add("connections");
+      await reopen();
+      expect(text()).toContain(L("ui.agentPage.couldntLoad"));
+      expect(unsaved()).toBeTruthy();
+      refused.set("shop", "Not yours to change");
+      await save();
+      // Its name didn't come either.
+      expect(why()).toBe("Not yours to change");
+      refused.clear();
+      await save();
+      expect(given("shop")).toBe("read");
+      expect(unsaved()).toBeFalsy();
+    });
+
+    it("keeps the list in sight when it couldn't be read again", async () => {
+      await pick("Shop", "read");
+      lost.add("connections");
+      await hear({ type: "connections" });
+      expect(text()).toContain(L("ui.agentPage.couldntLoad"));
+      expect(levels().Shop).toBe("read");
+      lost.clear();
+      await click(L("ui.peopleRoles.tryAgain"));
+      expect(text()).not.toContain(L("ui.agentPage.couldntLoad"));
+      expect(levels().Shop).toBe("read");
+    });
+
+    it("shows none of it to a member who manages agents, and sends nothing for them", async () => {
+      await pick("Shop", "read");
+      await as("member");
+      expect(levels()).toStrictEqual({});
+      expect(text()).not.toContain("CRM");
+      expect(unsaved()).toBeFalsy();
+      expect(store.getState().services).toBeNull();
+      reads = 0;
+      await hear({ type: "connections" });
+      await reopen();
+      expect(reads).toBe(0);
+      await settle(() => {
+        editAgent(agentOf("desk"), { role: "Sales" });
+      });
+      await save();
+      expect(sent.map(([method]) => method)).toStrictEqual(["updateAgent"]);
+    });
+
+    it("doesn't send, nor say it saved, once this person is no longer an administrator", async () => {
+      await pick("Shop", "read");
+      before = () => {
+        emit({ people: [person("fern", "member")], type: "people" });
+      };
+      await settle(() => {
+        editAgent(agentOf("desk"), { role: "Sales" });
+      });
+      await save();
+      expect(sent.map(([method]) => method)).toStrictEqual(["updateAgent"]);
+      expect(given("shop")).toBe("none");
+      expect(saidSaved()).toBeFalsy();
+    });
+
+    it("only shows what an archived agent has", async () => {
+      await pick("Shop", "read");
+      await hear({ agent: agentOf("desk", { archived: true }), type: "agent" });
+      expect(levels()).toStrictEqual({});
+      expect(text()).toContain(`CRM${L("ui.connections.levelWrite")}`);
+      expect(text()).toContain(
+        `Mail${L("ui.connections.levelRead")} · ${L("ui.agentPage.stopped")}`
+      );
+      expect(text()).not.toContain("Shop");
+      expect(unsaved()).toBeFalsy();
+    });
+
+    it("gives services to an agent in test", async () => {
+      await hear({ agent: agentOf("desk", { testing: true }), type: "agent" });
+      await pick("Shop", "read");
+      await save();
+      expect(given("shop")).toBe("read");
+    });
+
+    it("says that one the team's destinations leave out is stopped", async () => {
+      await servicesNow(
+        service("Shop", {}, { blocked: ["shop.example"] }),
+        // Works until its sign-in has to be renewed.
+        service("CRM", { desk: "write" }, { blocked: ["login.example"] })
+      );
+      expect(saidOf("Shop")).toBe(L("ui.agentPage.stopped"));
+      expect(saidOf("CRM")).toBeUndefined();
+    });
+
+    it("lets go of one that was removed, and keeps the keyboard in the list", async () => {
+      await pick("Shop", "read");
+      serviceOf("Shop").focus();
+      db.services = db.services.filter((c) => c.id !== "shop");
+      await hear({ type: "connections" });
+      expect(levels()).toStrictEqual({
+        Bank: "none",
+        CRM: "write",
+        Mail: "read",
+      });
+      expect(unsaved()).toBeFalsy();
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(
+        L("ui.connections.title")
+      );
+      db.services = [];
+      await hear({ type: "connections" });
+      expect(text()).toContain(L("ui.connections.empty"));
+    });
   });
 });

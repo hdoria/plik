@@ -10,7 +10,7 @@ import type { ReactNode } from "react";
 import { seesAgent, withTeams } from "../../../shared/access";
 import type { Permission } from "../../../shared/administration";
 import { missingFor } from "../../../shared/agents";
-import type { ConnectionsView } from "../../../shared/connections";
+import type { ConnectionView } from "../../../shared/connections";
 import { agentMay } from "../../../shared/doc-access";
 import type { DocsTree } from "../../../shared/docs";
 import { L } from "../../../shared/lang";
@@ -31,7 +31,15 @@ import type { AgentEdits } from "../agent-edits";
 import { opensAgent, useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
 import { serves } from "../served";
-import { agentById, initials, navigate, useStore, youPerson } from "../store";
+import {
+  agentById,
+  initials,
+  leaveServices,
+  loadServices,
+  navigate,
+  useStore,
+  youPerson,
+} from "../store";
 import {
   Answered,
   NoAnswerCame,
@@ -39,8 +47,9 @@ import {
   Place,
   useAnswer,
 } from "./agent-answer";
+import type { Answer } from "./agent-answer";
 import { AgentMemories } from "./AgentMemories";
-import { OpenRow, PickList, usePickRows } from "./AgentPicks";
+import { OpenRow, PickList, ServiceList, usePickRows } from "./AgentPicks";
 import type { AgentPickRows } from "./AgentPicks";
 import {
   AgentHead,
@@ -57,12 +66,16 @@ import "../postgres-agents.css";
 
 const readPeople = async (): Promise<PeopleAndRoles> =>
   await call("peopleAndRoles");
-const readServices = async (): Promise<ConnectionsView> =>
-  await call("connections");
 const readNumbers = async (): Promise<WhatsAppState> =>
   await call("whatsappState");
 const readSearch = async (): Promise<WebSearchSettings> =>
   await call("webSearch");
+
+interface Picked {
+  agent: Agent;
+  edits: AgentEdits;
+  rows: AgentPickRows;
+}
 
 interface Row {
   id: string;
@@ -189,48 +202,50 @@ const WhoCalls = ({
     <PeopleOfAgent agent={agent} people={people} />
   );
 
-const ServicesOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
-  const answer = useAnswer(
-    readServices,
+// What is connected, for every tab: something of it may be still to save.
+const useServices = (runs: boolean): Answer<ConnectionView[]> =>
+  useAnswer(
+    runs && serves("connections") ? loadServices : leaveServices,
     useStore((s) => s.connectionsRev)
   );
-  const rows = (answer.value?.connections ?? []).flatMap((c): Row[] => {
-    const level = c.access.find((a) => a.agentId === agent.id)?.level;
-    if (level === undefined) {
-      return [];
+
+const ServicesOfAgent = ({
+  agent,
+  answer: { lost, onRetry },
+  edits,
+  rows: { services },
+}: Picked & { answer: Answer<ConnectionView[]> }): ReactNode => (
+  <Card
+    action={
+      <Settle
+        of={L("ui.connections.title")}
+        onClick={toPeople}
+        to={L("ui.peopleRoles.title")}
+      />
     }
-    const may = L(
-      level === "write"
-        ? "ui.connections.levelWrite"
-        : "ui.connections.levelRead"
-    );
-    return [
-      {
-        id: c.id,
-        name: c.name,
-        note:
-          c.state === "ready" ? may : `${may} · ${L("ui.agentPage.stopped")}`,
-        onOpen: toPeople,
-      },
-    ];
-  });
-  return (
-    <Card
-      action={
-        <Settle
-          of={L("ui.connections.title")}
-          onClick={toPeople}
-          to={L("ui.peopleRoles.title")}
-        />
-      }
-      title={L("ui.connections.title")}
+    lead={agent.archived ? undefined : L("ui.connections.accessHint")}
+    title={L("ui.connections.title")}
+  >
+    <Answered
+      answer={{
+        lost,
+        onRetry,
+        ...(services === undefined ? {} : { value: services }),
+      }}
+      keeps
+      name={L("ui.connections.title")}
     >
-      <Answered answer={answer} name={L("ui.connections.title")}>
-        {() => <Rows empty={L("ui.agentPage.noServices")} rows={rows} />}
-      </Answered>
-    </Card>
-  );
-};
+      {(rows) => (
+        <ServiceList
+          agent={agent}
+          edits={edits}
+          onOpen={toPeople}
+          rows={rows}
+        />
+      )}
+    </Answered>
+  </Card>
+);
 
 const NumbersOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
   const answer = useAnswer(
@@ -472,12 +487,6 @@ const DocumentsOfAgent = ({
   );
 };
 
-interface Picked {
-  agent: Agent;
-  edits: AgentEdits;
-  rows: AgentPickRows;
-}
-
 const SkillsOfAgent = ({ agent, edits, rows }: Picked): ReactNode => (
   <Card
     action={
@@ -574,9 +583,11 @@ const Pane = ({
   edits,
   rows,
   runs,
+  services,
   tab,
 }: Picked & {
   runs: boolean;
+  services: Answer<ConnectionView[]>;
   tab: string;
 }): ReactNode => {
   const people = useStore((s) => s.people);
@@ -600,7 +611,14 @@ const Pane = ({
     return (
       <>
         {!runs && <OnlySeen runs={runs} />}
-        {runs && serves("connections") && <ServicesOfAgent agent={agent} />}
+        {runs && serves("connections") && (
+          <ServicesOfAgent
+            agent={agent}
+            answer={services}
+            edits={edits}
+            rows={rows}
+          />
+        )}
         {runs && serves("whatsappState") && <NumbersOfAgent agent={agent} />}
         {runs && <WebOfAgent agent={agent} edits={edits} />}
         {serves("docs") && <DocumentsOfAgent agent={agent} edits={edits} />}
@@ -613,11 +631,15 @@ const Pane = ({
 const Opened = ({ agent }: { agent: Agent }): ReactNode => {
   const role = useStore((s) => youPerson(s)?.role);
   const unsaved = useAgentEdits(agent.id);
-  const rows = usePickRows(agent);
-  const all = [...rows.channels, ...rows.skills];
-  // An archived agent is shown as it is, and what was not saved waits for it.
-  const edits = agent.archived ? {} : editsStanding(agent.id, unsaved, all);
   const runs = role === "owner" || role === "admin";
+  const services = useServices(runs);
+  const rows = usePickRows(agent, services.value !== undefined);
+  const all = [...rows.channels, ...rows.skills, ...(rows.services ?? [])];
+  const waits = rows.services === undefined;
+  // An archived agent is shown as it is, and what was not saved waits for it.
+  const edits = agent.archived
+    ? {}
+    : editsStanding(agent.id, unsaved, all, waits);
   const tabs = tabsOf(runs);
   const tab = useTab("agent", tabs);
   // Changes nothing, and so renders nothing again, unless a pick was settled.
@@ -630,7 +652,14 @@ const Opened = ({ agent }: { agent: Agent }): ReactNode => {
       {agent.archived && <ArchivedNote agent={agent} />}
       <OneVoice>
         <div className="agent-page">
-          <Pane agent={agent} edits={edits} rows={rows} runs={runs} tab={tab} />
+          <Pane
+            agent={agent}
+            edits={edits}
+            rows={rows}
+            runs={runs}
+            services={services}
+            tab={tab}
+          />
         </div>
       </OneVoice>
       {/* Outside the tab's box, or it stays under an open look panel. */}

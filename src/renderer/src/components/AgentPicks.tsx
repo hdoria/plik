@@ -1,7 +1,7 @@
-// The channels and the skills on an agent's page (PostgresAgentPage.tsx): what
-// it has, then what it could have, each with a switch for whoever may change it
-// on that thing's own screen (agent-picks.ts). A switch waits for the page's
-// Save, as its other fields do.
+// The channels, the skills and the connected services on an agent's page
+// (PostgresAgentPage.tsx): what it has, then what it could have, each with a
+// switch or a level for whoever may change it on that thing's own screen
+// (agent-picks.ts). It waits for the page's Save, as the other fields do.
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
@@ -10,26 +10,33 @@ import { lastFollowerError } from "../../../shared/types";
 import type { Agent } from "../../../shared/types";
 import { editAgent } from "../agent-edits";
 import type { AgentEdits } from "../agent-edits";
-import { channelRows, skillRows } from "../agent-picks";
-import type { PickRow } from "../agent-picks";
+import { asPicks, channelRows, serviceRows, skillRows } from "../agent-picks";
+import type { PickRow, ServiceRow } from "../agent-picks";
 import { navigate, useStore } from "../store";
+import { useLeaving } from "./agent-answer";
+import { LEVEL, LevelSelect } from "./ConnectionDialog";
 import { confirmDialog } from "./Dialogs";
 import { Toggle } from "./Pages";
 import { Icon } from "./ui";
 
 export interface AgentPickRows {
   channels: PickRow[];
+  // Undefined until this page heard what is connected.
+  services?: ServiceRow[] | undefined;
   skills: PickRow[];
 }
 
-export const usePickRows = (agent: Agent): AgentPickRows => {
+// `heard`: whether what is connected came since the page opened.
+export const usePickRows = (agent: Agent, heard: boolean): AgentPickRows => {
   const agents = useStore((s) => s.agents);
   const conversations = useStore((s) => s.conversations);
   const people = useStore((s) => s.people);
+  const services = useStore((s) => (heard ? s.services : null));
   const skills = useStore((s) => s.skills);
   const you = useStore((s) => s.you);
   return {
     channels: channelRows({ conversations, people, you }, agent),
+    services: serviceRows({ people, services, you }, agent),
     skills: skillRows({ agents, people, skills, you }, agent),
   };
 };
@@ -118,7 +125,7 @@ const Row = ({
           if (row.last && !on) {
             void explainLast(agent, row);
           } else {
-            editAgent(agent, { [row.key]: on });
+            editAgent(agent, asPicks([[row.key, on]]));
           }
         }}
       />
@@ -247,3 +254,91 @@ export const PickList = ({
     </div>
   );
 };
+
+const Service = ({
+  agent,
+  edits,
+  onOpen,
+  row,
+}: {
+  agent: Agent;
+  edits: AgentEdits;
+  onOpen: () => void;
+  row: ServiceRow;
+}): ReactNode => {
+  const id = useId();
+  // Someone may disconnect it while it has the keyboard.
+  const leaving = useLeaving();
+  const now = LEVEL[row.on]();
+  const stopped = row.stopped ? [L("ui.agentPage.stopped")] : [];
+  if (!row.may) {
+    return (
+      <OpenRow
+        name={row.name}
+        note={[now, ...stopped].join(" · ")}
+        onOpen={onOpen}
+      />
+    );
+  }
+  const level = edits[row.key] ?? row.on;
+  // What it may do until the save, also when someone else sets it meanwhile.
+  const kept =
+    level === row.on ? [] : [L("ui.agentPage.levelNow", { level: now })];
+  const note = [...kept, ...stopped].join(" · ");
+  return (
+    <div className="table__row agent-page__pick" ref={leaving}>
+      <button
+        className="agent-page__pick-name"
+        onClick={() => {
+          onOpen();
+        }}
+        type="button"
+      >
+        <span className="grow">{row.name}</span>
+        {note !== "" && (
+          <span className="muted small" id={id}>
+            {note}
+          </span>
+        )}
+      </button>
+      <LevelSelect
+        aria-describedby={note === "" ? undefined : id}
+        aria-label={row.name}
+        onPick={(picked) => {
+          editAgent(agent, asPicks([[row.key, picked]]));
+        }}
+        value={level}
+      />
+    </div>
+  );
+};
+
+// All that is connected, in one order: a level picked moves no row.
+export const ServiceList = ({
+  agent,
+  edits,
+  onOpen,
+  rows,
+}: {
+  agent: Agent;
+  edits: AgentEdits;
+  onOpen: () => void;
+  rows: ServiceRow[];
+}): ReactNode =>
+  rows.length === 0 ? (
+    <p className="muted small">
+      {L(agent.archived ? "ui.agentPage.noServices" : "ui.connections.empty")}
+    </p>
+  ) : (
+    <div className="table">
+      {rows.map((row) => (
+        <Service
+          agent={agent}
+          edits={edits}
+          key={row.key}
+          onOpen={onOpen}
+          row={row}
+        />
+      ))}
+    </div>
+  );

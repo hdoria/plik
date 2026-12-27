@@ -1,9 +1,13 @@
-// The channels an agent is fixed in and the skills it uses, as its page changes
-// them (components/AgentPicks.tsx, #286). Each one changed and not saved is a
-// key among the page's edits (agent-edits.ts). Who may change what is the
-// server's rule, asked here as the channel's window and the Skills page ask it:
-// what this person may not change is only shown, and a channel they don't see
-// never reaches this page.
+// The channels an agent is fixed in, the skills it uses and what it may do with
+// each connected service, as its page changes them (components/AgentPicks.tsx,
+// #286). Each one changed and not saved is a key among the page's edits
+// (agent-edits.ts). Who may change what is the server's rule, asked here as the
+// channel's window, the Skills page and People and roles ask it: what this person
+// may not change is only shown, and a channel they don't see never reaches this
+// page.
+import { isConnectionLevel } from "../../shared/connections";
+import type { ConnectionLevel, ConnectionView } from "../../shared/connections";
+import { placeOf } from "../../shared/destinations";
 import { isReleased, lastFollowerError } from "../../shared/types";
 import type { Agent, Skill } from "../../shared/types";
 import { NoAnswer } from "./rpc-errors";
@@ -16,17 +20,24 @@ import {
   reportAdmin,
   saveSkill,
   setChannelMembers,
+  setServiceLevel,
 } from "./store";
 import type { State } from "./store";
 
-export type PickKey = `channel:${string}` | `skill:${string}`;
-export type Picks = Partial<Record<PickKey, boolean>>;
+// A channel or a skill has the agent or not. A service has one of three levels,
+// so it keeps the level itself.
+type SwitchKey = `channel:${string}` | `skill:${string}`;
+type ServiceKey = `service:${string}`;
+export type PickKey = ServiceKey | SwitchKey;
+export type Picks = Partial<Record<ServiceKey, ConnectionLevel>> &
+  Partial<Record<SwitchKey, boolean>>;
+export type Picked = [PickKey, ConnectionLevel | boolean];
 
 export interface PickRow {
   // Everyone has it, so it can't be given to one agent or taken from it.
   everyone: boolean;
   id: string;
-  key: PickKey;
+  key: SwitchKey;
   // No other agent is left there: an empty list would open the skill to all.
   last: boolean;
   may: boolean;
@@ -34,18 +45,45 @@ export interface PickRow {
   on: boolean;
 }
 
+export interface ServiceRow {
+  id: string;
+  key: ServiceKey;
+  may: boolean;
+  name: string;
+  // What it may do there.
+  on: ConnectionLevel;
+  // No agent uses it until someone sees to it.
+  stopped: boolean;
+}
+export type AnyRow = PickRow | ServiceRow;
+
 type Seen = Pick<
   State,
-  "agents" | "conversations" | "people" | "skills" | "you"
+  "agents" | "conversations" | "people" | "services" | "skills" | "you"
 >;
 
-export const isPick = (key: string): key is PickKey =>
-  key.startsWith("channel:") || key.startsWith("skill:");
+export const isService = (key: string): key is ServiceKey =>
+  key.startsWith("service:");
 
-export const picksOf = (edits: object): [PickKey, boolean][] =>
-  Object.entries(edits).flatMap(([key, on]): [PickKey, boolean][] =>
-    isPick(key) && typeof on === "boolean" ? [[key, on]] : []
-  );
+export const isPick = (key: string): key is PickKey =>
+  isService(key) || key.startsWith("channel:") || key.startsWith("skill:");
+
+// Only what its kind of thing can be set to.
+export const picksOf = (edits: object): Picked[] =>
+  Object.entries(edits).flatMap(([key, on]: [string, unknown]): Picked[] => {
+    if (isService(key)) {
+      return isConnectionLevel(on) ? [[key, on]] : [];
+    }
+    return isPick(key) && typeof on === "boolean" ? [[key, on]] : [];
+  });
+
+export const asPicks = (some: Picked[]): Picks => {
+  const picks: Picks = {};
+  for (const [key, on] of some) {
+    Object.assign(picks, { [key]: on });
+  }
+  return picks;
+};
 
 export const channelRows = (
   s: Pick<Seen, "conversations" | "people" | "you">,
@@ -108,6 +146,38 @@ export const skillRows = (
   });
 };
 
+// Its sign-in ended or waits for a check, or the team's list leaves it out. One
+// left out only where its sign-in is renewed still works.
+const isStopped = (c: ConnectionView): boolean =>
+  c.state !== "ready" ||
+  (c.blocked?.includes(placeOf(new URL(c.origin))) ?? false);
+
+// Undefined while nobody knows what is connected.
+export const serviceRows = (
+  s: Pick<Seen, "people" | "services" | "you">,
+  agent: Agent
+): ServiceRow[] | undefined => {
+  if (!serves("connections") || !reportAdmin(s)) {
+    return [];
+  }
+  const may = !agent.archived && serves("setConnectionAccess");
+  return s.services?.flatMap((c): ServiceRow[] => {
+    const on = c.access.find((a) => a.agentId === agent.id)?.level ?? "none";
+    return on !== "none" || may
+      ? [
+          {
+            id: c.id,
+            key: `service:${c.id}`,
+            may,
+            name: c.name,
+            on,
+            stopped: isStopped(c),
+          },
+        ]
+      : [];
+  });
+};
+
 const rowsOf = (s: Seen, agent: Agent): PickRow[] => [
   ...channelRows(s, agent),
   ...skillRows(s, agent),
@@ -115,8 +185,8 @@ const rowsOf = (s: Seen, agent: Agent): PickRow[] => [
 
 // What the server has now, of what this person may change.
 export const picksNow = (agent: Agent): Picks =>
-  Object.fromEntries(
-    rowsOf(getState(), agent)
+  asPicks(
+    [...rowsOf(getState(), agent), ...(serviceRows(getState(), agent) ?? [])]
       .filter((row) => row.may)
       .map((row) => [row.key, row.on])
   );
@@ -135,14 +205,35 @@ const skillWith = async (
   );
 };
 
+// The whole of it is what was picked, so it goes even when the page doesn't know
+// what is there now: it says so beside it when it does.
+const sendLevel = async (
+  agentId: string,
+  key: ServiceKey,
+  level: ConnectionLevel
+): Promise<boolean> => {
+  const s = getState();
+  const agent = agentById(s, agentId);
+  if (
+    agent === undefined ||
+    agent.archived ||
+    !serves("setConnectionAccess") ||
+    !reportAdmin(s)
+  ) {
+    return false;
+  }
+  await setServiceLevel(key.slice("service:".length), agentId, level);
+  return true;
+};
+
 // What someone else changed since the click stays: a channel gets only this
 // agent, in or out, and a skill its list as the server said it last, right
 // before it goes. False when there is nothing here to send it to: the skills
 // leave the page for a moment whenever they are read again (syncSkills in
 // store.ts), and it may no longer be theirs to change.
-const sendPick = async (
+const sendSwitch = async (
   agentId: string,
-  key: PickKey,
+  key: SwitchKey,
   on: boolean,
   again: boolean
 ): Promise<boolean> => {
@@ -178,6 +269,17 @@ const sendPick = async (
   return true;
 };
 
+const sendPick = async (
+  agentId: string,
+  [key, on]: Picked,
+  again: boolean
+): Promise<boolean> => {
+  if (isService(key)) {
+    return isConnectionLevel(on) && (await sendLevel(agentId, key, on));
+  }
+  return typeof on === "boolean" && (await sendSwitch(agentId, key, on, again));
+};
+
 export interface PicksAnswer {
   // What is not here nor in `failed` never left, and is still to save.
   done: Picks;
@@ -190,15 +292,16 @@ export interface PicksAnswer {
 // save got no answer for (`unanswered`) goes even if it seems to change nothing.
 export const sendPicks = async (
   agentId: string,
-  picks: [PickKey, boolean][],
+  picks: Picked[],
   unanswered: Picks
 ): Promise<PicksAnswer> => {
   const answer: PicksAnswer = { done: {}, failed: [] };
-  for (const [key, on] of picks) {
+  for (const pick of picks) {
+    const [key] = pick;
     try {
       // oxlint-disable-next-line no-await-in-loop -- in turn, so a lost network ends it at the first
-      if (await sendPick(agentId, key, on, Object.hasOwn(unanswered, key))) {
-        answer.done[key] = on;
+      if (await sendPick(agentId, pick, Object.hasOwn(unanswered, key))) {
+        Object.assign(answer.done, asPicks([pick]));
       }
     } catch (error) {
       answer.failed.push({ error, key });

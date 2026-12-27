@@ -30,7 +30,7 @@ import {
 } from "../agent-edits";
 import type { AgentEdits, AgentFields } from "../agent-edits";
 import { isPick, picksOf, sendPicks } from "../agent-picks";
-import type { PickKey, PickRow } from "../agent-picks";
+import type { AnyRow, PickKey } from "../agent-picks";
 import { opensAgent, readAccess, useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
 import { NoAnswer, Refused } from "../rpc-errors";
@@ -347,12 +347,12 @@ const Reason = ({
 };
 
 // Under every tab, while something here is not saved. `rows`: what a refused
-// channel or skill is called.
+// channel, skill or service is called, unless that didn't come.
 export const SaveEdits = ({
   agent,
   edits,
   rows,
-}: Edited & { rows: PickRow[] }): ReactNode => {
+}: Edited & { rows: AnyRow[] }): ReactNode => {
   const saving = useSavingEdits(agent.id);
   const { refusal, wanted } = useRefusal(agent.id);
   // The one that was already here when the page opened.
@@ -360,8 +360,10 @@ export const SaveEdits = ({
   if (found !== undefined && found !== refusal) {
     setFound(undefined);
   }
-  const nameOf = (key: PickKey): string =>
-    rows.find((row) => row.key === key)?.name ?? "";
+  const said = (key: PickKey, why: string): string => {
+    const row = rows.find((r) => r.key === key);
+    return row === undefined ? why : `${row.name}: ${why}`;
+  };
   const save = async (): Promise<void> => {
     if (edits.name?.trim() === "") {
       refuse(agent.id, L("ui.postgresAgents.nameNeeded"));
@@ -396,9 +398,7 @@ export const SaveEdits = ({
     if (!ours) {
       return;
     }
-    const words = failed.map(
-      ({ error, key }) => `${nameOf(key)}: ${message(error)}`
-    );
+    const words = failed.map(({ error, key }) => said(key, message(error)));
     if (picks.some(([key]) => !Object.hasOwn(done, key))) {
       refuse(agent.id, words.length > 0 ? words.join(" ") : undefined);
     } else if (
