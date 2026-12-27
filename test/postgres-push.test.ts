@@ -35,6 +35,7 @@ import { serveMessageEdits } from "../src/server/postgres-message-edits";
 import { servePeople } from "../src/server/postgres-people";
 import { servePush, startPush } from "../src/server/postgres-push";
 import type { Push } from "../src/server/postgres-push";
+import type { Doc, DocFolder, FolderAccess } from "../src/shared/docs";
 import { L } from "../src/shared/lang";
 import type { PushLevel } from "../src/shared/push";
 import { openPage } from "./helpers/postgres-page";
@@ -282,12 +283,76 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     };
     let boss: Device;
 
+    const admin = async (): Promise<string> => {
+      const id = await newcomer();
+      await boss.page.call("setRole", { id, role: "admin" });
+      return id;
+    };
+    // A team folder these people may change, and everyone may see.
+    const folder = async (
+      needsApproval: boolean,
+      ...editors: string[]
+    ): Promise<DocFolder> => {
+      const access: FolderAccess = {
+        agents: {},
+        allAgents: "read",
+        everyone: "view",
+        people: Object.fromEntries(editors.map((id) => [id, "edit"])),
+        sectors: {},
+      };
+      return await boss.page.call<DocFolder>("docFolderSave", {
+        access,
+        name: `Payroll-${fresh()}`,
+        needsApproval,
+        parentId: null,
+        rule: "",
+      });
+    };
+    const add = async (from: Device, folderId: string): Promise<Doc> => {
+      const n = fresh();
+      return await from.page.call<Doc>("docAdd", {
+        data: Buffer.from(`Salary ${n}`).toString("base64"),
+        folderId,
+        name: `salaries-${n}.txt`,
+      });
+    };
+    type Kept = Pick<Doc, "folderId" | "id" | "name" | "version">;
+    const lastIn = async (folderId: string): Promise<Kept> => {
+      const { rows } = await sql.query<Kept>(
+        'SELECT id, folder_id AS "folderId", name, version FROM documents WHERE folder_id = $1',
+        [folderId]
+      );
+      const [doc] = rows;
+      if (doc === undefined) {
+        throw new Error("Nothing was saved there");
+      }
+      return doc;
+    };
+    const again = async (from: Device, doc: Kept): Promise<Doc> =>
+      await from.page.call<Doc>("docAddVersion", {
+        data: Buffer.from(`Salary ${fresh()}`).toString("base64"),
+        expectedVersion: doc.version,
+        folderId: doc.folderId,
+        id: doc.id,
+        name: doc.name,
+      });
+    const on = async (personId: string, level: PushLevel): Promise<Device> => {
+      const device = await enter(personId);
+      await device.subscribe(level);
+      return device;
+    };
+    const notesOf = (device: Device): unknown[] =>
+      got
+        .filter(({ endpoint }) => endpoint === device.endpoint)
+        .map(({ note }) => note);
+
     const APPROVE = "Something is waiting for your approval.";
     const ASKED = "An agent asked you a question.";
     const NEW = "You have new messages.";
     const NAMED = "You were mentioned.";
     const REPLY = "New reply in a thread you follow.";
     const DIRECT = "You have a new direct message.";
+    const DOCUMENT = "A document is waiting for your approval.";
 
     beforeAll(async () => {
       root = path.join(mkdtempSync(path.join(tmpdir(), "pg-push-")), "proof");
@@ -325,6 +390,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       pages = new PostgresChatPages(pool, revocationsOf(alpha), {
         arrived: push.arrived,
         installation: { name: "Pomar" },
+        waits: push.waits,
         log: (line) => {
           logged.push(line);
         },
@@ -658,6 +724,325 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           [bot.id]
         );
         expect(rows).toStrictEqual([{ status: "failed" }]);
+      });
+    });
+
+    describe("a file that waits for approval", () => {
+      // Every administrator is told: here, only the ones of each test.
+      beforeEach(async () => {
+        await sql.query("DELETE FROM push_devices");
+      });
+
+      it("tells who decides it, on both levels, and nobody else", async () => {
+        const [bia, caio, dora] = [
+          await newcomer(),
+          await newcomer(),
+          await admin(),
+        ];
+        await boss.subscribe("mine");
+        const editor = await on(bia, "all");
+        const viewer = await on(caio, "all");
+        const other = await on(dora, "all");
+        const heard = async (): Promise<string[][]> =>
+          await told(boss, other, editor, viewer);
+        const [asks, free] = [
+          await folder(true, bia),
+          await folder(false, bia),
+        ];
+        const doc = await add(editor, asks.id);
+        expect(doc.status).toBe("review");
+        await expect(heard()).resolves.toStrictEqual([
+          [DOCUMENT],
+          [DOCUMENT],
+          [],
+          [],
+        ]);
+        // Another version waits on its own. Another name changes nothing.
+        await again(editor, doc);
+        await expect(heard()).resolves.toStrictEqual([
+          [DOCUMENT],
+          [DOCUMENT],
+          [],
+          [],
+        ]);
+        await editor.page.call("docRename", { id: doc.id, name: "new.txt" });
+        await expect(heard()).resolves.toStrictEqual([[], [], [], []]);
+        // Back from the trash it waits again, and whoever brought it knows.
+        await editor.page.call("docTrash", { id: doc.id });
+        await expect(heard()).resolves.toStrictEqual([[], [], [], []]);
+        await other.page.call("docRestore", { id: doc.id });
+        await expect(heard()).resolves.toStrictEqual([[DOCUMENT], [], [], []]);
+        // What counts at once, and what is in a folder that doesn't ask.
+        await add(boss, asks.id);
+        const loose = await add(editor, free.id);
+        await expect(heard()).resolves.toStrictEqual([[], [], [], []]);
+        const tree = await editor.page.call<{ folders: DocFolder[] }>(
+          "docs",
+          {}
+        );
+        const into = tree.folders.find(({ id }) => id === asks.id);
+        await editor.page.call("docMove", {
+          audience: into?.audience,
+          folderId: asks.id,
+          id: loose.id,
+          version: loose.version,
+        });
+        await expect(heard()).resolves.toStrictEqual([
+          [DOCUMENT],
+          [DOCUMENT],
+          [],
+          [],
+        ]);
+      });
+
+      it("says nothing of it but where it opens, in the language of the device", async () => {
+        const bia = await newcomer();
+        const editor = await on(bia, "off");
+        await boss.subscribe("all", { lang: "pt" });
+        const asks = await folder(true, bia);
+        const doc = await add(editor, asks.id);
+        await settle();
+        expect(got).toStrictEqual([
+          {
+            endpoint: boss.endpoint,
+            note: {
+              again: false,
+              body: "Um documento espera a sua aprovação.",
+              documentId: doc.id,
+              folderId: asks.id,
+              tag: "document",
+              title: "Pomar",
+            },
+          },
+        ]);
+        for (const word of [doc.name, asks.name, nameOf(bia), "Salary"]) {
+          expect(JSON.stringify(got)).not.toContain(word);
+        }
+      });
+
+      it("tells of the one an agent wrote, once whoever asked keeps it", async () => {
+        const bia = await newcomer();
+        const editor = await on(bia, "all");
+        await boss.subscribe("mine");
+        const asks = await folder(true, bia);
+        const name = `Bot${fresh()}`;
+        const bot = await agents.create(FIXTURE.owner, {
+          handle: name.toLowerCase(),
+          name,
+        });
+        const dm = await agents.openDm(bia, bot.id);
+        respond = () =>
+          calls("create_document", {
+            folder: asks.name,
+            name: "Monday",
+            text: "The minutes",
+          });
+        await say(editor, dm.id, "keep the minutes");
+        await expect(told(editor, boss)).resolves.toStrictEqual([
+          [APPROVE],
+          [],
+        ]);
+        const { rows } = await sql.query<{ id: string }>(
+          "SELECT id FROM tool_approvals WHERE conversation_id = $1",
+          [dm.id]
+        );
+        await editor.page.call("decideApproval", {
+          decision: "approved",
+          id: rows[0]?.id,
+        });
+        await expect(told(editor, boss)).resolves.toStrictEqual([
+          [],
+          [DOCUMENT],
+        ]);
+      });
+
+      it("has one place for many, which opens the last", async () => {
+        const bia = await newcomer();
+        const editor = await on(bia, "off");
+        await boss.subscribe("mine");
+        const asks = await folder(true, bia);
+        const line = new EventTarget();
+        let free = false;
+        service = async () => {
+          if (!free) {
+            await once(line, "free");
+          }
+          return new Response(null, { status: 201 });
+        };
+        const sent = [await add(editor, asks.id)];
+        await vi.waitFor(() => {
+          expect(got).toHaveLength(1);
+        });
+        for (let i = 0; i < 4; i += 1) {
+          sent.push(await add(editor, asks.id));
+        }
+        // Until the first is delivered, the others wait in the same place.
+        free = true;
+        line.dispatchEvent(new Event("free"));
+        await settle();
+        expect(notesOf(boss)).toMatchObject([
+          { documentId: sent[0]?.id, tag: "document" },
+          { documentId: sent[4]?.id, tag: "document" },
+        ]);
+      });
+
+      interface Waiting {
+        doc: Kept;
+        editor: Device;
+        folderId: string;
+        id: string;
+        phone: Device;
+      }
+      const CHANGES: [string, number, (w: Waiting) => Promise<unknown>][] = [
+        ["nothing changed", 3, async () => await Promise.resolve("")],
+        [
+          "it was approved",
+          1,
+          async ({ doc: { id, version } }) =>
+            await boss.page.call("docDecide", { id, ok: true, version }),
+        ],
+        [
+          "it was sent back",
+          1,
+          async ({ doc: { id, version } }) =>
+            await boss.page.call("docDecide", {
+              id,
+              note: "Fix the date",
+              ok: false,
+              version,
+            }),
+        ],
+        [
+          "it was thrown away",
+          1,
+          async ({ doc: { id }, editor }) =>
+            await editor.page.call("docTrash", { id }),
+        ],
+        [
+          "it was deleted for good",
+          1,
+          async ({ doc: { id } }) => {
+            await boss.page.call("docTrash", { id });
+            await boss.page.call("docPurge", { id });
+          },
+        ],
+        [
+          "an administrator saved another version, which counts",
+          1,
+          async ({ doc }) => await again(boss, doc),
+        ],
+        [
+          "its folder stopped asking",
+          1,
+          async ({ folderId }) =>
+            await boss.page.call("docFolderSave", {
+              id: folderId,
+              needsApproval: false,
+            }),
+        ],
+        [
+          "they are no longer an administrator",
+          1,
+          async ({ id }) =>
+            await boss.page.call("setRole", { id, role: "member" }),
+        ],
+        [
+          "they were suspended",
+          1,
+          async ({ id }) => await boss.page.call("suspendPerson", { id }),
+        ],
+        [
+          "they turned the device off",
+          1,
+          async ({ phone }) => await phone.subscribe("off"),
+        ],
+      ];
+
+      it.each(CHANGES)(
+        "waits for another try and %s: leaves %i times",
+        async (_, times, change) => {
+          const [bia, id] = [await newcomer(), await admin()];
+          const editor = await on(bia, "off");
+          const phone = await on(id, "mine");
+          const asks = await folder(true, bia);
+          const went = meanwhile(phone, async () => {
+            await change({
+              doc: await lastIn(asks.id),
+              editor,
+              folderId: asks.id,
+              id,
+              phone,
+            });
+          });
+          await add(editor, asks.id);
+          await expect(told(phone)).resolves.toStrictEqual([
+            Array.from({ length: times }, () => DOCUMENT),
+          ]);
+          expect(went()).toBe("ok");
+        }
+      );
+
+      it("leaves for where it is now once it moves to another that asks", async () => {
+        const [bia, id] = [await newcomer(), await admin()];
+        const editor = await on(bia, "off");
+        const phone = await on(id, "mine");
+        const [asks, too] = [await folder(true, bia), await folder(true, bia)];
+        const went = meanwhile(phone, async () => {
+          const { id: moved, version } = await lastIn(asks.id);
+          const tree = await boss.page.call<{ folders: DocFolder[] }>(
+            "docs",
+            {}
+          );
+          await boss.page.call("docMove", {
+            audience: tree.folders.find((one) => one.id === too.id)?.audience,
+            folderId: too.id,
+            id: moved,
+            version,
+          });
+        });
+        await add(editor, asks.id);
+        await settle();
+        expect(went()).toBe("ok");
+        const folders = notesOf(phone).map((note) =>
+          typeof note === "object" && note !== null && "folderId" in note
+            ? note.folderId
+            : ""
+        );
+        expect(folders[0]).toBe(asks.id);
+        expect(new Set(folders.slice(1))).toStrictEqual(new Set([too.id]));
+      });
+
+      it("is kept whatever becomes of the notice, and says so without a name", async () => {
+        const bia = await newcomer();
+        const editor = await on(bia, "off");
+        await boss.subscribe("mine");
+        const asks = await folder(true, bia);
+        const lines = vi.spyOn(console, "error").mockImplementation(() => {});
+        service = async () =>
+          await Promise.resolve(new Response("bad key", { status: 403 }));
+        const doc = await add(editor, asks.id);
+        await settle();
+        // And when the database doesn't say whom to tell.
+        const gone = new Pool(connection(alpha, "admin"));
+        await gone.end();
+        const blind = startPush(gone, {
+          brand: "Pomar",
+          installationId: "one",
+          key: Buffer.alloc(32, 7),
+          request,
+          site: "https://a.example",
+        });
+        blind.waits({ folderId: asks.id, id: doc.id, to: [bia], version: 1 });
+        await blind.idle();
+        await blind.stop();
+        const written = [...lines.mock.calls];
+        lines.mockRestore();
+        expect(doc.status).toBe("review");
+        expect(written).toStrictEqual([
+          ["push: a service refused a notice (403)"],
+          ["push: could not read whom a notice is for"],
+        ]);
+        expect(logged).toStrictEqual([]);
       });
     });
 

@@ -7,6 +7,7 @@ type Store = typeof import('../src/renderer/src/store')
 let store: Store
 const taskReads: ((result: unknown[]) => void)[] = []
 let emit: (e: CoreEvent) => void
+let touched: (folderId: string, documentId: string) => void = () => {}
 const asked: { method: string; params: unknown }[] = []
 
 const conv = (id: string): Conversation => ({ id, kind: 'channel', name: id, members: [], threads: true }) as Conversation
@@ -35,7 +36,7 @@ beforeAll(async () => {
   const win: Record<string, unknown> = {
     addEventListener: (_: string, l: (e: unknown) => void) => (listener = l),
     removeEventListener: () => {},
-    tucano: { onNavigate: () => {}, viewing: () => {}, connect: () => queueMicrotask(() => listener!({ source: win, data: 'core:port', ports: [port] })) }
+    tucano: { onNavigate: () => {}, onNavigateDocument: (go: typeof touched) => (touched = go), viewing: () => {}, connect: () => queueMicrotask(() => listener!({ source: win, data: 'core:port', ports: [port] })) }
   }
   ;(globalThis as Record<string, unknown>).window = win
   store = await import('../src/renderer/src/store')
@@ -299,4 +300,11 @@ it('ignores a delayed task list and updates only the picture of a current person
   emit({ type: 'person_picture', id: 'p1', picture: null })
   emit({ type: 'person_picture', id: 'former', picture: 'removed' })
   expect(store.getState().people).toEqual([person])
+})
+
+describe('a notice of a file touched with the page open', () => {
+  it('goes to the file', () => {
+    touched('f1', 'd1')
+    expect(store.getState().view).toStrictEqual({ kind: 'documents', folder: 'f1', doc: 'd1' })
+  })
 })

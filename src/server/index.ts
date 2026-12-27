@@ -48,7 +48,7 @@ import type { SignInDoor, Visit } from './sign-in-http'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
 import { servePush, startPush } from './postgres-push'
-import { servePushWorker } from './push-worker'
+import { OPEN_PUSH, servePushWorker } from './push-worker'
 import { SIGN_OUT } from '../shared/sign-out'
 import { keyEndedBefore, SignOut } from './sign-out'
 import { serveWiki } from './postgres-wiki'
@@ -941,11 +941,12 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // one, and shows none over plain HTTP outside this machine (Tailscale, a home network): it only does on HTTPS.
   let toConversation = () => {}
   let toPage = () => {}
+  let toDocument = () => {}
   const desktop = window.tucanoDesktop
   // A notice that came with the app closed, touched with this page open (push-worker.ts).
+  ${OPEN_PUSH}
   if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => {
-    const to = e.data && e.data.openPush
-    if (to && to.conversationId) toConversation(to.conversationId, to.threadId || undefined)
+    openPush(e.data && e.data.openPush, toConversation, toDocument)
   })
   if (desktop) desktop.onOpen((n) => (n.conversationId ? toConversation(n.conversationId, n.threadId) : (n.page === 'skills' || n.page === 'connectors') && toPage(n.page)))
   const notifyState = () =>
@@ -1065,6 +1066,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       ),
     onNavigate: (cb) => (toConversation = cb),
     onNavigatePage: (cb) => (toPage = cb),
+    onNavigateDocument: (cb) => (toDocument = cb),
     viewing: (id) => {
       looking = typeof id === 'string' ? id : null
       tellViewing()
@@ -1143,7 +1145,7 @@ try {
   const search = new PostgresWebSearch(pool, { fetch: remoteFetch(), sealer: sealer(key, database.installation.id, 'web search v1') })
   const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
   computers = new PostgresComputers(pool, { network: reachesInternet(process.env), runners, server: publicUrl })
-  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, agents: { service, connectors, computers, search } })
+  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, waits: push.waits, agents: { service, connectors, computers, search } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
   serveWebSearch(postgresChat, search)

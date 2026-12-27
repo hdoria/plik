@@ -1685,6 +1685,7 @@
   "core.push.mention": "You were mentioned.",
   "core.push.reply": "New reply in a thread you follow.",
   "core.push.direct": "You have a new direct message.",
+  "core.push.document": "A document is waiting for your approval.",
   "core.push.message": "You have new messages.",
   "core.postgresTeamBoard.changed": "Someone else changed this while you were editing. Close it and look again before saving.",
   "core.postgresTeamBoard.columnGone": "That column no longer exists.",

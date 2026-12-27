@@ -7,7 +7,12 @@ import { createContext, runInContext } from "node:vm";
 
 import { describe, expect, it } from "vitest";
 
-import { PUSH_WORKER, servePushWorker } from "../src/server/push-worker";
+import { hashToView } from "../src/renderer/src/address";
+import {
+  OPEN_PUSH,
+  PUSH_WORKER,
+  servePushWorker,
+} from "../src/server/push-worker";
 
 type Heard = (event: Record<string, unknown>) => void;
 interface Shown {
@@ -129,6 +134,24 @@ describe("a notice", () => {
     });
   });
 
+  it("of a file brings its ids, and takes the place of another quietly", async () => {
+    const shown = await worker(HOME).push(() => ({
+      again: false,
+      body: "A document is waiting for your approval.",
+      documentId: "d/1",
+      folderId: "f 1",
+      tag: "document",
+      title: "Pomar",
+    }));
+    expect(plain(shown)).toMatchObject({
+      options: {
+        data: { documentId: "d/1", folderId: "f 1" },
+        renotify: false,
+        tag: "document",
+      },
+    });
+  });
+
   it.each<[string, () => unknown]>([
     [
       "not JSON",
@@ -162,6 +185,39 @@ describe("a touch", () => {
       `${HOME}#/c/c%201/t/m%2F1`,
       `${HOME}#/c/c-2/latest`,
       HOME,
+    ]);
+  });
+
+  it("opens the file, by the address the page gives it", async () => {
+    const one = worker(HOME);
+    await one.touch({ documentId: "d/1", folderId: "f 1" });
+    expect(one.opened).toStrictEqual([`${HOME}#/documents/f%201/d%2F1`]);
+    const [address = ""] = one.opened;
+    expect(hashToView(new URL(address).hash)).toStrictEqual({
+      doc: "d/1",
+      folder: "f 1",
+      kind: "documents",
+    });
+  });
+
+  it("leads the page already open to the file, or to the conversation", async () => {
+    const tab: Tab = { focused: false, told: [], url: `${HOME}#/settings` };
+    const one = worker(HOME, [tab]);
+    await one.touch({ documentId: "d-1", folderId: "f-1" });
+    await one.touch({ conversationId: "c-1", threadId: "m-1" });
+    await one.touch({ conversationId: "c-2", threadId: "" });
+    await one.touch({});
+    expect(one.opened).toStrictEqual([]);
+    // What the page does with each, as its script has it.
+    const went = createContext({ told: tab.told, went: [] });
+    const script = `${OPEN_PUSH}
+      const goes = (kind) => (...ids) => { went.push([kind, ...ids]) }
+      for (const said of [...told, { openPush: undefined }]) openPush(said.openPush, goes("conversation"), goes("document"))
+      went`;
+    expect(plain(runInContext(script, went))).toStrictEqual([
+      ["document", "f-1", "d-1"],
+      ["conversation", "c-1", "m-1"],
+      ["conversation", "c-2", null],
     ]);
   });
 

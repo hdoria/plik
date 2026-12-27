@@ -1,13 +1,13 @@
 # Avisos com o app fechado, no PostgreSQL
 
-Cada pessoa escolhe, em cada aparelho, se quer ser avisada do que chega quando o app não está aberto. O aviso aparece na tela do celular ou do computador, como o de qualquer aplicativo, e um toque leva à conversa, no que acabou de chegar, e não onde a pessoa tinha parado de ler.
+Cada pessoa escolhe, em cada aparelho, se quer ser avisada do que chega quando o app não está aberto. O aviso aparece na tela do celular ou do computador, como o de qualquer aplicativo, e um toque leva à conversa, no que acabou de chegar, e não onde a pessoa tinha parado de ler, ou ao documento que espera por ela.
 
 A escolha fica em **Pessoas e papéis**, no cartão **Avisos com o app fechado**, com três opções:
 
 | Opção | O que avisa |
 | --- | --- |
-| Tudo | Toda mensagem que a pessoa ainda não leu. |
-| O que é para mim | Pedido de aprovação, pergunta de um agente, menção, resposta em thread que ela acompanha e o que lhe escrevem numa conversa direta, seja pessoa ou agente. |
+| Tudo | Toda mensagem que a pessoa ainda não leu, e o que é para ela. |
+| O que é para mim | Pedido de aprovação, pergunta de um agente, menção, resposta em thread que ela acompanha, o que lhe escrevem numa conversa direta, seja pessoa ou agente, e documento que espera a aprovação dela. |
 | Nada | Nenhum aviso. É como todo aparelho começa. |
 
 O navegador só pergunta se pode avisar quando a pessoa escolhe uma das duas primeiras.
@@ -25,9 +25,9 @@ Não é preciso conta, chave nem variável nova. O servidor precisa alcançar po
 
 ## O que sai do servidor
 
-O aviso diz o nome da instalação e uma frase pronta, no idioma do aparelho: "Mencionaram você", por exemplo. Nunca diz quem escreveu, em que canal nem o que escreveu, porque a tela bloqueada é de quem passar por ela.
+O aviso diz o nome da instalação e uma frase pronta, no idioma do aparelho: "Mencionaram você", por exemplo. Nunca diz quem escreveu, em que canal nem o que escreveu, e de um documento não diz o nome, a pasta nem quem mandou, porque a tela bloqueada é de quem passar por ela.
 
-O serviço do navegador entrega, mas não lê. A frase e o endereço da conversa vão cifrados para aquele aparelho (RFC 8291), sempre com o mesmo tamanho. O serviço fica sabendo que esta instalação avisou aquele aparelho, a que horas e com que urgência. Também percebe quando dois avisos são da mesma conversa, para um tomar o lugar do outro, mas não qual é a conversa.
+O serviço do navegador entrega, mas não lê. A frase e o endereço da conversa ou do documento, só com os códigos deles, vão cifrados para aquele aparelho (RFC 8291), sempre com o mesmo tamanho. O serviço fica sabendo que esta instalação avisou aquele aparelho, a que horas e com que urgência. Também percebe quando dois avisos são da mesma conversa, ou os dois de documentos, para um tomar o lugar do outro, mas não qual é a conversa nem que são de documentos.
 
 A cada envio, o servidor diz ao serviço o endereço dele, para quem cuida do serviço saber de quem é: o de `TUCANO_URL` ou, sem ele, aquele em que atende. Quando só a própria máquina responde ali, como em `localhost`, não diz nenhum.
 
@@ -39,18 +39,28 @@ A chave com que o servidor se identifica (RFC 8292) sai da chave do próprio ser
 - A mensagem de uma rotina que não avisa a pessoa só chega se houver nela uma aprovação ou uma pergunta para ela.
 - Não é avisado quem está com a conversa aberta na tela. Outra aba na frente ou o celular bloqueado não contam como tela: o que chega nessa hora fica por ler, e o aparelho avisa.
 - Mensagem repetida ou que não gravou não avisa ninguém.
+- A nota de uma [rotina que falhou](postgres-routines.md#dispatch-and-recovery) é uma mensagem do agente e avisa como as outras. Na conversa direta com ele, avisa o dono da rotina nas duas opções. Num canal, avisa quem acompanha a rotina, ou o dono, se ela é só dele, e só em "Tudo".
 
 Vários avisos do mesmo tipo e da mesma conversa ocupam um lugar só na tela, com o mais novo. Os que são para a pessoa tocam de novo; os outros trocam em silêncio.
 
+### Documento à espera de aprovação
+
+Numa pasta da equipe que [pede aprovação](postgres-documents.md#approval), o arquivo que passa a esperar avisa quem decide ali: o dono e os administradores com acesso naquela hora, nas duas opções. Quem mandou o arquivo não é avisado dele, nem quem o mudou de pasta ou o tirou da lixeira.
+
+- Avisa o arquivo novo, a versão nova ou restaurada, o que muda para uma pasta que pede, o que volta da lixeira ainda à espera e o que um agente propôs e a pessoa mandou guardar. Mudar o nome não avisa.
+- O que já esperava não avisa quem vira administrador depois. Aparece em **Pra você**, como sempre.
+- Todos os documentos ocupam um lugar só na tela, com o mais novo, e a troca não toca de novo: vinte arquivos mandados de uma vez não viram vinte toques. O toque abre o mais novo, e os outros estão em **Pra você**.
+- Se o documento já não estiver mais lá quando a pessoa tocar, a tela de Documentos diz isso.
+
 ## Quando para
 
-O registro do aparelho fica em `push_devices`, preso à chave com que ele entrou. O registro some na mesma transação em que a pessoa sai, [desconecta o aparelho](postgres-devices.md), é [suspensa](postgres-suspension.md) ou removida, e quando uma cópia é restaurada. Antes de cada envio, também numa nova tentativa, o servidor confere de novo se o registro ainda vale, se a mensagem continua lá e por ler e se a pessoa ainda lê a conversa. O motivo também é o da hora: se o pedido de aprovação já foi decidido e a mensagem segue por ler, o aviso sai como o de uma mensagem comum. O que já foi entregue ao serviço do navegador não volta.
+O registro do aparelho fica em `push_devices`, preso à chave com que ele entrou. O registro some na mesma transação em que a pessoa sai, [desconecta o aparelho](postgres-devices.md), é [suspensa](postgres-suspension.md) ou removida, e quando uma cópia é restaurada. Antes de cada envio, também numa nova tentativa, o servidor confere de novo se o registro ainda vale, se a mensagem continua lá e por ler e se a pessoa ainda lê a conversa. De um documento, confere se aquela versão continua à espera naquela pasta e se a pessoa ainda decide ali: decidido, na lixeira, apagado, com outra versão ou em outra pasta, o aviso não sai, e o que passou a esperar de novo tem o seu. O motivo também é o da hora: se o pedido de aprovação já foi decidido e a mensagem segue por ler, o aviso sai como o de uma mensagem comum. O que já foi entregue ao serviço do navegador não volta.
 
 Também apaga o registro o serviço que responde que aquele endereço não existe mais (404 ou 410), e quem entra com outra conta no mesmo navegador e liga os avisos. Se a nova pessoa não ligar, a página cancela a inscrição antiga ao abrir.
 
 ## Quando o serviço falha
 
-O envio acontece depois que a mensagem foi gravada e não segura o chat. Cada aviso tem até 3 tentativas, com 10 segundos cada, e espera o prazo que o serviço pedir, até 5 minutos. Quando o prazo vem como uma data, a espera se conta a partir da hora que o serviço põe na mesma resposta; a do servidor só vale se essa faltar ou não se ler. Um aviso mais novo que toma o lugar do que esperava respeita esse mesmo prazo. Se o motivo mudou enquanto ele esperava, vale o prazo pedido para o motivo novo, e ele não sai quando outro mais novo já vai por esse motivo. Quem cede o lugar não volta: se a mensagem mais nova for apagada, ou o motivo dela mudar, antes de o aviso sair, aquele aparelho não é avisado da antiga, que continua por ler no app. Os prazos contam o tempo passado, e acertar o relógio do servidor não os muda. Depois da última tentativa o aviso se perde, e a mensagem continua por ler no app.
+O envio acontece depois que a mensagem ou o documento foi gravado e não segura o chat nem quem mandou o arquivo. Cada aviso tem até 3 tentativas, com 10 segundos cada, e espera o prazo que o serviço pedir, até 5 minutos. Quando o prazo vem como uma data, a espera se conta a partir da hora que o serviço põe na mesma resposta; a do servidor só vale se essa faltar ou não se ler. Um aviso mais novo que toma o lugar do que esperava respeita esse mesmo prazo. Se o motivo mudou enquanto ele esperava, vale o prazo pedido para o motivo novo, e ele não sai quando outro mais novo já vai por esse motivo. Quem cede o lugar não volta: se a mensagem mais nova for apagada, ou o motivo dela mudar, antes de o aviso sair, aquele aparelho não é avisado da antiga, que continua por ler no app. O mesmo vale entre dois documentos, e o que ficou sem aviso continua em **Pra você**. Os prazos contam o tempo passado, e acertar o relógio do servidor não os muda. Depois da última tentativa o aviso se perde, e a mensagem continua por ler no app.
 
 São no máximo 8 envios ao mesmo tempo, na instalação toda, e 3 para o mesmo serviço. O que responde em até 2 segundos pode ter mais, até 6, enquanto sobrarem 2 vagas para os outros; se demora ou falha, volta a 3. Assim, um serviço que para de responder atrasa os próprios avisos, não os dos outros.
 
@@ -69,11 +79,12 @@ O log diz só que um serviço recusou, com o código da resposta. O endereço do
 
 ## O que ainda não avisa
 
-Documento da [wiki](postgres-wiki.md) à espera de aprovação e rotina que falhou aparecem só dentro do app. O aplicativo nativo do celular e o app de mesa também não recebem estes avisos.
+O aplicativo nativo do celular e o app de mesa não recebem estes avisos. As [propostas de mudança da wiki](postgres-wiki-changes.md) esperam na tela da wiki, sem aviso e sem aparecer em **Pra você**.
 
 ## Testes
 
 - `test/web-push.test.ts`: a cifra com o exemplo da RFC 8291, a assinatura, os endereços aceitos, as respostas do serviço e a fila. Sem banco.
 - `test/postgres-push.test.ts`: quem é avisado, o que sai, cada jeito de um aparelho parar e o que deixa de valer entre duas tentativas, no PostgreSQL (`POSTGRES_PROOF=1`), com um serviço de mentira.
-- `test/push-worker.test.ts`: o que o `/sw.js` mostra e aonde o toque leva.
+- `test/push-worker.test.ts`: o que o `/sw.js` mostra e aonde o toque leva, com o app fechado e com a página aberta.
+- `test/postgres-document-approvals.test.ts`: de que arquivo se avisa e a quem, na hora em que ele passa a esperar.
 - `test/push-card-ui.test.tsx`: o cartão e o que a página faz ao abrir.
