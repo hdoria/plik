@@ -179,6 +179,15 @@ const PICK = [
     },
     which: "the mouse",
   },
+  {
+    // Nothing keeps Tab in the search: the button that opened it is still there.
+    pick: async (): Promise<void> => {
+      await focus(buttonOf("open"));
+      await press("Enter");
+      await letGo();
+    },
+    which: "the button that opened it",
+  },
 ];
 const WAYS = OFF.flatMap((one) => PICK.map((other) => ({ ...one, ...other })));
 
