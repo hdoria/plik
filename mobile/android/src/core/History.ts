@@ -11,8 +11,10 @@ export interface OlderPage {
 }
 
 /**
- * How many messages from before a whole state a conversation off the screen keeps, replies too: keeping them is reading
- * them again, with every new line, on mobile data. With more, all of them go, and come again when they are scrolled to.
+ * How many messages from before a whole state a conversation not open in any tab keeps, replies too: keeping them is
+ * reading them again, with every new line, on mobile data. With more, all of them go, and come again when they are
+ * scrolled to. One open in a tab loses none, also under another screen: its screen is alive, with the place and the
+ * thread it was showing.
  */
 const MOST_KEPT = 1000
 
@@ -69,10 +71,10 @@ export class History {
 
   /**
    * The snapshot takes the place of what is here. `keep`: what is here came from the server too, and the pages before
-   * the snapshot's stay, but for the ones of a conversation with too many and not `onScreen`. A conversation lost while
-   * it was on its way stays out.
+   * the snapshot's stay, but for the ones of a conversation with too many and not `openInTabs`. A conversation lost
+   * while it was on its way stays out.
    */
-  open(snap: Snapshot, asked: number, keep: boolean, onScreen: readonly string[] = []): void {
+  open(snap: Snapshot, asked: number, keep: boolean, openInTabs: ReadonlySet<string> = new Set()): void {
     this.forgetNews(asked)
     this.opened = ++this.clock
     this.floor = snap.summaryFloor
@@ -96,7 +98,7 @@ export class History {
       if (there === undefined) before.set(m.conversationId, [m])
       else there.push(m)
     }
-    const dropped = new Set([...before].filter(([chat, there]) => there.length > MOST_KEPT && !onScreen.includes(chat)).map(([chat]) => chat))
+    const dropped = new Set([...before].filter(([chat, there]) => there.length > MOST_KEPT && !openInTabs.has(chat)).map(([chat]) => chat))
     const stayed = [...before].flatMap(([chat, there]) => (dropped.has(chat) ? [] : there.map((m) => this.visible(m))))
     for (const m of stayed) fresh.set(m.id, m)
     this.kept.clear()

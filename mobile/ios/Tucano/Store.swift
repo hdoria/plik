@@ -159,6 +159,8 @@ final class Store: PreferenceKeeper {
     /// notifications stay quiet, and the server keeps the top one read.
     private(set) var onScreen: [String] = []
     var openConversation: String? { onScreen.last }
+    /// The conversations with a screen in any tab, shown or not (Root's stacks): what they are showing stays.
+    @ObservationIgnored var openInTabs: Set<String> = []
     /// What's typed and not sent yet, per conversation (and thread): kept when the person leaves,
     /// and while the app is away.
     @ObservationIgnored private(set) var drafts: [String: String] = [:]
@@ -350,7 +352,7 @@ final class Store: PreferenceKeeper {
             arrivalReads.told()
             served = snap.served
             let before = (conversations: conversations, messages: stored)
-            history.open(snap, asked: asked, keep: loaded, onScreen: onScreen)
+            history.open(snap, asked: asked, keep: loaded, openInTabs: openInTabs)
             agentAccess = accessMeanwhile ?? snap.agentAccess
             agents = snap.agents
             conversations = snap.conversations.filter { !history.gone($0.id) }

@@ -157,6 +157,7 @@ struct RootView: View {
         // A server's owner, the first time: their name, before the team (and the agents) need it.
         .onChange(of: store.needsName) { if store.needsName && !askedName { askedName = true; askName = true } }
         .sheet(isPresented: $askName) { NameSheet().environment(store) } // presented outside the tabs, where the store is set
+        .onChange(of: paths, initial: true) { store.openInTabs = paths.conversations(\.conversation) }
         // A tapped notification of this Tucano: its conversation opens (once the team is in).
         .task(id: PushCenter.shared.opening.map { "\($0.server)|\($0.conversation ?? "")" }) { openTapped() }
         .onChange(of: store.phase, initial: true) {

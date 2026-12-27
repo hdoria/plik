@@ -63,7 +63,9 @@ export function RootView({
   returned?: SignInReturn | null
   onReturned?: () => void
 }) {
-  const store = useMemo(() => new Store(server, token), [server.id, token]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Here, so the place someone is in survives the words changing (the tabs are drawn again).
+  const nav = useRef(new Nav()).current
+  const store = useMemo(() => new Store(server, token, nav), [server.id, token]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     store.start()
     return () => store.close()
@@ -86,8 +88,6 @@ export function RootView({
       alive = false
     }
   }, [consentKey])
-  // Here, so the place someone is in survives the words changing (the tabs are drawn again).
-  const nav = useRef(new Nav()).current
   const language = useAccountLook(store)
   if (aiConsent === null || language === undefined) return null
   return (

@@ -11,9 +11,10 @@ public struct History: Sendable {
         /// Back to this message, for a page already here that is read again.
         public var through: String? = nil
     }
-    /// How many messages from before a whole state a conversation off the screen keeps, replies too: keeping them is
-    /// reading them again, with every new line, on mobile data. With more, all of them go, and come again when they are
-    /// scrolled to.
+    /// How many messages from before a whole state a conversation not open in any tab keeps, replies too: keeping them
+    /// is reading them again, with every new line, on mobile data. With more, all of them go, and come again when they
+    /// are scrolled to. One open in a tab loses none, also under another screen: its screen is alive, with the place and
+    /// the thread it was showing.
     private static let mostKept = 1000
     private struct Kept { var before: Double; var from: Double; var through: String, ids: Set<String> = [] }
     private struct Change { let at: Int; let message: Message? } // nil: deleted for good
@@ -65,9 +66,9 @@ public struct History: Sendable {
     public mutating func asking() -> Int { tick() }
 
     /// The snapshot takes the place of what is here. `keep`: what is here came from the server too, and the pages before
-    /// the snapshot's stay, but for the ones of a conversation with too many and not `onScreen`. A conversation lost
-    /// while it was on its way stays out.
-    public mutating func open(_ snap: Snapshot, asked: Int, keep: Bool, onScreen: [String] = []) {
+    /// the snapshot's stay, but for the ones of a conversation with too many and not `openInTabs`. A conversation
+    /// lost while it was on its way stays out.
+    public mutating func open(_ snap: Snapshot, asked: Int, keep: Bool, openInTabs: Set<String> = []) {
         forgetNews(before: asked)
         opened = tick()
         floor = snap.summaryFloor
@@ -89,7 +90,7 @@ public struct History: Sendable {
         var dropped: Set<String> = []
         if keep {
             let before = Dictionary(grouping: messages.values.filter { $0.at < (bounds[$0.conversationId] ?? -.infinity) && fresh[$0.id] == nil }, by: \.conversationId)
-            dropped = Set(before.filter { $0.value.count > Self.mostKept && !onScreen.contains($0.key) }.keys)
+            dropped = Set(before.filter { $0.value.count > Self.mostKept && !openInTabs.contains($0.key) }.keys)
             let stayed = before.filter { !dropped.contains($0.key) }.values.joined().map(visible)
             for m in stayed { fresh[m.id] = m }
             for m in stayed {
@@ -266,4 +267,9 @@ public struct History: Sendable {
         plain.threadSummaryAt = 0
         return plain
     }
+}
+
+extension Sequence where Element: Sequence {
+    /// The conversations with a screen in any of these stacks, shown or not: every screen in a stack is alive.
+    public func conversations(_ of: (Element.Element) -> String?) -> Set<String> { Set(joined().compactMap(of)) }
 }

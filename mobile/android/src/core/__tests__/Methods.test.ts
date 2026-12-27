@@ -744,7 +744,10 @@ const LOST: Record<string, [string, RegExp][]> = {
     ['Store.swift', /func stop\(\) \{\s+stopped = true\s+copying\.now\(\)/],
   ],
   'the pages from before a whole state are read again': [
-    ['Store.swift', /history\.open\(snap, asked: asked, keep: loaded, onScreen: onScreen\)\n/],
+    ['Store.swift', /history\.open\(snap, asked: asked, keep: loaded, openInTabs: openInTabs\)\n/],
+    // Of every screen in every tab: one under another, or in a tab not shown, is alive too.
+    ['Root.swift', /\n {8}\.onChange\(of: paths, initial: true\) \{ store\.openInTabs = paths\.conversations\(\\\.conversation\) \}\n/],
+    ['Screens.swift', /var conversation: String\? \{\s+switch self \{\s+case \.chat\(let id\), \.thread\(let id, _\): id\s+default: nil\s+\}/],
     ['Store.swift', /loaded = true\n {12}phase = \.live\n(?:(?! {12}return true\n)[\s\S])*\n {12}Task \{ await renewPages\(\); await settleDraftFiles\(\) \}\n/],
     ['Store.swift', /for id in history\.stale\.sorted\(by: \{ a, b in a == open && b != open \}\) \{\s+while let page = history\.again\(id\) \{\s+let now = try\? await readPage\(id, before: page\.before, through: page\.through\)\s+if stopped \|\| mine != renewals \{ return \}\s+guard let now, history\.counts\(page\), \(try\? history\.renew\(page, now\.messages, since: now\.since\)\) != nil else \{ break \}\s+revision \+= 1\s+copying\.soon\(\)/],
   ],

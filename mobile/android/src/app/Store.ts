@@ -360,7 +360,8 @@ export class Store {
   private readonly prefsKey: string
   private drafts = new Map<string, string>()
 
-  constructor(readonly server: Server, token: string) {
+  /** `tabs`: the navigation, which knows the conversations with a screen alive in any tab (Nav). */
+  constructor(readonly server: Server, token: string, private readonly tabs: { readonly conversations: ReadonlySet<string> } = { conversations: new Set() }) {
     this.offline = new Offline(server.id)
     const cached = this.offline.recent()
     this.places = new ReadingPlaces(server.id, { kept: this.offline.places(), person: cached?.you ?? null, save: (kept) => this.offline.savePlaces(kept) })
@@ -666,7 +667,7 @@ export class Store {
       this.s.arrival = snap.arrival
       this.arrivalReads.told()
       this.s.served = snap.served
-      this.history.open(snap, asked, this.loaded, this.onScreen)
+      this.history.open(snap, asked, this.loaded, this.tabs.conversations)
       this.s.agentAccess = this.accessMeanwhile ?? snap.agentAccess
       this.s.agents = snap.agents
       const before = this.conversations

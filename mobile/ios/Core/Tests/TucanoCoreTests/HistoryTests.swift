@@ -234,17 +234,17 @@ struct HistoryTests {
 
     /// `many` messages of c from before the state that comes, half of them in one thread. It meets the one before: with
     /// them, nothing would be missing.
-    private func longer(_ many: Int, onScreen: [String] = [], since: Double = 0) throws -> History {
+    private func longer(_ many: Int, openInTabs: Set<String> = [], since: Double = 0) throws -> History {
         var h = try opened()
         var rows = [try message("root", at: 2)]
         for i in 0..<(many - 1) { rows.append(try message("o\(i)", at: 2 + Double(i + 1) / 2000, i % 2 == 1 ? #","threadId":"root""# : "")) }
         try h.join(older(&h, "c"), rows, since: since)
         try h.join(older(&h, "d"), [message("p1", "d", at: 3)], since: 0)
-        h.open(try make(Snapshot.self, opening), asked: h.asking(), keep: true, onScreen: onScreen)
+        h.open(try make(Snapshot.self, opening), asked: h.asking(), keep: true, openInTabs: openInTabs)
         return h
     }
 
-    @Test("pages stay up to a thousand messages in a conversation off the screen, replies too")
+    @Test("pages stay up to a thousand messages in a conversation not open in any tab, replies too")
     func pagesUpToTheMost() throws {
         let h = try longer(1000)
         #expect(h.messages.count == 1004 && h.stale.sorted() == ["c", "d"] && h.whole.contains("c"))
@@ -264,10 +264,19 @@ struct HistoryTests {
         }
     }
 
-    @Test("pages of a conversation on screen all stay, also under another one")
-    func pagesOnScreen() throws {
-        let h = try longer(1001, onScreen: ["c", "d"])
+    @Test("pages of every conversation open in a tab all stay")
+    func pagesOpenInTabs() throws {
+        let h = try longer(1001, openInTabs: ["c", "d"])
         #expect(h.messages.count == 1005 && h.stale.sorted() == ["c", "d"] && h.whole.contains("c"))
+    }
+
+    @Test("a conversation is open in a tab with a screen of its own or of a thread, also under another screen")
+    func openInTabs() {
+        // As the app's routes: a conversation, a thread of one, and what is of none.
+        let of = { (screen: String) in screen.hasPrefix("chat ") || screen.hasPrefix("thread ") ? String(screen.split(separator: " ")[1]) : nil }
+        let tabs = [["today"], ["chat c", "agent a"], ["chat d", "thread e m0", "chat c"], []]
+        #expect(tabs.conversations(of) == ["c", "d", "e"])
+        #expect([["today"], []].conversations(of).isEmpty)
     }
 
     @Test("older messages that are here already come as they are now")

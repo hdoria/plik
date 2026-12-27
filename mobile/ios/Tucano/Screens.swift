@@ -829,10 +829,13 @@ enum Route: Hashable {
     }
 
     /// A conversation or a thread: their own bottom (the composer), no tab bar.
-    var isConversation: Bool {
+    var isConversation: Bool { conversation != nil }
+
+    /// The conversation the screen is of, a thread's too.
+    var conversation: String? {
         switch self {
-        case .chat, .thread: true
-        default: false
+        case .chat(let id), .thread(let id, _): id
+        default: nil
         }
     }
 }
