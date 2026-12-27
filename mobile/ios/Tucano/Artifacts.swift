@@ -97,7 +97,8 @@ struct ImageViewer: View {
     }
 }
 
-/// A page of the server's in the app, signed in: a file an agent made, a site it's running.
+/// A page of the server's in the app, signed in: a file an agent made, a site it's running. A file of a conversation has
+/// a button that shares or saves it, as it was sent.
 struct ServerPage: View {
     let url: URL
     @Environment(Store.self) private var store
@@ -105,12 +106,17 @@ struct ServerPage: View {
     @Environment(\.dismiss) private var dismiss
     @State private var shared: URL?
     @State private var opened: URL? // a link the page opened in a new window: here, in its place
+    @State private var shown: URL? // what the page shows, for the button to be of what the person sees
+    @State private var saver = FileSaver()
+    @State private var saved: URL? // what the button brought, to take out once it was shared
+
+    private var file: OpenFile? { shown.flatMap { OpenFile($0, server: store.server.origin) } }
 
     var body: some View {
         NavigationStack {
             Group {
                 if let token = servers.token(for: store.server) {
-                    ServerWebView(server: store.server, token: token, start: opened ?? url, onOpenWindow: { opened = $0 }, onDownloaded: { shared = $0 })
+                    ServerWebView(server: store.server, token: token, start: opened ?? url, onOpenWindow: { (opened, shown) = ($0, nil) }, onShown: { shown = $0 }, onDownloaded: { shared = $0 })
                         .id(opened ?? url)
                 }
             }
@@ -118,10 +124,41 @@ struct ServerPage: View {
             .navigationTitle(url.host?.hasPrefix(String(url.port ?? 0)) == true ? String(localized: "Prévia") : url.lastPathComponent.removingPercentEncoding ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Fechar") {
+                        saver.close()
+                        dismiss()
+                    }
+                }
+                if let file {
+                    ToolbarItem(placement: .primaryAction) {
+                        if saver.saving {
+                            ProgressView().accessibilityLabel("Baixando o arquivo…")
+                        } else {
+                            Button("Compartilhar", systemImage: "square.and.arrow.up") { save(file) }
+                        }
+                    }
+                }
             }
-            .sheet(item: $shared) { file in ShareSheet(items: [file]).presentationDetents([.medium, .large]) }
+            .sheet(item: $shared, onDismiss: takeOut) { file in ShareSheet(items: [file]).presentationDetents([.medium, .large]) }
         }
         .tint(Theme.accent)
+        .onDisappear { saver.close() }
+    }
+
+    private func save(_ file: OpenFile) {
+        guard shared == nil else { return }
+        saver.save({ try await store.bring(file) }) { end in
+            switch end {
+            case .success(let copy): (saved, shared) = (copy, copy)
+            case .failure(let no): store.problem = no.why
+            }
+        }
+    }
+
+    private func takeOut() {
+        guard let copy = saved else { return }
+        saved = nil
+        Task { await ExportFile.erase(copy, after: ExportFile.grace) }
     }
 }

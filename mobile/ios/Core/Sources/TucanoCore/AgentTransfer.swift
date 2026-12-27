@@ -171,7 +171,7 @@ public struct Imported: Decodable, Equatable, Sendable {
     public let id, name: String
 }
 
-/// A file of agents on disk, only for the system to share it.
+/// A file on disk, of agents or of a conversation, only for the system to share it.
 public enum ExportFile {
     public static var folder: URL { URL.cachesDirectory.appending(path: "agent-export") }
 
@@ -189,10 +189,24 @@ public enum ExportFile {
     }
 
     /// Each in a folder of its own, with the name the other app will show.
-    public static func write(_ name: String, _ text: String, in folder: URL = folder) throws -> URL {
+    private static func place(_ name: String, in folder: URL) throws -> URL {
         let own = folder.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
-        let file = own.appending(path: name)
+        return own.appending(component: name, directoryHint: .notDirectory)
+    }
+
+    /// One that came down, as it came (Link.bring).
+    static func keep(_ came: URL, as name: String, in folder: URL) throws -> URL {
+        let file = try place(name, in: folder)
+        do { try FileManager.default.moveItem(at: came, to: file) } catch {
+            erase(file.deletingLastPathComponent())
+            throw error
+        }
+        return file
+    }
+
+    public static func write(_ name: String, _ text: String, in folder: URL = folder) throws -> URL {
+        let file = try place(name, in: folder)
         #if os(iOS)
         try Data(text.utf8).write(to: file, options: [.atomic, .completeFileProtection])
         #else
