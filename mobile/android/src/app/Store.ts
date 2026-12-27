@@ -65,7 +65,7 @@ import { WikiDesk } from '../core/WikiDesk'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
 import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
-import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, mayBeMade, unseen } from '../core/AgentForm'
+import { type AgentFields, type AgentLine, JobDraft, type Known, type LostCreation, channelChanges, creation, editsChannel, inTest, knownSince, madeAfterAll, mayBeMade, saveOver, unseen } from '../core/AgentForm'
 import { AgentReleases } from '../core/AgentRelease'
 import { type Choice, changeAgents } from '../core/ChannelAgents'
 import { AiHere, type AiReach, type AskedOfAi, type Audience, type Subscription, hasTypedKey, wentThrough } from '../core/AiAccounts'
@@ -1838,10 +1838,10 @@ export class Store {
    * Makes the agent and puts it in its channels: its id, or null when this person doesn't see it.
    * Made, it stays, even when a channel doesn't take it.
    */
-  async createAgent(form: AgentFields, handleTyped: boolean, first = false): Promise<string | null> {
+  async createAgent(form: AgentFields, handleTyped: boolean, first = false, known: readonly Known[] = []): Promise<string | null> {
     const { visit } = this
     const f = { ...form, testing: form.testing && this.testsAgents(first) }
-    const id = await this.makeAgent(f, handleTyped, first)
+    const id = await this.makeAgent(f, handleTyped, first, known)
     if (id === null || visit !== this.visit) return null
     if (first) this.set('firstSetup', { agentId: id, later: false })
     const read = this.agent(id) !== null || (await this.reload())
@@ -1882,15 +1882,18 @@ export class Store {
    * Makes the agent; asked again after an answer that never came, goes on with the one it made. Null when this phone was
    * signed out meanwhile: nothing more is sent, since it would go as whoever comes next.
    */
-  private async makeAgent(f: AgentFields, handleTyped: boolean, first: boolean): Promise<string | null> {
+  private async makeAgent(f: AgentFields, handleTyped: boolean, first: boolean, known: readonly Known[]): Promise<string | null> {
     const { visit } = this
     const lost = this.lostCreation
     const read = lost === null || this.madeBefore(f.name) !== null || (await this.reload())
     if (visit !== this.visit) return null
     const made = this.madeBefore(f.name)
     if (lost !== null && made !== null) {
-      const p = changes(made.id, { ...lost.asked, name: made.name, handle: handleTyped ? made.handle : f.handle }, f)
-      if (p !== null) await this.naming(this.request('updateAgent', p))
+      const since = knownSince(lost, known)
+      const was = { ...lost.asked, name: made.name, handle: handleTyped ? made.handle : f.handle }
+      await this.sendAgent(made, was, f, since, (sent) => {
+        if (visit === this.visit) this.lostCreation = { ...lost, since: [...since, sent] }
+      })
       if (visit !== this.visit) return null
       if (lost.asked.testing && !f.testing) {
         await this.request('releaseAgent', { id: made.id })
@@ -1911,21 +1914,23 @@ export class Store {
       throw e
     }
   }
+  /** Only over what this person knows of it (`saveOver`). */
+  private sendAgent(a: Agent, was: AgentFields, now: AgentFields, known: readonly Known[], mayBeSaved: AgentLine['mayBeSaved']): Promise<void> {
+    const { visit } = this
+    return this.naming(saveOver({
+      current: () => this.agent(a.id) ?? a,
+      send: (p) => this.request('updateAgent', p),
+      reread: async () => (await this.reload()) && visit === this.visit,
+      mayBeSaved,
+    }, was, now, known))
+  }
   /**
    * Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves. `mayBeSaved`:
-   * the server took the change, or nobody knows. Not called for one it refused.
+   * the server took the change, or nobody knows. Not called for one it refused. Throws an `Overwrite` when someone else
+   * changed the same, but for what is `known`.
    */
-  async updateAgent(a: Agent, was: AgentFields, now: AgentFields, mayBeSaved: () => void = () => {}): Promise<void> {
-    const p = changes(a.id, was, now)
-    if (p !== null) {
-      try {
-        await this.naming(this.request('updateAgent', p))
-      } catch (e) {
-        if (e instanceof Refusal && !refused(e)) mayBeSaved()
-        throw e
-      }
-      mayBeSaved()
-    }
+  async updateAgent(a: Agent, was: AgentFields, now: AgentFields, mayBeSaved: AgentLine['mayBeSaved'] = () => {}, known: readonly Known[] = []): Promise<void> {
+    await this.sendAgent(a, was, now, known, mayBeSaved)
     for (const c of channelChanges(a.id, now, this.conversations)) await this.changeAgents(c.id, c.choice)
   }
   /** What an agent for this job would be told. Nothing is saved. */

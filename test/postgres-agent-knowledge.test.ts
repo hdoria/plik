@@ -1002,7 +1002,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       await server.replies.idle()
       expect(bodies).toHaveLength(9)
       expect(names(bodies[7]!)).toContain('search_threads')
-      expect(names(bodies[6]!).toSorted()).toStrictEqual(['search_threads', 'wiki_index', 'wiki_read', 'wiki_search'])
+      expect(names(bodies[6]!).toSorted()).toStrictEqual(['create_task', 'create_wiki_page', 'search_threads', 'wiki_index', 'wiki_read', 'wiki_search'])
       expect(names(bodies[8]!)).toStrictEqual([])
     })
 

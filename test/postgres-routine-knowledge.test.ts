@@ -53,6 +53,8 @@ const { owner } = FIXTURE;
 const PAGE = "Open calls";
 const OLD = "seven calls wait";
 const NEW = "three calls wait";
+// What it may ask whoever saved it to approve before it looks anything up, but for a document.
+const ASKS = ["create_task", "create_wiki_page"];
 const WIKI = ["wiki_index", "wiki_read", "wiki_search"];
 const DOCS = ["docs_list", "docs_read", "docs_search"];
 const SKILLS = ["list_skills", "read_skill"];
@@ -89,6 +91,9 @@ const cut: Step = () => ({
   text: "The first half",
   tokens: 1,
 });
+// What a run says that called for a to-do, and asked for none.
+const missed = (why: "together" | "unclear"): string =>
+  routineRunNote({ called: ["create_task"], why }, false, "yes");
 const nothing = async (): Promise<void> => {
   await Promise.resolve();
 };
@@ -354,8 +359,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(reply).toMatchObject({ reason: null, status: "done" });
       expect(reply?.text).toContain("Sort them by age.");
       expect(d.sent.map(tools)).toStrictEqual([
-        [...DOCS, FILE_TOOL, ...SKILLS, "search_threads", ...WIKI].toSorted(),
-        [...DOCS, FILE_TOOL, ...SKILLS, ...WIKI].toSorted(),
+        [
+          ...ASKS,
+          ...DOCS,
+          FILE_TOOL,
+          ...SKILLS,
+          "search_threads",
+          ...WIKI,
+        ].toSorted(),
+        [
+          "create_wiki_page",
+          "edit_wiki_page",
+          ...DOCS,
+          FILE_TOOL,
+          ...SKILLS,
+          ...WIKI,
+        ].toSorted(),
         [...DOCS, FILE_TOOL, ...SKILLS, ...WIKI].toSorted(),
         [...DOCS, FILE_TOOL, ...SKILLS, ...WIKI].toSorted(),
       ]);
@@ -414,7 +433,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         failed: { reason: "unavailable", status: "failed" },
         reply: { status: "done" },
       });
-      expect(tools(d.sent[0])).toStrictEqual([...DOCS, FILE_TOOL, ...WIKI]);
+      expect(tools(d.sent[0])).toStrictEqual([
+        ...ASKS,
+        ...DOCS,
+        FILE_TOOL,
+        ...WIKI,
+      ]);
       expect(tools(d.sent[1])).toStrictEqual([]);
 
       const second = await again();
@@ -424,13 +448,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("says what happened to nobody in particular, and to whoever tries again as usual", async () => {
-      const task = { title: "Call them back" };
       const d = await setup(
         failing,
         failing,
-        lookup("create_task", task),
+        lookup("create_task", { title: "" }),
         open,
-        lookup("create_task", task, "Seven calls are open.")
+        lookup(
+          "create_task",
+          { title: "Call them back" },
+          "Seven calls are open."
+        )
       );
       const actor = await join("member");
       const dm = await d.agents.openDm(actor, d.agent.id);
@@ -444,15 +471,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         text: failureNote("unavailable"),
       });
 
-      // It called for what a run isn't offered. Its words go out only once it read something.
-      const note = routineRunNote({ called: ["create_task"], why: "cut" });
+      // It called for a to-do that says too little, and then too late. Its words go out only once it read something.
       await expect(d.run(actor, routine.id)).resolves.toMatchObject({
         status: "done",
-        text: note,
+        text: missed("unclear"),
       });
       await expect(d.run(actor, routine.id)).resolves.toMatchObject({
         status: "done",
-        text: `Seven calls are open.\n\n${note}`,
+        text: `Seven calls are open.\n\n${missed("together")}`,
       });
     }, 60_000);
 
@@ -472,7 +498,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { id: channel, people: [owner, reader, late] }
       );
       await d.run(owner, routine.id);
-      expect(tools(d.sent[2])).toStrictEqual([FILE_TOOL, ...WIKI]);
+      expect(tools(d.sent[2])).toStrictEqual([...ASKS, FILE_TOOL, ...WIKI]);
       await docs.saveFolder(owner, {
         access: {
           ...noAccess(),
@@ -486,7 +512,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       await d.agents.update(owner, d.agent.id, { wiki: "none" });
       await d.run(owner, routine.id);
-      expect(tools(d.sent[3])).toStrictEqual([...DOCS, FILE_TOOL]);
+      // The owner, for whom it runs, may change the folder that everyone there sees again.
+      expect(tools(d.sent[3])).toStrictEqual([
+        "create_document",
+        "create_task",
+        ...DOCS,
+        FILE_TOOL,
+      ]);
       expect(JSON.stringify(d.sent.slice(2))).not.toContain("for the team");
     }, 60_000);
 

@@ -11,11 +11,13 @@ export class RoutineSources {
     readonly services: readonly string[] | null,
     /** Whoever saved it last can't run it any more: nothing is looked up until it is reviewed and saved. */
     readonly review: boolean,
+    /** It may also ask whoever saved it last to approve a change. */
+    readonly changes: boolean = false,
   ) {}
 
   static decode(json: JSON): RoutineSources {
     const c = keyed(json)
-    return new RoutineSources(c.need('kinds', listOf(Decodable.string)), c.maybe('services', listOf(Decodable.string)), c.bool('review', false))
+    return new RoutineSources(c.need('kinds', listOf(Decodable.string)), c.maybe('services', listOf(Decodable.string)), c.bool('review', false), c.bool('changes', false))
   }
 }
 
@@ -40,7 +42,7 @@ const OWN: ReadonlyMap<string, string> = new Map([
 const UNKNOWN = 'outra fonte que este app ainda não conhece'
 
 /** What a routine can look up, in the page's words (RoutineSources.tsx). */
-export function saySources({ kinds, services, review }: RoutineSources, shared: boolean, say: Say, language: Language): { readonly text: string; readonly note: string | null } {
+export function saySources({ kinds, services, review, changes }: RoutineSources, shared: boolean, say: Say, language: Language): { readonly text: string; readonly note: string | null } {
   if (review) {
     return {
       text: shared
@@ -49,7 +51,8 @@ export function saySources({ kinds, services, review }: RoutineSources, shared: 
       note: null,
     }
   }
-  if (kinds.length === 0) return { text: say('Ela não tem nenhuma fonte para consultar sozinha.'), note: null }
+  const asks = say('Para criar ou mudar algo, ela pede a aprovação de quem a salvou por último. O acesso é conferido a cada execução e na hora da aprovação.')
+  if (kinds.length === 0) return { text: say('Ela não tem nenhuma fonte para consultar sozinha.'), note: changes ? asks : null }
   const service = (): string => {
     if (services === null || services.length === 0) return say('um serviço conectado')
     const names = listed(services, 'and', language)
@@ -61,7 +64,7 @@ export function saySources({ kinds, services, review }: RoutineSources, shared: 
     ...(own.length > 0 ? [listed(own.map((key) => say(key)), 'and', language)] : []),
     ...(kinds.includes('services') ? [service()] : []),
   ]
-  return { text: say('Sozinha, ela pode consultar %@.', listed(either, 'or', language)), note: say('Só lê, e o acesso é conferido a cada execução.') }
+  return { text: say('Sozinha, ela pode consultar %@.', listed(either, 'or', language)), note: changes ? asks : say('Só lê, e o acesso é conferido a cada execução.') }
 }
 
 export interface SourcesServer {

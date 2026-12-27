@@ -11,6 +11,7 @@
 //   (create_channels; a board everyone has; routines, for whoever may call the agent; a memory of where they are
 //   talking; a wiki page, for whoever calls an agent that reads the wiki; a document, while there is a folder that the
 //   agent reads there and they may change), read in the call's own transaction (offered-tools.ts, AgentReplies.run). A routine only in their own conversation with the agent, where it will answer.
+//   In a routine's run, a to-do, a wiki page or a document, for whoever saved it last (routine-requests.ts).
 // - Proposed: an answer with one valid call leaves one pending proposal, written with the agent's message in its
 //   transaction, after it checked again that whoever called may still have the answer and still holds what it takes
 //   (insertProposal). Nothing runs then.
@@ -75,7 +76,7 @@ import { saveRoutine } from './routines'
 import { agentReplies, agents, toolApprovals } from './schema'
 import { addTask } from './tasks'
 import { transaction } from './transaction'
-import { PAGE_CHANGED, WikiProposals } from './wiki-proposals'
+import { PAGE_CHANGED, pageStands, WikiProposals } from './wiki-proposals'
 
 // How a proposal the screen's own rule refused ends: a wiki page that changed since the agent read it says so, and so does
 // a folder that isn't the one the card showed.
@@ -140,6 +141,21 @@ export async function proposalsOn(c: PoolClient, personId: string, replyIds: rea
 // Which of these proposals of theirs wait, but can't be approved now, by id. In a read-only snapshot.
 export const heldBack = async (c: PoolClient, personId: string, rows: readonly Row[], now: number, by: Carriers): Promise<ReadonlySet<string>> =>
   await unapprovable(c, personId, rows.filter((row) => row.status === 'pending' && now < row.expiresAt).map((row) => ({ proposal: proposalIn(row), row })), by)
+
+// Whether approving this one would do anything, for the next run of the routine that asked for it. That a page of the
+// wiki changed since, its card says only once they decide.
+export async function canApprove(c: PoolClient, personId: string, id: string, now: number, by: Carriers): Promise<boolean> {
+  const [row] = await drizzleOn(c).select().from(toolApprovals).where(eq(toolApprovals.id, id))
+  if (row === undefined) {
+    return false
+  }
+  const held = await heldBack(c, personId, [row], now, by)
+  if (held.size > 0) {
+    return false
+  }
+  const proposal = proposalIn(row)
+  return (proposal.tool !== 'create_wiki_page' && proposal.tool !== 'edit_wiki_page') || await pageStands(c, proposal)
+}
 
 // The folders these proposals of theirs name, by id, as they see them now.
 export const foldersOf = async (c: PoolClient, personId: string, rows: readonly Pick<Row, 'args'>[]): Promise<ReadonlyMap<string, ShownFolder>> =>
@@ -255,7 +271,7 @@ interface Decided extends Partial<Made> {
 // Who approved what of which agent, without its words.
 async function tellApproved(c: PoolClient, row: Row, now: number, edited = false): Promise<void> {
   const [agent] = await drizzleOn(c).select({ name: agents.name }).from(agents).where(eq(agents.id, row.agentId))
-  await audit(c, { actor: row.requestedBy, at: now, detail: { agent: agent?.name ?? '', tool: row.tool, ...(edited ? { edited: 'yes' } : {}) }, kind: 'agent.proposal', target: row.agentId })
+  await audit(c, { actor: row.requestedBy, at: now, detail: { agent: agent?.name ?? '', tool: row.tool, ...(edited ? { edited: 'yes' } : {}), ...('routine' in row.args ? { routine: 'yes' } : {}) }, kind: 'agent.proposal', target: row.agentId })
 }
 
 // What an approved proposal makes, in the decision's transaction: by createChannel's rule, a closed channel with only

@@ -166,13 +166,21 @@ export interface PhoneChoice {
 
 /** What the form of an agent keeps, of what the tests choose. */
 export interface PhoneAgentFields {
+  readonly ai: object | null;
   readonly channels: PhoneChoice;
+  readonly effort: string;
+  readonly handle: string;
   readonly instructions: string;
+  readonly look: { readonly avatar?: unknown; readonly color: string };
   readonly name: string;
   readonly role: string;
   readonly testing: boolean;
+  readonly web: boolean;
   readonly wiki: string;
 }
+
+/** What a form sent of an agent, or what the person chose to replace. */
+export type PhoneKnown = Partial<PhoneAgentFields>;
 
 /** Who asks for the desks of agents in a file: the Store, in the app. */
 export interface PhoneTeam {
@@ -321,7 +329,8 @@ export interface PhoneStore {
   createAgent: (
     fields: Record<string, unknown>,
     handleTyped: boolean,
-    first: boolean
+    first: boolean,
+    known?: readonly PhoneKnown[]
   ) => Promise<string | null>;
   decideProposal: (
     reply: PhoneReply,
@@ -430,7 +439,9 @@ export interface PhoneStore {
   updateAgent: (
     agent: PhoneAgent,
     was: PhoneAgentFields,
-    now: PhoneAgentFields
+    now: PhoneAgentFields,
+    mayBeSaved?: (sent: PhoneKnown) => void,
+    known?: readonly PhoneKnown[]
   ) => Promise<void>;
   /** The person this phone is. */
   you: string | null;
@@ -648,12 +659,13 @@ export interface PhoneApp {
   fetchHttp: PhoneHttp;
   firstAsked: PhoneAgentFields;
   newAgent: Record<string, unknown>;
+  knownOf: (fields: PhoneAgentFields, named: readonly string[]) => PhoneKnown;
   /** What saving would replace that someone else changed: the form asks before it. */
   overwritten: (
     was: PhoneAgentFields,
     now: PhoneAgentFields,
     current: PhoneAgent,
-    ...known: readonly PhoneAgentFields[]
+    known?: readonly PhoneKnown[]
   ) => string[];
   /** Whether two texts of a memory differ only in what the server tidies. */
   sameWords: (one: string, other: string) => boolean;
@@ -679,6 +691,7 @@ const FROM = {
     "changes",
     "creation",
     "firstAsked",
+    "knownOf",
     "newAgent",
     "overwritten",
     "withWiki",

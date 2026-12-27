@@ -2104,7 +2104,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       return rows.length;
     };
 
-    it("reads a service in a routine's run by itself, and is offered no change there", async () => {
+    it("reads a service in a routine's run by itself, and is offered no change an agent there may only read", async () => {
       const fake = await service();
       fake.answers[READ.name] = () => text("Two pears are open");
       const s = await server();
@@ -2113,6 +2113,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(offered(s.sent[0])).toContain("service_propose");
       expect(s.sent[1]).toContain("service_propose");
 
+      await d.grant("read", d.id);
       const run = await scheduled(s, d.agent.id, {
         conversationId: d.dm.id,
         person: d.actor,
@@ -2310,7 +2311,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           for (const sent of s.sent) {
             expect(sent).toContain(UNSEEN);
             expect(sent).toContain(UNNAMED);
-            expect(sent).toContain(String.raw`\"Tracker\" (read only)`);
+            expect(sent).toContain(
+              String.raw`\"Tracker\" (read, and propose changes)`
+            );
             expect(sent).not.toContain("Vault");
           }
         }
@@ -2557,16 +2560,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(history("connector.used")).resolves.toStrictEqual([]);
     }, 60_000);
 
-    it("changes nothing and leaves no request when a routine's run asks for a change all the same", async () => {
+    it("sends nothing a routine asked for once its service was left out, and says so of whoever approved it", async () => {
       const fake = await service();
       const s = await server();
       const d = await desk(s, { fake });
-      const before = await requests();
       const run = await scheduled(s, d.agent.id, {
         conversationId: d.dm.id,
         person: d.actor,
       });
-      const note = `${L("shared.toolApprovals.noServiceAction")} ${L("shared.toolApprovals.notMadeInRoutine")}`;
+      await run([propose()]);
+      const asked = await askedOf(d);
+      await allow(s, []);
+      await expect(d.approve(asked?.id ?? "")).resolves.toBe("blocked");
+      const about = { agent: d.agent.name, name: "Tracker" };
+      // The routine asked; a person sent it out, and that is what was kept in.
+      await expect(history("destination.refused")).resolves.toStrictEqual([
+        {
+          actor: d.actor,
+          detail: { ...about, destination: new URL(fake.origin).host },
+        },
+      ]);
+      await expect(history("connector.action")).resolves.toMatchObject([
+        { detail: { ...about, outcome: "blocked", routine: "yes" } },
+      ]);
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
+    it("changes nothing and leaves no request when a routine someone else saved asks for a change", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await shared(s, fake);
+      const before = await requests();
+      const run = async (steps: Step[]) => await d.run(steps, owner);
+      const note = `${L("shared.toolApprovals.noServiceAction")} ${L("shared.toolApprovals.routineAskOthers")}`;
       await expect(
         run([claims("Done, it is open", propose())])
       ).resolves.toMatchObject({ status: "done", text: note });
@@ -2580,8 +2606,475 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await run([read(TREE, "Tracker", WRITE.name), say("I could not")]);
       expect(s.sent[1]).toContain("not_read_only");
       expect(s.sent[1]).not.toContain("service_propose");
+      expect(s.sent[0]).toContain(String.raw`\"Tracker\" (read only)`);
+      expect(s.sent[0]).toContain("someone who didn't save the routine last");
       expect(fake.calls.map((c) => c.name)).toStrictEqual([READ.name]);
       await expect(requests()).resolves.toBe(before);
+    }, 60_000);
+
+    // The routine of that conversation, saved again by someone, with something else.
+    const resaved = async (
+      s: Server,
+      d: { agent: { id: string } },
+      conversationId: string,
+      by: string,
+      other: { enabled?: boolean; name?: string; prompt?: string } = {}
+    ): Promise<void> => {
+      const { rows } = await sql.query<{
+        id: string;
+        scope: "channel" | "me";
+      }>("SELECT id, scope FROM routines WHERE conversation_id = $1", [
+        conversationId,
+      ]);
+      await new PostgresRoutines(s.pool).save(by, {
+        agentId: d.agent.id,
+        conversationId,
+        enabled: true,
+        id: rows[0]?.id ?? "",
+        name: "Issues",
+        prompt: "Sum up the open issues",
+        schedule: { days: [1], time: "09:00" },
+        scope: rows[0]?.scope ?? "me",
+        ...other,
+      });
+    };
+    // How each request of a conversation is now, oldest first.
+    const standing = async (conversationId: string): Promise<string[]> => {
+      const { rows } = await sql.query<{ status: string }>(
+        "SELECT status FROM tool_approvals WHERE conversation_id = $1 ORDER BY created_at, id",
+        [conversationId]
+      );
+      return rows.map((r) => r.status);
+    };
+    const newest = async (conversationId: string) => {
+      const all = await standing(conversationId);
+      return all.at(-1);
+    };
+    // What the last answer asks this person to approve.
+    const askedOf = async (
+      d: Pick<Awaited<ReturnType<typeof desk>>, "reply">,
+      conversationId?: string,
+      by?: string
+    ) => {
+      const answer = await d.reply(conversationId, by);
+      return answer?.proposal;
+    };
+
+    it("leaves what a routine's run would change to whoever saved it, and makes it once, when they approve", async () => {
+      const fake = await service();
+      const s = await server();
+      const again = await server();
+      const d = await desk(s, { fake });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      // Run now, and by the clock.
+      for (const due of [false, true]) {
+        fake.calls.length = 0;
+        await expect(
+          run([list(), propose()], d.actor, due)
+        ).resolves.toMatchObject({
+          status: "done",
+          text: L("core.serviceTools.proposed", {
+            service: "Tracker",
+            tool: WRITE.name,
+          }),
+        });
+        expect(offered(s.sent[0])).toContain("service_propose");
+        expect(s.sent[0]).toContain("Nobody is here while a routine runs");
+        expect(fake.calls).toStrictEqual([]);
+        const asked = await askedOf(d);
+        expect(asked).toMatchObject({
+          call: WRITE.name,
+          routine: "Issues",
+          service: "Tracker",
+          status: "pending",
+        });
+        const seen = asked?.tool === "service_propose" ? asked.arguments : "";
+        expect(JSON.parse(seen)).toStrictEqual(TREE);
+
+        const outcomes = await Promise.all(
+          [s, again].map(
+            async (one) =>
+              await refusal(
+                one.tools.decide(d.actor, asked?.id ?? "", "approved")
+              )
+          )
+        );
+        await Promise.all([s.tools.idle(), again.tools.idle()]);
+        expect(outcomes.filter((o) => o === "ok")).toHaveLength(1);
+        expect(fake.calls).toStrictEqual([{ args: TREE, name: WRITE.name }]);
+        await expect(askedOf(d)).resolves.toMatchObject({ status: "done" });
+      }
+      // The second was told of the first.
+      expect(s.sent[0]).toContain("was approved and made");
+      const made = {
+        actor: d.actor,
+        detail: {
+          agent: d.agent.name,
+          name: "Tracker",
+          outcome: "done",
+          routine: "yes",
+          tool: WRITE.name,
+        },
+      };
+      await expect(history("connector.action")).resolves.toStrictEqual([
+        made,
+        made,
+      ]);
+    }, 60_000);
+
+    it("in a channel, shows and leaves a routine's request only to whoever saved it, who hears of it", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await shared(s, fake);
+      // Not following it doesn't keep it from them.
+      await sql.query(
+        "DELETE FROM routine_watchers WHERE routine_id IN (SELECT id FROM routines WHERE conversation_id = $1)",
+        [d.channel]
+      );
+      const out = await d.run([propose({ title: "Payroll" })], d.writer, true);
+      expect(out).toMatchObject({
+        status: "done",
+        text: L("core.serviceTools.proposedInRoutine"),
+      });
+      const { rows } = await sql.query(
+        "SELECT u.person_id AS id FROM unread u JOIN agent_replies r ON r.answer_id = u.message_id WHERE r.id = $1",
+        [out?.id]
+      );
+      expect(rows).toStrictEqual([{ id: d.writer }]);
+      const asked = await askedOf(d, d.channel, d.writer);
+      expect(asked).toMatchObject({ routine: "Issues", status: "pending" });
+      for (const other of [owner, d.actor]) {
+        expect(
+          JSON.stringify(await s.replies.replies(other, d.channel))
+        ).not.toContain("Payroll");
+        await expect(refusal(d.approve(asked?.id ?? "", other))).resolves.toBe(
+          L("core.toolApprovals.notFound")
+        );
+      }
+      expect(fake.calls).toStrictEqual([]);
+      // Still there after a restart.
+      const later = await server();
+      await later.tools.decide(d.writer, asked?.id ?? "", "approved");
+      await later.tools.idle();
+      expect(fake.calls).toStrictEqual([
+        { args: { title: "Payroll" }, name: WRITE.name },
+      ]);
+    }, 60_000);
+
+    it("makes nothing a routine asked for once the routine or an access it needs changed", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await shared(s, fake);
+      const asks = async (): Promise<string> => {
+        await d.run([propose()], d.writer);
+        const asked = await askedOf(d, d.channel, d.writer);
+        return asked?.id ?? "";
+      };
+      // At once, with the routine.
+      const other = "Sum up the closed issues";
+      for (const [by, how] of [
+        [owner, {}],
+        [d.writer, { prompt: other }],
+        [d.writer, { enabled: false }],
+      ] as const) {
+        await resaved(s, d, d.channel, d.writer);
+        const id = await asks();
+        await resaved(s, d, d.channel, by, how);
+        await expect(newest(d.channel)).resolves.toBe("revoked");
+        await expect(refusal(d.approve(id, d.writer))).resolves.toBe(
+          L("core.toolApprovals.decided")
+        );
+      }
+      // Its name or its hour alone leave it waiting.
+      await resaved(s, d, d.channel, d.writer);
+      const waiting = await asks();
+      await resaved(s, d, d.channel, d.writer, { name: "Open issues" });
+      await expect(newest(d.channel)).resolves.toBe("pending");
+      await expect(d.approve(waiting, d.writer)).resolves.toBe("done");
+      expect(fake.calls.splice(0)).toHaveLength(1);
+
+      // Only when they approve, with an access.
+      const outsider = await joins(s);
+      const { rows } = await sql.query<{ person_id: string }>(
+        "SELECT person_id FROM conversation_people WHERE conversation_id = $1",
+        [d.channel]
+      );
+      const people = rows.map((r) => r.person_id);
+      const seat = async (...more: string[]): Promise<void> => {
+        await s.chat.setChannelPeople(
+          { id: owner },
+          { id: d.channel, people: [...people, ...more] }
+        );
+      };
+      await s.admin.setPersonAccess(owner, outsider, {
+        agents: [],
+        channels: [],
+        mode: "picked",
+        sectors: [],
+      });
+      const role = async (to: "admin" | "member"): Promise<void> => {
+        await s.admin.setBaseRole(owner, d.writer, to);
+      };
+      const allowed = {
+        level: async (on: boolean) => {
+          await d.grant(on ? "write" : "read", d.id);
+        },
+        people: async (on: boolean) => {
+          await seat(...(on ? [] : [outsider]));
+        },
+        role: async (on: boolean) => {
+          await role(on ? "admin" : "member");
+        },
+      };
+      for (const change of Object.values(allowed)) {
+        const id = await asks();
+        await change(false);
+        await expect(d.approve(id, d.writer)).resolves.toBe("revoked");
+        await change(true);
+      }
+      // The service made of it something that only reads.
+      const id = await asks();
+      fake.tools = [READ, { ...READ, name: WRITE.name }];
+      await expect(d.approve(id, d.writer)).resolves.toBe("changed");
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
+    it("ends what a deleted routine asked for", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await shared(s, fake);
+      await d.run([propose()], d.writer);
+      const asked = await askedOf(d, d.channel, d.writer);
+      const { rows } = await sql.query<{ id: string }>(
+        "SELECT id FROM routines WHERE conversation_id = $1",
+        [d.channel]
+      );
+      await new PostgresRoutines(s.pool).remove(owner, rows[0]?.id ?? "");
+      await expect(standing(d.channel)).resolves.toStrictEqual(["revoked"]);
+      await expect(refusal(d.approve(asked?.id ?? "", d.writer))).resolves.toBe(
+        L("core.toolApprovals.decided")
+      );
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
+    it("leaves a decision under way to end alone when the routine is turned off meanwhile", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await shared(s, fake);
+      await d.run([propose()], d.writer);
+      const asked = await askedOf(d, d.channel, d.writer);
+      // The decision holds its request while it waits for the routine.
+      const c = await sql.connect();
+      try {
+        await c.query("BEGIN");
+        await c.query("SELECT 1 FROM tool_approvals WHERE id = $1 FOR UPDATE", [
+          asked?.id,
+        ]);
+        await resaved(s, d, d.channel, d.writer, { enabled: false });
+        await c.query("COMMIT");
+      } finally {
+        c.release();
+      }
+      await expect(standing(d.channel)).resolves.toStrictEqual(["pending"]);
+      await expect(d.approve(asked?.id ?? "", d.writer)).resolves.toBe(
+        "revoked"
+      );
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
+    it("asks for nothing more while what a routine asked for waits, and may end quietly", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      await run([propose()]);
+      const first = await askedOf(d);
+      await expect(run([read(), say("Nothing new.")])).resolves.toMatchObject({
+        status: "done",
+        text: null,
+      });
+      expect(offered(s.sent[0])).not.toContain("service_propose");
+      expect(s.sent[0]).toContain("still waits for whoever saved the routine");
+      await expect(
+        run([claims("Done, it is open", propose())])
+      ).resolves.toMatchObject({
+        status: "done",
+        text: `${L("shared.toolApprovals.noServiceAction")} ${L("shared.toolApprovals.routineAskWaits")}`,
+      });
+      await expect(standing(d.dm.id)).resolves.toStrictEqual(["pending"]);
+
+      // In the last three hours of its day, the next one takes its place.
+      const age = async (minutes: number): Promise<void> => {
+        const passed = 24 * 60 - minutes;
+        await sql.query(
+          "UPDATE tool_approvals SET created_at = created_at - $2::bigint, expires_at = expires_at - $2::bigint WHERE id = $1",
+          [first?.id, passed * 60_000]
+        );
+      };
+      await age(190);
+      await run([say("Two pears")]);
+      expect(offered(s.sent[0])).not.toContain("service_propose");
+      await sql.query(
+        "UPDATE tool_approvals SET expires_at = expires_at - 1200000, created_at = created_at - 1200000 WHERE id = $1",
+        [first?.id]
+      );
+      await run([propose({ title: "Plum" })]);
+      await expect(standing(d.dm.id)).resolves.toStrictEqual([
+        "expired",
+        "pending",
+      ]);
+      await expect(d.approve(first?.id ?? "")).resolves.toBe("expired");
+
+      // Refused, the next one hears of it.
+      const second = await askedOf(d);
+      await s.tools.decide(d.actor, second?.id ?? "", "refused");
+      await run([say("Two pears")]);
+      expect(s.sent[0]).toContain("was refused");
+      expect(s.sent[0]).toContain("never say in your answer that it was asked");
+      expect(offered(s.sent[0])).toContain("service_propose");
+
+      // Two that ran at once leave one: the other was written after this one looked.
+      const late: Step = async (body) => {
+        await sql.query(
+          "UPDATE tool_approvals SET status = 'pending', decided_at = NULL WHERE id = $1",
+          [second?.id]
+        );
+        return await propose({ title: "Quince" })(body);
+      };
+      await run([late]);
+      await expect(standing(d.dm.id)).resolves.toStrictEqual([
+        "expired",
+        "expired",
+        "pending",
+      ]);
+      expect(fake.calls.map((c) => c.name)).toStrictEqual([READ.name]);
+    }, 60_000);
+
+    it("asks for one thing at a time, in a service or here, and for either once that one is decided", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      const task = {
+        agent_does_it: false,
+        due: null,
+        notes: null,
+        title: "Prune the pears",
+      };
+      const both = async (are: boolean): Promise<void> => {
+        await run([say("Two pears")]);
+        for (const tool of ["create_task", "service_propose"]) {
+          expect([tool, s.sent[0]?.includes(`"name":"${tool}"`)]).toStrictEqual(
+            [tool, are]
+          );
+        }
+      };
+      await both(true);
+      // Nothing goes to a service after a look in other threads, and the run is told so.
+      await sql.query(
+        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id) VALUES
+           ('pears-before', $1, 'person', $2, 'The pears of last week', $3, NULL),
+           ('pears-answer', $1, 'person', $2, 'All of them eaten', $3, 'pears-before')`,
+        [d.dm.id, d.actor, Date.now()]
+      );
+      await run([
+        calling("search_threads", { query: "pears" }),
+        say("Two pears"),
+      ]);
+      expect(s.sent[0]).toContain("before you look anything up");
+      expect(s.sent[1]).not.toContain('"name":"service_propose"');
+      expect(s.sent[1]).toContain(
+        "Nothing can be asked for in this run any more"
+      );
+      await run([propose()]);
+      const first = await askedOf(d);
+      await both(false);
+      await s.tools.decide(d.actor, first?.id ?? "", "refused");
+      await both(true);
+      await run([calling("create_task", task)]);
+      await expect(askedOf(d)).resolves.toMatchObject({
+        routine: "Issues",
+        tool: "create_task",
+      });
+      await both(false);
+      expect(s.sent[0]).toContain(String.raw`\"Tracker\" (read only)`);
+      await expect(standing(d.dm.id)).resolves.toStrictEqual([
+        "refused",
+        "pending",
+      ]);
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
+    it("lets a routine ask again when nobody can approve what waits any more, and lists no change while one can", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      await run([propose()]);
+      await run([list(), say("Nothing new.")]);
+      expect(s.sent[1]).toContain(READ.name);
+      expect(s.sent[1]).not.toContain("service_propose");
+      // Taken and given back, the access is another one: the card can only be refused.
+      await d.grant("read", d.id);
+      await d.grant("write", d.id);
+      await run([propose({ title: "Plum" })]);
+      expect(offered(s.sent[0])).toContain("service_propose");
+      expect(s.sent[0]).not.toContain("still waits for whoever saved");
+      await expect(standing(d.dm.id)).resolves.toStrictEqual([
+        "expired",
+        "pending",
+      ]);
+      const asked = await askedOf(d);
+      await expect(d.approve(asked?.id ?? "")).resolves.toBe("done");
+      expect(fake.calls).toHaveLength(1);
+    }, 60_000);
+
+    it("keeps apart what two routines and a person asked for in one conversation", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const asks = { conversationId: d.dm.id, person: d.actor };
+      const run = await scheduled(s, d.agent.id, asks);
+      const other = await scheduled(s, d.agent.id, asks);
+      const mine = await d.proposal();
+      await run([propose({ title: "Plum" })]);
+      const first = await askedOf(d);
+      // Neither of those waiting holds this one back, or gives way to it.
+      await other([propose({ title: "Quince" })]);
+      await expect(standing(d.dm.id)).resolves.toStrictEqual([
+        "pending",
+        "pending",
+        "pending",
+      ]);
+      const { rows } = await sql.query<{ routine: string }>(
+        `SELECT m.author_id AS routine FROM tool_approvals t JOIN agent_replies r ON r.id = t.reply_id JOIN messages m ON m.id = r.request_id
+          WHERE t.id = $1`,
+        [first?.id]
+      );
+      // Deleted, one takes only what it asked for.
+      await new PostgresRoutines(s.pool).remove(
+        d.actor,
+        rows[0]?.routine ?? ""
+      );
+      await expect(standing(d.dm.id)).resolves.toStrictEqual([
+        "pending",
+        "revoked",
+        "pending",
+      ]);
+      await expect(d.approve(mine.id)).resolves.toBe("done");
+      expect(fake.calls).toHaveLength(1);
     }, 60_000);
 
     it("gives a routine in a channel its services only while everyone there sees the agent", async () => {
