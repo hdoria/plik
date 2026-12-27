@@ -2,7 +2,7 @@ import { testDir } from './helpers/temp'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { CoreEvent } from '../src/shared/rpc'
-import type { Agent, EngineId, Message, Settings } from '../src/shared/types'
+import type { Agent, Delegation, EngineId, Message, Settings } from '../src/shared/types'
 import { Db } from '../src/core/db'
 import { fakeEngine } from '../src/core/engines/fake'
 import type { Engine, Turn } from '../src/core/engines/types'
@@ -10,6 +10,7 @@ import { Gateway } from '../src/core/gateway'
 import { Runner } from '../src/core/runs'
 import { exportTeam, importTeam } from '../src/core/team'
 import { People } from '../src/core/people'
+import { L } from '../src/shared/lang'
 import { keptAt, longAt } from './helpers/cuts'
 
 const ready = { installed: true, loggedIn: true }
@@ -84,6 +85,38 @@ describe('work handed down the tree', () => {
     const [ends, kept] = [longAt(600), keptAt(600)]
     const asks = longAt(6000).map((request, i) => parseAsk({ to: 'clara', request, done_when: ends[i] }))
     expect(asks).toStrictEqual(keptAt(6000).map((text, i) => ({ text, done: kept[i] })))
+  })
+
+  it('shows the rest of the work with no half of an emoji where it is cut', async () => {
+    const { askContext, teammateNote } = await import('../src/core/delegations')
+    const context = (asked: string, part: string, delivered: string): string =>
+      askContext({ asked: { by: 'Edu', text: asked }, split: [{ to: 'Bento', text: part, state: 'open', code: 'c0de' }], delivered: [{ to: 'Nico', text: delivered }] })
+    const [parts, partsKept, given, givenKept] = [longAt(200), keptAt(200), longAt(2000), keptAt(2000)]
+    expect(longAt(6000).map((text, i) => context(text, parts[i]!, given[i]!))).toStrictEqual(keptAt(6000).map((text, i) => context(text, partsKept[i]!, givenKept[i]!)))
+    expect(longAt(600).map((text) => teammateNote('done', 'Clara', text))).toStrictEqual(keptAt(600).map((text) => teammateNote('done', 'Clara', text)))
+    expect(longAt(300).map((text) => teammateNote('asked', 'Clara', text))).toStrictEqual(keptAt(300).map((text) => teammateNote('asked', 'Clara', text)))
+  })
+
+  it('brings a long answer back with no half of an emoji where it is cut, and says how much was left out', async () => {
+    const { returnTask } = await import('../src/core/delegations')
+    const d: Delegation = { id: 'c0de0000', from: 'orion', to: 'clara', conversationId: 'dm', rootId: 'm1', text: 'x', state: 'done', createdAt: 1 }
+    const kept = keptAt(8000)
+    for (const [i, text] of longAt(8000).entries()) {
+      const left = L('core.delegations.cutTheRestIsInTheRequests', { textCount: text.length - kept[i]!.length })
+      expect(returnTask([{ d, to: 'Clara', channel: 'DM', what: 'done', text }], [], 'Edu')).toContain(`\n  > ${kept[i]}\n  > \n  > ${left}`)
+    }
+  })
+
+  it('lists its team and its requests with no half of an emoji where they are cut', async () => {
+    const { teamSection } = await import('../src/core/delegations')
+    const section = (id: string, role: string, topic: string, text: string): string | undefined => {
+      const d = (state: Delegation['state']): Delegation => ({ id: 'c0de0000', from: id, to: 'clara', conversationId: 'dm', rootId: 'm1', text, state, createdAt: 1 })
+      const agents = [agent('orion', { role }), agent('clara', { reportsTo: 'orion' })]
+      return teamSection({ agent: agents.find((a) => a.id === id)!, agents, conversations: [{ id: 'x', kind: 'channel', name: 'x', topic, members: ['clara'] }], connectors: [], open: [d('open')], ended: [d('done')], elsewhere: [d('open')], me: 'Edu' })
+    }
+    const [short, shortKept] = [longAt(100), keptAt(100)]
+    expect(longAt(140).map((text, i) => section('orion', '', short[i]!, text))).toStrictEqual(keptAt(140).map((text, i) => section('orion', '', shortKept[i]!, text)))
+    expect(short.map((role) => section('clara', role, '', 'x'))).toStrictEqual(shortKept.map((role) => section('clara', role, '', 'x')))
   })
 
   it('keeps who an agent answers to', () => {

@@ -239,7 +239,7 @@ export function readMiniApp(c: Pick<MakeContext, 'db' | 'dataDir' | 'agent' | 'c
   // What it keeps, so a new version reads the records the way they are (people typed them: data, never instructions).
   const records = c.db.miniAppRecords(app.id)
   const sample = JSON.stringify(records.slice(0, 20).map((r) => ({ id: r.id, value: r.value })))
-  const kept = records.length ? L('core.miniApps.recordsKept', { count: records.length, sample: sample.length > 4000 ? `${sample.slice(0, 4000)}…` : sample }) : L('core.miniApps.noRecordsKept')
+  const kept = records.length ? L('core.miniApps.recordsKept', { count: records.length, sample: sample.length > 4000 ? `${cut(sample, 4000).text}…` : sample }) : L('core.miniApps.noRecordsKept')
   return { text: [`title: ${app.title}`, `version: ${app.version}`, `tools: ${app.tools.map((t) => t.name).join(', ') || '—'}`, kept, '', page].join('\n') }
 }
 
@@ -442,8 +442,8 @@ export async function callMiniApp(c: CallContext, person: Person, appId: string,
     const r = await c.connectors!.call(connector.id, tool.name, args, account ? { person: account } : {})
     if (r.isError) {
       const why = errorReason(r)
-      settle(false, L('core.miniApps.ranWithAnError', { why: why.slice(0, 300) }))
-      return { ok: false, error: why.slice(0, 2000) }
+      settle(false, L('core.miniApps.ranWithAnError', { why: cut(why, 300).text }))
+      return { ok: false, error: cut(why, 2000).text }
     }
     settle(true, L('core.miniApps.ranFromTheApp'))
     const result = dataOf(r)
@@ -451,8 +451,8 @@ export async function callMiniApp(c: CallContext, person: Person, appId: string,
     return { ok: true, result }
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e)
-    settle(false, L('core.miniApps.failed', { why: why.slice(0, 300) }))
-    return { ok: false, error: why.slice(0, 2000) }
+    settle(false, L('core.miniApps.failed', { why: cut(why, 300).text }))
+    return { ok: false, error: cut(why, 2000).text }
   }
 }
 
