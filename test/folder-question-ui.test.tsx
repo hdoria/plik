@@ -306,7 +306,9 @@ describe("when approval changes with the menu open", () => {
       treeOf([{ ...FINANCE, needsApproval: true }, ASKING])
     );
     await click("Stop asking for approval");
-    expect(asked).not.toHaveBeenCalled();
+    expect(asked.mock.calls).toStrictEqual([
+      ["docFolderSave", { id: "f2", needsApproval: false }],
+    ]);
     expect(told()).toStrictEqual([]);
   });
 });

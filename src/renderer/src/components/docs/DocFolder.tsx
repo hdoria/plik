@@ -106,11 +106,12 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
   }
   const switchApproval = async (on: boolean): Promise<void> => {
     try {
-      // A folder above began to ask while the menu was open: nothing to switch here any more, and the page says so.
-      if (fromAbove(await treeNow())) {
+      const above = fromAbove(await treeNow())
+      await call('docFolderSave', { id: folder.id, needsApproval: on })
+      // A folder above began to ask while the menu was open: it is still asked here, and the page says where from.
+      if (!on && above) {
         return
       }
-      await call('docFolderSave', { id: folder.id, needsApproval: on })
       toast(onPostgres()
         ? (on ? L('ui.docs.docFolder.approvalOn') : L('ui.docs.docFolder.approvalOff'))
         : on ? L('ui.docs.docFolder.doneWhatAgentsSaveHereNow') : L('ui.docs.docFolder.doneWhatAgentsSaveHereNo'))
