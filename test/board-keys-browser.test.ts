@@ -189,6 +189,19 @@ const isOnStart = async (page: Page): Promise<void> => {
     )
     .toBe(true);
 };
+// Whether what is around the to-do has further down to go, for Space to take it there.
+const canScroll = async (page: Page): Promise<boolean> =>
+  await page.locator(WATER).evaluate((card) => {
+    for (let el = card.parentElement; el; el = el.parentElement) {
+      const scrolls =
+        el === document.scrollingElement ||
+        /auto|scroll/u.test(getComputedStyle(el).overflowY);
+      if (scrolls && el.scrollHeight - el.scrollTop > el.clientHeight + 10) {
+        return true;
+      }
+    }
+    return false;
+  });
 // How far down each part of the page is.
 const scrolled = async (page: Page): Promise<number[]> =>
   await page.evaluate(() =>
@@ -658,7 +671,8 @@ describe.skipIf(!browser)("the keys of the board", () => {
         await expect(told(page)).resolves.toStrictEqual(["start water"]);
         await press(page, "Escape");
         await expect.poll(async () => await panel(page)).toBeNull();
-        await isOn(page, "t:buy");
+        // The keyboard is on what was pressed last, and so is the mark.
+        await isOn(page, "t:water");
       });
     });
 
@@ -831,6 +845,7 @@ describe.skipIf(!browser)("the keys of the board", () => {
         await page.setViewportSize({ height: 260, width: 1400 });
         await tabTo(page, "t:water");
         await settle(page);
+        await expect(canScroll(page)).resolves.toBeTruthy();
         const before = await scrolled(page);
         await page.keyboard.down("Space");
         await expect.poll(async () => await panel(page)).toBe("To do: water");
