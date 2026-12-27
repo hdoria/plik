@@ -877,12 +877,17 @@ export type MenuState = { x: number; y: number; items: MenuItem[]; head?: { titl
 export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () => void }): ReactNode {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
+  // Keep it on screen, from the first time it is drawn. By its own size: it is still growing as it opens.
+  useLayoutEffect(() => {
+    if (!menu) {
+      return
+    }
+    const { offsetHeight = 200, offsetWidth = 220 } = ref.current ?? {}
+    setPos({ x: Math.min(menu.x, window.innerWidth - offsetWidth - 8), y: Math.min(menu.y, window.innerHeight - offsetHeight - 8) })
+  }, [menu])
   useEffect(() => {
     if (!menu) return
     used('context_menu')
-    // Keep it on screen.
-    const r = ref.current?.getBoundingClientRect()
-    setPos({ x: Math.min(menu.x, window.innerWidth - (r?.width ?? 220) - 8), y: Math.min(menu.y, window.innerHeight - (r?.height ?? 200) - 8) })
     const close = (): void => onClose()
     const esc = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
