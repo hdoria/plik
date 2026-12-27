@@ -11,13 +11,22 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import { hashSecret } from "../src/core/people-rules";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveMessageEdits } from "../src/server/postgres-message-edits";
 import { iphone, isMac } from "./helpers/iphone-core";
+import { lossyLine } from "./helpers/lossy-line";
 import { phoneApp } from "./helpers/phone-app";
 import type { PhoneApp, PhoneLink, PhoneStore } from "./helpers/phone-app";
 import {
@@ -66,13 +75,16 @@ describe.skipIf(!PROOF)("the older messages on a phone", () => {
   const stores: PhoneStore[] = [];
   const keys = new Map<PhoneStore, string>();
 
-  const signedIn = async (): Promise<PhoneStore> => {
+  const signedIn = async (through = origin): Promise<PhoneStore> => {
     const key = `p_${randomBytes(32).toString("base64url")}`;
     await sql.query(
       "INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, 'phone', $3)",
       [hashSecret(key), FIXTURE.owner, Date.now()]
     );
-    const store = new phone.Store({ id: randomUUID(), origin, pin: null }, key);
+    const store = new phone.Store(
+      { id: randomUUID(), origin: through, pin: null },
+      key
+    );
     stores.push(store);
     keys.set(store, key);
     store.start();
@@ -335,6 +347,49 @@ describe.skipIf(!PROOF)("the older messages on a phone", () => {
       "words 2800",
       undefined,
     ]);
+  }, 120_000);
+
+  it("stay when the line falls again as they are read, and are read whole on the next one", async () => {
+    const line = await lossyLine(origin);
+    onTestFinished(async () => {
+      cut = null;
+      await line.close();
+    });
+    const store = await signedIn(line.origin);
+    onTestFinished(() => {
+      store.stop();
+    });
+    const other = await signedIn();
+    for (const id of [CHAT, LONG]) {
+      // oxlint-disable-next-line no-await-in-loop -- as one person does it
+      await expect(store.loadOlder(id)).resolves.toBeTruthy();
+    }
+    const here = [...store.messages.keys()].toSorted();
+    const reads = line.asked("olderMessages");
+    const text = (): string | undefined => store.messageById("far-2840")?.text;
+
+    cut = keys.get(store) ?? null;
+    http.closeAllConnections();
+    await vi.waitUntil(() => store.phase === "offline", SOON);
+    await vi.waitUntil(() => other.phase === "live", SOON);
+    await other.request("editMessage", {
+      messageId: "far-2840",
+      text: "said again",
+    });
+    line.lose("olderMessages", true);
+    cut = null;
+    await vi.waitUntil(() => line.lost() === 1, SOON);
+    await vi.waitUntil(() => store.phase === "offline", SOON);
+    // The one that was on its way, and no other after it.
+    expect(line.asked("olderMessages") - reads).toBe(1);
+    expect([...store.messages.keys()].toSorted()).toStrictEqual(here);
+    expect([text(), store.problem]).toStrictEqual(["words 2840", null]);
+
+    await line.up(phone.LineWait.LONGEST * 1000 + phone.Link.OPENING);
+    await vi.waitUntil(() => text() === "said again", SOON);
+    await vi.waitUntil(() => line.asked("olderMessages") - reads === 3, SOON);
+    expect([...store.messages.keys()].toSorted()).toStrictEqual(here);
+    expect([store.phase, store.problem]).toStrictEqual(["live", null]);
   }, 120_000);
 
   it.runIf(isMac && process.env.IPHONE_PROOF === "1")(

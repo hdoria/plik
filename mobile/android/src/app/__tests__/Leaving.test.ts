@@ -605,6 +605,45 @@ describe('older messages changed or deleted while there was no line', () => {
     expect([store.messageById('o1')?.text, store.messageById('p1')?.text]).toEqual(['best', 'better'])
   })
 
+  // As the line falls the Link refuses what is on its way, says so only when it waits before the next one, and holds what
+  // is asked meanwhile until that one is there. The Store may hear of the fall before the refusal, or after it.
+  test.each(['before the refusal', 'after the refusal', 'not at all'])('stay when the line falls as they are read, with that heard %s, and the next whole state asks for them all', async (heard) => {
+    pages.d = { messages: [message('p1', 'd', 5)], since: 4 }
+    await store.loadOlder('d')
+    pages.d = { messages: [message('p1', 'd', 5, { text: 'better' })], since: 4 }
+    const here = texts()
+    const others = line.call
+    let fall = (): void => {}
+    let open = (): void => {}
+    const next = new Promise<void>((done) => { open = done })
+    line.call = async (method, params) => {
+      const answer = others(method, params)
+      if (method !== 'olderMessages') return answer
+      if (asked('olderMessages').length > 1) await next
+      else await new Promise((_, refuse) => { fall = () => refuse(new Error('no line')) })
+      return answer
+    }
+    const read = (): unknown[] => asked('olderMessages').map((p) => p.conversationId)
+    await back()
+    expect(read()).toEqual(['c'])
+
+    if (heard === 'before the refusal') await line.hear({ kind: 'down' })
+    fall()
+    await settled()
+    if (heard === 'after the refusal') await line.hear({ kind: 'down' })
+    const before = heard === 'before the refusal' ? ['c'] : ['c', 'd']
+    expect([read(), texts(), store.problem]).toEqual([before, here, null])
+    store.pause()
+    expect(offline()?.messages.map((m) => m.id).sort()).toEqual(here)
+
+    await line.hear({ kind: 'hello', client: 'z' })
+    open()
+    await settled()
+    expect(read()).toEqual([...before, 'c', 'd'])
+    expect([texts(), store.messageById('o1')?.text, store.messageById('p1')?.text]).toEqual([['c1', 'c2', 'd1', 'o1', 'o3', 'p1'], 'better', 'better'])
+    expect([store.phase, store.problem]).toEqual(['live', null])
+  })
+
   test('are not read again when they are too many and open in no tab: they come when asked for, and the place is kept', async () => {
     const many = Array.from({ length: 1001 }, (_, i) => message(`m${i}`, 'c', 1 + i / 1001))
     pages.c = { messages: many, since: 0 }
