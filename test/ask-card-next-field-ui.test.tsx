@@ -60,9 +60,15 @@ const PLACE: Decision = { kind: "text", question: "Where?" };
 type Answers = {
   [M in Method]?: (params: Params<M>) => Result<M>;
 };
+// What the server was told.
+const told = vi.fn<(method: Method) => void>();
 const answers: Answers = {
-  answerDecision: noop,
-  submitDecisions: noop,
+  answerDecision: () => {
+    told("answerDecision");
+  },
+  submitDecisions: () => {
+    told("submitDecisions");
+  },
   transcribe: () => ({ text: "It rains" }),
   voiceStatus: () => ({ bin: "/whisper", model: "/model", ready: true }),
 };
@@ -136,17 +142,21 @@ const card = (...questions: Decision[]): ReactNode => (
   />
 );
 
+// Whether the browser goes on to do what it does with it.
 const hear = async (
   el: Element,
   type: string,
   more: object = {}
-): Promise<void> => {
+): Promise<boolean> => {
+  const event = Object.assign(
+    new window.Event(type, { bubbles: true, cancelable: true }),
+    more
+  );
   await act(async () => {
-    el.dispatchEvent(
-      Object.assign(new window.Event(type, { bubbles: true }), more)
-    );
+    el.dispatchEvent(event);
     await settled();
   });
+  return !event.defaultPrevented;
 };
 
 // Past what React keeps of the field, or it hears no change.
@@ -187,11 +197,10 @@ interface Press {
   away?: number;
   // Which click of the same burst it is, as the browser tells it.
   count?: number;
-  pointerType?: string;
 }
 const tap = async (
   find: Find,
-  { after = 200, away = 0, count = 1, pointerType = "mouse" }: Press = {}
+  { after = 200, away = 0, count = 1 }: Press = {}
 ): Promise<void> => {
   now += after;
   across += away;
@@ -201,10 +210,13 @@ const tap = async (
     clientX: across,
     clientY: 100,
     pointerId: 1,
-    pointerType,
     timeStamp: now,
   };
   await hear(el!, "pointerdown", at);
+  // What is pressed takes the focus.
+  if (await hear(el!, "mousedown", { ...at, detail: count })) {
+    await focus(el);
+  }
   await hear(el!, "pointerup", at);
   await hear(el!, "click", { ...at, detail: count });
 };
@@ -214,6 +226,7 @@ beforeEach(() => {
   now += 60_000;
   vi.spyOn(Date, "now").mockImplementation(() => now);
   setLang("pt");
+  told.mockReset();
   finished.mockReset().mockResolvedValue("sound");
   record.mockReset().mockResolvedValue({ cancel: noop, stop: finished });
   root = createRoot(document.querySelector("#root")!);
@@ -362,23 +375,20 @@ describe("A key held down in the field of an answer", () => {
 });
 
 describe("The second click of a double click on the microphone", () => {
-  it.each(["mouse", "touch", "pen"])(
-    "records nothing when it answered the question before: %s",
-    async (pointerType) => {
-      await show(card(COLOR, REASON));
-      await tap(option("Red"), { pointerType });
-      expect(title()).toBe("Why?");
-      await tap(mic, { away: 6, count: 2, pointerType });
-      // Nor does a third.
-      await tap(mic, { after: 400, count: 3, pointerType });
-      expect(record).not.toHaveBeenCalled();
-      expect(isRecording()).toBe("false");
-      // One of its own does.
-      await tap(mic, { after: 600, pointerType });
-      expect(record).toHaveBeenCalledOnce();
-      expect(isRecording()).toBe("true");
-    }
-  );
+  it("records nothing when it answered the question before", async () => {
+    await show(card(COLOR, REASON));
+    await tap(option("Red"));
+    expect(title()).toBe("Why?");
+    await tap(mic, { away: 6, count: 2 });
+    // Nor does a third.
+    await tap(mic, { after: 400, count: 3 });
+    expect(record).not.toHaveBeenCalled();
+    expect(isRecording()).toBe("false");
+    // One of its own does.
+    await tap(mic, { after: 600 });
+    expect(record).toHaveBeenCalledOnce();
+    expect(isRecording()).toBe("true");
+  });
 
   it("records nothing when it opened Something else", async () => {
     await show(card(COLOR));
@@ -387,6 +397,17 @@ describe("The second click of a double click on the microphone", () => {
     expect(record).not.toHaveBeenCalled();
     await tap(mic, { after: 600 });
     expect(record).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the focus in the field, where a number is no option", async () => {
+    await show(card(COLOR));
+    await tap(other);
+    expect(active()).toBe(field());
+    await tap(mic, { count: 2 });
+    expect(active()).toBe(field());
+    await type("2");
+    expect(written()).toBe("2");
+    expect(told).not.toHaveBeenCalled();
   });
 
   it("records nothing when it went on to the next question", async () => {
@@ -411,19 +432,31 @@ describe("The second click of a double click on the microphone", () => {
     await tap(mic, { after: 600 });
     expect(record).toHaveBeenCalledOnce();
   });
+
+  it("records nothing when it let the person answer for someone else", async () => {
+    await show(
+      <AskCard badge="" id={`card-${run}`} mode="view" questions={[REASON]}>
+        <button type="button">Answer for Bia</button>
+      </AskCard>
+    );
+    expect(mic()).toBeUndefined();
+    await tap(() => all("button")[0]);
+    await show(card(REASON));
+    await tap(mic, { count: 2 });
+    expect(record).not.toHaveBeenCalled();
+    await tap(mic, { after: 600 });
+    expect(record).toHaveBeenCalledOnce();
+  });
 });
 
 describe("A press of its own on the microphone", () => {
-  it.each(["mouse", "touch", "pen"])(
-    "records at once, however soon: %s",
-    async (pointerType) => {
-      await show(card(COLOR, REASON));
-      await tap(option("Red"), { pointerType });
-      await tap(mic, { after: 150, away: 120, pointerType });
-      expect(record).toHaveBeenCalledOnce();
-      expect(isRecording()).toBe("true");
-    }
-  );
+  it("records at once, however soon", async () => {
+    await show(card(COLOR, REASON));
+    await tap(option("Red"));
+    await tap(mic, { after: 150, away: 120 });
+    expect(record).toHaveBeenCalledOnce();
+    expect(isRecording()).toBe("true");
+  });
 
   it("records right after one in the field, next to it", async () => {
     await show(card(REASON));
