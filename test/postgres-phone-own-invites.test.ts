@@ -1,10 +1,14 @@
 // One person's invite where the server sends email (docs/adr/0013), as the
 // Android app does it: the owner makes it with the app's own Store, and the
 // person comes in by its link with the desk of an invite, against the built
-// server and a real PostgreSQL. The iPhone's desk asks for the same. An SMTP
+// server and a real PostgreSQL. The iPhone's desk asks for the same: on a Mac, a
+// test of its own (LiveTests.swift) opens invites whose code can't go. An SMTP
 // server on 127.0.0.1 takes the codes. Needs `npm run build` and Docker: runs
 // only with POSTGRES_PROOF=1.
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -14,6 +18,7 @@ import type { BuiltServer } from "./helpers/built-server";
 import { fakeSmtp } from "./helpers/fake-smtp";
 import type { FakeSmtp } from "./helpers/fake-smtp";
 import { withoutFirstSetup } from "./helpers/first-setup";
+import { iphone, isMac } from "./helpers/iphone-core";
 import { phoneApp } from "./helpers/phone-app";
 import type {
   PhoneApp,
@@ -45,6 +50,7 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
   let server: BuiltServer;
   let smtp: FakeSmtp;
   let ana: PhoneStore;
+  let anasKey = "";
   let count = 0;
   // What must never be in the log: the invites' codes, and who they were for.
   const secrets: string[] = [];
@@ -84,6 +90,20 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
     }
     secrets.push(made.code, email);
     return { code: made.code, email, id: made.id };
+  };
+
+  /** The link for several people: there is one at a time. */
+  let several: Made | undefined;
+  const forSeveral = async (): Promise<Made> => {
+    if (several === undefined) {
+      const made = await ana.request("createSharedInvite", {});
+      if (!isMade(made)) {
+        throw new Error("the server gave no link");
+      }
+      secrets.push(made.code);
+      several = { ...made, email: "" };
+    }
+    return several;
   };
 
   const opened = async (
@@ -158,7 +178,8 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
       rows[0]?.id ?? "",
       "phone"
     );
-    ana = await phone(key?.key ?? "");
+    anasKey = key?.key ?? "";
+    ana = await phone(anasKey);
   }, 300_000);
 
   afterAll(async () => {
@@ -277,12 +298,7 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
     "says on opening that no code can go once the server stops sending email, and asks for it once it sends again",
     async () => {
       const made = await invited("Duda Reis");
-      const several = await ana.request("createSharedInvite", {});
-      if (!isMade(several)) {
-        throw new Error("the server gave no link");
-      }
-      secrets.push(several.code);
-      const many = { ...several, email: "" };
+      const many = await forSeveral();
       await withoutEmail(async () => {
         for (const [one, isLink] of [
           [made, false],
@@ -389,6 +405,82 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
       });
     },
     LATE
+  );
+
+  // The two take turns by files: the phone says how far it is, and the server
+  // stops sending email in between.
+  it.skipIf(!isMac)(
+    "says the same in the iPhone app's core: on opening, midway and in the list",
+    async () => {
+      const [asking, typing, naming] = [
+        await invited("Ada Luz"),
+        await invited("Bento Luz"),
+        await invited("Cora Luz"),
+      ];
+      const shared = await forSeveral();
+      const turns = mkdtempSync(path.join(tmpdir(), "iphone-no-code-"));
+      const tell = (name: string, text: string): void => {
+        writeFileSync(path.join(turns, name), text, { flush: true });
+      };
+      const reached = async (name: string): Promise<void> => {
+        await vi.waitFor(
+          () => {
+            expect(existsSync(path.join(turns, name))).toBeTruthy();
+          },
+          { interval: 50, timeout: 240_000 }
+        );
+      };
+      const before = await members();
+      try {
+        tell(
+          "links",
+          JSON.stringify({
+            asking: `${server.url}/?invite=${asking.code}`,
+            id: asking.id,
+            naming: `${server.url}/?invite=${naming.code}`,
+            owner: `${server.url}/?token=${anasKey}`,
+            shared: `${server.url}/?invite=${shared.code}`,
+            typing: `${server.url}/?invite=${typing.code}`,
+          })
+        );
+        const running = iphone("LiveNoCodeTests", {
+          TUCANO_TEST_NO_CODE: turns,
+        });
+        const turn = async (): Promise<void> => {
+          await reached("asked");
+          await vi.waitFor(() => {
+            expect(codesTo(typing.email)).toHaveLength(1);
+            expect(codesTo(naming.email)).toHaveLength(1);
+          }, SOON);
+          tell(
+            "codes",
+            JSON.stringify({
+              naming: codesTo(naming.email)[0],
+              typing: codesTo(typing.email)[0],
+            })
+          );
+          await reached("midway");
+          await withoutEmail(async () => {
+            tell("quiet", "");
+            await running;
+          });
+        };
+        // A test that ended before its turn says why below.
+        await Promise.race([turn(), running]);
+        let said = await running;
+        for (const secret of [...secrets, anasKey]) {
+          said = said.replaceAll(secret, "[secret]");
+        }
+        // A filter that finds no test, or one that is skipped, ends well too.
+        expect(said).toContain(
+          'Test "an invite whose code can\'t go says so on opening, midway and in the list" passed'
+        );
+      } finally {
+        rmSync(turns, { force: true, recursive: true });
+      }
+      await expect(members()).resolves.toStrictEqual(before);
+    },
+    330_000
   );
 
   it("left no invite, address or code in what the server printed", () => {
