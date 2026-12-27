@@ -16277,7 +16277,7 @@
       "count": 1
     },
     "prefer-destructuring": {
-      "count": 2
+      "count": 1
     },
     "typescript/no-non-null-assertion": {
       "count": 5

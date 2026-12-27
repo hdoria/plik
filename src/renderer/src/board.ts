@@ -49,6 +49,8 @@ export interface BoardCard {
   parent?: string // the card that handed it on
   parts: string[] // the cards it handed on, in order
   delegation?: Delegation // a part: the request it works on
+  // The approval or the question it waits on me for, and when it was asked. None on PostgreSQL.
+  ask?: { id: string; createdAt: number }
 }
 
 export interface BoardInput {
@@ -83,6 +85,10 @@ export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
   const byId = new Map<string, Message>()
   for (const list of Object.values(messages)) for (const m of list) byId.set(m.id, m)
   const mine = mineIn(inbox)
+  const askOf = (m: Message): BoardCard['ask'] => {
+    const ask = m.run?.status === 'waiting_input' ? inbox.questions.find((q) => q.id === m.id) : inbox.approvals.find((a) => a.id === m.run?.approvalId)
+    return ask && { id: ask.id, createdAt: ask.createdAt }
+  }
   const agentAsker = (id: string): Asker => ({ kind: 'agent', id, name: agents.find((a) => a.id === id)?.name ?? L('ui.board.agent') })
 
   const asker = (m: Message | undefined): Asker => {
@@ -225,10 +231,11 @@ export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
     else [column, state] = ['stuck', 'failed']
     const resting = column === 'done' || column === 'stuck'
     const endedAt = resting ? (d?.endedAt ?? run?.endedAt ?? last?.at ?? draft.at) : undefined
+    const ask = last && column === 'you' ? askOf(last) : undefined
     if (resting && endedAt! < start) continue
     // A reply that said nothing and did nothing (an answer to its team's question, a hand-off alone) isn't work to show.
     if (column === 'done' && !d && draft.replies.every((r) => !r.text.trim() && !r.run?.steps.length) && !kids.length) continue
-    out.push({ ...draft, column, state, ...(last ? { last } : {}), parts: kids, ...(endedAt ? { endedAt } : {}), ...(waitingOn ? { waitingOn } : {}), ...(parentOf.has(draft.id) ? { parent: parentOf.get(draft.id) } : {}) })
+    out.push({ ...draft, column, state, ...(last ? { last } : {}), parts: kids, ...(ask ? { ask } : {}), ...(endedAt ? { endedAt } : {}), ...(waitingOn ? { waitingOn } : {}), ...(parentOf.has(draft.id) ? { parent: parentOf.get(draft.id) } : {}) })
   }
   // The server tracks replies separately from messages. A card exists only while its
   // request and agent are still visible. Open the reply thread when the agent answered in one.
@@ -330,7 +337,11 @@ const crewState = (c: BoardCard): CrewState =>
 // The board's cards as tasks: a request split among agents is ONE card, whatever view and however deep
 // the parts go. It stands where its most urgent part does: anything in it waiting on me puts it in
 // "Precisa de você"; otherwise it's where the request itself is. Counting tasks, every view agrees.
-export function tasksOf(cards: BoardCard[]): BoardTask[] {
+// With more than one part waiting on me, it asks what was asked first: what a part asks later waits its turn.
+// `before`: the tasks as the page shows them. What one of them asks stays while it waits on me, even if something
+// older comes to me meanwhile (a question someone else let pass): what I answer is what I read.
+export function tasksOf(cards: BoardCard[], before: BoardTask[] = []): BoardTask[] {
+  const shown = new Set(before.flatMap((t) => t.asking?.ask?.id ?? []))
   const byId = new Map(cards.map((c) => [c.id, c]))
   const out: BoardTask[] = []
   for (const top of cards) {
@@ -342,7 +353,8 @@ export function tasksOf(cards: BoardCard[]): BoardTask[] {
       for (const p of c.parts) walk(byId.get(p), depth + 1)
     }
     walk(top, 0)
-    const asking = family.filter((c) => c.column === 'you').sort((a, b) => a.at - b.at)[0]
+    const waiting = family.filter((c) => c.column === 'you').sort((a, b) => (a.ask?.createdAt ?? a.at) - (b.ask?.createdAt ?? b.at) || a.at - b.at)
+    const asking = waiting.find((c) => c.ask !== undefined && shown.has(c.ask.id)) ?? waiting[0]
     const best = new Map<string, CrewState>()
     for (const c of family) {
       // The one who split it and only waits on the parts isn't "on it": the parts' agents are.
