@@ -16,6 +16,7 @@ import {
 } from "./agent-service-tools";
 import type { ServiceAction, ServiceArguments } from "./agent-service-tools";
 import {
+  fromRoutine,
   hasWords,
   proposalOf,
   TOOL_LIMITS,
@@ -290,7 +291,10 @@ export function approvedWith(p: Proposal, sent: unknown): Proposal | undefined {
   }
   return proposal.tool === "create_channel"
     ? { args: { ...proposal.args, edited: true }, tool: proposal.tool }
-    : { args: { ...proposal.args, edited: true }, tool: proposal.tool };
+    : fromRoutine(
+        { args: { ...proposal.args, edited: true }, tool: proposal.tool },
+        p.tool === "create_task" ? p.args.routine : undefined
+      );
 }
 
 // The card as it would read with these words: what the person approves.

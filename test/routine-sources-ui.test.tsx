@@ -292,6 +292,21 @@ describe("what a routine can look up, on its page", () => {
   );
 
   it.each(PAGES)(
+    "says who approves a change it may ask for, also with nothing to look up, on $name",
+    async ({ open }) => {
+      await open(weekly);
+      await answered({ changes: true, kinds: ["services"] });
+      expect(lines()).toStrictEqual([
+        said("um serviço conectado")[0],
+        word("changes"),
+      ]);
+      await render({ routines: [{ ...weekly }, later] });
+      await answered({ changes: true, kinds: [] });
+      expect(lines()).toStrictEqual([word("nothing"), word("changes")]);
+    }
+  );
+
+  it.each(PAGES)(
     "never says it looks nothing up because the server can't be asked, on $name",
     async ({ open }) => {
       await open(weekly);

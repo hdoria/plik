@@ -269,22 +269,56 @@ const notMade = (told: readonly string[], some: boolean): string[] => {
   return missed.includes(rest) ? [rest] : missed;
 };
 
-// What a routine's run says instead of the note below: whatever kept it from being made, a run is offered nothing that
-// someone would approve, and nobody is there to ask for it again. A file needs no approval: the next run may make it.
-// `some` as below.
+// Why a run asks for no change at all (MayAsk, routine-requests.ts).
+const CANT_ASK: Readonly<Record<string, string>> = {
+  others: "shared.toolApprovals.routineAskOthers",
+  waits: "shared.toolApprovals.routineAskWaits",
+};
+
+// What a run may ask for, when it may (askable, offered-tools.ts).
+const ASKED_IN_ROUTINE: readonly string[] = [
+  "create_document",
+  "create_task",
+  "create_wiki_page",
+  "edit_wiki_page",
+  "service_propose",
+];
+// Why it asked in vain, where the next run would too unless somebody changes something. After any other, that one may
+// get it.
+const TO_CHECK = "shared.toolApprovals.routineCheckRequest";
+const PASSAGE = "shared.toolApprovals.routineCheckPassage";
+const STAYS: Partial<Record<ProposalRefusal["why"], string>> = {
+  access: TO_CHECK,
+  blocked: WHY.blocked,
+  folder: TO_CHECK,
+  long: PASSAGE,
+  passage: PASSAGE,
+  taken: TO_CHECK,
+  together: "shared.toolApprovals.routineAskFirst",
+  unavailable: "shared.toolApprovals.notMadeInRoutine",
+  unread: TO_CHECK,
+};
+
+// What a routine's run says instead of the note below: nobody is there to ask for it again. A file needs no approval and
+// a change may wait for one (`mayAsk`). Nothing else is for a routine. `some` as below.
 export const routineRunNote = (
-  { called }: ProposalRefusal,
-  some = false
+  { called, why }: ProposalRefusal,
+  some = false,
+  mayAsk?: "others" | "waits" | "yes"
 ): string => {
   const told = called.filter((name) => name !== "remember");
   const said =
     told.length > 0
       ? notMade(told, some)
       : ["shared.toolApprovals.nothingKept"];
-  const onlyFile = told.length > 0 && told.every((name) => name === FILE_TOOL);
-  const next = onlyFile
-    ? "core.agentNotes.routineRunsAgain"
-    : "shared.toolApprovals.notMadeInRoutine";
+  const only = (...tools: string[]): boolean =>
+    told.length > 0 && told.every((name) => tools.includes(name));
+  let next = "shared.toolApprovals.notMadeInRoutine";
+  if (only(FILE_TOOL)) {
+    next = "core.agentNotes.routineRunsAgain";
+  } else if (mayAsk !== undefined && only(FILE_TOOL, ...ASKED_IN_ROUTINE)) {
+    next = CANT_ASK[mayAsk] ?? STAYS[why] ?? "core.agentNotes.routineRunsAgain";
+  }
   return [...new Set(said), next].map((key) => L(key)).join(" ");
 };
 

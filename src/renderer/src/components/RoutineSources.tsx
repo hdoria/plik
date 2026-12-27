@@ -72,13 +72,24 @@ const Told = ({
       </p>
     );
   }
-  if (sources.kinds.length === 0) {
-    return <p>{L("ui.routineSources.nothing")}</p>;
-  }
+  const reads = sources.kinds.length > 0;
+  const changes = sources.changes === true;
   return (
     <>
-      <p>{L("ui.routineSources.reads", { list: worded(sources) })}</p>
-      <p className="muted small">{L("ui.routineSources.onlyReads")}</p>
+      <p>
+        {reads
+          ? L("ui.routineSources.reads", { list: worded(sources) })
+          : L("ui.routineSources.nothing")}
+      </p>
+      {(reads || changes) && (
+        <p className="muted small">
+          {L(
+            changes
+              ? "ui.routineSources.changes"
+              : "ui.routineSources.onlyReads"
+          )}
+        </p>
+      )}
     </>
   );
 };
