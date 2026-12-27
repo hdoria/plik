@@ -160,7 +160,7 @@ struct ProposalSightTests {
     func fromRoutine() throws {
         let p = try proposal("service_propose", #"{"routine":"Morning issues"}"#)
         #expect(p.decidable)
-        #expect(fields(p) == [.text(.service, "Mail"), .text(.action, "send_message"), .text(.routine, "Morning issues"), .text(.sent, "{\n  \"to\": \"a@example.com\"\n}")])
+        #expect(p.card?.fields == [.text(.service, "Mail"), .text(.action, "send_message"), .text(.routine, "Morning issues"), .text(.sent, "{\n  \"to\": \"a@example.com\"\n}")])
         #expect(p.card?.notes == [.serviceFromRoutine, .serviceAccount, .serviceExactly])
         #expect(try !proposal("service_propose", #"{"routine":7}"#).decidable)
     }
