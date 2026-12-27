@@ -477,6 +477,9 @@ export const SaveEdits = ({
               at={place}
               changed={changed}
               onKeep={(field) => {
+                if (!seen()) {
+                  return;
+                }
                 dropEdit(agent.id, field);
                 setKept({ field });
               }}

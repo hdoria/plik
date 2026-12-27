@@ -14,7 +14,9 @@ import { effortName } from "./AgentEffort";
 import { modelName } from "./AiModelSelect";
 import { AgentAvatar } from "./ui";
 
-// A click aimed at what was there before the page showed this goes over nothing.
+// A click aimed at what was there before the page showed this goes over nothing,
+// neither theirs nor what was typed. The second of a double click is one: with a
+// row gone, the one above it is under the pointer.
 const READ_MS = 500;
 
 // What each field is called, as an id of the catalogs.

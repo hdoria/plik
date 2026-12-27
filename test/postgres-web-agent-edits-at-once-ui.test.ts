@@ -40,8 +40,11 @@ const shoot = async (page: Page, name: string): Promise<void> => {
 };
 
 const role = (page: Page): Locator => page.getByLabel("Papel", { exact: true });
+const job = (page: Page): Locator => page.locator(".agent-page textarea");
 const bar = (page: Page): Locator => page.locator(".agent-page__save");
 const theirs = (page: Page): Locator => page.locator(".agent-page__changed");
+const keep = (page: Page): Locator =>
+  theirs(page).getByRole("button", { name: "Ficar com o que está lá" });
 const press = async (page: Page, name: string): Promise<void> => {
   await bar(page).getByRole("button", { exact: true, name }).press("Enter");
 };
@@ -169,15 +172,58 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await press(ana, "Salvar");
       await saved(ana);
       await theirs(bruno).getByText("Vende papel").waitFor();
-      await theirs(bruno)
-        .getByRole("button", { name: "Ficar com o que está lá" })
-        .press("Enter");
+      await bruno.waitForTimeout(600);
+      await keep(bruno).press("Enter");
       await saved(bruno);
       await expect(role(bruno).inputValue()).resolves.toBe("Vende papel");
       await expect(
         bruno.evaluate(() => document.activeElement?.getAttribute("role"))
       ).resolves.toBe("status");
       await expect(roleKept()).resolves.toBe("Vende papel");
+      expect(wrong).toStrictEqual([]);
+    }, 180_000);
+
+    // Clicked in the page, one right after the other: a busy machine may take
+    // longer than a person does to send the second.
+    it("lets go of one field with a double click, though the next comes under it", async () => {
+      await role(bruno).fill("Pesa frutas");
+      await job(bruno).fill("Pese duas vezes.");
+      await role(ana).fill("Lava frutas");
+      await job(ana).fill("Lave duas vezes.");
+      await press(ana, "Salvar");
+      await saved(ana);
+      await theirs(bruno).getByText("Lave duas vezes.").waitFor();
+      await expect(keep(bruno).count()).resolves.toBe(2);
+      await bruno.waitForTimeout(600);
+      const under = await keep(bruno)
+        .last()
+        .evaluate(async (button) => {
+          const { height, left, top, width } = button.getBoundingClientRect();
+          const names: (string | null | undefined)[] = [];
+          for (let nth = 0; nth < 2; nth += 1) {
+            const hit = document
+              .elementFromPoint(left + width / 2, top + height / 2)
+              ?.closest("button");
+            names.push(hit?.getAttribute("aria-label"));
+            hit?.click();
+            // oxlint-disable-next-line eslint/no-await-in-loop -- the page takes the first before the second
+            await new Promise((resolve) => {
+              setTimeout(resolve, 0);
+            });
+          }
+          return names;
+        });
+      expect(under).toStrictEqual([
+        "Ficar com o que está lá: Instruções",
+        "Ficar com o que está lá: Papel",
+      ]);
+      await expect(job(bruno).inputValue()).resolves.toBe("Lave duas vezes.");
+      await expect(role(bruno).inputValue()).resolves.toBe("Pesa frutas");
+      await bruno.waitForTimeout(600);
+      await keep(bruno).click();
+      await saved(bruno);
+      await expect(role(bruno).inputValue()).resolves.toBe("Lava frutas");
+      await expect(roleKept()).resolves.toBe("Lava frutas");
       expect(wrong).toStrictEqual([]);
     }, 180_000);
 

@@ -6,7 +6,7 @@ import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { agentRead, goesOverUnread } from "../src/core/postgres/agent-read";
 import { setServed } from "../src/renderer/src/served";
@@ -200,11 +200,11 @@ const otherSaves = async (
     await tellPage();
   }
 };
-// As long as it takes to read what changed.
-const read = async (): Promise<void> => {
-  await new Promise((resolve) => {
-    setTimeout(resolve, 520);
-  });
+// As long as it takes to read what changed, on a clock that only this moves: a
+// busy machine takes longer than that between two clicks.
+let clock = 0;
+const read = (): void => {
+  clock += 500;
 };
 const button = (label: string): HTMLButtonElement | undefined =>
   [...at.querySelectorAll<HTMLButtonElement>(".agent-page__save button")].find(
@@ -256,6 +256,7 @@ const ROLE = meanwhile("ui.pages.role");
 
 describe("two people changing the same agent, on the page of one", () => {
   beforeEach(async () => {
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
     desk = DESK;
     fate = [];
     waiting = [];
@@ -279,6 +280,7 @@ describe("two people changing the same agent, on the page of one", () => {
       }
       root.unmount();
     });
+    vi.restoreAllMocks();
   });
 
   it("shows what the other saved, keeps what was typed, and saves over it when they say so", async () => {
@@ -287,7 +289,7 @@ describe("two people changing the same agent, on the page of one", () => {
     expect(alert()).toBe(ROLE);
     expect(theirs()).toStrictEqual(["Buys"]);
     expect(role()).toBe("Sells");
-    await read();
+    read();
     await click(OVER);
     expect(sent).toStrictEqual([
       { id: "desk", role: "Sells", was: { role: "Buys" } },
@@ -311,7 +313,7 @@ describe("two people changing the same agent, on the page of one", () => {
     await tellPage();
     expect(alert()).toBe(ROLE);
     expect(document.activeElement?.textContent).toBe(ROLE);
-    await read();
+    read();
     await click(OVER);
     expect(desk.role).toBe("Sells");
   });
@@ -321,7 +323,7 @@ describe("two people changing the same agent, on the page of one", () => {
     await otherSaves({ role: "Buys" });
     await click(OVER);
     expect(sent).toStrictEqual([]);
-    await read();
+    read();
     // Changed again under the pointer: that one wasn't read either.
     await otherSaves({ role: "Counts" });
     await click(OVER);
@@ -351,15 +353,48 @@ describe("two people changing the same agent, on the page of one", () => {
       meanwhile("ui.pages.role", "ui.postgresAgents.instructions")
     );
     expect(theirs()).toStrictEqual(["Buys", L("ui.agentPage.blank")]);
+    read();
     await click(KEEP);
     expect(role()).toBe("Buys");
     expect(editsOf("desk")).toStrictEqual({ instructions: "Be brief" });
     expect(document.activeElement?.textContent).toBe(
       L("ui.agentPage.keptTheirs", { field: L("ui.pages.role") })
     );
+    read();
     await click(KEEP);
     expect(at.querySelector(".agent-page__save")).toBeNull();
     expect(document.activeElement?.getAttribute("role")).toBe("status");
+    expect(sent).toStrictEqual([]);
+  });
+
+  it("erases nothing typed with a click aimed at the page before it showed", async () => {
+    await edit({ role: "Sells" });
+    await otherSaves({ role: "Buys" });
+    clock += 499;
+    await click(KEEP);
+    expect(role()).toBe("Sells");
+    clock += 1;
+    // Changed again under the pointer: that one wasn't read either.
+    await otherSaves({ role: "Counts" });
+    await click(KEEP);
+    expect(role()).toBe("Sells");
+    expect(editsOf("desk")).toStrictEqual({ role: "Sells" });
+    read();
+    await click(KEEP);
+    expect(role()).toBe("Counts");
+    expect(editsOf("desk")).toStrictEqual({});
+  });
+
+  it("lets go of one field with a double click", async () => {
+    await edit({ instructions: "Be brief", role: "Sells" });
+    await otherSaves({ instructions: "Be quick", role: "Buys" });
+    read();
+    await click(KEEP);
+    await click(KEEP);
+    expect(editsOf("desk")).toStrictEqual({ instructions: "Be brief" });
+    expect(theirs()).toStrictEqual(["Be quick"]);
+    // Nor is the other gone over by a click on its way to the other button.
+    await click(OVER);
     expect(sent).toStrictEqual([]);
   });
 
