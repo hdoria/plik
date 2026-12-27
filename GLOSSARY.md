@@ -50,3 +50,8 @@ _Evitar_ “DM” para esse caso. No Tucano, a DM é a conversa de uma pessoa co
 **Assumir** é tirar o navegador do agente para usá-lo. **Devolver** é passá-lo de volta.
 
 **Turno** é o período entre duas trocas de controle do navegador. Um pedido só vale no turno em que foi feito.
+
+## Área de trabalho dos agentes
+
+**Área de trabalho** é o computador com tela que pertence a um agente, com seus arquivos e logins. Assumir, devolver e turno valem nela como no navegador.
+_Evitar_ “computador do agente” para ela. Esse é o ambiente que roda código, sem tela, e termina com a resposta.
