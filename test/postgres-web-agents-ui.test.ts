@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { firstNavigation } from './helpers/first-navigation'
 import { makeAgent } from './helpers/make-agent'
+import { pageErrors } from './helpers/page-errors'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -33,11 +34,11 @@ const SHOTS = process.env['POSTGRES_UI_SHOTS']
 interface Watch {
   methods: Set<string>
   failed: string[]
-  errors: string[]
+  errors: () => string[]
 }
 
 function watch(page: Page): Watch {
-  const w: Watch = { methods: new Set(), failed: [], errors: [] }
+  const w: Watch = { methods: new Set(), failed: [], errors: pageErrors(page) }
   page.on('request', (r) => {
     if (new URL(r.url()).pathname !== '/rpc') return
     const method = (r.postDataJSON() as { method?: string } | null)?.method
@@ -47,7 +48,6 @@ function watch(page: Page): Watch {
     const path = new URL(r.url()).pathname
     if (r.status() >= 400 && path !== '/favicon.ico') w.failed.push(`${r.status()} ${path}`)
   })
-  page.on('pageerror', (e) => w.errors.push(e.message))
   return w
 }
 
@@ -608,7 +608,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     for (const [who, w, asks] of [['owner', ownerWatch, [...served, ...page]], ['member', memberWatch, [...served, 'arrival', 'endArrival']]] as const) {
       expect([...w.methods].filter((m) => !asks.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])
-      expect(w.errors, who).toEqual([])
+      expect(w.errors(), who).toEqual([])
     }
     const stored = (await admin.query<{ status: string }>('SELECT status FROM agent_replies ORDER BY created_at')).rows.map((r) => r.status)
     expect(stored).toEqual(['done', 'done', 'done', 'done', 'done'])
@@ -674,8 +674,8 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     expect(await member.content()).not.toContain(SECRET)
     expect([...ownerWatch.methods]).toContain('deleteAgent')
     expect([...memberWatch.methods]).not.toContain('deleteAgent')
-    expect(memberWatch.errors).toEqual([])
-    expect(ownerWatch.errors).toEqual([])
+    expect(memberWatch.errors()).toEqual([])
+    expect(ownerWatch.errors()).toEqual([])
     expect(output).not.toContain(SECRET)
   }, 300_000)
 })

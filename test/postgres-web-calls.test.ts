@@ -34,6 +34,7 @@ import {
   saidBy,
   watchLines,
 } from "./helpers/call-media";
+import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { LiveKit, liveKitReady, voiceOn } from "./helpers/livekit";
 import type { Voice } from "./helpers/livekit";
@@ -92,7 +93,7 @@ async function person(id: string): Promise<Someone> {
   });
   await watchLines(context);
   const tab = await context.newPage();
-  await tab.goto(server.url);
+  await firstNavigation(tab, server.url);
   await tab.evaluate(CLIENT);
   const page = await openPage(server.url, { cookie: `tucano=${key}` });
   return { id, key, page, tab };
@@ -418,7 +419,7 @@ describe.skipIf(!ready)("a call with real media", () => {
       3600
     );
     const page = await browser.newPage();
-    await page.goto(livekit.url);
+    await firstNavigation(page, livekit.url);
     await page.evaluate(CLIENT);
     await page.evaluate(
       async ([url = "", key = ""]) => {
@@ -459,7 +460,7 @@ describe.skipIf(!ready)("a call with real media", () => {
   it("moves someone to another tab, and the first one doesn't fight for it", async () => {
     const { call, hers } = await both("abas");
     const tab = await ana.tab.context().newPage();
-    await tab.goto(server.url);
+    await firstNavigation(tab, server.url);
     await tab.evaluate(CLIENT);
     const second = await join(ana, call.id);
     await enter({ tab }, second);

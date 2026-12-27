@@ -33,6 +33,7 @@ import { noAccessPage, PAGE_CSP } from "../src/server/people";
 import { signInDoorPage, signInPost } from "../src/server/sign-in-http";
 import { TAB_TEXTS } from "../src/shared/tab-texts";
 import { firstNavigation } from "./helpers/first-navigation";
+import { pageErrors } from "./helpers/page-errors";
 
 const TEXTS = Object.values(TAB_TEXTS);
 const WRITTEN = Object.fromEntries(TEXTS.map((key) => [key, `Ana's ${key}`]));
@@ -205,7 +206,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
   LATE,
   () => {
     let browser: Browser;
-    const wrong: string[] = [];
+    const wrong: (() => string[])[] = [];
 
     beforeAll(async () => {
       browser = await chromium.launch({ headless: true });
@@ -221,9 +222,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
     async function opened(options?: BrowserContextOptions): Promise<Page> {
       const context = await browser.newContext(options);
       const page = await context.newPage();
-      page.on("pageerror", ({ message }) => {
-        wrong.push(message);
-      });
+      wrong.push(pageErrors(page));
       return page;
     }
 
@@ -251,7 +250,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       );
       await expect(kept(page)).resolves.toStrictEqual({ [CALL]: "c1" });
       await expect(shared(page)).resolves.toStrictEqual(STAYS);
-      expect(wrong).toStrictEqual([]);
+      expect(wrong.flatMap((ofPage) => ofPage())).toStrictEqual([]);
       await page.context().close();
     });
 
@@ -308,7 +307,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
         await page.locator("#email").fill("ana@example.com");
       }
-      expect(wrong).toStrictEqual([]);
+      expect(wrong.flatMap((ofPage) => ofPage())).toStrictEqual([]);
       await closed.context().close();
       await still.context().close();
     });

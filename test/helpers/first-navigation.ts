@@ -1,4 +1,4 @@
-import type { Page } from "playwright";
+import type { Page, Response } from "playwright";
 
 // Where Chromium goes when a page doesn't come. It tells of the loss before it
 // gets there, and on its way it stops any page asked for meanwhile.
@@ -6,14 +6,14 @@ const ERROR_PAGE = "chrome-error://chromewebdata/";
 const ERROR_PAGE_MS = 10_000;
 
 // Only the first GET on a fresh page. Reloads and the app's recovery are
-// part of what the tests measure.
+// part of what the tests measure. Returns what the page answered, as goto does.
 export const firstNavigation = async (
   page: Pick<Page, "goto" | "waitForURL">,
   url: string,
   options?: Parameters<Page["goto"]>[1]
-): Promise<void> => {
+): Promise<Response | null> => {
   try {
-    await page.goto(url, options);
+    return await page.goto(url, options);
   } catch (error) {
     if (!(
       error instanceof Error &&
@@ -29,6 +29,6 @@ export const firstNavigation = async (
         { cause: error_ }
       );
     }
-    await page.goto(url, options);
+    return await page.goto(url, options);
   }
 };

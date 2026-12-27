@@ -23,8 +23,10 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { signInReturnLink } from "../src/shared/sign-in-return";
 import { fakeRemote } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import { firstNavigation } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
+import { pageErrors } from "./helpers/page-errors";
 import {
   cleanProof,
   connection,
@@ -114,7 +116,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
   // Everything the server wrote, and everything it sent to any page.
   let output = "";
   let sent = "";
-  const errors: string[] = [];
+  const errors: (() => string[])[] = [];
   const url = (): string => `http://127.0.0.1:${port}`;
 
   const env = (): NodeJS.ProcessEnv => {
@@ -192,7 +194,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
-    page.on("pageerror", (e) => errors.push(e.message));
+    errors.push(pageErrors(page));
     // Every answer and event come down one stream: all of it is kept.
     await page.exposeFunction("heard", (text: string) => {
       sent += text;
@@ -257,7 +259,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     const owner = await open(1280);
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(cli("pair"))?.groups?.code ?? "";
-    await owner.goto(`${url()}/?code=${code}`);
+    await firstNavigation(owner, `${url()}/?code=${code}`);
     await Promise.all([
       owner.waitForURL(`${url()}/`),
       owner.locator('form[action="./pair"] button').click(),
@@ -387,7 +389,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await tab.close();
     // Nor does any for a stranger.
     const stranger = await open(1280);
-    const answer = await stranger.goto(back);
+    const answer = await firstNavigation(stranger, back);
     expect(answer?.status()).toBe(401);
     // Whoever started in the desktop app is signed in there, not here.
     await expect(
@@ -469,7 +471,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await shot(owner, "sign-in-1280");
     // Another connector changing leaves this sign-in's window open.
     const second = await owner.context().newPage();
-    await second.goto(url());
+    await firstNavigation(second, url());
     await openPeople(second);
     await manage(second, "Projetos da equipe");
     const elsewhere = second.getByRole("dialog").getByLabel("Lia");
@@ -483,7 +485,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     // Signed in at the service on a browser this server doesn't know, and
     // finished by whoever started, as the desktop app does.
     const outside = await open(1280);
-    await outside.goto((await page.getAttribute("href")) ?? "");
+    await firstNavigation(outside, (await page.getAttribute("href")) ?? "");
     await outside.getByRole("heading", { name: "Falta um passo" }).waitFor();
     const finished = await owner.context().request.get(outside.url(), {
       headers: { accept: "application/json" },
@@ -559,7 +561,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     }
     const invite = await people.createInvite(person, { role: "member" });
     const member = await open(390);
-    await member.goto(`${url()}/?invite=${invite.code}`);
+    await firstNavigation(member, `${url()}/?invite=${invite.code}`);
     await member.locator("#name").fill("Bruno Ficticio");
     await Promise.all([
       member.waitForURL(`${url()}/`),
@@ -646,6 +648,6 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
       expect(pages).not.toContain(secret);
     }
     expect(sent).toContain('"type":"connections"');
-    expect(errors).toStrictEqual([]);
+    expect(errors.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   }, 180_000);
 });

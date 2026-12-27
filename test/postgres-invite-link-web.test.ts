@@ -14,6 +14,7 @@ import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { fakeSmtp } from "./helpers/fake-smtp";
 import type { FakeSmtp } from "./helpers/fake-smtp";
+import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page as Owner } from "./helpers/postgres-page";
@@ -61,7 +62,7 @@ async function shoot(page: Page, name: string): Promise<void> {
 async function enter(): Promise<void> {
   const link = /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "";
   const page = await newPage();
-  await page.goto(link.replace(SITE, server.url));
+  await firstNavigation(page, link.replace(SITE, server.url));
   await page.locator("form button").first().click();
   await page.waitForURL(`${server.url}/`);
   const cookies = await page.context().cookies(server.url);
@@ -110,7 +111,7 @@ const askOn = async (page: Page): Promise<void> => {
 
 // From the message to being in. At no step is there an address to type.
 async function comeIn(page: Page, email: string, name: string): Promise<void> {
-  await page.goto(await linkTo(email));
+  await firstNavigation(page, await linkTo(email));
   await page.getByText("Ana Prado te chamou").waitFor();
   const body = page.locator("main");
   await expect(body.textContent()).resolves.toContain("Você entra como Membro");
@@ -227,7 +228,7 @@ describe.skipIf(!builtServerReady)("the link in an invite's email", () => {
     async () => {
       const { code, email } = await invited();
       const page = await newPage();
-      await page.goto(await linkTo(email));
+      await firstNavigation(page, await linkTo(email));
       await expect(page.content()).resolves.not.toContain(email);
       const before = await written();
       const tries = [
@@ -307,7 +308,7 @@ describe.skipIf(!builtServerReady)("the link in an invite's email", () => {
 
       // On another one, it asks for the email and lets them back in.
       const page = await newPage();
-      await page.goto(link);
+      await firstNavigation(page, link);
       await page.getByText(STOPPED).waitFor();
       await shoot(page, "link-used");
       await page.getByRole("link", { name: "Entrar com meu e-mail" }).click();

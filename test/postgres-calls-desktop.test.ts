@@ -25,6 +25,7 @@ import { pairingLink } from "../src/shared/servers";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FAKE_DEVICES, watchLines } from "./helpers/call-media";
+import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { latch } from "./helpers/latch";
 import { LiveKit, liveKitReady, voiceOn } from "./helpers/livekit";
@@ -353,7 +354,7 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
       { httpOnly: true, name: "tucano", url: server.url, value: key },
     ]);
     bia = await context.newPage();
-    await bia.goto(`${server.url}/#/c/${pair}`);
+    await firstNavigation(bia, `${server.url}/#/c/${pair}`);
 
     const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
     app = await electron.launch({

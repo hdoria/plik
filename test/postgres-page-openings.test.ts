@@ -130,6 +130,14 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       expect(page.url()).toBe(origin);
     });
 
+    it.each([0, 1])(
+      "gives what the page answered, after %i lost tries",
+      async (times) => {
+        const answer = await firstNavigation(losing(times), origin);
+        expect(answer?.status()).toBe(200);
+      }
+    );
+
     it("isn't tried a third time", async () => {
       await expect(firstNavigation(losing(2), origin)).rejects.toThrow(
         "page.goto: net::ERR_NETWORK_CHANGED at "
@@ -155,14 +163,18 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       expect(errors()).toStrictEqual(["No bridge"]);
     });
 
-    it("keeps the same error when the script was blocked, and not lost", async () => {
-      reloads = (load) => load === 1;
-      const errors = pageErrors(page);
-      await loseBridge(1, "blockedbyclient");
-      await firstNavigation(page, origin);
-      await shows(2);
-      expect(errors()).toStrictEqual(["No bridge"]);
-    });
+    // "failed": how a test loses a file when it looks at the errors without it.
+    it.each(["blockedbyclient", "failed"])(
+      "keeps the same error when the script didn't come as %s, and not lost",
+      async (reason) => {
+        reloads = (load) => load === 1;
+        const errors = pageErrors(page);
+        await loseBridge(1, reason);
+        await firstNavigation(page, origin);
+        await shows(2);
+        expect(errors()).toStrictEqual(["No bridge"]);
+      }
+    );
 
     it("keeps the errors of the load that stays, though it lost its script", async () => {
       const errors = pageErrors(page);

@@ -13,8 +13,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import { firstNavigation } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
+import { pageErrors } from "./helpers/page-errors";
 
 const FIELD = ".composer__field textarea";
 const COMPUTER = { viewport: { height: 860, width: 1280 } };
@@ -59,15 +61,13 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
     let browser: Browser;
     let ana: Page;
     let bruno: Page;
-    const wrong: string[] = [];
+    const wrong: (() => string[])[] = [];
 
     const pageOf = async (options: BrowserContextOptions): Promise<Page> => {
       const context = await browser.newContext({ locale: "pt-BR", ...options });
       const page = await context.newPage();
       page.setDefaultTimeout(30_000);
-      page.on("pageerror", ({ message }) => {
-        wrong.push(message);
-      });
+      wrong.push(pageErrors(page));
       return page;
     };
     const roleKept = async (): Promise<string> => {
@@ -84,7 +84,10 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       browser = await chromium.launch({ headless: true });
 
       ana = await pageOf(COMPUTER);
-      await ana.goto(/^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "");
+      await firstNavigation(
+        ana,
+        /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
+      );
       await ana.locator('form[action="./pair"] button').click();
       const setup = ana.locator(".first-setup");
       await setup.or(ana.locator(FIELD)).first().waitFor();
@@ -101,7 +104,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       }
       const invite = await people.createInvite(owner, { role: "admin" });
       bruno = await pageOf(COMPUTER);
-      await bruno.goto(`${server.url}/?invite=${invite.code}`);
+      await firstNavigation(bruno, `${server.url}/?invite=${invite.code}`);
       await bruno.locator("#name").fill("Bruno Fictício");
       await bruno.locator('form[action="./join"] button').click();
       await bruno.locator(FIELD).waitFor();
@@ -180,7 +183,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
         bruno.evaluate(() => document.activeElement?.getAttribute("role"))
       ).resolves.toBe("status");
       await expect(roleKept()).resolves.toBe("Vende papel");
-      expect(wrong).toStrictEqual([]);
+      expect(wrong.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     }, 180_000);
 
     // Clicked in the page, one right after the other: a busy machine may take
@@ -224,7 +227,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await saved(bruno);
       await expect(role(bruno).inputValue()).resolves.toBe("Lava frutas");
       await expect(roleKept()).resolves.toBe("Lava frutas");
-      expect(wrong).toStrictEqual([]);
+      expect(wrong.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     }, 180_000);
 
     it("takes a save whose answer was lost for this person's own", async () => {
@@ -253,7 +256,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await saved(bruno);
       await expect(roleKept()).resolves.toBe("Escreve cartas e avisos");
       expect(lost).toBeTruthy();
-      expect(wrong).toStrictEqual([]);
+      expect(wrong.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     }, 180_000);
   }
 );
