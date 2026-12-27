@@ -29,7 +29,11 @@ Object.assign(globalThis, {
   window,
 });
 Object.assign(document, { oninput: null });
-Object.assign(window, { tucano: {} });
+Object.assign(window, { innerHeight: 800, innerWidth: 1200, tucano: {} });
+// Where the menu opens.
+Object.assign(window.HTMLElement.prototype, {
+  getBoundingClientRect: () => ({ bottom: 0, height: 0, right: 0, width: 0 }),
+});
 vi.mock(import("open-bot-avatar/dom"), () => ({
   mountAvatar: () => ({
     destroy: vi.fn<() => void>(),
