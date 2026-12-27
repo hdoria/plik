@@ -4,7 +4,7 @@ import { createContext, useContext, useSyncExternalStore } from 'react'
 import { delay } from '../core/L'
 import { Link } from '../core/Link'
 import { comesBack, contentOf, conversationOf, filesWithout, foundWithout, revives, withoutManaging } from '../core/Access'
-import { History } from '../core/History'
+import { History, type OlderPage } from '../core/History'
 import { pushHandle } from '../core/Push'
 import { OneWrite } from '../core/OneWrite'
 import { Outgoing, mayRepeat, type SendEnd, afterSend } from '../core/Outgoing'
@@ -718,6 +718,7 @@ export class Store {
         void this.readArrival()
       }
       this.keepCopy()
+      void this.renewPages()
       void this.flushQueue()
       this.registerPush()
       return true
@@ -1148,18 +1149,47 @@ export class Store {
     if (asked === null) return 'none'
     const over = (): 'stale' | 'lost' => (this.closed || this.phase === 'signedOut' || this.history.gone(conversationId) ? 'lost' : 'stale')
     try {
-      const o = obj(await this.link.call('olderMessages', { conversationId, before: asked.before, ...(through ? { through } : {}) }))
+      const page = await this.readPage(asked, through)
       if (!this.history.counts(asked)) return over()
-      if (!Array.isArray(o?.messages)) throw new Error('Invalid history')
-      const page = Message.list(o.messages)
-      this.history.join(asked, page, num(o.since) ?? null)
+      this.history.join(asked, page.messages, page.since)
       this.bumpRevision()
-      return page.length > 0 ? 'came' : 'none'
+      return page.messages.length > 0 ? 'came' : 'none'
     } catch (e) {
       if (isCancel(e)) throw e
       if (!this.history.counts(asked)) return over()
       this.problem = t('Não consegui trazer as mensagens anteriores.')
       return 'lost'
+    }
+  }
+
+  private async readPage(page: OlderPage, through = page.through): Promise<{ messages: Message[]; since: number | null }> {
+    const o = obj(await this.link.call('olderMessages', { conversationId: page.conversationId, before: page.before, ...(through ? { through } : {}) }))
+    if (!Array.isArray(o?.messages)) throw new Error('Invalid history')
+    return { messages: Message.list(o.messages), since: num(o.since) ?? null }
+  }
+
+  private renewals = 0
+  /**
+   * The pages from before the whole state that came, as they are now: nothing else says what was changed or deleted there
+   * while there was no line. One at a time, the conversation on screen first. One with no answer stays for the next whole state.
+   */
+  private async renewPages(): Promise<void> {
+    const mine = ++this.renewals
+    const open = this.openConversation
+    for (const id of this.history.stale.sort((a, b) => Number(b === open) - Number(a === open))) {
+      for (let page = this.history.again(id); page !== null; page = this.history.again(id)) {
+        try {
+          const now = await this.readPage(page)
+          if (this.closed || mine !== this.renewals) return
+          if (!this.history.counts(page)) break
+          this.history.renew(page, now.messages, now.since)
+        } catch {
+          if (this.closed || mine !== this.renewals) return
+          break
+        }
+        this.bumpRevision()
+        this.copying.soon()
+      }
     }
   }
 

@@ -549,6 +549,69 @@ describe('older messages', () => {
   })
 })
 
+describe('older messages changed or deleted while there was no line', () => {
+  const old = [message('o1', 'c', 5), message('o2', 'c', 6), message('o3', 'c', 7)]
+  const back = async (): Promise<void> => {
+    await line.hear({ kind: 'down' })
+    calls = []
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+  }
+  beforeEach(async () => {
+    pages.c = { messages: old, since: 4 }
+    await store.loadOlder('c')
+    pages.c = { messages: [message('o1', 'c', 5, { text: 'better' }), message('o3', 'c', 7, { text: '', deletedAt: 9 })], since: 4 }
+  })
+
+  test('show as they are on the server once it is back, on the phone too', async () => {
+    await back()
+    expect(asked('olderMessages')).toEqual([{ conversationId: 'c', before: 8, through: 'o1' }])
+    expect([store.messageById('o1')?.text, store.messageById('o2'), store.messageById('o3')?.deleted]).toEqual(['better', null, true])
+    expect(texts()).toEqual(['c1', 'c2', 'd1', 'o1', 'o3'])
+    store.pause()
+    expect(offline()?.messages.find((m) => m.id === 'o1')?.text).toBe('better')
+    expect(written()).not.toContain('words of o')
+  })
+
+  test('stay as they were while the server does not say, and are asked for again with the next whole state', async () => {
+    const others = line.call
+    line.call = (method, params) => { const answer = others(method, params); if (method === 'olderMessages') throw new Error('no answer'); return answer }
+    await back()
+    expect(asked('olderMessages')).toHaveLength(1)
+    expect([texts(), store.problem]).toEqual([['c1', 'c2', 'd1', 'o1', 'o2', 'o3'], null])
+    line.call = others
+    await store.reload()
+    await settled()
+    expect(texts()).toEqual(['c1', 'c2', 'd1', 'o1', 'o3'])
+  })
+
+  test('of the conversation on screen come first, and one refused holds no other', async () => {
+    pages.d = { messages: [message('p1', 'd', 5)], since: 4 }
+    await store.loadOlder('d')
+    pages.d = { messages: [message('p1', 'd', 5, { text: 'better' })], since: 4 }
+    store.opened('d')
+    await back()
+    expect(asked('olderMessages').map((p) => p.conversationId)).toEqual(['d', 'c'])
+    const others = line.call
+    line.call = (method, params) => { if (method === 'olderMessages' && params.conversationId === 'd') throw new Error('refused'); return others(method, params) }
+    pages.c = { messages: [message('o1', 'c', 5, { text: 'best' })], since: 4 }
+    await back()
+    expect([store.messageById('o1')?.text, store.messageById('p1')?.text]).toEqual(['best', 'better'])
+  })
+
+  test('bring nothing of a conversation that went meanwhile, and a second whole state asks once for each', async () => {
+    const answers = held('olderMessages')
+    await back()
+    await store.reload()
+    await settled()
+    expect(answers).toHaveLength(2)
+    await news({ type: 'conversation_removed', id: 'c' })
+    for (const bring of answers) bring(pages.c!)
+    await settled()
+    expect([texts(), answers.length]).toEqual([['d1'], 2])
+  })
+})
+
 describe('a whole state from before', () => {
   test('does not undo what changed while it was on its way', async () => {
     const answers = held('snapshot')
@@ -927,20 +990,19 @@ describe('the messages back to the one where the person stopped', () => {
 
   test('are asked for again when a new whole state came meanwhile, and not for ever', async () => {
     const answers = held('olderMessages')
-    const read = store.loadBackTo('c', 'c0')
-    await settled()
-    await store.reload()
-    answers[0]!(page)
-    await settled()
-    answers[1]!(page)
-    expect([await read, store.messageById('c0')?.id]).toEqual([true, 'c0'])
-    pages.c = page
     const never = store.loadBackTo('d', 'd0')
-    for (let i = 2; i < 5; i++) {
+    for (let i = 0; i < 3; i++) {
       await settled()
       await store.reload()
       answers[i]!(page)
     }
-    expect([await never, answers.length]).toEqual([false, 5])
+    expect([await never, answers.length]).toEqual([false, 3])
+    const read = store.loadBackTo('c', 'c0')
+    await settled()
+    await store.reload()
+    answers[3]!(page)
+    await settled()
+    answers[4]!(page)
+    expect([await read, store.messageById('c0')?.id]).toEqual([true, 'c0'])
   })
 })

@@ -742,6 +742,10 @@ const LOST: Record<string, [string, RegExp][]> = {
     ['Store.swift', /func pause\(\) \{\s+pausedAt = Date\(\)\s+copying\.now\(\)/],
     ['Store.swift', /func stop\(\) \{\s+stopped = true\s+copying\.now\(\)/],
   ],
+  'the pages from before a whole state are read again': [
+    ['Store.swift', /loaded = true\n {12}phase = \.live\n(?:(?! {12}return true\n)[\s\S])*\n {12}Task \{ await renewPages\(\) \}\n/],
+    ['Store.swift', /for id in history\.stale\.sorted\(by: \{ a, b in a == open && b != open \}\) \{\s+while let page = history\.again\(id\) \{\s+let now = try\? await readPage\(page, through: page\.through\)\s+if stopped \|\| mine != renewals \{ return \}\s+guard let now, history\.counts\(page\), \(try\? history\.renew\(page, now\.messages, since: now\.since\)\) != nil else \{ break \}\s+revision \+= 1\s+copying\.soon\(\)/],
+  ],
   'an open search shows nothing of it': [
     ['Store.swift', /func found\(_ hits: \[MessageHit\]\) -> \[MessageHit\] \{\s+_ = revision [^\n]*\n\s+return Access\.found\(hits, without: history\.gone\)/],
     ['Find.swift', /let shown = store\.found\(hits\)\n[\s\S]*ForEach\(shown\) \{ hit in result\(hit\.location/],

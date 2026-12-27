@@ -403,6 +403,7 @@ final class Store: PreferenceKeeper {
                 Task { await readArrival() }
             }
             keepCopy()
+            Task { await renewPages() }
             flushQueue()
             registerPush()
             return true
@@ -839,17 +840,39 @@ final class Store: PreferenceKeeper {
         guard let asked = history.older(conversationId) else { return .nothing }
         var gone: Older { stopped || phase == .signedOut || history.gone(conversationId) ? .lost : .stale }
         do {
-            let answer = try await link.call(.olderMessages(conversationId, before: asked.before, through: through))
+            let page = try await readPage(asked, through: through)
             guard history.counts(asked) else { return gone }
-            guard case .object(let o)? = answer, let page = try o["messages"]?.decode([Message].self) else { throw URLError(.cannotParseResponse) }
-            let since: Double? = if case .number(let at)? = o["since"] { at } else { nil }
-            try history.join(asked, page, since: since)
+            try history.join(asked, page.messages, since: page.since)
             revision += 1
-            return page.isEmpty ? .nothing : .came
+            return page.messages.isEmpty ? .nothing : .came
         } catch {
             guard history.counts(asked) else { return gone }
             problem = String(localized: "Não consegui trazer as mensagens anteriores.")
             return .lost
+        }
+    }
+
+    private func readPage(_ page: History.Page, through: String?) async throws -> (messages: [Message], since: Double?) {
+        let answer = try await link.call(.olderMessages(page.conversationId, before: page.before, through: through))
+        guard case .object(let o)? = answer, let messages = try o["messages"]?.decode([Message].self) else { throw URLError(.cannotParseResponse) }
+        let since: Double? = if case .number(let at)? = o["since"] { at } else { nil }
+        return (messages, since)
+    }
+
+    @ObservationIgnored private var renewals = 0
+    /// The pages from before the whole state that came, as they are now: nothing else says what was changed or deleted
+    /// there while there was no line. One at a time, the conversation on screen first. One with no answer stays for the next whole state.
+    private func renewPages() async {
+        renewals += 1
+        let mine = renewals, open = openConversation
+        for id in history.stale.sorted(by: { a, b in a == open && b != open }) {
+            while let page = history.again(id) {
+                let now = try? await readPage(page, through: page.through)
+                if stopped || mine != renewals { return }
+                guard let now, history.counts(page), (try? history.renew(page, now.messages, since: now.since)) != nil else { break }
+                revision += 1
+                copying.soon()
+            }
         }
     }
 

@@ -158,6 +158,92 @@ struct HistoryTests {
         #expect(ids(h).contains("c0") && next.before == 5)
     }
 
+    private func stayed(_ rows: [Message]) throws -> History {
+        var h = try opened()
+        try h.join(older(&h, "c"), rows, since: 1)
+        h.open(try make(Snapshot.self, opening), asked: h.asking(), keep: true)
+        return h
+    }
+    private func again(_ h: inout History) throws -> History.Page {
+        let page = h.again("c")
+        return try #require(page)
+    }
+
+    @Test("pages that stayed are read again: what was changed there with no line shows, and what was deleted goes")
+    func pagesAgain() throws {
+        var h = try stayed([message("o1", at: 3), message("o2", at: 5), message("o3", at: 6), message("r1", at: 9, #","threadId":"o1""#), message("r2", at: 8, #","threadId":"o1""#)])
+        #expect(h.stale == ["c"])
+        let page = try again(&h), other = h.again("d")
+        #expect(page.before == 7 && page.through == "o1" && other == nil)
+        var better = try message("o1", at: 3)
+        better.text = "better"
+        try h.renew(page, [better, message("o3", at: 6, #","deletedAt":9"#), message("r1", at: 9, #","threadId":"o1""#), message("new", at: 8, #","threadId":"o1""#)], since: 0)
+        #expect(ids(h) == ["c1", "c2", "d1", "new", "o1", "o3", "r1"])
+        #expect(h.messages["o1"]?.text == "better" && h.messages["o3"]?.deleted == true && h.stale.isEmpty)
+        // Where the conversation starts here is as it was.
+        let next = try older(&h, "c")
+        #expect(!h.whole.contains("c") && next.before == 1)
+    }
+
+    @Test("pages go on from where the server stopped, when the message to go back to is gone")
+    func pagesGoOn() throws {
+        var h = try stayed([message("o1", at: 3), message("o2", at: 5), message("o3", at: 7)])
+        try h.renew(again(&h), [message("o3", at: 7)], since: 7)
+        #expect(ids(h) == ["c1", "c2", "d1", "o1", "o2", "o3"]) // from before it, nothing is known yet
+        let rest = try again(&h)
+        #expect(rest.before == 7)
+        try h.renew(rest, [message("o2", at: 5)], since: 0)
+        #expect(ids(h) == ["c1", "c2", "d1", "o2", "o3"] && h.stale.isEmpty)
+    }
+
+    @Test("pages read again don't undo what changed since they were asked for")
+    func pagesAndChanges() throws {
+        var h = try stayed([message("o1", at: 3), message("o2", at: 5), message("o3", at: 6)])
+        let page = try again(&h)
+        var best = try message("o1", at: 3), said = try message("o3", at: 6)
+        best.text = "best"
+        said.text = "said again"
+        h.changed(best)
+        h.removed(["o2"])
+        h.heard(try message("late", at: 4))
+        h.heard(said)
+        try h.renew(page, [message("o1", at: 3), message("o2", at: 5), message("o3", at: 6)], since: 0)
+        #expect(ids(h) == ["c1", "c2", "d1", "late", "o1", "o3"])
+        #expect(h.messages["o1"]?.text == "best" && h.messages["o3"]?.text == "said again")
+    }
+
+    @Test("pages lose nothing by an answer that says nothing sure, nor a reply whose thread starts out of what is here")
+    func pagesInDoubt() throws {
+        var h = try stayed([message("o1", at: 3), message("alone", at: 5, #","threadId":"far""#)])
+        for since in [nil, 6, 9] as [Double?] {
+            let page = try again(&h)
+            #expect(throws: History.WrongPage.self) { try h.renew(page, [], since: since) }
+        }
+        #expect(ids(h) == ["alone", "c1", "c2", "d1", "o1"] && h.stale == ["c"])
+        try h.renew(again(&h), [message("o1", at: 3)], since: 2)
+        #expect(ids(h).contains("alone"))
+    }
+
+    @Test("pages go with their conversation, and one asked for before it went does not count")
+    func pagesGo() throws {
+        var h = try stayed([message("o1", at: 3)])
+        let page = try again(&h)
+        h.leave("c")
+        #expect(h.stale.isEmpty && !h.counts(page))
+    }
+
+    @Test("older messages that are here already come as they are now")
+    func pagesOverOnesHere() throws {
+        // The windows don't meet: what is here from before is not where the next page starts.
+        var h = try opened()
+        try h.join(older(&h, "c"), [message("o1", at: 3), message("o2", at: 5)], since: 1)
+        h.open(try make(Snapshot.self, #"{"conversations":[{"id":"c","kind":"channel"}],"since":{"c":40},"messages":[{"id":"c9","conversationId":"c","at":41}]}"#), asked: h.asking(), keep: true)
+        var better = try message("o1", at: 3)
+        better.text = "better"
+        try h.join(older(&h, "c"), [better], since: 0)
+        #expect(ids(h) == ["c9", "o1"] && h.messages["o1"]?.text == "better")
+    }
+
     @Test("a thread's summary from before people came in shows only in a direct conversation")
     func summaries() throws {
         let said = #","threadSummary":{"text":"Said","until":1,"at":9}"#
