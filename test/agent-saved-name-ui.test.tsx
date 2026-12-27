@@ -198,12 +198,17 @@ describe("with another name in the field, not saved", () => {
     ]);
   });
 
-  it("says it is archived, and deletes it for good, by the name it has", async () => {
+  it("says it is archived by the name it has", async () => {
     await show({ archived: true });
     await typeUnsaved("Rui");
     expect(document.querySelector(".archived-banner strong")?.textContent).toBe(
       "Lia is archived."
     );
+  });
+
+  it("deletes it for good by the name it has, which is the one to type", async () => {
+    await show({ archived: true });
+    await typeUnsaved("Rui");
     await click(button("Delete for good"));
     expect(title()).toBe("Delete Lia for good?");
     expect(question()?.textContent).not.toContain("Rui");
@@ -214,6 +219,16 @@ describe("with another name in the field, not saved", () => {
     expect(button("Delete Lia")?.matches(":disabled")).toBeFalsy();
     await click(button("Delete Lia"));
     expect(asked.mock.calls).toStrictEqual([["deleteAgent", { id: "a1" }]]);
+  });
+
+  it("asks for its name before deleting it for good, also with the field empty", async () => {
+    await show({ archived: true });
+    await type(field("Name"), "");
+    expect(saving()).toContain("Not saved");
+    await click(button("Delete for good"));
+    expect(title()).toBe("Delete Lia for good?");
+    expect(question()?.textContent).toContain("Type Lia to confirm");
+    expect(button("Delete Lia")?.matches(":disabled")).toBeTruthy();
   });
 
   it.each([
