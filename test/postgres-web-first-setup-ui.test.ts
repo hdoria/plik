@@ -23,6 +23,8 @@ import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
+import { firstNavigation } from "./helpers/first-navigation";
+import { pageErrors } from "./helpers/page-errors";
 import {
   cleanProof,
   connection,
@@ -61,6 +63,8 @@ const notice = (page: Page, text: string): Locator =>
 // returned function brings the file back. The route stays on: taking it off makes
 // Playwright let go of a request on its way, which then gets to the context's
 // route as well and fails there with "Route is already handled!".
+// It fails as no network does (net::ERR_FAILED): what a page throws without the
+// file is what these cases look at, and pageErrors would leave it out.
 const lose = async (
   page: Page,
   file: RegExp,
@@ -70,7 +74,7 @@ const lose = async (
   await page.route(file, async (route) => {
     if (left > 0) {
       left -= 1;
-      await route.abort("internetdisconnected");
+      await route.abort("failed");
     } else {
       await route.fallback();
     }
@@ -139,7 +143,15 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
   let revocations = "";
   let port = 0;
   let output = "";
-  const errors: string[] = [];
+  const pages: Page[] = [];
+  let errors: (() => string[])[] = [];
+  const thrown = (): string[] => errors.flatMap((ofPage) => ofPage());
+  // What the pages threw until now, which counts no more.
+  const taken = (): string[] => {
+    const until = thrown();
+    errors = pages.map((page) => pageErrors(page));
+    return until;
+  };
   const url = (): string => `http://127.0.0.1:${port}`;
 
   const env = (): NodeJS.ProcessEnv => {
@@ -217,7 +229,8 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
-    page.on("pageerror", (e) => errors.push(e.message));
+    pages.push(page);
+    errors.push(pageErrors(page));
     return page;
   };
   // The one-time link the server prints, opened on a device.
@@ -225,7 +238,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     const page = await open(viewport);
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(cli("pair"))?.groups?.code ?? "";
-    await page.goto(`${url()}/?code=${code}`);
+    await firstNavigation(page, `${url()}/?code=${code}`);
     await Promise.all([
       page.waitForURL(`${url()}/`),
       page.locator('form[action="./pair"] button').click(),
@@ -241,7 +254,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     }
     const invite = await people.createInvite(owner, { role: "member" });
     const page = await open(PHONE);
-    await page.goto(`${url()}/?invite=${invite.code}`);
+    await firstNavigation(page, `${url()}/?invite=${invite.code}`);
     await page.locator("#name").fill(name);
     await Promise.all([
       page.waitForURL(`${url()}/`),
@@ -377,7 +390,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       .filter({ has: lost(owner) })
       .waitFor();
     await expect(setup(owner).count()).resolves.toBe(1);
-    expect(errors.splice(0)).toStrictEqual([
+    expect(taken()).toStrictEqual([
       expect.stringContaining("Unable to preload CSS"),
     ]);
     await shots(owner, "5-lost");
@@ -403,7 +416,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     // The page before is there until the server answers, the title too.
     await dialog.waitFor({ state: "detached" });
     await title(owner, AI).waitFor();
-    errors.length = 0;
+    taken();
     await owner.getByRole("radio", { name: "Só eu" }).check();
     await press(owner, "Continuar");
     await dialog.getByRole("list").waitFor();
@@ -421,7 +434,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
 
     // A phone drops the page while its owner signs in to an AI elsewhere.
     const dropped = await phone.context().newPage();
-    await dropped.goto(url());
+    await firstNavigation(dropped, url());
     await title(dropped, AI).waitFor();
     const { rows: dms } = await admin.query<{ id: string }>(
       "SELECT id FROM conversations WHERE kind = 'dm'"
@@ -568,7 +581,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await owner.reload();
     await owner.locator(".sidebar").waitFor();
     await expect(setup(owner).count()).resolves.toBe(0);
-    expect(errors).toStrictEqual([]);
+    expect(thrown()).toStrictEqual([]);
     expect(output).not.toContain(KEY);
   }, 240_000);
 
@@ -592,7 +605,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       )
       .toBe("flex");
     expect(asked).toHaveLength(4);
-    expect(errors).toStrictEqual([]);
+    expect(thrown()).toStrictEqual([]);
   }, 120_000);
 
   it("opens again on its own when the network loses a file of the app", async () => {
@@ -622,7 +635,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await expect(
       page.evaluate((key) => sessionStorage.getItem(key), OPENING_TRIES)
     ).resolves.toBeNull();
-    expect(errors).toStrictEqual([]);
+    expect(thrown()).toStrictEqual([]);
   }, 120_000);
 
   it("says that it didn't open when a file of the app never comes", async () => {
@@ -648,7 +661,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     ).resolves.toBeTruthy();
     await page.keyboard.press("Enter");
     await page.locator(".sidebar").waitFor();
-    expect(errors).toStrictEqual([]);
+    expect(thrown()).toStrictEqual([]);
   }, 120_000);
 
   // Its styles come in the subscriptions' file, which it shares.
@@ -700,11 +713,10 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       await lost(page).getByRole("button", { name: "Recarregar" }).click();
       await page.locator(".people-roles").waitFor();
       // What the page failed at is still heard by whoever listens to its errors.
-      expect(errors.length).toBeGreaterThan(0);
+      const heard = taken();
+      expect(heard.length).toBeGreaterThan(0);
       expect(
-        errors
-          .splice(0)
-          .filter((e) => !/preload CSS|dynamically imported module/u.test(e))
+        heard.filter((e) => !/preload CSS|dynamically imported module/u.test(e))
       ).toStrictEqual([]);
     },
     120_000

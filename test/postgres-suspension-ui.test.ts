@@ -12,7 +12,9 @@ import { type Browser, type BrowserContext, chromium, type Page } from 'playwrig
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { firstNavigation } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
+import { pageErrors } from './helpers/page-errors'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -75,7 +77,7 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     if (revocations) discardRevocations(revocations)
   }, 120_000)
 
-  const errors: string[] = []
+  const errors: (() => string[])[] = []
   const context = async (width = 1280): Promise<Page> => {
     const ctx = await browser.newContext({ locale: 'pt-BR', viewport: { width, height: 860 }, serviceWorkers: 'block', colorScheme: 'light' })
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url() })
@@ -83,11 +85,11 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     contexts.push(ctx)
     const page = await ctx.newPage()
     page.setDefaultTimeout(20_000)
-    page.on('pageerror', (e) => errors.push(e.message))
+    errors.push(pageErrors(page))
     return page
   }
   const pairWith = async (page: Page, link: string): Promise<void> => {
-    await page.goto(link)
+    await firstNavigation(page, link)
     await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./pair"] button').click()])
     // The owner's first time here, and nobody else's.
     const setup = page.locator('.first-setup')
@@ -112,12 +114,12 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     const people = new PostgresPeople(admin)
     const invite = await people.createInvite((await people.people()).find((p) => p.role === 'owner')!, { role: 'member' })
     const member = await context()
-    await member.goto(`${url()}/?invite=${invite.code}`)
+    await firstNavigation(member, `${url()}/?invite=${invite.code}`)
     await member.locator('#name').fill('Bruno Ficticio')
     await Promise.all([member.waitForURL(`${url()}/`), member.locator('form[action="./join"] button').click()])
     await member.locator(FIELD).waitFor()
     const second = await member.context().newPage()
-    await second.goto(`${url()}/`)
+    await firstNavigation(second, `${url()}/`)
     await second.locator(FIELD).waitFor()
     await member.locator(FIELD).fill('Fechei a planilha de maio')
     await member.locator(FIELD).press('Enter')
@@ -215,6 +217,6 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     const device = await context()
     await pairWith(device, link)
     await device.getByText('Fechei a planilha de maio', { exact: true }).waitFor()
-    expect(errors).toEqual([])
+    expect(errors.flatMap((ofPage) => ofPage())).toEqual([])
   }, 180_000)
 })

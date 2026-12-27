@@ -16,6 +16,7 @@ import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { fakeRemote } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { waitFor } from "./helpers/postgres-page";
 
@@ -158,7 +159,7 @@ describe.skipIf(!ready)("a service connected from the desktop app", () => {
     await waitFor("the browser", async () => (await kept("opened")) !== "");
 
     const page = await browser.newPage({ locale: "pt-BR" });
-    const back = await page.goto(await kept("opened"));
+    const back = await firstNavigation(page, await kept("opened"));
     expect(back?.status()).toBe(401);
     expect(page.url()).toContain(`${server.url}/connectors/callback?`);
     await expect(kept("opens")).resolves.toBe("1");

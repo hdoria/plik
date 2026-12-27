@@ -21,9 +21,11 @@ import type { EnteredCall } from "../src/shared/calls";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FAKE_DEVICES, linesOf, watchLines } from "./helpers/call-media";
+import { firstNavigation } from "./helpers/first-navigation";
 import { skipFirstSetup, withoutFirstSetup } from "./helpers/first-setup";
 import { LiveKit, liveKitReady, voiceOn } from "./helpers/livekit";
 import type { Voice } from "./helpers/livekit";
+import { pageErrors } from "./helpers/page-errors";
 import { openPage, waitFor } from "./helpers/postgres-page";
 
 declare global {
@@ -43,7 +45,7 @@ declare global {
 }
 
 interface Someone {
-  errors: string[];
+  errors: () => string[];
   id: string;
   key: string;
   tab: Tab;
@@ -130,9 +132,8 @@ async function person(id: string, width: number): Promise<Someone> {
     };
   });
   const tab = await context.newPage();
-  const errors: string[] = [];
-  tab.on("pageerror", (error) => errors.push(error.message));
-  await tab.goto(server.url);
+  const errors = pageErrors(tab);
+  await firstNavigation(tab, server.url);
   return { errors, id, key, tab };
 }
 
@@ -393,7 +394,7 @@ const agentIn = async (
     { attributes: { state: "listening" }, name: "Lia", sub: `a:${agentId}` }
   );
   const tab = await browser.newPage();
-  await tab.goto(`${server.url}/health`);
+  await firstNavigation(tab, `${server.url}/health`);
   await tab.addScriptTag({
     path: "node_modules/livekit-client/dist/livekit-client.umd.js",
   });
@@ -902,12 +903,8 @@ describe.skipIf(!ready)("calls on the page", () => {
   it("covers nothing a person presses while the server doesn't answer", async () => {
     const id = await channel("espera");
     // A page of its own: one that fails halfway leaves hers as it was.
-    const phone = {
-      ...bia,
-      errors: [] as string[],
-      tab: await bia.tab.context().newPage(),
-    };
-    phone.tab.on("pageerror", (error) => phone.errors.push(error.message));
+    const tab = await bia.tab.context().newPage();
+    const phone = { ...bia, errors: pageErrors(tab), tab };
     const waiting = phone.tab.getByText("Esperando o servidor responder.");
     const drops = async (): Promise<void> => {
       await phone.tab.route("**/", async (route) => {
@@ -947,7 +944,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     };
 
     try {
-      await phone.tab.goto(server.url);
+      await firstNavigation(phone.tab, server.url);
       await open(phone, id, "espera");
       await drops();
       await measure(320, ["menu", "field"]);
@@ -987,7 +984,7 @@ describe.skipIf(!ready)("calls on the page", () => {
         })
       );
       await shot(phone, "14-no-answer-ringing");
-      expect(phone.errors).toStrictEqual([]);
+      expect(phone.errors()).toStrictEqual([]);
     } finally {
       await phone.tab.close();
       if (await stage(ana).isVisible()) {
@@ -1031,7 +1028,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     await ask(ana, "removePerson", { id: caio.id });
     await caio.tab.getByText("Este aparelho foi desconectado").waitFor();
     await expect(devicesOn(caio)).resolves.toStrictEqual([]);
-    expect(caio.errors).toStrictEqual([]);
+    expect(caio.errors()).toStrictEqual([]);
     await caio.tab.context().close();
   }, 60_000);
 
@@ -1100,7 +1097,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     await expect(devicesOn(bia)).resolves.toStrictEqual([]);
     await button(ana, "Sair da reunião").click();
     await stage(ana).waitFor({ state: "detached" });
-    expect([...ana.errors, ...bia.errors]).toStrictEqual([]);
+    expect([...ana.errors(), ...bia.errors()]).toStrictEqual([]);
   }, 120_000);
 
   it("leaves no camera on when someone leaves while it opens", async () => {
@@ -1225,7 +1222,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     await button(ana, "Reunião").click();
     await go(ana, "Iniciar");
     const second = { ...ana, tab: await ana.tab.context().newPage() };
-    await second.tab.goto(server.url);
+    await firstNavigation(second.tab, server.url);
     await open(second, id, "abas");
     await says(second, "Você está nela por outra aba ou aparelho.");
     await button(second, "Entrar por aqui").click();
@@ -1367,6 +1364,6 @@ describe.skipIf(!ready)("calls on the page", () => {
     await shot(ana, "8-media-gone");
     await write(ana, "A conversa continua");
     await says(ana, "A conversa continua");
-    expect([...ana.errors, ...bia.errors]).toStrictEqual([]);
+    expect([...ana.errors(), ...bia.errors()]).toStrictEqual([]);
   }, 120_000);
 });

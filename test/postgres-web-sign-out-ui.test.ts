@@ -13,7 +13,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TAB_TEXTS } from "../src/shared/tab-texts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import { firstNavigation } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
+import { pageErrors } from "./helpers/page-errors";
 
 const FIELD = ".composer__field textarea";
 const COMPUTER = { viewport: { height: 860, width: 1280 } };
@@ -77,7 +79,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
   () => {
     let server: BuiltServer;
     let browser: Browser;
-    const wrong: string[] = [];
+    const wrong: (() => string[])[] = [];
 
     beforeAll(async () => {
       server = await builtServer("Pomar");
@@ -96,10 +98,11 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       const context = await browser.newContext({ locale: "pt-BR", ...options });
       const page = await context.newPage();
       page.setDefaultTimeout(20_000);
-      page.on("pageerror", ({ message }) => {
-        wrong.push(message);
-      });
-      await page.goto(/^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "");
+      wrong.push(pageErrors(page));
+      await firstNavigation(
+        page,
+        /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
+      );
       await page.locator('form[action="./pair"] button').click();
       const setup = page.locator(".first-setup");
       await setup.or(page.locator(FIELD)).first().waitFor();
@@ -193,7 +196,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await sent.waitFor();
       await phone.reload();
       await sent.waitFor();
-      expect(wrong).toStrictEqual([]);
+      expect(wrong.flatMap((ofPage) => ofPage())).toStrictEqual([]);
       await computer.context().close();
       await phone.context().close();
     }, 180_000);
@@ -239,7 +242,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await wayIn(phone);
       await shoot(phone, "phone-way-in");
       await expect(opens(key)).resolves.toStrictEqual([401, 401, 401, 401]);
-      expect(wrong).toStrictEqual([]);
+      expect(wrong.flatMap((ofPage) => ofPage())).toStrictEqual([]);
       await phone.context().close();
     }, 180_000);
   }

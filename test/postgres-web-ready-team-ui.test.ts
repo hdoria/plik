@@ -29,6 +29,8 @@ import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { READY_TEAM_FILE } from "../src/server/ready-team-file";
+import { firstNavigation } from "./helpers/first-navigation";
+import { pageErrors } from "./helpers/page-errors";
 import {
   cleanProof,
   connection,
@@ -161,7 +163,7 @@ describe.skipIf(!ready)("the team that came with it, in the browser", () => {
   let revocations = "";
   let port = 0;
   let output = "";
-  const errors: string[] = [];
+  const errors: (() => string[])[] = [];
   const url = (): string => `http://127.0.0.1:${port}`;
 
   const env = (): NodeJS.ProcessEnv => {
@@ -242,10 +244,10 @@ describe.skipIf(!ready)("the team that came with it, in the browser", () => {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
-    page.on("pageerror", (e) => errors.push(e.message));
+    errors.push(pageErrors(page));
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(cli(["pair"]))?.groups?.code ?? "";
-    await page.goto(`${url()}/?code=${code}`);
+    await firstNavigation(page, `${url()}/?code=${code}`);
     await Promise.all([
       page.waitForURL(`${url()}/`),
       page.locator('form[action="./pair"] button').click(),
@@ -399,7 +401,7 @@ describe.skipIf(!ready)("the team that came with it, in the browser", () => {
     await expect(owner.locator(".email-banner").count()).resolves.toBe(0);
     expect(leave(OTHER)).toContain("has an agent, or had one");
     expect(waits()).toBeFalsy();
-    expect(errors).toStrictEqual([]);
+    expect(errors.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     expect(output).not.toContain("Trabalhe como");
   }, 240_000);
 });

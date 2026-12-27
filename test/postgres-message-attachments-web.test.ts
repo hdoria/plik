@@ -16,7 +16,9 @@ import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { hashSecret } from '../src/core/people-rules'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { firstNavigation } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
+import { pageErrors } from './helpers/page-errors'
 import { openPage } from './helpers/postgres-page'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 import { watchRefusals } from './helpers/restart-refusals'
@@ -53,12 +55,11 @@ function png(side: number): Buffer {
 }
 
 interface Watch extends PageRefusals {
-  errors: string[]
+  errors: () => string[]
 }
 
 function watch(page: Page): Watch {
-  const w: Watch = { ...watchRefusals(page), errors: [] }
-  page.on('pageerror', (e) => w.errors.push(e.message))
+  const w: Watch = { ...watchRefusals(page), errors: pageErrors(page) }
   return w
 }
 
@@ -151,7 +152,7 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
     const owner = await context()
     const ownerWatch = watch(owner)
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await owner.goto(`${url()}/?code=${code}`)
+    await firstNavigation(owner, `${url()}/?code=${code}`)
     await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
     await skipFirstSetup(owner)
     await owner.locator(FIELD).waitFor()
@@ -161,7 +162,7 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
     const invite = await people.createInvite(ownerPerson, { role: 'member' })
     const member = await context()
     const memberWatch = watch(member)
-    await member.goto(`${url()}/?invite=${invite.code}`)
+    await firstNavigation(member, `${url()}/?invite=${invite.code}`)
     await member.locator('#name').fill('Bruno Ficticio')
     await Promise.all([member.waitForURL(`${url()}/`), member.locator('form[action="./join"] button').click()])
     await member.locator(FIELD).waitFor()
@@ -332,7 +333,7 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
       lost.add(address)
       await route.abort('connectionreset')
     })
-    await late.goto(url())
+    await firstNavigation(late, url())
     await expect.poll(cameLate).toBe(2)
     expect(lost.size).toBe(2)
 
@@ -387,7 +388,7 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
 
     for (const [who, w] of [['owner', ownerWatch], ['member', memberWatch]] as const) {
       expect(w.failed, who).toEqual([])
-      expect(w.errors, who).toEqual([])
+      expect(w.errors(), who).toEqual([])
     }
   }, 300_000)
 })

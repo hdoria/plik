@@ -15,7 +15,9 @@ import { type Browser, type BrowserContext, chromium, type Page } from 'playwrig
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { firstNavigation } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
+import { pageErrors } from './helpers/page-errors'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -33,7 +35,7 @@ const MEMBER_ONLY = ['myAiAccounts']
 interface Watch {
   methods: Set<string>
   failed: string[]
-  errors: string[]
+  errors: () => string[]
   // While this page's line goes away: the person's access changes and the server retires it at the commit, or the
   // server restarts. A call on the old line is answered 410 (postgres-chat.ts): the page starts again and asks for
   // everything anew. At any other moment a 410 is a failure.
@@ -41,7 +43,7 @@ interface Watch {
 }
 
 function watch(page: Page): Watch {
-  const w: Watch = { methods: new Set(), failed: [], errors: [], lineChanging: false }
+  const w: Watch = { methods: new Set(), failed: [], errors: pageErrors(page), lineChanging: false }
   page.on('request', (r) => {
     if (new URL(r.url()).pathname !== '/rpc') return
     const method = (r.postDataJSON() as { method?: string } | null)?.method
@@ -52,7 +54,6 @@ function watch(page: Page): Watch {
     const retired = r.status() === 410 && path === '/rpc' && w.lineChanging
     if (r.status() >= 400 && path !== '/favicon.ico' && !retired) w.failed.push(`${r.status()} ${path}`)
   })
-  page.on('pageerror', (e) => w.errors.push(e.message))
   return w
 }
 
@@ -193,7 +194,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     }
     const joinAs = async (link: string, name: string, width = 1280): Promise<Page> => {
       const page = await context(width)
-      await page.goto(link)
+      await firstNavigation(page, link)
       await page.locator('#name').fill(name)
       await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./join"] button').click()])
       await page.locator(FIELD).waitFor()
@@ -205,7 +206,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     const owner = await context()
     const ownerWatch = watch(owner)
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await owner.goto(`${url()}/?code=${code}`)
+    await firstNavigation(owner, `${url()}/?code=${code}`)
     await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
     await skipFirstSetup(owner)
     await owner.locator(FIELD).waitFor()
@@ -226,7 +227,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     const adminLink = await invite(owner, 'Carla Ficticia', 'Admin')
     const ownerTab = await owner.context().newPage()
     const tabWatch = watch(ownerTab)
-    await ownerTab.goto(url() + '/')
+    await firstNavigation(ownerTab, url() + '/')
     await ownerTab.locator(FIELD).waitFor()
     const notice = (page: Page) => page.locator('.joined-card[role="status"]')
     const joined = async (name: string): Promise<void> => {
@@ -476,7 +477,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     const phone = await context(390)
     const phoneWatch = watch(phone)
     const phoneCode = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await phone.goto(`${url()}/?code=${phoneCode}`)
+    await firstNavigation(phone, `${url()}/?code=${phoneCode}`)
     await Promise.all([phone.waitForURL(`${url()}/`), phone.locator('form[action="./pair"] button').click()])
     await phone.locator(FIELD).waitFor()
     await phone.locator('.mobile-nav').click()
@@ -557,7 +558,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     // Both tabs follow the member's choices. The other account keeps its language and open channels.
     const second = await member.context().newPage()
     const secondWatch = watch(second)
-    await second.goto(`${url()}/`)
+    await firstNavigation(second, `${url()}/`)
     await second.locator(FIELD).waitFor()
     const language = (page: Page, name: string) => page.getByRole('radiogroup', { name: 'Idioma · Language' }).getByRole('radio', { name, exact: true })
     const channels = (page: Page, name: string) => page.locator('.sidebar .fold-toggle').filter({ hasText: name })
@@ -613,7 +614,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     // Only what the server answers, and no error, before anyone is removed.
     for (const [who, w, more] of [['owner', ownerWatch, []], ['owner tab', tabWatch, []], ['member', memberWatch, MEMBER_ONLY], ['member tab', secondWatch, []], ['admin', adminWatch, []], ['phone', phoneWatch, []]] as const) {
       expect([...w.methods].filter((m) => !SERVED.includes(m)), who).toEqual(more)
-      expect(w.errors, who).toEqual([])
+      expect(w.errors(), who).toEqual([])
       expect(w.failed.filter((f) => !/^(502|503) /.test(f)), who).toEqual([])
     }
 
@@ -639,7 +640,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await card(adminPage, 'Quem saiu').waitFor()
     expect(await card(adminPage, 'Quem saiu').getByRole('button', purge).count()).toBe(0)
     const otherTab = await adminPage.context().newPage()
-    await otherTab.goto(url() + '/')
+    await firstNavigation(otherTab, url() + '/')
     await otherTab.locator(FIELD).waitFor()
     await card(adminPage, 'Seu acesso').getByRole('button', { name: 'Sair da equipe' }).click()
     await adminPage.locator('.modal').getByRole('button', { name: 'Sair e apagar meus dados' }).click()
@@ -656,7 +657,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     expect((await phone.context().request.get(url() + '/session')).status()).toBe(401)
     expect((await owner.context().request.get(url() + '/session')).status()).toBe(200)
     expect(phoneWatch.methods.has('removeDevice')).toBe(true)
-    expect(phoneWatch.errors).toEqual([])
+    expect(phoneWatch.errors()).toEqual([])
     for (const ctx of contexts) await ctx.close()
   }, 300_000)
 
@@ -667,7 +668,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     owner.setDefaultTimeout(20_000)
     const ownerWatch = watch(owner)
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await owner.goto(`${url()}/?code=${code}`)
+    await firstNavigation(owner, `${url()}/?code=${code}`)
     await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
     await owner.locator(FIELD).waitFor()
 
@@ -712,7 +713,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     const members = async (): Promise<string[]> => (await admin.query<{ permissions: string[] }>('SELECT permissions FROM member_permissions')).rows[0]!.permissions
     await expect.poll(members).toEqual(['post', 'talk_to_agents'])
 
-    expect(ownerWatch.errors).toEqual([])
+    expect(ownerWatch.errors()).toEqual([])
     expect(ownerWatch.failed).toEqual([])
     await ctx.close()
   }, 120_000)
