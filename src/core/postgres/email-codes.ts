@@ -83,17 +83,17 @@ export async function spendCode(
 export const isSpent = (row: CodeRow): boolean => row.code_hash === "";
 
 // The address a code proved, under an id of its own and with its time from now,
-// by the clock as it is now. It is still of when the code was asked for
-// (`reopenings`), keeps nothing else of it, and takes none: it has no tries.
+// by the clock as it is now. It keeps nothing of the code, and takes none: it has
+// no tries, and signs in nobody who has an account.
 export async function writeProof(
   c: PoolClient,
-  { email, lang, reopenings, shared_invite: shared }: CodeRow,
+  { email, lang, shared_invite: shared }: CodeRow,
   p: { expiresAt: number; id: string; now: number }
 ): Promise<void> {
   await c.query(
-    `INSERT INTO email_codes (id, purpose, email, code_hash, lang, attempts, created_at, expires_at, proven_at, shared_invite, reopenings)
-     VALUES ($1, 'sign-in', $2, 'proved', $3, $4, $5, $6, $5, $7, $8)`,
-    [p.id, email, lang, MOST_TRIES, p.now, p.expiresAt, shared, reopenings]
+    `INSERT INTO email_codes (id, purpose, email, code_hash, lang, attempts, created_at, expires_at, proven_at, shared_invite)
+     VALUES ($1, 'sign-in', $2, 'proved', $3, $4, $5, $6, $5, $7)`,
+    [p.id, email, lang, MOST_TRIES, p.now, p.expiresAt, shared]
   );
 }
 
