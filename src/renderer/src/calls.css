@@ -255,6 +255,7 @@ main[tabindex="-1"]:focus {
   display: grid;
   min-width: 0;
   overflow: hidden;
+  container-type: size;
   place-items: center;
   border: 2px solid transparent;
   border-radius: var(--radius-lg);
@@ -307,10 +308,19 @@ main[tabindex="-1"]:focus {
 .call-seat__state {
   font-weight: 600;
 }
-.call-seat:has(:is(.call-seat__doing, .call-seat__state))
-  > [aria-hidden]:not(.call-seat__speaking) {
-  align-self: start;
-  margin-top: 4px;
+/* Two lines reach the face where the seat is small. With room beside it, the
+   words keep to their side, and the face stays in the middle. */
+@container (width < 360px) and (height < 180px) {
+  .call-seat:has(:is(.call-seat__doing, .call-seat__state))
+    > [aria-hidden]:not(.call-seat__speaking) {
+    align-self: start;
+    margin-top: 4px;
+  }
+}
+@container (width >= 360px) {
+  .call-seat__name:has(:is(.call-seat__doing, .call-seat__state)) {
+    max-width: calc(50% - 40px);
+  }
 }
 
 /* Someone's screen has the room, and the people go in a line below it. */
