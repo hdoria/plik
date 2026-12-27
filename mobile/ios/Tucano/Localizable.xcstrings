@@ -854,6 +854,9 @@
         }
       }
     },
+    "Precisa de outro link": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Needs another link"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Precisa de outro link"}}}},
+    "Este link pede um código por e-mail, e este servidor não está enviando e-mail. Gere outro link": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This link asks for a code by email, and this server isn’t sending email. Make another link"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este link pede um código por e-mail, e este servidor não está enviando e-mail. Gere outro link"}}}},
+    "Este link pede um código por e-mail, e este servidor não está enviando e-mail": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This link asks for a code by email, and this server isn’t sending email"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este link pede um código por e-mail, e este servidor não está enviando e-mail"}}}},
     "Equipes": {
       "localizations": {
         "en": {

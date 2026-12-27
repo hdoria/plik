@@ -60,6 +60,15 @@ public struct InviteRights: Decodable, Equatable, Sendable {
 /// The email with an invite: on its way, taken by the mail server, or not known to be.
 public enum InviteMail: String, Sendable { case waiting, sent, failed }
 
+/// What a row of the list marks, in this order.
+public enum InviteMark: Sendable { case expired, needsAnother, mailFailed }
+
+/// What a row says at its end: what became of the email, or that its link needs another, which this person makes or not.
+public enum InviteNote: Equatable, Sendable {
+    case makeAnother, needsAnother
+    case mail(InviteMail)
+}
+
 /// What an invite says, to check before its link goes.
 public struct InviteSummary: Equatable, Sendable {
     public enum Sees: Sendable { case all, picked }
@@ -77,6 +86,7 @@ public struct OpenInvite: Decodable, Identifiable, Equatable, Sendable {
     public let name: String?
     public let email: String?
     public let mail: InviteMail? // nil when this server wasn't asked to email it
+    public let needsAnother: Bool // it asks for a code this server can't send now; false from a server that doesn't say it
     public let about: String
     public let createdBy: String
     public let createdAt: Double
@@ -85,7 +95,7 @@ public struct OpenInvite: Decodable, Identifiable, Equatable, Sendable {
     public let teams: [String] // the names of the teams it puts whoever accepts it in
     public let canRenew: Bool
 
-    enum K: String, CodingKey { case id, role, name, email, mail, about, createdBy, createdAt, expiresAt, expired, teams, canRenew }
+    enum K: String, CodingKey { case id, role, name, email, mail, needsAnother, about, createdBy, createdAt, expiresAt, expired, teams, canRenew }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -93,6 +103,7 @@ public struct OpenInvite: Decodable, Identifiable, Equatable, Sendable {
         name = c.maybe(.name)
         email = c.maybe(.email)
         mail = InviteMail(rawValue: c.value(.mail, ""))
+        needsAnother = c.value(.needsAnother, false)
         about = c.value(.about, "")
         createdBy = c.value(.createdBy, "")
         createdAt = c.value(.createdAt, 0)
@@ -104,6 +115,18 @@ public struct OpenInvite: Decodable, Identifiable, Equatable, Sendable {
 
     /// What tells it from the others: whom it is for, or nil when it says nothing of them.
     public var whom: String? { [name ?? "", about, email ?? ""].map(\.trimmed).first { !$0.isEmpty } }
+
+    /// As the server's page marks it (PeopleRoles.tsx).
+    public var marks: [InviteMark] {
+        let marks: [InviteMark] = (expired ? [.expired] : []) + (needsAnother ? [.needsAnother] : [])
+        return marks.isEmpty && mail == .failed ? [.mailFailed] : marks
+    }
+
+    /// `renews`: this person can make another link for it here.
+    public func note(renews: Bool) -> InviteNote? {
+        if needsAnother { return renews ? .makeAnother : .needsAnother }
+        return expired ? nil : mail.map(InviteNote.mail)
+    }
 
     public var summary: InviteSummary { InviteSummary(role: role, about: about.trimmed, sees: nil, teams: teams) }
 }

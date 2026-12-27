@@ -572,6 +572,29 @@ describe('the open invites', () => {
     ])
   })
 
+  test('one whose code can not go says to make another link, to whoever may', async () => {
+    const pills = (all: Piece[]) => of(all, 'Pill').map((p) => p.props.text)
+    const lines = (all: Piece[]) => texts(all).filter((text): text is string => typeof text === 'string' && text.startsWith('Membro · '))
+    const why = 'Este link pede um código por e-mail, e este servidor não está enviando e-mail'
+    answers.openInvites = [row('A', { needsAnother: true, mail: 'failed' }), row('B', { needsAnother: true, canRenew: false }), row('C', { mail: 'sent' })]
+    let all = await shown()
+    expect(pills(all)).toEqual(['Precisa de outro link', 'Precisa de outro link'])
+    expect(lines(all).map((line) => line.split(' · ').at(-1))).toEqual([`${why}. Gere outro link`, why, 'E-mail enviado'])
+    expect(of(all, 'SoftButton', 'Gerar outro link')).toHaveLength(2)
+    // A server that makes no other: neither the button nor the promise of it.
+    change({ serves: (m: string) => m !== 'renewInvite' })
+    all = await shown()
+    expect(lines(all).map((line) => line.split(' · ').at(-1))).toEqual([why, why, 'E-mail enviado'])
+    expect(of(all, 'SoftButton', 'Gerar outro link')).toHaveLength(0)
+  })
+
+  test('an expired one says so first, and nothing of its email', async () => {
+    answers.openInvites = [row('A', { expired: true, needsAnother: true }), row('B', { expired: true, mail: 'failed' }), row('C', { mail: 'failed' })]
+    const all = await shown()
+    expect(of(all, 'Pill').map((p) => p.props.text)).toEqual(['Vencido', 'Precisa de outro link', 'Vencido', 'Envio não confirmado'])
+    expect(texts(all).filter((text) => String(text).includes('confirmar o envio'))).toHaveLength(1)
+  })
+
   test('signed out, nothing stays: not the list, not a link, not a question', async () => {
     answers.renewInvite = made('A2')
     only(await shown(), 'SoftButton', 'Gerar outro link').props.onClick!()

@@ -17,6 +17,7 @@ import { withoutFirstSetup } from "./helpers/first-setup";
 import { phoneApp } from "./helpers/phone-app";
 import type {
   PhoneApp,
+  PhoneInvite,
   PhoneJoinDesk,
   PhoneJoinDoor,
   PhoneStore,
@@ -345,6 +346,47 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
       await again.enter(await confirmed(again, naming));
       const came = await again.join("Noa Sá");
       expect(came?.joined).toBeTruthy();
+    },
+    LATE
+  );
+
+  it(
+    "is marked in the list while its code can't go, and another link takes its place",
+    async () => {
+      const made = await invited("Tom Vaz");
+      const desk = new app.InviteDesk(ana, server.url);
+      const listed = async (id: string): Promise<PhoneInvite | undefined> => {
+        await vi.waitFor(async () => {
+          await desk.read();
+          expect(desk.lost).toBeFalsy();
+        }, SOON);
+        return desk.list?.find((one) => one.id === id);
+      };
+      const before = await listed(made.id);
+      expect([before?.needsAnother, before?.marks]).toStrictEqual([false, []]);
+      await withoutEmail(async () => {
+        const waiting = await listed(made.id);
+        expect(waiting?.marks).toStrictEqual(["needs-another"]);
+        expect([waiting?.note(true), waiting?.note(false)]).toStrictEqual([
+          "make-another",
+          "needs-another",
+        ]);
+        if (waiting) {
+          await desk.renew(waiting);
+        }
+        const code =
+          new URL(desk.link?.link ?? "").searchParams.get("invite") ?? "";
+        expect(code !== "" && code !== made.code).toBeTruthy();
+        secrets.push(code);
+        await expect(listed(made.id)).resolves.toBeUndefined();
+        const another = desk.list?.find(({ name }) => name === "Tom Vaz");
+        expect(another?.marks).toStrictEqual([]);
+        // The new one asks for no code, so it goes on without email.
+        const theirs = await opened({ ...made, code });
+        expect(theirs.step).toBe("one");
+        const came = await theirs.joinOne("Tom Vaz");
+        expect(came?.joined).toBeTruthy();
+      });
     },
     LATE
   );

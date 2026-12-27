@@ -80,6 +80,12 @@ function mailOf(v: string | null): InviteMail | null {
   return v === 'waiting' || v === 'sent' || v === 'failed' ? v : null
 }
 
+/** What a row of the list marks, in this order. */
+export type InviteMark = 'expired' | 'needs-another' | 'mail-failed'
+
+/** What a row says at its end: what became of the email, or that its link needs another, which this person makes or not. */
+export type InviteNote = 'make-another' | 'needs-another' | InviteMail
+
 /** What an invite says, to check before its link goes. */
 export interface InviteSummary {
   readonly role: InviteRole
@@ -99,6 +105,8 @@ export class OpenInvite {
     readonly email: string | null,
     /** Null when this server wasn't asked to email it. */
     readonly mail: InviteMail | null,
+    /** It asks for a code this server can't send now. False from a server that doesn't say it. */
+    readonly needsAnother: boolean,
     readonly about: string,
     readonly createdBy: string,
     readonly createdAt: number,
@@ -117,6 +125,7 @@ export class OpenInvite {
       c.str('name'),
       c.str('email'),
       mailOf(c.str('mail')),
+      c.bool('needsAnother', false),
       c.str('about', ''),
       c.str('createdBy', ''),
       c.dbl('createdAt', 0),
@@ -130,6 +139,21 @@ export class OpenInvite {
   /** What tells it from the others: whom it is for, or null when it says nothing of them. */
   get whom(): string | null {
     return this.name?.trim() || this.about.trim() || this.email?.trim() || null
+  }
+
+  /** As the server's page marks it (PeopleRoles.tsx). */
+  get marks(): readonly InviteMark[] {
+    const marks: InviteMark[] = []
+    if (this.expired) marks.push('expired')
+    if (this.needsAnother) marks.push('needs-another')
+    if (marks.length === 0 && this.mail === 'failed') marks.push('mail-failed')
+    return marks
+  }
+
+  /** `renews`: this person can make another link for it here. */
+  note(renews: boolean): InviteNote | null {
+    if (this.needsAnother) return renews ? 'make-another' : 'needs-another'
+    return this.expired ? null : this.mail
   }
 
   get summary(): InviteSummary {
