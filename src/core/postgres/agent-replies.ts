@@ -354,8 +354,8 @@ const weigh = (state: Reading, round: Round): void => {
 }
 
 // What a routine asks was written by whoever saved it last, not by whoever runs it. What it uses counts for the first: on
-// its schedule that is the same person, who keeps it on. Run by hand it counts for whoever did, or anyone in a channel
-// could use up someone else's month.
+// its schedule that is the same person, who keeps it on. Run by hand it counts for whoever did, or one administrator
+// could use up another's month.
 const askedBy = (a: Asked): AskedBy => a.routine ? [a.person.id, a.routine.owner] : [a.person.id]
 
 // Whoever asked, as `stillAsked` says, while whoever wrote the routine still reads every message that went with it.

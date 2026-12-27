@@ -766,7 +766,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           after,
           after,
         ]);
-      }
+      },
+      // Past the wait above, which says what never came.
+      30_000
     );
 
     it("never has calls of several people to several agents wait for each other", async () => {
@@ -1177,7 +1179,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       const usedBy = async () => [
         await ownUse("person", owner.id),
-        await ownUse("person"),
+        await ownUse("person", admin.id),
         await ownUse("agent", agent.id),
       ];
       const [none, one, two] = [0, 30, 60].map((n) => ({
@@ -1186,7 +1188,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }));
       await expect(run(owner.id)).resolves.toMatchObject({ status: "done" });
       await expect(usedBy()).resolves.toStrictEqual([one, none, one]);
-      await expect(run(bia.id)).resolves.toMatchObject({ status: "done" });
+      await expect(run(admin.id)).resolves.toMatchObject({ status: "done" });
       await expect(usedBy()).resolves.toStrictEqual([one, one, two]);
 
       // Neither spends the other's month, nor is stopped by their limit.
@@ -1199,9 +1201,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       expect(stopped.said[0]).toBe(L("core.agentNotes.routinePersonLimit"));
       expect(s.calls).toHaveLength(before);
-      await expect(run(bia.id)).resolves.toMatchObject({ status: "done" });
+      await expect(run(admin.id)).resolves.toMatchObject({ status: "done" });
       await ownLimit("agent", 0, agent.id);
-      await expect(run(bia.id)).resolves.toMatchObject({
+      await expect(run(admin.id)).resolves.toMatchObject({
         reason: "spending-limit",
       });
       expect(s.calls).toHaveLength(before + 1);

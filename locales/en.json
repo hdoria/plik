@@ -11540,7 +11540,7 @@
   "ui.aiLimit.agentReached": "No room left for another call: this agent stops answering until the month turns or the limit goes up.",
   "ui.aiLimit.person": "AI limit",
   "ui.aiLimit.personOf": "AI limit of {name}",
-  "ui.aiLimit.personAbout": "Counts what is asked of the AI for this person each month: answers, routines, summaries, wiki, documents and agent drafts. The limit of the whole installation, in Usage, holds all the same.",
+  "ui.aiLimit.personAbout": "Counts what is asked of the AI for this person each month: answers, calls, routines, summaries, wiki, documents, agent drafts and choosing who answers in a channel. The limit of the whole installation, in Usage, holds all the same.",
   "ui.aiLimit.personReached": "No room left for another call: the AI stops answering this person, and their routines, until the month turns or the limit goes up.",
   "ui.aiLimit.mine": "Your AI use this month",
   "ui.aiLimit.mineReached": "No room left for another call: the AI stops answering you, and your routines, until the month turns or an administrator raises the limit.",

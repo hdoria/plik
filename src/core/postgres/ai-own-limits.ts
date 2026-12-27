@@ -31,8 +31,8 @@ function whose({ id, of }: { id: unknown; of: unknown }): Whose {
     : refuse("invalid");
 }
 
-// The name it goes by now. Someone who left has no limit to set: they come back
-// with the one they had.
+// The name it goes by now. Someone who left has no limit to set. Someone only
+// suspended has: they may come back, with the one they had.
 async function named(c: PoolClient, { id, of }: Whose): Promise<string> {
   const db = drizzleOn(c);
   const [found] =

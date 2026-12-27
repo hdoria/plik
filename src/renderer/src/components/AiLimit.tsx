@@ -9,7 +9,7 @@ import type { MonthlyLimit } from "../../../shared/ai-limit";
 import { L } from "../../../shared/lang";
 import { call } from "../rpc";
 import { toast } from "../store";
-import { useLeaving } from "./agent-answer";
+import { Place, useLeaving } from "./agent-answer";
 import { message } from "./Invite";
 import { tokens } from "./ui";
 
@@ -175,14 +175,16 @@ export function AiLimit(all: MonthlyLimit): ReactNode {
     <section className="read-group usage-card usage-limit">
       <h2>{title}</h2>
       <p className="muted small usage-card__lead">{L("ui.aiLimit.about")}</p>
-      <LimitUse {...all} reached={L("ui.aiLimit.reached")} title={title} />
-      <LimitForm
-        key={all.limit ?? "none"}
-        limit={all.limit}
-        onSave={async (next) => {
-          await call("setAiLimit", { tokens: next });
-        }}
-      />
+      <Place className="usage-limit__one" name={title}>
+        <LimitUse {...all} reached={L("ui.aiLimit.reached")} title={title} />
+        <LimitForm
+          key={all.limit ?? "none"}
+          limit={all.limit}
+          onSave={async (next) => {
+            await call("setAiLimit", { tokens: next });
+          }}
+        />
+      </Place>
     </section>
   );
 }

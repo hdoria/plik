@@ -27,8 +27,8 @@ CREATE TABLE ai_person_months (
   PRIMARY KEY (person_id, month)
 );
 
--- From the counts there are, as 0070 did for the installation. Those say nothing of a conversation deleted since, of a
--- call that ended without a count, or of which agent's AI wrote a summary: that part is in the installation's month alone.
+-- From the counts there are, as 0070 did for the installation. Those say nothing of a conversation deleted since or of a
+-- call that ended without a count, nor of which agent wrote a summary or spoke in a call: those are only in the person's.
 INSERT INTO ai_agent_months (month, agent_id, tokens)
 SELECT to_char(to_timestamp(r.finished_at / 1000.0), 'YYYY-MM'), r.agent_id, sum(x.tokens)
   FROM reply_receipts x JOIN agent_replies r ON r.id = x.reply_id

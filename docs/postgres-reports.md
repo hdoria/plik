@@ -73,11 +73,11 @@ It covers every call to an AI service on the installation: replies, a reply's la
 | Choosing who answers in a channel | Whoever wrote the message | None |
 | The summary of a channel or of a thread in one, the wiki, a question about documents, the reading of a file that arrived, a draft of an agent | Whoever asked for it | None |
 
-A routine counts for whoever set it going, because that person decided to spend. Its owner turned it on, and keeps it on, so what it uses at its time is theirs. Anyone in the channel may run it by hand, and one person must not be able to spend another's month that way. When the owner has no room left, the routine leaves a note and tries again at its next time.
+A routine counts for whoever set it going, because that person decided to spend. Its owner turned it on, and keeps it on, so what it uses at its time is theirs. Another administrator may run a channel's routine by hand, and one person must not be able to spend another's month that way. When the owner has no room left, the routine leaves a note and tries again at its next time.
 
 **Who reads them.** `aiLimitOf({ of, id })` answers the same three numbers as `usage().limit`. The owner and administrators ask it of any agent and any person. Everyone else asks it only of themselves, and sees it under **Your access** in People and roles. The server reads the role again on each request, and inside the lock of the change itself. A refusal says the same whether or not there is such an agent or person.
 
-**Where the counts begin.** Migration [`0108`](../db/migrations/0108_ai_limit_per_agent_and_person.sql) starts each agent and each person from the counts already kept, in the month of each. It can't see a conversation deleted before it, a call that ended without a count, or which agent's AI wrote a summary. That part is in the installation's month alone, so in the first month the sum of the others can be lower than it.
+**Where the counts begin.** Migration [`0108`](../db/migrations/0108_ai_limit_per_agent_and_person.sql) starts each agent and each person from the counts already kept, in the month of each. It can't see a conversation deleted before it or a call that ended without a count, so those are in neither. It doesn't know which agent's AI wrote a summary or answered in a call: those are in the person's month and not in the agent's. In the first month, then, the sum of the others can be lower than the installation's.
 
 Before a call leaves, one transaction adds to [`ai_months`](../db/migrations/0070_ai_limit.sql), `ai_agent_months` and `ai_person_months` the most the call may use: about one token for every three bytes of what it sends, the longest answer it may give, and an allowance per file. A Grok subscription may ask its model up to three times in a call that offers a tool, and takes room for all three. If that would pass any of the three limits, nothing is added to any of them and nothing is sent, so calls made at the same time can't pass one together. When the call ends, all three drop to what it really used. The person's row is always taken first, then the agent's, then the installation's, so two calls never wait for each other.
 
@@ -86,7 +86,7 @@ The allowance is an estimate: 5,000 tokens per picture, and for a PDF one per 20
 | How the call ended | What stays counted |
 | --- | --- |
 | With a count from the provider | That count, even above the room it took |
-| On a timeout, a stopped reply or a connection lost in the middle, or without a count | All the room it took, since it may have been billed |
+| On a timeout, a stopped reply or a connection lost in the middle, without a count, or with the server going down before the end | All the room it took, since it may have been billed |
 | With the provider's own error (HTTP 500, 503 or 529) | Nothing |
 | With a 408, or a gateway's error (such as 502 or 504) | All the room it took: the model may have begun |
 | Turned away, out of plan, signed out, or never sent | Nothing |

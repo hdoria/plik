@@ -11540,7 +11540,7 @@
   "ui.aiLimit.agentReached": "Não cabe mais nenhuma chamada: este agente para de responder até o mês virar ou o limite subir.",
   "ui.aiLimit.person": "Limite de IA",
   "ui.aiLimit.personOf": "Limite de IA de {name}",
-  "ui.aiLimit.personAbout": "Conta o que é pedido à IA para esta pessoa por mês: respostas, rotinas, resumos, wiki, documentos e rascunhos de agentes. O limite da instalação inteira, em Uso, continua valendo.",
+  "ui.aiLimit.personAbout": "Conta o que é pedido à IA para esta pessoa por mês: respostas, chamadas, rotinas, resumos, wiki, documentos, rascunhos de agentes e a escolha de quem responde num canal. O limite da instalação inteira, em Uso, continua valendo.",
   "ui.aiLimit.personReached": "Não cabe mais nenhuma chamada: a IA para de responder a esta pessoa, e às rotinas dela, até o mês virar ou o limite subir.",
   "ui.aiLimit.mine": "O seu uso de IA no mês",
   "ui.aiLimit.mineReached": "Não cabe mais nenhuma chamada: a IA para de responder a você, e às suas rotinas, até o mês virar ou um administrador subir o limite.",

@@ -196,6 +196,20 @@ const alarm = (): string | undefined =>
   document.querySelector("[role=alert]")?.textContent;
 const asked = () => calls.filter(([m]) => m === "setAiLimit");
 
+test("the button that leaves with the limit gives the keyboard's place to the numbers", async () => {
+  limit = { held: 0, limit: 5_000_000, used: 1234 };
+  await show(<UsagePage />);
+  const remove = button("ui.aiLimit.remove");
+  remove?.focus();
+  await send("click", remove);
+  await news({ held: 0, limit: null, used: 1234 });
+  expect(button("ui.aiLimit.remove")).toBeUndefined();
+  expect(document.activeElement?.getAttribute("aria-label")).toBe(
+    L("ui.aiLimit.title")
+  );
+  expect(card()?.contains(document.activeElement)).toBeTruthy();
+});
+
 test("without a limit it shows what was used and offers one", async () => {
   limit = { held: 0, limit: null, used: 1234 };
   await show(<UsagePage />);
