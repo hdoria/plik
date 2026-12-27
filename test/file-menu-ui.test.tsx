@@ -54,7 +54,7 @@ let opening: unknown;
 let server: DocsTree;
 let reading: Promise<unknown>;
 const asked = vi.fn<(what: string, how?: unknown) => void>();
-const DOES = new Set(["docMove", "docRename", "docToWiki"]);
+const DOES = new Set(["docMove", "docRename", "docToWiki", "docTrash"]);
 const readDocs = async (): Promise<DocsTree> => {
   const answer = server;
   await reading;
@@ -376,6 +376,16 @@ describe.each(PLACES)(
       ]);
     });
 
+    it("doesn't offer to the wiki what not everyone sees anymore", async () => {
+      await openAt(view, treeOf([NOTES]));
+      await change({ ...treeOf([NOTES]), forAll: ["f1"] });
+      await click(WIKI);
+      expect(dialog()).toBeNull();
+      expect(told()).toStrictEqual([
+        "Only a document the whole team sees goes to the Wiki. This one is in a folder not everyone sees.",
+      ]);
+    });
+
     it.each(OPENS)(
       "opens nothing for $item once the person can only read it",
       async ({ item }) => {
@@ -491,11 +501,12 @@ describe.each(PLACES)(
 );
 
 describe.each([
-  { to: "another search", words: "contract" },
-  { to: "the folders", words: "" },
-])("when the search gives way to $to", ({ words }) => {
+  { from: SEARCH, to: "another search", words: "contract" },
+  { from: SEARCH, to: "the folders", words: "" },
+  { from: FOLDER, to: "a search in the same folder", words: "contract" },
+])("when $from.place gives way to $to", ({ from, words }) => {
   it.each(OPENS)("opens nothing for $item", async ({ item }) => {
-    await openAt(SEARCH.view, treeOf([NOTES]));
+    await openAt(from.view, treeOf([NOTES]));
     const slow = await startChange(treeOf([RENAMED]));
     await click(item);
     await type(
@@ -509,7 +520,18 @@ describe.each([
   });
 });
 
-describe("when two files are picked while the page still reads", () => {
+describe("when another item is picked while the page still reads", () => {
+  it("opens nothing for a file that then went to the trash", async () => {
+    await openAt(FOLDER.view, treeOf([NOTES]));
+    const slow = await startChange(treeOf([RENAMED]));
+    await click(RENAME);
+    await openMenu();
+    await click("Send to the trash");
+    await finish(slow);
+    expect(asked.mock.calls).toStrictEqual([["docTrash", { id: "d1" }]]);
+    expect(dialog()).toBeNull();
+  });
+
   it("opens only what was picked last", async () => {
     const other = { ...NOTES, id: "d2", name: "contract.txt", updatedAt: 0 };
     await openAt(FOLDER.view, treeOf([NOTES, other]));

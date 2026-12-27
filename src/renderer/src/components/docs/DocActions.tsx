@@ -133,14 +133,25 @@ const fileToWiki = (doc: Doc, tree: DocsTree): void => {
   void sendToWiki([doc], tree.forAll.includes(doc.folderId))
 }
 
-// `search`: the words, in a search. Its page is the same one while they change.
+// `search`: the words in the search of its page, which is the same page while they change.
 export function useDocActions(onGone?: (doc: Doc) => void, search?: string): { items: (doc: Doc, may: boolean, open?: () => void) => MenuItem[]; dialogs: ReactNode } {
   const { tree } = useDocs()
   const [renaming, setRenaming] = useState<Doc | null>(null)
   const [moving, setMoving] = useState<Doc | null>(null)
   const move = useDocMove(tree, (path) => toast(L('ui.docs.docActions.movedToTheFolder', { pathText: path || L('ui.docs.docActions.folder'), hasTree: !!tree, pathText2: path || undefined })))
 
+  // The person's turn in the menu: another one with each window they ask for and each search, and none once they left
+  // the page or sent a file to the trash. What a pick opens comes up only in its own turn.
+  const turn = useRef<{ search: string | undefined } | null>(null)
+  useLayoutEffect(() => {
+    turn.current = { search }
+    return () => {
+      turn.current = null
+    }
+  }, [search])
+
   const trash = (doc: Doc): void => {
+    turn.current = null
     call('docTrash', { id: doc.id }).then(
       () => {
         toast(L('ui.docs.docActions.nameWentToTheTrash', { name: doc.name }), {
@@ -157,15 +168,6 @@ export function useDocActions(onGone?: (doc: Doc) => void, search?: string): { i
     )
   }
 
-  // The person's turn in the menu: a new one with each pick and each search, and none once they left the page. What a
-  // pick opens comes up only in its own turn.
-  const turn = useRef<{ search: string | undefined } | null>(null)
-  useLayoutEffect(() => {
-    turn.current = { search }
-    return () => {
-      turn.current = null
-    }
-  }, [search])
   // The open menu keeps the file from when it opened, and someone else may have renamed it, moved it, deleted it or
   // sent another version since: what goes by its name, its version or its folder reads it again.
   const withFileNow = async (doc: Doc, act: (now: Doc, latest: DocsTree) => void): Promise<void> => {
