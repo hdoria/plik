@@ -639,12 +639,16 @@ const withdrawn = (id: string): boolean => removedAt.has(id) && !state.conversat
 // Older messages, a page at a time as the scroll gets there, or back to `through` (a message to show). Whether they
 // came: with no answer, what is further back is not known. `reopening`: `through` is only where the person stopped, and
 // nothing comes when it is too far back ('far').
-const loadingOlder = new Map<string, Promise<boolean | 'far'>>()
+const loadingOlder = new Map<string, { answer: Promise<boolean | 'far'>; reopening: boolean }>()
 export function loadOlder(conversationId: string, through?: string, reopening = false): Promise<boolean | 'far'> {
   const read = conversationRevision(conversationId)
   const busy = loadingOlder.get(conversationId)
   if (busy) {
-    return busy.then((came) => {
+    // A page on its way already is the one this wants.
+    if (through === undefined && !busy.reopening) {
+      return busy.answer
+    }
+    return busy.answer.then((came) => {
       if (read !== conversationRevision(conversationId)) {
         return false
       }
@@ -670,9 +674,9 @@ export function loadOlder(conversationId: string, through?: string, reopening = 
     })
     .catch(() => false) // the next scroll asks again
     .finally(() => {
-      if (loadingOlder.get(conversationId) === p) loadingOlder.delete(conversationId)
+      if (loadingOlder.get(conversationId)?.answer === p) loadingOlder.delete(conversationId)
     })
-  loadingOlder.set(conversationId, p)
+  loadingOlder.set(conversationId, { answer: p, reopening })
   return p
 }
 
