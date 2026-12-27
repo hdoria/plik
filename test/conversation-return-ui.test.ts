@@ -1913,7 +1913,6 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       }, 180_000);
     });
 
-    // The simple screen draws nothing of a study in the conversation, and there is no field to write in.
     // It is the first of the list, and nothing tells the page of the scroll that took the person there.
     it.each(["finger", "key", "wheel"] as const)(
       "brings the page before for whoever goes on up from it with a %s",
@@ -1935,6 +1934,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       180_000
     );
 
+    // The simple screen draws nothing of a study in the conversation, and there is no field to write in.
     describe("with an agent that is studying, and nothing of the conversation on the screen", () => {
       it("comes to it, also when the first request had no answer, and says nothing meanwhile", async () => {
         await visit("web&leve&studying", async (page) => {
