@@ -13256,22 +13256,6 @@
         }
       }
     },
-    "Trocar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Change"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trocar"
-          }
-        }
-      }
-    },
     "Trocar de servidor": {
       "localizations": {
         "en": {
