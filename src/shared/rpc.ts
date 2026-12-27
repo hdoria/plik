@@ -588,7 +588,7 @@ export interface Api {
   aiLimitOf: (p: { of: LimitOf; id: string }) => MonthlyLimit
   setAiLimitOf: (p: { of: LimitOf; id: string; tokens: number | null }) => void
   // A limit that is near leaves what is "For you" (Inbox.limits), for this administrator alone. `limit`: the one it shows.
-  dismissAiLimit: (p: LimitWarning) => void
+  dismissAiLimit: (p: { of: LimitWarning['of']; id?: string; limit: number }) => void
   // A subscription to answer through (src/shared/ai-accounts.ts): an account by the name given, and the start of its
   // sign-in on the provider's own page.
   connectAiAccount: (p: { provider: PlanProvider; name: string }) => { id: string; signIn: AiSignIn }

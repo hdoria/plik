@@ -5,7 +5,7 @@
 // the same time can't pass a limit together. Without a limit the month is
 // counted all the same. What a call leaves near its limit is told of once
 // (0109, ai-limit-warnings.ts).
-import { and, eq } from "drizzle-orm";
+import { and, arrayContains, eq, sql as raw } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import type {
@@ -180,7 +180,10 @@ async function take(
 // come back, so it says nothing here. Told once for each limit: another one, or
 // none, has nobody told of it. Zero stops every call because someone wanted it.
 const LEFT = "m.tokens - m.going";
-const NEAR = `5 * (${LEFT}) >= 4 * l.tokens`;
+const AT_80 = {
+  mark: "near_of",
+  when: `5 * (${LEFT}) >= 4 * l.tokens`,
+} as const;
 const warn = (
   whose: LimitWarning["of"],
   { mark, when }: { mark: "near_of" | "short_of"; when: string }
@@ -236,7 +239,7 @@ async function settle(
         ]);
         near.push(
           // oxlint-disable-next-line no-await-in-loop -- the same
-          ...(await warned(c, warn(of, { mark: "near_of", when: NEAR }), {
+          ...(await warned(c, warn(of, AT_80), {
             of,
             values: [month, id],
           }))
@@ -245,11 +248,10 @@ async function settle(
     }
     await c.query(`UPDATE ai_months ${less}`, back);
     near.push(
-      ...(await warned(
-        c,
-        warn("installation", { mark: "near_of", when: NEAR }),
-        { of: "installation", values: [month] }
-      ))
+      ...(await warned(c, warn("installation", AT_80), {
+        of: "installation",
+        values: [month],
+      }))
     );
     return near;
   });
@@ -260,8 +262,10 @@ const short = (room: "$2" | "$3"): { mark: "short_of"; when: string } => ({
   when: `m.short_of IS DISTINCT FROM l.tokens AND ${LEFT} + ${room}::bigint > l.tokens`,
 });
 
-// A call had no room under this limit, and wouldn't have had it alone either.
-// The month may have no row yet: a limit smaller than one call.
+// A call had no room under this limit. At 80% already, which a new limit may be
+// before any call ends, that is what is told, or it would be told twice. Before
+// that, it is told of a call that wouldn't have fit alone either. The month may
+// have no row yet: a limit smaller than one call.
 async function refused(
   pool: Pool,
   { counts, month }: Call,
@@ -270,23 +274,30 @@ async function refused(
   return await transaction(pool, async (c) => {
     if (of === "installation") {
       await c.query(
-        "INSERT INTO ai_months (month, tokens) VALUES ($1, 0) ON CONFLICT DO NOTHING",
-        [month]
+        "INSERT INTO ai_months (month, tokens) SELECT $1, 0 FROM ai_limit WHERE tokens > 0 AND tokens < $2 ON CONFLICT DO NOTHING",
+        [month, room]
       );
-      return await warned(c, warn(of, short("$2")), {
-        of,
-        values: [month, room],
-      });
+      const near = await warned(c, warn(of, AT_80), { of, values: [month] });
+      return near.length > 0
+        ? near
+        : await warned(c, warn(of, short("$2")), {
+            of,
+            values: [month, room],
+          });
     }
     const id = counts[of];
     await c.query(
-      `INSERT INTO ai_${of}_months (month, ${of}_id, tokens) SELECT $1, h.id, 0 FROM (${here(of, "$2")}) h ON CONFLICT DO NOTHING`,
-      [month, id]
+      `INSERT INTO ai_${of}_months (month, ${of}_id, tokens) SELECT $1, h.id, 0 FROM (${here(of, "$2")}) h
+        JOIN ai_${of}_limits l ON l.${of}_id = h.id WHERE l.tokens > 0 AND l.tokens < $3 ON CONFLICT DO NOTHING`,
+      [month, id, room]
     );
-    return await warned(c, warn(of, short("$3")), {
-      of,
-      values: [month, id, room],
-    });
+    const near = await warned(c, warn(of, AT_80), { of, values: [month, id] });
+    return near.length > 0
+      ? near
+      : await warned(c, warn(of, short("$3")), {
+          of,
+          values: [month, id, room],
+        });
   });
 }
 
@@ -447,11 +458,18 @@ export async function putLimitOf(
   return was?.tokens ?? null;
 }
 
-// Whoever is purged leaves no limit and no count of their own. The
-// installation's month keeps what they used.
+// Whoever is purged leaves no limit and no count of their own, and no month says
+// that they dismissed a warning. The installation's keeps what they used.
 export async function forgetLimitOf(db: Tx, personId: string): Promise<void> {
   await db.delete(aiPersonLimits).where(eq(aiPersonLimits.id, personId));
   await db.delete(aiPersonMonths).where(eq(aiPersonMonths.id, personId));
+  for (const months of [aiPersonMonths, aiAgentMonths, aiMonths]) {
+    // oxlint-disable-next-line no-await-in-loop -- in the order a call takes them
+    await db
+      .update(months)
+      .set({ seenBy: raw`array_remove(${months.seenBy}, ${personId})` })
+      .where(arrayContains(months.seenBy, [personId]));
+  }
 }
 
 // Null: no limit. Returns the one there was.

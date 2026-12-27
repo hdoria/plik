@@ -825,6 +825,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query("UPDATE people SET removed_at = 1 WHERE id = $1", [
         bia.id,
       ]);
+      // They were an administrator once, and dismissed what everyone was told.
+      for (const months of ["ai_agent_months", "ai_months"]) {
+        await sql.query(`UPDATE ${months} SET seen_by = $1`, [
+          [owner.id, bia.id],
+        ]);
+      }
       await new PostgresAdministration(pool).purgePerson(owner.id, bia.id);
       go();
       await expect(out).resolves.toMatchObject({ ok: true });
@@ -841,6 +847,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [bia.id]
       );
       expect(left.rows).toStrictEqual([]);
+      const seen = await sql.query(
+        "SELECT seen_by FROM ai_agent_months UNION ALL SELECT seen_by FROM ai_months"
+      );
+      expect(seen.rows).toStrictEqual([
+        { seen_by: [owner.id] },
+        { seen_by: [owner.id] },
+      ]);
       const same = { held: 0, used: 9 };
       await expect(everywhere()).resolves.toStrictEqual([
         same,
@@ -883,9 +896,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             callingFor(WHO, giving(answered(1)), { maxOutputTokens: 20_000 })
           ).resolves.toMatchObject({ reason: "spending-limit" });
           expect(near).toHaveBeenCalledOnce();
+          // Nor does the room of one in progress show as used.
+          const { go, reply } = holding(answered(0));
+          const out = callingFor(WHO, reply);
+          await waitFor("the call", () => reply.mock.calls.length === 1);
           await expect(nearNow()).resolves.toMatchObject([
             { limit: 100_000, of, used: 89_000 },
           ]);
+          go();
+          await out;
+          expect(near).toHaveBeenCalledOnce();
           expect(failed).not.toHaveBeenCalled();
         }
       );
@@ -1010,6 +1030,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           const [now] = await nearNow();
           expect(now).toMatchObject({ limit: 100_000, used: 80_000 });
           expect(now).not.toHaveProperty("short");
+        }
+      );
+
+      it.each(LIMITS)(
+        "is told of once when a call doesn't fit past 80%% of a new one of the %s",
+        async (of) => {
+          await callingFor(WHO, giving(answered(85_000)));
+          await setLimit(of, 100_000);
+          await callingFor(WHO, giving(answered(1)), {
+            maxOutputTokens: 50_000,
+          });
+          expect(toldOf()).toStrictEqual([warningOf(of, 100_000)]);
+          const [now] = await nearNow();
+          expect(now).not.toHaveProperty("short");
+          await callingFor(WHO, giving(answered(1)));
+          expect(near).toHaveBeenCalledOnce();
         }
       );
 

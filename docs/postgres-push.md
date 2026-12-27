@@ -56,8 +56,8 @@ Numa pasta da equipe que [pede aprovação](postgres-documents.md#approval), o a
 
 Quando 80% de um [limite mensal de IA](postgres-reports.md#when-a-limit-is-near) já foi usado, ou quando um pedido não coube nele antes disso, o dono e os administradores são avisados, nas duas opções. Vale para o limite da instalação, de um agente ou de uma pessoa. Quem atingiu o próprio limite sem ter um desses papéis não recebe este aviso.
 
-- Avisa uma vez no mês por limite, e não a cada resposta. Um limite novo avisa de novo quando chegar a sua vez.
-- Todos os limites ocupam um lugar só na tela, com o mais novo, e a troca não toca de novo. O toque abre **Pra você**, que diz de quem é cada um e quanto já foi usado.
+- Aos 80%, avisa uma vez no mês, e não a cada resposta. Se antes disso um pedido não coube, também avisa uma vez. Um limite novo avisa de novo quando chegar a sua vez.
+- Todos os limites ocupam um lugar só na tela, com o mais novo, e cada um toca, porque é outra notícia. Os que a mesma resposta deixou perto do fim saem num aviso só. O toque abre **Pra você**, que diz de quem é cada um e quanto já foi usado.
 
 ## Quando para
 
@@ -94,5 +94,5 @@ O aplicativo nativo do celular e o app de mesa não recebem estes avisos. As [pr
 - `test/postgres-push.test.ts`: quem é avisado, o que sai, cada jeito de um aparelho parar e o que deixa de valer entre duas tentativas, no PostgreSQL (`POSTGRES_PROOF=1`), com um serviço de mentira.
 - `test/push-worker.test.ts`: o que o `/sw.js` mostra e aonde o toque leva, com o app fechado e com a página aberta.
 - `test/postgres-document-approvals.test.ts`: de que arquivo se avisa e a quem, na hora em que ele passa a esperar.
-- `test/postgres-ai-limit.test.ts`: de que limite se avisa, quando e uma vez só, também com chamadas ao mesmo tempo, e quem o vê e o dispensa.
+- `test/postgres-ai-limit.test.ts`: de que limite se avisa, quando e uma vez só, também com chamadas ao mesmo tempo, e quem o vê e o dispensa. `test/postgres-limits-near-server.test.ts`: o mesmo no servidor montado.
 - `test/push-card-ui.test.tsx`: o cartão e o que a página faz ao abrir.
