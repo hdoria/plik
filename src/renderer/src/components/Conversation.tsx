@@ -659,6 +659,9 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const ref = useRef<HTMLDivElement>(null)
   const stick = useRef(!saved)
   const restored = useRef(false)
+  // It opened at its end because where they stopped is too far back. That is still where they stopped, until they move.
+  const leftFar = useRef(false)
+  const hand = useRef(false)
   const before = useRef<{ height: number; top: number; row?: HTMLElement; y?: number } | null>(null) // the list as it was, while older messages come
   // The next frame that keeps the list on the place it went back to.
   const holding = useRef(0)
@@ -679,6 +682,10 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
       if ((saved && !restored.current && !over) || !conversations.some((c) => c.id === conversationId)) {
         return
       }
+      if (leftFar.current && stick.current) {
+        return
+      }
+      leftFar.current = false
       keepPlace(you, place, { atOf: (id) => messageById(getState(), lineRun(id), conversationId)?.at, list: el })
     }
     // A phone puts the page away without saying that it goes, and may never bring it back.
@@ -697,7 +704,19 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   }, [place, saved, conversationId, over, !!messages.length])
   // A row that draws nothing is no place to go back to.
   const drawn = useMemo(() => (saved ? shown.filter((row) => !(row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id)))) : shown), [saved, shown, obvious, chain])
-  const { nearest, place: back } = useReturn(drawn, over ? undefined : saved, { conversationId, older: !!older })
+  const { far, nearest, place: back } = useReturn(drawn, over ? undefined : saved, { conversationId, older: !!older })
+  // The list moves by itself too: only a scroll that follows a hand is them moving.
+  useEffect(() => {
+    const done = new AbortController()
+    if (far && ref.current) {
+      onHand(ref.current, done.signal, () => {
+        hand.current = true
+      })
+    }
+    return () => {
+      done.abort()
+    }
+  }, [far])
   const [farFromBottom, setFarFromBottom] = useState(false)
   const [loading, setLoading] = useState(false)
   // In a DM, whose it is (for the empty state).
@@ -751,6 +770,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     setLooking(false)
     before.current = null
     stick.current = !row
+    leftFar.current = far
     if (!row || back === 'end') {
       // None is near, or that one draws nothing: never a screen with no rows.
       el.scrollTop = el.scrollHeight
@@ -779,7 +799,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
       cancel()
       done.abort()
     }
-  }, [back, shown, focus])
+  }, [back, far, shown, focus])
 
   // To the end when a message arrives or changes there; the rows growing on their own (a reply
   // streaming, an image loading) are watched below, so a word streamed doesn't lay the list out again.
@@ -837,11 +857,12 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     void loadOlder(conversationId).finally(() => setLoading(false))
   }
   // Too little to scroll: the page before comes without waiting for a scroll (once per page, so a
-  // failure doesn't ask again and again).
+  // failure doesn't ask again and again). Not while it looks for the place to go back to: that asks for its own, and
+  // when it is too far back nothing comes of it.
   const tried = useRef<{ first?: string; oldest?: string } | null>(null)
   useEffect(() => {
     const el = ref.current
-    if (!el || loading || (tried.current?.first === first && tried.current?.oldest === oldest)) return
+    if (!el || loading || (looking && !over) || (tried.current?.first === first && tried.current?.oldest === oldest)) return
     tried.current = { first, oldest }
     more(el)
   })
@@ -916,6 +937,9 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
         const el = e.currentTarget
         const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
         stick.current = fromBottom < 60
+        if (hand.current && !stick.current) {
+          leftFar.current = false
+        }
         setFarFromBottom(fromBottom > el.clientHeight / 2)
         windowed.track(el)
         more(el)

@@ -1,7 +1,8 @@
 // Where a conversation opens again: the row someone was reading when they left (reading-places.ts), and the nearest one still
 // there once that one is known to be gone. "Not in the list" alone doesn't say which: it can also be further back, on a
 // page still to come. Asked for the messages back to it (olderMessages), the core brings it if it exists, so an answer
-// without it settles the question. At most two are asked for: that row, and the one that was after it.
+// without it settles the question. At most two are asked for: that row, and the one that was after it. When it is too far
+// back to bring everything since (REOPEN_MOST), the core says so, and the conversation opens at its end.
 import { useEffect, useState } from "react";
 import type { RefObject } from "react";
 
@@ -67,12 +68,16 @@ export function useReturn(
   rows: Shown[],
   saved: Position | undefined,
   { conversationId, older }: { conversationId: string; older: boolean }
-): { nearest: string | undefined; place: Return | undefined } {
+): { far: boolean; nearest: string | undefined; place: Return | undefined } {
   const cut = useStore((s) => Boolean(s.history[conversationId]));
   const [asks, setAsks] = useState(2);
+  // It is there, too far back to open on.
+  const [far, setFar] = useState(false);
   const [found, setFound] = useState<Return>();
   const place =
-    found ?? (saved && returnTo(rows, saved, { asks: older ? asks : 0, cut }));
+    found ??
+    (saved &&
+      (far ? "end" : returnTo(rows, saved, { asks: older ? asks : 0, cut })));
   if (place !== found) {
     setFound(place);
   }
@@ -87,8 +92,10 @@ export function useReturn(
   useEffect(() => {
     let here = true;
     const ask = async (id: string): Promise<void> => {
-      const answered = await loadOlder(conversationId, lineRun(id));
-      if (here && answered) {
+      const answered = await loadOlder(conversationId, lineRun(id), true);
+      if (here && answered === "far") {
+        setFar(true);
+      } else if (here && answered === true) {
         setAsks((left) => left - 1);
       }
     };
@@ -99,7 +106,7 @@ export function useReturn(
       here = false;
     };
   }, [conversationId, through, waiting]);
-  return { nearest, place };
+  return { far, nearest, place };
 }
 
 const KEYS = new Set([

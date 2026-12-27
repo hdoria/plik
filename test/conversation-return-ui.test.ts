@@ -95,6 +95,11 @@ const kept = async (page: Page): Promise<Record<string, unknown>> => {
   );
 };
 const RAVEN = "popos.places./ raven.reading";
+// Where the person stopped, too far back when a conversation only goes back 150 messages.
+const FAR = { [RAVEN]: { "chat/long": { id: "long-5" } } };
+// The last hundred messages of the conversation: runs with nothing new, all in one line, but for as many at the end.
+const mostlyRuns = (said: number): string =>
+  Array.from({ length: 100 - said }, (_, n) => 160 + n).join(",");
 // A person's own hand on the list, which the page can't tell from a real one.
 const wheel = async (page: Page, by: number): Promise<void> => {
   await page.locator(".messages").hover();
@@ -281,6 +286,154 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         .poll(async () => await where(page))
         .toMatchObject({ end: 0 });
       await expect(asked(page)).resolves.toHaveLength(2);
+    });
+  });
+
+  it("opens at the end when the place is too far back, and keeps it until the person goes elsewhere", async () => {
+    await visit("web&most=150", async (page) => {
+      const place = { [RAVEN]: { "chat/long": { id: "long-5" } } };
+      await readUpTo(page, "long-5");
+      await open(page, "other");
+      await restart(page);
+      await arrive(page, 260);
+      await expect.poll(async () => await unread(page)).toBe(1);
+      await open(page, "long");
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: 0 });
+      await page.waitForSelector('.messages > [data-id="long-260"]');
+      // Asked for once, and nothing came of it. What is new counts as read, as on any opening.
+      await expect(asked(page)).resolves.toStrictEqual(["long-5"]);
+      await expect(
+        page.evaluate(() => window.talk?.has("long-5"))
+      ).resolves.toBeFalsy();
+      await expect.poll(async () => await unread(page)).toBe(0);
+      // What comes is followed, and opening at the end is not having read up to there.
+      await arrive(page, 261);
+      await page.waitForSelector('.messages > [data-id="long-261"]');
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: 0 });
+      await open(page, "other");
+      await expect(kept(page)).resolves.toMatchObject(place);
+      await restart(page);
+      await open(page, "long");
+      await expect.poll(async () => await asked(page)).toHaveLength(1);
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: 0 });
+      // Further up, still page by page.
+      await readUpTo(page, "long-140");
+      await open(page, "other");
+      await expect(kept(page)).resolves.toMatchObject({
+        [RAVEN]: { "chat/long": { id: "long-140" } },
+      });
+    });
+  });
+
+  it.each([
+    ["nothing", 0],
+    ["little", 8],
+  ])(
+    "brings the page before when the place is too far back and the last one leaves %s to scroll",
+    async (_, people) => {
+      await visit(`web&most=150&quiet=${mostlyRuns(people)}`, async (page) => {
+        await readUpTo(page, "long-5");
+        await open(page, "other");
+        await expect(kept(page)).resolves.toMatchObject(FAR);
+        await restart(page);
+        await page.evaluate(() => {
+          window.talk?.hold();
+        });
+        await open(page, "long");
+        const room = await page.evaluate(() => {
+          const list = document.querySelector(".messages");
+          return list ? list.scrollHeight - list.clientHeight : Number.NaN;
+        });
+        expect(room > 0).toBe(people > 0);
+        expect(room).toBeLessThan(800);
+        await page.evaluate(() => window.talk?.answer());
+        await expect
+          .poll(async () => await asked(page))
+          .toStrictEqual(["long-5", "page"]);
+        await expect
+          .poll(
+            async () => await page.evaluate(() => window.talk?.has("long-159"))
+          )
+          .toBe(true);
+        await page.waitForTimeout(500);
+        await expect(where(page)).resolves.toMatchObject({ end: 0 });
+        await open(page, "other");
+        await expect(kept(page)).resolves.toMatchObject(FAR);
+        // With that page here, the place is no longer too far.
+        await open(page, "long");
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ offset: -10, row: "long-5" });
+        await open(page, "other");
+        await restart(page);
+        await open(page, "long");
+        await expect
+          .poll(
+            async () => await page.evaluate(() => window.talk?.has("long-159"))
+          )
+          .toBe(true);
+        // Further up, still page by page.
+        await readUpTo(page, "long-30");
+        await open(page, "other");
+        await expect(kept(page)).resolves.toMatchObject({
+          [RAVEN]: { "chat/long": { id: "long-30" } },
+        });
+      });
+    }
+  );
+
+  it("brings the page before also when a notice comes while a place too far back is looked for", async () => {
+    await visit(`web&most=150&quiet=${mostlyRuns(0)}`, async (page) => {
+      await readUpTo(page, "long-5");
+      await open(page, "other");
+      await restart(page);
+      await page.evaluate(() => {
+        window.talk?.hold();
+      });
+      await open(page, "long");
+      await page.evaluate(() => {
+        window.talk?.notice("long");
+      });
+      // The page before is wanted now, with the other request still on its way.
+      await page.waitForSelector(".messages__older", { state: "attached" });
+      await expect(page.evaluate(() => window.talk?.answer())).resolves.toBe(1);
+      await expect
+        .poll(async () => await asked(page))
+        .toStrictEqual(["long-5", "page"]);
+      await page.waitForSelector('.messages > [data-id="long-159"]');
+    });
+  });
+
+  it("keeps the end for whoever went up from it and came back, when the place was too far back", async () => {
+    await visit("web&most=150", async (page) => {
+      await readUpTo(page, "long-5");
+      await open(page, "other");
+      await restart(page);
+      await open(page, "long");
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: 0 });
+      await wheel(page, -600);
+      await expect
+        .poll(async () => {
+          const { end } = await where(page);
+          return end;
+        })
+        .toBeGreaterThan(300);
+      await wheel(page, 2000);
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: 0 });
+      await open(page, "other");
+      await expect(kept(page)).resolves.not.toMatchObject({
+        [RAVEN]: { "chat/long": {} },
+      });
     });
   });
 

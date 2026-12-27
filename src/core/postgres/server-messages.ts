@@ -70,8 +70,8 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
     case 'snapshot':
       return chat.snapshot(person)
     case 'olderMessages': {
-      const { conversationId, before, through } = params as Params<'olderMessages'>
-      return chat.olderMessages(person, { conversationId, before: exactTime(before), ...(through !== undefined ? { through } : {}) })
+      const { conversationId, before, through, reopening } = params as Params<'olderMessages'>
+      return chat.olderMessages(person, { conversationId, before: exactTime(before), ...(through !== undefined ? { through } : {}), reopening: reopening === true })
     }
     case 'threadMessages':
       return chat.threadMessages(person, { rootId: (params as Params<'threadMessages'>).rootId })

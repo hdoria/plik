@@ -1,7 +1,7 @@
 // A conversation opens where the person stopped, in the app's real page on the
 // built server (out/), on PostgreSQL, in Chromium: after a reload, with the
 // messages read on pages still to come, for each of two people on one browser,
-// and never once they signed out. What is kept, screen by screen, is in
+// at the end when that is too far back, and never once they signed out. What is kept, screen by screen, is in
 // test/conversation-return-ui.test.ts. Needs `npm run build`, Chromium
 // (Playwright) and Docker: runs only with POSTGRES_PROOF=1.
 import { existsSync } from "node:fs";
@@ -186,6 +186,22 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
           return row;
         })
         .toBe("said-60");
+
+      // Over 1,000 messages came since: it opens at the end, and where she stopped is still kept.
+      await say("later", { count: 1100, every: 1, from: -60_000 });
+      const before = asked.length;
+      await page.reload();
+      await page.locator('.messages > [data-id="later-1099"]').waitFor();
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: true });
+      expect(asked.slice(before)).toStrictEqual(["said-60"]);
+      await page.reload();
+      await expect.poll(() => asked.length).toBe(before + 2);
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: true });
+      expect(JSON.stringify(await kept(page))).toContain("said-60");
 
       // Bia signs in on Ana's browser, with no page to sign in between them.
       const people = new PostgresPeople(server.admin);

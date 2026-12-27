@@ -111,7 +111,10 @@ export interface ChannelSummaryView {
 export interface Api {
   markRead(p: { conversationId: string }): void
   snapshot(): Snapshot
-  olderMessages(p: { conversationId: string; before: number; through?: string }): { messages: Message[]; since: number } // a page from before `before` (or back to `through`, a message to show), with their threads; since: from when it's whole now, 0 once all of it is
+  // A page from before `before` (or back to `through`, a message to show), with their threads; since: from when it's whole
+  // now, 0 once all of it is. reopening: `through` is where the person stopped, and not a message they came for. When
+  // that is too far back (REOPEN_MOST, reading-places.ts), nothing comes but `far`.
+  olderMessages(p: { conversationId: string; before: number; through?: string; reopening?: boolean }): { messages: Message[]; since: number; far?: true }
   threadMessages(p: { rootId: string }): Message[] // a thread whole: the message that started it and its replies
   stepOutput(p: { messageId: string; stepId: string }): { text: string } // the whole of what a step got back (Step.outputMore), for whoever the reply was for and for admins
   runSteps(p: { ids: string[] }): Record<string, Step[]> // finished replies' steps whole, by message id, for those that came in brief (src/shared/run-brief.ts)
