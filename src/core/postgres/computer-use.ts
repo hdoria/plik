@@ -6,7 +6,7 @@
 // script made waits here for the answer (computer-attachments.ts).
 import type { Ran } from "../../runner/protocol.ts";
 import { JobError } from "../../runner/wire.ts";
-import type { Refused, RefusedFor } from "../../runner/wire.ts";
+import type { JobProblem, Refused, RefusedFor } from "../../runner/wire.ts";
 import { AdministrationRefusal } from "../../shared/administration";
 import { RUN_LIMITS } from "../../shared/agent-computer-tools";
 import type { RunCall } from "../../shared/agent-computer-tools";
@@ -47,6 +47,15 @@ const UNAVAILABLE = failure(
   "computer_unavailable",
   "The computer doesn't answer now, and nothing ran. Say what you could not do."
 );
+const OFFLINE = failure(
+  "computer_offline",
+  "The internet of the computer isn't working, and nothing ran. It isn't in use: trying again soon won't help. Say so, and that whoever administers this installation has to look at the agents' computer."
+);
+// What went wrong before one was open.
+const UNOPENED: Partial<Record<JobProblem, string>> = {
+  offline: OFFLINE,
+  taken: BUSY,
+};
 
 type Scripted = Ran & { refused?: Refused[] };
 
@@ -159,7 +168,7 @@ export class ComputerUse {
       if (opened) {
         return ENDED;
       }
-      return error.code === "taken" ? BUSY : UNAVAILABLE;
+      return UNOPENED[error.code] ?? UNAVAILABLE;
     } finally {
       clearTimeout(late);
     }

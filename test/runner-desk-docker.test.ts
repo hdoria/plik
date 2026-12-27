@@ -27,6 +27,7 @@ import {
   vi,
 } from "vitest";
 
+import { isScreen } from "../src/core/runners/desk-screen";
 import { ACT_LIMITS } from "../src/runner/desk/acts.ts";
 import { LETTERS } from "../src/runner/desk/letters.ts";
 import { PASSING } from "../src/runner/desk/passing.ts";
@@ -102,6 +103,20 @@ const contents = (name: string): string =>
   asUser(
     `process.stdout.write(fs.readFileSync(${JSON.stringify(`${FILES}/${name}`)}))`
   );
+// Another one once the file was put in the place of the one before.
+const placeOf = (name: string): string =>
+  asUser(`console.log(fs.statSync(${JSON.stringify(`${FILES}/${name}`)}).ino)`);
+// Whether LibreOffice comes to write a file next to the one it saves in time. In
+// one go, since a save is soon over.
+const savingIn = (ms: number): string =>
+  asUser(`
+    const end = Date.now() + ${ms};
+    const isThere = () => fs.readdirSync("${FILES}").some((one) => /^lu.*\\.tmp$/u.test(one));
+    while (!isThere() && Date.now() < end) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+    process.stdout.write(isThere() ? "yes" : "no");
+  `);
 const write = (name: string, text: string): void => {
   const at = JSON.stringify(`${FILES}/${name}`);
   asUser(`fs.writeFileSync(${at}, ${JSON.stringify(text)})`);
@@ -384,8 +399,8 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
       expect(contents("nota.txt")).toBe("Ação: 10 €, 漢");
     }, 10_000);
     const { jpeg, seq } = await link.ask("screen", { after: 0, turn: 1 });
-    expect(jpeg.toString("hex", 0, 3)).toBe("ffd8ff");
-    expect(jpeg.toString("hex", jpeg.length - 2)).toBe("ffd9");
+    // As the server takes it.
+    expect(isScreen(jpeg)).toBeTruthy();
 
     // Taken over: what is open stays, what was copied doesn't.
     await link.presses(1, "a", "ctrl");
@@ -439,10 +454,11 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
       fs.mkdirSync(at + ".fonts"); fs.writeFileSync(at + ".fonts/x.ttf", "x");
       fs.symlinkSync("/", at + "away"); fs.symlinkSync(".", at + "round");`);
 
-    // It asks whether to save what was written since, and waits for an answer.
+    // It asks whether to save what was written since. Nobody could answer, so
+    // it isn't waited for as one that works is.
     const { error, took } = await link.ask("pass", { fresh: true, turn: 2 });
     expect(error).toBeUndefined();
-    expect(took).toBeGreaterThanOrEqual(PASSING.askMs);
+    expect(took).toBeLessThan(PASSING.askMs);
     expect(windows()).toStrictEqual([]);
     expect(onScreen("xsel", "--output", "--clipboard")).toBe("");
     // The document stays, without the mark of who had it open.
@@ -582,6 +598,39 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     await settles();
     expect(front()).toBe(files);
   }, 120_000);
+
+  it("lets a program finish what it was saving", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    await link.starts(1, WRITER);
+    await shows("libreoffice-writer");
+    await settles();
+    await link.types(1, `${"Word ".repeat(30)}\n`.repeat(10));
+    await link.presses(1, "s", "ctrl");
+    await settles();
+    await link.presses(1, "a", "ctrl");
+    await link.types(1, "long\n");
+    await vi.waitFor(() => {
+      expect(listed(FILES)).toContain("long.odt");
+    }, 20_000);
+    await settles();
+    const before = placeOf("long.odt");
+    // Long enough for that to take it a while.
+    for (let n = 0; n < 9; n += 1) {
+      for (const key of ["a", "c", "end", "v"]) {
+        // oxlint-disable-next-line no-await-in-loop -- one key after the other
+        await link.presses(1, key, ...(key === "end" ? [] : ["ctrl"]));
+      }
+    }
+    await link.presses(1, "s", "ctrl");
+    // Asked to end before it begins to save, it would ask about that instead.
+    expect(savingIn(20_000)).toBe("yes");
+    const { error } = await link.ask("pass", { fresh: true, turn: 2 });
+    expect(error).toBeUndefined();
+    // A new one takes its place once it is whole, and nothing else is left.
+    expect(listed(FILES)).toStrictEqual(["long.odt"]);
+    expect(placeOf("long.odt")).not.toBe(before);
+  }, 240_000);
 
   it("opens a shortcut as the text it is", async () => {
     await opened();

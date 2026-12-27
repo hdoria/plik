@@ -250,6 +250,23 @@ describe("the agents' computer", () => {
     ]);
   });
 
+  it("says that the internet of one is out, and how to have it back", async () => {
+    const lost = { ...main, id: "lost", name: "Lost", offline: true } as const;
+    const gone = { ...lost, connected: false, id: "gone", name: "Gone" };
+    await show({ network: true, runners: [main, lost, gone] });
+    const row = text('[data-runner="lost"]');
+    expect(row).toContain(L("ui.computers.offline"));
+    expect(row).toContain(L("ui.computers.offlineHint"));
+    // Its environments still run code.
+    expect(row).toContain(L("ui.computers.ready", { n: 2 }));
+    // Of one that isn't there, nobody knows.
+    for (const id of ["main", "gone"]) {
+      expect(text(`[data-runner="${id}"]`)).not.toContain(
+        L("ui.computers.offlineHint")
+      );
+    }
+  });
+
   it("still shows who may use one when the last is gone", async () => {
     await show({ agents: ["Bia"] });
     expect(text()).toContain(L("ui.computers.empty"));

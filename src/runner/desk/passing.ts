@@ -13,8 +13,9 @@ export interface Steps {
   // Everything there is, at once.
   force: () => void;
   // How many processes of the desktop are left, and of those how many are not
-  // the desktop itself.
-  left: () => { all: number; opened: number };
+  // the desktop itself. Of these last, whether one is doing something right now,
+  // and for how long they have, all in all, in milliseconds.
+  left: () => { all: number; opened: number; runs: boolean; worked: number };
   // A clock that only goes on, in milliseconds.
   now: () => number;
   // Lets go of what the last turn held down, once its last act is over.
@@ -30,13 +31,18 @@ export interface Steps {
 // Every limit of a handover is here, so that whoever waits for one can tell how
 // long that may take.
 export const PASSING = {
-  // For the programs to end by themselves.
+  // For the programs to end by themselves, while they do something.
   askMs: 15_000,
   // For what was forced to be gone.
   forceMs: 5000,
   // For one act of the hands.
   handsMs: 5000,
   lookMs: 100,
+  // Doing this little for this long, the programs that are left wait for a
+  // person. Nobody sees the screen, so nobody will answer if one asks whether to
+  // save. One that is saving works all along.
+  restMs: 50,
+  stillMs: 300,
   // For the screen and what is always on it to be there, all in all.
   startMs: 20_000,
   // For each of the two users to throw away what is theirs.
@@ -116,13 +122,30 @@ export class Turns {
     const { steps } = this;
     if (steps.left().opened > 0) {
       await steps.ask();
-      await this.until(() => steps.left().opened === 0, PASSING.askMs);
+      await this.until(this.idle(), PASSING.askMs);
     }
     steps.force();
     if (!(await this.until(() => steps.left().all === 0, PASSING.forceMs))) {
       throw new Error("Something is still running");
     }
     await steps.tidy();
+  }
+
+  // Whether the programs ended, or do nothing any more.
+  private idle(): () => boolean {
+    let looks: { at: number; worked: number }[] = [];
+    return () => {
+      const { opened, runs, worked } = this.steps.left();
+      const at = this.steps.now();
+      // One that ended takes its time with it, and nothing can be compared.
+      const isLess = worked < (looks.at(-1)?.worked ?? 0);
+      looks = runs || isLess ? [] : [...looks, { at, worked }];
+      const before = looks.findLast((one) => at - one.at >= PASSING.stillMs);
+      return (
+        opened === 0 ||
+        (before !== undefined && worked - before.worked <= PASSING.restMs)
+      );
+    };
   }
 
   private async until(done: () => boolean, ms: number): Promise<boolean> {

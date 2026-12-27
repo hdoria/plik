@@ -399,6 +399,7 @@ export class People {
       case 'ai':
       case 'connections':
       case 'agent_computers':
+      case 'agent_desks':
       case 'my_email':
       case 'ready_team':
       case 'team_board':

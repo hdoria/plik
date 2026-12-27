@@ -57,6 +57,30 @@ const uidOf = (pid: string): number | undefined => {
   }
 };
 
+// The state and then the numbers of one of the kernel's lines about a process.
+// The name before them is in parentheses, and may have anything in it.
+const statOf = (at: string): string[] => {
+  const said = readFileSync(`/proc/${at}/stat`, "utf-8");
+  return said.slice(said.lastIndexOf(")") + 2).split(" ");
+};
+
+// Whether any of its threads runs or would, and how long it has, its own time
+// and the kernel's for it, which are counted in hundredths of a second.
+const workOf = (pid: string): { runs: boolean; worked: number } => {
+  try {
+    const all = statOf(pid);
+    return {
+      runs: readdirSync(`/proc/${pid}/task`).some((one) =>
+        ["D", "R"].includes(statOf(`${pid}/task/${one}`)[0] ?? "")
+      ),
+      worked: (Number(all[11]) + Number(all[12])) * 10,
+    };
+  } catch {
+    // It ended meanwhile, which is something it did.
+    return { runs: true, worked: 0 };
+  }
+};
+
 const isUp = (child: ChildProcess | undefined): boolean =>
   child?.pid !== undefined &&
   child.exitCode === null &&
@@ -195,15 +219,19 @@ export class Session implements Steps {
   readonly stands = (): boolean =>
     this.always.length > 0 && this.always.every(isUp);
 
-  readonly left = (): { all: number; opened: number } => {
+  readonly left = (): ReturnType<Steps["left"]> => {
     const always = new Set(this.always.map(({ pid }) => String(pid)));
     const uids = readdirSync("/proc")
       .filter((pid) => /^\d+$/u.test(pid))
       .map((pid) => [pid, uidOf(pid)] as const);
+    const opened = uids
+      .filter(([pid, uid]) => uid === USER && !always.has(pid))
+      .map(([pid]) => workOf(pid));
     return {
       all: uids.filter(([, uid]) => uid === USER || uid === SCREEN).length,
-      opened: uids.filter(([pid, uid]) => uid === USER && !always.has(pid))
-        .length,
+      opened: opened.length,
+      runs: opened.some(({ runs }) => runs),
+      worked: opened.reduce((sum, { worked }) => sum + worked, 0),
     };
   };
 

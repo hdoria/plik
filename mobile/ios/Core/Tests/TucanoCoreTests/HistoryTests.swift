@@ -286,6 +286,211 @@ struct HistoryTests {
         #expect([["today"], []].conversations(of).isEmpty)
     }
 
+    /// A whole state of c alone, that starts at `since`. A message is its id, when, and the first one of its thread.
+    private func state(_ since: Double, _ rows: (String, Double, String?)...) throws -> Snapshot {
+        let messages = rows.map { #"{"id":"\#($0.0)","conversationId":"c","at":\#($0.1)\#($0.2.map { #","threadId":"\#($0)""# } ?? "")}"# }
+        return try make(Snapshot.self, #"{"conversations":[{"id":"c","kind":"channel"}],"since":{"c":\#(since)},"messages":[\#(messages.joined(separator: ","))]}"#)
+    }
+    private func whole(_ h: inout History, _ snap: Snapshot) { h.open(snap, asked: h.asking(), keep: true) }
+    @discardableResult
+    private func thread(_ h: inout History, _ id: String, _ rows: [Message]) -> Bool { h.joinThread("c", id, asked: h.asking(), rows) }
+    private func reply(_ id: String, to root: String, at: Double, _ more: String = "") throws -> Message { try message(id, at: at, #","threadId":"\#(root)"\#(more)"#) }
+    /// All that is asked for to read them again, as the Store does it, with no answer to any.
+    private func asks(_ h: inout History) -> [String] {
+        var all: [String] = []
+        while let page = h.again("c") {
+            all.append("\(Int(page.before.rounded())) \(page.through ?? "")")
+            h.putOff(page)
+        }
+        return all + h.alone("c").sorted()
+    }
+
+    @Test("pages are read again apart from a thread that is here on its own, and nothing of what lies between")
+    func pagesAndThread() throws {
+        var h = try opened()
+        try h.join(older(&h, "c"), [message("p1", at: 7), message("p2", at: 9)], since: 7)
+        thread(&h, "t", try [message("t", at: 2), reply("t1", to: "t", at: 3)])
+        whole(&h, try make(Snapshot.self, opening))
+        var asked = asks(&h)
+        #expect(asked == ["10 p1", "t"])
+        // A thread that starts in the pages is of them.
+        whole(&h, try make(Snapshot.self, opening))
+        thread(&h, "p1", try [message("p1", at: 7), reply("p3", to: "p1", at: 8)])
+        whole(&h, try make(Snapshot.self, opening))
+        asked = asks(&h)
+        #expect(asked == ["10 p1", "t"])
+    }
+
+    @Test("pages are apart from the threads that a whole state brought from further back, once one comes without them")
+    func threadsOfTheState() throws {
+        var h = try opened()
+        whole(&h, try state(10, ("t", 2, nil), ("t1", 11, "t"), ("c1", 12, nil)))
+        #expect(h.stale.isEmpty)
+        whole(&h, try state(10, ("c1", 12, nil)))
+        let asked = asks(&h)
+        #expect(asked == ["t"])
+    }
+
+    @Test("pages are asked for one stretch at a time, when the states never met, and never what is missing between two")
+    func pagesByStretches() throws {
+        var h = try opened()
+        try h.join(older(&h, "c"), [message("o1", at: 5)], since: 5)
+        whole(&h, try state(40, ("m1", 41, nil), ("m2", 42, nil)))
+        whole(&h, try state(80, ("n1", 81, nil)))
+        thread(&h, "t", [try message("t", at: 60)])
+        whole(&h, try state(90, ("n2", 91, nil)))
+        var asked = asks(&h)
+        #expect(asked == ["12 o1", "43 m1", "82 n1", "t"])
+        // What is missing between them still comes when it is scrolled to, and makes them one.
+        var next = try older(&h, "c")
+        #expect(!h.whole.contains("c") && next.before == 90)
+        try h.join(next, [message("m2", at: 42), message("new", at: 50), message("t", at: 60), message("n1", at: 81)], since: 42)
+        asked = asks(&h)
+        #expect(asked.isEmpty)
+        whole(&h, try state(90, ("n2", 91, nil)))
+        asked = asks(&h)
+        #expect(asked == ["12 o1", "82 m1"])
+        next = try older(&h, "c")
+        #expect(next.before == 42)
+    }
+
+    @Test("pages are not asked for again when an older page brought them, nor is a thread in it")
+    func pagesAlreadyBrought() throws {
+        var h = try opened()
+        try h.join(older(&h, "c"), [message("p1", at: 7)], since: 7)
+        thread(&h, "t", try [message("t", at: 3), reply("t1", to: "t", at: 4), reply("t2", to: "t", at: 4)])
+        whole(&h, try state(40, ("c9", 41, nil)))
+        var better = try message("t", at: 3)
+        better.text = "better"
+        try h.join(older(&h, "c"), [better, reply("t2", to: "t", at: 4), message("p1", at: 7)], since: 2)
+        // c1 and c2, from the first whole state, are in this page's reach too, and the server no longer has them.
+        #expect(ids(h) == ["c9", "p1", "t", "t2"] && h.messages["t"]?.text == "better" && h.stale.isEmpty && h.sure("t"))
+    }
+
+    @Test("pages hold no other when the server does not say, and are all asked for again with the next whole state")
+    func pagesPutOff() throws {
+        var h = try opened()
+        try h.join(older(&h, "c"), [message("o1", at: 5)], since: 5)
+        whole(&h, try state(40, ("m1", 41, nil)))
+        thread(&h, "t", [try message("t", at: 2)])
+        whole(&h, try state(90, ("n1", 91, nil)))
+        let page = try again(&h)
+        h.putOff(page)
+        let next = try again(&h)
+        #expect(page.through == "o1" && next.through == "m1")
+        var better = try message("m1", at: 41)
+        better.text = "better"
+        try h.renew(next, [better], since: 41)
+        let none = h.again("c")
+        #expect(none == nil && h.stale == ["c"] && h.alone("c") == ["t"])
+        #expect(ids(h) == ["c1", "c2", "m1", "n1", "o1", "t"] && h.messages["m1"]?.text == "better")
+        whole(&h, try state(90, ("n1", 91, nil)))
+        let asked = asks(&h)
+        #expect(asked == ["12 o1", "42 m1", "t"])
+    }
+
+    @Test("pages bring nothing from further back than they went, which would be here with a hole after it")
+    func pagesNoFurther() throws {
+        var h = try opened()
+        try h.join(older(&h, "c"), [message("p1", at: 7), message("p2", at: 9)], since: 7)
+        thread(&h, "t", [try message("t", at: 2)])
+        whole(&h, try make(Snapshot.self, opening))
+        var better = try message("t", at: 2)
+        better.text = "better"
+        // p1 was deleted, and the server brings a page from before it.
+        try h.renew(again(&h), [better, message("x", at: 3), reply("x1", to: "x", at: 9), message("p2", at: 9)], since: 2)
+        let none = h.again("c")
+        #expect(ids(h) == ["c1", "c2", "d1", "p2", "t"] && h.messages["t"]?.text == "better" && none == nil)
+        whole(&h, try make(Snapshot.self, opening))
+        let asked = asks(&h)
+        #expect(asked == ["10 p2", "t"])
+    }
+
+    @Test("pages say nothing of where they went once the conversation was lost, or nothing here counted", arguments: [true, false])
+    func pagesForgotten(_ lost: Bool) throws {
+        var h = try opened()
+        try h.join(older(&h, "c"), [message("o1", at: 5), message("o2", at: 9)], since: 5)
+        whole(&h, try state(40, ("c9", 41, nil)))
+        if lost { h.leave("c") } else { h.clear() }
+        h.told(try conversation("c"))
+        try h.join(older(&h, "c"), [message("c9", at: 41)], since: 41)
+        thread(&h, "t", [try message("t", at: 7)])
+        whole(&h, try state(41, ("c9", 41, nil)))
+        let asked = asks(&h)
+        #expect(asked == ["t"])
+    }
+
+    @Test("pages count for the most a conversation keeps, with the threads on their own")
+    func pagesAndThreadsUpToTheMost() throws {
+        for (rows, here) in [(998, ["6 o0", "t"]), (999, [])] {
+            var h = try opened()
+            try h.join(older(&h, "c"), (0..<rows).map { try message("o\($0)", at: 5 + Double($0) / 10_000) }, since: 5)
+            thread(&h, "t", try [message("t", at: 2), reply("t1", to: "t", at: 3)])
+            whole(&h, try make(Snapshot.self, opening))
+            let asked = asks(&h)
+            #expect(asked == here)
+        }
+    }
+
+    /// c with a thread here on its own, from before the whole state.
+    private func alone() throws -> History {
+        var h = try opened()
+        thread(&h, "t", try [message("t", at: 2), reply("t1", to: "t", at: 3), reply("t2", to: "t", at: 4)])
+        whole(&h, try make(Snapshot.self, opening))
+        return h
+    }
+
+    @Test("a thread on its own shows what was changed in it, its first message too, and loses what was deleted, with no line")
+    func threadAgain() throws {
+        var h = try alone()
+        #expect(h.alone("c") == ["t"] && !h.sure("t") && !h.sure("t1"))
+        var better = try message("t", at: 2), too = try reply("t2", to: "t", at: 4)
+        (better.text, too.text) = ("better", "better too")
+        let here = thread(&h, "t", [better, too])
+        #expect(here && ids(h) == ["c1", "c2", "d1", "t", "t2"] && h.stale.isEmpty && h.sure("t") && h.sure("t2"))
+        #expect(h.messages["t"]?.text == "better" && h.messages["t2"]?.text == "better too")
+    }
+
+    @Test("a thread on its own goes whole with its first message")
+    func threadGone() throws {
+        var h = try alone()
+        let here = thread(&h, "t", [])
+        #expect(!here && ids(h) == ["c1", "c2", "d1"] && h.stale.isEmpty)
+    }
+
+    @Test("a thread on its own does not undo what changed since it was asked for")
+    func threadAndChanges() throws {
+        var h = try alone()
+        let asked = h.asking()
+        var best = try reply("t1", to: "t", at: 3)
+        best.text = "best"
+        h.changed(best)
+        h.removed(["t2"])
+        h.heard(try reply("t3", to: "t", at: 12))
+        let here = h.joinThread("c", "t", asked: asked, try [message("t", at: 2), reply("t2", to: "t", at: 4)])
+        #expect(here && ids(h) == ["c1", "c2", "d1", "t", "t1", "t3"] && h.messages["t1"]?.text == "best" && h.stale.isEmpty)
+    }
+
+    @Test("a thread on its own takes nothing of another, and that one is still to be read")
+    func threadAndAnother() throws {
+        var h = try alone()
+        thread(&h, "u", try [message("u", at: 5), reply("u1", to: "u", at: 6)])
+        whole(&h, try make(Snapshot.self, opening))
+        thread(&h, "t", [try message("t", at: 2)])
+        #expect(ids(h) == ["c1", "c2", "d1", "t", "u", "u1"] && h.alone("c") == ["u"])
+    }
+
+    @Test("a thread is asked for by a reply that is here without its first message")
+    func threadOfAReply() throws {
+        var h = History()
+        h.open(try state(10, ("far1", 11, "far")), asked: h.asking(), keep: false)
+        whole(&h, try state(20, ("c2", 21, nil)))
+        let asked = asks(&h)
+        #expect(asked == ["far"])
+        thread(&h, "far", [])
+        #expect(ids(h) == ["c2"] && h.stale.isEmpty)
+    }
+
     @Test("older messages that are here already come as they are now")
     func pagesOverOnesHere() throws {
         // The windows don't meet: what is here from before is not where the next page starts.

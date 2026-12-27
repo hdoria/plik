@@ -103,6 +103,12 @@ function browserChange(kind: `browser.${string}`, { agent, name, self }: { agent
   }
 }
 
+const DESK_WORDS = {
+  'desk.opened': 'ui.teamHistory.openedDesk',
+  'desk.taken': 'ui.teamHistory.tookDesk',
+  'desk.watched': 'ui.teamHistory.watchedDesk'
+} as const
+
 // Undefined when the entry lacks a name it is about.
 function computerChange(kind: string, { agent, level, name, network }: { agent: string | undefined; level: string | undefined; name: string | undefined; network: string | undefined }): string | undefined {
   if (kind === 'computer.access') {
@@ -323,6 +329,12 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'computer.access':
     case 'computer.used': {
       return computerChange(e.kind, { agent: text('agent'), level: text('level'), name, network: text('network') }) ?? L('ui.teamHistory.updated')
+    }
+    case 'desk.opened':
+    case 'desk.watched':
+    case 'desk.taken': {
+      const agent = text('agent')
+      return agent === undefined ? L('ui.teamHistory.updated') : L(DESK_WORDS[e.kind], { agent })
     }
     case 'destination.changed': {
       const [mode, added, removed] = [text('mode'), text('added'), text('removed')]

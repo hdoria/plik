@@ -27844,9 +27844,6 @@
     }
   },
   "src/server/postgres-chat.ts": {
-    "class-methods-use-this": {
-      "count": 1
-    },
     "curly": {
       "count": 65
     },

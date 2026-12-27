@@ -34,15 +34,15 @@ public struct Served: Equatable, Sendable {
     /// What only a server on PostgreSQL answers (forkOnly and forkOptional in the root's test/fixtures/tucano-rpc.json, which
     /// the Android app's Methods.test.ts compares). Such a server always sends its list, so one without a list answers none.
     private static let listedOnly: Set<String> = [
-        "addRunner", "agentComputers", "agentMemories", "agentReplies", "agentsWithComputer", "aiAccountSignIn",
-        "aiLimitOf", "aiOptions", "aiSettings", "arrival", "askMyEmail", "cancelAgentReply", "cancelAiAccount",
+        "addRunner", "agentComputers", "agentDesk", "agentMemories", "agentReplies", "agentsWithComputer", "aiAccountSignIn",
+        "aiLimitOf", "aiOptions", "aiSettings", "arrival", "askMyEmail", "cancelAgentReply", "cancelAiAccount", "changeDesk",
         "channelSummary", "checkAiProvider", "checkConnection", "checkRunner", "closeSharedInvite", "companySignIn", "confirmMyEmail",
         "connectAiAccount", "connectAiProvider", "connectCompanySignIn", "connectService", "connectionTools",
         "connections", "continueAgentReply", "createAgent", "createSharedInvite", "declineCall", "deleteRole", "deleteTeam",
         "disconnectCompanySignIn", "dismissAiLimit", "docAddVersion", "draftAgent", "editAgentMemory", "effectiveAccess",
         "endArrival", "exportAgents", "finishAiAccount", "firstSetup", "importAgentFile", "invitePerson",
         "joinCall", "leaveCall", "linkCompanyAccount", "listRoutines", "listSkills", "moveTeamCard", "myAccess",
-        "myAiAccounts", "myCompanyAccount", "myEmail", "openInvites", "pauseAgents", "peopleAndRoles",
+        "myAiAccounts", "myCompanyAccount", "myEmail", "openDesk", "openInvites", "pauseAgents", "peopleAndRoles",
         "previewAgentFile", "putOffFirstSetup", "react", "reactivatePerson", "readNotices", "reconnectService",
         "releaseAgent", "removeAgentMemory", "removeAiAccount", "removeAiProvider", "removeConnection",
         "removeRunner", "removeTeamCard", "removeTeamCardComment", "renameAiAccount", "renameConnection",

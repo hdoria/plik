@@ -1934,7 +1934,7 @@ ${then}`
           line.close("one");
           line.close("two");
           await expect(openOne(line, "three")).rejects.toMatchObject({
-            code: expect.stringMatching(/^(?:away|taken)$/u) as unknown,
+            code: "offline",
           });
           await openOne(line, "plain", false);
           await expect(sh(line, "plain", "echo here")).resolves.toBe("here\n");

@@ -37,7 +37,7 @@ Pedir trabalho exige também o que o computador que roda código já exige: a es
 Consequências, que a tela precisa dizer a quem vai entrar numa conta:
 
 - **Quem pede trabalho ao agente faz ele agir com as contas abertas ali**, mesmo sem poder assumir. Uma conta pessoal não deve ser aberta num agente que outras pessoas usam.
-- **Dono, administradores e quem criou o agente veem a tela** enquanto ele trabalha para outra pessoa, mesmo que o pedido tenha vindo de uma conversa privada. Isso é mais do que veem hoje, porque não entram em conversas privadas alheias. Quem criou o agente pode ser um membro comum. O aviso antes do primeiro uso diz isso e dá o nome de quem criou o agente. **A própria tela mostra quem está assistindo naquele momento**, e cada vez que alguém assiste ou assume entra no histórico da equipe.
+- **Dono, administradores e quem criou o agente veem a tela** enquanto ele trabalha para outra pessoa, mesmo que o pedido tenha vindo de uma conversa privada. Isso é mais do que veem hoje, porque não entram em conversas privadas alheias. Quem criou o agente pode ser um membro comum. O aviso antes do primeiro uso diz isso e dá o nome de quem criou o agente. **A própria tela mostra quem está assistindo naquele momento**, e cada vez que alguém assiste ou assume entra no histórico da equipe, antes da primeira imagem ou do controle. Se o registro não pode ser gravado, nada é entregue.
 
 **Quem perde o acesso** (removido, suspenso, sem a permissão ou sem ver o agente) para de ver e de controlar na hora. Se estava no controle, ele [termina](#quando-o-controle-termina) e a tela fica escondida. As contas que essa pessoa abriu **continuam na área**, porque são do agente. O PopOS não consegue sair delas no site. A tela de remoção lembra disso e oferece apagar a área.
 
@@ -55,7 +55,7 @@ A segunda resposta espera a vez, por ordem de chegada e por até 10 minutos. A c
 
 1. Quem estava usando para na hora e deixa de ver a tela, inclusive quem pediu a resposta que acabou.
 2. A internet que estava aberta fecha, seja da resposta ou da pessoa, e o elo confirma, como no ADR 0016. A página diz que está fechando a internet. Quando não havia internet aberta, não há o que esperar.
-3. Se a tela [deve começar vazia](#quando-a-tela-começa-vazia), tudo o que roda como o usuário da área é encerrado, e a área de transferência é esvaziada. Os programas têm até 15 segundos para fechar. Depois são encerrados à força, e o que não foi salvo se perde. **A caixa confirma que não sobrou nenhum**, joga fora o que eles deixaram e começa a sessão de novo, como na abertura: a tela, as molduras das janelas e a barra com os programas também são encerradas aqui. Ela só confirma este passo com a tela nova pronta.
+3. Se a tela [deve começar vazia](#quando-a-tela-começa-vazia), tudo o que roda como o usuário da área é encerrado, e a área de transferência é esvaziada. Os programas têm até 15 segundos para fechar enquanto trabalham, para que um documento que está sendo salvo chegue inteiro. Quem fica 0,3 segundo quase sem usar o processador está esperando uma pessoa, e ninguém vê a tela nesse tempo, então a espera acaba ali: a página avisa antes. Depois são encerrados à força, e o que não foi salvo se perde. Isso vale também para quem mandou salvar no instante anterior, quando a gravação ainda não tinha começado: o arquivo que existia fica inteiro, como estava. **A caixa confirma que não sobrou nenhum**, joga fora o que eles deixaram e começa a sessão de novo, como na abertura: a tela, as molduras das janelas e a barra com os programas também são encerradas aqui. Ela só confirma este passo com a tela nova pronta.
 4. Só então a tela, as mãos e uma internet nova passam a quem vem depois. A internet de antes não vem junto. Uma saída nova só se abre [para quem tem direito a ela](#internet-e-contas-abertas-ao-mesmo-tempo).
 
 **Sem a confirmação do passo 2 ou do 3, a área fecha.** Ninguém recebe a tela no lugar.
@@ -117,7 +117,7 @@ Uma pasta só é oferecida à instalação e ao agente que a gravaram.
 
 A área roda num tipo próprio de caixa, `desk`, com as regras da caixa de código: sem rede, sistema só de leitura, sem privilégios, com limite de memória, processador e processos, e conferida pela sonda antes de cada uso. As provas de que a caixa de código volta vazia continuam valendo para ela. A `desk` tem provas próprias: a pasta de um agente nunca aparece na caixa de outro, e, quando duas pessoas pedem ao mesmo agente, a segunda não começa antes de a internet da primeira fechar nem vê o que a primeira tinha na tela. O mesmo vale para quem pede de novo depois que outra pessoa esteve no controle. Também são provados os fins do controle: por falta de sinal, por perda de acesso, por área fechada e por reinício, a internet da pessoa fecha, e nem a resposta em andamento nem quem assistia vê a tela que ela deixou. E o começo: quem assume com a internet da resposta aberta não recebe a tela nem as mãos antes de ela acabar. E a limpeza: com um programa que se recusa a fechar, ninguém recebe a tela, as mãos nem a internet antes de a caixa confirmar que ele acabou, e, sem essa confirmação, a área fecha. E a pasta: depois de restaurar o banco, uma cópia antiga com o mesmo número de uma nova não se abre sozinha. Três diferenças:
 
-- **Dura mais que uma resposta.** A pessoa entra numa conta entre uma resposta e outra. A área fecha depois de 15 minutos parada e sem ninguém ver, e em 12 horas de qualquer modo, mesmo com alguém no controle. Quando o servidor reinicia ou o elo perde o contato com ele, o elo guarda a pasta e fecha a área. Fechar encerra a internet, o controle e a resposta em andamento.
+- **Dura mais que uma resposta.** A pessoa entra numa conta entre uma resposta e outra. A área fecha depois de 15 minutos parada e sem ninguém vendo, e em 12 horas de qualquer modo, mesmo com alguém no controle. Quando o servidor reinicia ou o elo perde o contato com ele, o elo guarda a pasta e fecha a área. Fechar encerra a internet, o controle e a resposta em andamento.
 - **Guarda uma parte da pasta.** A caixa continua sem volume, porque uma pasta montada passaria de um agente ao outro por engano de configuração, e a sonda a recusa. O elo entrega o pacote guardado daquele agente ao abrir e recebe outro depois. A seção [A pasta guardada](#a-pasta-guardada) diz o que entra e como é gravado.
 - **Só executa o que está numa lista.** É a seção seguinte.
 
@@ -186,7 +186,9 @@ Se a medida mostrar que a imagem por pedido é lenta demais, essa escolha volta 
 
 ## Assumir e devolver
 
-Valem as regras do navegador: um só no controle, um número de turno a cada troca, e o pedido de um turno que passou é recusado. O código de `src/core/browser-control.ts` serve às duas.
+Valem as regras do navegador: um só no controle, um número de turno a cada troca, e o pedido de um turno que passou é recusado. O código é próprio (`src/core/desk-control.ts`), porque aqui há mais de uma pessoa que pode assumir, uma tela escondida e uma troca que só vale depois que a caixa confirma.
+
+**O turno fica na memória do servidor, e o histórico no banco.** Uma área não sobrevive ao servidor, então o turno também não precisa. Cada abertura tem um identificador aleatório, que acompanha todo pedido: depois de um reinício, nada do que foi pedido antes vale na área nova, mesmo que o número do turno se repita.
 
 - **Ao assumir**, vale [a regra da troca](#a-troca-de-quem-usa-a-tela): o agente para na hora, e a pessoa só recebe a tela e as mãos quando a internet da resposta acabou. Antes disso, essa saída ainda poderia levar o que ela digitasse. Com a pessoa no controle, o agente não vê nem age, e as outras pessoas não veem a tela.
 - **Ao devolver**, vale a mesma regra. A área de transferência é esvaziada, e o agente precisa olhar de novo antes de agir.
@@ -258,7 +260,30 @@ Rotina e resposta que ninguém pediu não usam a área.
 
 ## O custo
 
-**Por medir, fora do servidor do piloto**, antes do PR da imagem: memória parada e com um programa aberto, processador por pessoa vendo, tamanho do pacote guardado, tempo para abrir e fechar, banda e idade da imagem. Os limites deste texto (15 minutos, 12 horas, 10 minutos de espera, tamanho do pacote e número de caixas) saem dessa medida.
+Medido em 27/12/2026 na caixa `desk`, em três rodadas, fora do servidor do piloto. A máquina tem um Apple M2, **mais rápido que o servidor do piloto: estes números não provam que ele aguenta**. Vale o pior caso. O processador da caixa é a parte do limite dela, que é um processador.
+
+| O que | Medido |
+| --- | --- |
+| Memória da caixa parada | 240 MB |
+| Memória com todos os programas abertos | 694 MB no pico, 45% do limite de 1.536 MB |
+| Processador com a área parada | 0,5% |
+| Abrir | 0,8 segundo. Até 9,9 segundos logo depois de fechar uma que durou meio segundo |
+| Passar limpando | 0,9 segundo, e 2,1 com vários programas perguntando se é para salvar |
+
+**A tela é pedida no máximo 10 vezes por segundo, uma vez por área.** Com um texto rolando sem parar:
+
+|  | 5 por segundo | 10 por segundo | 30 por segundo |
+| --- | --- | --- | --- |
+| Processador da caixa, uma pessoa vendo | 29% | 33% | 41% |
+| Banda por pessoa | 0,22 MB/s | 0,45 MB/s | 1,37 MB/s |
+| Processador do banco, dez pessoas vendo | 8% | 15% | 26% |
+| Transações por segundo, dez pessoas vendo | 104 | 200 | 587 |
+| Do gesto à imagem no servidor, p95, com a tela parada antes | 292 ms | 181 ms | 154 ms |
+| O mesmo, num gesto atrás do outro | 217 ms | 111 ms | 110 ms |
+
+Dez por segundo custa ao banco pouco mais da metade de 30, e quem digita sem parar vê a tela tão cedo quanto com 30.
+
+**Falta medir**, no PR que constrói cada parte: tamanho do pacote guardado, tempo para fechar guardando e o custo no servidor do piloto. Os limites deste texto (15 minutos, 12 horas, 10 minutos de espera, tamanho do pacote e número de caixas) são confirmados com isso.
 
 Só como referência, o agentes.chat publicou para o desenho dele de 150 a 190 MB com a área parada e cerca de 780 MB com um navegador de duas abas. Como a pasta gravável daqui fica em memória, o pacote guardado soma a esse número.
 
@@ -268,8 +293,8 @@ Cada parte é um PR, desligado até a última:
 
 1. O canal ao vivo, com uma caixa de teste. Serve também ao #187.
 2. A caixa `desk`: imagem com a lista de programas, tela, mãos e sonda, com prova em contêiner.
-3. Quem pode, a vez de cada resposta, turnos e histórico no banco, e a tela de ver, assumir e devolver.
+3. Quem pode, os turnos, o histórico no banco e a tela de ver, assumir e devolver. Em dois PRs: o servidor e a página. Uma área em uso ainda não cede lugar, porque a pasta não é guardada.
 4. A pasta guardada, o executor de cada área e o apagar.
-5. O uso pelo agente, por texto.
+5. O uso pelo agente, por texto, e a vez de cada resposta.
 6. A internet com aprovação, depois da #529 e do teste de ataque.
 7. O Chrome na área e a leitura por imagem, cada um com sua revisão.
