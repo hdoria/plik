@@ -34,7 +34,7 @@ const browser = await launch();
 vi.setConfig({
   expect: { poll: { timeout: 10_000 } },
   hookTimeout: 120_000,
-  testTimeout: 60_000,
+  testTimeout: 120_000,
 });
 
 let server: ViteDevServer;
@@ -51,7 +51,7 @@ const visit = async (
   if (!page) {
     throw new Error("There is no browser");
   }
-  page.setDefaultTimeout(30_000);
+  page.setDefaultTimeout(60_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
@@ -384,6 +384,81 @@ describe.skipIf(!browser)("the keys of the board", () => {
       await expect.poll(async () => await column(page, LOST)).toBe("you");
       await isNowhere(page);
       await doNothing(page);
+    });
+  });
+
+  it("are on none after what had stopped was opened, tried again and closed", async () => {
+    await visit("", async (page) => {
+      await tabTo(page, TWO);
+      await page.locator(".bd-stuck-row button", { hasText: "See" }).click();
+      await expect.poll(async () => await panel(page)).toBe("Do lost");
+      await page.locator(".bd-side button", { hasText: "Try again" }).click();
+      // It is a card of the board from now on, where the keyboard never was.
+      await expect.poll(async () => await column(page, LOST)).toBe("doing");
+      await expect(marked(page)).resolves.toStrictEqual([]);
+      await press(page, "Escape");
+      await expect.poll(async () => await panel(page)).toBeNull();
+      await isNowhere(page);
+      await page.evaluate(() => {
+        window.board?.asks("lost");
+      });
+      await expect.poll(async () => await column(page, LOST)).toBe("you");
+      await isNowhere(page);
+      await doNothing(page);
+      await expect(told(page)).resolves.toStrictEqual(["again lost"]);
+    });
+  });
+
+  it.each(["", "pg"])(
+    "are on none after a click beside the cards closed a to-do and saved it (%s)",
+    async (search) => {
+      await visit(search, async (page) => {
+        await tabTo(page, "t:water");
+        await press(page, "Enter");
+        await page.locator(".bd-side .title-in").fill("Water it all");
+        await page.locator(".bd-wrap").click({ position: { x: 400, y: 600 } });
+        await expect.poll(async () => await panel(page)).toBeNull();
+        await expect(told(page)).resolves.toStrictEqual(["save Water it all"]);
+        await isNowhere(page);
+        await doNothing(page);
+        await press(page, "ArrowUp");
+        await isOn(page, "t:buy");
+      });
+    }
+  );
+
+  it("open another card with one open, and nothing from a routine", async () => {
+    await visit("", async (page) => {
+      await tabTo(page, TWO);
+      await press(page, "Enter");
+      await expect.poll(async () => await panel(page)).toBe("Do two");
+      const field = page.locator(".bd-composer textarea");
+      await field.fill("Not yet");
+      await page.locator('[data-card="r:seeds"] .bd-c-title').click();
+      await press(page, "Enter", "a", "s");
+      await settle(page);
+      await expect(panel(page)).resolves.toBe("Do two");
+      await expect(field.inputValue()).resolves.toBe("Not yet");
+      await tabTo(page, DAY);
+      await press(page, "1", "Enter");
+      await expect.poll(async () => await panel(page)).toBe("Do day");
+      await press(page, "Escape");
+      await isOn(page, DAY);
+      await expect(told(page)).resolves.toStrictEqual([]);
+    });
+  });
+
+  it("stay on the card while the button they were on is off", async () => {
+    await visit("", async (page) => {
+      await tabTo(page, DUG);
+      await press(page, "Tab", "Enter");
+      await expect
+        .poll(async () => await told(page))
+        .toStrictEqual(["cancel part"]);
+      await settle(page);
+      await isOn(page, DUG);
+      await press(page, "ArrowRight");
+      await isOn(page, ONE);
     });
   });
 

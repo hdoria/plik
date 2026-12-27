@@ -18,7 +18,7 @@ export const useBoardFocus = (
 ): {
   // Where the arrows go on from while the keyboard is in no card.
   last: RefObject<string | null>;
-  mark: (card: string) => void;
+  mark: (card: string | null) => void;
   // The card with the mark around it.
   marked: string | null;
   // For the element that has the cards.
@@ -31,15 +31,19 @@ export const useBoardFocus = (
   // to that card and, if the card is gone, to no other.
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- a card may be drawn elsewhere whenever the board is
   useLayoutEffect(() => {
-    if (open !== null || marked === null) {
+    if (open !== null) {
       return;
     }
     const { activeElement, body } = document;
     const isNowhere = activeElement === null || activeElement === body;
-    const card = [
-      ...(columns.current?.querySelectorAll<HTMLElement>("[data-card]") ?? []),
-    ].find((el) => el.dataset.card === marked);
-    if (isNowhere && card) {
+    const card =
+      marked !== null && isNowhere
+        ? [
+            ...(columns.current?.querySelectorAll<HTMLElement>("[data-card]") ??
+              []),
+          ].find((el) => el.dataset.card === marked)
+        : undefined;
+    if (card) {
       card.focus({ preventScroll: true });
     } else {
       // oxlint-disable-next-line react/set-state-in-effect -- only the page knows where the keyboard is by now
@@ -52,13 +56,17 @@ export const useBoardFocus = (
     marked,
     watch: {
       onBlur: ({ relatedTarget, target }) => {
-        // Whoever is in another window is still here for the page. And a button
-        // that is off while its answer is on the way loses it to nothing else.
-        const isAway =
-          cardAt(relatedTarget) === null &&
-          document.activeElement !== target &&
-          !target.matches(":disabled");
-        if (open === null && isAway) {
+        // Whoever is in another window is still here for the page.
+        if (open !== null || document.activeElement === target) {
+          return;
+        }
+        // A button that is off while its answer is on the way loses it to
+        // nothing else: it stays on the card around it.
+        if (relatedTarget === null && target.matches(":disabled")) {
+          target
+            .closest<HTMLElement>("[data-card]")
+            ?.focus({ preventScroll: true });
+        } else if (cardAt(relatedTarget) === null) {
           setMarked(null);
         }
       },

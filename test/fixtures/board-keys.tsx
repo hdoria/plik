@@ -258,9 +258,27 @@ const answers: { [M in Method]?: (params: Params<M>) => Result<M> } = {
   answerDecision: ({ answer, messageId }) => {
     told.push(`choose ${messageId} ${JSON.stringify(answer)}`);
   },
+  cancelRequest: ({ id }) => {
+    told.push(`cancel ${id}`);
+  },
   decideApproval: ({ decision, id }) => {
     told.push(`${decision} ${id}`);
     answered(id);
+  },
+  retryRun: ({ messageId }) => {
+    told.push(`again ${messageId}`);
+    goesOn(messageId, { status: "working" });
+  },
+  saveTask: ({ task }) => {
+    const before = tasks.find((t) => t.id === task.id);
+    if (!before) {
+      throw new Error("There is no such to-do");
+    }
+    const after: Task = { ...before, title: task.title };
+    told.push(`save ${after.title}`);
+    tasks = tasks.map((t) => (t === before ? after : t));
+    tell({ for: "raven", type: "tasks" });
+    return after;
   },
   snapshot,
   startTask: ({ id }) => {

@@ -449,8 +449,16 @@ export function BoardPage(): ReactNode {
     void leave().then((ok) => ok && then())
   }
   const closeOpen = (): void => away(() => setOpen(null))
+  // A click beside the cards leaves the keyboard on none of them, also when what it closed was saved first.
+  const closeBeside = (): void => {
+    away(() => {
+      mark(null)
+      setOpen(null)
+    })
+  }
   const openCard = (id: string): void => {
-    mark(id)
+    // Once it closes, the keyboard goes back to its card only if it was there: "See" opens one that nobody is on.
+    mark(cardAt(document.activeElement) === id ? id : null)
     const card = taskById.get(id)
     if (pg && card) return away(() => {
       navigate({ kind: 'conversation', id: card.conversationId })
@@ -477,9 +485,9 @@ export function BoardPage(): ReactNode {
       }
       // The keys act on the card the keyboard is in, and on no other.
       const here = cardAt(el)
-      // On a button, Enter is the button's. Held down, a key acts once: what it answered is gone by then, and another
-      // question may be in its place.
-      if (e.key === 'Enter') return here !== null && !e.repeat && !el?.closest?.('button, a') ? openCard(here) : undefined
+      // On a button, Enter is the button's, and a routine has nothing to open. Held down, a key acts once: what it
+      // answered is gone by then, and another question may be in its place.
+      if (e.key === 'Enter') return here !== null && !here.startsWith('r:') && !e.repeat && !el?.closest?.('button, a') ? openCard(here) : undefined
       if (open) return
       const order = COLS.map((c) => [...(colsRef.current?.querySelectorAll<HTMLElement>(`[data-col="${c.id}"] [data-card]`) ?? [])].map((x) => x.dataset.card!))
       const from = here ?? lastFocus.current
@@ -618,8 +626,11 @@ export function BoardPage(): ReactNode {
   // A task opens as a task; a part (from a task's story) opens as itself.
   const openC = open && !open.startsWith('t:') ? (taskById.get(open) ?? byId.get(open)) : undefined
   useEffect(() => {
-    if (open && !openTask && !openC) setOpen(null)
-  }, [open, openTask, openC])
+    if (!open || openTask || openC) return
+    // Gone while someone may be writing in it: what they write next is for no card.
+    mark(null)
+    setOpen(null)
+  }, [open, openTask, openC, mark])
   useEffect(() => {
     if (!openTask) leaveTask.current = null
   }, [openTask])
@@ -694,7 +705,7 @@ export function BoardPage(): ReactNode {
           </div>
         )}
       </div>
-      <div className="bd-wrap" onPointerDown={(e) => open && !(e.target as HTMLElement).closest('[data-card], button, input, a') && closeOpen()}>
+      <div className="bd-wrap" onPointerDown={(e) => open && !(e.target as HTMLElement).closest('[data-card], button, input, a') && closeBeside()}>
         <div className="bd-cols" ref={colsRef} {...watch}>
           {COLS.map((col) => {
             const n = col.id === 'todo' ? shownTasks.length + shownRoutines.length : shownCards.filter((c) => c.column === col.id).length
