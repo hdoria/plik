@@ -112,6 +112,8 @@ interface Asked {
   arrive: () => void;
   // Done, but its answer is lost on the way back.
   arriveUnheard: () => void;
+  // The page hears that the network lost it, on the way there or back.
+  lose: () => void;
   refuse: () => void;
 }
 let onItsWay: Asked[] = [];
@@ -137,6 +139,9 @@ const ask = async (
         resolve();
       },
       arriveUnheard,
+      lose: () => {
+        reject(new page.NoAnswer("No confirmation"));
+      },
       refuse: () => {
         reject(new Error("Not now"));
       },
@@ -213,7 +218,8 @@ const load = async () => {
   const store = await import("../src/renderer/src/store");
   const { App } = await import("../src/renderer/src/App");
   const { closeWithAccess } = await import("../src/renderer/src/signed-out");
-  return { App, closeWithAccess, store };
+  const { NoAnswer } = await import("../src/renderer/src/rpc-errors");
+  return { App, NoAnswer, closeWithAccess, store };
 };
 
 let page: Awaited<ReturnType<typeof load>>;
@@ -310,7 +316,7 @@ const pass = async (ms: number): Promise<void> => {
   });
 };
 const sent = (): string[] => edits.map(({ text }) => text);
-const kept = (): string | undefined => tab.get("tucano-waiting-edits");
+const kept = (): string | undefined => tab.get("tucano-unsaved-edits");
 const FAILED = L("ui.store.iCouldntEditTheMessage");
 
 beforeEach(async () => {
@@ -402,7 +408,7 @@ describe("an answer that never comes", () => {
   const MAY_ARRIVE = 120_000 + OPENING_ROOM.lineWaitMs;
 
   it("holds the next change while the first may still be made, and no longer", async () => {
-    vi.useFakeTimers({ toFake: ["clearTimeout", "setTimeout"] });
+    vi.useFakeTimers({ toFake: ["Date", "clearTimeout", "setTimeout"] });
     await saveAndLeave(FIRST);
     await saveAndLeave(SECOND);
     await pass(MAY_ARRIVE);
@@ -419,8 +425,33 @@ describe("an answer that never comes", () => {
     expect(row().textContent).toContain(SECOND);
   });
 
+  it("holds it too when the network lost the first, which may still be made", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "clearTimeout", "setTimeout"] });
+    await saveAndLeave(FIRST);
+    await pass(60_000);
+    await saveAndLeave(SECOND);
+    await settle(onItsWay[0]!.lose);
+    await pass(MAY_ARRIVE - 60_000);
+    expect(sent()).toStrictEqual([FIRST]);
+    expect(kept()).toContain(SECOND);
+    await settle(onItsWay[0]!.arriveUnheard);
+    await pass(10_000);
+    expect(sent()).toStrictEqual([FIRST, SECOND]);
+    await settle(onItsWay[1]!.arrive);
+    expect(messages[0]!.text).toBe(SECOND);
+    expect(toasts()).toStrictEqual([]);
+  });
+
+  it("is told at once when the network lost the only change", async () => {
+    await save(FIRST);
+    await settle(onItsWay[0]!.lose);
+    expect(isWaiting()).toBeFalsy();
+    expect(field()!.value).toBe(FIRST);
+    expect(toasts()).toStrictEqual([`${FAILED} No confirmation`]);
+  });
+
   it("gives the field back, and says so, with no other change waiting", async () => {
-    vi.useFakeTimers({ toFake: ["clearTimeout", "setTimeout"] });
+    vi.useFakeTimers({ toFake: ["Date", "clearTimeout", "setTimeout"] });
     await save(FIRST);
     await pass(MAY_ARRIVE);
     expect(isWaiting()).toBeTruthy();
@@ -432,7 +463,7 @@ describe("an answer that never comes", () => {
   });
 
   it("holds a change no longer when it is the deletion's", async () => {
-    vi.useFakeTimers({ toFake: ["clearTimeout", "setTimeout"] });
+    vi.useFakeTimers({ toFake: ["Date", "clearTimeout", "setTimeout"] });
     await saveAndLeave(FIRST);
     await saveAndLeave(SECOND);
     await remove();
@@ -490,6 +521,15 @@ describe("deleted with a change waiting", () => {
     }
   );
 
+  it("leaves nothing in the tab of a change refused before", async () => {
+    await saveAndLeave(FIRST);
+    await settle(onItsWay[0]!.refuse);
+    expect(kept()).toContain(FIRST);
+    await remove();
+    await settle(onItsWay[1]!.arrive);
+    expect(kept()).toBeUndefined();
+  });
+
   it("says nothing of the only change, refused because the message went", async () => {
     await saveAndLeave(FIRST);
     await remove();
@@ -504,21 +544,48 @@ describe("deleted with a change waiting", () => {
 });
 
 describe("the page goes with a change waiting", () => {
-  it("has it in Edit after a reload, and says it was not made", async () => {
+  it("has it in Edit after a reload, and says once that it was not made", async () => {
     await saveAndLeave(FIRST);
     expect(kept()).toBeUndefined();
     await saveAndLeave(SECOND);
+    // The network goes, and the page starts over once it is back.
+    await settle(onItsWay[0]!.lose);
     await reload();
     expect(toasts()).toStrictEqual([`${FAILED} ${L("ui.store.tryAgain")}`]);
+    await reload();
+    expect(toasts()).toStrictEqual([]);
     expect(sent()).toStrictEqual([FIRST]);
-    expect(kept()).toBeUndefined();
     await edit();
     expect(field()!.value).toBe(SECOND);
+    expect(kept()).toBeUndefined();
     await hit("Enter");
     expect(sent()).toStrictEqual([FIRST, SECOND]);
     await settle(onItsWay[0]!.arrive);
     expect(field()).toBeNull();
     expect(row().textContent).toContain(SECOND);
+  });
+
+  it("has what was refused too, of which its person heard before", async () => {
+    await saveAndLeave(FIRST);
+    await settle(onItsWay[0]!.refuse);
+    expect(toasts()).toStrictEqual([`${FAILED} Not now`]);
+    await reload();
+    expect(toasts()).toStrictEqual([]);
+    await edit();
+    expect(field()!.value).toBe(FIRST);
+    await hit("Escape");
+    await reload();
+    await edit();
+    expect(field()!.value).toBe(OLD);
+  });
+
+  it("says nothing of a message deleted since", async () => {
+    await saveAndLeave(FIRST);
+    await saveAndLeave(SECOND);
+    messages = [{ ...mine("asked", 1), deletedAt: 9, text: "" }];
+    await reload();
+    expect(toasts()).toStrictEqual([]);
+    expect(kept()).toBeUndefined();
   });
 
   it("keeps nothing in the tab once it was sent", async () => {

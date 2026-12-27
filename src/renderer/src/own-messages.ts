@@ -9,9 +9,9 @@ import { call } from "./rpc";
 import { NoAnswer } from "./rpc-errors";
 import { getState, toast } from "./store";
 
-// How long an answer is waited for. The page gives a request up after 120 s (`ask`, src/server/index.ts), and the server
-// may hold one that came for 30 s more before it runs it (`lineWaitMs`, src/server/opening-room.ts). The rest is for the
-// change itself. Any less, and a change given up on could still be made, over the one that waited for it.
+// How long a change with no answer may still be made. The page gives its request up after 120 s (`ask`,
+// src/server/index.ts), and the server may hold one that came for 30 s more before it runs it (`lineWaitMs`,
+// src/server/opening-room.ts). The rest is for the change itself. Any less, and it could go over the one that waited.
 const ANSWER_MS = 160_000;
 
 // Why the server didn't do it, or undefined when it did. An answer lost on its way back counts as a no: nothing else ever
@@ -35,6 +35,15 @@ const failureOf = async (
     return { error };
   } finally {
     clearTimeout(timer);
+  }
+};
+
+const passed = async (ms: number): Promise<void> => {
+  if (ms > 0) {
+    // oxlint-disable-next-line promise/avoid-new -- a timer has a callback, not a promise
+    await new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    });
   }
 };
 
@@ -77,23 +86,24 @@ const deletions = new Map<string, Promise<boolean>>();
 // Those the server refused with no field open to keep them in. "Edit" brings them back.
 const refused = new Map<string, string>();
 
-const KEY = TAB_TEXTS.waitingEdits;
+const KEY = TAB_TEXTS.unsavedEdits;
 
 // What waits its turn has not left this page, which may start over before it does, also by itself, to reconnect. So it is
-// kept in the tab meanwhile.
-const keepWaiting = (): void => {
-  const words = [...lines].flatMap(([id, { next }]) =>
+// kept in the tab meanwhile, and so is what was refused, until "Edit" opens with it.
+const keepUnsaved = (): void => {
+  const waiting = [...lines].flatMap(([id, { next }]) =>
     next === undefined ? [] : [[id, next.text] as const]
   );
   try {
-    if (words.length === 0) {
+    if (waiting.length === 0 && refused.size === 0) {
       sessionStorage.removeItem(KEY);
     } else {
       sessionStorage.setItem(
         KEY,
         JSON.stringify({
           account: getState().you,
-          words: Object.fromEntries(words),
+          refused: Object.fromEntries(refused),
+          waiting: Object.fromEntries(waiting),
         })
       );
     }
@@ -105,11 +115,25 @@ const keepWaiting = (): void => {
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+// Its words, by message, but not those of a message deleted since.
+const wordsIn = (kept: unknown): [string, string][] => {
+  const deleted = new Set(
+    Object.values(getState().messages)
+      .flat()
+      .filter(({ deletedAt }) => deletedAt !== undefined)
+      .map(({ id }) => id)
+  );
+  return Object.entries(isObject(kept) ? kept : {}).filter(
+    (entry): entry is [string, string] =>
+      typeof entry[1] === "string" && !deleted.has(entry[0])
+  );
+};
+
 let isRestored = false;
 
-// What the page before this one had waiting, once this one knows whose it is (App.tsx). It never went: "Edit" has it, and
-// its person hears so. Someone else's goes unread.
-export const restoreWaitingEdits = (): void => {
+// What the page before this one had unsaved, once this one knows whose it is (App.tsx): "Edit" has it. Of what waited,
+// which never went, nobody has heard yet. Someone else's goes unread.
+export const restoreUnsavedEdits = (): void => {
   const { you } = getState();
   if (isRestored || you === "") {
     return;
@@ -117,19 +141,19 @@ export const restoreWaitingEdits = (): void => {
   isRestored = true;
   try {
     const kept: unknown = JSON.parse(sessionStorage.getItem(KEY) ?? "null");
-    sessionStorage.removeItem(KEY);
-    if (!isObject(kept) || kept.account !== you || !isObject(kept.words)) {
-      return;
-    }
-    for (const [id, text] of Object.entries(kept.words)) {
-      if (typeof text === "string") {
+    if (isObject(kept) && kept.account === you) {
+      const waiting = wordsIn(kept.waiting);
+      for (const [id, text] of [...wordsIn(kept.refused), ...waiting]) {
         refused.set(id, text);
       }
+      if (waiting.length > 0) {
+        say(L("ui.store.iCouldntEditTheMessage"));
+      }
     }
-    say(L("ui.store.iCouldntEditTheMessage"));
   } catch {
     // Nothing kept, or storage is off.
   }
+  keepUnsaved();
 };
 
 // This device was signed out: what waits its turn goes nowhere, and none of it stays here.
@@ -137,7 +161,7 @@ export const forgetMessageEdits = (): void => {
   edits.clear();
   lines.clear();
   refused.clear();
-  keepWaiting();
+  keepUnsaved();
 };
 
 const changed = (): void => {
@@ -180,6 +204,7 @@ const lastSaved = (messageId: string): string | undefined => {
 export const openEdit = ({ id, text }: Message): void => {
   const last = lastSaved(id) ?? refused.get(id) ?? text;
   refused.delete(id);
+  keepUnsaved();
   keep(id, { text: last });
 };
 
@@ -202,6 +227,7 @@ const answered = (messageId: string, save: Save, isMade: boolean): void => {
   if (edit === undefined) {
     if (!isMade) {
       refused.set(messageId, save.text);
+      keepUnsaved();
     }
   } else if (edit.save === save) {
     if (isMade && edit.text.trim() === save.text) {
@@ -215,10 +241,15 @@ const answered = (messageId: string, save: Save, isMade: boolean): void => {
 const send = async (messageId: string, save: Save): Promise<void> => {
   const line: Line = { sent: save };
   lines.set(messageId, line);
-  keepWaiting();
+  keepUnsaved();
+  const until = Date.now() + ANSWER_MS;
   const failure = await failureOf(
     call("editMessage", { messageId, text: save.text })
   );
+  if (line.next !== undefined && failure?.error instanceof NoAnswer) {
+    // The network lost it on the way there or back, and it may still be made.
+    await passed(until - Date.now());
+  }
   // Deleted, a message has no more changes to make, and its person none to hear of. Not deleted after all, they go on.
   await deletions.get(messageId);
   if (lines.get(messageId) !== line) {
@@ -252,7 +283,7 @@ export const saveEdit = async ({ id, text }: Message): Promise<void> => {
     await send(id, save);
   } else {
     line.next = save;
-    keepWaiting();
+    keepUnsaved();
   }
 };
 
@@ -264,7 +295,8 @@ const erase = async (messageId: string): Promise<boolean> => {
     return false;
   }
   lines.delete(messageId);
-  keepWaiting();
+  refused.delete(messageId);
+  keepUnsaved();
   return true;
 };
 

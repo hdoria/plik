@@ -39,16 +39,16 @@ Enquanto um agente ainda vai responder à mensagem, ou está respondendo, o text
 
 Quando a mesma pessoa edita em dois aparelhos ao mesmo tempo, fica o último texto que chegou. Na mesma página, fica [o último que ela salvou](#duas-edições-seguidas). Uma edição que chega depois da remoção é recusada.
 
-Na tela, o campo de **Editar** fecha quando o servidor confirma o que saiu dele, e só se nada foi escrito depois. Quem sai com Esc antes da confirmação e abre **Editar** de novo encontra o último texto que enviou, e a confirmação atrasada não mexe nesse campo. Se o servidor recusar com o campo fechado, a tela avisa, e o texto recusado volta da próxima vez que a pessoa abrir **Editar**. Ele fica só naquela página aberta: recarregar perde o que não foi salvo.
+Na tela, o campo de **Editar** fecha quando o servidor confirma o que saiu dele, e só se nada foi escrito depois. Quem sai com Esc antes da confirmação e abre **Editar** de novo encontra o último texto que enviou, e a confirmação atrasada não mexe nesse campo. Se o servidor recusar com o campo fechado, a tela avisa, e o texto recusado volta da próxima vez que a pessoa abrir **Editar**. Até lá, fica guardado naquela aba, também se a página recarregar.
 
 ### Duas edições seguidas
 
 Dois pedidos que saem juntos podem chegar trocados. Por isso, as edições de uma mensagem saem da página uma de cada vez: a seguinte espera a resposta da anterior, boa ou não. Se mais de uma estiver esperando, só a última sai. O campo e o botão **Editar** tratam a que espera como já enviada, e a tela só avisa da recusa da última.
 
-A resposta também pode se perder na volta. A espera acaba em 160 segundos: a página desiste de um pedido em 120, e o servidor pode segurar por mais 30 o que já chegou. Antes disso, a anterior ainda poderia ser gravada por cima da seguinte.
+A rede também pode perder o pedido ou a resposta dele, e a página não sabe qual dos dois. Aí a seguinte espera até 160 segundos depois da saída da anterior: a página desiste de um pedido em 120, e o servidor pode segurar por mais 30 o que já chegou. Antes disso, a anterior ainda poderia ser gravada por cima. Se nenhuma outra estiver esperando, o campo volta, e a tela avisa.
 
 - **A pessoa apaga a mensagem:** a edição que esperava não sai, e a tela não avisa de nenhuma. Se a remoção falhar, ela segue.
-- **A página recarrega, também sozinha, para se reconectar:** a edição que esperava fica guardada na aba. A página nova avisa que ela não foi feita, e o texto volta em **Editar**. Fechar a aba perde esse texto, como o que está escrito e não foi enviado.
+- **A página recarrega, também sozinha, para se reconectar:** a edição que esperava fica guardada na aba. A página nova avisa uma vez que ela não foi feita, e o texto volta em **Editar**. Fechar a aba perde esse texto, como o que está escrito e não foi enviado.
 - **A pessoa sai da conta:** a edição que esperava não sai nem fica no aparelho.
 
 O reenvio de uma mensagem cuja confirmação se perdeu usa o mesmo identificador e não grava nada: a mensagem continua como está agora, editada ou apagada. O recibo do envio guardava um resumo criptográfico (SHA-256) do que foi enviado, e de um texto curto dá para descobrir o original. Por isso, a edição e a remoção o limpam. Daí em diante, o identificador basta para reconhecer o reenvio, sem comparar o conteúdo.
@@ -107,4 +107,4 @@ A migração `0071_message_edits.sql` acrescenta `edited_at` e `deleted_at` a `m
 
 As páginas usam `editMessage` e `deleteMessage`. A mudança chega como `message_changed`, com a mensagem inteira como está agora, só a quem a lê.
 
-Os testes estão em `test/postgres-message-edits.test.ts` e `test/postgres-message-edits-ui.test.tsx`.
+Os testes estão em `test/postgres-message-edits.test.ts` e `test/postgres-message-edits-ui.test.tsx`. Os de duas edições seguidas, em `test/message-edits-in-order-ui.test.tsx` e, no navegador, em `test/postgres-web-message-edits-in-order-ui.test.ts`.

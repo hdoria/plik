@@ -48,7 +48,7 @@ import { onPostgres, serves } from './served'
 import { dropOthersEdits } from './agent-edits'
 import { dropOthersAsked } from './asked-email'
 import { keepForReload } from './composer-drafts'
-import { restoreWaitingEdits } from './own-messages'
+import { restoreUnsavedEdits } from './own-messages'
 import { restoreProposalDrafts, stashProposalDrafts } from './proposal-drafts'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
@@ -104,7 +104,7 @@ export function App(): ReactNode {
   useEffect(dropOthersEdits, [you])
   useEffect(dropOthersAsked, [you])
   useEffect(restoreProposalDrafts, [you])
-  useEffect(restoreWaitingEdits, [you])
+  useEffect(restoreUnsavedEdits, [you])
   // A Leve screen left in the history (or the address) after switching to Completo: its first channel.
   const leveOnly = !leve && !!view && LEVE_KINDS.includes(view.kind)
   useEffect(() => {
