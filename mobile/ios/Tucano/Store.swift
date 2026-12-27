@@ -1419,11 +1419,11 @@ final class Store: PreferenceKeeper {
     // agents
     /// Makes the agent and puts it in its channels: its id, or nil when this person doesn't see it.
     /// Made, it stays, even when a channel doesn't take it.
-    func createAgent(_ form: AgentFields, handleTyped: Bool, first: Bool = false) async throws -> String? {
+    func createAgent(_ form: AgentFields, handleTyped: Bool, first: Bool = false, known: [AgentFields.Known] = []) async throws -> String? {
         let visit = visit
         var f = form
         f.testing = form.testing && testsAgents(first: first)
-        guard let id = try await makeAgent(f, handleTyped: handleTyped, first: first), visit == self.visit else { return nil }
+        guard let id = try await makeAgent(f, handleTyped: handleTyped, first: first, known: known), visit == self.visit else { return nil }
         if first { firstSetup = FirstSetup(agentId: id, later: false) }
         let name = f.name.trimmingCharacters(in: .whitespacesAndNewlines)
         var read = true
@@ -1458,7 +1458,7 @@ final class Store: PreferenceKeeper {
     func madeBefore(_ name: String) -> Agent? { lostCreation?.made(named: name, among: agents) }
     /// Makes the agent; asked again after an answer that never came, goes on with the one it made. Nil when this phone was
     /// signed out meanwhile: nothing more is sent, since it would go as whoever comes next.
-    private func makeAgent(_ f: AgentFields, handleTyped: Bool, first: Bool) async throws -> String? {
+    private func makeAgent(_ f: AgentFields, handleTyped: Bool, first: Bool, known: [AgentFields.Known]) async throws -> String? {
         let visit = visit
         var read = true
         if let lost = lostCreation {
@@ -1467,7 +1467,8 @@ final class Store: PreferenceKeeper {
             if let made = madeBefore(f.name) {
                 var was = lost.asked
                 was.name = made.name; was.handle = handleTyped ? made.handle : f.handle
-                if let p = f.changes(made.id, since: was) { try await sendAgent(p) }
+                let since = lost.known(with: known)
+                try await sendAgent(made, from: was, to: f, known: since) { if visit == self.visit { lostCreation?.mayHave($0, after: since) } }
                 guard visit == self.visit else { return nil }
                 if lost.asked.testing, !f.testing {
                     try await request("releaseAgent", ["id": .string(made.id)])
@@ -1491,23 +1492,22 @@ final class Store: PreferenceKeeper {
             throw NameTaken(why: String(localized: "Esse nome já está em uso, talvez pelo agente que você acabou de criar e ainda não vê. Confirme com o dono ou um administrador antes de criar outro."))
         }
     }
-    /// Tells the refusal of a name apart from the others.
-    private func sendAgent(_ p: [String: JSON]) async throws {
-        do { try await request("updateAgent", p) } catch let r as Refusal where nameTaken(r) { throw NameTaken(why: r.why) }
+    /// Only over what this person knows of it (`AgentFields.save`). Tells the refusal of a name apart from the others.
+    private func sendAgent(_ a: Agent, from was: AgentFields, to now: AgentFields, known: [AgentFields.Known], mayBeSaved: (AgentFields.Known) -> Void) async throws {
+        let visit = visit
+        do {
+            try await now.save(over: was, known: known, current: { agent(a.id) ?? a }, send: { try await request("updateAgent", $0) },
+                               reread: { await reload() && visit == self.visit }, mayBeSaved: mayBeSaved)
+        } catch let r as Refusal where nameTaken(r) { throw NameTaken(why: r.why) }
     }
     /// Gives an agent in test to the team: true once it has it, false when there is nothing to say.
     func releaseAgent(_ id: String) async throws -> Bool { try await agentReleases.release(id) }
     /// Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves. `mayBeSaved`:
-    /// the server took the change, or nobody knows. Not called for one it refused.
-    func updateAgent(_ id: String, from was: AgentFields, to now: AgentFields, mayBeSaved: () -> Void = {}) async throws {
-        if let p = now.changes(id, since: was) {
-            do { try await sendAgent(p) } catch let r as Refusal where !refused(r) {
-                mayBeSaved()
-                throw r
-            }
-            mayBeSaved()
-        }
-        for c in now.channelChanges(id, in: conversations) { try await changeAgents(c.id, c.choice) }
+    /// the server took the change, or nobody knows. Not called for one it refused. Throws an `Overwrite` when someone else
+    /// changed the same, but for what is `known`.
+    func updateAgent(_ a: Agent, from was: AgentFields, to now: AgentFields, known: [AgentFields.Known] = [], mayBeSaved: (AgentFields.Known) -> Void = { _ in }) async throws {
+        try await sendAgent(a, from: was, to: now, known: known, mayBeSaved: mayBeSaved)
+        for c in now.channelChanges(a.id, in: conversations) { try await changeAgents(c.id, c.choice) }
     }
     /// What an agent for this job would be told. Nothing is saved.
     func draftAgent(_ job: String, ai: AiChoice?) async throws -> JobDraft {

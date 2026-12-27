@@ -47,7 +47,6 @@ struct AgentEditor: View {
     @State private var taken: Taken? // the server refused this name or handle
     @FocusState private var naming: Bool
 
-    private struct Overwrite { let fields: [AgentFields.Sent]; let theirs: AgentFields }
     private struct Taken { let why: String; let name: String; let handle: String }
 
     private var f: AgentFields {
@@ -376,21 +375,19 @@ struct AgentEditor: View {
 
     private func save() async {
         guard let was, !busy, !form.drafting else { return }
-        if let current {
-            let fields = f.overwritten(current, since: was, known: known)
-            if !fields.isEmpty { replacing = Overwrite(fields: fields, theirs: AgentFields(current)); return }
-        }
         taken = nil
         let now = f
         busy = true
         defer { busy = false }
         do {
             var made: String?
-            if let a = existing { try await store.updateAgent(a.id, from: was, to: now) { known.append(.init(now)) } } else { made = try await store.createAgent(now, handleTyped: handleTyped, first: first) }
+            if let a = existing { try await store.updateAgent(a, from: was, to: now, known: known) { known.append($0) } } else { made = try await store.createAgent(now, handleTyped: handleTyped, first: first, known: known) }
             guard allowed else { return } // closed meanwhile: the person stays where they are
             if existing == nil { created(made) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
+        } catch let e as Overwrite {
+            replacing = e
         } catch let e as NameTaken {
             taken = Taken(why: e.why, name: now.name, handle: now.handle)
         } catch { self.error = error.localizedDescription }
