@@ -384,10 +384,9 @@ describe.skipIf(!ready)("the team that came with it, in the browser", () => {
     await dialog.locator("select").selectOption("anthropic");
     await dialog.getByLabel("Chave de API").fill(KEY);
     await dialog.getByLabel("Chave de API").press("Enter");
-    await owner
-      .getByRole("region", { name: "Comece por uma destas ou escreva a sua." })
-      .waitFor();
-    await expect(setup(owner).count()).resolves.toBe(0);
+    // Zoe's role is in someone's own words, so no questions are offered there.
+    await setup(owner).waitFor({ state: "detached" });
+    await owner.locator(FIELD).waitFor();
     await setup(phone).waitFor({ state: "detached" });
     const { rows } = await admin.query<{ id: string }>(
       "SELECT c.id FROM conversations c JOIN agents a ON a.id = c.name WHERE c.kind = 'dm' AND a.name = 'Zoe'"
