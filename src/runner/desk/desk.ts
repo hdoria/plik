@@ -1,31 +1,19 @@
 // A desktop that an agent and a person use in turns (docs/adr/0021). This
 // program holds it: it is root in a container as closed as the one code runs in
 // (../box.ts), starts the screen as one user and everything on it as another,
-// and is asked for pictures and acts on lines of their own, each with the turn
-// it is of. How the box is opened and ends is any box's (../holder.ts).
+// and is asked for pictures and acts on lines of their own (lines.ts). How the box is opened and ends is any box's (../holder.ts).
 import type { Socket } from "node:net";
 
 import { hold } from "../holder.ts";
 import type { Asked, Refuse } from "../holder.ts";
-import {
-  BOX_LIMITS,
-  firstLine,
-  isRecord,
-  isTurn,
-  lineOf,
-} from "../protocol.ts";
-import { askingOf, wordsOf } from "./acts.ts";
+import { BOX_LIMITS, isRecord, lineOf } from "../protocol.ts";
 import { did } from "./did.ts";
+import { linesOf } from "./lines.ts";
 import { Turns } from "./passing.ts";
-import type { Picture } from "./picture.ts";
 import { CHECK, USER } from "./programs.ts";
 import { Session } from "./session.ts";
 
 const PROBE_MS = 15_000;
-// How long a request for a picture waits for something to change.
-const STILL_MS = 20_000;
-// Bytes of a request on one of the lines, with the most a text may take.
-const REQUEST = 16_000;
 
 const session = new Session();
 const turns = new Turns(session);
@@ -50,96 +38,7 @@ async function probed(): Promise<Record<string, unknown>> {
   return { ...any, ...own };
 }
 
-// One request after the other, until whoever asks hangs up.
-async function each(
-  link: Socket,
-  take: (asked: unknown) => Promise<void>
-): Promise<void> {
-  while (!link.destroyed && !link.readableEnded) {
-    // oxlint-disable-next-line no-await-in-loop -- one after the other
-    const line = await firstLine(link, REQUEST);
-    const asked: unknown = JSON.parse(line);
-    // oxlint-disable-next-line no-await-in-loop -- as above
-    await take(asked);
-  }
-}
-
-const say = async (link: Socket, v: object, data?: Buffer): Promise<void> => {
-  link.write(lineOf(v));
-  const isTaken = data === undefined || link.write(data);
-  if (!isTaken && !link.destroyed) {
-    // oxlint-disable-next-line promise/avoid-new -- a socket has events, not promises
-    await new Promise<void>((resolve) => {
-      link.once("drain", resolve).once("close", resolve);
-    });
-  }
-};
-
-const OLD = { error: "turn", ok: false };
-const INVALID = { error: "invalid", ok: false };
-const BROKEN = { error: "broken", ok: false };
-
-const screen = async (link: Socket): Promise<void> => {
-  await each(link, async (asked) => {
-    const { after, turn } = isRecord(asked) ? asked : {};
-    if (!isTurn(turn) || !Number.isSafeInteger(after)) {
-      await say(link, INVALID);
-      return;
-    }
-    const goes = (): boolean => turns.is(turn) && !link.destroyed;
-    if (!goes()) {
-      await say(link, OLD);
-      return;
-    }
-    let picture: Picture | undefined;
-    try {
-      const until = Date.now() + STILL_MS;
-      picture = await session.pictures.after(Number(after), until, goes);
-    } catch {
-      await say(link, BROKEN);
-      return;
-    }
-    if (!goes()) {
-      await say(link, OLD);
-    } else if (picture === undefined) {
-      await say(link, { ok: true, seq: after, size: 0, turn });
-    } else {
-      const { jpeg, seq } = picture;
-      await say(link, { ok: true, seq, size: jpeg.length, turn }, jpeg);
-    }
-  });
-};
-
-const hands = async (link: Socket): Promise<void> => {
-  let isHeld = false;
-  try {
-    await each(link, async (asked) => {
-      const asking = askingOf(asked);
-      if (asking === undefined) {
-        await say(link, INVALID);
-        return;
-      }
-      const { act, turn } = asking;
-      isHeld = act.do === "press" || (isHeld && act.do !== "release");
-      try {
-        const isDone = await session.do(wordsOf(act), () => turns.is(turn));
-        await say(link, isDone ? { ok: true } : OLD);
-      } catch {
-        await say(link, BROKEN);
-      }
-    });
-  } finally {
-    // Whoever held a button down is gone.
-    if (isHeld) {
-      await session.release();
-    }
-  }
-};
-
-const LINES = new Map([
-  ["hands", hands],
-  ["screen", screen],
-]);
+const lines = linesOf(session, turns);
 
 async function answer(
   request: Asked,
@@ -171,7 +70,7 @@ async function answer(
       leave();
     }
   } else if (request.op === "attach") {
-    const line = LINES.get(request.to);
+    const line = lines.get(request.to);
     if (line === undefined) {
       refuse("missing");
       return;

@@ -318,7 +318,7 @@ docker compose --file deploy/runner.yaml run --rm link node link.ts check
 
 It is as closed as a box for code, and the same check looks at it. What is different:
 
-- **It runs a list of programs and nothing else.** There is no shell, no interpreter and no terminal its user can run, and nothing can be run from the folders it writes in. The image takes every other program from that user, and the check looks again in each box before it is used. A program that an update of the image brings keeps the box from being used until someone puts it on the list (`src/runner/desk/programs.ts`) or takes it out.
+- **It runs a list of programs and nothing else.** There is no shell, no interpreter and no terminal its user can run, and nothing can be run from the folders it writes in. The image takes every other program from that user, also one that an update brings, and the check looks again in each box before it is used. To add one, put it on the list (`src/runner/desk/programs.ts`).
 - **Macros are off,** and whoever opens a document can't turn them on.
 - **The screen isn't the programs' own.** Another user has it, with the hands and the pictures. The programs can't stop it or read its files. They can do on the screen what any program can, such as reading what is typed in another window. So a program that a file took over sees the rest of that use, and nothing of the next one that starts empty.
 - **It has no network,** and no way out.
@@ -327,7 +327,7 @@ Whoever uses it has a number, the turn, which only goes up. The server says who 
 
 1. The box asks the programs to close, as a person would, and waits up to 15 seconds. What refuses is ended, and what wasn't saved is lost.
 2. It ends everything that runs there, the screen too, and sees that none is left.
-3. It throws away what the programs wrote, all but the files in the person's folder (`/work/Files`).
+3. It throws away what the programs wrote, all but the files and folders in the person's folder (`/work/Files`). Links and names that begin with a dot go too, because a program could read those by itself, and no file there stays one that can be run.
 4. It starts the screen, the windows' frames and the bar again, as at the opening, and only then says that the turn may begin.
 
 When it can't confirm one of these, the box ends the environment, and nobody gets that screen.

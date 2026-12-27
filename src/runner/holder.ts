@@ -15,6 +15,8 @@ const SOCKET = `${DOOR}/box.sock`;
 // Docker waits twice as long before each start, up to a minute, of a container
 // that keeps ending sooner than ten seconds after it started.
 const SHORTEST_S = 10;
+// What was being done may still start something.
+const AGAIN_MS = 100;
 
 type Opening = Extract<BoxRequest, { op: "open" }>;
 export type Asked = Exclude<BoxRequest, { op: "close" | "open" }>;
@@ -70,6 +72,7 @@ export function hold({ answer, lifeMs, opens }: Holding): Leave {
     }
     leaving = true;
     endAll();
+    setInterval(endAll, AGAIN_MS);
     server.close();
     const wait = Math.max(0, SHORTEST_S - process.uptime());
     setTimeout(() => process.exit(0), wait * 1000);

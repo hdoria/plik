@@ -113,6 +113,7 @@ const DESK_DOORS: Record<string, Shut> = {
     f.programs.length > 0 &&
     f.programs.every(isExpected),
   "macros in documents": (f) => f.macros === false,
+  "memory that outlives its programs": (f) => empty(f.keeps),
 };
 
 // The doors found open, by name. Empty: the box is closed.

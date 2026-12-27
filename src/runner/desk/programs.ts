@@ -1,7 +1,7 @@
 // What a desktop's user can run (docs/adr/0021): these files and no others. The
-// image is made from this list (close.ts), and every box is checked against it
-// before it is used (closed.ts), so an interpreter that comes with an update of
-// the image keeps the box from being used, whatever its name.
+// image is made from this list (close.ts), which takes every other program from
+// that user, whatever its name. Every box is checked against it before it is
+// used (closed.ts), so one that got past that keeps the box from being used.
 
 // Whoever uses the desktop, and all the programs on it.
 export const USER = 10_005;

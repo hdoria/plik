@@ -2,15 +2,37 @@
 // passes from one use to the next, with steps of the test's in place of a
 // screen, what a hand may do, the picture, and what its check has to say. The
 // desktop itself is in runner-desk-docker.test.ts.
-import { describe, expect, it, vi } from "vitest";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { duplexPair } from "node:stream";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { openDoors } from "../src/runner/closed.ts";
 import { ACT_LIMITS, askingOf, wordsOf } from "../src/runner/desk/acts.ts";
+import { empty, keepFiles, remove } from "../src/runner/desk/files.ts";
+import { linesOf } from "../src/runner/desk/lines.ts";
 import { PASSING, Turns } from "../src/runner/desk/passing.ts";
 import type { Steps } from "../src/runner/desk/passing.ts";
-import { bmpOf, dotsOf, Pictures, SIZE } from "../src/runner/desk/picture.ts";
+import {
+  bmpOf,
+  dotsOf,
+  isWhole,
+  Pictures,
+  SIZE,
+} from "../src/runner/desk/picture.ts";
 import { isExpected, isProgram, runs } from "../src/runner/desk/programs.ts";
-import { BOX_LIMITS, boxRequest } from "../src/runner/protocol.ts";
+import { BOX_LIMITS, boxRequest, firstLine } from "../src/runner/protocol.ts";
 import { CLOSED, CLOSED_DESK, mount } from "./helpers/fake-box";
 
 const FORCED = PASSING.forceMs / PASSING.lookMs;
@@ -271,6 +293,13 @@ describe("the desktop's picture", () => {
     return all;
   };
 
+  it("is one only when all of it was made", () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0x00, 0xff, 0xd9]);
+    expect(isWhole(jpeg)).toBeTruthy();
+    expect(isWhole(jpeg.subarray(0, -1))).toBeFalsy();
+    expect(isWhole(Buffer.alloc(0))).toBeFalsy();
+  });
+
   it("is turned over for who makes it small", () => {
     const bmp = bmpOf(dotsOf(file()));
     expect(bmp).toHaveLength(54 + DOTS);
@@ -325,6 +354,124 @@ describe("the desktop's picture", () => {
   });
 });
 
+describe("what one use leaves in the folder of files", () => {
+  const isWindows = process.platform === "win32";
+  let folder = "";
+  beforeEach(() => {
+    folder = mkdtempSync(path.join(tmpdir(), "desk-files-"));
+  });
+  afterEach(() => {
+    remove(Buffer.from(folder));
+  });
+
+  // The box is always Linux, and Windows has neither these links nor modes.
+  it.skipIf(isWindows)(
+    "is files and folders one can see, and no way out",
+    () => {
+      const outside = path.join(folder, "outside");
+      const files = path.join(folder, "Files");
+      const at = (...names: string[]): string => path.join(files, ...names);
+      mkdirSync(outside);
+      writeFileSync(path.join(outside, "own.txt"), "own");
+      mkdirSync(at("shut", "deep"), { recursive: true });
+      mkdirSync(at(".fonts"));
+      writeFileSync(at(".fonts", "bad.ttf"), "x");
+      writeFileSync(at(".~lock.report.odt#"), "x");
+      writeFileSync(at("report.odt"), "kept");
+      writeFileSync(at("run"), "x", { mode: 0o755 });
+      writeFileSync(at("shut", "deep", "note.txt"), "kept");
+      writeFileSync(at("shut", ".hidden"), "x");
+      symlinkSync(outside, at("away"));
+      symlinkSync(".", at("round"));
+      symlinkSync("/nowhere", at("shut", "lost"));
+      chmodSync(at("shut"), 0o000);
+
+      keepFiles(Buffer.from(files));
+      expect(
+        readdirSync(files, { recursive: true, withFileTypes: true })
+          .filter((one) => !one.isDirectory())
+          .map((one) => one.name)
+          .toSorted()
+      ).toStrictEqual(["note.txt", "report.odt", "run"]);
+      expect(readFileSync(at("report.odt"), "utf-8")).toBe("kept");
+      expect(runs(statSync(at("run")).mode)).toBeFalsy();
+      expect(readdirSync(outside)).toStrictEqual(["own.txt"]);
+    }
+  );
+
+  it.skipIf(isWindows)("goes whole when it isn't kept, whoever shut it", () => {
+    mkdirSync(path.join(folder, "one", "shut"), { recursive: true });
+    writeFileSync(path.join(folder, "one", "shut", "x"), "x");
+    writeFileSync(path.join(folder, "but"), "kept");
+    chmodSync(path.join(folder, "one", "shut"), 0o000);
+    empty(folder, Number(process.getuid?.()), "but");
+    expect(readdirSync(folder)).toStrictEqual(["but"]);
+    empty(folder, -1);
+    expect(readdirSync(folder)).toStrictEqual(["but"]);
+  });
+});
+
+const place = { x: 0, y: 0 };
+// The hands' line of a desktop that only notes when it lets go, and for whom.
+const handsLine = (now: { turn: number }) => {
+  const released: number[] = [];
+  const desktop = {
+    do: async (_words: readonly string[], goes: () => boolean) =>
+      await Promise.resolve(goes()),
+    pictures: new Pictures(),
+    release: async (goes: () => boolean) => {
+      if (goes()) {
+        released.push(now.turn);
+      }
+      await Promise.resolve();
+    },
+  };
+  const hands = linesOf(desktop, { is: (turn) => turn === now.turn }).get(
+    "hands"
+  );
+  const [near, far] = duplexPair();
+  const over = (async () => {
+    try {
+      await hands?.(far);
+    } catch {
+      // It hung up.
+    }
+  })();
+  const asks = async (act: Record<string, unknown>): Promise<unknown> => {
+    near.write(`${JSON.stringify(act)}\n`);
+    return JSON.parse(await firstLine(near));
+  };
+  const hangsUp = async (): Promise<void> => {
+    near.end();
+    await over;
+  };
+  return { asks, hangsUp, released };
+};
+
+describe("the hands' line", () => {
+  it("lets go of what it held down when it hangs up", async () => {
+    const { asks, hangsUp, released } = handsLine({ turn: 1 });
+    await asks({ do: "press", turn: 1, ...place });
+    await hangsUp();
+    expect(released).toStrictEqual([1]);
+  });
+
+  it("lets go of nothing the next turn holds down", async () => {
+    const now = { turn: 1 };
+    const { asks, hangsUp, released } = handsLine(now);
+    await asks({ do: "press", turn: 1, ...place });
+    now.turn = 2;
+    await expect(
+      asks({ do: "press", turn: 1, ...place })
+    ).resolves.toStrictEqual({
+      error: "turn",
+      ok: false,
+    });
+    await hangsUp();
+    expect(released).toStrictEqual([]);
+  });
+});
+
 describe("a desktop's doors", () => {
   it("are shut when its check found nothing", () => {
     expect(openDoors(CLOSED_DESK, "desk")).toStrictEqual([]);
@@ -341,6 +488,8 @@ describe("a desktop's doors", () => {
     [{ hidden: ["/opt/x"] }, "a folder where a program could be"],
     [{ macros: true }, "macros in documents"],
     [{ macros: undefined }, "macros in documents"],
+    [{ keeps: ["kernel/shmmni"] }, "memory that outlives its programs"],
+    [{ keeps: undefined }, "memory that outlives its programs"],
     [
       { mounts: [...CLOSED_DESK.mounts, mount("/other")] },
       "a folder that isn't the box's own",

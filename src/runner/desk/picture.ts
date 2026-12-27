@@ -87,6 +87,11 @@ export function readDots(): Buffer {
   }
 }
 
+// Cut in the middle, it has no end, and what is inside never looks like one.
+const END = Buffer.from([0xff, 0xd9]);
+export const isWhole = (jpeg: Buffer): boolean =>
+  jpeg.length <= JPEG_MOST && jpeg.subarray(-END.length).equals(END);
+
 export async function jpegOf(dots: Buffer): Promise<Buffer> {
   const making = spawn("/usr/bin/cjpeg", ["-quality", String(QUALITY)], {
     env: {},
@@ -104,7 +109,7 @@ export async function jpegOf(dots: Buffer): Promise<Buffer> {
   });
   making.stdin.end(bmpOf(dots));
   const jpeg = await Promise.race([buffer(making.stdout), failed]);
-  if (jpeg.length === 0 || jpeg.length > JPEG_MOST) {
+  if (!isWhole(jpeg)) {
     throw new Error("No picture was made");
   }
   return jpeg;

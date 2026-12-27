@@ -51,6 +51,7 @@ export const CLOSED = {
 export const CLOSED_DESK = {
   ...CLOSED,
   hidden: [],
+  keeps: [],
   macros: false,
   mounts: [...CLOSED.mounts, mount("/screen")],
   programs: ["/usr/bin/icewm", "/usr/lib/libreoffice/program/soffice.bin"],

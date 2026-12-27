@@ -120,6 +120,23 @@ const shows = async (...of: string[]): Promise<void> => {
     { interval: 300, timeout: 60_000 }
   );
 };
+// What the runner's own probe says of namespaces, as the desktop's user.
+const namespaces = (...o: string[]): unknown => {
+  const found: unknown = JSON.parse(
+    must([
+      ..."run --rm --init --network none".split(" "),
+      ...o,
+      "--group-add",
+      String(CHECK),
+      "--user",
+      `${USER}:${USER}`,
+      images.POPOS_RUNNER_DESK_IMAGE,
+      "node",
+      "/opt/runner/probe.ts",
+    ])
+  );
+  return isRecord(found) && found.namespaces;
+};
 // Nothing says when a window that is there takes the keyboard.
 const settles = async (): Promise<void> => {
   // oxlint-disable-next-line promise/avoid-new -- a short wait
@@ -371,6 +388,11 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
       "true"
     );
 
+    // What another program would read by itself, or be led by.
+    asUser(`const at = "${FILES}/";
+      fs.mkdirSync(at + ".fonts"); fs.writeFileSync(at + ".fonts/x.ttf", "x");
+      fs.symlinkSync("/", at + "away"); fs.symlinkSync(".", at + "round");`);
+
     // It asks whether to save what was written since, and waits for an answer.
     const { error, took } = await link.ask("pass", { fresh: true, turn: 2 });
     expect(error).toBeUndefined();
@@ -448,6 +470,19 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
       expect(run(loader, at, "--version")).not.toBe(0);
     }
   }, 180_000);
+
+  it("leaves nothing with the kernel, and says so where namespaces are open", async () => {
+    await opened();
+    expect(() => asUser(`fs.writeFileSync("/dev/mqueue/x", "x")`)).toThrow(
+      "ENOSPC"
+    );
+    expect(namespaces()).toBeFalsy();
+    // And where the filter lets everything through.
+    const open = "--security-opt seccomp=unconfined";
+    expect(
+      namespaces(...`${open} --security-opt apparmor=unconfined`.split(" "))
+    ).toBeTruthy();
+  }, 120_000);
 
   it("runs no macro of a document's, which would run without its lock", async () => {
     await opened();

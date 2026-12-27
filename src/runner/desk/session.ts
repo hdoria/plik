@@ -203,9 +203,9 @@ export class Session implements Steps {
     };
   };
 
-  readonly release = async (): Promise<void> => {
+  readonly release = async (goes = this.stands): Promise<void> => {
     try {
-      await this.do([LET_GO], this.stands);
+      await this.do([LET_GO], goes);
     } catch {
       // A screen that stands and does nothing is as good as gone: whoever has
       // it next hears so at their first act.

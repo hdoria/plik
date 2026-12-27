@@ -183,6 +183,9 @@ export function wordsOf(act: Act): string[] {
   );
 }
 
-export const LET_GO = Object.values(BUTTONS)
-  .map((button) => `mouseup ${button}`)
-  .join(" ");
+// Everything that may be down, also what a key was pressed with when the hands
+// were ended in the middle of it.
+export const LET_GO = [
+  ...Object.values(BUTTONS).map((button) => `mouseup ${button}`),
+  ...HELD.map((key) => `keyup ${key}`),
+].join(" ");

@@ -35,6 +35,7 @@ const programs: string[] = [];
 const hidden: string[] = [];
 
 // Those made to run that it can run, or read: the loader runs what it can read.
+// One that isn't marked as made to run isn't seen: Debian marks all of its own.
 const look = (folder: string): void => {
   let names: string[] = [];
   try {
@@ -67,9 +68,18 @@ look("/");
 
 const settings = readFileSync(NO_MACROS, "utf-8");
 
+// How many of each the kernel would keep for its programs after they end. Of
+// the four numbers of the third, the last.
+const KEPT = ["fs/mqueue/queues_max", "kernel/msgmni", "kernel/sem"];
+const keeps = [...KEPT, "kernel/shmmni"].filter(
+  (name) =>
+    !/(?:^|\s)0$/u.test(readFileSync(`/proc/sys/${name}`, "utf-8").trim())
+);
+
 process.stdout.write(
   JSON.stringify({
     hidden,
+    keeps,
     macros:
       can(NO_MACROS, constants.W_OK) ||
       !LOCKED.every((name) =>

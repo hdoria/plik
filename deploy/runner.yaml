@@ -48,6 +48,13 @@ x-desk: &desk
   memswap_limit: ${POPOS_DESK_MEMORY:-1536m}
   ulimits:
     core: 0
+  # None of the kernel's own shared memory and queues: they outlive the programs, and with them would go from one use to
+  # the next. The check looks at these too.
+  sysctls:
+    fs.mqueue.queues_max: "0"
+    kernel.msgmni: "0"
+    kernel.sem: "0 0 0 0"
+    kernel.shmmni: "0"
   tmpfs:
     - /work:size=${POPOS_DESK_DISK:-512m},uid=10005,gid=10005,mode=0700,noexec
     - /tmp:size=128m,mode=1777,noexec
