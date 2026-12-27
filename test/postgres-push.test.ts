@@ -591,6 +591,74 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await say(boss, asking.id, "write the report");
         await expect(told(boss)).resolves.toStrictEqual([[ASKED]]);
       });
+
+      // Its note is a message like the agent's others: to whoever it runs for in
+      // their own conversation, and to who follows it in a channel.
+      it("tells of a routine that failed", async () => {
+        const [bia, caio] = [await newcomer(), await newcomer()];
+        const [all, mine] = [await enter(bia), await enter(bia)];
+        const other = await enter(caio);
+        await all.subscribe("all");
+        await mine.subscribe("mine");
+        await other.subscribe("all");
+        const name = `Bot${fresh()}`;
+        const bot = await agents.create(FIXTURE.owner, {
+          handle: name.toLowerCase(),
+          name,
+        });
+        const dm = await agents.openDm(bia, bot.id);
+        const channel = await boss.page.call<string>("createChannel", {
+          agentIds: [bot.id],
+          name: `room-${fresh()}`,
+          people: [FIXTURE.owner, bia, caio],
+        });
+        respond = () => ({
+          json: async () => await Promise.resolve({}),
+          status: 500,
+        });
+        const fails = async (
+          by: Device,
+          conversationId: string,
+          scope: "channel" | "me"
+        ): Promise<string[][]> => {
+          const { id } = await by.page.call<{ id: string }>("saveRoutine", {
+            routine: {
+              agentId: bot.id,
+              conversationId,
+              enabled: true,
+              name: "Digest",
+              prompt: "Summarize the week",
+              schedule: { days: [1], time: "09:00" },
+              scope,
+            },
+          });
+          if (scope === "channel") {
+            await all.page.call("watchRoutine", { id, on: true });
+          }
+          await by.page.call("runRoutine", { id });
+          return await told(all, mine, other);
+        };
+        await expect(fails(all, dm.id, "me")).resolves.toStrictEqual([
+          [DIRECT],
+          [DIRECT],
+          [],
+        ]);
+        await expect(fails(all, channel, "me")).resolves.toStrictEqual([
+          [NEW],
+          [],
+          [],
+        ]);
+        await expect(fails(boss, channel, "channel")).resolves.toStrictEqual([
+          [NEW],
+          [],
+          [],
+        ]);
+        const { rows } = await sql.query(
+          "SELECT DISTINCT status FROM agent_replies WHERE agent_id = $1",
+          [bot.id]
+        );
+        expect(rows).toStrictEqual([{ status: "failed" }]);
+      });
     });
 
     describe("a device signed out of here", () => {
