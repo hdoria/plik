@@ -12,6 +12,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from "vitest";
 
@@ -20,6 +21,7 @@ import type { ChatDelivery } from "../src/core/postgres/chat";
 import { OPENING_PAGE } from "../src/core/postgres/opening";
 import { PostgresAgentPages } from "../src/server/postgres-agents";
 import type { AgentReplyView } from "../src/shared/agents";
+import { Gate } from "./helpers/gate";
 import { seedOpening } from "./helpers/postgres-opening-fixture";
 import type { Who } from "./helpers/postgres-opening-fixture";
 import {
@@ -191,6 +193,94 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           },
         ]);
       });
+    });
+
+    // The next read by `pages` waits, with what it found, until it is let go.
+    const holding = () => {
+      const pages = new PostgresAgentPages(app, {
+        ...server,
+        log: vi.fn<() => void>(),
+      });
+      const real = server.replies.replies.bind(server.replies);
+      const end = new Gate();
+      const read = vi
+        .spyOn(server.replies, "replies")
+        .mockImplementationOnce(async (who, where) => {
+          const found = await real(who, where);
+          await end.passed();
+          return found;
+        });
+      onTestFinished(() => {
+        read.mockRestore();
+      });
+      return { end, pages, read };
+    };
+
+    it("reads once more for all that changed during a read, with how it ended", async () => {
+      await replied({ at: now, ended: null, id: "asked", status: "pending" });
+      const { end, pages, read } = holding();
+      pages.changed("owner", "general");
+      await vi.waitFor(() => {
+        expect(read).toHaveBeenCalledOnce();
+      });
+      for (const status of ["running", "pending", "running", "done"]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one change after the other
+        await admin.query(
+          "UPDATE agent_replies SET status = $1, finished_at = $2 WHERE id = 'asked'",
+          [status, status === "done" ? now : null]
+        );
+        pages.changed("owner", "general");
+      }
+      end.open();
+      await vi.waitFor(() => {
+        expect(heard).toHaveLength(1);
+      });
+      await server.chat.idle();
+      expect(read).toHaveBeenCalledTimes(2);
+      const replies = await shown();
+      expect(replies).toMatchObject([{ id: "asked", status: "done" }]);
+      expect(heard).toStrictEqual([
+        {
+          event: { conversationId: "general", replies, type: "agent_replies" },
+          to: "owner",
+        },
+      ]);
+    });
+
+    it("checks who reads the conversation at each read, so whoever lost it meanwhile hears nothing", async () => {
+      await replied({ at: now, id: "before", who: "member" });
+      const { end, pages, read } = holding();
+      pages.changed("member", "general");
+      await vi.waitFor(() => {
+        expect(read).toHaveBeenCalledOnce();
+      });
+      await admin.query(
+        `UPDATE people SET access = '{"mode": "picked", "sectors": [], "agents": ["scribe"], "channels": ["ops"]}' WHERE id = 'member'`
+      );
+      pages.changed("member", "general");
+      pages.changed("member", "general");
+      end.open();
+      await vi.waitFor(() => {
+        expect(read).toHaveBeenCalledTimes(2);
+      });
+      await expect(read.mock.results[1]?.value).rejects.toMatchObject({
+        code: "not-found",
+      });
+      // Back in, they hear what is there now, and nothing from before.
+      await admin.query("UPDATE people SET access = NULL WHERE id = 'member'");
+      await replied({ at: now + 1, id: "after", who: "member" });
+      pages.changed("member", "general");
+      await vi.waitFor(() => {
+        expect(heard).not.toHaveLength(0);
+      });
+      await server.chat.idle();
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(heard).toMatchObject([
+        {
+          event: { replies: [{ id: "after" }, { id: "before" }] },
+          to: "member",
+        },
+      ]);
     });
 
     it("brings one that goes on, however old, and how it ended once it does", async () => {
