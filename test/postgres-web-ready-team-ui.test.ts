@@ -31,6 +31,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { READY_TEAM_FILE } from "../src/server/ready-team-file";
 import { firstNavigation } from "./helpers/first-navigation";
 import { pageErrors } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
 import {
   cleanProof,
   connection,
@@ -111,7 +112,9 @@ const AI = "Quem vai falar com Zoe?";
 
 // Nothing goes past the side of the window, and no button leaves its bottom while
 // what the team brings scrolls.
-const fits = async (page: Page): Promise<void> => {
+const fits = async (page: Page, name: string): Promise<void> => {
+  const past = await pastTheEdge(page);
+  expect({ name, past }).toStrictEqual({ name, past: [] });
   await expect(
     page.evaluate(() =>
       [...document.querySelectorAll(".first-setup .btn, .modal .btn")]
@@ -125,11 +128,6 @@ const fits = async (page: Page): Promise<void> => {
         )
     )
   ).resolves.toStrictEqual([]);
-  await expect(
-    page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth + 1
-    )
-  ).resolves.toBeTruthy();
 };
 const shots = async (page: Page, name: string): Promise<void> => {
   const size = page.viewportSize() ?? DESKTOP;
@@ -137,7 +135,7 @@ const shots = async (page: Page, name: string): Promise<void> => {
     for (const colorScheme of ["light", "dark"] as const) {
       await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme });
-      await fits(page);
+      await fits(page, `${name} ${colorScheme}`);
       if (SHOTS !== "") {
         await page.screenshot({
           animations: "disabled",

@@ -19,6 +19,7 @@ import { PostgresPeople } from '../src/core/postgres/people'
 import { firstNavigation } from './helpers/first-navigation'
 import { makeAgent } from './helpers/make-agent'
 import { pageErrors } from './helpers/page-errors'
+import { pastTheEdge } from './helpers/past-the-edge'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -135,7 +136,9 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
       if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: 'disabled' })
     }
     // Nothing wider than the screen: no sideways scroll.
-    const fits = (page: Page): Promise<boolean> => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)
+    const fits = async (page: Page): Promise<void> => {
+      await expect(pastTheEdge(page)).resolves.toStrictEqual([])
+    }
     const say = async (page: Page, text: string): Promise<void> => {
       const field = page.locator(FIELD)
       await field.fill(text)
@@ -193,7 +196,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await shot(owner, 'owner-agent-testing-1280')
     await owner.setViewportSize({ width: 390, height: 844 })
     await release.waitFor()
-    await expect(fits(owner)).resolves.toBeTruthy()
+    await fits(owner)
     await shot(owner, 'owner-agent-testing-390')
     await owner.setViewportSize({ width: 1280, height: 800 })
     await owner.emulateMedia({ colorScheme: 'dark' })
@@ -228,7 +231,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await drafted.getByText('Política de férias e benefícios').waitFor()
     await shot(owner, 'owner-new-agent-draft-1280')
     await owner.setViewportSize({ width: 390, height: 844 })
-    await expect(fits(owner)).resolves.toBeTruthy()
+    await fits(owner)
     await shot(owner, 'owner-new-agent-draft-390')
     await owner.setViewportSize({ width: 1280, height: 800 })
     await owner.emulateMedia({ colorScheme: 'dark' })
@@ -370,7 +373,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     writeFileSync(join(data, 'allow-reply'), '')
     await member.getByText('Resposta simulada para: Oi Lia, me responde devagar').waitFor()
     await member.locator('.reply-rows .msg').waitFor({ state: 'detached' })
-    expect(await fits(member)).toBe(true)
+    await fits(member)
     await shot(member, 'member-dm-answered-390')
 
     // Back after a reload: the same conversation, as it was. No one else reads it.
@@ -445,7 +448,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await shot(owner, 'owner-channel-writing-390')
     const words = await atWork.locator('.steps__now').evaluate((e) => [e.scrollWidth, e.clientWidth])
     expect(words[0]).toBeLessThanOrEqual(words[1] ?? 0)
-    await expect(fits(owner)).resolves.toBeTruthy()
+    await fits(owner)
     await owner.setViewportSize({ width: 1280, height: 800 })
     await atWork.getByRole('button', { name: 'Ver thread' }).click()
     await owner.locator('.side-panel--thread .reply-rows .msg').waitFor()
@@ -469,7 +472,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await drawer(member)
     await member.locator('.sidebar').getByText('geral', { exact: true }).click()
     await answered(member)
-    expect(await fits(member)).toBe(true)
+    await fits(member)
     await shot(owner, 'owner-channel-1280')
     await shot(member, 'member-channel-390')
 
@@ -530,7 +533,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.getByRole('button', { name: 'Configurações de Lia Nova' }).click()
     await profile.locator('textarea').fill('Outra instrução')
     await unsaved.waitFor()
-    expect(await fits(owner)).toBe(true)
+    await fits(owner)
     await shot(owner, 'owner-agent-page-390')
     await unsaved.getByRole('button', { name: 'Descartar' }).click()
 
@@ -539,11 +542,11 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.getByRole('button', { name: 'Novo agente' }).click()
     const making = owner.locator('.new-agent')
     await making.getByLabel('Nome').fill('Rascunho')
-    await expect(fits(owner)).resolves.toBeTruthy()
+    await fits(owner)
     await shot(owner, 'owner-new-agent-who-390')
     await making.getByRole('button', { name: 'Continuar' }).click()
     await making.getByLabel('Descreva o trabalho em uma frase').waitFor()
-    await expect(fits(owner)).resolves.toBeTruthy()
+    await fits(owner)
     await shot(owner, 'owner-new-agent-describe-390')
     await making.getByRole('button', { name: 'Voltar' }).click()
     // A double click changes one step: it neither creates the agent nor closes the dialog, though the next step is
@@ -557,7 +560,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await expect(making.locator('textarea').inputValue()).resolves.toBe('Texto que não pode sumir')
     await making.getByRole('button', { name: 'Comercial' }).click()
     await making.getByRole('button', { name: 'Criar agente' }).waitFor()
-    await expect(fits(owner)).resolves.toBeTruthy()
+    await fits(owner)
     await shot(owner, 'owner-new-agent-job-390')
     // Ana Ficticia is a person here: the server's refusal brings back the step that has the name.
     await making.getByRole('button', { name: 'Voltar' }).click()
@@ -597,7 +600,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.getByRole('button', { name: 'Reativar', exact: true }).click()
     await member.locator(`${FIELD}[placeholder="Mensagem pra Lia Nova"]`).waitFor()
     expect(new URL(member.url()).hash).toBe(dm)
-    expect(await fits(member)).toBe(true)
+    await fits(member)
 
     expect(ownerWatch.methods.has('setMyFold')).toBe(true)
     expect(memberWatch.methods.has('setMyFold')).toBe(false)
@@ -626,7 +629,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await expect.poll(() => member.locator(FIELD).inputValue()).toBe('')
     await member.getByText('Alguém aí?', { exact: true }).waitFor()
     expect(await member.locator('.side-panel--thread').count()).toBe(0)
-    expect(await fits(member)).toBe(true)
+    await fits(member)
     await shot(member, 'member-dm-off-390')
     await owner.goto(`${url()}/`)
     await owner.locator(FIELD).waitFor()

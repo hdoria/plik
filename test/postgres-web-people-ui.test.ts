@@ -18,6 +18,7 @@ import { PostgresPeople } from '../src/core/postgres/people'
 import { firstNavigation } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
+import { pastTheEdge } from './helpers/past-the-edge'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -165,8 +166,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
       // The sidebar's slide after a resize ends first (the season's lights keep going, so only transitions count).
       await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)))
       // Nothing pushes the page sideways, at any width.
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), name).toBe(true)
-      expect(await page.evaluate(() => [...document.querySelectorAll('.people-roles .table__row')].every((row) => row.getBoundingClientRect().right <= window.innerWidth + 1)), name).toBe(true)
+      expect(await pastTheEdge(page, { parts: '.people-roles .table__row' }), name).toStrictEqual([])
       if (!SHOTS) return
       await page.screenshot({ path: join(SHOTS, `${name}.png`) })
       // The page scrolls inside itself: its people and roles too.
