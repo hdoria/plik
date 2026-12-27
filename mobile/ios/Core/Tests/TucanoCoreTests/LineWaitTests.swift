@@ -155,6 +155,14 @@ struct LineWaitTests {
         #expect([wait.after(lasted: nil, closed: true), wait.after(lasted: nil, closed: false), wait.after(lasted: nil, closed: true)] == [1, 2, 4])
     }
 
+    @Test("cut short for who comes back, it still leaves a second between two tries, and the next ones go on growing")
+    func cutShort() {
+        var wait = LineWait()
+        #expect(waits(&wait, 4, lasted: nil, closed: false) == [1, 2, 4, 8])
+        #expect([0, 0.25, 1, 3_600].map { wait.cutShort(tried: $0) } == [1, 0.75, 0, 0])
+        #expect(wait.after(lasted: nil, closed: false) == 15)
+    }
+
     /// What the line waited and said, until it waited `times`.
     private func followed(_ times: Int, _ wait: LineWait = LineWait(), _ plan: @escaping @Sendable (Int) -> LinePlan) async throws -> (waits: [TimeInterval], heard: [String], tries: Int) {
         let server = try Planned(plan)
@@ -348,8 +356,8 @@ struct LineWaitTests {
         await link.stop()
     }
 
-    @Test("coming back to the app opens a line at once, and the wait starts over")
-    func comesBack() async throws {
+    @Test("a line that is changed for another opens at once, and the wait starts over")
+    func changed() async throws {
         let server = try Planned { _ in LinePlan(lasts: 0, hello: false) }
         defer { server.stop() }
         let asked = Asked(enough: 3)
@@ -378,6 +386,155 @@ struct LineWaitTests {
         #expect(took < .seconds(14)) // the attempt itself is given up after 15
         #expect(server.tries.count == 1)
         await link.stop()
+    }
+}
+
+@Suite("The person comes back to the app")
+struct ComesBackTests {
+    private static let down = LinePlan(lasts: 0, hello: false), silent = LinePlan(lasts: 60, answers: false), good = LinePlan(lasts: 60)
+
+    /// A line to a server that goes as planned, what came down it, and how long it waited each time.
+    private struct Phone {
+        let server: Planned, link: Link, said = Heard(), reading: Task<Void, Never>
+
+        /// `waited`: nil for waits that really take their time.
+        init(pin: String? = nil, waited: Asked? = nil, _ plan: @escaping @Sendable (Int) -> LinePlan) async throws {
+            server = try Planned(plan)
+            let origin = try await server.start()
+            if let waited { link = Link(origin: origin, token: "k", pin: pin, rest: { await waited.rest($0) }) } else { link = Link(origin: origin, token: "k", pin: pin) }
+            let incoming = await link.incoming(), said = said
+            reading = Task { for await i in incoming { await said.take(i) } }
+        }
+
+        func leave() async {
+            reading.cancel()
+            await link.stop()
+            server.stop()
+        }
+    }
+
+    private func until(_ done: () async -> Bool) async throws {
+        for _ in 0..<1500 where await !done() { try await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    private func pass(_ seconds: TimeInterval) async throws { try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+
+    @Test("with no line, the next try goes at once, also to a computer at home", arguments: [nil, String(repeating: "A", count: 43)])
+    func atOnce(pin: String?) async throws {
+        let waited = Asked(enough: 4)
+        let phone = try await Phone(pin: pin, waited: waited) { $0 < 5 ? Self.down : Self.good }
+        try await until { await waited.waits.count == 4 }
+        try await pass(1.1)
+        #expect(phone.server.tries.count == 4)
+        let back = Date()
+        #expect(await !phone.link.comeBack(away: 6)) // the state comes with the line
+        try await until { await phone.said.kinds.last == "hello" }
+        #expect(phone.server.tries.count == 5)
+        #expect(try #require(phone.server.tries.last).timeIntervalSince(back) < 1) // of a wait of 8 s
+        #expect(await phone.said.kinds == ["down", "down", "down", "down", "hello"])
+        await phone.leave()
+    }
+
+    @Test("a try that fails then waits as long as it would have")
+    func goesOnGrowing() async throws {
+        let waited = Asked(enough: 3)
+        let phone = try await Phone(waited: waited) { _ in Self.down }
+        for tries in 3...5 {
+            try await until { await waited.waits.count == tries }
+            try await pass(1.1)
+            _ = await phone.link.comeBack(away: 6)
+        }
+        try await until { await waited.waits.count == 6 }
+        #expect(await waited.waits == [1, 2, 4, 8, 15, 15])
+        #expect(phone.server.tries.count == 6)
+        await phone.leave()
+    }
+
+    @Test("again and again with the server down, one try each time, a second apart")
+    func aSecondApart() async throws {
+        let phone = try await Phone { _ in Self.down }
+        try await until { phone.server.tries.count == 3 } // the wait is of 4 s
+        for _ in 0..<25 {
+            _ = await phone.link.comeBack(away: 0.2)
+            try await pass(0.1)
+        }
+        let tries = phone.server.tries
+        let gaps = zip(tries, tries.dropFirst()).map { $1.timeIntervalSince($0) }
+        #expect(tries.count > 4)
+        #expect(gaps.allSatisfy { $0 > 0.9 })
+        await phone.leave()
+    }
+
+    @Test("several times in a row, one line")
+    func oneLine() async throws {
+        let waited = Asked(enough: 3)
+        let phone = try await Phone(waited: waited) { $0 < 4 ? Self.down : Self.good }
+        try await until { await waited.waits.count == 3 }
+        try await pass(1.1)
+        let link = phone.link
+        await withTaskGroup(of: Void.self) { group in
+            for away in [6, 6, 3_600] { group.addTask { _ = await link.comeBack(away: TimeInterval(away)) } }
+        }
+        try await until { await phone.said.kinds.last == "hello" }
+        try await pass(0.5)
+        #expect(phone.server.tries.count == 4)
+        #expect(await phone.said.kinds.filter { $0 == "hello" }.count == 1)
+        await phone.leave()
+    }
+
+    @Test("when the app was never out of sight, nothing is hurried")
+    func neverAway() async throws {
+        let waited = Asked(enough: 3)
+        let phone = try await Phone(waited: waited) { _ in Self.down }
+        try await until { await waited.waits.count == 3 }
+        try await pass(1.1)
+        for _ in 0..<20 { #expect(await !phone.link.comeBack(away: nil)) }
+        try await pass(0.5)
+        #expect(phone.server.tries.count == 3)
+        await phone.leave()
+    }
+
+    @Test("a try on its way is left alone, and one that the system froze is made again at once")
+    func frozen() async throws {
+        let phone = try await Phone { $0 == 1 ? Self.silent : Self.good }
+        try await until { phone.server.tries.count == 1 }
+        _ = await phone.link.comeBack(away: 3_600) // it began just now
+        try await pass(5.2)
+        _ = await phone.link.comeBack(away: nil)
+        _ = await phone.link.comeBack(away: 4) // frozen for four seconds at most
+        try await pass(0.5)
+        #expect(phone.server.tries.count == 1)
+        _ = await phone.link.comeBack(away: 3_600)
+        try await until { await phone.said.kinds.last == "hello" }
+        #expect(phone.server.tries.count == 2)
+        #expect(await phone.said.kinds == ["hello"]) // and nothing said that there was no connection
+        await phone.leave()
+    }
+
+    @Test("a key that the server refused waits its thirty seconds")
+    func refused() async throws {
+        let waited = Asked(enough: 1)
+        let phone = try await Phone(waited: waited) { _ in LinePlan(lasts: 0, status: 401) }
+        try await until { await waited.waits.count == 1 }
+        try await pass(1.1)
+        for away in [6, 3_600] { #expect(await !phone.link.comeBack(away: TimeInterval(away))) }
+        try await pass(0.5)
+        #expect(phone.server.tries.count == 1)
+        #expect(await waited.waits == [30])
+        await phone.leave()
+    }
+
+    @Test("with a line, the state is asked for on it, unless it is likely dead")
+    func withALine() async throws {
+        let phone = try await Phone { _ in Self.good }
+        try await until { await phone.link.quiet() < .infinity }
+        for away in [nil, 0.5, 5] { #expect(await phone.link.comeBack(away: away)) }
+        #expect(phone.server.tries.count == 1)
+        #expect(await !phone.link.comeBack(away: 5.1))
+        try await until { phone.server.tries.count == 2 }
+        #expect(phone.server.tries.count == 2)
+        await phone.leave()
+        #expect(await !phone.link.comeBack(away: 3_600)) // no one reads it any more
     }
 }
 

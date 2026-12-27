@@ -57,6 +57,10 @@ export class Link {
   /** Since when this line is good. Null: it said no hello yet. */
   private helloAt: number | null = null
   private readonly wait = new LineWait()
+  /** What goes on while there is no line. `refused`: the wait of a key the server no longer takes. */
+  private doing: 'opening' | 'waiting' | 'refused' = 'opening'
+  /** When the last try began, by the phone's date: the other clock stops while the phone sleeps. */
+  private triedAt = 0
   /** When a piece of a large answer last came down. Whatever else is asked comes behind it. */
   private movedAt = -Infinity
   /** When the server last said that this line's snapshot waits its turn there. */
@@ -128,6 +132,28 @@ export class Link {
   }
 
   /**
+   * The person came back to the app, and what it has may be old. True: the line is good, and the state can be asked for on
+   * it. False: the state comes with the next line. `away`: for how long the app was out of sight, in seconds; null when it
+   * never was (a system alert over it), and then nothing is hurried.
+   *
+   * A try that is on its way is left alone, unless the system may have frozen it: the time it spent with the app out of
+   * sight is at most its own age. A wait is cut short, but not the one of a key that the server refused: it did answer.
+   */
+  comeBack(away: number | null): boolean {
+    if (this.channel === null) return false
+    if (this.client !== null) {
+      if (!Link.stale(away ?? 0, this.quiet())) return true
+      this.reconnect()
+      return false
+    }
+    if (away === null) return false
+    const tried = (Date.now() - this.triedAt) / 1000
+    if (this.doing === 'waiting') this.openAgain(this.wait.cutShort(tried))
+    else if (this.doing === 'opening' && Link.stale(Math.min(away, tried), 0)) this.openAgain(0)
+    return false
+  }
+
+  /**
    * The server no longer has the line that a request named (410): a new one, after the wait of any line that ended. The
    * answer may come late, when that line has ended already and another is on its way.
    */
@@ -140,6 +166,7 @@ export class Link {
     if (this.channel === null) return
     this.stream?.abort()
     if (pause > 0) this.send(this.generation, { kind: 'down' })
+    this.doing = pause > 0 ? 'waiting' : 'opening'
     this.client = null
     this.failAll(new Link.Failure.Offline())
     this.generation += 1
@@ -200,6 +227,8 @@ export class Link {
       // Wi-Fi, asleep): said, so the app shows it, while this attempt goes on.
       const slow = this.home ? setTimeout(() => this.stillConnecting(g), 10_000) : null
       this.helloAt = null
+      this.doing = 'opening'
+      this.triedAt = Date.now()
       let signedOut = false
       let closed = false
       try {
@@ -218,6 +247,7 @@ export class Link {
       else if (pause > 0) this.send(g, { kind: 'down' })
       // Before the wait: no answer comes down a line that ended, and nothing goes on it any more.
       this.client = null
+      this.doing = signedOut ? 'refused' : 'waiting'
       this.failAll(new Link.Failure.Offline())
       if (pause > 0) await delay(pause * 1000, signal)
     }

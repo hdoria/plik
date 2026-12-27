@@ -24,6 +24,15 @@ export class LineWait {
     return this.last
   }
 
+  /**
+   * What is left of the wait, in seconds, once the person comes back to the app. `tried`: how long ago the last try began.
+   * Only this wait is cut short: the ones after it go on growing, so a server that is not there is not tried from the start
+   * each time.
+   */
+  cutShort(tried: number): number {
+    return Math.min(Math.max(LineWait.SHORTEST - tried, 0), LineWait.SHORTEST)
+  }
+
   /** For a line opened for another reason than the end of the last one. */
   startOver(): void {
     this.last = 0

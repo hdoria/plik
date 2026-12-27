@@ -33,6 +33,14 @@ describe('how long a line that ended waits', () => {
     const wait = new LineWait()
     expect([wait.after(null, true), wait.after(null, false), wait.after(null, true)]).toEqual([1, 2, 4])
   })
+
+  test('cut short for who comes back, it still leaves a second between two tries, and the next ones go on growing', () => {
+    const wait = new LineWait()
+    expect([1, 2, 3, 4].map(() => wait.after(null, false))).toEqual([1, 2, 4, 8])
+    expect([0, 0.4, 1, 3_600].map((tried) => wait.cutShort(tried))).toEqual([1, 0.6, 0, 0])
+    expect(wait.cutShort(-3_600)).toBe(1) // the phone's date was set back
+    expect(wait.after(null, false)).toBe(15)
+  })
 })
 
 /** How the next lines go: how long after opening each ends, and how. `null`: it says no hello. */
@@ -262,7 +270,7 @@ describe('the line on the clock', () => {
     await call
   })
 
-  test('coming back to the app opens a line at once, whatever the wait was', async () => {
+  test('a line that is changed for another opens at once, and the wait starts over', async () => {
     const { server, link } = opened(() => ({ lasts: 0, hello: false }))
     await pass(20)
     const before = server.tries.length
@@ -271,6 +279,151 @@ describe('the line on the clock', () => {
     expect(server.tries).toHaveLength(before + 1)
     await pass(1)
     expect(server.tries).toHaveLength(before + 2) // and the wait started over
+  })
+
+  describe('the person comes back to the app', () => {
+    const down = { lasts: 0, hello: false }
+    const silent = { lasts: 0, answers: false }
+    const good = { lasts: 3600 }
+    /** The phone sleeps: its date goes on, and nothing else does. */
+    const asleep = (s: number) => vi.setSystemTime(Date.now() + s * 1000)
+
+    test('with no line, the next try goes at once', async () => {
+      const { server, link, heard } = opened((n) => (n < 5 ? down : good))
+      await pass(9) // tried at 0, 1, 3 and 7 s: the wait is of 8 s
+      expect(server.tries).toHaveLength(4)
+      const back = seconds()
+      expect(link.comeBack(6)).toBe(false) // the state comes with the line
+      await pass(0.01)
+      expect(server.tries.slice(4)).toEqual([back])
+      expect(heard).toEqual(['down', 'down', 'down', 'down', 'hello'])
+    })
+
+    test('a try that fails then waits as long as it would have, and a line that lasts puts the wait back', async () => {
+      const { server, link } = opened((n) => (n === 6 ? { lasts: 20 } : down))
+      await pass(9)
+      link.comeBack(6)
+      await pass(14.9)
+      expect(server.tries).toHaveLength(5)
+      await pass(0.2)
+      expect(server.tries).toHaveLength(6)
+      await pass(21)
+      expect(gaps(server).slice(4)).toEqual([15, 21]) // it fell after 20 s, and one more
+    })
+
+    test('again and again with the server down, one try each time, a second apart, and no wait starts over', async () => {
+      const { server, link } = opened(() => down)
+      await pass(9)
+      for (let i = 0; i < 20; i++) {
+        link.comeBack(0.2)
+        await pass(0.2)
+      }
+      expect(gaps(server)).toEqual([1, 2, 4, 2, 1, 1, 1, 1]) // twenty times back, in four seconds
+      await pass(14.5)
+      expect(server.tries).toHaveLength(9)
+      await pass(1)
+      expect(server.tries).toHaveLength(10)
+    })
+
+    test('several times in a row, one line', async () => {
+      const { server, link, heard } = opened((n) => (n < 5 ? down : good))
+      await pass(9)
+      for (const away of [6, 6, 3_600]) link.comeBack(away)
+      await pass(10)
+      expect(server.tries).toHaveLength(5)
+      expect(heard.filter((kind) => kind === 'hello')).toHaveLength(1)
+    })
+
+    test('when the app was never out of sight, nothing is hurried', async () => {
+      const { server, link } = opened(() => down)
+      await pass(9)
+      for (let i = 0; i < 20; i++) link.comeBack(null)
+      await pass(5.9)
+      expect(server.tries).toHaveLength(4)
+      await pass(0.2)
+      expect(server.tries).toHaveLength(5)
+    })
+
+    test('a try on its way is left alone, however long the app was away before it', async () => {
+      const { server, link } = opened(() => silent)
+      await pass(4)
+      link.comeBack(3_600) // it began four seconds ago
+      await pass(8)
+      link.comeBack(null)
+      link.comeBack(4) // twelve seconds old, and frozen for four at most
+      await pass(2.9)
+      expect(server.tries).toHaveLength(1)
+      await pass(1.2) // given up after 15 s, as ever, and tried again a second later
+      expect(server.tries).toHaveLength(2)
+    })
+
+    test('a try that the system froze is made again at once', async () => {
+      const { server, link, heard } = opened((n) => (n === 1 ? silent : good))
+      await pass(2)
+      asleep(600)
+      link.comeBack(600)
+      await pass(0.01)
+      expect(server.tries).toHaveLength(2)
+      expect(heard).toEqual(['hello']) // and nothing said that there was no connection
+    })
+
+    test('a try that the system froze, and gave up as the phone woke, is made again at once too', async () => {
+      const { server, link } = opened((n) => (n === 1 ? silent : good))
+      asleep(600)
+      await pass(15) // its time was over as the app came back
+      link.comeBack(600)
+      await pass(0.01)
+      expect(server.tries).toHaveLength(2)
+    })
+
+    test('a key that the server refused waits its thirty seconds', async () => {
+      const { server, link, heard } = opened(() => ({ lasts: 0, status: 401 }))
+      await pass(10)
+      for (const away of [6, 3_600]) expect(link.comeBack(away)).toBe(false)
+      await pass(19.9)
+      expect(server.tries).toHaveLength(1)
+      await pass(0.2)
+      expect(server.tries).toHaveLength(2)
+      expect(heard).toEqual(['signed-out', 'signed-out'])
+    })
+
+    test('a computer at home is tried at once too', async () => {
+      const { server, link, heard } = opened((n) => (n < 5 ? down : good), 'A'.repeat(43))
+      await pass(9)
+      link.comeBack(6)
+      await pass(0.01)
+      expect(server.tries).toHaveLength(5)
+      expect(heard.at(-1)).toBe('hello')
+    })
+
+    test('with a line, the state is asked for on it, unless it is likely dead', async () => {
+      const { server, link } = opened(() => good)
+      await pass(1)
+      for (const away of [null, 0.5, 5]) expect(link.comeBack(away)).toBe(true)
+      expect(server.tries).toHaveLength(1)
+      expect(link.comeBack(5.1)).toBe(false)
+      await pass(0.01)
+      expect(server.tries).toHaveLength(2)
+      await pass(25.1)
+      expect(link.comeBack(null)).toBe(false) // quiet for longer than the server's beat
+      await pass(0.01)
+      expect(server.tries).toHaveLength(3)
+    })
+
+    test('what was asked during the wait goes once, on the line it opened', async () => {
+      const { server, link } = opened((n) => (n < 5 ? down : good))
+      await pass(9)
+      const call = failure(link.call('sendMessage', { text: 'hi' }))
+      await pass(1)
+      link.comeBack(6)
+      await pass(1)
+      expect(server.asked).toEqual([['c5', 'sendMessage']])
+      link.stop()
+      await call
+      expect(link.comeBack(3_600)).toBe(false)
+      await pass(60)
+      expect(server.tries).toHaveLength(5) // no one reads it any more
+    })
   })
 
   test('a computer at home that does not answer is said after ten seconds, while the attempt goes on', async () => {
