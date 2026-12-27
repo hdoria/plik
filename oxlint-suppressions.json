@@ -36306,7 +36306,7 @@
       "count": 1
     },
     "no-promise-executor-return": {
-      "count": 3
+      "count": 2
     },
     "promise/param-names": {
       "count": 3
@@ -36327,7 +36327,7 @@
       "count": 2
     },
     "typescript/strict-void-return": {
-      "count": 3
+      "count": 2
     },
     "unicorn/import-style": {
       "count": 1
