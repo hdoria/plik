@@ -9,7 +9,7 @@ const { names, phone } = vi.hoisted(() => ({
   phone: { store: {} as Record<string, unknown> },
 }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
-vi.mock('react-native', () => ({ ...names('Modal', 'Pressable', 'ScrollView', 'Text', 'View'), Platform: { select: () => '' }, useWindowDimensions: () => ({ width: 400 }) }))
+vi.mock('react-native', () => ({ ...names('Modal', 'Pressable', 'ScrollView', 'Text', 'View'), useWindowDimensions: () => ({ width: 400 }) }))
 vi.mock('../../app/Store', () => ({
   Refusal: class extends Error {
     constructor(readonly why: string) { super(why) }
@@ -21,7 +21,7 @@ vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: (
 vi.mock('../../ui/Scaffolds', () => names('Confirm'))
 vi.mock('../RoutineSources', () => names('RoutineSources'))
 vi.mock('../TeamKit', () => ({
-  ...names('FormButton', 'FormColumn', 'FormError', 'FormField', 'FormPicker', 'FormRow', 'FormSection', 'FormSheet', 'FormToggle', 'SegmentedTrack'),
+  ...names('FormButton', 'FormColumn', 'FormError', 'FormField', 'FormPicker', 'FormRow', 'FormSection', 'FormSheet', 'FormToggle'),
   rememberHaptics: () => ({ selection: () => {}, success: () => {} }),
 }))
 
@@ -36,7 +36,7 @@ beforeEach(() => {
   sent = []
   done = vi.fn<() => void>()
   const store = {
-    team: [{ id: 'a', name: 'Ana' }], conversations: [{ id: 'c', name: 'sales', isChannel: true, members: ['a'] }], connectors: [], routines: [] as Routine[],
+    team: [{ id: 'a', name: 'Ana' }], conversations: [{ id: 'c', name: 'sales', isChannel: true, members: ['a'] }], routines: [] as Routine[],
     conversation: () => ({ isChannel: true }), agent: () => ({ id: 'a' }), dm: async () => 'dm', serves: () => false,
     launch: (work: () => Promise<unknown>) => void work(),
     request: async (_: string, { routine }: { routine: Record<string, Json> }) => {
@@ -86,4 +86,33 @@ test('the question before deleting one has the name it has now, not the one bein
   phone.store.routines = []
   expect(asked()).toBe('Apagar Morning?')
   expect(name().value).toBe('Evening')
+})
+
+test('one is asked for at set times, with nothing else to choose from, and so is one that has them', () => {
+  for (const existing of [null, Routine.decode({ id: 'r', name: 'Morning', agentId: 'a', schedule: { days: [1], time: '09:00' } })]) {
+    clearScreen()
+    const drawn = onScreen(h(RoutineEditor, { existing, onDismiss: done }))
+    expect(drawn.filter((p) => p.type === 'Pressable')).toHaveLength(7)
+    expect(drawn.filter((p) => p.type === 'FormPicker').map((p) => p.props.title)).toEqual(['Quem faz', 'Onde posta'])
+  }
+})
+
+test.each([
+  ['waits for something new', { kind: 'poll', connectorId: 'gh', tool: 'issues', args: { state: 'open' }, everyMinutes: 15, seen: ['1'] }],
+  ['is called by a service', { kind: 'webhook', token: 'k' }],
+  ['waits for a quiet conversation', { kind: 'quiet', minutes: 30 }],
+])('one that %s opens without the times, and changing it keeps what starts it', async (_, trigger) => {
+  const existing = Routine.decode({ id: 'r', name: 'Issues', agentId: 'a', conversationId: 'c', prompt: 'Sum up', enabled: true, schedule: { days: [], time: '' }, trigger })
+  const screen = () => onScreen(h(RoutineEditor, { existing, onDismiss: done }))
+  screen()
+  const drawn = screen()
+  expect(drawn.some((p) => p.type === 'Text' && String(p.props.children).startsWith('Este agendamento avançado será mantido.'))).toBe(true)
+  expect(drawn.filter((p) => p.type === 'Pressable')).toEqual([])
+  type(0, 'New issues')
+  const save = screen().find((p) => p.type === 'FormSheet')!.props as unknown as { confirmEnabled: boolean; onConfirm: () => void }
+  expect(save.confirmEnabled).toBe(true)
+  save.onConfirm()
+  await settled()
+  expect(sent).toEqual([{ id: 'r', name: 'New issues', agentId: 'a', conversationId: 'c', prompt: 'Sum up', enabled: true, schedule: { days: [], time: '' }, trigger }])
+  expect(done).toHaveBeenCalledTimes(1)
 })

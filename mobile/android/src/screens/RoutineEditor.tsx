@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Modal, Platform, Pressable, ScrollView, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Modal, Pressable, ScrollView, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { Refusal, useStore } from '../app/Store';
 import { deepEqual, type Routine } from '../core/Models';
 import { RoutineClock } from '../core/RoutineClock';
@@ -18,13 +18,12 @@ import {
   FormSection,
   FormSheet,
   FormToggle,
-  SegmentedTrack,
   rememberHaptics,
 } from './TeamKit';
 
 /**
  * A routine, made or changed: who does it, where it posts, what it's asked, and when: at set
- * times, or when something new shows up in a connector. (RoutineEditor)
+ * times. One that something else starts keeps what starts it. (RoutineEditor)
  */
 export function RoutineEditor({ existing, onDismiss }: { existing: Routine | null; onDismiss: () => void }) {
   const store = useStore();
@@ -36,23 +35,18 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
   const [place, setPlace] = useState(newRoutine.place);
   const [prompt, setPrompt] = useState(newRoutine.prompt);
   const [enabled, setEnabled] = useState(newRoutine.enabled);
-  const [whenKind, setWhenKind] = useState(newRoutine.whenKind);
   const [time, setTime] = useState(newRoutine.time);
   const partial = useRef<ServerClock | null>(null);
   const saving = useRef(false);
   const [days, setDays] = useState(newRoutine.days);
   const [once, setOnce] = useState(newRoutine.once);
-  const [connectorId, setConnectorId] = useState(newRoutine.connectorId);
-  const [tool, setTool] = useState(newRoutine.tool);
-  const [args, setArgs] = useState(newRoutine.args);
-  const [every, setEvery] = useState(newRoutine.every);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [start, setStart] = useState<RoutineFields | null>(null); // as it opened, to know what changed
   const [pickingTime, setPickingTime] = useState(false);
 
-  const fields = (): RoutineFields => ({ name, agentId, place, prompt, whenKind, connectorId, tool, args, enabled, once, time, days, every });
+  const fields = (): RoutineFields => ({ name, agentId, place, prompt, enabled, once, time, days });
 
   // The channels the chosen agent is in: a routine posts only where its agent is.
   const channels = store.conversations.filter((c) => c.isChannel && c.members.includes(agentId)).sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
@@ -65,7 +59,6 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
     const f = form.opened(store.team[0]?.id, isChannel, store.routines);
     setName(f.name); setAgentId(f.agentId); setPlace(f.place); setPrompt(f.prompt); setEnabled(f.enabled);
     setTime(f.time); setDays(f.days); setOnce(f.once);
-    setWhenKind(f.whenKind); setConnectorId(f.connectorId); setTool(f.tool); setEvery(f.every); setArgs(f.args);
     setStart(f);
   }, []);
 
@@ -86,7 +79,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
           if (conversation == null) throw new Refusal(t('Não consegui abrir a conversa com esse agente.'));
         }
         const clock = partial.current ?? form.clock(store.routines);
-        const moved = form.moved(await store.request('saveRoutine', form.params(f, conversation, clock)), f, clock);
+        const moved = form.moved(await store.request('saveRoutine', form.params(f, conversation, clock)), clock);
         if (moved != null) {
           partial.current = moved;
           await store.request('saveRoutine', form.params(f, conversation, moved));
@@ -104,7 +97,6 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
     });
   };
 
-  const connector = store.connectors.find((c) => c.id === connectorId);
   return (
     <>
       <FormSheet
@@ -141,89 +133,40 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
           {preserveSchedule ? <FormSection header={t('Quando')}>
             <Text style={[body(15),{color:T.text2}]}>{t('Este agendamento avançado será mantido. Para alterar os horários, abra o Tucano completo.')}</Text>
             {existing?.nextAt != null && <Text style={[body(15),{color:T.text}]}>{new Date(existing.nextAt).toLocaleString(L10n.locale)}</Text>}
-          </FormSection> : <View style={{ gap: 10 }}>
-            <FormSection header={t('Quando')} background="transparent">
-              <SegmentedTrack
-                titles={[t('Em horários'), t('Quando algo acontecer')]}
-                selected={whenKind === 'time' ? 0 : 1}
-                onSelect={(i: number) => setWhenKind(i === 0 ? 'time' : 'poll')}
-              />
-            </FormSection>
-            <FormSection footer={whenKind === 'poll' ? t('O Tucano olha o conector de tempos em tempos; cada item novo vira um pedido pro agente.') : null}>
-              {whenKind === 'time' ? (
-                <>
-                  <FormRow onClick={() => setPickingTime(true)}>
-                    <Text style={[body(16), { color: T.text, flex: 1 }]}>{t('Hora')}</Text>
-                    <Text style={[body(16, 'medium'), { color: T.text, backgroundColor: T.chip, borderRadius: 999, overflow: 'hidden', paddingHorizontal: 12, paddingVertical: 6 }]}>
-                      {clock(time)}
-                    </Text>
-                  </FormRow>
-                  <View style={{ alignSelf: 'stretch', paddingVertical: 8, flexDirection: 'row', gap: 6 }}>
-                    {[0, 1, 2, 3, 4, 5, 6].map((d) => {
-                      const on = days.has(d);
-                      return (
-                        <Pressable
-                          key={d}
-                          onPress={() => {
-                            haptics.selection();
-                            setDays((s) => { const n = new Set(s); if (on) n.delete(d); else n.add(d); return n; });
-                          }}
-                          accessibilityRole="checkbox"
-                          accessibilityState={{ checked: on, selected: on }}
-                          style={{ flex: 1, minHeight: 36, borderRadius: 999, overflow: 'hidden', backgroundColor: on ? T.accent : T.bg, alignItems: 'center', justifyContent: 'center' }}
-                        >
-                          <Text style={[body(15, 'semibold'), { color: on ? '#ffffff' : T.text2 }]}>{dayName(d)}</Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                  <FormToggle title={t('Só uma vez')} checked={once} onChange={setOnce} />
-                  {enabled && days.size > 0 && <View style={{gap: 5, paddingVertical: 10}}>
-                    <Text style={[body(15,'semibold'), {color:T.text}]}>{t('Previsão no horário local')}</Text>
-                    {RoutineClock.upcoming(days, time, once).map(date => (
-                      <Text key={date.getTime()} style={[body(14), {color:T.text2}]}>{date.toLocaleString(L10n.locale, {weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</Text>
-                    ))}
-                  </View>}
-                </>
-              ) : (
-                <>
-                  <FormPicker
-                    title={t('Conector')}
-                    selected={connectorId}
-                    options={[['', t('Escolha')] as [string, string], ...store.connectors.map((c): [string, string] => [c.id, c.name])]}
-                    onSelect={setConnectorId}
-                  />
-                  {connector != null ? (
-                    <FormPicker
-                      title={t('Ferramenta de leitura')}
-                      selected={tool}
-                      options={[['', t('Escolha')] as [string, string], ...connector.tools.filter((x) => x.cls === 'read' && x.enabled).map((x): [string, string] => [x.name, x.name])]}
-                      onSelect={setTool}
-                    />
-                  ) : null}
-                  <FormPicker
-                    title={t('Olhar a cada')}
-                    selected={String(every)}
-                    options={[1, 5, 15, 60].map((n): [string, string] => [String(n), n === 60 ? t('1 hora') : t('%lld min', n)])}
-                    onSelect={(v: string) => setEvery(parseInt(v, 10))}
-                  />
-                  <View style={{ paddingVertical: 8, gap: 4 }}>
-                    <Text style={[body(12), { color: T.text3 }]}>{t('Filtro (JSON)')}</Text>
-                    <FormField
-                      value={args}
-                      onValueChange={setArgs}
-                      placeholder={'{"label": "agente"}'}
-                      singleLine={false}
-                      style={{ ...body(15), fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }) }}
-                      capitalization="none"
-                      autoCorrect={false}
-                    />
-                    {RoutineForm.args(args) == null ? <Text style={[body(12), { color: T.danger }]}>{t('JSON inválido: use um objeto, ex.: {"state": "Todo"}')}</Text> : null}
-                  </View>
-                </>
-              )}
-            </FormSection>
-          </View>}
+          </FormSection> : <FormSection header={t('Quando')}>
+            <FormRow onClick={() => setPickingTime(true)}>
+              <Text style={[body(16), { color: T.text, flex: 1 }]}>{t('Hora')}</Text>
+              <Text style={[body(16, 'medium'), { color: T.text, backgroundColor: T.chip, borderRadius: 999, overflow: 'hidden', paddingHorizontal: 12, paddingVertical: 6 }]}>
+                {clock(time)}
+              </Text>
+            </FormRow>
+            <View style={{ alignSelf: 'stretch', paddingVertical: 8, flexDirection: 'row', gap: 6 }}>
+              {[0, 1, 2, 3, 4, 5, 6].map((d) => {
+                const on = days.has(d);
+                return (
+                  <Pressable
+                    key={d}
+                    onPress={() => {
+                      haptics.selection();
+                      setDays((s) => { const n = new Set(s); if (on) n.delete(d); else n.add(d); return n; });
+                    }}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: on, selected: on }}
+                    style={{ flex: 1, minHeight: 36, borderRadius: 999, overflow: 'hidden', backgroundColor: on ? T.accent : T.bg, alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Text style={[body(15, 'semibold'), { color: on ? '#ffffff' : T.text2 }]}>{dayName(d)}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <FormToggle title={t('Só uma vez')} checked={once} onChange={setOnce} />
+            {enabled && days.size > 0 && <View style={{gap: 5, paddingVertical: 10}}>
+              <Text style={[body(15,'semibold'), {color:T.text}]}>{t('Previsão no horário local')}</Text>
+              {RoutineClock.upcoming(days, time, once).map(date => (
+                <Text key={date.getTime()} style={[body(14), {color:T.text2}]}>{date.toLocaleString(L10n.locale, {weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</Text>
+              ))}
+            </View>}
+          </FormSection>}
           {existing != null ? <RoutineSources key={existing.id} routine={existing} /> : null}
           <FormSection>
             <FormToggle title={t('Ligada')} checked={enabled} onChange={setEnabled} />

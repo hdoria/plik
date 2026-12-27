@@ -3,7 +3,7 @@ import TucanoCore
 import UIKit
 
 /// A routine, made or changed: who does it, where it posts, what it's asked, and when:
-/// at set times, or when something new shows up in a connector.
+/// at set times. One that something else starts keeps what starts it.
 struct RoutineEditor: View {
     var existing: Routine?
     @Environment(Store.self) private var store
@@ -45,58 +45,30 @@ struct RoutineEditor: View {
                         if let at = existing?.nextAt { Text(Date(timeIntervalSince1970: at / 1000).formatted()) }
                     }
                 } else {
-                    Section {
-                        Picker("Quando", selection: $fields.when) {
-                            Text("Em horários").tag(RoutineFields.When.time)
-                            Text("Quando algo acontecer").tag(RoutineFields.When.poll)
-                        }
-                        .pickerStyle(.segmented)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
-                        if fields.when == .time {
-                            DatePicker("Hora", selection: time, displayedComponents: .hourAndMinute)
-                            HStack(spacing: 6) {
-                                ForEach(0..<7, id: \.self) { d in
-                                    let on = fields.days.contains(d)
-                                    Text(dayNames[d]).font(.subheadline.weight(.semibold))
-                                        .frame(maxWidth: .infinity, minHeight: 36)
-                                        .foregroundStyle(on ? .white : Theme.text2)
-                                        .background(on ? Theme.accent : Theme.bg, in: Circle())
-                                        .onTapGesture {
-                                            UISelectionFeedbackGenerator().selectionChanged()
-                                            if on { fields.days.remove(d) } else { fields.days.insert(d) }
-                                        }
-                                }
-                            }
-                            Toggle("Só uma vez", isOn: $fields.once)
-                            if fields.enabled && !fields.days.isEmpty {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text("Previsão no horário local").font(.subheadline.weight(.semibold))
-                                    ForEach(RoutineClock.upcoming(days: fields.days, minutes: fields.time, once: fields.once), id: \.self) { date in
-                                        Text(date.formatted(.dateTime.weekday().day().month().hour().minute()))
+                    Section("Quando") {
+                        DatePicker("Hora", selection: time, displayedComponents: .hourAndMinute)
+                        HStack(spacing: 6) {
+                            ForEach(0..<7, id: \.self) { d in
+                                let on = fields.days.contains(d)
+                                Text(dayNames[d]).font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity, minHeight: 36)
+                                    .foregroundStyle(on ? .white : Theme.text2)
+                                    .background(on ? Theme.accent : Theme.bg, in: Circle())
+                                    .onTapGesture {
+                                        UISelectionFeedbackGenerator().selectionChanged()
+                                        if on { fields.days.remove(d) } else { fields.days.insert(d) }
                                     }
-                                }.font(.callout).foregroundStyle(Theme.text2)
-                            }
-                        } else {
-                            Picker("Conector", selection: $fields.connectorId) {
-                                Text("Escolha").tag("")
-                                ForEach(store.connectors) { c in Text(c.name).tag(c.id) }
-                            }
-                            if let c = store.connectors.first(where: { $0.id == fields.connectorId }) {
-                                Picker("Ferramenta de leitura", selection: $fields.tool) {
-                                    Text("Escolha").tag("")
-                                    ForEach(c.tools.filter { $0.cls == "read" && $0.enabled }) { t in Text(t.name).tag(t.name) }
-                                }
-                            }
-                            Picker("Olhar a cada", selection: $fields.every) { ForEach([1, 5, 15, 60], id: \.self) { Text($0 == 60 ? "1 hora" : "\($0) min").tag($0) } }
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Filtro (JSON)").font(.caption).foregroundStyle(Theme.text3)
-                                TextField("{\"label\": \"agente\"}", text: $fields.args, axis: .vertical).font(.system(.callout, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()
-                                if RoutineForm.args(fields.args) == nil { Text("JSON inválido: use um objeto, ex.: {\"state\": \"Todo\"}").font(.caption).foregroundStyle(Theme.danger) }
                             }
                         }
-                    } header: { Text("Quando") } footer: {
-                        if fields.when == .poll { Text("O Tucano olha o conector de tempos em tempos; cada item novo vira um pedido pro agente.") }
+                        Toggle("Só uma vez", isOn: $fields.once)
+                        if fields.enabled && !fields.days.isEmpty {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("Previsão no horário local").font(.subheadline.weight(.semibold))
+                                ForEach(RoutineClock.upcoming(days: fields.days, minutes: fields.time, once: fields.once), id: \.self) { date in
+                                    Text(date.formatted(.dateTime.weekday().day().month().hour().minute()))
+                                }
+                            }.font(.callout).foregroundStyle(Theme.text2)
+                        }
                     }
                 }
                 RoutineSourcesSection(shelf: sources)
@@ -158,7 +130,7 @@ struct RoutineEditor: View {
             guard let conversation else { throw Refusal(String(localized: "Não consegui abrir a conversa com esse agente.")) }
             let clock = partial ?? form.clock(store.routines)
             let answer = try await store.request(.saveRoutine(form.routine(f, in: conversation, by: clock)))
-            if let moved = form.moved(answer, f, by: clock) {
+            if let moved = form.moved(answer, by: clock) {
                 partial = moved
                 try await store.request(.saveRoutine(form.routine(f, in: conversation, by: moved)))
             }
