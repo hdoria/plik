@@ -16,11 +16,11 @@ if (process.getuid?.() !== uid) {
   throw new Error("Still another user");
 }
 
-empty("/tmp", uid);
-empty("/dev/shm", uid);
+empty(Buffer.from("/tmp"), uid);
+empty(Buffer.from("/dev/shm"), uid);
 if (uid === USER) {
   const files = Buffer.from(FILES);
-  empty(path.dirname(FILES), uid, path.basename(FILES));
+  empty(Buffer.from(path.dirname(FILES)), uid, path.basename(FILES));
   const it = lstatSync(FILES, { throwIfNoEntry: false });
   // Not a way to somewhere else.
   if (it !== undefined && !it.isDirectory()) {

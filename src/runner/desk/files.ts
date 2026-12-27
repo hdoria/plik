@@ -2,7 +2,9 @@
 // pasta guardada"). Names are bytes: one that is no text has to go too, and it
 // is a program that may have made it.
 import {
+  accessSync,
   chmodSync,
+  constants,
   lstatSync,
   readdirSync,
   rmdirSync,
@@ -12,13 +14,21 @@ import {
 const SLASH = Buffer.from("/");
 const DOT = ".".codePointAt(0);
 
-const within = (folder: Buffer): { at: Buffer; name: Buffer }[] => {
-  // One its owner had shut, which would stop whoever empties it.
-  chmodSync(folder, 0o700);
-  return readdirSync(folder, { encoding: "buffer" }).map((name) => ({
+interface One {
+  at: Buffer;
+  name: Buffer;
+}
+
+const inside = (folder: Buffer): One[] =>
+  readdirSync(folder, { encoding: "buffer" }).map((name) => ({
     at: Buffer.concat([folder, SLASH, name]),
     name,
   }));
+
+// Of a folder of one's own, also one that was shut to stop whoever empties it.
+const within = (folder: Buffer): One[] => {
+  chmodSync(folder, 0o700);
+  return inside(folder);
 };
 
 // Whatever it is, and never what a link leads to.
@@ -49,13 +59,30 @@ export function keepFiles(folder: Buffer): void {
   }
 }
 
-// What that user left in a folder that isn't only theirs.
-export function empty(folder: string, uid: number, but?: string): void {
-  const names = readdirSync(folder, { encoding: "buffer" });
-  for (const name of names) {
-    const at = Buffer.concat([Buffer.from(folder), SLASH, name]);
-    if (name.toString() !== but && lstatSync(at).uid === uid) {
+const canRead = (folder: Buffer): boolean => {
+  try {
+    accessSync(folder, constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// What that user left in a folder others may write in too, and in those that
+// others made there. Whoever made one can take away what is in it, and not what
+// is in a folder of somebody else's there.
+export function empty(folder: Buffer, uid: number, but?: string): void {
+  const isOwn = lstatSync(folder).uid === uid;
+  const all = isOwn ? within(folder) : inside(folder);
+  for (const { at, name } of all) {
+    const it = lstatSync(at);
+    if (name.toString() === but) {
+      continue;
+    }
+    if (it.uid === uid) {
       remove(at);
+    } else if (it.isDirectory() && canRead(at)) {
+      empty(at, uid);
     }
   }
 }

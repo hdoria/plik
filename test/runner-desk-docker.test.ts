@@ -138,6 +138,9 @@ const namespaces = (...o: string[]): unknown => {
   );
   return isRecord(found) && found.namespaces;
 };
+// When the container last started: each environment has its own.
+const since = (): string =>
+  must(["inspect", "--format", "{{.State.StartedAt}}", DESK]);
 // Nothing says when a window that is there takes the keyboard.
 const settles = async (): Promise<void> => {
   // oxlint-disable-next-line promise/avoid-new -- a short wait
@@ -188,6 +191,13 @@ const does = {
   hands: async (what) => await asked("hands", what),
   screen: async (what) => await asked("screen", what),
   close: async () => { lines.clear(); await box.close(env); },
+  // In the middle of passing on.
+  leave: async ({ turn }) => {
+    const passed = box.pass(env, turn, true).catch(() => {});
+    await new Promise((r) => setTimeout(r, 500));
+    await box.close(env);
+    await passed;
+  },
 };
 for await (const said of createInterface({ input: process.stdin })) {
   const [what, how] = JSON.parse(said);
@@ -389,6 +399,9 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
       "true"
     );
 
+    // Shut, which would keep whoever empties them out.
+    asUser(`fs.mkdirSync("/tmp/.X11-unix/own/shut", { recursive: true });
+      fs.chmodSync("/tmp/.X11-unix/own", 0); fs.chmodSync("/work", 0o500);`);
     // What another program would read by itself, or be led by.
     asUser(`const at = "${FILES}/";
       fs.mkdirSync(at + ".fonts"); fs.writeFileSync(at + ".fonts/x.ttf", "x");
@@ -471,6 +484,24 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
       expect(run(loader, at, "--version")).not.toBe(0);
     }
   }, 180_000);
+
+  it("starts nothing again once it is on its way out", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    await link.starts(1, EDITOR);
+    await shows("mousepad");
+    await link.types(1, "Not saved");
+    const before = since();
+    // It waits for the program, and goes on to a new screen once that is gone.
+    const { error } = await link.ask("leave", { turn: 2 });
+    expect(error).toBeUndefined();
+    // By then it would be there, had nothing ended it.
+    await settles();
+    const up = onScreen("pidof", "Xvfb", "icewm");
+    // Else it is another one, and this said nothing.
+    expect(since()).toBe(before);
+    expect(up).toBe("");
+  }, 60_000);
 
   it("leaves nothing with the kernel, and says so where namespaces are open", async () => {
     await opened();

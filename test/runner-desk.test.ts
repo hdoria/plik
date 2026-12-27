@@ -19,7 +19,12 @@ import { duplexPair } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { openDoors } from "../src/runner/closed.ts";
-import { ACT_LIMITS, askingOf, wordsOf } from "../src/runner/desk/acts.ts";
+import {
+  ACT_LIMITS,
+  askingOf,
+  LET_GO,
+  wordsOf,
+} from "../src/runner/desk/acts.ts";
 import { empty, keepFiles, remove } from "../src/runner/desk/files.ts";
 import { linesOf } from "../src/runner/desk/lines.ts";
 import { PASSING, Turns } from "../src/runner/desk/passing.ts";
@@ -263,6 +268,12 @@ describe("what a hand may do", () => {
     expect(words(act)).toBeUndefined();
   });
 
+  it("ends with every button and held key let go", () => {
+    expect(LET_GO).toBe(
+      "mouseup 1 mouseup 2 mouseup 3 keyup alt keyup ctrl keyup shift"
+    );
+  });
+
   it("never carries a text as it came, and says it in parts", () => {
     const text = "key exec sh -c ls; ".repeat(4);
     const said = words({ do: "type", text }) ?? [];
@@ -404,9 +415,12 @@ describe("what one use leaves in the folder of files", () => {
     writeFileSync(path.join(folder, "one", "shut", "x"), "x");
     writeFileSync(path.join(folder, "but"), "kept");
     chmodSync(path.join(folder, "one", "shut"), 0o000);
-    empty(folder, Number(process.getuid?.()), "but");
+    const at = Buffer.from(folder);
+    chmodSync(folder, 0o000);
+    empty(at, Number(process.getuid?.()), "but");
     expect(readdirSync(folder)).toStrictEqual(["but"]);
-    empty(folder, -1);
+    // Somebody else's stays.
+    empty(at, -1);
     expect(readdirSync(folder)).toStrictEqual(["but"]);
   });
 });
@@ -454,6 +468,23 @@ describe("the hands' line", () => {
     await asks({ do: "press", turn: 1, ...place });
     await hangsUp();
     expect(released).toStrictEqual([1]);
+  });
+
+  it("lets go of one button when another was let go before", async () => {
+    const { asks, hangsUp, released } = handsLine({ turn: 1 });
+    await asks({ do: "press", turn: 1, ...place });
+    await asks({ button: "right", do: "press", turn: 1, ...place });
+    await asks({ button: "right", do: "release", turn: 1, ...place });
+    await hangsUp();
+    expect(released).toStrictEqual([1]);
+  });
+
+  it("has nothing to let go of once it did", async () => {
+    const { asks, hangsUp, released } = handsLine({ turn: 1 });
+    await asks({ do: "press", turn: 1, ...place });
+    await asks({ do: "release", turn: 1, ...place });
+    await hangsUp();
+    expect(released).toStrictEqual([]);
   });
 
   it("lets go of nothing the next turn holds down", async () => {

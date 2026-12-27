@@ -87,8 +87,9 @@ const screenOf =
 const handsOf =
   (desktop: Desktop, turns: Pick<Turns, "is">): Line =>
   async (link) => {
-    // The turn that holds a button down by this line.
-    let holds: number | undefined;
+    // The buttons held down by this line, and the turn that does.
+    const holds = new Set<string>();
+    let holder: number | undefined;
     try {
       await each(link, async (asked) => {
         const asking = askingOf(asked);
@@ -99,9 +100,13 @@ const handsOf =
         const { act, turn } = asking;
         const goes = (): boolean => turns.is(turn);
         if (goes() && act.do === "press") {
-          holds = turn;
+          if (holder !== turn) {
+            holds.clear();
+          }
+          holder = turn;
+          holds.add(act.button);
         } else if (goes() && act.do === "release") {
-          holds = undefined;
+          holds.delete(act.button);
         }
         try {
           const isDone = await desktop.do(wordsOf(act), goes);
@@ -113,8 +118,8 @@ const handsOf =
     } finally {
       // Whoever held it is gone. What an earlier turn held was let go when the
       // desktop passed on, and what is held now is somebody else's.
-      const held = holds;
-      if (held !== undefined) {
+      const held = holder;
+      if (held !== undefined && holds.size > 0) {
         await desktop.release(() => turns.is(held));
       }
     }

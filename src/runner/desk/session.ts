@@ -123,7 +123,8 @@ const ask = async (): Promise<void> => {
 };
 
 const tidy = async (): Promise<void> => {
-  for (const uid of [SCREEN, USER]) {
+  // The user's first: they may have left something in a folder of the screen's.
+  for (const uid of [USER, SCREEN]) {
     // oxlint-disable-next-line no-await-in-loop -- one user after the other
     await did(process.execPath, [`${HERE}/tidy.ts`, String(uid)], {
       env: {},
