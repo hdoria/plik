@@ -16259,7 +16259,7 @@
       "count": 2
     },
     "curly": {
-      "count": 59
+      "count": 58
     },
     "import/consistent-type-specifier-style": {
       "count": 5
@@ -16280,10 +16280,10 @@
       "count": 1
     },
     "typescript/no-non-null-assertion": {
-      "count": 5
+      "count": 3
     },
     "typescript/no-unnecessary-type-assertion": {
-      "count": 3
+      "count": 1
     },
     "typescript/prefer-nullish-coalescing": {
       "count": 2

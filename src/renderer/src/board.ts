@@ -10,7 +10,6 @@ import { canContinue } from '../../shared/run-progress'
 import { doingNowText } from '../../shared/step-view'
 import { isNextSteps, questionsOf } from '../../shared/questions'
 import { shortTitle } from '../../shared/titles'
-import { mineIn } from './components/waiting'
 
 export type Column = 'doing' | 'you' | 'done' | 'stuck'
 export type CardState =
@@ -84,7 +83,6 @@ export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
   const team = new Map(agents.filter(isTeam).map((a) => [a.id, a]))
   const byId = new Map<string, Message>()
   for (const list of Object.values(messages)) for (const m of list) byId.set(m.id, m)
-  const mine = mineIn(inbox)
   const askOf = ({ id, run }: Message): BoardCard['ask'] => {
     if (run?.status === 'waiting_input') {
       return inbox.questions.find((q) => q.id === id)
@@ -206,8 +204,10 @@ export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
   const out: BoardCard[] = []
   const start = dayStart(now)
   for (const draft of cards.values()) {
-    // A reply that waits on me goes on asking with a newer one at work there: someone wrote to the agent, a part came back.
-    const last = draft.replies.find((m) => askOf(m) !== undefined) ?? draft.replies.at(-1)
+    // A reply that waits on me goes on asking whatever came after it there: someone wrote to the agent, a part came back.
+    const waits = draft.replies.find((m) => askOf(m) !== undefined)
+    const ask = waits && askOf(waits)
+    const last = waits ?? draft.replies.at(-1)
     const run = last?.run
     const d = draft.delegation
     const kids = parts.get(draft.id) ?? []
@@ -218,14 +218,12 @@ export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
     let column: Column = 'doing'
     let state: CardState = 'working'
     let waitingOn: string | undefined
-    if (d && d.state !== 'open') [column, state] = d.state === 'done' ? ['done', 'done'] : d.state === 'failed' ? ['stuck', 'failed'] : ['done', 'stopped']
+    if (ask) [column, state] = ['you', run?.status === 'waiting_approval' ? 'approval' : 'question']
+    else if (d && d.state !== 'open') [column, state] = d.state === 'done' ? ['done', 'done'] : d.state === 'failed' ? ['stuck', 'failed'] : ['done', 'stopped']
     else if (!run || run.status === 'working') state = 'working'
-    else if (run.status === 'waiting_approval') {
-      if (mine(last!)) [column, state] = ['you', 'approval']
-      else [state, waitingOn] = ['other', L('ui.board.waitingForApproval')]
-    } else if (run.status === 'waiting_input') {
-      if (mine(last!)) [column, state] = ['you', 'question']
-      else if (d?.asking === last!.id) [state, waitingOn] = ['asked-up', team.get(d.from)?.name ?? '']
+    else if (run.status === 'waiting_approval') [state, waitingOn] = ['other', L('ui.board.waitingForApproval')]
+    else if (run.status === 'waiting_input') {
+      if (d?.asking === last!.id) [state, waitingOn] = ['asked-up', team.get(d.from)?.name ?? '']
       else [state, waitingOn] = ['other', run.askedTo ? name(run.askedTo) : L('ui.board.answer')]
     } else if (openKids.length) state = 'parts'
     else if (run.status === 'done') [column, state] = ['done', 'done']
@@ -234,7 +232,6 @@ export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
     else [column, state] = ['stuck', 'failed']
     const resting = column === 'done' || column === 'stuck'
     const endedAt = resting ? (d?.endedAt ?? run?.endedAt ?? last?.at ?? draft.at) : undefined
-    const ask = last && column === 'you' ? askOf(last) : undefined
     if (resting && endedAt! < start) continue
     // A reply that said nothing and did nothing (an answer to its team's question, a hand-off alone) isn't work to show.
     if (column === 'done' && !d && draft.replies.every((r) => !r.text.trim() && !r.run?.steps.length) && !kids.length) continue
