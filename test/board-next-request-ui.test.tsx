@@ -157,8 +157,10 @@ let slow: Gate | undefined;
 const told = vi.fn<(method: Method, id: string, answer?: unknown) => void>();
 
 const inboxNow = (): Inbox => ({ approvals, questions });
+const approvalOf = (reply: string): Approval | undefined =>
+  approvals.find((a) => a.messageId === reply);
 const status = (id: string): NonNullable<Message["run"]>["status"] => {
-  if (approvals.some((a) => a.id === id)) {
+  if (approvalOf(id) !== undefined) {
     return "waiting_approval";
   }
   return questions.some((q) => q.id === id) ? "waiting_input" : "working";
@@ -182,7 +184,7 @@ const part = (
     conversationId: "dm",
     id,
     run: {
-      approvalId: id,
+      approvalId: approvalOf(id)?.id ?? id,
       handed: `part-${name}`,
       replyTo: `q-${name}`,
       status: status(id),
@@ -220,10 +222,11 @@ const tellReply = (id: string): void => {
   emit({ message: messages.find((m) => m.id === id)!, type: "message" });
 };
 const settle = (id: string): void => {
+  const reply = approvals.find((a) => a.id === id)?.messageId ?? id;
   approvals = approvals.filter((a) => a.id !== id);
   questions = questions.filter((q) => q.id !== id);
   tellInbox();
-  tellReply(id);
+  tellReply(reply);
 };
 
 type Answers = {
@@ -395,12 +398,15 @@ const open = async (asks: Asks): Promise<void> => {
 // Another reply asks while the page is open.
 const askToo = async (asks: Asks): Promise<void> => {
   await change(() => {
-    const more = [...(asks.approvals ?? []), ...(asks.questions ?? [])];
+    const replies = [
+      ...(asks.approvals ?? []).map((a) => a.messageId),
+      ...(asks.questions ?? []).map((q) => q.id),
+    ];
     approvals = [...(asks.approvals ?? []), ...approvals];
     questions = [...(asks.questions ?? []), ...questions];
     tellInbox();
-    for (const { id } of more) {
-      tellReply(id);
+    for (const reply of replies) {
+      tellReply(reply);
     }
   });
 };
@@ -622,7 +628,7 @@ const REPLIES = PLACES.flatMap((place) => [
 ]);
 // The reply whose request is read there.
 const askedAt = (place: string): string | undefined =>
-  /(?:Because of|Which day for) (?<reply>one|two|three)/u.exec(
+  /(?:Because of|Which day for) (?:ask-)?(?<reply>one|two|three)/u.exec(
     document.querySelector(place)?.textContent ?? ""
   )?.groups?.reply;
 describe.each(REPLIES)("The request on $what, of $of", (place) => {
@@ -664,6 +670,18 @@ describe.each(REPLIES)("The request on $what, of $of", (place) => {
     expect(asking()).toBe("one");
   });
 
+  it("is approved by its own id, which is not the one of the reply", async () => {
+    const [older, newer] = IDS.map((id, i) =>
+      approval(`ask-${id}`, { createdAt: i, messageId: id })
+    );
+    await place.show({ approvals: [newer!] });
+    await askToo({ approvals: [older!] });
+    expect(asking()).toBe("two");
+    await place.answer();
+    expect(answered()).toStrictEqual(["ask-two"]);
+    expect(asking()).toBe("one");
+  });
+
   it("gives its place to the next once someone else answers it", async () => {
     await place.show({ approvals: [approval("two", { createdAt: 1 })] });
     await askToo({ approvals: [approval("one", { createdAt: 2 })] });
@@ -688,26 +706,29 @@ describe.each(REPLIES)("The request on $what, of $of", (place) => {
   });
 });
 
-// The second part has two replies that wait, and the card asks for the first part.
-describe("The request of a part that is not the one the card asks for", () => {
-  beforeEach(async () => {
-    parts = { one: ["one"], two: ["two", "three"] };
-    await board({
-      approvals: [
-        approval("one", { createdAt: 1 }),
-        approval("three", { createdAt: 3 }),
-      ],
-    });
+// The card asks for the first part, and the second one waits too, for "three".
+const showParts = async (of: Parts): Promise<void> => {
+  parts = of;
+  await board({
+    approvals: [
+      approval("one", { createdAt: 1 }),
+      approval("three", { createdAt: 3 }),
+    ],
   });
-
+};
+// The second part by itself, from the story of the task.
+const openPart = async (of: Parts): Promise<void> => {
+  await showParts(of);
+  await click(card());
+  await click(
+    [...document.querySelectorAll(".bd-story button")].find((b) =>
+      b.textContent.includes("Do two")
+    )
+  );
+};
+describe("The request of a part that is not the one the card asks for", () => {
   it("stays while the part is open by itself", async () => {
-    await click(card());
-    // From the story of the task.
-    await click(
-      [...document.querySelectorAll(".bd-story button")].find((b) =>
-        b.textContent.includes("Do two")
-      )
-    );
+    await openPart({ one: ["one"], two: ["two", "three"] });
     await askToo({ approvals: [approval("two", { createdAt: 2 })] });
     expect(askedAt(".bd-side .bd-box")).toBe("three");
     expect(askedAt(".bd-ask")).toBe("one");
@@ -716,7 +737,21 @@ describe("The request of a part that is not the one the card asks for", () => {
     expect(askedAt(".bd-side .bd-box")).toBe("two");
   });
 
+  it("is the next of the card while the part is open by itself", async () => {
+    await openPart({ one: ["one", "two"], two: ["three"] });
+    await askToo({ approvals: [approval("two", { createdAt: 2 })] });
+    await change(() => {
+      settle("one");
+    });
+    expect(askedAt(".bd-side .bd-box")).toBe("three");
+    expect(askedAt(".bd-ask")).toBe("three");
+    await click(button(approve()));
+    expect(answered()).toStrictEqual(["three"]);
+    expect(askedAt(".bd-ask")).toBe("two");
+  });
+
   it("is what was asked first when nobody has read any of them", async () => {
+    await showParts({ one: ["one"], two: ["two", "three"] });
     await askToo({ approvals: [approval("two", { createdAt: 2 })] });
     expect(askedAt(".bd-ask")).toBe("one");
     await click(card().querySelector(".bd-btn.go")!);

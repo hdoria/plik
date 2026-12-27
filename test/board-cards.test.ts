@@ -235,6 +235,13 @@ describe('one task, one card', () => {
     expect(asked(tasksOf(parts(undefined, undefined), both))).toStrictEqual([undefined])
   })
 
+  it('asks next what a part open by itself shows, and only next', () => {
+    const cards = parts(approval('theo', NOW - 20 * MIN), approval('nina', NOW - 10 * MIN))
+    const nina = cards.find((c) => c.agentId === 'nina')
+    expect(asked(tasksOf(cards, [], nina))).toStrictEqual(['nina'])
+    expect(asked(tasksOf(cards, tasksOf(cards), nina))).toStrictEqual(['theo'])
+  })
+
   it('a part that asks again once answered waits its turn', () => {
     const page = tasksOf(parts(approval('theo', NOW - 20 * MIN), approval('nina', NOW - 10 * MIN)))
     expect(asked(page)).toStrictEqual(['theo'])

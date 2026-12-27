@@ -136,7 +136,7 @@ const useCards = (read: ReadCards, open: string | null): Cards => {
   }
   const part = page.tasks.some((t) => t.id === open) ? undefined : page.cards.find((c) => c.id === open)
   const cards = read([...page.tasks.flatMap((t) => t.asking ?? []), ...(part ? [part] : [])])
-  const next = { cards, read, tasks: tasksOf(cards, page.tasks) }
+  const next = { cards, read, tasks: tasksOf(cards, page.tasks, part) }
   setPage(next)
   return next
 }

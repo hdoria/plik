@@ -350,7 +350,8 @@ const crewState = (c: BoardCard): CrewState =>
 // With more than one part waiting on me, it asks what was asked first: what a part asks later waits its turn.
 // `before`: the tasks as the page shows them. What one of them asks stays while it waits on me, even if something
 // older comes to me meanwhile (a question someone else let pass): what I answer is what I read.
-export function tasksOf(cards: BoardCard[], before: BoardTask[] = []): BoardTask[] {
+// `opened`: a part open by itself beside the board. Its request is on the page too, so it's the next of its task.
+export function tasksOf(cards: BoardCard[], before: BoardTask[] = [], opened?: BoardCard): BoardTask[] {
   const shown = new Set(before.flatMap((t) => t.asking?.ask?.id ?? []))
   const byId = new Map(cards.map((c) => [c.id, c]))
   const out: BoardTask[] = []
@@ -364,7 +365,7 @@ export function tasksOf(cards: BoardCard[], before: BoardTask[] = []): BoardTask
     }
     walk(top, 0)
     const waiting = family.filter((c) => c.column === 'you').sort((a, b) => (a.ask?.createdAt ?? a.at) - (b.ask?.createdAt ?? b.at))
-    const asking = waiting.find((c) => c.ask !== undefined && shown.has(c.ask.id)) ?? waiting[0]
+    const asking = waiting.find((c) => c.ask !== undefined && shown.has(c.ask.id)) ?? waiting.find((c) => c.ask !== undefined && c.ask.id === opened?.ask?.id) ?? waiting[0]
     const best = new Map<string, CrewState>()
     for (const c of family) {
       // The one who split it and only waits on the parts isn't "on it": the parts' agents are.
