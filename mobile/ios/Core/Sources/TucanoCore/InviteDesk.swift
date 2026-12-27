@@ -20,6 +20,9 @@ public func refused(_ e: any Error) -> Bool {
     return (e as? any InviteFailure)?.offline == false && (e as? any CodedFailure)?.code != "failed"
 }
 
+/// Which refusal of the server's it is, by its code: its words change with the language.
+func refusedAs(_ e: any Error, _ code: String) -> Bool { refused(e) && (e as? any CodedFailure)?.code == code }
+
 /// The server's no because the invite isn't open: used, cancelled, or with another link by now.
 private func notOpen(_ e: any Error) -> Bool { refused(e) && (e as? any CodedFailure)?.code == "not-found" }
 
