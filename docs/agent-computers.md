@@ -10,6 +10,7 @@ The runner gives agents an isolated place to run code, convert files and work on
 | --- | --- | --- |
 | `link` | Checks the boxes, and asks the server what to do | The Compose project's own |
 | `code-1`, `code-2` | Run code, one environment each | None |
+| `desk-1` | Holds [a desktop](#the-desktop), only with the profile `desk`. Nothing uses it yet | None |
 | `out-1`, `out-2` | Take what the code of one box sends to the internet, only with [the profile `network`](#start-the-ways-out) | One of its own each |
 | `end-1`, `end-2` | End a way out when its environment ends, only with the same profile | None |
 
@@ -278,7 +279,7 @@ A [restored copy](postgres-restore.md#connecting-the-agents-computer-again) has 
 
 A step is a question with one answer. What goes on by itself, as the screen of [an agent's desktop](adr/0021-area-de-trabalho-dos-agentes.md) will, needs a line that stays open, with bytes both ways. The server asks for one with the step `attach`, and gets a stream.
 
-> Nothing uses one yet. No box of today has anything to have a line to, and each says so (`missing`).
+> Nothing uses one yet. Only [the desktop](#the-desktop) has something to have a line to: `screen` and `hands`. A box for code says `missing`.
 
 1. The server gives the link the step, with the environment and the name of what it wants a line to: lowercase letters, digits and hyphens, up to 32.
 2. The link asks the box. When the box says yes, its connection is the line from then on. When it says no, the link answers the step as it does any other.
@@ -290,7 +291,7 @@ What the two sides may count on:
 - **Whoever doesn't read holds back whoever writes.** About 1 MB may wait to be read in each direction, besides what the machines' own sockets hold. A line that is full doesn't hold back another, so what must arrive at once has a line of its own.
 - **An end and a cut are different.** When a side ends the line, all it wrote before arrives, however slow the line or whoever reads, and the other sees an end. The line is then over for both: what the other was still sending is lost. When the line breaks, it closes with no end. It never fails with an error, and says nothing of why.
 - **It ends with the server.** When the server stops, or dies, the line closes at once on both sides. The environment ends when the link hears from a server that knows nothing of it, or after 60 seconds with none. A machine that disappears without closing its connections is noticed in up to a minute.
-- **A cut takes nothing back.** What had already left may still reach the box, even once another line is open there. So whatever must not act late has to say so itself: each click and key of the box `desk` will carry the number of the turn it belongs to, and the box refuses one of a turn that is over.
+- **A cut takes nothing back.** What had already left may still reach the box, even once another line is open there. So whatever must not act late has to say so itself: each click and key of [the desktop](#the-desktop) carries the number of the turn it belongs to, and the box refuses one of a turn that is over.
 - **It never comes back by itself.** Whoever still wants it asks for another. That goes through the checks again.
 - **It is cut with the environment:** when the computer closes, when its time is over, when the runner's key is taken away, and when [someone may no longer use it](#who-may-use-it), which is checked every 5 seconds also with no step under way.
 - **A line that can't be had leaves the environment as it was,** unless the runner is away or the environment is gone.
@@ -303,12 +304,42 @@ What the two sides may count on:
 
 A link from an earlier version doesn't know the step. Build the images again from the server's version before anything uses it.
 
+## The desktop
+
+`desk-1` holds a screen with a few programs: files, documents, spreadsheets, slides, text, PDF and pictures. An agent and a person will use it in turns. The [decision](adr/0021-area-de-trabalho-dos-agentes.md) explains why, and what each part of it still needs.
+
+> Nothing in PopOS uses it yet, and no page mentions it. Start it only to try the box itself.
+
+```sh
+docker build --file docker/runner/Dockerfile --target desk --tag popos-runner-desk .
+docker compose --profile desk --file deploy/runner.yaml up --detach desk-1
+docker compose --file deploy/runner.yaml run --rm link node link.ts check
+```
+
+It is as closed as a box for code, and the same check looks at it. What is different:
+
+- **It runs a list of programs and nothing else.** There is no shell, no interpreter and no terminal its user can run, and nothing can be run from the folders it writes in. The image takes every other program from that user, and the check looks again in each box before it is used. A program that an update of the image brings keeps the box from being used until someone puts it on the list (`src/runner/desk/programs.ts`) or takes it out.
+- **Macros are off,** and whoever opens a document can't turn them on.
+- **The screen isn't the programs' own.** Another user has it, with the hands and the pictures. The programs can't stop it or read its files. They can do on the screen what any program can, such as reading what is typed in another window. So a program that a file took over sees the rest of that use, and nothing of the next one that starts empty.
+- **It has no network,** and no way out.
+
+Whoever uses it has a number, the turn, which only goes up. The server says who is next with the step `pass`, and whether the screen has to start empty. From that moment the box refuses the turn before. To start empty, in this order:
+
+1. The box asks the programs to close, as a person would, and waits up to 15 seconds. What refuses is ended, and what wasn't saved is lost.
+2. It ends everything that runs there, the screen too, and sees that none is left.
+3. It throws away what the programs wrote, all but the files in the person's folder (`/work/Files`).
+4. It starts the screen, the windows' frames and the bar again, as at the opening, and only then says that the turn may begin.
+
+When it can't confirm one of these, the box ends the environment, and nobody gets that screen.
+
+Everything is lost when the environment ends, the folder too. Nothing keeps it yet.
+
 ## Remove it
 
 **Remove** on the page ends the key and what is running there. Then stop the program on its machine:
 
 ```sh
-docker compose --profile network --file deploy/runner.yaml down --volumes
+docker compose --profile network --profile desk --file deploy/runner.yaml down --volumes
 ```
 
 ### Going back to a version without it
@@ -324,8 +355,11 @@ Set these in the environment of `docker compose`:
 | `POPOS_CODE_CPUS`   | `1`     | Processors of each box                      |
 | `POPOS_CODE_MEMORY` | `1g`    | Memory of each box, with the files it keeps |
 | `POPOS_CODE_DISK`   | `512m`  | Files in `/work`                            |
+| `POPOS_DESK_CPUS`   | `1`     | Processors of the desktop                   |
+| `POPOS_DESK_MEMORY` | `1536m` | Memory of the desktop, with its files       |
+| `POPOS_DESK_DISK`   | `512m`  | Files in the desktop's `/work`              |
 
-A box also has at most 256 processes. A command runs for at most 10 minutes and an environment lasts at most 30. A file going in or out has at most 32 MB. When the machine is busy, the boxes get the processor last.
+A box also has at most 256 processes. A command runs for at most 10 minutes and an environment lasts at most 30, or 12 hours on the desktop. A file going in or out has at most 32 MB. When the machine is busy, the boxes get the processor last.
 
 A way out has half a processor, 384 MB and at most 64 processes, and comes after the chat and the database too. What ends it has a quarter of a processor and 128 MB, and uses about 30 MB while it waits.
 
@@ -335,7 +369,7 @@ If the Docker daemon itself is killed (`kill -9`), Docker doesn't start the runn
 
 Docker starts a way out only if the `end` container beside it is already running, and doesn't try again if it isn't. That may happen when someone stops that container, or if Docker, as it starts, gets to the way out first. The box then goes on without the internet, and the link's log doesn't say `has a way out`, or ends with `lost its way out`. If it stays so for some minutes, start the runner again. That starts what is missing and leaves the rest as it is.
 
-Compose also reads `POPOS_RUNNER`, the project's name (`popos-runner`), and `POPOS_RUNNER_LINK_IMAGE` and `POPOS_RUNNER_CODE_IMAGE`, the two images (`popos-runner-link` and `popos-runner-code`).
+Compose also reads `POPOS_RUNNER`, the project's name (`popos-runner`), and `POPOS_RUNNER_LINK_IMAGE`, `POPOS_RUNNER_CODE_IMAGE` and `POPOS_RUNNER_DESK_IMAGE`, the images (`popos-runner-link`, `popos-runner-code` and `popos-runner-desk`).
 
 Don't change `security_opt` to a seccomp profile that allows more than Docker's own. The check sees that there is a filter, not what it lets through. On a machine without AppArmor, the check says so and accepts the box.
 
@@ -347,12 +381,16 @@ Don't change `security_opt` to a seccomp profile that allows more than Docker's 
 RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 ```
 
+`test/runner-desk-docker.test.ts` does it for [the desktop](#the-desktop), in CI on the same two kernels: it opens and saves a document by hand, hands the screen over with a program that refuses to close, looks for anything else its user could run, opens a document with a macro, fills the memory and ends the screen in the middle.
+
 ## Where the code is
 
 | File | What it does |
 | --- | --- |
-| `src/runner/box.ts` | Holds a box and runs what the link asks, as another user |
-| `src/runner/boxes.ts` | The link's side: `open`, `run`, `put`, `get`, `out`, `attach`, `close` |
+| `src/runner/holder.ts` | Holds any box: how it is opened, whose it is and how it ends |
+| `src/runner/box.ts` | A box for code: runs what the link asks, as another user |
+| `src/runner/desk/` | The desktop: its programs, the screen and the hands, and who has the turn |
+| `src/runner/boxes.ts` | The link's side: `open`, `run`, `put`, `get`, `out`, `attach`, `pass`, `close` |
 | `src/runner/serve.ts` | The link's side with the server |
 | `src/runner/live.ts`, `live-dial.ts` | A live line, and how the link calls the server with one |
 | `src/runner/way-out.ts` | The link's side of the network: asks the server, counts and sets the pace |

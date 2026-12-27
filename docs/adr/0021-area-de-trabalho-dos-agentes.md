@@ -55,7 +55,7 @@ A segunda resposta espera a vez, por ordem de chegada e por até 10 minutos. A c
 
 1. Quem estava usando para na hora e deixa de ver a tela, inclusive quem pediu a resposta que acabou.
 2. A internet que estava aberta fecha, seja da resposta ou da pessoa, e o elo confirma, como no ADR 0016. A página diz que está fechando a internet. Quando não havia internet aberta, não há o que esperar.
-3. Se a tela [deve começar vazia](#quando-a-tela-começa-vazia), tudo o que roda como o usuário da área é encerrado, e a área de transferência é esvaziada. Os programas têm até 15 segundos para fechar. Depois são encerrados à força, e o que não foi salvo se perde. **A caixa confirma que não sobrou nenhum.**
+3. Se a tela [deve começar vazia](#quando-a-tela-começa-vazia), tudo o que roda como o usuário da área é encerrado, e a área de transferência é esvaziada. Os programas têm até 15 segundos para fechar. Depois são encerrados à força, e o que não foi salvo se perde. **A caixa confirma que não sobrou nenhum**, joga fora o que eles deixaram e começa a sessão de novo, como na abertura: a tela, as molduras das janelas e a barra com os programas também são encerradas aqui. Ela só confirma este passo com a tela nova pronta.
 4. Só então a tela, as mãos e uma internet nova passam a quem vem depois. A internet de antes não vem junto. Uma saída nova só se abre [para quem tem direito a ela](#internet-e-contas-abertas-ao-mesmo-tempo).
 
 **Sem a confirmação do passo 2 ou do 3, a área fecha.** Ninguém recebe a tela no lugar.
