@@ -46,6 +46,7 @@ const LINK = `https://ana.example.com/?invite=${CODE}`
 const owner = { role: 'owner', permissions: ['invite_members'] }
 const inviter = { role: 'member', permissions: ['invite_members'] }
 const row = (id: string, more: Record<string, Json> = {}): Json => ({ id, role: 'member', name: 'Júlia', about: '', createdBy: 'p1', createdAt: 1, expiresAt: 2, expired: false, ...more })
+const team = (...names: string[]): Json => ({ people: names.map((name) => ({ id: `p-${name}`, name })) })
 const made = (id: string, code = CODE): Json => ({ id, code, expiresAt: 9 })
 const no = (offline: boolean, code: string | null = null) => new Refusal(offline ? 'Sem conexão' : 'Não pode', offline, code)
 
@@ -470,6 +471,7 @@ describe('the open invites', () => {
   beforeEach(() => {
     card()
     answers.openInvites = [row('A')]
+    answers.peopleAndRoles = team('Ana')
   })
 
   test('are read again at the news of them', async () => {
@@ -511,6 +513,15 @@ describe('the open invites', () => {
     confirm(await cancel())
     expect(texts(await shown())).toContain('Nenhum convite pendente.')
     expect(phone.store.problem).toBeNull()
+  })
+
+  test('cancelled with its answer lost, and someone came in by it: the person hears who', async () => {
+    answers.openInvites = [[row('A')], [row('A')], []] as unknown as Answer[]
+    answers.revokeInvite = no(true)
+    answers.peopleAndRoles = [team('Ana'), team('Ana', 'Rui', 'Lia')]
+    confirm(await cancel())
+    await shown()
+    expect(phone.store.problem).toBe('Este convite já não está aberto. Quem entrou depois que você pediu para cancelar: Rui, Lia.')
   })
 
   test('with the list lost too, it is a doubt', async () => {

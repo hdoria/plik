@@ -57,6 +57,7 @@ const REACHED: Record<string, string[]> = {
   ],
   'in the memories of an agent, which open with agentMemories': ['editAgentMemory', 'removeAgentMemory'],
   'in the first setup and the arrival, which the server itself opens': ['endArrival', 'putOffFirstSetup'],
+  'read beside the cancelling of an invite, which then only says less': ['peopleAndRoles'],
   'read with no button, and nothing is said when it is refused': ['listSkills', 'myAccess'],
 }
 
@@ -182,7 +183,7 @@ const GUESSED = /\bInviteRights\((?!\))|setOpened\((?!form\))|opened = (?!(?:rig
 
 /** What the iPhone's screens ask of the core, which has the tests: that they ask, and not that they draw it well. Android's are run (Invites.test.ts). */
 const WIRED: Record<string, RegExp> = {
-  'cancelling takes the invite back': /role: \.destructive\) \{ cancel\(i\) \}[\s\S]*func cancel\([^{]*\{\s+Task \{\s+do \{\s+switch try await desk\.revoke\(i\) \{\s+case \.gone: store\.problem = [^\n]*Nada foi cancelado[^\n]*\s+case \.closed: store\.problem = [^\n]*Este convite já não está aberto[^\n]*\s+case \.unsure: store\.problem = doubt\n/,
+  'cancelling takes the invite back': /role: \.destructive\) \{ cancel\(i\) \}[\s\S]*func cancel\([^{]*\{\s+Task \{\s+do \{\s+switch try await desk\.revoke\(i\) \{\s+case \.gone: store\.problem = [^\n]*Nada foi cancelado[^\n]*\s+case \.closed: store\.problem = [^\n]*Este convite já não está aberto[^\n]*\s+case \.unsure: store\.problem = doubt\s+case \.joined\(let names\): store\.problem = [^\n]*Quem entrou depois[^\n]*\\\(names\.joined\(separator: ", "\)\)[^\n]*\n/,
   'cancelling or turning off with no way to know how it ended is said as a doubt': /var doubt: String \{ String\(localized: "Não deu para saber se deu certo\. Confira a lista antes de tentar de novo\."\) \}/,
   'what the person sees is asked': /let scoped = draft\.asksAccess\(opened\)[\s\S]*if scoped \{ access\(/,
   'the address is asked of whoever invites, and the no about it stays beside it': /asksEmail: store\.serves\("myEmail"\)[\s\S]*field\("E-mail", \\\.email[\s\S]*if let emailError \{ Text\(verbatim: emailError\)[\s\S]*if aboutEmail\(error\) \{ emailError = words\(error\) \}/,

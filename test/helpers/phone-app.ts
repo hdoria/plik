@@ -447,7 +447,9 @@ export interface PhoneInviteDesk {
     here: { agents: never[]; channels: never[]; teams: readonly object[] }
   ) => Promise<PhoneMadeInvite | null>;
   read: () => Promise<void>;
-  revoke: (invite: PhoneInvite) => Promise<string | null>;
+  revoke: (
+    invite: PhoneInvite
+  ) => Promise<string | { joined: readonly string[] } | null>;
 }
 
 /** The link that lets several people in, as the phone reads it. */
