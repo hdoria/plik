@@ -1,13 +1,19 @@
 import type { Page } from "playwright";
 
+// Where Chromium goes when a page doesn't come. It tells of the loss before it
+// gets there, and on its way it stops any page asked for meanwhile.
+const ERROR_PAGE = "chrome-error://chromewebdata/";
+const ERROR_PAGE_MS = 10_000;
+
 // Only the first GET on a fresh page. Reloads and the app's recovery are
 // part of what the tests measure.
 export const firstNavigation = async (
-  page: Pick<Page, "goto">,
-  url: string
+  page: Pick<Page, "goto" | "waitForURL">,
+  url: string,
+  options?: Parameters<Page["goto"]>[1]
 ): Promise<void> => {
   try {
-    await page.goto(url);
+    await page.goto(url, options);
   } catch (error) {
     if (!(
       error instanceof Error &&
@@ -15,6 +21,14 @@ export const firstNavigation = async (
     )) {
       throw error;
     }
-    await page.goto(url);
+    try {
+      await page.waitForURL(ERROR_PAGE, { timeout: ERROR_PAGE_MS });
+    } catch (error_) {
+      throw new Error(
+        "net::ERR_NETWORK_CHANGED on the first navigation, and then Chromium's error page didn't come",
+        { cause: error_ }
+      );
+    }
+    await page.goto(url, options);
   }
 };

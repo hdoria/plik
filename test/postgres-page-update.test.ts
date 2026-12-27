@@ -276,7 +276,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         cut.clear();
         return await page.goto(url);
       };
-      await firstNavigation({ goto }, `http://127.0.0.1:${port}`);
+      const waitForURL = page.waitForURL.bind(page);
+      await firstNavigation({ goto, waitForURL }, `http://127.0.0.1:${port}`);
       return page;
     };
 

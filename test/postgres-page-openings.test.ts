@@ -1,0 +1,177 @@
+// What the browser tests forgive when the network loses something as a page
+// opens (test/helpers/first-navigation.ts and page-errors.ts), in Chromium:
+// only a real browser says when its error page comes, and what fails without a
+// file. No database: it has this name to run where Chromium is installed
+// (.github/workflows/postgres-proof.yml).
+import { existsSync } from "node:fs";
+import { createServer } from "node:http";
+
+import { chromium } from "playwright";
+import type { Browser, Page } from "playwright";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
+
+import { firstNavigation } from "./helpers/first-navigation";
+import { pageErrors } from "./helpers/page-errors";
+
+// Chromium's own address for a network that changed: it says the same of it,
+// and goes to the same error page, as when it happens on the way to a server.
+const NETWORK_CHANGED = "chrome://network-error/-21";
+
+const BRIDGE = "window.bridge = true;";
+// What the server sends as the bridge, and whether the page loads again, by load.
+let bridge = (_load: number): string => BRIDGE;
+let reloads = (_load: number): boolean => false;
+let loads = 0;
+
+const server = createServer((req, res) => {
+  if (req.url === "/bridge.js") {
+    res.writeHead(200, { "content-type": "text/javascript" });
+    res.end(bridge(loads));
+    return;
+  }
+  if (req.url !== "/") {
+    res.writeHead(404).end();
+    return;
+  }
+  loads += 1;
+  res.writeHead(200, {
+    "cache-control": "no-store",
+    "content-type": "text/html",
+  });
+  res.end(
+    `<h1>Load ${String(loads)}</h1>
+    <script>addEventListener("load", () => { if (${String(reloads(loads))}) location.reload(); });</script>
+    <script src="/bridge.js"></script>
+    <script>if (!window.bridge) throw new Error("No bridge");</script>`
+  );
+});
+
+let origin = "";
+let browser: Browser;
+let page: Page;
+
+const shows = async (load: number): Promise<void> => {
+  await page.getByRole("heading", { name: `Load ${String(load)}` }).waitFor();
+};
+// The bridge lost by the network in the first loads.
+const loseBridge = async (times: number): Promise<void> => {
+  await page.route(
+    "**/bridge.js",
+    async (route) => {
+      await route.abort("connectionreset");
+    },
+    { times }
+  );
+};
+// A page whose first tries, as many as said, the network loses.
+const losing = (times: number): Parameters<typeof firstNavigation>[0] => {
+  let left = times;
+  return {
+    goto: async (url, options) => {
+      const isLost = left > 0;
+      left -= 1;
+      return await page.goto(isLost ? NETWORK_CHANGED : url, options);
+    },
+    waitForURL: page.waitForURL.bind(page),
+  };
+};
+
+describe.skipIf(!existsSync(chromium.executablePath()))(
+  "a page that the network lost something of as it opened",
+  // Opening a browser can take longer than vitest's 5 s.
+  { timeout: 30_000 },
+  () => {
+    beforeAll(async () => {
+      await new Promise<void>((resolve) => {
+        server.listen(0, "127.0.0.1", resolve);
+      });
+      const at = server.address();
+      origin =
+        at === null || typeof at === "string"
+          ? ""
+          : `http://127.0.0.1:${String(at.port)}/`;
+      browser = await chromium.launch({ headless: true });
+    }, 60_000);
+
+    beforeEach(async () => {
+      bridge = () => BRIDGE;
+      reloads = () => false;
+      loads = 0;
+      page = await browser.newPage();
+      page.setDefaultTimeout(20_000);
+    });
+
+    afterEach(async () => {
+      await page.close();
+    });
+
+    afterAll(async () => {
+      await browser.close();
+      server.closeAllConnections();
+      await new Promise((resolve) => {
+        server.close(resolve);
+      });
+    });
+
+    it("opens on the second try, which the browser's error page doesn't stop", async () => {
+      await firstNavigation(losing(1), origin);
+      await shows(1);
+      expect(page.url()).toBe(origin);
+    });
+
+    it("isn't tried a third time", async () => {
+      await expect(firstNavigation(losing(2), origin)).rejects.toThrow(
+        "page.goto: net::ERR_NETWORK_CHANGED at "
+      );
+      expect(loads).toBe(0);
+    });
+
+    it("leaves out the errors of the loads without their script, once another took their place", async () => {
+      reloads = (load) => load < 3;
+      const errors = pageErrors(page);
+      await loseBridge(2);
+      await page.goto(origin);
+      await shows(3);
+      expect(errors()).toStrictEqual([]);
+    });
+
+    it("keeps the same error when nothing was lost, though the page loads again", async () => {
+      bridge = (load) => (load === 1 ? "" : BRIDGE);
+      reloads = (load) => load === 1;
+      const errors = pageErrors(page);
+      await page.goto(origin);
+      await shows(2);
+      expect(errors()).toStrictEqual(["No bridge"]);
+    });
+
+    it("keeps the errors of the load that stays, though it lost its script", async () => {
+      const errors = pageErrors(page);
+      await loseBridge(1);
+      await page.goto(origin);
+      await shows(1);
+      // Another address within the page isn't another load.
+      await page.goto(`${origin}#/people`);
+      expect(errors()).toStrictEqual(["No bridge"]);
+    });
+
+    it("keeps the errors of the load after the one that lost its script", async () => {
+      bridge = () => "";
+      reloads = (load) => load === 1;
+      const errors = pageErrors(page);
+      await loseBridge(1);
+      await page.goto(origin);
+      await shows(2);
+      // Its script comes after its title.
+      await page.waitForLoadState();
+      expect(errors()).toStrictEqual(["No bridge"]);
+    });
+  }
+);
