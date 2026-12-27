@@ -17429,7 +17429,7 @@
       "count": 5
     },
     "curly": {
-      "count": 37
+      "count": 36
     },
     "eqeqeq": {
       "count": 1
@@ -17453,7 +17453,7 @@
       "count": 6
     },
     "no-promise-executor-return": {
-      "count": 2
+      "count": 1
     },
     "no-sequences": {
       "count": 3
@@ -17474,7 +17474,7 @@
       "count": 2
     },
     "promise/avoid-new": {
-      "count": 2
+      "count": 1
     },
     "promise/catch-or-return": {
       "count": 2
@@ -17504,10 +17504,10 @@
       "count": 2
     },
     "typescript/consistent-type-definitions": {
-      "count": 2
+      "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 51
+      "count": 50
     },
     "typescript/no-meaningless-void-operator": {
       "count": 2
@@ -17528,13 +17528,13 @@
       "count": 1
     },
     "typescript/promise-function-async": {
-      "count": 5
+      "count": 4
     },
     "typescript/strict-boolean-expressions": {
       "count": 45
     },
     "typescript/strict-void-return": {
-      "count": 6
+      "count": 5
     },
     "unicorn/catch-error-name": {
       "count": 4
@@ -17543,9 +17543,6 @@
       "count": 1
     },
     "unicorn/escape-case": {
-      "count": 1
-    },
-    "unicorn/no-array-for-each": {
       "count": 1
     },
     "unicorn/no-array-sort": {

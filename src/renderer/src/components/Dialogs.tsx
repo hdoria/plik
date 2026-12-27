@@ -23,7 +23,11 @@ import { onPostgres, serves } from '../served'
 import { useChoice, useNextKeeper, usePeopleChoice, useSwitch, useText } from '../channel-choice'
 import { call } from '../rpc'
 import { radioKeys } from '../radio-keys'
+import { answerQuestion, confirmDialog, onQuestion, questionNow } from '../confirm'
+import type { Ask } from '../confirm'
 import type { MessageHit, Person } from '../../../shared/types'
+
+export { confirmDialog } from '../confirm'
 
 const message = (e: unknown): string => (e instanceof Error ? e.message.replace(/^Error invoking.*?: /, '') : String(e))
 
@@ -37,34 +41,9 @@ export function Dialogs(): ReactNode {
   )
 }
 
-// ---------- asking before something is deleted, archived or removed ----------
-// confirmDialog({ title, body, confirm, danger }) opens a small window over the app and
-// resolves true when the person clicks the confirm button (named with the verb and the
-// thing: “Excluir #lancamento”), false on Cancelar, Esc or a click outside. danger is for
-// what can't be undone: red button, and Cancelar holds the focus so Enter doesn't destroy.
-// typeToConfirm: what has to be typed before the confirm button works (an agent's name, for a deletion for good).
-type Ask = { title: string; body?: string; confirm: string; danger?: boolean; typeToConfirm?: string; id: number; resolve: (ok: boolean) => void }
-let asking: Ask | null = null
-let asked = 0
-const askListeners = new Set<() => void>()
-const setAsking = (a: Ask | null): void => {
-  asking = a
-  askListeners.forEach((l) => l())
-}
-
-export function confirmDialog(o: { title: string; body?: string; confirm: string; danger?: boolean; typeToConfirm?: string }): Promise<boolean> {
-  asking?.resolve(false)
-  return new Promise((resolve) => setAsking({ ...o, id: (asked += 1), resolve }))
-}
-
+// ---------- asking before something is deleted, archived or removed (confirm.ts) ----------
 function ConfirmHost(): ReactNode {
-  const ask = useSyncExternalStore(
-    (l) => {
-      askListeners.add(l)
-      return () => askListeners.delete(l)
-    },
-    () => asking
-  )
+  const ask = useSyncExternalStore(onQuestion, questionNow)
   if (!ask) return null
   // Each one is another window, also with the same title: what was typed in one doesn't confirm the next, nor does the
   // Enter still held down since it answered the one before.
@@ -74,11 +53,7 @@ function ConfirmHost(): ReactNode {
 function ConfirmBody({ ask }: { ask: Ask }): ReactNode {
   const [typed, setTyped] = useState('')
   const blocked = !!ask.typeToConfirm && typed.trim().toLowerCase() !== ask.typeToConfirm.trim().toLowerCase()
-  const answer = (ok: boolean): void => {
-    if (asking !== ask) return
-    setAsking(null)
-    ask.resolve(ok)
-  }
+  const answer = (ok: boolean): void => answerQuestion(ask, ok)
   // The window closes on this very key and gives the focus back: without preventDefault the same Enter would press the
   // button that opened it, and ask again.
   const enter = (e: KeyEvent): void => {
