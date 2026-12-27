@@ -212,7 +212,7 @@ export class PostgresChat {
 
   // A page further back, a thread whole and the message search, in what the person reads now
   // (src/core/postgres/history.ts). They change nothing, so they don't wait for the conversation's turn.
-  olderMessages(who: Pick<Person, 'id'>, p: { conversationId: string; before: number; through?: string }): Promise<{ messages: Message[]; since: number }> {
+  olderMessages(who: Pick<Person, 'id'>, p: { conversationId: string; before: number; through?: string; reopening?: boolean }): Promise<{ messages: Message[]; since: number; far?: true }> {
     return olderMessages(this.pool, who, p)
   }
 

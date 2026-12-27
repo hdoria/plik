@@ -18,6 +18,7 @@ import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { foldText } from '../../shared/fold-text'
 import { L } from '../../shared/lang'
+import { REOPEN_MOST } from '../../shared/reading-places'
 import type { Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
 import { snippetOf } from '../message-snippet'
 import { attachmentAt, attachmentData, withAttachments } from './attachment-store'
@@ -50,11 +51,19 @@ export interface Reader {
   limit: number
 }
 
+// How many replies these messages have, counted up to `most`.
+async function repliesTo(c: PoolClient, ids: string[], most: number): Promise<number> {
+  const { rows } = await c.query<{ replies: number }>('SELECT count(*)::int AS replies FROM (SELECT 1 FROM messages WHERE thread_id = ANY($1) LIMIT $2) r', [ids, most])
+  return rows[0]?.replies ?? 0
+}
+
 // A page further back in a conversation the person reads: the PAGE messages outside threads before `before`,
 // with any others of the oldest one's millisecond (all of them back to `through`'s, when it is a message of
 // this conversation, from its thread's first one), with their replies. `since`: from when it's whole now, 0
-// once all of it is or past the history limit.
-export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversationId: string; before: number; through?: string }): Promise<{ messages: Message[]; since: number }> {
+// once all of it is or past the history limit. `reopening`: only while `through` is near enough to open there
+// (REOPEN_MOST), and otherwise nothing but `far`. It is asked for: whoever comes for a message, from a search or a link,
+// gets it however far it is, and the phone apps ask for both the same way.
+export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversationId: string; before: number; through?: string; reopening?: boolean }): Promise<{ messages: Message[]; since: number; far?: true }> {
   return read(pool, async (c) => {
     const r = await reader(c, who.id)
     const conv = reach(r, await conversationAt(c, p.conversationId))
@@ -65,7 +74,15 @@ export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversa
     // starts before it, so a page never splits the messages of one millisecond. SQLite cuts there, and its next
     // page skips the rest of them.
     const edge = from ?? (await c.query<{ at: string }>('SELECT at FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 ORDER BY at DESC, seq DESC OFFSET $3 LIMIT 1', [conv.id, p.before, PAGE - 1])).rows[0]?.at
-    const { rows: ids } = await c.query<{ id: string; at: string }>('SELECT id, at FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 AND at >= $3 ORDER BY at DESC, seq DESC', [conv.id, p.before, edge ?? 0])
+    // One more than may come is enough to know that they are too many. No limit: null.
+    const most = p.reopening === true && from !== undefined ? REOPEN_MOST + 1 : null
+    const { rows: ids } = await c.query<{ id: string; at: string }>('SELECT id, at FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 AND at >= $3 ORDER BY at DESC, seq DESC LIMIT $4', [conv.id, p.before, edge ?? 0, most])
+    if (most !== null && ids.length > PAGE) {
+      const replies = await repliesTo(c, ids.map((m) => m.id), most)
+      if (ids.length + replies >= most) {
+        return { messages: [], since: p.before, far: true }
+      }
+    }
     const oldest = ids.length ? Number(ids.at(-1)!.at) : Math.min(p.before, from ?? p.before)
     const more = (await c.query('SELECT 1 FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 LIMIT 1', [conv.id, oldest])).rows.length > 0
     const since = more ? oldest : 0
