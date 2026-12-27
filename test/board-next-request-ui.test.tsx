@@ -586,7 +586,7 @@ const PLACES = [
 describe.each(PLACES)("The request on $what", (place) => {
   // The part whose request it is.
   const asking = (): string | undefined =>
-    /(?:Because of|Which day for) (?<part>\w+)/u.exec(
+    /(?:Because of|Which day for) (?<part>one|two)/u.exec(
       document.querySelector(place.asks)?.textContent ?? ""
     )?.groups?.part;
 
