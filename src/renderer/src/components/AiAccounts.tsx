@@ -214,7 +214,8 @@ function Rename({
           setRefusal(null);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Escape") {
+          // Not the one that gives up on an accent: that is the keyboard's.
+          if (e.key === "Escape" && !e.nativeEvent.isComposing) {
             e.preventDefault();
             e.stopPropagation();
             // A save already sent goes through: leaving now would hide it.

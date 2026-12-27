@@ -104,7 +104,7 @@ for (const proto of [window.HTMLInputElement.prototype, window.HTMLTextAreaEleme
   proto.attachEvent ??= () => {}
   proto.detachEvent ??= () => {}
 }
-const { focus, press } = keyboardOf({ document, window })
+const { active, focus, press } = keyboardOf({ document, window })
 const real = await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')
 const { createRoot } = await import('react-dom/client')
 const { setServed } = await import('../src/renderer/src/served')
@@ -120,6 +120,9 @@ const flush = (): Promise<void> => act(async () => void (await new Promise((r) =
 const click = (b: Element): Promise<void> => act(async () => void b.dispatchEvent(new window.Event('click', { bubbles: true })))
 const buttons = (text: string): HTMLButtonElement[] => [...document.querySelectorAll('button')].filter((b) => b.textContent?.trim().startsWith(text)) as HTMLButtonElement[]
 const startButtons = (): HTMLButtonElement[] => buttons(L('ui.board.start'))
+// Who does each request of what waits on the person.
+const agentOf = (id: string): string => (id === 'lamp' ? 'a2' : 'a1')
+const waitingCards = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('[data-col=you] [data-card]')]
 const card = (id: string): HTMLElement => document.querySelector(`[data-card="t:${id}"]`) as HTMLElement
 const panel = (): HTMLElement | null => document.querySelector('aside.bd-side')
 const type = async (field: HTMLInputElement | HTMLTextAreaElement, text: string): Promise<void> => {
@@ -278,8 +281,8 @@ describe('the board on PostgreSQL', () => {
     await press('s')
     await click(startButtons()[0]!)
     expect(of('startTask')).toEqual([{ id: 't1' }])
-    expect(startButtons()[0]!.disabled).toBe(true)
-    // Off by now, the button doesn't hold in every browser a click on its letter, which the card hears.
+    expect(startButtons()[0]!.getAttribute('aria-disabled')).toBe('true')
+    // Nor does a click on its letter open the card.
     await click(startButtons()[0]!.querySelector('kbd')!)
     expect(panel()).toBeNull()
     await act(async () => answer({ conversationId: 'dm-desk' }))
@@ -324,7 +327,7 @@ describe('the board on PostgreSQL', () => {
     expect(state().view).toEqual({ kind: 'board' })
     expect(card('t1')).not.toBeNull()
     expect(panel()).toBeNull()
-    expect(startButtons()[0]!.disabled).toBe(false)
+    expect(startButtons()[0]!.getAttribute('aria-disabled')).toBeNull()
   })
 
   it('keeps an edited to-do open with its words when they could not be saved', async () => {
@@ -371,6 +374,93 @@ describe('the board on PostgreSQL', () => {
     { id: 'c-guardado', kind: 'channel', name: 'guardado', members: ['a1'], archived: true, people: [{ id: 'ana', since: 1 }] },
     { id: 'c-par', kind: 'channel', name: 'par', members: [], pair: true, people: [{ id: 'ana', since: 1 }, { id: 'bia', since: 1 }] }
   ]
+
+  // Three requests, made in this order, the last one of another agent. `since`: when each came to wait on the person; the
+  // others are at work.
+  describe.each(['proposal', 'question'] as const)('the column of what waits on the person, for a %s', (kind) => {
+    const REQUESTS = ['roof', 'gate', 'lamp']
+    const now = Date.now()
+    const at = (id: string): number => now - 60_000 + REQUESTS.indexOf(id)
+    type Since = Record<string, number>
+    const news = async (since: Since): Promise<void> => {
+      await act(async () => {
+        agentNews({ type: 'agent_replies', conversationId: 'dm-desk', replies: REQUESTS.map((id) => {
+          const asked = since[id]
+          const reply = { id: `r-${id}`, requestId: id, agentId: agentOf(id), conversationId: 'dm-desk', createdAt: at(id) }
+          if (asked === undefined) {
+            return { ...reply, status: 'running' as const }
+          }
+          const times = { createdAt: asked, expiresAt: asked + 3_600_000 }
+          return { ...reply, status: 'done' as const, finishedAt: asked, ...(kind === 'proposal'
+            ? { proposal: { id: `p-${id}`, tool: 'create_channel' as const, channelName: id, status: 'pending' as const, state: 'pending' as const, ...times } }
+            : { question: { id: `p-${id}`, question: 'Which one?', choices: [], messageId: `a-${id}`, status: 'open' as const, ...times } }) }
+        }) })
+      })
+    }
+    const show = async (since: Since): Promise<void> => {
+      await open({ agents: [desk, { ...desk, id: 'a2', name: 'Shed', handle: 'shed' }] })
+      await act(async () => {
+        setState((s) => ({ ...s, messages: { 'dm-desk': REQUESTS.map((id) => ({ id, conversationId: 'dm-desk', text: `Fix the ${id}`, author: { kind: 'person', id: 'ana' }, at: at(id) })) } }))
+      })
+      await news(since)
+    }
+    const waiting = (): string[] => waitingCards().map((c) => REQUESTS.find((id) => c.dataset.card === `reply:${id}:${agentOf(id)}`) ?? '')
+
+    it('has the card that comes below the others, and the keyboard stays where it was', async () => {
+      await show({ gate: now - 20_000 })
+      const gate = waitingCards()[0]!
+      await focus(gate)
+      await news({ gate: now - 20_000, roof: now })
+      expect(waiting()).toStrictEqual(['gate', 'roof'])
+      expect(waitingCards()[0]).toBe(gate)
+      expect(active()).toBe(gate)
+      expect([...gate.classList]).toContain('focus')
+      await press('ArrowDown')
+      expect(active()).toBe(waitingCards()[1])
+      // One the person only hears of now, which was asked before the others.
+      await news({ gate: now - 20_000, roof: now, lamp: now - 40_000 })
+      expect(waiting()).toStrictEqual(['gate', 'roof', 'lamp'])
+      expect(active()).toBe(waitingCards()[1])
+    })
+
+    it.each(['the search', 'an agent picked'])('is as it was once the filter goes: %s', async (filter) => {
+      await show({ gate: now - 20_000 })
+      const search = document.querySelector<HTMLInputElement>('input[type=search]')!
+      const mate = document.querySelector<HTMLElement>('[data-who=a1]')
+      const narrow = async (on: boolean): Promise<void> => {
+        await (filter === 'the search' ? type(search, on ? 'lamp' : '') : click(mate!))
+      }
+      await narrow(true)
+      await news({ gate: now - 20_000, lamp: now - 10_000 })
+      await news({ gate: now - 20_000, lamp: now - 10_000, roof: now - 40_000 })
+      expect(waiting()).toStrictEqual(filter === 'the search' ? ['lamp'] : ['gate', 'roof'])
+      await narrow(false)
+      expect(waiting()).toStrictEqual(['gate', 'lamp', 'roof'])
+    })
+
+    it('has first the one that has waited longest, on a page that just opened', async () => {
+      await show({ gate: now - 20_000, roof: now })
+      expect(waiting()).toStrictEqual(['gate', 'roof'])
+      await news({ gate: now - 20_000, roof: now, lamp: now - 40_000 })
+      expect(waiting()).toStrictEqual(['gate', 'roof', 'lamp'])
+      await act(async () => {
+        root.render(null)
+      })
+      await act(async () => {
+        root.render(<BoardPage />)
+      })
+      expect(waiting()).toStrictEqual(['lamp', 'gate', 'roof'])
+    })
+
+    it('has at the end the one that was answered and asks again', async () => {
+      await show({ gate: now - 10_000, roof: now - 20_000 })
+      expect(waiting()).toStrictEqual(['roof', 'gate'])
+      await news({ gate: now - 10_000 })
+      expect(waiting()).toStrictEqual(['gate'])
+      await news({ gate: now - 10_000, roof: now })
+      expect(waiting()).toStrictEqual(['gate', 'roof'])
+    })
+  })
 
   it.each(['c-geral', 'c-guardado', 'c-outro', 'dm-desk'])('opens completed work in %s and drops its card when the conversation disappears', async conversationId => {
     await open({ conversations: rooms })

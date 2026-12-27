@@ -30,6 +30,8 @@ const partReply = (to: string, id: string, at: number, a: Approval | undefined):
 // The request of each card, and the reply its answer goes to.
 const asks = (cards: ReturnType<typeof boardCards>): unknown[] => cards.flatMap((c) => (c.ask ? [{ ask: c.ask.id, reply: c.last?.id, state: c.state }] : []))
 const asked = (tasks: ReturnType<typeof tasksOf>): (string | undefined)[] => tasks.map((t) => t.asking?.last?.run?.approvalId)
+// The requests in a column, from top to bottom.
+const inColumn = (tasks: ReturnType<typeof tasksOf>, column: string): (string | undefined)[] => tasks.filter((t) => t.column === column).map((t) => t.requestId)
 
 describe('the board’s cards', () => {
   it('tracks each channel agent and routes an open question back to its thread', () => {
@@ -264,6 +266,25 @@ describe('one task, one card', () => {
     expect(asked(tasksOf(parts(approval('theo again', NOW - 5 * MIN), approval('nina', NOW - 10 * MIN)), page))).toStrictEqual(['nina'])
   })
 
+  it('is where what its part asks puts it, and not when it was requested', () => {
+    const { msgs, d } = split()
+    const alone = me('dm', 'Arrumar a sala', NOW - 30 * MIN)
+    const waits = reply('dm', 'theo', NOW - 29 * MIN, { replyTo: alone.id, status: 'waiting_approval', approvalId: 'alone' })
+    // `nina`: for how many minutes her part has waited on me.
+    const tasks = (nina?: number, before?: ReturnType<typeof tasksOf>): ReturnType<typeof tasksOf> => {
+      const hers = nina === undefined ? undefined : approval('nina', NOW - nina * MIN)
+      const inbox: Inbox = { approvals: [approval('alone', NOW - 20 * MIN), ...(hers ? [hers] : [])], questions: [] }
+      return tasksOf(boardCards(input([...msgs, partReply('nina', 'd2', NOW - 40 * MIN, hers), alone, waits], { delegations: [d('d2', 'nina', 'open')], inbox }), NOW), before)
+    }
+    expect(asked(tasks(5))).toStrictEqual(['alone', 'nina'])
+    expect(asked(tasks(25))).toStrictEqual(['nina', 'alone'])
+    // It was at work, and its part comes to ask.
+    const page = tasks()
+    expect(asked(page)).toStrictEqual(['alone', undefined])
+    expect(asked(tasks(5, page))).toStrictEqual(['alone', 'nina'])
+    expect(asked(tasks(25, page))).toStrictEqual(['alone', 'nina'])
+  })
+
   // Nina's part, with two replies that wait on someone: one above the other in the conversation.
   describe.each(['approval', 'question'] as const)('two replies of one part that wait: %s', (kind) => {
     const { msgs, d } = split()
@@ -321,6 +342,81 @@ describe('one task, one card', () => {
     const [task] = tasksOf(boardCards(input(msgs, { delegations: [d('d1', 'theo', 'cancelled'), d('d2', 'nina', 'done')] }), NOW))
     expect(task).toMatchObject({ column: 'done', state: 'stopped' })
     expect(storyOf(task!).some((b) => b.kind === 'delivered')).toBe(false)
+  })
+})
+
+// "Precisa de você", from top to bottom.
+describe('the order of what waits on me', () => {
+  // A request in the DM, made `asked` minutes ago. It has waited on me for `waits` minutes; without that, the agent is on it.
+  interface Work { id: string; asked: number; waits: number | undefined; kind: 'approval' | 'question' }
+  const request = (w: Work): Message => ({ ...me('dm', `Do ${w.id}`, NOW - w.asked * MIN), id: w.id })
+  const SERVERS = [
+    {
+      server: 'PostgreSQL',
+      board: (work: Work[]): BoardInput =>
+        input(work.map(request), {
+          boardReplies: work.map(({ id, waits, kind }) => ({
+            conversationId: 'dm', requestId: id, agentId: 'lia', answerId: null, picked: null, threadId: null,
+            status: waits === undefined ? 'running' : 'done', finishedAt: waits === undefined ? null : NOW - waits * MIN,
+            approvalUntil: waits !== undefined && kind === 'approval' ? NOW + 60 * MIN : null,
+            questionUntil: waits !== undefined && kind === 'question' ? NOW + 5 * MIN : null
+          }))
+        })
+    },
+    {
+      server: 'SQLite',
+      board: (work: Work[]): BoardInput => {
+        const waiting = (kind: Work['kind']): [string, number][] => work.flatMap((w) => (w.kind === kind && w.waits !== undefined ? [[`r-${w.id}`, NOW - w.waits * MIN]] : []))
+        const status = (w: Work): Run['status'] => {
+          if (w.waits === undefined) {
+            return 'working'
+          }
+          return w.kind === 'approval' ? 'waiting_approval' : 'waiting_input'
+        }
+        return input(
+          work.flatMap((w) => [request(w), { ...reply('dm', 'lia', NOW - w.asked * MIN + 1, { replyTo: w.id, status: status(w), approvalId: `r-${w.id}` }), id: `r-${w.id}` }]),
+          { inbox: { approvals: waiting('approval').map((a) => approval(...a)), questions: waiting('question').map((q) => question(...q)) } }
+        )
+      }
+    }
+  ]
+  const KINDS = [
+    { what: 'approvals', old: 'approval', young: 'approval' },
+    { what: 'questions', old: 'question', young: 'question' },
+    { what: 'a question and an approval', old: 'question', young: 'approval' },
+    { what: 'an approval and a question', old: 'approval', young: 'question' }
+  ] as const
+
+  describe.each(SERVERS.flatMap((s) => KINDS.map((k) => ({ ...s, ...k }))))('$what on $server', ({ board, old, young }) => {
+    // Three requests, made in this order: old, middle, young. Each number is for how long it has waited on me.
+    const page = (waits: { old?: number; middle?: number; young?: number }, before?: ReturnType<typeof tasksOf>): ReturnType<typeof tasksOf> =>
+      tasksOf(boardCards(board([{ id: 'old', asked: 50, waits: waits.old, kind: old }, { id: 'middle', asked: 45, waits: waits.middle, kind: old }, { id: 'young', asked: 40, waits: waits.young, kind: young }]), NOW), before)
+
+    it('is, on a page that just opened, by how long each has waited, and not by when it was requested', () => {
+      expect(inColumn(page({ old: 5, young: 20 }), 'you')).toStrictEqual(['young', 'old'])
+      expect(inColumn(page({ old: 20, young: 5 }), 'you')).toStrictEqual(['old', 'young'])
+      expect(inColumn(page({ old: 5, middle: 1, young: 20 }), 'you')).toStrictEqual(['young', 'old', 'middle'])
+    })
+
+    it('has at the end the one that comes, also when what it asks is older', () => {
+      const first = page({ middle: 20 })
+      expect(inColumn(first, 'you')).toStrictEqual(['middle'])
+      expect(inColumn(first, 'doing')).toStrictEqual(['young', 'old'])
+      expect(inColumn(page({ old: 5, middle: 20 }, first), 'you')).toStrictEqual(['middle', 'old'])
+      expect(inColumn(page({ old: 30, middle: 20 }, first), 'you')).toStrictEqual(['middle', 'old'])
+    })
+
+    it('has the ones that come together by how long each has waited', () => {
+      expect(inColumn(page({ old: 5, middle: 25, young: 20 }, page({ young: 20 })), 'you')).toStrictEqual(['young', 'middle', 'old'])
+    })
+
+    it('stays for the others when one is answered, which is at the end if it asks again', () => {
+      const all = page({ old: 30, middle: 25, young: 20 }, page({ middle: 25, young: 20 }, page({ young: 20 })))
+      expect(inColumn(all, 'you')).toStrictEqual(['young', 'middle', 'old'])
+      const answered = page({ old: 30, middle: 25 }, all)
+      expect(inColumn(answered, 'you')).toStrictEqual(['middle', 'old'])
+      expect(inColumn(page({ old: 30, middle: 25, young: 1 }, answered), 'you')).toStrictEqual(['middle', 'old', 'young'])
+    })
   })
 })
 

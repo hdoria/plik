@@ -1,10 +1,11 @@
 // The app itself, from its entry (src/renderer/src/main.tsx), over a core that answers from a list, for a browser to
-// hold Esc down in it (test/held-esc-browser.test.ts). An installation whose data is in PostgreSQL, or with `?sqlite`
-// one where it is in SQLite, which shows the org chart to who runs it.
+// hold Esc down in it (test/held-esc-browser.test.ts) and to press the shortcuts of its searches
+// (test/search-shortcuts-browser.test.ts). An installation whose data is in PostgreSQL, or with `?sqlite` one where it is
+// in SQLite, which shows the org chart to who runs it.
 import { getState } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
 import type { Method, Request, Result, Snapshot } from "../../src/shared/rpc";
-import type { Agent, WikiPage } from "../../src/shared/types";
+import type { Agent, Conversation, WikiPage } from "../../src/shared/types";
 
 const agentOf = (id: string, name: string, reportsTo?: string): Agent => ({
   ...toAgent(
@@ -35,8 +36,23 @@ const prices: WikiPage = {
   updatedAt: 1,
   updatedBy: "raven",
 };
+const sales: Conversation = {
+  createdBy: "raven",
+  id: "sales",
+  kind: "channel",
+  members: [],
+  name: "sales",
+};
 const METHODS: Method[] = [
+  "createChannel",
+  "deleteConversation",
+  "removeTask",
+  "renameChannel",
+  "saveTask",
+  "searchMessages",
+  "setTopic",
   "snapshot",
+  "tasks",
   "updateAgent",
   "wiki",
   "wikiHistory",
@@ -52,7 +68,7 @@ const snapshot = (): Snapshot => ({
   browsers: [],
   computers: [],
   connectors: [],
-  conversations: [],
+  conversations: [sales],
   delegations: [],
   inbox: { approvals: [], questions: [] },
   isolatedComputers: false,
@@ -60,7 +76,7 @@ const snapshot = (): Snapshot => ({
   messages: [],
   packaged: false,
   people: [{ about: "", id: "raven", name: "Raven", role: "owner" }],
-  platform: "linux",
+  platform: navigator.platform.startsWith("Mac") ? "mac" : "linux",
   routines: [],
   settings: {
     ...getState().settings,
@@ -97,7 +113,9 @@ const wiki = (): Result<"wiki"> => ({
 });
 const answers: Partial<Record<Method, () => unknown>> = {
   listInvites: () => [],
+  searchMessages: () => [],
   snapshot,
+  tasks: () => [],
   wiki,
   wikiChanges: () => [],
   wikiHistory: () => [],

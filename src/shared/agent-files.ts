@@ -6,6 +6,8 @@
 // there, of any kind and size a message takes. Any other gets the text of its documents, which the server reads
 // (src/core/postgres/reply-documents.ts), within the same limits. A client that says only `shareFiles` told its person
 // that pictures and PDFs go: nothing else does.
+// Apart from all that, `chosenFiles` names files already in the conversation, one by one, whoever sent them, for those
+// same agents to read with that message alone (src/core/postgres/chosen-files.ts). They count in the same limits.
 // The store (src/core/postgres/agent-replies.ts) checks this when the message is written and again before anything
 // leaves; a page may use it to hide the choice, never to decide.
 
@@ -36,6 +38,10 @@ export const documentKind = (name: string): AgentDocumentKind | undefined => DOC
 // and the apps know it apart from the others: nothing was written, and the person chooses again.
 export const FILES_OTHER_AGENTS = 'files-other-agents'
 
+// The code of a refusal for the files chosen from the conversation (sendMessage's `chosenFiles`): a page says it by
+// that choice.
+export const FILES_CHOSEN = 'files-chosen'
+
 export type AgentFilesRefusal =
   | 'not-called' // the message calls no agent
   | typeof FILES_OTHER_AGENTS
@@ -44,14 +50,32 @@ export type AgentFilesRefusal =
   | 'too-many' // more than AGENT_FILES.count
   | 'too-big' // one over AGENT_FILES.bytes
   | 'too-much' // all over AGENT_FILES.total
+  | ChosenFilesRefusal
+
+// Why the files chosen from the conversation don't go: one isn't there for this person, never said why; someone who will
+// read the answer can't open one; an agent without a computer doesn't open one; or, with those attached, they are more
+// than go with a message, or too much.
+export type ChosenFilesRefusal = 'chosen-gone' | 'chosen-unread' | 'chosen-kind' | 'chosen-too-many' | 'chosen-too-much'
 
 // Of a message's attachments, the ones that go, in order, or why none may. `documents`: those whose text the server
 // reads too.
-export function agentFiles<T extends { kind: string; name?: string; size: number }>(list: readonly T[], documents = false): { ok: true; files: T[] } | { ok: false; reason: AgentFilesRefusal } {
+export function agentFiles<T extends { kind: string; name?: string; size: number }>(list: readonly T[], documents = false): { ok: true; files: T[] } | { ok: false; reason: Exclude<AgentFilesRefusal, ChosenFilesRefusal> } {
   const files = list.filter((a) => isAgentFileKind(a.kind) || (documents && documentKind(a.name ?? '') !== undefined))
   if (!files.length) return { ok: false, reason: 'nothing' }
   if (files.length > AGENT_FILES.count) return { ok: false, reason: 'too-many' }
   if (files.some((a) => a.size > AGENT_FILES.bytes)) return { ok: false, reason: 'too-big' }
   if (files.reduce((n, a) => n + a.size, 0) > AGENT_FILES.total) return { ok: false, reason: 'too-much' }
   return { ok: true, files }
+}
+
+// Whether an agent without a computer opens it: a picture, a PDF or a document whose text the server reads.
+export const opensWithout = (file: { kind: string; name: string }): boolean => isAgentFileKind(file.kind) || documentKind(file.name) !== undefined
+
+// Files chosen from the conversation (`chosen`) with those of the message that go too, against what goes with a message
+// at once: AGENT_FILES or, when every agent has a computer, what a message takes.
+export function chosenRefusal(all: readonly { size: number }[], most: { count: number; total: number }): 'chosen-too-many' | 'chosen-too-much' | undefined {
+  if (all.length > most.count) {
+    return 'chosen-too-many'
+  }
+  return all.reduce((n, a) => n + a.size, 0) > most.total ? 'chosen-too-much' : undefined
 }

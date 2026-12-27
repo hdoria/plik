@@ -4,14 +4,19 @@ import { once } from "node:events";
 import { createServer, request } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { waitFor } from "./postgres-page";
+
 export interface LossyLine {
+  /** How many times `method` came, lost or not. */
+  asked: (method: string) => number;
   close: () => Promise<void>;
   /** The next `method` reaches the server, and the line falls before its answer. Down: it stays so until `up`. */
   lose: (method: string, stays: boolean) => void;
   /** How many answers were lost. */
   lost: () => number;
   readonly origin: string;
-  up: () => void;
+  /** Back: it ends once every phone that fell has its line again. `within`: how long that may take, in milliseconds. */
+  up: (within: number) => Promise<void>;
 }
 
 /** Whether this is the phone asking for `method` (its Request, in core/Link.ts). */
@@ -23,6 +28,8 @@ export const lossyLine = async (server: string): Promise<LossyLine> => {
   let losing: { method: string; stays: boolean } | null = null;
   let down = false;
   let lost = 0;
+  let fell = 0;
+  const bodies: Buffer[] = [];
   const pass = (
     asked: IncomingMessage,
     answer: ServerResponse,
@@ -35,10 +42,12 @@ export const lossyLine = async (server: string): Promise<LossyLine> => {
     const cut = (): void => {
       answer.destroy();
     };
+    bodies.push(body);
     if (losing !== null && asksFor(body, losing.method)) {
       down = losing.stays;
       losing = null;
       lost += 1;
+      fell = streams.size;
       // The server says it took the request, and its answer goes down a line that nobody reads any more.
       for (const stream of streams) {
         stream.destroy();
@@ -79,6 +88,7 @@ export const lossyLine = async (server: string): Promise<LossyLine> => {
     throw new Error("The line has no port");
   }
   return {
+    asked: (method) => bodies.filter((body) => asksFor(body, method)).length,
     close: async () => {
       line.closeAllConnections();
       line.close();
@@ -89,8 +99,13 @@ export const lossyLine = async (server: string): Promise<LossyLine> => {
     },
     lost: () => lost,
     origin: `http://127.0.0.1:${String(address.port)}`,
-    up: () => {
+    up: async (within) => {
       down = false;
+      await waitFor(
+        "the phones to open their lines again",
+        () => streams.size >= fell,
+        within
+      );
     },
   };
 };

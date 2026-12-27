@@ -3,6 +3,7 @@
 import { L } from '../../../shared/lang'
 import { withMessage } from '../../../shared/attach'
 import { decodedLength, MESSAGE_ATTACHMENTS } from '../../../shared/message-attachments'
+import type { ChosenLeave } from '../conversation-files'
 import type { FilesLeave } from '../files-choice'
 import { onPostgres } from '../served'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type SetStateAction, type ReactNode } from 'react'
@@ -113,14 +114,15 @@ const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', re
 // Remember a send across a reconnect without persisting the names or bytes of the files.
 // Reselecting the same files may produce new objects and blob URLs.
 // `personalDocs`: the attempt carried the person's leave to read their personal Documents, so the same request asked
-// again is the same only with the same choice. `searchWeb`: the same, of having the agents search the web.
-export type KeptDraft = { text: string; clientId?: string; uploadHash?: string; personalDocs?: true; searchWeb?: true }
+// again is the same only with the same choice. `searchWeb`: the same, of having the agents search the web. `chosen`: of
+// letting them open files of the conversation, which files and which agents, by their ids.
+export type KeptDraft = { text: string; clientId?: string; uploadHash?: string; personalDocs?: true; searchWeb?: true; chosen?: string }
 type Attempt = KeptDraft & { clientId: string }
-interface Choices { personalDocs: boolean; searchWeb: boolean }
-const requestOf = (text: string, hash: string | undefined, { personalDocs, searchWeb }: Choices): KeptDraft =>
-  ({ text, ...(hash ? { uploadHash: hash } : {}), ...(personalDocs ? { personalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
+interface Choices { chosen: ChosenLeave | undefined; personalDocs: boolean; searchWeb: boolean }
+const requestOf = (text: string, hash: string | undefined, { chosen, personalDocs, searchWeb }: Choices): KeptDraft =>
+  ({ text, ...(hash ? { uploadHash: hash } : {}), ...(personalDocs ? { personalDocs } : {}), ...(searchWeb ? { searchWeb } : {}), ...(chosen ? { chosen: JSON.stringify([chosen.files, chosen.to]) } : {}) })
 const sameRequest = (a: KeptDraft, b: KeptDraft): boolean =>
-  a.text === b.text && a.uploadHash === b.uploadHash && a.personalDocs === b.personalDocs && a.searchWeb === b.searchWeb
+  a.text === b.text && a.uploadHash === b.uploadHash && a.personalDocs === b.personalDocs && a.searchWeb === b.searchWeb && a.chosen === b.chosen
 
 async function uploadHash(uploads: ReturnType<typeof uploadsOf>, leave: FilesLeave | undefined): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify(leave === undefined ? uploads : { ...uploads, shareFiles: { any: leave.any, to: leave.to } }))
@@ -157,7 +159,7 @@ export class MessageDraft {
     return this.listeners.size > 0
   }
 
-  async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>, clientId: string) => Promise<boolean>, leave?: FilesLeave, personalDocs = false, searchWeb = false): Promise<boolean> {
+  async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>, clientId: string) => Promise<boolean>, leave?: FilesLeave, personalDocs = false, searchWeb = false, chosen?: ChosenLeave): Promise<boolean> {
     const { text, items, pending, sending } = this.state
     if (pending || sending || (!text.trim() && !items.length)) return false
     this.update({ sending: true })
@@ -165,7 +167,7 @@ export class MessageDraft {
       const uploads = uploadsOf(items)
       const hash = items.length ? await uploadHash(uploads, leave) : undefined
       const previous = this.attempt
-      const request = requestOf(text, hash, { personalDocs, searchWeb })
+      const request = requestOf(text, hash, { chosen, personalDocs, searchWeb })
       const attempt = previous && sameRequest(previous, request) ? previous : { ...request, clientId: crypto.randomUUID() }
       this.attempt = attempt
       if (!(await deliver(text, uploads, attempt.clientId))) return false

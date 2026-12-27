@@ -99,6 +99,7 @@ import {
   startInstallation,
 } from "./helpers/postgres-proof";
 import type { ProofInstallation } from "./helpers/postgres-proof";
+import { WholeAnswers } from "./helpers/whole-answers";
 
 const MIGRATION = 70;
 const OWN_MIGRATION = 108;
@@ -1173,6 +1174,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         programs: noPrograms(),
         transport,
       });
+      const whole = new WholeAnswers();
+      const resolve = ai.resolve.bind(ai);
+      vi.spyOn(ai, "resolve").mockImplementation(async (...asked) => {
+        const service = await resolve(...asked);
+        return typeof service === "string" ? service : whole.of(service);
+      });
       await ai.load();
       const pages = new PostgresChatPages(pool, revocationsOf(alpha), {
         agents: { service: ai },
@@ -1208,6 +1215,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await pages.stop();
         http.closeAllConnections();
         http.close();
+        await whole.over();
       });
       return {
         ai,

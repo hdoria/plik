@@ -140,8 +140,9 @@ test('a snapshot that fails is asked for again at the next beat, also with one f
 
 test('one snapshot at a time: a line coming back takes the one on its way, a refresh asks after it', async () => {
   const store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test')
-  const inside = store as unknown as { handle(i: unknown): Promise<void>; link: { viewing(): Promise<boolean> } }
+  const inside = store as unknown as { handle(i: unknown): Promise<void>; link: { viewing(): Promise<boolean>; comeBack(): boolean } }
   inside.link.viewing = async () => true
+  inside.link.comeBack = () => true
   const asked: { bring(id: string): void; fail(): void }[] = []
   call.mockReset()
   call.mockImplementation((method: string) => method !== 'snapshot' ? Promise.resolve(null) : new Promise((resolve, reject) => asked.push({
@@ -151,7 +152,7 @@ test('one snapshot at a time: a line coming back takes the one on its way, a ref
   await inside.handle({ kind: 'down' })
   expect(store.phase).toBe('offline')
 
-  // Back to the app without a line, and the server's beat right after.
+  // Back to the app with a line whose state didn't come, and the server's beat right after.
   store.resume()
   const beat = inside.handle({ kind: 'ping' })
   await vi.waitFor(() => expect(asked).toHaveLength(1))
@@ -184,7 +185,7 @@ test('one snapshot at a time: a line coming back takes the one on its way, a ref
   await refresh
   expect(store.messages.has('four')).toBe(true)
 
-  // A line opens as the one asked without it gives up: it asks its own.
+  // A line opens as the one asked before it gives up: it asks its own.
   await inside.handle({ kind: 'down' })
   store.resume()
   await vi.waitFor(() => expect(asked).toHaveLength(6))

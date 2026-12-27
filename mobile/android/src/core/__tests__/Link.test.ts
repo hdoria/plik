@@ -273,6 +273,7 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     s.gone.add('c1')
     expect(await l.call('snapshot')).toEqual({ ok: true })
     expect(s.calls.map((c) => c[0])).toEqual(['c2'])
+    expect(await next(events)).toEqual({ kind: 'down' }) // it had just opened: the next one waits a little
     expect(await next(events)).toEqual({ kind: 'hello', client: 'c2' })
     // Gone twice: offline, not a third try.
     s.gone.add('c2')
@@ -290,6 +291,7 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
     s.gone.add('c1')
     expect(await failure(l.call('sendMessage', { text: 'read', shareFiles: true }))).toBeInstanceOf(Link.Failure.Gone)
+    expect(await next(events)).toEqual({ kind: 'down' })
     expect(await next(events)).toEqual({ kind: 'hello', client: 'c2' })
     expect(s.calls).toEqual([])
     // Asked again by whoever checked it, it goes.
@@ -355,6 +357,19 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     l.stop()
     events.cancel()
     expect(await l.viewing('conv-1')).toBe(false) // no line: nothing to tell
+  })
+
+  test('an answer about a line that was changed for another meanwhile is no sign to open one more', async () => {
+    const s = await server()
+    const l = link(s.origin, s.token)
+    const events = l.incoming()
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
+    s.gone.add('c1')
+    const looked = l.viewing('conv-1', true)
+    l.reconnect()
+    expect(await looked).toBe(true)
+    l.stop()
+    events.cancel()
   })
 
   test('an attempt to open the line that gets no answer is dropped and made again', async () => {

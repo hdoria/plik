@@ -385,6 +385,8 @@ export interface PhoneStore {
   ) => "paused" | "service" | null;
   /** This conversation came on screen. */
   opened: (conversationId: string) => void;
+  /** The app goes out of sight. */
+  pause: () => void;
   paused: boolean;
   phase: string;
   problem: string | null;
@@ -406,6 +408,8 @@ export interface PhoneStore {
     method: string,
     params?: Record<string, unknown>
   ) => Promise<unknown>;
+  /** The person comes back to the app. */
+  resume: () => void;
   retryPending: (item: PhoneSend) => void;
   /** What a conversation's screen shows, or a thread's. */
   rows: (conversationId: string, thread: string | null) => PhoneMessage[];
@@ -581,8 +585,12 @@ export interface PhoneApp {
   InviteRights: { decode: (json: unknown) => object };
   InviteTeam: { list: (json: unknown) => readonly object[] };
   JoinDesk: new (door: PhoneJoinDoor) => PhoneJoinDesk;
+  /** Between a line that ended and the next: the longest wait, in seconds. */
+  LineWait: { LONGEST: number };
   Link: {
     Failure: { Refused: new (why: string) => Error };
+    /** How long it waits for the server to take a line, in milliseconds. */
+    OPENING: number;
     new (
       origin: string,
       token: string,
@@ -702,6 +710,7 @@ const FROM = {
   "core/Invites.ts": ["InviteDraft", "InviteRights", "InviteTeam"],
   "core/JoinDesk.ts": ["JoinDesk"],
   "core/JoinDoor.ts": ["serverJoinDoor"],
+  "core/LineWait.ts": ["LineWait"],
   "core/RoutineForm.ts": ["RoutineForm"],
   "core/SharedInviteDesk.ts": ["SharedInviteDesk"],
   "core/SignInDesk.ts": ["SignInDesk"],

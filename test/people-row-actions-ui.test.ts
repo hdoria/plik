@@ -3,16 +3,14 @@
 // test/postgres-web-people-ui.test.ts and test/postgres-suspension-ui.test.ts. Playwright's Chromium when this machine
 // has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { readFile } from "node:fs/promises";
 
 import { chromium } from "playwright";
 import type { Browser, BrowserContextOptions, Locator, Page } from "playwright";
-import { createServer } from "vite";
-import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { Rows } from "./fixtures/people-rows";
+import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
 
 declare global {
   interface Window {
@@ -40,8 +38,7 @@ vi.setConfig({
   testTimeout: 120_000,
 });
 
-let server: ViteDevServer;
-let address = "";
+let serve: Awaited<ReturnType<typeof fixturePage>>;
 
 const WIDE: BrowserContextOptions = { viewport: { height: 900, width: 1280 } };
 const PHONE: BrowserContextOptions = {
@@ -64,11 +61,14 @@ const visit = async (
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
-    await page.goto(`${address}?lang=${lang}`);
-    await page.locator('[data-person="Ana Fictícia"]').waitFor();
-    await page.locator('[data-team="Vendas"]').waitFor();
-    await page.getByTestId("shared-invite").waitFor();
-    await page.locator('[data-account="Claude da equipe"]').waitFor();
+    await serve(page.context());
+    await untilReady(page, "people, teams and accounts", async () => {
+      await page.goto(`${FIXTURE_PAGE}?lang=${lang}`);
+      await page.locator('[data-person="Ana Fictícia"]').waitFor();
+      await page.locator('[data-team="Vendas"]').waitFor();
+      await page.getByTestId("shared-invite").waitFor();
+      await page.locator('[data-account="Claude da equipe"]').waitFor();
+    });
     await check(page);
     expect(errors).toStrictEqual([]);
   } finally {
@@ -181,35 +181,15 @@ const fit = async (page: Page): Promise<Fit> =>
 
 describe.skipIf(!browser)("the actions of each row", () => {
   beforeAll(async () => {
-    server = await createServer({
-      appType: "custom",
-      cacheDir: path.join(tmpdir(), "people-row-actions-vite"),
-      configFile: false,
-      optimizeDeps: {
-        entries: [FIXTURE],
-        include: ["react/jsx-runtime", "react/jsx-dev-runtime"],
-      },
-      oxc: { jsx: { runtime: "automatic" } },
-      resolve: { dedupe: ["react", "react-dom"] },
-      server: { hmr: false, host: "127.0.0.1", port: 0 },
-    });
-    server.middlewares.use((request, response, next) => {
-      if (!/^\/(?:\?.*)?$/u.test(request.url ?? "")) {
-        next();
-        return;
-      }
-      response.setHeader("Content-Type", "text/html");
-      response.end(
-        `<!doctype html><html data-skin="desktop"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div><script type="module" src="/${FIXTURE}"></script></body></html>`
-      );
-    });
-    await server.listen();
-    address = server.resolvedUrls?.local[0] ?? "";
+    serve = await fixturePage(
+      FIXTURE,
+      (code) =>
+        `<!doctype html><html data-skin="desktop"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`
+    );
   });
 
   afterAll(async () => {
     await browser?.close();
-    await server.close();
   });
 
   it("say what they do and whose, and my own row has none", async () => {
@@ -258,15 +238,31 @@ describe.skipIf(!browser)("the actions of each row", () => {
 
   it("keep the red of what takes away under the mouse, whichever style comes last", async () => {
     await visit(WIDE, async (page) => {
-      // The build may put the icons' own styles before the app's, as here.
-      const moved = await page.evaluate(() => {
-        const own = [...document.querySelectorAll("style")].filter((el) =>
-          (el.dataset.viteDevId ?? "").endsWith("/row-action.css")
-        );
-        document.head.prepend(...own);
-        return own.length;
-      });
-      expect(moved).toBe(1);
+      // The build may put the icons' own styles before the app's, as here: out of where they came, and in front.
+      const left = await page.evaluate(
+        (css) => {
+          const alone = new CSSStyleSheet();
+          alone.replaceSync(css);
+          const own = new Set([...alone.cssRules].map((rule) => rule.cssText));
+          for (const all of document.styleSheets) {
+            for (const rule of own) {
+              const at = [...all.cssRules].findIndex(
+                ({ cssText }) => cssText === rule
+              );
+              if (at !== -1) {
+                all.deleteRule(at);
+                own.delete(rule);
+              }
+            }
+          }
+          const first = document.createElement("style");
+          first.textContent = css;
+          document.head.prepend(first);
+          return [...own];
+        },
+        await readFile("src/renderer/src/row-action.css", "utf-8")
+      );
+      expect(left).toStrictEqual([]);
       await page.addStyleTag({ content: "* { transition: none !important }" });
       const remove = action(page, "Remover Ana Fictícia");
       const color = async (): Promise<string> =>

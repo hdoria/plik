@@ -3,16 +3,13 @@
 // (test/fixtures/conversation-return.tsx). With a server and a database: test/postgres-reading-places.test.ts. Playwright's
 // Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
-import { createServer } from "vite";
-import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { Talk } from "./fixtures/conversation-return";
+import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
 
 declare global {
   interface Window {
@@ -38,8 +35,7 @@ vi.setConfig({
   testTimeout: 120_000,
 });
 
-let server: ViteDevServer;
-let address = "";
+let serve: Awaited<ReturnType<typeof fixturePage>>;
 
 // What the page's `talk` answers, asked from here.
 const where = async (page: Page): Promise<ReturnType<Talk["where"]>> => {
@@ -80,10 +76,19 @@ const arrive = async (page: Page, n: number): Promise<void> => {
     window.talk?.arrive(at);
   }, n);
 };
+// The page, once it has its `talk`.
+const untilTalk = async (
+  page: Page,
+  go: () => Promise<unknown>
+): Promise<void> => {
+  await untilReady(page, "window.talk", async () => {
+    await go();
+    await page.waitForFunction(() => window.talk !== undefined);
+  });
+};
 // The app opens again: only the latest messages are there, and what was read is still kept.
 const restart = async (page: Page): Promise<void> => {
-  await page.reload();
-  await page.waitForFunction(() => window.talk !== undefined);
+  await untilTalk(page, async () => await page.reload());
 };
 const readUpTo = async (page: Page, id: string): Promise<void> => {
   await page.evaluate(async (row) => {
@@ -445,9 +450,12 @@ const visit = async (
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
-    await page.goto(`${address}?${search}`);
-    await page.waitForFunction(() => window.talk !== undefined);
-    await open(page, search.includes("studying") ? "other" : "long");
+    await serve(page.context());
+    await untilReady(page, "conversation", async () => {
+      await page.goto(`${FIXTURE_PAGE}?${search}`);
+      await page.waitForFunction(() => window.talk !== undefined);
+      await open(page, search.includes("studying") ? "other" : "long");
+    });
     await check(page);
     expect(errors).toStrictEqual([]);
   } finally {
@@ -457,35 +465,15 @@ const visit = async (
 
 describe.skipIf(!browser)("coming back to a conversation", () => {
   beforeAll(async () => {
-    server = await createServer({
-      appType: "custom",
-      cacheDir: path.join(tmpdir(), "conversation-return-vite"),
-      configFile: false,
-      optimizeDeps: {
-        entries: [FIXTURE],
-        include: ["react/jsx-runtime", "react/jsx-dev-runtime"],
-      },
-      oxc: { jsx: { runtime: "automatic" } },
-      resolve: { dedupe: ["react", "react-dom"] },
-      server: { hmr: false, host: "127.0.0.1", port: 0 },
-    });
-    server.middlewares.use((request, response, next) => {
-      if (!/^\/(?:\?.*)?$/u.test(request.url ?? "")) {
-        next();
-        return;
-      }
-      response.setHeader("Content-Type", "text/html");
-      response.end(
-        `<!doctype html><html><body><div id="root"></div><script type="module" src="/${FIXTURE}"></script></body></html>`
-      );
-    });
-    await server.listen();
-    address = server.resolvedUrls?.local[0] ?? "";
+    serve = await fixturePage(
+      FIXTURE,
+      (code) =>
+        `<!doctype html><html><body><div id="root"></div>${code}</body></html>`
+    );
   });
 
   afterAll(async () => {
     await browser?.close();
-    await server.close();
   });
 
   it.each(["", "leve"])(
@@ -1281,7 +1269,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         // Nor does a reload in the middle of it lose the place.
         await open(page, "long");
         await expect.poll(async () => await refusals(page)).toBe(2);
-        await page.reload();
+        await restart(page);
         await expect.poll(async () => await where(page)).toMatchObject(place);
       });
     }, 180_000);
@@ -1307,7 +1295,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       async (mode) => {
         await visit(mode, async (page) => {
           await readUpTo(page, "long-200");
-          await page.reload();
+          await restart(page);
           await expect
             .poll(async () => await where(page))
             .toMatchObject({ offset: -10, row: "long-200" });
@@ -1327,7 +1315,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await expect
             .poll(async () => await where(page))
             .toMatchObject({ end: 0 });
-          await page.reload();
+          await restart(page);
           await expect
             .poll(async () => await where(page))
             .toMatchObject({ end: 0 });
@@ -1339,7 +1327,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     it("goes back to a message on a page still to come", async () => {
       await visit("web", async (page) => {
         await readUpTo(page, "long-40");
-        await page.reload();
+        await restart(page);
         await expect
           .poll(async () => await where(page))
           .toMatchObject({ offset: -10, row: "long-40" });
@@ -1368,16 +1356,20 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     it("opens at the end for another person on this browser, and drops the first one's places", async () => {
       await visit("web", async (page) => {
         await readUpTo(page, "long-200");
-        await page.goto(`${address}?web&you=fern`);
-        await page.waitForFunction(() => window.talk !== undefined);
+        await untilTalk(
+          page,
+          async () => await page.goto(`${FIXTURE_PAGE}?web&you=fern`)
+        );
         await open(page, "long");
         await expect
           .poll(async () => await where(page))
           .toMatchObject({ end: 0 });
         await expect(kept(page)).resolves.toStrictEqual({});
         await readUpTo(page, "long-210");
-        await page.goto(`${address}?web`);
-        await page.waitForFunction(() => window.talk !== undefined);
+        await untilTalk(
+          page,
+          async () => await page.goto(`${FIXTURE_PAGE}?web`)
+        );
         await open(page, "long");
         await expect
           .poll(async () => await where(page))
@@ -1433,7 +1425,10 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           .toMatchObject({ end: 0 });
         await readUpTo(page, "long-200");
         await page.goto("about:blank");
-        await page.goto(`${address}?web#/c/long/latest`);
+        await untilTalk(
+          page,
+          async () => await page.goto(`${FIXTURE_PAGE}?web#/c/long/latest`)
+        );
         await page.waitForSelector(".messages > [data-id]");
         await expect
           .poll(async () => await where(page))
@@ -1441,7 +1436,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         // From here on it is an address as any other.
         await readUpTo(page, "long-210");
         expect(new URL(page.url()).hash).toBe("#/c/long");
-        await page.reload();
+        await restart(page);
         await expect
           .poll(async () => await where(page))
           .toMatchObject({ offset: -10, row: "long-210" });

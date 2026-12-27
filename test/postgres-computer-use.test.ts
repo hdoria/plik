@@ -47,7 +47,11 @@ import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { Runners } from "../src/core/runners/runners.ts";
 import { RUN_ONLINE_SPEC, RUN_SPEC } from "../src/shared/agent-computer-tools";
-import { FILES_OTHER_AGENTS } from "../src/shared/agent-files";
+import {
+  AGENT_FILES,
+  FILES_CHOSEN,
+  FILES_OTHER_AGENTS,
+} from "../src/shared/agent-files";
 import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
 import { FILE_SPEC } from "../src/shared/agent-made-files";
 import { SERVICE_TOOLS } from "../src/shared/agent-service-tools";
@@ -56,6 +60,7 @@ import { failureNote } from "../src/shared/agents";
 import type { AgentLimits, AgentReplyView } from "../src/shared/agents";
 import { AI_CATALOG } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
+import { MESSAGE_ATTACHMENTS } from "../src/shared/message-attachments";
 import { TOOL_SPECS } from "../src/shared/tool-approvals";
 import { MEMORY_PROMPT_BUDGET } from "../src/shared/types";
 import { FakeBox } from "./helpers/fake-box";
@@ -156,6 +161,10 @@ const beforeNetwork = (reply?: AgentReplyView) => {
 
 // Long enough for a busy machine: one second isn't.
 const SOON = { timeout: 15_000 };
+const tooMany = (max: number): object => ({
+  code: FILES_CHOSEN,
+  message: L("core.postgresAgentFiles.chosenTooMany", { max }),
+});
 const started = async (box: FakeBox | undefined): Promise<void> => {
   await vi.waitFor(() => {
     expect(box?.busy).toBeTruthy();
@@ -1413,6 +1422,127 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     }, 60_000);
 
+    // Sent before, without words for anybody.
+    const sentBefore = async (
+      d: Awaited<ReturnType<typeof desk>>,
+      files: (typeof csv)[] = [csv]
+    ) => {
+      await d.send({ files, text: "" });
+      const { rows } = await sql.query<{ id: string }>(
+        `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
+          WHERE m.conversation_id = $1`,
+        [d.dm.id]
+      );
+      return {
+        chosenFiles: rows.map(({ id }) => id),
+        shareFilesWith: [d.agent.id],
+      };
+    };
+
+    it("puts a file of an earlier message on it once the person chose it", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const chosen = await sentBefore(d);
+      const read = runs("cat /work/sales (2).csv");
+      await d.ask([read, say("Added up")], { ...chosen, ...withSheet });
+      expect(s.sent[0]).toContain(
+        String.raw`[Its files are on your computer: \"/work/sales.csv\"]\n[Files of earlier messages here, which came along with this one and are on your computer: \"/work/sales (2).csv\"]`
+      );
+      expect(s.sent[1]).toContain("Fictional;1234");
+      await ended(box);
+
+      // The next message has none of them.
+      s.sent.length = 0;
+      await d.ask([read, say("Gone")]);
+      expect(s.sent[0]).toContain("can't open: 1 CSV file]");
+      expect(s.sent[1]).not.toContain("Fictional;1234");
+    }, 60_000);
+
+    it("ends what runs once the message with a file the person chose is deleted", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const chosen = await sentBefore(d);
+      s.steps.push(runs("wait"), say("I could not"));
+      await d.send(chosen);
+      await started(box);
+      const { rows } = await sql.query<{ messageId: string }>(
+        `SELECT message_id AS "messageId" FROM message_attachments WHERE id = ANY($1)`,
+        [chosen.chosenFiles]
+      );
+      await new PostgresMessageEdits(pool, s.chat, () => {}).delete(
+        d.person.id,
+        { messageId: rows[0]?.messageId ?? "" },
+        Date.now()
+      );
+      await ended(box);
+      await s.settle();
+      expect(s.sent).toHaveLength(1);
+      await expect(d.reply()).resolves.toMatchObject({
+        reason: "revoked",
+        status: "refused",
+      });
+    }, 60_000);
+
+    it("tells of a chosen file that only its computer opens, when that went away before the answer", async () => {
+      await connected();
+      const queue = await server({ limits: { running: 0 } });
+      const d = await desk(queue);
+      const chosen = await sentBefore(d, [csv, bundle]);
+      await d.send(chosen);
+      await queue.replies.stop();
+      const s = await server({
+        with: new PostgresComputers(pool, {
+          runners: new Runners(),
+          server: "https://popos.example",
+        }),
+      });
+      await s.settle();
+      expect(s.sent).toHaveLength(1);
+      expect(s.sent[0]).toContain("Fictional;1234");
+      expect(s.sent[0]).toContain(
+        "which came along with this one and you have now: CSV file]"
+      );
+      expect(s.sent[0]).toContain(
+        "which came along with this one and you can't open: file]"
+      );
+      const [view] = await s.replies.replies(d.person.id, d.dm.id);
+      expect(view).toMatchObject({ status: "done" });
+    }, 60_000);
+
+    it("counts chosen files with the attached ones in what goes to it", async () => {
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const chosen = await sentBefore(d, [csv, csv, csv]);
+      const asks = async (more: Record<string, unknown>) =>
+        await d.ask([say("Added up")], { ...chosen, ...more });
+      await expect(
+        asks({ ...agreed, files: [csv, csv, csv, csv] })
+      ).rejects.toMatchObject(tooMany(MESSAGE_ATTACHMENTS.count));
+      // Let go only as pictures and PDFs, those go to the model alone.
+      await expect(
+        asks({ images: [plan], shareFiles: true })
+      ).rejects.toMatchObject(tooMany(AGENT_FILES.count));
+      s.steps.length = 0;
+      await asks({ ...agreed, files: [csv, csv, csv] });
+      expect(s.sent).toHaveLength(1);
+      expect(s.sent[0]).toContain("/work/sales (6).csv");
+    }, 60_000);
+
+    it("says that something from outside was read once a file was chosen, now or before", async () => {
+      await connected();
+      const s = await server();
+      const d = await asking(s, { computer: true });
+      const chosen = await sentBefore(d);
+      const own = await d.ask([d.propose], chosen);
+      expect(cameBefore(own)).toStrictEqual(READ_ONE);
+      expect(offers(s.sent[0], TOOL_SPECS.remember)).toBeFalsy();
+      const next = await d.ask([d.propose], { text: "Again" });
+      expect(cameBefore(next)).toStrictEqual(READ_ONE);
+    }, 60_000);
+
     it("tells what only its computer got from what went to the model", async () => {
       await connected();
       const s = await server();
@@ -1707,6 +1837,36 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         undefined,
       ]);
     }, 90_000);
+
+    it("has the files the person chose there again", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const chosen = await sentBefore(d);
+      const asked = await d.ask([asksNetwork], chosen);
+      await ended(box);
+      s.sent.length = 0;
+      s.steps.push(runs("cat /work/sales.csv"), say("Added up"));
+      await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+      await s.settle();
+      expect(box?.network).toBeTruthy();
+      expect(s.sent[1]).toContain("Fictional;1234");
+      await ended(box);
+
+      // Another attempt at it, once it failed, has none.
+      await sql.query(
+        `UPDATE agent_replies SET status = 'failed', reason = 'unavailable' WHERE uses_network AND requested_by = $1`,
+        [d.person.id]
+      );
+      s.sent.length = 0;
+      s.steps.push(say("Send it again"));
+      const again = await d.reply();
+      await s.replies.retry(d.person.id, again?.id ?? "");
+      await s.settle();
+      expect(s.sent[0]).toContain("can't open: 1 CSV file]");
+      expect(s.sent[0]).not.toContain("came along with");
+    }, 60_000);
 
     it("gives the files again only to the agent the person allowed, though another took its name before the approval", async () => {
       await withNetwork();

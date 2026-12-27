@@ -17,7 +17,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+} from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
 import { lossyLine } from "./helpers/lossy-line";
@@ -116,6 +123,9 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
     await waitFor("the phone to be live", () => store.phase === "live");
     return store;
   };
+
+  /** What a phone's line may take to come back, in milliseconds: its longest wait, then the server taking it. */
+  const back = (): number => app.LineWait.LONGEST * 1000 + app.Link.OPENING;
 
   /** Someone an invite brought. */
   const joined = async (name: string): Promise<{ id: string; key: string }> => {
@@ -286,50 +296,55 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
 
   it("leaves a step of the opening when the answer is lost, and follows what the server kept", async () => {
     const lossy = await lossyLine(origin);
-    try {
-      const owner = await phone(ownerKey, lossy.origin);
-      const { key } = await joined("Eva Ficticia");
-      const member = await phone(key, lossy.origin);
-      expect([owner.firstSetup?.later, member.arrival?.byId]).toStrictEqual([
-        false,
-        ownerId,
-      ]);
-
-      // The line comes back by itself: the server has it, and there is nothing to say.
-      lossy.lose("putOffFirstSetup", false);
-      await owner.leftStep("firstAgent", true);
-      expect([owner.firstSetup?.later, owner.problem]).toStrictEqual([
-        true,
-        null,
-      ]);
-      await owner.request("putOffFirstSetup", { later: false });
-      await owner.reload();
-      expect(owner.firstSetup?.later).toBeFalsy();
-
-      // It stays down: nobody knows, and the screen follows the server once it is back, with nothing asked again.
-      lossy.lose("putOffFirstSetup", true);
-      await owner.leftStep("firstAgent", true);
-      expect(owner.problem).toBe(UNSURE);
-      lossy.up();
-      await waitFor(
-        "the step put off",
-        () => owner.firstSetup?.later === true && member.phase === "live"
-      );
-
-      lossy.lose("endArrival", true);
-      await member.leftStep("team");
-      expect(member.problem).toBe(UNSURE);
-      lossy.up();
-      await waitFor(
-        "the arrival to end",
-        () => member.arrival === null && owner.phase === "live"
-      );
-      expect(lossy.lost()).toBe(3);
-      await owner.request("putOffFirstSetup", { later: false });
-    } finally {
+    // The next cases start from an opening that wasn't put off, also when this one fails.
+    onTestFinished(async () => {
       await lossy.close();
-    }
-  }, 90_000);
+      const again = await phone(ownerKey);
+      await again.request("putOffFirstSetup", { later: false });
+    }, 60_000);
+    const owner = await phone(ownerKey, lossy.origin);
+    const { key } = await joined("Eva Ficticia");
+    const member = await phone(key, lossy.origin);
+    expect([owner.firstSetup?.later, member.arrival?.byId]).toStrictEqual([
+      false,
+      ownerId,
+    ]);
+
+    // The line comes back by itself: the server has it, and there is nothing to say.
+    lossy.lose("putOffFirstSetup", false);
+    await owner.leftStep("firstAgent", true);
+    expect([owner.firstSetup?.later, owner.problem]).toStrictEqual([
+      true,
+      null,
+    ]);
+    await owner.request("putOffFirstSetup", { later: false });
+    await owner.reload();
+    expect(owner.firstSetup?.later).toBeFalsy();
+
+    // It stays down: nobody knows, and the screen follows the server once it is back, with nothing asked again.
+    lossy.lose("putOffFirstSetup", true);
+    await owner.leftStep("firstAgent", true);
+    expect(owner.problem).toBe(UNSURE);
+    await lossy.up(back());
+    await waitFor(
+      "the step put off",
+      () => owner.firstSetup?.later === true && member.phase === "live"
+    );
+
+    lossy.lose("endArrival", true);
+    await member.leftStep("team");
+    expect(member.problem).toBe(UNSURE);
+    await lossy.up(back());
+    await waitFor(
+      "the arrival to end",
+      () => member.arrival === null && owner.phase === "live"
+    );
+    expect([
+      lossy.lost(),
+      lossy.asked("putOffFirstSetup"),
+      lossy.asked("endArrival"),
+    ]).toStrictEqual([3, 3, 1]);
+  }, 150_000);
 
   it("opens for the owner until there is a first agent", async () => {
     const one = await phone(ownerKey);
@@ -451,7 +466,7 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
     line.lose("setMyLanguage", true);
     await member.setLanguage("pt");
     expect([member.language, member.problem]).toStrictEqual(["pt", UNSURE]);
-    line.up();
+    await line.up(back());
     await waitFor("the line to come back", () => member.phase === "live");
     await member.reload();
     expect(member.language).toBe("pt");
@@ -462,9 +477,11 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
     line.lose("pauseAgents", false);
     await owner.setPaused(true);
     expect([owner.paused, owner.problem]).toStrictEqual([true, null]);
+    // The member's line fell with it, soon after it was back: it waits longer than the owner's.
+    await line.up(back());
     await waitFor("the member to see it", () => member.paused);
     await owner.setPaused(false);
     await waitFor("the member to see it end", () => !member.paused);
     expect(line.lost()).toBe(4);
-  }, 90_000);
+  }, 150_000);
 });

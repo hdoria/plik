@@ -587,11 +587,12 @@ export function BoardPage(): ReactNode {
     const a = t.agentId ? agents.get(t.agentId) : undefined
     const conv = t.conversationId ? convs.get(t.conversationId) : undefined
     return (
-      <div key={t.id} data-card={`t:${t.id}`} tabIndex={0} className={`bd-card task ${marked === `t:${t.id}` ? 'focus' : ''}`} onPointerDown={(e) => onTaskDown(e, t)} onClick={(e) => !justDragged.current && !isOnStart(e.target) && openCard(`t:${t.id}`)} aria-label={t.title}>
+      <div key={t.id} data-card={`t:${t.id}`} tabIndex={0} className={`bd-card task ${marked === `t:${t.id}` ? 'focus' : ''}`} onPointerDown={(e) => onTaskDown(e, t)} onClick={(e) => !justDragged.current && !isOnStart(e.target) && openCard(`t:${t.id}`)} onKeyDown={(e) => { cardKeys(e, () => { openCard(`t:${t.id}`) }) }} aria-label={t.title}>
         <div className="bd-c-top"><Face agent={a} /><span className="nm">{a?.name ?? L('ui.board.noAgent')}</span><span className="time">{ago(t.createdAt)}</span></div>
         <div className="bd-c-title">{t.title}</div>
         <div className="bd-c-foot">{t.dueAt ? <span>{L('ui.board.by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('ui.board.you')}</span>}{takesTask(conv, t.agentId) ? <Where conv={conv} /> : t.conversationId && <span className="where">{L('ui.board.channelUnavailable')}</span>}</div>
-        {canStart && <button className="bd-go" disabled={starting.has(t.id)} onClick={(e) => { if (!isRepeat(e)) { void start(t, e.currentTarget) } }}>{L('ui.board.start')} <kbd>S</kbd></button>}
+        {/* Not `disabled` while its start is on the way: it would lose the keyboard, and Enter again would open the card. `start` does nothing meanwhile. */}
+        {canStart && <button className="bd-go" aria-disabled={starting.has(t.id) || undefined} onClick={(e) => { if (!isRepeat(e)) { void start(t, e.currentTarget) } }}>{L('ui.board.start')} <kbd>S</kbd></button>}
       </div>
     )
   }
@@ -787,7 +788,7 @@ export function BoardPage(): ReactNode {
   )
 }
 
-// Whether a click fell on the start button of a to-do's card, or on its letter. It is the button's, also while that is off, and not the card's.
+// Whether a click fell on the start button of a to-do's card, or on its letter. It is the button's, also while a start is on its way, and not the card's.
 const isOnStart = (place: EventTarget): boolean => place instanceof HTMLElement && place.closest('.bd-go') !== null
 
 // `from` is the start button of the to-do it asks about: a press there, as the second of a double click, isn't one away from the question.
@@ -921,6 +922,20 @@ function Crew({ c, ctx, live }: { c: BoardTask; ctx: Ctx; live?: boolean }): Rea
   )
 }
 
+// Enter and Space on a card and on the buttons in it. That Enter opens the card is the page's to hear.
+const cardKeys = (e: ReactKeyboardEvent, onOpen: () => void): void => {
+  if (e.key === 'Enter' && e.repeat) {
+    // Held down, it presses a button again and again, which may be the one of the task's next part by then, or be on again after a refusal.
+    e.preventDefault()
+  } else if (e.key === ' ' && e.target === e.currentTarget) {
+    // On a button, Space is the button's. Held down on one, it is over the card once that is answered.
+    e.preventDefault()
+    if (!e.repeat) {
+      onOpen()
+    }
+  }
+}
+
 function CardView({ c, ctx, focus, fresh, onOpen, onDecide, onCancel }: { c: BoardTask; ctx: Ctx; focus: boolean; fresh: boolean; onOpen: () => void; onDecide: (id: string, d: 'approved' | 'refused') => void; onCancel: (messageId: string) => void; onAnswer?: (messageId: string, i: number) => void }): ReactNode {
   const a = ctx.agents.get(c.agentId)
   const conv = ctx.convs.get(c.conversationId)
@@ -1005,20 +1020,8 @@ function CardView({ c, ctx, focus, fresh, onOpen, onDecide, onCancel }: { c: Boa
       </>
     )
   }
-  const key = (e: ReactKeyboardEvent): void => {
-    if (e.key === 'Enter' && e.repeat) {
-      // Held down, it presses a button again and again, which may be the one of the task's next part by then.
-      e.preventDefault()
-    } else if (e.key === ' ' && e.target === e.currentTarget) {
-      // On a button, Space is the button's. Held down on one, it is over the card once that is answered.
-      e.preventDefault()
-      if (!e.repeat) {
-        onOpen()
-      }
-    }
-  }
   return (
-    <div data-card={c.id} tabIndex={0} className={cls} onClick={onOpen} aria-label={`${c.title}, ${a?.name ?? ''}`} onKeyDown={key}>
+    <div data-card={c.id} tabIndex={0} className={cls} onClick={onOpen} aria-label={`${c.title}, ${a?.name ?? ''}`} onKeyDown={(e) => { cardKeys(e, onOpen) }}>
       {body}
       {ctx.can.cancelRequest && openRequests.map((part) => <DelegationActions key={part.id} delegation={part.delegation} board label={openRequests.length > 1 ? part.delegation?.text : undefined} />)}
     </div>
