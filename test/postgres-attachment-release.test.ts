@@ -507,9 +507,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           { ...asked, until: 0.5 },
           { ...asked, personId: 7 },
         ].map(async (params) => {
-          await expect(asks(pool, owner, free, params)).rejects.toThrow(
-            Refusal
+          const why = await asks(pool, owner, free, params).catch(
+            (error: unknown) => error
           );
+          expect(why).toBeInstanceOf(Refusal);
+          // Turned down at the door, before any file was looked at.
+          expect(why).not.toMatchObject({
+            message: L("core.postgresAttachments.changed"),
+          });
         })
       );
       const refused = { code: "not-allowed", name: "Refusal" };
