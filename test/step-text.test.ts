@@ -56,6 +56,14 @@ describe('resultSummary: a result in a few words', () => {
 // Made-up tokens, built so secret scanners don't take them for real ones.
 const DAPI = ['dapi', '0123456789abcdef'.repeat(2)].join('')
 
+const maskingTime = (texts: string[]): number => {
+  const start = performance.now()
+  for (const text of texts) {
+    maskSecrets(text)
+  }
+  return performance.now() - start
+}
+
 describe('maskSecrets: a step never shows a secret', () => {
   const masked = (t: string): string => maskSecrets(t)
   it('masks token and password flags, headers and variables', () => {
@@ -100,13 +108,33 @@ describe('maskSecrets: a step never shows a secret', () => {
   })
 
   // The core waits while a step is masked: a long run of word characters (base64, a hash, a minified
-  // line) used to take seconds on 40 KB.
-  it('masks a long text in a blink, whatever it is made of', () => {
-    for (const s of ['a'.repeat(40_000), 'QUJD'.repeat(10_000), 'a.'.repeat(20_000), 'a-'.repeat(20_000), 'mysql '.repeat(7000), 'x://a:'.repeat(7000), 'token'.repeat(8000), 'curl '.repeat(8000), '-----BEGIN PRIVATE KEY-----\n'.repeat(1400), 'pass_'.repeat(8000)]) {
-      const t0 = performance.now()
-      maskSecrets(s)
-      expect(performance.now() - t0).toBeLessThan(250)
+  // line) used to take seconds on 40 KB. What gives a slow rule away is how its time grows: how long it takes is
+  // the machine's. So the whole text is timed against the same text in sixteen parts, each longer than any rule
+  // reaches (300 characters). While the rules are bounded both take the same, on any machine; a rule that reads on
+  // to the end from every position takes six to sixteen times as long over the whole. The least of ten turns each
+  // leaves out the turns that waited for the processor.
+  it.each([
+    ['one letter', 'a'.repeat(20_000)],
+    ['base64', 'QUJD'.repeat(5000)],
+    ['names with dots', 'a.'.repeat(10_000)],
+    ['names with dashes', 'a-'.repeat(10_000)],
+    ['mysql', 'mysql '.repeat(3500)],
+    ['addresses', 'x://a:'.repeat(3500)],
+    ['token', 'token'.repeat(4000)],
+    ['names that start with token', 'token.'.repeat(3500)],
+    ['curl', 'curl '.repeat(4000)],
+    ['private keys', '-----BEGIN PRIVATE KEY-----\n'.repeat(700)],
+    ['pass_', 'pass_'.repeat(4000)]
+  ])('masks a long text of %s in about the time its parts take', (_, text) => {
+    const size = Math.ceil(text.length / 16)
+    const parts = Array.from({ length: 16 }, (_part, i) => text.slice(i * size, (i + 1) * size))
+    let whole = Infinity
+    let inParts = Infinity
+    for (let turn = 0; turn < 10; turn += 1) {
+      inParts = Math.min(inParts, maskingTime(parts))
+      whole = Math.min(whole, maskingTime([text]))
     }
+    expect(whole / inParts).toBeLessThan(4)
   })
 })
 
