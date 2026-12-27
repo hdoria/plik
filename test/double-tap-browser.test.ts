@@ -93,11 +93,14 @@ afterAll(async () => {
   await browser?.close();
 });
 
-const tap = async (...rows: number[]): Promise<void> => {
-  for (const row of rows) {
+const tapAt = async (...places: [across: number, row: number][]) => {
+  for (const [across, row] of places) {
     // oxlint-disable-next-line no-await-in-loop -- One tap after the other, as the person's.
-    await page.touchscreen.tap(195, row * 36 + 14);
+    await page.touchscreen.tap(across, row * 36 + 14);
   }
+};
+const tap = async (...rows: number[]): Promise<void> => {
+  await tapAt(...rows.map((row): [number, number] => [195, row]));
 };
 const answered = async (): Promise<unknown> =>
   await page.evaluate("window.answered");
@@ -143,5 +146,33 @@ describe.skipIf(!browser)("a double tap in a browser", () => {
     await wait(PAUSE);
     await tap(1);
     await expect(answered()).resolves.toStrictEqual(["open", "close", "under"]);
+  });
+
+  it("answers nothing under a menu that closed, which left an end of it in sight", async () => {
+    await page.evaluate(
+      `add("main", "over");
+       add("main", "under");
+       document.querySelector("main").insertAdjacentHTML("afterend", '<nav style="position: fixed; inset: 0 auto auto 0; width: 200px"></nav>');
+       add("nav", "pick", () => document.querySelector("nav").remove());
+       add("nav", "other")`
+    );
+    await tapAt([170, 0], [170, 1]);
+    await expect(answered()).resolves.toStrictEqual(["pick"]);
+    await wait(PAUSE);
+    await tapAt([170, 1]);
+    await expect(answered()).resolves.toStrictEqual(["pick", "under"]);
+  });
+
+  it("takes a box and its words for one thing", async () => {
+    await page.evaluate(
+      `document.querySelector("main").innerHTML = '<label style="display: flex; height: 28px; align-items: center; gap: 8px"><input type="checkbox" style="margin: 0 0 0 4px; width: 16px; height: 16px">Keep it for the team</label>';
+       document.querySelector("label").onclick = repeatClick.ownSubmit`
+    );
+    const box = page.locator("input");
+    await tapAt([44, 0], [12, 0]);
+    await expect(box.isChecked()).resolves.toBeTruthy();
+    await wait(PAUSE);
+    await tapAt([12, 0]);
+    await expect(box.isChecked()).resolves.toBeFalsy();
   });
 });

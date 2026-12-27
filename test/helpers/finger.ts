@@ -14,9 +14,14 @@ export interface Tapped {
 }
 
 export const fingerOf = ({
+  document,
   window,
-}: Pick<ReturnType<typeof parseHTML>, "window">) => {
+}: Pick<ReturnType<typeof parseHTML>, "document" | "window">) => {
   let now = 0;
+  // linkedom places nothing on the page. A test that needs a button beside another says where each is.
+  if (!("elementFromPoint" in document)) {
+    Object.assign(document, { elementFromPoint: () => null });
+  }
   return (
     el: Element,
     after: number,

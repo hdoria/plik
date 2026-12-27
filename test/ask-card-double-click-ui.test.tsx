@@ -69,7 +69,7 @@ Object.assign(globalThis, {
   window,
 });
 const { active, focus, press } = keyboardOf({ document, window });
-const finger = fingerOf({ window });
+const finger = fingerOf({ document, window });
 focusShows(window, () => true);
 
 const LIA: Agent = {

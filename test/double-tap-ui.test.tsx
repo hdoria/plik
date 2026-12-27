@@ -50,7 +50,7 @@ Object.assign(globalThis, {
 });
 const { createRoot } = await import("react-dom/client");
 const { ownClick } = await import("../src/renderer/src/repeat-click");
-const finger = fingerOf({ window });
+const finger = fingerOf({ document, window });
 
 const answered = vi.fn<(id: string) => void>();
 // What waits for the person. `leaves`: whether what is answered goes at once, or

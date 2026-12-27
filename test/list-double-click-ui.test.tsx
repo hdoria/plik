@@ -76,7 +76,7 @@ Object.assign(globalThis, {
   window,
 });
 const { focus, press } = keyboardOf({ document, window });
-const finger = fingerOf({ window });
+const finger = fingerOf({ document, window });
 focusShows(window, () => true);
 
 const FAR = Number.MAX_SAFE_INTEGER;

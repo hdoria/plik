@@ -14,15 +14,22 @@ type Press = Place & Pick<PointerEvent, "timeStamp">;
 const isWithin = (px: number, one: Place, other: Place): boolean =>
   Math.hypot(one.clientX - other.clientX, one.clientY - other.clientY) <= px;
 
+// What a finger could press at a point near it, and where that button is.
+interface Seen {
+  at: Place;
+  el: Element;
+  place: Place;
+}
+
 // The presses that make a double click so far: when and where the last one was,
-// what the first one fell on, and what else a finger could reach then.
+// what the first one fell on, and what else was in sight around it then.
 interface Burst extends Press {
   began: EventTarget | null;
   // When the page heard of the last one, by the clock of the page.
   heardAt: number;
   // Whether the last one is a finger's, and not the first.
   isTapAgain: boolean;
-  reached: Map<Element, Place>;
+  seen: Seen[];
 }
 let burst: Burst | undefined;
 
@@ -40,44 +47,41 @@ const placeOf = (el: Element): Place => {
 };
 
 // How far from the finger to look, both ways: to the end of its reach, in steps that
-// miss no button.
+// miss no button of 16 pixels or more. A press on one is no farther than this from
+// a point where it was seen.
 const STEPS = [-40, -24, -8, 8, 24, 40];
+const STEP_PX = 18;
 
-// What the next press could fall on, and where each is. Only what is in sight, not
-// what a window covers, which may close with this press. It looks around the finger
-// alone, as a long conversation has thousands of buttons.
-const reachedFrom = ({ clientX, clientY }: Place): Map<Element, Place> => {
-  const reached = new Map<Element, Place>();
-  for (const across of STEPS) {
-    for (const down of STEPS) {
+// What the next press could fall on: only what is in sight, not what a window or a
+// menu covers, which may close with this press. It looks around the finger alone:
+// to measure every button of a long conversation, the browser would have to lay
+// out what is off screen too.
+const seenFrom = ({ clientX, clientY }: Place): Seen[] =>
+  STEPS.flatMap((across) =>
+    STEPS.flatMap((down) => {
+      const at = { clientX: clientX + across, clientY: clientY + down };
       const el = document
-        .elementFromPoint(clientX + across, clientY + down)
+        .elementFromPoint(at.clientX, at.clientY)
         ?.closest("button, input, label");
-      if (el && !reached.has(el)) {
-        reached.set(el, placeOf(el));
-      }
-    }
-  }
-  return reached;
-};
+      return el ? [{ at, el, place: placeOf(el) }] : [];
+    })
+  );
 
 // Whether a tap this soon and this near is still one of its own: from one thing to
 // another, which was there to be read when the burst began and has not moved since.
 // That is how a person goes fast down a list whose rows are close to each other.
 // The first has to be known: Safari gives a tap beside a button to that button, and
-// the press alone doesn't say to which.
-const isOnNext = (
-  { began, reached }: Burst,
-  target: EventTarget | null
-): boolean => {
-  const from = [...reached.keys()].filter((el) => holds(el, began));
+// the press alone doesn't say to which. A box and its words are one thing.
+const isOnNext = ({ began, seen }: Burst, press: PointerEvent): boolean => {
+  const from = seen.filter(({ el }) => holds(el, began));
   return (
     from.length > 0 &&
-    [...reached].some(
-      ([el, place]) =>
-        holds(el, target) &&
-        !from.includes(el) &&
-        isWithin(STILL_PX, placeOf(el), place)
+    seen.some(
+      ({ at, el, place }) =>
+        holds(el, press.target) &&
+        isWithin(STEP_PX, at, press) &&
+        isWithin(STILL_PX, placeOf(el), place) &&
+        !from.some((one) => one.el.contains(el))
     )
   );
 };
@@ -86,15 +90,14 @@ const hear = (press: PointerEvent): void => {
   const { clientX, clientY, pointerType, target, timeStamp } = press;
   const isTap = pointerType === "touch" || pointerType === "pen";
   const last =
-    isPartOf(burst, press) && !isOnNext(burst, target) ? burst : undefined;
+    isPartOf(burst, press) && !isOnNext(burst, press) ? burst : undefined;
   burst = {
     began: last ? last.began : target,
     clientX,
     clientY,
     heardAt: performance.now(),
     isTapAgain: isTap && last !== undefined,
-    reached:
-      last?.reached ?? (isTap ? reachedFrom(press) : new Map<Element, Place>()),
+    seen: last?.seen ?? (isTap ? seenFrom(press) : []),
     timeStamp,
   };
 };
