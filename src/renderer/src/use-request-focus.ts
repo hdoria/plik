@@ -6,7 +6,9 @@ import type { FocusEventHandler, RefCallback } from "react";
 // it, and whoever uses a keyboard or a screen reader would be back at the top of
 // the page. The next one has it instead, as it comes: the element itself, never a
 // button in it, which an Enter still held down would press before anyone reads
-// what it answers. Whoever had already gone elsewhere stays where they are.
+// what it answers. (A button may have it if it stops a key held down, held-key.ts,
+// as "Edit" does once a message is changed.) Whoever had already gone elsewhere
+// stays where they are.
 export function useRequestFocus(): {
   onBlur: FocusEventHandler;
   onFocus: FocusEventHandler;

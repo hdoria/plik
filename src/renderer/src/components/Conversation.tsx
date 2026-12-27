@@ -185,6 +185,7 @@ import { toolName } from '../../../shared/tool-aliases'
 import type { ChannelSummaryView } from '../../../shared/rpc'
 import { call } from '../rpc'
 import { ownClick, ownSubmit } from '../repeat-click'
+import { useRequestFocus } from '../use-request-focus'
 import { channelHandle } from '../channel-handle'
 import { onPostgres, serves } from '../served'
 import { openAgentSettings } from './AgentArchive'
@@ -1145,6 +1146,8 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   const edit = (): void => {
     setOpened(true)
   }
+  // The field takes the focus with it as it closes: it goes back to "Edit", which comes in its place.
+  const editFocus = useRequestFocus()
   const doneEditing = (): void => {
     forgetEdit(message.id)
     setOpened(false)
@@ -1246,14 +1249,14 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
       // "Alguém novo" asks with a lead-in the Tuca reads; the bubble shows only what the person wrote.
       const ownTools = mine && !editing && (
         <span className="lvm__tools">
-          <OwnMessageTools message={message} onEdit={edit} />
+          <OwnMessageTools message={message} onEdit={edit} editRef={editFocus.ref} />
         </span>
       )
       const own = text.replace(/^(Quero alguém novo no time|I want someone new on the team): /, '')
       return (
         <div className="lvm lvm--me" data-id={message.id}>
           {resending && <EditMessage message={message} onDone={() => setResending(false)} />}
-          <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
+          <MessageWords message={message} editing={editing} focus={editFocus} hasFiles={attached.length > 0} onDone={doneEditing}>
             {own && !resending && (
               <div className="lvm__bubble">
                 <MessageMenu message={message} alone onEdit={() => setResending(true)} />
@@ -1301,7 +1304,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           {working && !handedTo.length && (agent?.kind === 'tuca' || !shownSteps(run) ? !text && <LeveThinking /> : <LeveWork message={message} agent={agent} own />)}
           {/* Decided, the line goes first: the reply after it is what came of the yes (or the no). */}
           {approval && approval.state !== 'pending' && <LeveApproval key={approval.id} approval={approval} agent={agent} />}
-          <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
+          <MessageWords message={message} editing={editing} focus={editFocus} hasFiles={attached.length > 0} onDone={doneEditing}>
             {words}
           </MessageWords>
           <SpokenMark message={message} />
@@ -1439,7 +1442,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           </div>
         ) : null}
         {/* A reply that only handed work on doesn't speak: the line under it says what's going on, and what it wrote is in its activity. */}
-        <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
+        <MessageWords message={message} editing={editing} focus={editFocus} hasFiles={attached.length > 0} onDone={doneEditing}>
           {resending ? (
             <EditMessage message={message} onDone={() => setResending(false)} />
           ) : text && quiet ? null : text ? (
@@ -1547,7 +1550,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
                 {copyable && <CopyMarkdown text={message.text} />}
                 {(onPostgres() ? keepText : message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && (!message.run.delegation || message.run.receipt)) && <KeepInWiki messageId={message.id} icon />}
                 {reacts && <ReactionTools message={message} end={isMe} />}
-                {mine && !editing && <OwnMessageTools message={message} onEdit={edit} />}
+                {mine && !editing && <OwnMessageTools message={message} onEdit={edit} editRef={editFocus.ref} />}
                 {message.run?.receipt && <ReceiptLine receipt={message.run.receipt} />}
               </span>
             )}
