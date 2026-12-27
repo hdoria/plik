@@ -35,7 +35,13 @@ export type Used =
     }
   | { readonly left: number; readonly status: "wrong" }
   | {
-      readonly status: "closed" | "gone" | "moved" | "too-many" | "unreachable";
+      readonly status:
+        | "closed"
+        | "gone"
+        | "moved"
+        | "no-email"
+        | "too-many"
+        | "unreachable";
     };
 
 export type Joined =
@@ -47,7 +53,7 @@ export type Joined =
     }
   /** In the server's words: a name it doesn't take, or an invite that is gone. */
   | { readonly status: "refused"; readonly why: string }
-  | { readonly status: "moved" | "too-many" | "unreachable" };
+  | { readonly status: "moved" | "no-email" | "too-many" | "unreachable" };
 
 /** The server, as the desk of an invite asks it. */
 export interface JoinDoor {
@@ -99,12 +105,15 @@ const invitedOf = (answer: Pairing.Answer | null): Pairing.Invited | null => {
   return join === undefined ? null : Pairing.Invited.of(join);
 };
 
-/** What was asked may have been done: nothing here says so. */
-const lost = (
+/** The server sends no email now, and did nothing of what was asked. Any other answer: it may have been done. */
+const undone = (
   answer: Pairing.Answer | null
-): { status: "moved" | "unreachable" } => ({
-  status: Pairing.moved(answer) ? "moved" : "unreachable",
-});
+): { status: "moved" | "no-email" | "unreachable" } => {
+  if (textOf(answer, "error") === "no-email") {
+    return { status: "no-email" };
+  }
+  return { status: Pairing.moved(answer) ? "moved" : "unreachable" };
+};
 
 /** The one at the link's own address. `device`: this phone, for the server's list. */
 export function serverJoinDoor(
@@ -143,7 +152,7 @@ export function serverJoinDoor(
     if (error === "invite") {
       return { status: "closed" };
     }
-    return error === "no-email" ? { status: "no-email" } : lost(answer);
+    return undone(answer);
   };
   return {
     ask: (email, flow) =>
@@ -167,7 +176,7 @@ export function serverJoinDoor(
       const why = textOf(answer, "message");
       return error === "join" && why !== null
         ? { status: "refused", why }
-        : lost(answer);
+        : undone(answer);
     },
     joinOne: (name) => Pairing.join(origin, invite, name, options),
     read: () =>
@@ -192,7 +201,7 @@ export function serverJoinDoor(
       if (error === "invite") {
         return { status: "closed" };
       }
-      return error === "gone" ? { status: "gone" } : lost(answer);
+      return error === "gone" ? { status: "gone" } : undone(answer);
     },
   };
 }

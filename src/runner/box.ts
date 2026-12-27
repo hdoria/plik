@@ -39,6 +39,9 @@ const SHORTEST_S = 10;
 
 // Everything the code's processes get from here.
 const ENV = {
+  // Nobody is there to type a password. On a terminal the code made, git would
+  // wait for one until the command's time is over.
+  GIT_TERMINAL_PROMPT: "0",
   HOME: WORK,
   LANG: "C.UTF-8",
   PATH: "/usr/local/bin:/usr/bin:/bin",

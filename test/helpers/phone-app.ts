@@ -424,7 +424,12 @@ export interface PhoneSignInDesk {
 /** An invite no one used yet, as the phone lists it. */
 export interface PhoneInvite {
   id: string;
+  /** What its row marks. */
+  marks: readonly string[];
   name: string | null;
+  needsAnother: boolean;
+  /** What its row says at its end, to someone who can make another link or not. */
+  note: (renews: boolean) => string | null;
   teams: readonly string[];
 }
 
@@ -447,6 +452,7 @@ export interface PhoneInviteDesk {
     here: { agents: never[]; channels: never[]; teams: readonly object[] }
   ) => Promise<PhoneMadeInvite | null>;
   read: () => Promise<void>;
+  renew: (invite: PhoneInvite) => Promise<unknown>;
   revoke: (
     invite: PhoneInvite
   ) => Promise<string | { joined: readonly string[] } | null>;

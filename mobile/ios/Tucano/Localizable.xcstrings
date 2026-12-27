@@ -854,6 +854,9 @@
         }
       }
     },
+    "Precisa de outro link": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Needs another link"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Precisa de outro link"}}}},
+    "Este link pede um código por e-mail, e este servidor não está enviando e-mail. Gere outro link": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This link asks for a code by email, and this server isn’t sending email. Make another link"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este link pede um código por e-mail, e este servidor não está enviando e-mail. Gere outro link"}}}},
+    "Este link pede um código por e-mail, e este servidor não está enviando e-mail": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This link asks for a code by email, and this server isn’t sending email"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este link pede um código por e-mail, e este servidor não está enviando e-mail"}}}},
     "Equipes": {
       "localizations": {
         "en": {
@@ -7087,6 +7090,8 @@
       }
     },
     "Este convite não vale mais": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This invite no longer works"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este convite não vale mais"}}}},
+    "Este convite não pode ser aceito agora": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This invite can’t be accepted right now"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este convite não pode ser aceito agora"}}}},
+    "Ele pede um código por e-mail, e este servidor não está enviando e-mail. Peça outro convite a quem te chamou.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It asks for a code by email, and this server isn’t sending email. Ask whoever invited you for another invite."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Ele pede um código por e-mail, e este servidor não está enviando e-mail. Peça outro convite a quem te chamou."}}}},
     "Este iPhone": {
       "localizations": {
         "en": {
