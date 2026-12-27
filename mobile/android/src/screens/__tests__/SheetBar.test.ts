@@ -186,6 +186,17 @@ test("the spinner takes the room of the word it replaces", () => {
   });
 });
 
+test("an action that runs and may be left shows the spinner, and the sheet still closes", () => {
+  let closed = 0;
+  const pieces = bar({ onDismiss: () => (closed += 1), working: "Bringing it" });
+  const spinner = pieces.find(({ type }) => type === "ActivityIndicator");
+  expect(spinner?.props).toMatchObject({ accessibilityLabel: "Bringing it" });
+  const cancel = saying(pieces, CANCEL).within.at(-1);
+  expect(cancel?.props.disabled).toBe(false);
+  cancel?.props.onPress?.();
+  expect(closed).toBe(1);
+});
+
 test("each action has at least 44 points of height for the finger", () => {
   const actions = bar().filter(
     ({ props, type }) =>

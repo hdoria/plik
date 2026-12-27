@@ -51,7 +51,9 @@ export class File {
     return { size: provider.size, close: () => void (provider.open -= 1) }
   }
   create(): void {}
-  write(value: string): void {
+  /** As the phone's: it gives control back before the file has anything. */
+  async write(value: string): Promise<void> {
+    await new Promise((done) => setTimeout(done))
     this.writeSync(value)
   }
   writeSync(value: string): void {

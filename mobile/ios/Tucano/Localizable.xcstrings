@@ -4672,6 +4672,10 @@
     },
     "Mídias e arquivos": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Media and files"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mídias e arquivos"}}}},
     "Nenhum arquivo nesta conversa.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No files in this chat."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nenhum arquivo nesta conversa."}}}},
+    "Este arquivo não está mais disponível para você.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This file is no longer available to you."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este arquivo não está mais disponível para você."}}}},
+    "Entre de novo para baixar este arquivo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Sign in again to download this file."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Entre de novo para baixar este arquivo."}}}},
+    "Não consegui baixar o arquivo. Tente de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't download the file. Try again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui baixar o arquivo. Tente de novo."}}}},
+    "Baixando o arquivo…": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Downloading the file…"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Baixando o arquivo…"}}}},
     "Arquivo": {
       "localizations": {
         "en": {

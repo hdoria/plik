@@ -7,6 +7,7 @@ import { comesBack, contentOf, conversationOf, filesWithout, foundWithout, reviv
 import { History, type OlderPage } from '../core/History'
 import { pushHandle } from '../core/Push'
 import { OneWrite } from '../core/OneWrite'
+import type { OpenFile } from '../core/OpenFile'
 import { Outgoing, mayRepeat, type SendEnd, afterSend } from '../core/Outgoing'
 import { SameSend } from '../core/SameSend'
 import {
@@ -1762,6 +1763,9 @@ export class Store {
     if (d.length < 8_000_000) this.files.put(path, d)
     return d
   }
+
+  /** A file that is open, to be saved: from the server each time, never from `files` (Link.bring). */
+  bring(file: OpenFile, signal?: AbortSignal): Promise<Uint8Array> { return this.link.bring(file, signal) }
 
   async upload(data: string | Uint8Array | Blob, name: string): Promise<string> {
     try {
