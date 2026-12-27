@@ -46,7 +46,9 @@ export interface UpdateState {
   percent?: number
   checkedAt?: number
   error?: string // what went wrong, for people
-  errorKind?: 'offline' | 'other' // 'other': the app can be downloaded by hand from the releases page
+  errorKind?: 'offline' | 'other' // 'other': with `next`, a newer version is there and didn't go in; without, the app only failed to look
+  // Whether this app is on PopOS's releases page: a company's own (docs/desktop-client.md) isn't. One from before this doesn't say.
+  onReleases?: boolean
 }
 
 export interface EngineStatus {

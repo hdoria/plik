@@ -56,6 +56,43 @@ describe('what it says of a newer version', () => {
   })
 })
 
+// A server's page can't tell which app it is in, so the app says it with every state (Update.tsx).
+describe("whether PopOS's releases page has this app", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.doUnmock('../src/shared/identity')
+    vi.resetModules()
+  })
+
+  it.each([
+    ['PopOS', true],
+    ['Acme Works', false]
+  ])('is said with every state: %s', async (name, onReleases) => {
+    vi.stubEnv('TUCANO_UPDATE_URL', undefined)
+    vi.resetModules()
+    vi.doMock(import('../src/shared/identity'), async (original) => {
+      const real = await original()
+      return { ...real, IDENTITY: { ...real.IDENTITY, name } }
+    })
+    const built = await import('../src/main/updates')
+    expect(new built.Updates(() => {}).get()).toMatchObject({ status: 'off', onReleases })
+
+    vi.stubEnv('TUCANO_UPDATE_URL', 'https://updates.example.com')
+    updater.removeAllListeners()
+    const told: unknown[] = []
+    const updates = new built.Updates((state) => {
+      told.push(state)
+    })
+    updater.emit('update-available', { version: '2.0.0' })
+    updater.emit('error', new Error('sha512 checksum mismatch'))
+    expect(told).toMatchObject([
+      { status: 'downloading', onReleases },
+      { status: 'error', next: '2.0.0', onReleases }
+    ])
+    expect(updates.get()).toStrictEqual(told.at(-1))
+  })
+})
+
 describe('installing an update from an AppImage', () => {
   let dir: string
   let file: string

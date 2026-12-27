@@ -56,23 +56,13 @@ describe("what the app's own page says of a newer version", () => {
     });
   });
 
-  it("sends the person to whoever gave out a company's own app, never to PopOS", async () => {
-    vi.resetModules();
-    vi.doMock(import("../src/shared/identity"), async (original) => {
-      const real = await original();
-      return { ...real, IDENTITY: { ...real.IDENTITY, name: "Acme Works" } };
-    });
-    const lang = await import("../src/shared/lang");
-    const company = await import("../src/main/update-note");
+  // Which app it is comes with the state (test/updates.test.ts).
+  it("sends the person to whoever gave out a company's own app, never to PopOS", () => {
     expect(
-      lang.inLang("en", () =>
-        company.updateNote({ version: "1.0.0", ...FAILED })
-      )
+      inLang("en", () => say({ ...FAILED, onReleases: false }))
     ).toStrictEqual({
       text: "I couldn’t update on my own. Ask whoever gave you this app for the new version.",
     });
-    vi.doUnmock("../src/shared/identity");
-    vi.resetModules();
   });
 });
 
