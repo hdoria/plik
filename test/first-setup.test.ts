@@ -14,6 +14,7 @@ const fresh: FirstSetupFacts = {
   hadAi: false,
   mark: undefined,
   owner: true,
+  team: false,
 };
 const made = { agentId: "lia", hadAgent: true } as const;
 
@@ -31,6 +32,18 @@ describe("the first setup", () => {
     ["one with a preference it doesn't know", { ...made, mark: "done" }],
   ])("never opens for %s", (_, facts) => {
     expect(firstSetupOf({ ...fresh, ...facts })).toBeNull();
+  });
+
+  it("opens over an AI that was there from the start while a team waits", () => {
+    const waits = { ...fresh, hadAi: true, team: true };
+    expect(firstSetupOf(waits)).toStrictEqual({ later: false });
+    expect(firstSetupOf({ ...waits, mark: "later" })).toStrictEqual({
+      later: true,
+    });
+    expect(firstSetupOf({ ...waits, owner: false })).toBeNull();
+    // With an agent there, a notice says that the team waits.
+    expect(firstSetupOf({ ...waits, ...made })).toBeNull();
+    expect(firstSetupOf({ ...waits, ...made, hadAi: false })).toBeNull();
   });
 
   it("goes on with the agent once it was made", () => {

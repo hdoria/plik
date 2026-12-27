@@ -26,7 +26,7 @@ export function serveAgentTransfer(
   },
   pool: Pool,
   agents: PostgresAgents
-): void {
+): AgentTransfer {
   const files = new AgentTransfer(pool, agents, {
     announce: (out, conversationId) => {
       pages.chat.announce(out, conversationId);
@@ -50,10 +50,12 @@ export function serveAgentTransfer(
     return await files.preview(person.id, text, whole === true);
   });
   pages.register("importAgentFile", async ({ params, person }) => {
-    const { clientId, text, whole } = checked("importAgentFile", params);
+    const { clientId, first, text, whole } = checked("importAgentFile", params);
     return await files.import(person.id, text, {
       ...(typeof clientId === "string" ? { clientId } : {}),
+      first: first === true,
       whole: whole === true,
     });
   });
+  return files;
 }

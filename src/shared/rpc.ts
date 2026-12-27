@@ -9,6 +9,7 @@ import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-provider
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
+import type { ReadyTeam } from './ready-team'
 import type { FolderAccessChange } from './folder-change'
 import type { Call, CallEnd, EnteredCall } from './calls'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
@@ -82,7 +83,7 @@ export interface Snapshot {
   leaves?: TucaLeave[] // what this person let the Tuca do himself (src/core/tuca-leave.ts)
   // The installation keeps its data in PostgreSQL (src/server/postgres-chat.ts): only these methods answer, any
   // other is refused, and the app offers only what they serve. Unset: the SQLite core, where every method answers.
-  postgres?: { methods: Method[]; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; arrival?: Arrival; agentVoice?: true }
+  postgres?: { methods: Method[]; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; readyTeam?: true; arrival?: Arrival; agentVoice?: true }
 }
 
 // On PostgreSQL (src/server/postgres-agents.ts): whether agents answer on this server, and whether this person may
@@ -200,7 +201,7 @@ export interface Api {
   previewAgentFile: (p: { text: string; whole?: boolean }) => Promise<AgentFilePreview>
   // clientId: the page's own id for this import, as in sendMessage. Asked again with the same id and the same text, it
   // answers with what the first one made and makes nothing (src/core/postgres/made-once.ts).
-  importAgentFile: (p: { text: string; clientId?: string; whole?: boolean }) => Promise<AgentFileImport>
+  importAgentFile: (p: { text: string; clientId?: string; first?: boolean; whole?: boolean }) => Promise<AgentFileImport>
   updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; web?: boolean; webSearch?: boolean; ai?: AiChoice | null }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   // PostgreSQL: stop every agent at once, or let them work again.
@@ -657,6 +658,11 @@ export interface Api {
   firstSetup: () => FirstSetup | null
   // The owner leaves it for later, or takes it up again.
   putOffFirstSetup: (p: { later: boolean }) => void
+  // The team that came with the installation, for its owner alone (src/shared/ready-team.ts), and to bring it in or turn
+  // it down, once. Null: none waits, or another page of theirs chose first.
+  readyTeam: () => Promise<ReadyTeam | null>
+  bringReadyTeam: (p: { id: string }) => Promise<AgentFileImport | null>
+  refuseReadyTeam: (p: { id: string }) => void
   // What receives me, when an invite brought me and I haven't written yet (src/shared/arrival.ts).
   arrival: () => Arrival | null
   // I closed it.
@@ -764,6 +770,8 @@ export type CoreEvent =
   | { type: 'people'; people: Person[]; former?: Pick<Person, 'id' | 'name'>[] } // someone joined, left or changed their name; `former` as in the Snapshot
   // PostgreSQL: the address this person signs in with changed: their pages read myEmail() again.
   | { type: 'my_email' }
+  // PostgreSQL: the owner chose about the team that came with the installation: it waits for them no more.
+  | { type: 'ready_team' }
   // PostgreSQL: a team's board changed (id: the team's): whoever sees it reads teamBoard() again.
   | { type: 'team_board'; id: string }
   // PostgreSQL: the company's provider was connected or not, or this person's account there changed.
@@ -775,7 +783,7 @@ export type CoreEvent =
   | { type: 'invites'; summaryFloor?: number } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'call', 'call_ended', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_draft', 'agent_access', 'ai', 'connections', 'agent_computers', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'team_board', 'whatsapp', 'company_sign_in'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'call', 'call_ended', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_draft', 'agent_access', 'ai', 'connections', 'agent_computers', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'ready_team', 'team_board', 'whatsapp', 'company_sign_in'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

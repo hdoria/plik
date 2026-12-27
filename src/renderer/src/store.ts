@@ -175,6 +175,8 @@ export interface State {
   needsName: boolean // a server's first access: the owner says what the agents call them
   // What a new installation still lacks, for its owner (components/FirstSetup.tsx).
   firstSetup: FirstSetup | null
+  // Whether a team that came with the installation waits for me, its owner (components/ReadyTeam.tsx).
+  readyTeam: boolean
   // What receives someone an invite just brought (components/ArrivalCard.tsx).
   arrival: Arrival | null
   settings: Settings
@@ -312,6 +314,7 @@ let state: State = {
   leaves: [],
   tasks: null,
   firstSetup: null,
+  readyTeam: false,
   arrival: null,
   needsName: false,
   settings: {
@@ -1414,6 +1417,9 @@ function apply(e: CoreEvent): void {
       case 'my_email': {
         return { ...s, myEmailRev: s.myEmailRev + 1 }
       }
+      case 'ready_team': {
+        return { ...s, readyTeam: false }
+      }
       case 'team_board': {
         return { ...s, teamBoardRevs: { ...s.teamBoardRevs, [e.id]: (s.teamBoardRevs[e.id] ?? 0) + 1 } }
       }
@@ -1629,6 +1635,7 @@ export async function start(): Promise<void> {
       recents: restoredIds('recent', snap.conversations),
       needsName: !!snap.needsName,
       firstSetup: snap.postgres?.firstSetup ?? null,
+      readyTeam: snap.postgres?.readyTeam === true,
       arrival: snap.postgres?.arrival ?? null,
       webhookPort: snap.webhookPort ?? 47717,
       defaultWorkspace: snap.defaultWorkspace ?? true,
@@ -2233,6 +2240,11 @@ export async function settleFirstSetup(made?: string): Promise<void> {
   if (asked !== settleAsked) {
     await settleFirstSetup()
   }
+}
+
+// The team that came with the installation waits no more: I chose, here or elsewhere.
+export const readyTeamGone = (): void => {
+  set((s) => ({ ...s, readyTeam: false }))
 }
 
 // The app opens, or the setup does, even when the choice couldn't be kept for the next time.
