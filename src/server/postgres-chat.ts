@@ -66,9 +66,10 @@ import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { guestOf } from '../shared/arrival'
 import { AdministrationRefusal } from '../shared/administration'
 import { L } from '../shared/lang'
-import { isPersonalFold } from '../shared/people-view'
+import { isPersonalFold, isTheme } from '../shared/people-view'
 import { isPersonPictureContent } from '../shared/person-picture'
 import { isVersion } from '../shared/release-notes'
+import type { ServerBrand } from './brand'
 import { isSkin } from '../shared/skins'
 import { FAILED } from '../shared/rpc'
 import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
@@ -293,7 +294,7 @@ export class PostgresChatPages {
     revocations: RevocationLog,
     // arrived: hears of each message once written, and waits of each file that begins to wait for approval (push.ts). agents: the AI service its agents answer through (unset:
     // they don't), and limits for tests.
-    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; waits?: DocumentsOptions['waits']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage; search?: PostgresWebSearch }; readyTeam?: TeamFile; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
+    private readonly o: { installation: { name: string; appearance?: ServerBrand['appearance'] }; arrived?: PostgresChatOptions['arrived']; waits?: DocumentsOptions['waits']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage; search?: PostgresWebSearch }; readyTeam?: TeamFile; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
   ) {
     this.room = { ...OPENING_ROOM, ...o.openings?.room }
     this.openings = turns(o.openings?.atOnce ?? OPENINGS_AT_ONCE, (who) => mayOpen(this.unsent, this.unsentOf.get(who) ?? 0, this.room))
@@ -671,7 +672,7 @@ export class PostgresChatPages {
   // This person's settings changed (their theme): each of their pages hears them as an opening would read them from
   // this row, the one the change wrote. Whoever calls sends them in the order the changes committed.
   sendSettings(personId: string, row: { name: string; prefs: Record<string, unknown> | null }): void {
-    this.tell({ type: 'settings', settings: postgresSettings({ name: row.name, installation: this.o.installation.name, prefs: row.prefs ?? {} }) }, personId)
+    this.tell({ type: 'settings', settings: postgresSettings({ name: row.name, installation: this.o.installation.name, appearance: this.o.installation.appearance, prefs: row.prefs ?? {} }) }, personId)
   }
 
   // Gaining or losing conversations invalidates the whole snapshot, including
@@ -1027,7 +1028,7 @@ export class PostgresChatPages {
     const prefs = appearance?.prefs ?? {}
     const me = opening.people.find((p) => p.id === opening.you)
     const agents = { service: opening.agentService ?? this.replies.service(), manage: opening.managesAgents }
-    const snap = postgresSnapshot(opening, { name: me?.name ?? person.name, installation: this.o.installation.name, prefs, methods: this.available(), agents })
+    const snap = postgresSnapshot(opening, { name: me?.name ?? person.name, installation: this.o.installation.name, appearance: this.o.installation.appearance, prefs, methods: this.available(), agents })
     if (isPersonPictureContent(appearance?.picture)) snap.settings.workspacePicture = appearance.picture
     if (appearance?.paused === true) {
       snap.settings.paused = true
@@ -1112,12 +1113,20 @@ const noEngines = (): Record<EngineId, EngineStatus> => Object.fromEntries(ENGIN
 
 // The settings a page opens with: the chat at once (Completo, the introduction done), named after the person and
 // the installation, in the person's own language, theme and look when they chose one.
-export function postgresSettings(o: { name: string; installation: string; prefs: Record<string, unknown> }): Settings {
-  const { typingHidden, seenVersion, skin } = o.prefs
+interface PersonalDisplay {
+  name: string
+  installation: string
+  appearance?: ServerBrand['appearance']
+  prefs: Record<string, unknown>
+}
+
+export function postgresSettings(o: PersonalDisplay): Settings {
+  const { typingHidden, seenVersion } = o.prefs
+  const skin = isSkin(o.prefs.skin) ? o.prefs.skin : o.appearance?.skin
   const saved = o.prefs['folded']
   const folded = Array.isArray(saved) ? [...new Set(saved.filter((k): k is string => typeof k === 'string' && isPersonalFold(k)))] : []
   const language = languageOf(o.prefs['language'])
-  const theme = o.prefs['theme'] === 'light' || o.prefs['theme'] === 'dark' ? o.prefs['theme'] : 'system'
+  const theme = isTheme(o.prefs.theme) ? o.prefs.theme : o.appearance?.theme ?? 'system'
   return {
     workspaceName: o.name,
     workspaceLabel: o.installation,
@@ -1129,7 +1138,7 @@ export function postgresSettings(o: { name: string; installation: string; prefs:
     defaultLimit: 0,
     approvalTtlHours: 24,
     theme,
-    ...(isSkin(skin) ? { skin } : {}),
+    ...(skin ? { skin } : {}),
     language,
     ...(folded.length ? { folded } : {}),
     ...(typingHidden === true ? { typingHidden } : {}),
@@ -1142,7 +1151,7 @@ export function postgresSettings(o: { name: string; installation: string; prefs:
 // The opening as the app's Snapshot: the chat's parts as PostgreSQL has them, and every other part empty. The
 // settings open the chat at once (Completo, the introduction done), named after the person and the installation,
 // in the person's own language and theme when they chose one.
-export function postgresSnapshot(opening: Opening, o: { name: string; installation: string; prefs: Record<string, unknown>; methods: Method[]; agents?: AgentAccess }): Snapshot {
+export function postgresSnapshot(opening: Opening, o: PersonalDisplay & { methods: Method[]; agents?: AgentAccess }): Snapshot {
   return {
     settings: postgresSettings(o),
     // The agents this person sees, as the chat read them: their instructions only for whoever manages agents.

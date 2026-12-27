@@ -100,7 +100,7 @@ const House = ({ x, w, top, c, two }: { x: number; w: number; top: number; c: st
 }
 
 // ---------- the places ----------
-const PLACES: Record<Exclude<Skin, 'papel'>, () => ReactNode> = {
+const PLACES: Record<Exclude<Skin, 'papel' | 'delta'>, () => ReactNode> = {
   mata: () => (
     <>
       <Sun x={183} y={85} r={26} />
@@ -224,6 +224,18 @@ const PLACES: Record<Exclude<Skin, 'papel'>, () => ReactNode> = {
 export function Landscape({ skin }: { skin: Skin | null }): ReactNode {
   const id = useId().replace(/[^a-zA-Z0-9]/g, '')
   if (!skin || skin === 'papel') return null
+  if (skin === 'delta') {
+    return (
+      <svg className="landscape" aria-hidden>
+        <defs>
+          <pattern id={`dots-${id}`} width="24" height="24" patternUnits="userSpaceOnUse">
+            <circle cx="12" cy="12" r=".8" fill="var(--art-logo)" opacity=".16" />
+          </pattern>
+        </defs>
+        <rect y="54%" width="100%" height="46%" fill={`url(#dots-${id})`} />
+      </svg>
+    )
+  }
   const Place = PLACES[skin]
   return (
     <svg className="landscape" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden>
