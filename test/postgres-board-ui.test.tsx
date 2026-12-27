@@ -3,7 +3,8 @@
 // is an agent and agents answer there; a to-do goes to its agent's DM or to a channel the agent is in, never one set
 // aside or between two people, and a destination the person lost shows as unavailable, never as the DM; one start per to-do
 // at a time, its error said once and never sent again; a start opens the DM only if the person is still on the board;
-// and an edited to-do whose words couldn't be saved stays open with them. Made-up agents and to-dos.
+// and an edited to-do whose words couldn't be saved stays open with them, also when a to-do is started from its card.
+// Made-up agents and to-dos.
 import { parseHTML } from 'linkedom'
 import { act, useSyncExternalStore, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -33,12 +34,14 @@ const calls: { method: string; params: unknown }[] = []
 const toasts: string[] = []
 let list: Task[] = []
 let refuseSave: string | undefined
+let onSave: (() => Promise<void>) | undefined
 let onStart: (() => Promise<{ conversationId: string }>) | undefined
 const told = (): void => setState((s) => ({ ...s, tasks: [...list] }))
 const rpc = async (method: string, params: unknown): Promise<unknown> => {
   calls.push({ method, params })
   if (method === 'tasks') return [...list]
   if (method === 'saveTask') {
+    await onSave?.()
     if (refuseSave) throw new Error(refuseSave)
     const input = (params as { task: Partial<Task> & { title: string } }).task
     const was = input.id ? list.find((t) => t.id === input.id) : undefined
@@ -155,6 +158,29 @@ const pause = async (paused: boolean): Promise<void> => {
 }
 const of = (method: string): unknown[] => calls.filter((c) => c.method === method).map((c) => c.params)
 
+const startOpen = async (): Promise<void> => {
+  await click(card('t1').querySelector('.bd-go')!)
+}
+// The answers to the saves on their way, once the test lets them come.
+const heldSave = (): (() => Promise<void>) => {
+  let waiting: (() => void)[] = []
+  onSave = async () => {
+    await new Promise<void>((resolve) => {
+      waiting.push(resolve)
+    })
+  }
+  return async () => {
+    const come = waiting
+    waiting = []
+    await act(async () => {
+      for (const go of come) {
+        go()
+      }
+    })
+    await flush()
+  }
+}
+
 describe('the board on PostgreSQL', () => {
   let root: ReturnType<typeof createRoot>
   const open = async (opts: { methods?: Method[]; agents?: Agent[]; service?: 'available' | 'unavailable'; tasks?: Task[]; view?: View; conversations?: unknown[] } = {}): Promise<void> => {
@@ -180,6 +206,7 @@ describe('the board on PostgreSQL', () => {
     calls.length = 0
     toasts.length = 0
     refuseSave = undefined
+    onSave = undefined
     onStart = undefined
     root = createRoot(document.getElementById('root')!)
   })
@@ -355,6 +382,143 @@ describe('the board on PostgreSQL', () => {
     expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Título novo', notes: '' } }])
     expect(card('t1')?.textContent).toContain('Título novo')
   })
+
+  const write = async (words: string): Promise<void> => {
+    await open({ tasks: [task('t1', { agentId: 'a1' })] })
+    await click(card('t1'))
+    await type(panel()!.querySelector<HTMLInputElement>('input.title-in')!, words)
+  }
+
+  describe('a start from its card, of the to-do that is open', () => {
+    it('waits for the words to be saved, and is one however often it is asked for meanwhile', async () => {
+      const saved = heldSave()
+      await write('Título novo')
+      await startOpen()
+      await startOpen()
+      await click(panel()!.querySelector('.bd-side-foot .bd-btn.ink')!)
+      await flush()
+      expect(of('startTask')).toStrictEqual([])
+      expect(card('t1').querySelector('.bd-go')!.getAttribute('aria-disabled')).toBe('true')
+      await saved()
+      expect(calls.filter((c) => c.method !== 'tasks')).toStrictEqual([
+        { method: 'saveTask', params: { task: { id: 't1', title: 'Título novo', notes: '' } } },
+        { method: 'startTask', params: { id: 't1' } }
+      ])
+      expect(state().view).toStrictEqual({ kind: 'conversation', id: 'dm-desk' })
+    })
+
+    it('goes on, without calling them back, when the person left the board meanwhile', async () => {
+      const saved = heldSave()
+      await write('Título novo')
+      await startOpen()
+      setState((s) => ({ ...s, view: { kind: 'conversation', id: 'c-geral' } }))
+      await saved()
+      expect(of('startTask')).toStrictEqual([{ id: 't1' }])
+      expect(state().view).toStrictEqual({ kind: 'conversation', id: 'c-geral' })
+    })
+
+    it('is none when someone deleted the to-do meanwhile', async () => {
+      const saved = heldSave()
+      await write('Título novo')
+      await startOpen()
+      list = []
+      refuseSave = 'That to-do is gone.'
+      await act(async () => {
+        told()
+      })
+      await saved()
+      expect(of('startTask')).toStrictEqual([])
+      expect(toasts).toStrictEqual(['That to-do is gone.'])
+      expect(panel()).toBeNull()
+      expect(state().view).toStrictEqual({ kind: 'board' })
+    })
+
+    it('saves the details with the title it had, when the new one is empty', async () => {
+      await write(' ')
+      await type(panel()!.querySelector('textarea')!, 'Só o térreo.')
+      await startOpen()
+      await flush()
+      expect(calls.filter((c) => c.method !== 'tasks')).toStrictEqual([
+        { method: 'saveTask', params: { task: { id: 't1', title: 'Tarefa t1', notes: 'Só o térreo.' } } },
+        { method: 'startTask', params: { id: 't1' } }
+      ])
+    })
+
+    it('takes the words that went back to what they were while others were being saved', async () => {
+      const saved = heldSave()
+      await write('Título novo')
+      const title = panel()!.querySelector<HTMLInputElement>('input.title-in')!
+      await act(async () => {
+        title.dispatchEvent(new window.Event('focusout', { bubbles: true }))
+      })
+      await type(title, 'Tarefa t1')
+      await startOpen()
+      expect(of('startTask')).toStrictEqual([])
+      await saved()
+      expect(of('saveTask')).toStrictEqual(['Título novo', 'Tarefa t1'].map((words) => ({ task: { id: 't1', title: words, notes: '' } })))
+      expect(of('startTask')).toStrictEqual([{ id: 't1' }])
+      expect(list[0]?.title).toBe('Tarefa t1')
+    })
+
+    it('keeps the title it got on another device when who does it is picked', async () => {
+      await open({ tasks: [task('t1')] })
+      await click(card('t1'))
+      await act(async () => {
+        list = [task('t1', { title: 'De outro aparelho' })]
+        told()
+      })
+      await startOpen()
+      await click(document.querySelector('.bd-pop button')!)
+      await flush()
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: 'De outro aparelho', agentId: 'a1' } }])
+      expect(of('startTask')).toStrictEqual([{ id: 't1' }])
+    })
+
+    it.each([['nothing new in it', 'Tarefa t1'], ['no title in it, which keeps the saved one', ' ']])('saves nothing with %s', async (_, words) => {
+      await write(words)
+      await startOpen()
+      expect(of('saveTask')).toStrictEqual([])
+      expect(of('startTask')).toStrictEqual([{ id: 't1' }])
+    })
+  })
+
+  it('saves all that is written in the open to-do, also while it is being saved, before another that started takes the person to its DM', async () => {
+    let answer!: (v: { conversationId: string }) => void
+    onStart = async () => await new Promise((resolve) => { answer = resolve })
+    await open({ tasks: [task('t1', { agentId: 'a1' }), task('t2', { agentId: 'a1' })] })
+    await click(card('t2'))
+    await startOpen()
+    const title = panel()!.querySelector<HTMLInputElement>('input.title-in')!
+    const saved = heldSave()
+    await type(title, 'Título')
+    await act(async () => {
+      answer({ conversationId: 'dm-desk' })
+    })
+    await flush()
+    await type(title, 'Título novo')
+    await saved()
+    expect(state().view).toStrictEqual({ kind: 'board' })
+    await saved()
+    expect(of('saveTask')).toStrictEqual(['Título', 'Título novo'].map((words) => ({ task: { id: 't2', title: words, notes: '' } })))
+    expect(state().view).toStrictEqual({ kind: 'conversation', id: 'dm-desk' })
+  })
+
+  it('leaves alone who went elsewhere while what they wrote in another to-do was being saved', async () => {
+    await open({ tasks: [task('t1', { agentId: 'a1' }), task('t2', { agentId: 'a1' })] })
+    await click(card('t2'))
+    onStart = async () => {
+      await type(panel()!.querySelector<HTMLInputElement>('input.title-in')!, 'Título novo')
+      return { conversationId: 'dm-desk' }
+    }
+    const saved = heldSave()
+    await startOpen()
+    await flush()
+    expect(of('saveTask')).toHaveLength(1)
+    setState((s) => ({ ...s, view: { kind: 'conversation', id: 'c-geral' } }))
+    await saved()
+    expect(state().view).toStrictEqual({ kind: 'conversation', id: 'c-geral' })
+  })
+
   const places = (): (string | null)[] => [...panel()!.querySelectorAll('select option')].map((o) => o.getAttribute('value'))
   const choose = async (value: string): Promise<void> => {
     const select = panel()!.querySelector('select') as HTMLSelectElement
