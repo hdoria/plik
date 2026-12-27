@@ -372,7 +372,7 @@ function Replies({ conv, rootId, members }: { conv: Conversation; rootId: string
   }, [rootId, latest])
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.lv-sheet, .mention-menu, .lightbox')) openPanel(null)
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && !document.querySelector('.lv-sheet, .mention-menu, .lightbox')) openPanel(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

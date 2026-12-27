@@ -139,12 +139,12 @@ export function useDictation(insert: (text: string) => void, setNote: (note: str
   const listening = state === 'starting' || state === 'recording'
   useEffect(() => {
     if (!listening) return
-    // the key can be let go anywhere; Esc drops it from anywhere, but not the one that gives up on a character
-    // being composed, nor what it repeats while still held
+    // the key can be let go anywhere; Esc drops it from anywhere
     const up = (e: KeyboardEvent): void => {
       if (e.code === 'Space') release()
     }
     const esc = (e: KeyboardEvent): void => {
+      // not one that only gives up on a character being composed, nor what it repeats while still held
       if (e.key === 'Escape' && !e.isComposing && !e.repeat) cancel()
     }
     // held when the window lost focus: no release will come, so that's the end of it

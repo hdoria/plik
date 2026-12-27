@@ -258,6 +258,13 @@ const compose = async (key: string): Promise<void> => {
     press(key, { code: key, isComposing: true })
   ).resolves.toBeFalsy();
 };
+// Esc on an accent still to be put on a letter, which is in the field until then.
+const giveUp = async (): Promise<void> => {
+  const was = textOf(active());
+  await write(`${was}´`);
+  await compose("Escape");
+  await write(was);
+};
 // The browser goes on repeating Esc, with the character gone by then.
 const holdEsc = async (): Promise<void> => {
   await expect(press("Escape", { repeat: true })).resolves.toBeTruthy();
@@ -500,7 +507,7 @@ describe("A character being composed in the field of an answer", () => {
       await tap(from);
       const into = field();
       await write(was);
-      await compose("Escape");
+      await giveUp();
       await holdEsc();
       expect(active()).toBe(into);
       expect(field()).toBe(into);
@@ -553,7 +560,7 @@ describe("A character being composed in the field of an answer", () => {
     await show(card(REASON));
     await tap(field);
     await dictate();
-    await compose("Escape");
+    await giveUp();
     await holdEsc();
     expect(isRecording()).toBe("true");
     await press("Escape");
