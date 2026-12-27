@@ -116,6 +116,12 @@ describe("the texts of the page", () => {
     }
   );
 
+  // Which messages are looked for changes with every one that is added.
+  it("pass with one of them in the script that speaks without them", () => {
+    put("out/renderer/lost-app.js", `var waiting = "${SAID.en}";`);
+    expect(check()).toStrictEqual({ said: "", status: 0 });
+  });
+
   it("fail when the page asks for another language as it opens", () => {
     put(
       "out/renderer/index.html",

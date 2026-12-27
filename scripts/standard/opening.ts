@@ -72,6 +72,9 @@ const others = scripts
 // Of each language, enough messages to notice its catalog anywhere, of those
 // that a script writes as they are.
 const SAMPLE = 100;
+// This one is copied as it was written, and says a few of the messages itself:
+// it speaks when the page has no texts.
+const WRITTEN = "lost-app.js";
 for (const code of codes) {
   const { open = "", texts: address = "" } = languages[code] ?? {};
   const file = files.includes(path.normalize(address))
@@ -103,8 +106,9 @@ for (const code of codes) {
   const sample = plain.filter(
     (_text, at) => at % Math.ceil(plain.length / SAMPLE) === 0
   );
-  const inside = others.find(({ script }) =>
-    sample.some((text) => script.includes(text))
+  const inside = others.find(
+    ({ file: other, script }) =>
+      other !== WRITTEN && sample.some((text) => script.includes(text))
   );
   if (inside !== undefined) {
     throw new Error(
