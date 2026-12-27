@@ -1,0 +1,47 @@
+# The windows' frames and the bar (docs/adr/0021). Whoever uses the desktop
+# opens the programs of the toolbar and nothing else from here: there are no
+# menus with commands, and no key starts anything.
+TaskBarShowStartMenu=0
+TaskBarShowWindowListMenu=0
+TaskBarShowShowDesktopButton=0
+TaskBarShowWorkspaces=0
+TaskBarShowCPUStatus=0
+TaskBarShowMEMStatus=0
+TaskBarShowNetStatus=0
+TaskBarShowMailboxStatus=0
+TaskBarShowAPMAuto=0
+TaskBarEnableSystemTray=0
+TaskBarShowTray=0
+TaskBarClockLeds=0
+TaskBarDoubleHeight=0
+EnableAddressBar=0
+ShowAddressBar=0
+ShowRun=0
+ShowProgramsMenu=0
+ShowSettingsMenu=0
+ShowThemesMenu=0
+ShowLogoutMenu=0
+ShowHelp=0
+ShowAbout=0
+UseRootButtons=0
+DesktopMenuButton=0
+DesktopWinListButton=0
+KeySysAddressBar=""
+KeySysDialog=""
+KeySysMenu=""
+KeySysCollapseTaskBar=""
+TimeFormat="%H:%M"
+DateFormat="%d/%m/%Y"
+ClockCommand=""
+CPUStatusCommand=""
+MailCommand=""
+NetStatusCommand=""
+TerminalCommand=""
+LockCommand=""
+RebootCommand=""
+ShutdownCommand=""
+SuspendCommand=""
+HibernateCommand=""
+WorkspaceNames=" 1 "
+SmallIconSize=24
+LargeIconSize=32

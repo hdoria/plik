@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Slides
+Icon=libreoffice-impress
+Exec=/usr/lib/libreoffice/program/oosplash --norestore --nologo --impress %U
+MimeType=application/vnd.oasis.opendocument.presentation;application/vnd.ms-powerpoint;application/vnd.openxmlformats-officedocument.presentationml.presentation;
+StartupNotify=false

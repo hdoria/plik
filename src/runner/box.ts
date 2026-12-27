@@ -1,41 +1,27 @@
 // A box: where an agent's code runs (docs/adr/0016). This program holds it. It
 // is root inside a container with no network, no way to write to its own disk
 // and three capabilities, and runs everything it is asked as another user, who
-// has none. It listens on a socket only the runner's link shares.
-//
-// It serves one environment and then exits. Docker starts the container again
-// with its folders empty, so nothing of one environment is left for the next.
+// has none. How it is opened and ends is any box's (holder.ts).
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import type { Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
+import { endAll, hold } from "./holder.ts";
+import type { Asked, Refuse } from "./holder.ts";
 import { Output } from "./output.ts";
-import {
-  boxRequest,
-  Counted,
-  firstLine,
-  lineOf,
-  readLine,
-  WAY_OUT,
-} from "./protocol.ts";
+import { BOX_LIMITS, Counted, firstLine, lineOf, WAY_OUT } from "./protocol.ts";
 import type { BoxRefusal, BoxRequest, Ran } from "./protocol.ts";
 
-const DOOR = "/link";
-const SOCKET = `${DOOR}/box.sock`;
 const WORK = "/work";
 // The user the code runs as. The link and this program are other ones.
 const CODE = 10_002;
 const FILE_MS = 60_000;
 // To put in its place a file that has all come.
 const SETTLE_MS = 10_000;
-// Docker waits twice as long before each start, up to a minute, of a container
-// that keeps ending sooner than ten seconds after it started.
-const SHORTEST_S = 10;
 
 // Everything the code's processes get from here.
 const ENV = {
@@ -86,31 +72,6 @@ const GET =
 
 // Whether this environment has a network, from its first request.
 let networked = false;
-
-const contained = (): boolean => {
-  try {
-    return (
-      process.ppid === 1 &&
-      readFileSync("/proc/1/cmdline", "utf-8").startsWith("/sbin/docker-init")
-    );
-  } catch {
-    return false;
-  }
-};
-
-// -1 is every process there is but this one and the container's first: only a
-// container may run this.
-if (!contained()) {
-  throw new Error("A box only runs in its own container");
-}
-
-const endAll = (): void => {
-  try {
-    process.kill(-1, "SIGKILL");
-  } catch {
-    // None left.
-  }
-};
 
 const started = (
   args: readonly string[],
@@ -376,61 +337,18 @@ const openWayOut = async (): Promise<void> => {
   await once(wayOut, "listening");
 };
 
-// The one environment this box is for, from its first request to its exit.
-let environment: string | undefined;
 let busy = false;
-let leaving = false;
 
-const server = createServer({ allowHalfOpen: true });
-
-// Nothing runs and nobody gets in from here on, even while the exit waits.
-const leave = (): void => {
-  if (leaving) {
-    return;
-  }
-  leaving = true;
-  endAll();
-  server.close();
-  const wait = Math.max(0, SHORTEST_S - process.uptime());
-  setTimeout(() => process.exit(0), wait * 1000);
-};
-
-async function answer(request: BoxRequest, link: Socket): Promise<void> {
-  const refuse = (error: BoxRefusal): void => {
-    // What it still sends is thrown away, or its end would never be seen.
-    link.resume().end(lineOf({ error, ok: false }));
-  };
-  if (request.op === "open") {
-    if (environment !== undefined) {
-      refuse("taken");
-      return;
-    }
-    environment = request.env;
-    setTimeout(leave, request.lifeMs);
-    if (request.network === true) {
-      networked = true;
-      await openWayOut();
-    }
-    // The environment is whose this connection is. When it ends, by a link that
-    // stopped or that gave up waiting, nobody is left to use or to close it.
-    link.once("end", leave).once("close", leave);
-    if (link.destroyed || link.readableEnded) {
-      leave();
-      return;
-    }
-    link.resume().write(lineOf({ ok: true }));
-    return;
-  }
-  if (request.env !== environment) {
-    refuse("not-open");
-    return;
-  }
-  if (request.op === "close") {
-    link.end(lineOf({ ok: true }));
-    leave();
-    return;
-  }
-  if (request.op === "attach") {
+async function answer(
+  request: Asked,
+  link: Socket,
+  refuse: Refuse
+): Promise<void> {
+  if (
+    request.op === "attach" ||
+    request.op === "pass" ||
+    request.op === "probe"
+  ) {
     // Nothing goes on in a box that runs code.
     refuse("missing");
     return;
@@ -475,36 +393,14 @@ async function answer(request: BoxRequest, link: Socket): Promise<void> {
   }
 }
 
-async function serve(link: Socket): Promise<void> {
-  // One that hangs up in the middle is not this program's end.
-  link.on("error", () => {
-    link.destroy();
-  });
-  try {
-    const request = boxRequest(await readLine(link));
-    if (leaving) {
-      link.destroy();
-      return;
+hold({
+  answer,
+  lifeMs: BOX_LIMITS.lifeMs,
+  opens: async ({ network }) => {
+    if (network === true) {
+      networked = true;
+      await openWayOut();
     }
-    if (request === undefined) {
-      link.end(lineOf({ error: "invalid", ok: false }));
-      return;
-    }
-    await answer(request, link);
-  } catch {
-    link.destroy();
-  }
-}
-
-// The folder outlives the box while the link holds it.
-for (const name of readdirSync(DOOR)) {
-  rmSync(`${DOOR}/${name}`, { force: true, recursive: true });
-}
-server.on("connection", (link) => {
-  void serve(link);
+    return true;
+  },
 });
-server.listen(SOCKET, () => {
-  // Its folder gives it the link's group.
-  chmodSync(SOCKET, 0o660);
-});
-process.once("SIGTERM", () => process.exit(0));

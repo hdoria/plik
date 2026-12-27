@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=PDF
+Icon=qpdfview
+Exec=/usr/bin/qpdfview %F
+MimeType=application/pdf;
+StartupNotify=false

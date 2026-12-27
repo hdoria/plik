@@ -5,10 +5,12 @@ import { once } from "node:events";
 import { Transform } from "node:stream";
 import type { Readable } from "node:stream";
 
+import { PASS_MS } from "./desk/passing.ts";
+
 // Each kind has boxes of its own: code never runs where a browser keeps
 // somebody's sign-ins. The link knows a box's kind by where its socket is
 // mounted, never by what the box says.
-export const BOX_KINDS = ["code"] as const;
+export const BOX_KINDS = ["code", "desk"] as const;
 export type BoxKind = (typeof BOX_KINDS)[number];
 
 export const isBoxKind = (v: unknown): v is BoxKind =>
@@ -24,8 +26,15 @@ export const BOX_LIMITS = {
   line: 1_000_000,
   // How long an environment may last, whatever the link does.
   lifeMs: 30 * 60_000,
+  // One a person signs in to, between answers too (docs/adr/0021).
+  deskMs: 12 * 60 * 60_000,
   // Characters of a command's output, of each of its two streams.
   output: 30_000,
+  // What the link gives a desktop to pass on, since whatever is on one that took
+  // longer is lost: a handover, the one before it that may be under way, and
+  // some for a slow machine. A third that waits for both isn't counted, so ask
+  // for one at a time.
+  passMs: 2 * PASS_MS + 10_000,
   path: 1000,
   runMs: 10 * 60_000,
 } as const;
@@ -40,6 +49,12 @@ export type BoxRequest =
   | { op: "open"; env: string; lifeMs: number; network?: true }
   // Answered once the code calls out, and from then on the two are one line.
   | { op: "out"; env: string }
+  // Of a desktop: from now on it is of this turn, and what was asked in another
+  // is refused. fresh: nothing of the one before is left on it. Answered once
+  // all that is done, which may take BOX_LIMITS.passMs.
+  | { op: "pass"; env: string; fresh: boolean; turn: number }
+  // What its own check finds (desk/probe.ts).
+  | { op: "probe"; env: string }
   | { op: "put"; env: string; path: string; size: number }
   | {
       op: "run";
@@ -102,6 +117,10 @@ const text = (v: unknown, most: number): v is string =>
 const whole = (v: unknown, least: number, most: number): v is number =>
   Number.isSafeInteger(v) && Number(v) >= least && Number(v) <= most;
 
+// Each change of hands is a higher one (src/core/browser-control.ts).
+export const isTurn = (v: unknown): v is number =>
+  whole(v, 1, Number.MAX_SAFE_INTEGER);
+
 const ENVIRONMENT = /^[\w-]{1,64}$/u;
 const ATTACHED = /^[a-z][a-z\d-]{0,31}$/u;
 
@@ -120,35 +139,41 @@ function fileRequest(
     : undefined;
 }
 
+function runRequest(
+  { command, op, output, timeoutMs }: Record<string, unknown>,
+  env: string
+): BoxRequest | undefined {
+  return op === "run" &&
+    text(command, BOX_LIMITS.command) &&
+    Buffer.byteLength(command) <= BOX_LIMITS.commandBytes &&
+    whole(output, 1, BOX_LIMITS.output) &&
+    whole(timeoutMs, 1, BOX_LIMITS.runMs)
+    ? { command, env, op, output, timeoutMs }
+    : undefined;
+}
+
 // Undefined: not a request a box takes.
 export function boxRequest(v: unknown): BoxRequest | undefined {
   if (!isRecord(v)) {
     return undefined;
   }
-  const { command, env, lifeMs, network, op } = v;
-  const { output, timeoutMs, to } = v;
+  const { env, fresh, lifeMs, network, op, to, turn } = v;
   if (typeof env !== "string" || !ENVIRONMENT.test(env)) {
     return undefined;
   }
-  if (op === "close" || op === "out") {
+  if (op === "close" || op === "out" || op === "probe") {
     return { env, op };
   }
   if (op === "attach" && typeof to === "string" && ATTACHED.test(to)) {
     return { env, op, to };
   }
-  if (op === "open" && whole(lifeMs, 1, BOX_LIMITS.lifeMs)) {
+  if (op === "pass" && isTurn(turn) && typeof fresh === "boolean") {
+    return { env, fresh, op, turn };
+  }
+  if (op === "open" && whole(lifeMs, 1, BOX_LIMITS.deskMs)) {
     return { env, lifeMs, op, ...(network === true ? { network } : {}) };
   }
-  if (
-    op === "run" &&
-    text(command, BOX_LIMITS.command) &&
-    Buffer.byteLength(command) <= BOX_LIMITS.commandBytes &&
-    whole(output, 1, BOX_LIMITS.output) &&
-    whole(timeoutMs, 1, BOX_LIMITS.runMs)
-  ) {
-    return { command, env, op, output, timeoutMs };
-  }
-  return fileRequest(v, env);
+  return runRequest(v, env) ?? fileRequest(v, env);
 }
 
 // What the line that stands for what was left out may add to an output.

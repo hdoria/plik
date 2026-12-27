@@ -228,7 +228,9 @@ export class PostgresComputers {
           .select({ id: computerAccess.agentId })
           .from(computerAccess);
         const runners = rows.map(({ id, name }): RunnerView => {
-          const { boxes, connected } = this.o.runners.line(id);
+          const { boxes: all, connected } = this.o.runners.line(id);
+          // A desktop runs no code, and is counted with the others of its kind.
+          const boxes = all.filter(({ kind }) => kind === CODE);
           const how = (standing: BoxStanding): number =>
             boxes.filter((box) => box.standing === standing).length;
           return {
