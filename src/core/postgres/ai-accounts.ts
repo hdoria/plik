@@ -55,6 +55,7 @@ import {
 import type { AskedBy, Unanswered } from "./ai-services";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
+import { reopeningsNow } from "./person-suspension";
 import { Refusal } from "./refusal";
 import { agents, aiAccounts, people } from "./schema";
 import { transaction } from "./transaction";
@@ -470,6 +471,7 @@ export class PostgresAiAccounts {
       : refuse("invalid");
     const name = nameOf(p.name);
     const id = randomUUID();
+    const reopenings = await reopeningsNow(this.pool);
     const may = async (c: PoolClient): Promise<void> => {
       await administrator(c, actorId);
     };
@@ -487,7 +489,10 @@ export class PostgresAiAccounts {
         this.makeRoom(its);
         this.next = its;
       });
-      return { id, signIn: this.start(actorId, { id, provider }) };
+      return {
+        id,
+        signIn: this.start({ actorId, reopenings }, { id, provider }),
+      };
     } finally {
       if (this.next === its) {
         this.next = undefined;
@@ -523,17 +528,20 @@ export class PostgresAiAccounts {
   // Another sign-in to an account there is. What it has goes on answering until
   // the new one is finished.
   async signIn(actorId: string, id: string): Promise<AiSignIn> {
+    const reopenings = await reopeningsNow(this.pool);
     const account = await this.own(actorId, id);
     if (this.programs.finishing(id) !== undefined) {
       throw new Refusal(L("core.ai.accountBusy"));
     }
     this.makeRoom({ account: id, actorId });
-    return this.start(actorId, account);
+    return this.start({ actorId, reopenings }, account);
   }
 
-  // What is made is kept as asked for by whoever started it, now.
-  private start(actorId: string, account: PlanAccount): AiSignIn {
-    const askedAt = Date.now();
+  // What is made is kept as asked for by whoever started it, when they did.
+  private start(
+    { actorId, reopenings }: { actorId: string; reopenings: number },
+    account: PlanAccount
+  ): AiSignIn {
     this.last = { account: account.id, actorId };
     return this.programs.signIn(account, {
       ended: () => {
@@ -543,11 +551,11 @@ export class PostgresAiAccounts {
         let placed: number | undefined;
         try {
           await this.keep(actorId, account.id, {
-            askedAt,
             place: async (at) => {
               await place(at);
               placed = at;
             },
+            reopenings,
             signed,
           });
         } catch (error) {
@@ -597,25 +605,25 @@ export class PostgresAiAccounts {
   }
 
   // The first account of an installation where nothing answers by default
-  // becomes its default. `askedAt`: since when whoever signed in has to have
-  // been here.
+  // becomes its default. `reopenings`: how many there were when whoever
+  // signed in started (presentPerson).
   private async keep(
     actorId: string,
     id: string,
     {
-      askedAt,
       place,
+      reopenings,
       signed,
     }: {
-      askedAt: number;
       place: (at: number) => Promise<void>;
+      reopenings: number;
       signed: SignedIn;
     }
   ): Promise<void> {
     const now = Date.now();
     await this.record(
       async (c) => {
-        await administrator(c, actorId, askedAt);
+        await administrator(c, actorId, reopenings);
       },
       async (c, db) => {
         const { name, provider, signedInAt } = await known(db, id);

@@ -108,7 +108,7 @@ const IMAGES: { mime: string; head: number[]; at?: number }[] = [
 ]
 const TEXT_PLAIN = 'text/plain; charset=utf-8'
 const OCTETS = 'application/octet-stream'
-const TEXTUAL = new Set<DocKind>(['text', 'markdown', 'csv', 'html'])
+export const TEXTUAL = new Set<DocKind>(['text', 'markdown', 'csv', 'html'])
 
 export function isUtf8Text(bytes: Uint8Array): boolean {
   if (bytes.includes(0)) return false

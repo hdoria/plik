@@ -4,6 +4,7 @@ import type { Pool, PoolConfig } from 'pg'
 import { claimIdentity, connectionRefusal, keyFingerprint, openInstallation, openPool, PostgresStartupError } from '../core/postgres/installation'
 import { migrate, type Migration } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
+import { REOPENINGS } from '../core/postgres/person-suspension'
 import { claimRegistry } from '../core/postgres/registry-claim'
 import { INSTALLATION_ID, type RevocationLog } from '../core/postgres/revocations'
 import { restorePending } from '../core/restore-pending'
@@ -189,15 +190,16 @@ export async function activateOwner(database: PostgresDatabase, o: { dataDir: st
 
 // The person with this id or name, while they have access, or the owner when nobody is named. Names are unique
 // (person-names.ts).
-export async function personHere(database: PostgresDatabase, who: string): Promise<{ id: string; name: string; owner: boolean }> {
+export async function personHere(database: PostgresDatabase, who: string): Promise<{ id: string; name: string; owner: boolean; reopenings: number }> {
   const pool = openPool(database.connection)
   try {
-    const { rows } = await pool.query<{ id: string; name: string; owner: boolean; active: boolean }>(
-      "SELECT id, name, role = 'owner' AS owner, active FROM people WHERE removed_at IS NULL AND CASE WHEN $1 = '' THEN role = 'owner' ELSE id = $1 OR lower(name) = lower($1) END", [who]
+    const { rows } = await pool.query<{ id: string; name: string; owner: boolean; active: boolean; reopenings: string }>(
+      `SELECT id, name, role = 'owner' AS owner, active, ${REOPENINGS} AS reopenings FROM people WHERE removed_at IS NULL AND CASE WHEN $1 = '' THEN role = 'owner' ELSE id = $1 OR lower(name) = lower($1) END`, [who]
     )
     if (rows.length !== 1) throw new Error(who ? `Nobody with access here is called ${who}. No link was made` : 'There is no owner yet: activate one with `server.js owner <name>`. No link was made')
     if (!rows[0]!.active) throw new Error(`The account of ${rows[0]!.name} is suspended. Reactivate it in People and roles, which gives its new link. No link was made`)
-    return rows[0]!
+    const person = rows[0]!
+    return { ...person, reopenings: Number(person.reopenings) }
   } catch (error) {
     throw connectionRefusal(pool, error, database.connection, 'looking up who the link is for. No link was made') ?? error
   } finally {

@@ -10,11 +10,12 @@ import type { Params, Result } from '../../shared/rpc'
 import type { Person, WikiSource } from '../../shared/types'
 import { adminError, isAdmin } from '../policy-people'
 import { blockedRefusal, destinationRules, tellBlocked } from './destinations'
-import { bodyOf, cleanFileName, decodeUpload, DOC_LIMITS, fileKind, refuseIfStopped } from './documents-rules'
+import { bodyOf, cleanFileName, decodeUpload, DOC_LIMITS, fileKind, refuseIfStopped, TEXTUAL } from './documents-rules'
 import type { Extract } from './documents-rules'
 import type { Tx } from './drizzle'
 import type { Reach } from './page-reach'
 import { readWithin } from './page-reach'
+import { reopeningsNow } from './person-suspension'
 import { Refusal } from './refusal'
 import { activity } from './schema'
 import { PostgresWiki, WIKI_LOCK } from './wiki'
@@ -94,12 +95,20 @@ function fileSource(title: string, data: Buffer, text: string | null): Contribut
   return { title, body, kind: 'file', data }
 }
 
+// The two halves of an upload. The first only looks at what came; the second takes a while, unless the file is text
+// already.
+function checkedUpload(input: Params<'wikiAddFile'>): ReturnType<typeof readableFile> & { data: Buffer } {
+  const data = decodeUpload(input?.data)
+  return { data, ...readableFile(input.name, data) }
+}
+async function readUpload({ data, kind, title }: ReturnType<typeof checkedUpload>, extract: Extract, stopped?: AbortSignal): Promise<Contribution> {
+  return fileSource(title, data, await bodyOf(kind, title, data, extract, stopped))
+}
+
 // Check the original bytes and read them before opening a transaction. A failed or empty
 // extraction saves nothing. A worker that is busy returns its own refusal.
 export async function wikiFile(input: Params<'wikiAddFile'>, extract: Extract, stopped?: AbortSignal): Promise<Contribution> {
-  const data = decodeUpload(input?.data)
-  const { title, kind } = readableFile(input.name, data)
-  return fileSource(title, data, await bodyOf(kind, title, data, extract, stopped))
+  return await readUpload(checkedUpload(input), extract, stopped)
 }
 
 // A transaction that also needs Documentos takes this lock first, in the order of agent-knowledge.ts.
@@ -223,16 +232,18 @@ export class PostgresWikiSources extends PostgresWiki {
   // `stopped`, here and below: aborted when the server stops. A file or link still being read ends there, wherever it
   // is; one already read is saved.
   async addFile(actorId: string, input: Params<'wikiAddFile'>, now = Date.now(), stopped?: AbortSignal): Promise<WikiSource> {
-    const askedAt = Date.now()
-    const file = await wikiFile(input, this.options.extract ?? (async () => ''), stopped)
-    return this.write(actorId, (db, person) => insertSource(db, person, file, now), askedAt)
+    const upload = checkedUpload(input)
+    // Text is written at once, or refused without asking the database.
+    const reopenings = TEXTUAL.has(upload.kind) ? undefined : await reopeningsNow(this.pool)
+    const file = await readUpload(upload, this.options.extract ?? (async () => ''), stopped)
+    return this.write(actorId, (db, person) => insertSource(db, person, file, now), reopenings)
   }
 
   async addLink(actorId: string, input: Params<'wikiAddLink'>, now = Date.now(), stopped?: AbortSignal): Promise<WikiSource> {
-    const askedAt = Date.now()
     const url = publicLink(input?.url)
+    const reopenings = await reopeningsNow(this.pool)
     const reach: Reach = async () => {
-      const rules = await this.read(actorId, destinationRules, askedAt)
+      const rules = await this.read(actorId, destinationRules, reopenings)
       return leftOut(rules, url) === undefined ? rules : undefined
     }
     // Whoever is not here, or asks for a place left out, is told so now and not once their turn comes. The connection is
@@ -261,7 +272,7 @@ export class PostgresWikiSources extends PostgresWiki {
         return { blocked }
       }
       return source ? await insertSource(db, person, source, now) : refuse(L('core.postgresWiki.pageUnreadable'))
-    }, askedAt)
+    }, reopenings)
     if ('blocked' in saved) {
       throw blockedRefusal(saved.blocked)
     }

@@ -29,7 +29,7 @@ import { keepKey } from './device-keys'
 import { holder, linkStands, lockAdministration, PostgresAdministration, revokeInvitesFor, shareAdministration } from './administration'
 import { historyLimit, openingFor, type Opening } from './opening'
 import { NAME_LOCK, nameTaken } from './person-names'
-import { openSince } from './person-suspension'
+import { openSince, REOPENINGS } from './person-suspension'
 import { drizzleOn } from './drizzle'
 import { workspacePicture } from './schema'
 import { transaction } from './transaction'
@@ -128,15 +128,26 @@ export class PostgresPeople {
     return rows.length > 0
   }
 
+  // How many reactivations there have been, for a code that someone signed in with this key asks for. Read with the key:
+  // a suspension takes it, so a request from before one gets no number, and makes no code.
+  async reopeningsWith(key: unknown): Promise<number | undefined> {
+    if (typeof key !== 'string' || !KEY.test(key)) {
+      return undefined
+    }
+    const { rows } = await this.pool.query<{ n: string }>(`SELECT ${REOPENINGS} AS n FROM person_keys k JOIN people p ON p.id = k.person_id WHERE k.hash = $1 AND p.active`, [hashSecret(key)])
+    return rows[0] && Number(rows[0].n)
+  }
+
   // A key for one more device of this person (null or unset: the owner), as a pairing code is spent: someone
   // removed, or no one, gets none. The person is held until the key is written, so a removal waits for it and
-  // then takes the key with everything else; so does a suspension. `madeAt`: when the code was made. An account that was
-  // reactivated opens only to codes made after that, so none from before the suspension comes back. `by`: whoever made
-  // the code for someone else, as a reactivation does. It opens nothing once they may not do that any more.
-  async deviceKey(personId: unknown, label: unknown, now = Date.now(), madeAt?: unknown, by?: unknown): Promise<{ person: Person; key: string } | undefined> {
+  // then takes the key with everything else; so does a suspension. `reopenings`: how many there were when the code was
+  // made. An account that was reactivated opens only to codes made after that, so none from before the suspension comes
+  // back, nor one that says no number. `by`: whoever made the code for someone else, as a reactivation does. It opens
+  // nothing once they may not do that any more.
+  async deviceKey(personId: unknown, label: unknown, now = Date.now(), reopenings?: unknown, by?: unknown): Promise<{ person: Person; key: string } | undefined> {
     if (personId !== undefined && personId !== null && typeof personId !== 'string') return undefined
     const key = newKey()
-    const made = typeof madeAt === 'number' ? madeAt : 0
+    const made = typeof reopenings === 'number' ? reopenings : 0
     return transaction(this.pool, async (c) => {
       if (by !== undefined) {
         // Before the person's row, in the order a suspension takes them.

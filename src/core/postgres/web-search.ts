@@ -46,6 +46,7 @@ import {
 } from "./destinations";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
+import { reopeningsNow } from "./person-suspension";
 import { Refusal } from "./refusal";
 import { agentReplies, messages, webSearch } from "./schema";
 import type { Sealer } from "./sealing";
@@ -456,7 +457,6 @@ export class PostgresWebSearch {
     typed: unknown,
     now = Date.now()
   ): Promise<void> {
-    const askedAt = Date.now();
     if (typeof typed === "string" && typed.trim().length > AI_KEY.max) {
       throw new Refusal(L("core.ai.keyTooLong", { max: AI_KEY.max }));
     }
@@ -464,6 +464,7 @@ export class PostgresWebSearch {
     if (key === undefined) {
       throw new Refusal(L("core.ai.keyInvalid"));
     }
+    const reopenings = await reopeningsNow(this.pool);
     await this.verify(actorId, key);
     await this.change(
       actorId,
@@ -486,13 +487,13 @@ export class PostgresWebSearch {
           now
         );
       },
-      askedAt
+      reopenings
     );
   }
 
   // The kept key against the service again. After a restore, this is what lets agents search.
   async check(actorId: string, now = Date.now()): Promise<void> {
-    const askedAt = Date.now();
+    const reopenings = await reopeningsNow(this.pool);
     const row = await transaction(this.pool, async (c) => {
       await administrator(c, actorId);
       return await searchKeyIn(drizzleOn(c));
@@ -512,7 +513,7 @@ export class PostgresWebSearch {
         await db.update(webSearch).set({ checkedAt: now, status: "ready" });
         await note(c, actorId, "web.key_checked", now);
       },
-      askedAt
+      reopenings
     );
   }
 
@@ -545,11 +546,11 @@ export class PostgresWebSearch {
   private async change(
     actorId: string,
     apply: (c: PoolClient, db: Tx) => Promise<void>,
-    askedAt?: number
+    reopenings?: number
   ): Promise<void> {
     await transaction(this.pool, async (c) => {
       await lockAdministration(c);
-      await administrator(c, actorId, askedAt);
+      await administrator(c, actorId, reopenings);
       await apply(c, drizzleOn(c));
     });
   }
