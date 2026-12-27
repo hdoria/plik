@@ -15909,7 +15909,7 @@
       "count": 2
     },
     "curly": {
-      "count": 28
+      "count": 27
     },
     "import/consistent-type-specifier-style": {
       "count": 2
@@ -21972,7 +21972,7 @@
       "count": 5
     },
     "curly": {
-      "count": 154
+      "count": 153
     },
     "import/consistent-type-specifier-style": {
       "count": 15
@@ -22020,7 +22020,7 @@
       "count": 2
     },
     "no-void": {
-      "count": 33
+      "count": 32
     },
     "prefer-destructuring": {
       "count": 3
@@ -22095,10 +22095,10 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 169
+      "count": 168
     },
     "typescript/no-meaningless-void-operator": {
-      "count": 3
+      "count": 2
     },
     "typescript/no-non-null-assertion": {
       "count": 46
