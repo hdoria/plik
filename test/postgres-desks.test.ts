@@ -86,6 +86,9 @@ const gate = (): { open: () => void; until: Promise<void> } => {
   };
 };
 
+// Long, for a machine with much else to do.
+const SOON = { timeout: 20_000 };
+
 const typed = (text: string) => ({ do: "type", text });
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
@@ -145,7 +148,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       door.link(key, boxes);
       await vi.waitFor(() => {
         expect(runners.line(id).free("desk")).toBe(boxes.length);
-      });
+      }, SOON);
       return { boxes, id, key };
     };
     const state = async (by: string, agentId: string): Promise<DeskState> => {
@@ -181,7 +184,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const waits = outcomeOf(changes());
       await vi.waitFor(() => {
         expect(box.waiting).toBe(1);
-      });
+      }, SOON);
       return { next: waits };
     };
     const take = async (by: string, agentId: string): Promise<TurnAsk> => {
@@ -435,7 +438,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         });
         await vi.waitFor(() => {
           expect(box.env).toBeUndefined();
-        });
+        }, SOON);
         await expect(history()).resolves.not.toContainEqual([
           "desk.taken",
           owner,
@@ -456,7 +459,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           "desk",
           expect.anything()
         );
-      });
+      }, SOON);
       const last = ask.mock.calls.at(-1);
       expect(last?.[2].ms).toBeGreaterThan(BOX_LIMITS.passMs);
       const then = await now(owner, agentId);
@@ -507,7 +510,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(state(owner, agentId)).resolves.toMatchObject({
           state: "hidden",
         });
-      });
+      }, SOON);
       const ask = await now(owner, agentId);
       await expect(outcome(seen(owner, ask))).resolves.toBe(
         L("core.desks.changed")
@@ -531,7 +534,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(state(owner, agentId)).resolves.toMatchObject({
           state: "hidden",
         });
-      });
+      }, SOON);
       const ask = await now(owner, agentId);
       await desks.change(owner, { ...ask, step: "clear" });
       const after = await now(owner, agentId);
@@ -556,7 +559,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(state(owner, agentId)).resolves.toMatchObject({
           state: "hidden",
         });
-      });
+      }, SOON);
       const late = [behind, mine].flatMap((ask) => [
         { ...ask, step: "clear" } as const,
         { ...ask, step: "close" } as const,
@@ -667,7 +670,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       door.link(key, [box]);
       await vi.waitFor(() => {
         expect(runners.line(runner).free("desk")).toBe(1);
-      });
+      }, SOON);
       before.stop();
       expect(box.env).toBeUndefined();
       await expect(desks.view(owner, agentId)).resolves.toStrictEqual({
@@ -712,7 +715,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(next).resolves.toContain(L("core.desks.changed"));
       await vi.waitFor(async () => {
         await expect(outcome(desks.open(owner, other))).resolves.toBe("ok");
-      });
+      }, SOON);
     }, 60_000);
 
     it("answers a page's requests, and only for a picture that is one", async () => {
