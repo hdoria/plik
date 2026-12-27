@@ -9,6 +9,7 @@ SQLite, are not on the phone: they are decided on its web page.
 |---|---|
 | [`ios/`](ios/README.md) | The iPhone app, native (SwiftUI, Swift 6), with `Core/`, the part with no screen, tested on the Mac |
 | [`android/`](android/README.md) | The Android app, in React Native (Expo, TypeScript) |
+| [`screens/`](screens/README.md) | The list of invites of both apps, compared with reference images. You run it on a Mac; CI doesn't |
 
 Both have the same screens, texts and behavior: a feature lands on both. The iPhone's string
 catalog (`ios/Tucano/Localizable.xcstrings`) is the source of the texts for both;
