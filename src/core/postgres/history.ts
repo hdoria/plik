@@ -23,6 +23,7 @@ import type { Conversation, Message, MessageHit, Person, PersonAccess, Role } fr
 import { snippetOf } from '../message-snippet'
 import { attachmentAt, attachmentData, withAttachments } from './attachment-store'
 import { withReactions } from './reaction-store'
+import { attachedText } from './attachments'
 import type { AttachmentKind } from './attachments'
 import { visibleAt } from '../message-routing'
 import { historyLimit, KIND_COLUMNS, threadSummaryColumn, sees, toConversation, toMessage, type ConversationRow, type MessageRow } from './opening'
@@ -189,7 +190,7 @@ export async function readableAttachments<T extends { conversationId: string; at
 // A text attachment's text, for the side panel (artifactText), under the same rule. Null for anything else.
 export async function attachmentText(pool: Pool, who: Pick<Person, 'id'>, id: string): Promise<string | null> {
   const file = await attachmentFile(pool, who, id)
-  return file && (file.kind === 'text' || file.kind === 'csv') ? file.data.toString('utf8') : null
+  return file ? attachedText(file) : null
 }
 
 function read<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {

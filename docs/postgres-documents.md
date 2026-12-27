@@ -165,7 +165,7 @@ The owner and the admins read these entries in [team history](postgres-team-hist
 
 ### The letters of Windows
 
-Excel saves **CSV (comma delimited)** with a byte for each letter, as Windows has them, and so did the older Notepad. A text, Markdown or CSV file like that is taken, in a new file, a new version or a source of the wiki, and its text is read with its accents. The rule is in `src/core/windows-text.ts`:
+Excel saves **CSV (comma delimited)** with a byte for each letter, as Windows has them, and so did the older Notepad. A text, Markdown or CSV file like that is taken, in a new file, a new version or a source of the wiki, and its text is read with its accents. One [attached to a message](server.md#sending-files-and-retrying-a-message) goes by the same rule: what is refused here is only downloaded there. The rule is in `src/core/windows-text.ts`:
 
 - What is valid UTF-8 is never read any other way, with or without the mark at its start.
 - What was UTF-8 before something broke it is refused, not read as other letters. It counts as that when it has the mark at its start, or while at least as many of its accented letters are whole as are broken. Without the mark, a text whose only accented letter is broken can't be told from one of Windows, and is taken as such.

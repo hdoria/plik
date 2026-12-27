@@ -21,6 +21,7 @@ import { openPage } from './helpers/postgres-page'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 import { watchRefusals } from './helpers/restart-refusals'
 import type { PageRefusals } from './helpers/restart-refusals'
+import { windowsFile } from './helpers/windows-file'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const REPO = join(import.meta.dirname, '..')
@@ -229,6 +230,13 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
     const [download] = await Promise.all([member.waitForEvent('download'), member.locator('.artifact-card', { hasText: 'notas.txt' }).getByRole('button', { name: 'Baixar' }).click()])
     expect(download.suggestedFilename()).toBe('notas.txt')
     expect(readFileSync((await download.path())!, 'utf8')).toBe(NOTES)
+    // So does a CSV as Excel saves it in Portuguese, with its accents.
+    const sheet = windowsFile('Cliente,Cidade\r\nJosé Açaí,São João\r\n')
+    await owner.locator('.composer input[type="file"]').setInputFiles({ buffer: sheet, mimeType: 'text/csv', name: 'planilha.csv' })
+    await owner.locator('.composer__file-name', { hasText: 'planilha.csv' }).waitFor()
+    await owner.locator(FIELD).press('Enter')
+    await member.locator('.artifact-card', { hasText: 'planilha.csv' }).getByRole('button', { name: 'Abrir' }).click()
+    await expect.poll(async () => await member.locator('.side-panel table.csv tbody td').allInnerTexts()).toStrictEqual(['José Açaí', 'São João'])
 
     // /artifact, asked directly.
     const { rows: found } = await admin.query<{ id: string; name: string; conversation_id: string }>(`SELECT a.id, a.name, m.conversation_id FROM message_attachments a JOIN messages m ON m.id = a.message_id WHERE a.name = 'quadro.png'`)
