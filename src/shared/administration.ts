@@ -61,6 +61,8 @@ export type RefusalCode =
   | 'email-invalid'
   // Someone here signs in with it already.
   | 'email-taken'
+  // An open invite waits for it already. Its link goes on working.
+  | 'email-invited'
   // The link for several people proves who each one is by email, and this server sends none.
   | 'needs-email'
   | 'limit'

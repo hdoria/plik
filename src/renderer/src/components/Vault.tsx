@@ -11,7 +11,7 @@ import { keyNameError, loginOrigin, parseEnv, type EnvLine, type KeyRequestAnswe
 import type { Approval, BrowserSession, BrowserSessions } from '../../../shared/types'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { isLeve, agentById, amAdmin, answerKeyRequest, browserSessions, browserSignOut, canDecide, decideApproval, importVaultKeys, isTeam, navigate, personById, personName, removeVaultKey, removeVaultLogin, saveVaultKey, saveVaultLogin, setVaultKeyAgent, setVaultLoginAgent, teamMode, useStore, vaultKeys, vaultLogins, vaultUses, type Agent } from '../store'
-import { ownClick } from '../repeat-click'
+import { ownClick, ownSubmit, ownTick } from '../repeat-click'
 import { confirmDialog } from './Dialogs'
 import { Modal } from './Modal'
 import { Field, Page, Toggle } from './Pages'
@@ -819,12 +819,15 @@ export function KeyRequestCard({ approval, compact }: { approval: Approval; comp
               </>
             )}
             {team && admin && (
-              <label className="row small">
-                <input type="checkbox" checked={forTeam} onChange={(e) => setForTeam(e.target.checked)} /> {L('ui.vault.keepItForTheTeam')}
+              // The double click that answered the card above doesn't change whose this one will be. A click on the words
+              // reaches the box as another one, with no count, so it is stopped on them.
+              // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- It only takes a click back: the box is what is used, also with a key.
+              <label className="row small" onClick={ownSubmit}>
+                <input type="checkbox" checked={forTeam} onChange={ownTick(setForTeam)} /> {L('ui.vault.keepItForTheTeam')}
               </label>
             )}
             <div className="row approval__buttons">
-              <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !ready}>
+              <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !ready} onClick={ownSubmit}>
                 {L('ui.vault.saveInTheVaultAndAssign')}
               </button>
               {mayRefuse && (

@@ -13,8 +13,10 @@ import type { Answer } from '../../shared/questions'
 import type { Skin } from '../../shared/skins'
 import type { HermesPreview } from '../../shared/hermes-import'
 import { folderOf } from '../../shared/base-path'
+import { invitePageLink } from '../../shared/servers'
 import type { CoreEvent, Method, MiniAppCallResult, MiniAppDataChange, MiniAppDataOp, ModelRefreshResult, Params, Snapshot } from '../../shared/rpc'
 import type { AppProvider } from '../../shared/connector-catalog'
+import type { ConnectionLevel, ConnectionView } from '../../shared/connections'
 import {
   artifactUrl,
   isReleased,
@@ -204,6 +206,8 @@ export interface State {
   // Goes up when the AI providers or the default change (PostgreSQL): what shows them reads again.
   aiRev: number
   connectionsRev: number
+  // What is connected, for an agent's page (PostgreSQL): null until one of an owner or admin asks (loadServices).
+  services: ConnectionView[] | null
   computersRev: number
   myEmailRev: number
   // Per team, goes up when its board changes (PostgreSQL): the page that shows it reads again.
@@ -280,6 +284,7 @@ let state: State = {
   wikiRev: 0,
   aiRev: 0,
   connectionsRev: 0,
+  services: null,
   computersRev: 0,
   myEmailRev: 0,
   teamBoardRevs: {},
@@ -671,6 +676,40 @@ export async function loadTasks(): Promise<void> {
   const read = ++taskRead
   const tasks = await call('tasks').catch(() => null)
   if (tasks && read === taskRead) set((s) => ({ ...s, tasks }))
+}
+
+// Only the latest read counts, and `serviceCame` is the last one that came.
+let serviceRead = 0
+let serviceCame = 0
+export async function loadServices(): Promise<ConnectionView[]> {
+  serviceRead += 1
+  const read = serviceRead
+  const { connections } = await call('connections')
+  if (read === serviceRead) {
+    serviceCame = read
+    set((s) => ({ ...s, services: connections }))
+  }
+  return connections
+}
+// For whoever isn't an administrator, or no longer is: nothing is asked, and nothing stays.
+export async function leaveServices(): Promise<ConnectionView[]> {
+  serviceRead += 1
+  set((s) => ({ ...s, services: null }))
+  return await Promise.resolve([])
+}
+// What the agent may do there, as the server took it, before the list is read again.
+export async function setServiceLevel(id: string, agentId: string, level: ConnectionLevel): Promise<void> {
+  const before = serviceRead
+  await call('setConnectionAccess', { agentId, id, level })
+  // A list asked for since then, and already here, knows more than this answer.
+  if (serviceRead > before && serviceCame === serviceRead) {
+    return
+  }
+  const now = (access: ConnectionView['access']): ConnectionView['access'] => {
+    const others = access.filter((a) => a.agentId !== agentId)
+    return level === 'none' ? others : [...others, { agentId, level }]
+  }
+  set((s) => ({ ...s, services: s.services?.map((c) => (c.id === id ? { ...c, access: now(c.access) } : c)) ?? null }))
 }
 
 // A thread from before what's here (a notification about it, say): the message that started it, and its replies.
@@ -1478,6 +1517,13 @@ export async function start(): Promise<void> {
     if (page === 'servers') setTab('settings', 'servidores')
     navigate({ kind: page === 'servers' ? 'settings' : page })
   })
+  // A file gone meanwhile, or no longer theirs to see, opens on its folder or on the home (Documents.tsx).
+  window.tucano.onNavigateDocument?.((folder, doc) => {
+    const view: View = { kind: 'documents', folder, doc }
+    if (!state.ready || stillThere(view, state)) {
+      navigate(view)
+    }
+  })
   window.tucano.onCoreDown?.(() => {
     disconnect()
     set((s) => ({ ...s, coreDown: true }))
@@ -1526,6 +1572,7 @@ export async function start(): Promise<void> {
   clearTimeout(expires)
   if (snap.postgres && snap.inbox && serves('inbox')) trackExpiry(snap.inbox)
   taskRead++
+  serviceRead += 1
   skillRead++
   routineRead++
   setAgentAccess(snap.postgres?.agents, snap.postgres?.pendingDms, snap.postgres?.boardReplies)
@@ -1563,6 +1610,7 @@ export async function start(): Promise<void> {
       ...withSettings({ ...s, you: snap.you, people: snap.people }, withTexts(snap.settings)),
       ready: true,
       tasks: null,
+      services: null,
       recents: restoredIds('recent', snap.conversations),
       needsName: !!snap.needsName,
       firstSetup: snap.postgres?.firstSetup ?? null,
@@ -2801,7 +2849,7 @@ export const answerQuestion = (id: string, text: string): Promise<void> => call(
 export const confirmQuestion = (id: string, ok: boolean): void => void fire(L('ui.store.iCouldntAnswer'), 'confirmQuestion', { id, ok })
 export const watchRoutine = (id: string, on: boolean): void => void fire(L('ui.store.iCouldntChangeTheNotice'), 'watchRoutine', { id, on })
 // The link an invite's code makes: this page's address (a server's) with ?invite=.
-export const inviteLink = (code: string): string => `${window.location.origin}${folderOf(window.location.pathname)}?invite=${encodeURIComponent(code)}`
+export const inviteLink = (code: string): string => invitePageLink(`${window.location.origin}${folderOf(window.location.pathname)}`, code)
 export const runRoutine = (id: string): void => void fire(L('ui.store.iCouldntRunTheRoutine'), 'runRoutine', { id })
 // "Receber de fora" on a routine started by a call: its address on the internet (src/core/hooks-outside.ts).
 export const routineOutside = (id: string, on: boolean, service?: HookService): Promise<RoutineRow> => call('routineOutside', { id, on, ...(service ? { service } : {}) })

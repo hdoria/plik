@@ -622,7 +622,12 @@ async function jsonJoin(p: Posted): Promise<void> {
       ),
     });
   } else {
-    json(p.res, 400, { error: "join", message: joined.error });
+    // The phone apps, and a desktop app from before it, go on by the words alone.
+    json(p.res, 400, {
+      error: "join",
+      message: joined.error,
+      ...(joined.closed === true ? { stopped: true } : {}),
+    });
   }
 }
 

@@ -14,6 +14,7 @@ import Markdown from 'react-markdown'
 import { safeUrl } from '../links'
 import remarkGfm from 'remark-gfm'
 import { call } from '../rpc'
+import { isHeldOrComposing } from '../held-enter'
 import { ownClick } from '../repeat-click'
 import { agentById, amAdmin, navigate, openExternal, personName, setTab, toast, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
 import { Sheet, Toggle } from './Pages'
@@ -1215,7 +1216,7 @@ function ImportResult({ result, onClose }: { result: WikiImport | { error: strin
 
 // ---------- search ----------
 
-function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose: () => void }): ReactNode {
+export function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose: () => void }): ReactNode {
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<WikiHit[] | null>(null)
   const [at, setAt] = useState(0)
@@ -1250,6 +1251,9 @@ function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose: () => 
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
+              if (isHeldOrComposing(e.nativeEvent)) {
+                return
+              }
               if (e.key === 'Escape') onClose()
               else if (e.key === 'ArrowDown') (e.preventDefault(), setAt((a) => Math.min(a + 1, rows.length)))
               else if (e.key === 'ArrowUp') (e.preventDefault(), setAt((a) => Math.max(a - 1, 0)))

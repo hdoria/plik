@@ -224,15 +224,17 @@ struct SharedInviteDeskTests {
     }
 
     /// Turns off the one on screen: `answer` to it, and what is read after.
-    private func off(_ answer: @MainActor () async throws -> Void, then after: @MainActor () async throws -> Void) async throws {
+    @discardableResult
+    private func off(_ answer: @MainActor () async throws -> Void, then after: @MainActor () async throws -> Void) async throws -> SharedInviteDesk.TurnedOff? {
         let link = try #require(desk.state?.link)
-        async let turning: Void = desk.turnOff(link)
+        async let turning = desk.turnOff(link)
         let call = try await server.call(1)
         #expect(call.method == "closeSharedInvite" && call.params == ["id": .string("l1")] && desk.closing)
-        try await desk.turnOff(link) // a second tap
+        let second = try await desk.turnOff(link)
+        #expect(second == nil) // a second tap
         try await answer()
         try await after()
-        try await turning
+        return try await turning
     }
 
     @Test("turning it off goes once, and it is read again") func turnedOff() async throws {
@@ -250,8 +252,8 @@ struct SharedInviteDeskTests {
 
     @Test("already stopped, or a lost answer: with no link there it is off", arguments: [true, false]) func stopped(_ offline: Bool) async throws {
         try await opened(has("l1"))
-        try await off({ try await server.fail(1, offline: offline, code: offline ? nil : "not-found") }, then: { try await server.ok(2, none) })
-        #expect(desk.state?.link == nil)
+        let end = try await off({ try await server.fail(1, offline: offline, code: offline ? nil : "not-found") }, then: { try await server.ok(2, none) })
+        #expect(end == .done && desk.state?.link == nil)
     }
 
     @Test("with another in its place, or still there, that is said", arguments: ["l1", "l2"]) func replaced(_ id: String) async throws {
@@ -262,9 +264,17 @@ struct SharedInviteDeskTests {
         #expect(desk.state?.link?.id == id && !desk.closing)
     }
 
-    @Test("a lost answer that can't be looked into is told") func offLost() async throws {
+    @Test("its answer lost, and the list too or refused: no one knows, and it is no refusal", arguments: doubts, [No(offline: true), No(offline: false, code: "not-allowed")])
+    func offLost(_ why: No, _ read: No) async throws {
         try await opened(has("l1"))
-        await #expect(throws: No.self) { try await off({ try await server.fail(1, offline: true) }, then: { try await server.fail(2, offline: true) }) }
-        #expect(!desk.closing)
+        let end = try await off({ try await server.fail(1, why) }, then: { try await server.fail(2, read) })
+        #expect(end == .unsure && !desk.closing)
+    }
+
+    @Test("its answer lost, with the link still there or another in its place: no one knows", arguments: doubts, ["l1", "l2"])
+    func offDoubt(_ why: No, _ id: String) async throws {
+        try await opened(has("l1"))
+        let end = try await off({ try await server.fail(1, why) }, then: { try await server.ok(2, has(id)) })
+        #expect(end == .unsure && desk.state?.link?.id == id)
     }
 }

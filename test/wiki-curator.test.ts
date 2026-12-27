@@ -530,7 +530,34 @@ describe('the wiki in another folder', () => {
   })
 })
 
+// A curator with no conversations to read: only what is brought to the wiki.
+const alone: Pick<ConstructorParameters<typeof WikiCurator>[0], 'db' | 'settings'> = {
+  db: { conversation: () => undefined, messagesAfter: () => [], messagesSaidAfter: () => [], message: () => undefined, saveMessage: () => {}, agents: () => [] },
+  settings: () => ({ workspaceName: 'Ana' }) as Settings
+}
+
 describe('a document brought to the wiki', () => {
+  it.each([0, 1, 2])('reads a long one in parts without parting, losing or repeating an emoji (%i)', async (n) => {
+    const w = fresh()
+    const prompts: string[] = []
+    const curator = new WikiCurator({
+      wiki: w,
+      ...alone,
+      llm: async (_s, prompt) => {
+        prompts.push(prompt)
+        return JSON.stringify({ guardar: false, mudancas: [] })
+      },
+      emitMessage: () => {}
+    })
+    const text = longAt(30_000)[n]!
+    const kept = keptAt(30_000)[n]!
+    const src = w.addSource({ title: 'Longo', text, kind: 'file', file: { name: 'longo.txt', data: Buffer.from(text) }, by: 'me', status: 'reading' })
+    await curator.ingest(src.id)
+    expect(prompts).toHaveLength(2)
+    expect(/x{29000,}(?:😀|\p{Surrogate})?/u.exec(prompts[0]!)?.[0]).toBe(kept)
+    expect(prompts[1]).toContain(`\n${text.slice(kept.length)}`)
+  })
+
   it('keeps the original, reads it in parts and turns it into pages', async () => {
     const root = mkdtempSync(join(tmpdir(), 'tucano-wiki-'))
     const w = new Wiki({ dir: join(root, 'wiki'), indexPath: join(root, 'wiki.db') })
@@ -538,8 +565,7 @@ describe('a document brought to the wiki', () => {
     const prompts: string[] = []
     const curator = new WikiCurator({
       wiki: w,
-      db: { conversation: () => undefined, messagesAfter: () => [], messagesSaidAfter: () => [], message: () => undefined, saveMessage: () => {}, agents: () => [] },
-      settings: () => ({ workspaceName: 'Ana' }) as Settings,
+      ...alone,
       llm: async (_s, prompt) => {
         prompts.push(prompt)
         const part = /parte (\d) de/.exec(prompt)?.[1] ?? '1'

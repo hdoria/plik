@@ -81,6 +81,7 @@ import { serveSkills } from './postgres-skills'
 import { serveReports } from './postgres-reports'
 import { RoutineClock, serveRoutines } from './postgres-routines'
 import { restricted, seesAgent } from '../shared/access'
+import type { DocumentsOptions } from '../core/postgres/documents'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
 import { isAttachmentPath, serveAttachment } from './postgres-attachments'
 import { letOn, mayOpen, mayRead, OPENING_ROOM, stallFor, whenLess } from './opening-room'
@@ -286,9 +287,9 @@ export class PostgresChatPages {
   constructor(
     private readonly pool: Pool,
     revocations: RevocationLog,
-    // arrived: hears of each message once written (push.ts). agents: the AI service its agents answer through (unset:
+    // arrived: hears of each message once written, and waits of each file that begins to wait for approval (push.ts). agents: the AI service its agents answer through (unset:
     // they don't), and limits for tests.
-    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage; search?: PostgresWebSearch }; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
+    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; waits?: DocumentsOptions['waits']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage; search?: PostgresWebSearch }; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
   ) {
     this.room = { ...OPENING_ROOM, ...o.openings?.room }
     this.openings = turns(o.openings?.atOnce ?? OPENINGS_AT_ONCE, (who) => mayOpen(this.unsent, this.unsentOf.get(who) ?? 0, this.room))
@@ -336,7 +337,8 @@ export class PostgresChatPages {
         for (const id of personIds) {
           this.tell({ type: 'docs' }, id)
         }
-      }
+      },
+      documentWaits: o.waits
     })
     this.chat = built.chat
     serveReports(this, pool)
@@ -348,7 +350,8 @@ export class PostgresChatPages {
     this.documents = serveDocuments(this, pool, {
       cardGone: (personId, conversationId) => agentPages?.changed(personId, conversationId),
       extract: this.extractDocument,
-      service: o.agents?.service
+      service: o.agents?.service,
+      waits: o.waits
     })
     this.replies = built.replies
     this.tools = built.tools

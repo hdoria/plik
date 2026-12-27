@@ -20,6 +20,7 @@ import { openInviteById } from "../src/core/postgres/invite-rows";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { answerServer } from "../src/core/postgres/server-messages";
 import { emailText } from "../src/server/sign-in-email";
+import { inviteBeside } from "./helpers/older-invites";
 import { waitFor } from "./helpers/postgres-page";
 import {
   cleanProof,
@@ -272,7 +273,10 @@ describe.skipIf(!PROOF)("one person's invite, where email is sent", () => {
       const name = someName();
       const { code, id } = await invited(email, { name });
       // A newer one, for another role: the link is still the one they opened.
-      const newer = await invited(email, { role: "admin" });
+      const newer = await inviteBeside({ admin, pool }, FIXTURE.owner, {
+        email,
+        role: "admin",
+      });
       const flow = await proved(code, email);
       const { info } = await signIn.invite(flow);
       expect(info).toMatchObject({ name, role: "member" });
@@ -424,9 +428,13 @@ describe.skipIf(!PROOF)("one person's invite, where email is sent", () => {
         status: "closed",
       });
       await expect(signIn.invite(ready)).resolves.toStrictEqual({ info: {} });
-      await expect(
-        signIn.join(ready, someName(), { label: "x", lang: "en", shown })
-      ).resolves.toHaveProperty("error");
+      const said = await signIn.join(ready, someName(), {
+        label: "x",
+        lang: "en",
+        shown,
+      });
+      expect(said).toHaveProperty("error");
+      expect("closed" in said).toBe(how !== "used");
       await expect(written()).resolves.toStrictEqual(before);
       const used = await signIn.use(flow, digits, "x");
       expect(used.status).toBe(how === "used" ? "in" : "closed");

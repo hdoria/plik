@@ -5,12 +5,14 @@ import { join, sep } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import type { Agent, EngineId, Settings } from '../src/shared/types'
-import { artifactKind, checkFolder, clipOutput, Computers, containerPath, folderName, formatExec, HARDENING, hostUrl, lentProblem, lentWhereTheyAre, listening, mountArgs } from '../src/core/computer'
+import { artifactKind, checkFolder, clipOutput, Computers, containerPath, fileText, folderName, formatExec, HARDENING, hostUrl, lentProblem, lentWhereTheyAre, listening, mountArgs, stepFor } from '../src/core/computer'
 import { Db } from '../src/core/db'
 import { fakeEngine } from '../src/core/engines/fake'
 import type { Engine } from '../src/core/engines/types'
 import { Gateway } from '../src/core/gateway'
 import { Runner } from '../src/core/runs'
+import { L } from '../src/shared/lang'
+import { keptAt, longAt } from './helpers/cuts'
 
 describe('helpers', () => {
   it('clips long output keeping the end', () => {
@@ -18,6 +20,24 @@ describe('helpers', () => {
     expect(out.length).toBeLessThan(120)
     expect(out.endsWith('FIM')).toBe(true)
     expect(out).toContain('cortados')
+  })
+
+  it('leaves an emoji out whole on both sides of the cut, and says how much was left out', () => {
+    const tails = [38, 39, 40].map((n) => `😀${'y'.repeat(n)}`)
+    const tailsKept = [`😀${'y'.repeat(38)}`, 'y'.repeat(39), 'y'.repeat(40)]
+    const headsKept = keptAt(10)
+    for (const [i, head] of longAt(10).entries()) {
+      for (const [j, tail] of tails.entries()) {
+        const text = `${head}${'z'.repeat(100)}${tail}`
+        const left = text.length - headsKept[i]!.length - tailsKept[j]!.length
+        expect(clipOutput(text, 50)).toBe(`${headsKept[i]}\n${L('core.computer.textcountCharactersCut', { textCount: left })}\n${tailsKept[j]}`)
+      }
+    }
+  })
+
+  it('cuts a long file, and the command a step shows, with no half of an emoji', () => {
+    expect(longAt(50).map((text) => fileText(text, 50).split('\n')[0])).toStrictEqual(keptAt(50))
+    expect(longAt(140).map((command) => stepFor('bash', { command }).detail)).toStrictEqual(keptAt(140).map((kept) => `${kept}…`))
   })
 
   it('formats a command result, and says when it timed out', () => {

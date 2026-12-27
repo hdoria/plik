@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Titles } from '../src/core/titles'
 import type { Db } from '../src/core/db'
 import type { Engine, EngineEvent } from '../src/core/engines/types'
+import { clip } from '../src/shared/titles'
 import type { Message, Settings } from '../src/shared/types'
 import { keptAt, longAt } from './helpers/cuts'
 
@@ -50,6 +51,10 @@ describe('request titles', () => {
       })
     )
     expect(sent).toStrictEqual(keptAt(1500))
+  })
+
+  it('makes one out of a long word with no half of an emoji where it is cut', () => {
+    expect(longAt(59).map((text) => clip(text))).toStrictEqual(keptAt(59).map((kept) => `${kept}…`))
   })
 
   it('a short request is its own title: no model call', async () => {

@@ -83,11 +83,16 @@ describe('what a reply records for Executions', () => {
 
   it('leaves no time on a call the reply ended under', async () => {
     let answered = false
+    let arrive!: () => void
+    const arrived = new Promise<void>((ok) => {
+      arrive = ok
+    })
     const r = runner(async function* (turn) {
       void callTool(turn.mcpUrl!, 'bash', { command: 'sleep 60' }).then(() => (answered = true), () => {})
-      await new Promise((ok) => setTimeout(ok, 40))
+      // Not a fixed time: on a busy machine the reply would end before the call is a step.
+      await arrived
       yield { type: 'error', message: 'quebrou no meio' }
-    }, { computers: { call: () => new Promise(() => {}) } })
+    }, { computers: { call: () => new Promise(() => { arrive() }) } })
 
     await r.send('d1', 'roda')
     await r.idle()

@@ -18,7 +18,6 @@
   "TRIAGE.md",
   "charts/tucano/README.md",
   "charts/tucano/values.schema.json",
-  "config/electron-builder.product.cjs",
   "deploy/compose.yaml",
   "deploy/proxy.yaml",
   "docker-compose.yml",

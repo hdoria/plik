@@ -193,6 +193,7 @@ const METHODS = [
   "listRoutines",
   "peopleAndRoles",
   "connections",
+  "setConnectionAccess",
   "webSearch",
   "whatsappState",
 ] satisfies Method[];
@@ -325,6 +326,11 @@ const ways = (): string[] =>
   [...document.querySelectorAll("[aria-label]")]
     .map((b) => b.getAttribute("aria-label") ?? "")
     .filter((n) => n.includes(L("ui.peopleRoles.title")));
+const levels = (): (string | null | undefined)[][] =>
+  [...document.querySelectorAll(".agent-page__pick select")].map((select) => [
+    select.getAttribute("aria-label"),
+    select.querySelector("option[selected]")?.getAttribute("value"),
+  ]);
 const tabs = (): (string | null)[] =>
   [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
 const web = (): Element | null =>
@@ -476,9 +482,11 @@ describe("an agent's page", () => {
     ]);
 
     await open("ferramentas");
-    expect(rowsOf(L("ui.connections.title"))).toStrictEqual([
-      `CRM${L("ui.connections.levelWrite")}`,
-      `Mail${L("ui.connections.levelRead")} · ${L("ui.agentPage.stopped")}`,
+    // Every service, as this is where one is given: with what this agent may do.
+    expect(levels()).toStrictEqual([
+      ["CRM", "write"],
+      ["Mail", "read"],
+      ["Bank", "none"],
     ]);
     expect(rowsOf("WhatsApp")).toStrictEqual([
       `Sales${L("ui.agentPage.conversations", { count: 2 })}`,
@@ -682,6 +690,11 @@ describe("an agent's page", () => {
     expect(text()).toContain(L("ui.agentPage.noWiki"));
     expect(text()).toContain(L("ui.agentPage.noWeb"));
     expect(document.querySelector('[role="switch"]')).toBeNull();
+    expect(document.querySelector("select")).toBeNull();
+    expect(rowsOf(L("ui.connections.title"))).toStrictEqual([
+      `CRM${L("ui.connections.levelWrite")}`,
+      `Mail${L("ui.connections.levelRead")} · ${L("ui.agentPage.stopped")}`,
+    ]);
   });
 
   it("names only who manages agents while it is in test, and releases it", async () => {
@@ -737,7 +750,7 @@ describe("an agent's page", () => {
     await open("ferramentas");
 
     expect(document.querySelector('[role="alert"]')).toBeNull();
-    expect(rowsOf(L("ui.connections.title"))).toHaveLength(2);
+    expect(rowsOf(L("ui.connections.title"))).toHaveLength(3);
   });
 
   describe("to a screen reader and a keyboard", () => {
@@ -760,7 +773,7 @@ describe("an agent's page", () => {
       await letGo("connections");
       await pass(400);
       await letGo("whatsappState");
-      expect(rowsOf(SERVICES)).toHaveLength(2);
+      expect(rowsOf(SERVICES)).toHaveLength(3);
       await pass(1000);
       expect(heard.slice(1)).toStrictEqual([came(`${SERVICES} e WhatsApp`)]);
 
@@ -849,7 +862,7 @@ describe("an agent's page", () => {
       const list = document.activeElement;
       expect(list?.getAttribute("aria-label")).toBe(SERVICES);
       expect(list?.getAttribute("tabindex")).toBe("-1");
-      expect(list?.querySelectorAll(".table__row")).toHaveLength(2);
+      expect(list?.querySelectorAll(".table__row")).toHaveLength(3);
     });
 
     it.each(["connections", "docs", "webSearch"] as const)(
@@ -893,7 +906,7 @@ describe("an agent's page", () => {
       broken = new Set();
       await letGo("connections");
 
-      expect(rowsOf(SERVICES)).toHaveLength(2);
+      expect(rowsOf(SERVICES)).toHaveLength(3);
       expect(document.activeElement).toBe(other);
     });
 

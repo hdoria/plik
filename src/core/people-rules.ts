@@ -13,7 +13,11 @@ export const MAX_NAME = 60
 
 // A person's key is `p_` and 43 characters; only its hash is kept, and the same for an invite's code.
 export const newKey = (): string => `p_${randomBytes(32).toString('base64url')}`
-export const newInviteCode = (): string => randomBytes(24).toString('base64url')
+// It ends a link that apps find in a text by themselves, and some leave a last "-" out of it: none ends in one, or "_".
+export const newInviteCode = (): string => {
+  const code = randomBytes(24).toString('base64url')
+  return /[-_]$/u.test(code) ? newInviteCode() : code
+}
 export const hashSecret = (secret: string): string => createHash('sha256').update(secret).digest('base64url')
 
 // Only admins and the person see their access and sign-in email details.

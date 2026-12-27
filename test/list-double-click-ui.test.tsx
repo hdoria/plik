@@ -35,8 +35,12 @@ import type {
   WikiFinding,
 } from "../src/shared/types";
 import { COFRE } from "../src/shared/vault";
+import { AGAIN, fingerOf, LATER } from "./helpers/finger";
 import { focusShows } from "./helpers/focus-shows";
 import { keyboardOf } from "./helpers/keyboard";
+
+// Read once: the lists order what they hold by its date, and a busy machine takes its time between two readings.
+const NOW = Date.now();
 
 const noop = (): void => {};
 const { document, window } = parseHTML(
@@ -75,6 +79,7 @@ Object.assign(globalThis, {
   window,
 });
 const { focus, press } = keyboardOf({ document, window });
+const finger = fingerOf({ document, window });
 focusShows(window, () => true);
 
 const FAR = Number.MAX_SAFE_INTEGER;
@@ -578,6 +583,15 @@ const click = async (el: Element | undefined, count: number): Promise<void> => {
     await settled();
   });
 };
+const tap = async (el: Element | undefined, after: number): Promise<void> => {
+  await act(async () => {
+    const says = finger(el!, after);
+    el!.dispatchEvent(
+      Object.assign(new window.Event("click", { bubbles: true }), says)
+    );
+    await settled();
+  });
+};
 
 interface List {
   // The agent, when something of its own is needed for the card.
@@ -724,7 +738,7 @@ const waitingReply = (status: "waiting_approval" | "waiting_input") =>
 // And, of what stopped, the last to stop.
 const stopped = (status: "failed" | "paused"): Partial<Waiting> => ({
   messages: IDS.flatMap((id, i) =>
-    asked(id, 1 + i * 2, { endedAt: Date.now() + age(id), status })
+    asked(id, 1 + i * 2, { endedAt: NOW + age(id), status })
   ),
 });
 const completo: List[] = [
@@ -914,7 +928,7 @@ const completo: List[] = [
     says: ["forgetMemory"],
     waits: {
       memories: IDS.map((id) =>
-        memory(id, { confirmedAt: Date.now() + age(id), state: "active" })
+        memory(id, { confirmedAt: NOW + age(id), state: "active" })
       ),
     },
     what: "Forgetting a memory",
@@ -1083,6 +1097,16 @@ describe.each([...leve, ...completo])("$what", (list) => {
     expect(document.querySelector(".bd-side")).toBeNull();
   });
 
+  it("answers one with a double tap on an iPhone, and both with a tap of its own on each", async () => {
+    await show(list);
+    await tap(button(list.answer()), LATER);
+    await tap(button(list.answer()), AGAIN);
+    expect(told.mock.calls).toStrictEqual(saidOf(list, ["one"]));
+    expect(document.querySelector(".bd-side")).toBeNull();
+    await tap(button(list.answer()), LATER);
+    expect(told.mock.calls).toStrictEqual(saidOf(list, IDS));
+  });
+
   it("answers both with a click of its own on each", async () => {
     await show(list);
     await click(button(list.answer()), 1);
@@ -1152,7 +1176,8 @@ describe("A card of the board, from the keyboard", () => {
       await show({
         ...board,
         waits: {
-          ...approvals(),
+          // The card shows what was asked first.
+          approvals: IDS.map((id, i) => approval(id, { createdAt: 4 + i * 2 })),
           delegations: IDS.map((id, i) => ({
             conversationId: "dm",
             createdAt: 3 + i * 2,

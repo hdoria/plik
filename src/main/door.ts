@@ -137,7 +137,8 @@ export class Door {
       this.#toJoin(invite, { code });
     } else {
       this.restart();
-      this.#error = invite === undefined ? noAnswer() : deadInvite();
+      const dead = invite === "closed" ? deadLink() : deadInvite();
+      this.#error = invite === undefined ? noAnswer() : dead;
     }
     this.#deps.changed();
   }
@@ -312,6 +313,8 @@ export class Door {
         { flow: joined.flow },
         true
       );
+    } else if (joined.status === "closed") {
+      this.#stopped("");
     } else {
       this.#error =
         joined.status === "refused"

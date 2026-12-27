@@ -62,6 +62,7 @@ import { tellAction } from './connector-use'
 import { makeChannel } from './channels'
 import { conversationAt } from './chat'
 import type { ChatDelivery } from './chat'
+import type { Waiting } from './document-approvals'
 import { DocumentProposals, foldersShown, PLACE_CHANGED } from './document-proposals'
 import type { ShownFolder } from './document-proposals'
 import { drizzleOn } from './drizzle'
@@ -210,6 +211,8 @@ export interface ToolApprovalsOptions {
   wikiChanged?: () => void
   // The same, of a document saved, to those who see its folder.
   documentsChanged?: (personIds: string[]) => void
+  // The same, of one that waits for approval in its folder, to those who decide there.
+  documentWaits?: (file: Waiting) => void
   limits?: Partial<ToolLimits>
   // What answers again with the internet, once it is approved: `online` in the decision's transaction, `approved` after
   // it. Unset: one left over can't be approved.
@@ -236,6 +239,8 @@ interface Made {
   channelId?: string
   // Who sees the document it saved, and what is kept of the proposal: the name the file has and which one it is.
   documents?: string[]
+  // The same document, where its folder asks for approval.
+  waits?: Waiting | undefined
   args?: Proposal['args']
   events: ChatDelivery[]
   wiki?: boolean
@@ -274,9 +279,9 @@ async function make(c: PoolClient, row: Row, proposal: Exclude<Proposal, { tool:
     return { events: [], wiki: changed }
   }
   if (proposal.tool === 'create_document') {
-    const { document, name, tell } = await by.documents.keep(c, by.asked, by.personal, proposal.args, now)
+    const { document, name, tell, waits } = await by.documents.keep(c, by.asked, by.personal, proposal.args, now)
     await tellApproved(c, row, now)
-    return { args: { ...proposal.args, document, name }, documents: tell, events: [] }
+    return { args: { ...proposal.args, document, name }, documents: tell, events: [], waits }
   }
   if (proposal.tool === 'create_routine') {
     // The team's history gets the routine's own entry, which leaves the agent out as for any other.
@@ -441,6 +446,9 @@ export class ToolApprovals {
     }
     if (out.documents) {
       this.o.documentsChanged?.(out.documents)
+    }
+    if (out.waits !== undefined) {
+      this.o.documentWaits?.(out.waits)
     }
     if (out.call) {
       this.carryOut(out.row, out.call.action, out.call.revision)

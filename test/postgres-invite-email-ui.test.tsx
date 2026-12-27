@@ -318,13 +318,18 @@ test("what the server refuses of the email is said beside it, and any other refu
   await show();
   await click(L("ui.people.invite"));
   await typeEmail(EMAIL);
-  const taken = L("core.people.emailTaken");
-  answers.invitePerson = () => {
-    throw new Refused(taken, "email-taken");
-  };
-  await click(L("ui.invite.createInvite"));
-  expect(emailNote()).toBe(taken);
-  expect(document.querySelector(".note--error")).toBeNull();
+  for (const [code, said] of [
+    ["email-taken", L("core.people.emailTaken")],
+    ["email-invited", L("server.postgresPeople.thatEmailIsInvited")],
+  ] as const) {
+    answers.invitePerson = () => {
+      throw new Refused(said, code);
+    };
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one refusal after the other
+    await click(L("ui.invite.createInvite"));
+    expect(emailNote()).toBe(said);
+    expect(document.querySelector(".note--error")).toBeNull();
+  }
   answers.invitePerson = () => {
     throw new Refused("Too many", "limit");
   };
@@ -557,9 +562,12 @@ test.each([
 test("a screen reader hears of it what the row shows", async () => {
   await show(pending({ mail: "failed" }));
   expect(row()).toContain(L("ui.invite.mailFailed"));
-  const heardOtherwise = document.querySelectorAll(
-    ".people-roles__invite [aria-hidden], .people-roles__invite [aria-label]"
-  );
+  // The names of its buttons, which are drawn as icons, are proved in test/people-row-actions-ui.test.ts.
+  const heardOtherwise = [
+    ...document.querySelectorAll(
+      ".people-roles__invite [aria-hidden], .people-roles__invite [aria-label]"
+    ),
+  ].filter((el) => el.closest("button") === null);
   expect(heardOtherwise).toHaveLength(0);
 });
 

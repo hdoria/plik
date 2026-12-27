@@ -19,10 +19,11 @@ import { PostgresChat, type PostgresChatOptions } from './chat'
 import { ConnectorUse } from './connector-use'
 import type { PostgresComputers } from './computers'
 import type { PostgresConnectors } from './connectors'
+import type { Waiting } from './document-approvals'
 import { ToolApprovals } from './tool-approvals'
 
-export function agentChat(pool: Pool, options: Omit<PostgresChatOptions, 'agents'> & Omit<AgentRepliesOptions, 'services'> & { connectors?: PostgresConnectors; computers?: PostgresComputers; actionFailed?: (error: unknown) => void; wikiChanged?: () => void; documentsChanged?: (personIds: string[]) => void }): { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; tools: ToolApprovals } {
-  const { service, limits, tools: toolLimits, questions, changed, receiptFailed, fileFailed, readPage, search, connectors, computers, actionFailed, wikiChanged, documentsChanged, ...chatOptions } = options
+export function agentChat(pool: Pool, options: Omit<PostgresChatOptions, 'agents'> & Omit<AgentRepliesOptions, 'services'> & { connectors?: PostgresConnectors; computers?: PostgresComputers; actionFailed?: (error: unknown) => void; wikiChanged?: () => void; documentsChanged?: (personIds: string[]) => void; documentWaits?: ((file: Waiting) => void) | undefined }): { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; tools: ToolApprovals } {
+  const { service, limits, tools: toolLimits, questions, changed, receiptFailed, fileFailed, readPage, search, connectors, computers, actionFailed, wikiChanged, documentsChanged, documentWaits, ...chatOptions } = options
   const services = connectors ? { services: new ConnectorUse(pool, connectors) } : {}
   if (connectors && changed) {
     connectors.requestEnded = changed
@@ -31,6 +32,6 @@ export function agentChat(pool: Pool, options: Omit<PostgresChatOptions, 'agents
   const chat = new PostgresChat(pool, { ...chatOptions, agents: replies })
   replies.attach(chat)
   // A proposal decided: the channel's events through the chat's queue, and whoever asked hears their replies again.
-  const tools = new ToolApprovals(pool, { announce: (out, id) => chat.announce(out, id), replies, ...services, ...(computers ? { computers } : {}), ...(actionFailed ? { failed: actionFailed } : {}), ...(changed ? { changed } : {}), ...(wikiChanged ? { wikiChanged } : {}), ...(documentsChanged ? { documentsChanged } : {}), ...(toolLimits ? { limits: toolLimits } : {}) })
+  const tools = new ToolApprovals(pool, { announce: (out, id) => chat.announce(out, id), replies, ...services, ...(computers ? { computers } : {}), ...(actionFailed ? { failed: actionFailed } : {}), ...(changed ? { changed } : {}), ...(wikiChanged ? { wikiChanged } : {}), ...(documentsChanged ? { documentsChanged } : {}), ...(documentWaits ? { documentWaits } : {}), ...(toolLimits ? { limits: toolLimits } : {}) })
   return { chat, agents: new PostgresAgents(pool, chat, replies, aiServices(service)), replies, tools }
 }

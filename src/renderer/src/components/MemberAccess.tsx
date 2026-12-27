@@ -9,6 +9,7 @@ import { TeamAdds } from './AccessOrigins'
 import { message } from './Invite'
 import { flipColleague, flipGroup, openGroups, sameAccess, tidyAccess } from './leve/team/people-data'
 import { Modal } from './Modal'
+import { RowAction } from './RowAction'
 
 const NONE: PersonAccess = { mode: 'picked', agents: [], channels: [], sectors: [] }
 
@@ -75,7 +76,7 @@ export function MemberAccessButton({ person }: { person: Person }): ReactNode {
   const [editing, setEditing] = useState(false)
   return (
     <>
-      <button className="btn btn--sm" onClick={() => setEditing(true)}>{L('ui.people.editAccess')}</button>
+      <RowAction icon="key" label={L('ui.people.editAccess')} name={L('ui.people.editAccessOf', { name: person.name })} onClick={() => setEditing(true)} />
       {editing && <MemberAccessDialog person={person} onClose={() => setEditing(false)} />}
     </>
   )

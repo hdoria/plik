@@ -55,6 +55,7 @@ import { cancelInvite, inviteDates, inviteSummary, renewAndShow } from './Invite
 import { MyNameForm } from './MyNameForm'
 import { MyPictureRow } from './MyPictureRow'
 import { PersonAccessDialog } from './PersonAccess'
+import { RowAction } from './RowAction'
 import { ago, Icon, MeAvatar, time } from './ui'
 
 // Where an action is the admins', a short line says so instead of a button that fails.
@@ -516,17 +517,17 @@ export function MyDevices({ count, lead, refresh }: { count: number; lead?: stri
               </div>
               {/* Still focusable while it waits, or the keyboard would lose its place. The second click of a double click
                   may land on the device that took the place of the one that just left. */}
-              <button
-                className="btn btn--ghost btn--sm"
-                aria-disabled={leaving.has(d.id)}
+              <RowAction
+                icon="exit"
+                label={L('ui.people.disconnect')}
+                name={L('ui.people.disconnectName', { name: nameOf(d) })}
+                waiting={leaving.has(d.id)}
                 onClick={(e) => {
                   if (!isRepeat(e)) {
                     void disconnect(d)
                   }
                 }}
-              >
-                {L('ui.people.disconnect')}
-              </button>
+              />
             </div>
           ))}
         </div>

@@ -122,11 +122,11 @@ Whoever holds `manage_agents` changes an agent on its page, at `#/agent/<id>`. T
 The top has the look, the name, the role, the `@handle` and the button to message it. Below are the tabs:
 
 - **Profile**: the instructions, the model and the reasoning effort.
-- **Channels and skills**: its channels, skills and routines. Each row opens the screen where that is set, and a switch [puts it in a channel or gives it a skill](#its-channels-and-skills) right there.
-- **Tools and documents**: its connectors, WhatsApp numbers and folders, the switch that lets it read the wiki and, for the owner and administrators, the one that lets it [read web pages](#reading-a-web-page).
+- **Channels and skills**: its channels, skills and routines. Each row opens the screen where that is set, and a switch [puts it in a channel or gives it a skill](#its-channels-skills-and-connectors) right there.
+- **Tools and documents**: its folders and the switch that lets it read the wiki. The owner and administrators also have the connectors, each with [what the agent may do there](#its-channels-skills-and-connectors), its WhatsApp numbers and the switch that lets it [read web pages](#reading-a-web-page).
 - **People**: who can call it, for the owner and administrators.
 
-Nothing changes on the server before **Save**, which is there on every tab while something is not saved. It sends `updateAgent` only the fields that changed, so another manager's change to a different field stays, and then each channel and skill that was switched. What is not saved lasts when the person goes to another screen and through a reload of the same tab, for the account that typed it. It goes away with **Discard**, when the tab closes, when someone else signs in there, or when the page learns that the device was signed out. A tab reloaded before the page learns of it drops it too, as the page to sign in opens. A save the server refuses keeps what was typed and says why.
+Nothing changes on the server before **Save**, which is there on every tab while something is not saved. It sends `updateAgent` only the fields that changed, so another manager's change to a different field stays, and then each channel, skill and connector that was changed. What is not saved lasts when the person goes to another screen and through a reload of the same tab, for the account that typed it. It goes away with **Discard**, when the tab closes, when someone else signs in there, or when the page learns that the device was signed out. A tab reloaded before the page learns of it drops it too, as the page to sign in opens. A save the server refuses keeps what was typed and says why.
 
 Whoever goes to another screen before the answer is told there: a note at the bottom names the agent, says why and leads back to it. The page then shows the reason beside what is still to save, until that is changed, discarded or saved again. The reason goes with the account and with the agent. It doesn't last through a reload, unlike what is still to save. The app reloads by itself when its line to the server comes back, so a save whose answer was lost with that line has no note, and what it sent may still show as not saved. If the agent's page is closed to them by the time of the answer, the note doesn't name the agent and has no way back.
 
@@ -134,22 +134,25 @@ The address of an archived agent shows it as it is, with the button to reactivat
 
 The page adds no server method. It asks what the other screens ask, so the server applies the same access rules:
 
-- **The owner and administrators** also see who can call the agent, its connectors and its WhatsApp numbers. A conversation there is a count, never a contact's name. Nobody can call an archived agent, so its page says that in place of the people.
+- **The owner and administrators** also see who can call the agent, the connectors and its WhatsApp numbers. A conversation there is a count, never a contact's name. Nobody can call an archived agent, so its page says that in place of the people.
 - **A member with `manage_agents`** sees the folders, skills, channels and routines they can already see.
 - **Closed channels and other people's routines** are absent for anyone who can't see them, administrators included. The page says so and gives no count.
 
-### Its channels and skills
+### Its channels, skills and connectors
 
 A row has a switch only for whoever may change it on its own screen: a [channel](postgres-channels.md), for whoever may fix its agents, and a [skill](postgres-skills.md), for the owner and administrators. **Other channels** and **Other skills** list what the agent doesn't have and this person may give it. Anyone else sees the list as it is. The server decides each one again, by `setChannelMembers` and `saveSkill`.
 
+The owner and administrators also see every [connector](postgres-connectors.md) of the team there, and pick what the agent may do with each: no access, read, or read and write. It is the access that **People and roles** sets, by the same `setConnectionAccess`, which refuses anyone else. A member who manages agents sees none of it, and their page doesn't ask. To connect a service, open **People and roles**.
+
 - **A skill open to every agent has no switch**, because it can't be taken from one agent. Choose who uses it on the Skills page.
 - **The last agent of a skill stays.** An empty list would open the skill to every agent, so the page explains that instead, and offers the way to the skill, where it can be archived or given to someone else. An agent that was deleted doesn't count as one that is left.
-- **An agent in test** can be given skills that name agents, and goes in no channel before its release. An archived one changes nothing.
+- **An agent in test** can be given skills that name agents, and goes in no channel before its release. Connectors too can be set before it. An archived one changes nothing, and its page lists only the connectors it has.
 - **What someone else changed stays.** A channel gets only this agent, in or out, and the server applies it to [whoever is there by then](postgres-channels.md#fixed-agents). A skill's list is worked out from what the server said last, right before it is sent, and goes with the revision it came from, so the server refuses it over a newer one, and the page says so.
+- **A connector goes with the level picked, over what is there.** Beside a level that isn't saved, the page says the one the agent has now, also when someone else changes it meanwhile. One that needs attention, or that the [allowed destinations](postgres-destinations.md) leave out, says so. Until the list of connectors comes, a level picked before is still there to save.
 - **A switch turned back while its save is on its way stays unsaved**, and so does the page: it doesn't say it was saved, and the next save undoes the first. The same goes when no answer says whether that save got there. If it was refused, or someone else already undid it, nothing is left to save.
 - **One refusal doesn't hold the others.** The page names what was refused and why, and that one stays unsaved. If the network goes, it sends nothing more, and what has no answer stays unsaved too. The same goes for one that wasn't on the page when its turn came, as when the skills are being read again: the page doesn't say it was saved.
 
-The code is in `src/renderer/src/components/PostgresAgentPage.tsx`, `AgentProfile.tsx` and `AgentPicks.tsx`, with what is not saved in `src/renderer/src/agent-edits.ts` and the channels and skills in `agent-picks.ts`. `test/postgres-agent-page-ui.test.tsx`, `test/postgres-agent-picks-ui.test.tsx`, `test/postgres-agent-identity-ui.test.tsx`, `test/postgres-agent-refused-away-ui.test.tsx` and `test/agent-edits.test.ts` cover them without a database, and `test/postgres-web-agents-ui.test.ts` in Chromium.
+The code is in `src/renderer/src/components/PostgresAgentPage.tsx`, `AgentProfile.tsx` and `AgentPicks.tsx`, with what is not saved in `src/renderer/src/agent-edits.ts` and the channels, skills and connectors in `agent-picks.ts`. `test/postgres-agent-page-ui.test.tsx`, `test/postgres-agent-picks-ui.test.tsx`, `test/postgres-agent-identity-ui.test.tsx`, `test/postgres-agent-refused-away-ui.test.tsx` and `test/agent-edits.test.ts` cover them without a database, and `test/postgres-web-agents-ui.test.ts` in Chromium.
 
 ## Archiving and restoring an agent
 

@@ -183,7 +183,7 @@ const FILE_TEXT_NAME = '.texto.json' // beside the file in its artifact folder: 
 
 // A file's text from `de`, at most `max` characters, saying where it goes on when cut.
 export function fileChunk(name: string, text: string, from = 0, max = FILE_TEXT_INLINE): string {
-  const part = text.slice(from, from + max)
+  const part = cutAt(text.slice(from), max).text
   const end = from + part.length
   const head = from > 0 ? L('core.runs.attachedFileNameFromCharacter', { name, from, textCount: text.length }) : L('core.runs.attachedFileName', { name })
   const tail = end < text.length ? L('core.runs.textGoesOnTextcountMoreCharacters', { textCount: text.length - end, end }) : L('core.runs.endOfName', { name })
@@ -1211,7 +1211,7 @@ export class Runner {
       .flatMap((m) => db.messagesAside(m.id))
       .flatMap((m) => {
         const by = m.author.kind === 'agent' ? (db.agent(m.author.id)?.name ?? L('core.runs.agent')) : ''
-        return deeds(m.run).map((s) => `${by}: ${s.what ?? s.label}${s.detail ? ` · ${maskSecrets(s.detail.replace(/\s+/g, ' ')).slice(0, 200)}` : ''}`)
+        return deeds(m.run).map((s) => `${by}: ${s.what ?? s.label}${s.detail ? ` · ${cutAt(maskSecrets(s.detail.replace(/\s+/g, ' ')), 200).text}` : ''}`)
       })
     return [...new Set(lines)].slice(-40)
   }
@@ -1259,7 +1259,7 @@ export class Runner {
     const steps = (msg.run.steps ?? [])
       .filter((s) => (s.status !== 'running' || cut === 'interrupted') && !isWorkless(s))
       .slice(-40)
-      .map((s) => `- ${s.label}${s.detail ? `: ${s.detail.replace(/\s+/g, ' ').slice(0, 200)}` : ''}${s.status === 'error' ? L('core.runs.failed') : s.status === 'running' ? L('core.runs.itWasUnderWayWhenItStopped') : ''}`)
+      .map((s) => `- ${s.label}${s.detail ? `: ${cutAt(s.detail.replace(/\s+/g, ' '), 200).text}` : ''}${s.status === 'error' ? L('core.runs.failed') : s.status === 'running' ? L('core.runs.itWasUnderWayWhenItStopped') : ''}`)
     const task = [
       msg.run.task, // what it was asked: a trigger's event is only there
       auto === 'cap'
@@ -3324,7 +3324,7 @@ ${note}`,
             db.createApproval(approval)
             emit({ type: 'approval', approval: db.approval(approval.id)! })
             msg.run = { ...msg.run!, approvalId: approval.id }
-            addSteps({ id: randomUUID(), label: L('core.runs.askedForApproval'), detail: `${detail} · ${command.length > 120 ? `${command.slice(0, 120)}…` : command}`, ...(note ? { note } : {}), ...(describedAs(args) ? { what: describedAs(args) } : {}), approvalId: approval.id, status: 'done', work: 'look' })
+            addSteps({ id: randomUUID(), label: L('core.runs.askedForApproval'), detail: `${detail} · ${command.length > 120 ? `${cutAt(command, 120).text}…` : command}`, ...(note ? { note } : {}), ...(describedAs(args) ? { what: describedAs(args) } : {}), approvalId: approval.id, status: 'done', work: 'look' })
             this.deps.notify?.(title, approval.why || command.slice(0, 120), conv.id, 'approval')
             return textResult(
               L('core.runs.approvalRequestCreatedWith', { pt: okFrom(approval).pt, en: okFrom(approval).en })
@@ -3412,7 +3412,7 @@ ${note}`,
           // The whole output stays out of the step (and so out of the message every reader gets).
           const { whole, ...end }: { whole?: string } & Pick<Step, 'output' | 'outputMore' | 'error'> = ended
           if (whole && keepOutput(step.id, whole)) end.outputMore = true
-          if (end.error && end.error.length > STEP_ERROR_MAX) end.error = `${end.error.slice(0, STEP_ERROR_MAX)}…`
+          if (end.error && end.error.length > STEP_ERROR_MAX) end.error = `${cutAt(end.error, STEP_ERROR_MAX).text}…`
           // No tool of the computer can work: the turn ends here, before the model tries the next one.
           if (out.down) {
             computerDown = out.down
@@ -3899,7 +3899,7 @@ ${note}`,
           // An error can quote what was sent (a URL with a key, a header): the Cofre's values go too.
           const error = why && maskSecrets(this.deps.vault ? this.deps.vault.mask(agent.id, why) : why)
           if (error) console.warn(`[connector] ${detail} failed: ${error}`)
-          const reason = error ? { error: error.length > STEP_ERROR_MAX ? `${error.slice(0, STEP_ERROR_MAX)}…` : error } : output ? { output, ...(whole && keepOutput(step.id, whole) ? { outputMore: true as const } : {}) } : {}
+          const reason = error ? { error: error.length > STEP_ERROR_MAX ? `${cutAt(error, STEP_ERROR_MAX).text}…` : error } : output ? { output, ...(whole && keepOutput(step.id, whole) ? { outputMore: true as const } : {}) } : {}
           msg.run = { ...msg.run!, steps: andThink(msg.run!.steps.map((s) => (s.id === step.id ? { ...s, status, ms: Date.now() - t0, ...reason } : s))) }
           stepStarted = Date.now()
           save()
@@ -4729,7 +4729,7 @@ ${note}`,
           const onNode = ap.tool === NODE_BASH && db.tools(ap.connectorId).some((t) => t.name === NODE_BASH)
           const r = await this.deps.connectors!.call(ap.connectorId, ap.tool, ap.args, { ...(onNode ? { timeoutMs: nodeCommandMs(ap.args) } : {}), ...(ap.account ? { person: ap.account } : {}) })
           ok = !r.isError
-          outcome = r.isError ? L('core.runs.ranWithAnErrorErrorreason', { errorReason: errorReason(r).slice(0, STEP_ERROR_MAX) }) : ran
+          outcome = r.isError ? L('core.runs.ranWithAnErrorErrorreason', { errorReason: cutAt(errorReason(r), STEP_ERROR_MAX).text }) : ran
           task = L('core.runs.meApprovedYourRequestCall2', { me, call, hasIsError: !!r.isError, resultText: resultText(r) })
         } catch (e) {
           const err = e instanceof Error ? e.message : String(e)
@@ -5308,7 +5308,7 @@ ${note}`,
     const name = (id: string): string => db.agent(id)?.name ?? L('core.runs.agent')
     const clip = (t: string, n: number): string => {
       const flat = t.replace(/\s+/g, ' ').trim()
-      return flat.length > n ? `${flat.slice(0, n - 1)}…` : flat
+      return flat.length > n ? `${cutAt(flat, n - 1).text}…` : flat
     }
     const approvals: Waiting[] = db
       .pendingApprovalsIn(conv.id)
