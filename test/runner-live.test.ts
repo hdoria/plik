@@ -177,6 +177,19 @@ describe("a live line", () => {
     return at.port;
   };
 
+  const links = async (to: URL): Promise<void> => {
+    await serve({
+      boxes: [box],
+      key: KEY,
+      refused: [],
+      say: (line) => {
+        said.push(line);
+      },
+      signal: stop.signal,
+      url: to,
+    });
+  };
+
   beforeEach(async () => {
     box = new FakeBox("1");
     said = [];
@@ -186,16 +199,7 @@ describe("a live line", () => {
     paths = [];
     url = new URL(`http://127.0.0.1:${await starts()}/`);
     stop = new AbortController();
-    done = serve({
-      boxes: [box],
-      key: KEY,
-      refused: [],
-      say: (line) => {
-        said.push(line);
-      },
-      signal: stop.signal,
-      url,
-    });
+    done = links(url);
   });
 
   afterEach(async () => {
@@ -255,6 +259,21 @@ describe("a live line", () => {
     toBox.resume();
     await closed(toBox);
   });
+
+  it("gives it all over a slow line too, however long that takes", async () => {
+    const live = await attach(await opened());
+    const large = Buffer.alloc(900_000, "popos");
+    const came = buffer(inBox());
+    // The machine takes nothing from the server for a while.
+    const [wire] = wires;
+    wire?.cork();
+    live.end(large);
+    await pause(5500);
+    wire?.uncork();
+    expect(large.equals(await came)).toBeTruthy();
+    inBox().end();
+    await closed(live.resume());
+  }, 30_000);
 
   it("holds little while a side doesn't read", async () => {
     const line = await opened();
@@ -503,8 +522,16 @@ class Rude implements Wire {
   }
 
   says(data: unknown): void {
-    const event = { data };
-    Reflect.apply(this.heard.get("message") ?? vi.fn<() => void>(), undefined, [
+    this.tells("message", { data });
+  }
+
+  // The normal end of one.
+  ends(): void {
+    this.tells("close", { code: 1000 });
+  }
+
+  private tells(type: string, event: unknown): void {
+    Reflect.apply(this.heard.get(type) ?? vi.fn<() => void>(), undefined, [
       event,
     ]);
   }
@@ -565,6 +592,22 @@ describe("a live line whose other side keeps to no rule", () => {
     live.destroy();
     await closed(live);
     expect(rude.codes).toHaveLength(1);
+  });
+
+  it("waits for whoever reads slowly once the other side is done", async () => {
+    const rude = new Rude();
+    const live = new Live(rude, { beatMs: 10, quietMs: 50 });
+    for (let n = 0; n < 5; n += 1) {
+      rude.says(new ArrayBuffer(LIVE.chunk));
+    }
+    rude.ends();
+    let had = 0;
+    for await (const part of live) {
+      had += part instanceof Uint8Array ? part.length : 0;
+      await pause(40);
+    }
+    expect(had).toBe(5 * LIVE.chunk);
+    expect(live.readableEnded).toBeTruthy();
   });
 
   it("says nothing of what passed when it breaks", async () => {

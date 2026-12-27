@@ -10,18 +10,19 @@ import { WebSocketServer } from "ws";
 import type { RunnerLine } from "../core/runners/line.ts";
 import { Live, LIVE } from "../runner/live.ts";
 import type { LiveTimes } from "../runner/live.ts";
+import { BOX_LIMITS } from "../runner/protocol.ts";
 import { isWireId, RUNNER_KEY, WIRE } from "../runner/wire.ts";
 import type { RunnerDoor } from "./runner-door.ts";
 
 const PATH = "/runner/live";
-// For the other side to say that it closed too.
-const CLOSE_MS = 5000;
 // It listens nowhere, and only shakes hands. What passes is mostly images, which
 // don't get any smaller.
 const SHAKES = {
   clientTracking: false,
-  // Its types don't know it yet.
-  closeTimeout: CLOSE_MS,
+  // What was written before an end may take long to get there, and this counts
+  // from the end. The line itself notices when nobody is there (live.ts), and
+  // is cut with its environment. The types don't know it yet.
+  closeTimeout: BOX_LIMITS.lifeMs,
   maxPayload: LIVE.chunk,
   noServer: true,
   perMessageDeflate: false,

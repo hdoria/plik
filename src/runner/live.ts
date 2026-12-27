@@ -42,6 +42,9 @@ export interface Wire {
     ((type: "message", heard: (event: { data: unknown }) => void) => void);
   close: (code: number) => void;
   send: (data: string | Uint8Array<ArrayBuffer>) => void;
+  // Ends the connection as it is, with whatever was on its way. Node's own has
+  // none.
+  terminate?: () => void;
 }
 
 const costOf = (bytes: number): number => bytes + LIVE.each;
@@ -88,6 +91,8 @@ export class Live extends Duplex {
         return;
       }
       this.over = true;
+      // Nothing more is to come, and whoever reads may take their time.
+      clearInterval(this.beat);
       this.wake?.();
       this.give();
     });
@@ -140,7 +145,11 @@ export class Live extends Duplex {
     this.over = true;
     this.came.length = 0;
     this.wake?.();
-    this.wire.close(CUT);
+    if (this.wire.terminate === undefined) {
+      this.wire.close(CUT);
+    } else {
+      this.wire.terminate();
+    }
     done(null);
   }
 
