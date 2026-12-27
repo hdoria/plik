@@ -7,6 +7,8 @@ export interface RunnerView {
   connected: boolean;
   id: string;
   name: string;
+  // It had the internet and lost it. Only where a person may approve it.
+  offline?: true;
   // Its environments, by how the last check went: isolated, reaching something
   // they shouldn't, and without an answer. Only the first are used. None while
   // it is not connected.

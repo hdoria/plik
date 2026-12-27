@@ -1222,24 +1222,33 @@ export class Store {
 
   private renewals = 0
   /**
-   * The pages from before the whole state that came, as they are now: nothing else says what was changed or deleted there
-   * while there was no line. One at a time, the conversation on screen first. One with no answer stays for the next whole state.
+   * What is here from before the whole state that came, as it is now: nothing else says what was changed or deleted there
+   * while there was no line. The conversation on screen first, its pages and then the threads that are here on their own.
+   * One request at a time, however many there are: they share the line with what the person does. One with no answer
+   * holds no other, and stays for the next whole state.
    */
   private async renewPages(): Promise<void> {
     const mine = ++this.renewals
     const open = this.openConversation
+    const over = (): boolean => this.closed || mine !== this.renewals || this.phase !== 'live'
     for (const id of this.history.stale.sort((a, b) => Number(b === open) - Number(a === open))) {
       for (let page = this.history.again(id); page !== null; page = this.history.again(id)) {
         try {
           const now = await this.readPage(page)
-          if (this.closed || mine !== this.renewals) return
+          if (over()) return
           if (!this.history.counts(page)) break
           this.history.renew(page, now.messages, now.since)
         } catch {
-          if (this.closed || mine !== this.renewals) return
-          break
+          if (over()) return
+          this.history.putOff(page)
         }
         this.bumpRevision()
+        this.copying.soon()
+      }
+      for (const root of this.history.alone(id)) {
+        if (!this.history.alone(id).includes(root)) continue // it came meanwhile, or the conversation went
+        await this.lookForThread(id, root)
+        if (over()) return
         this.copying.soon()
       }
     }

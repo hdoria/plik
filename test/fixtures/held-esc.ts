@@ -1,0 +1,140 @@
+// The app itself, from its entry (src/renderer/src/main.tsx), over a core that answers from a list, for a browser to
+// hold Esc down in it (test/held-esc-browser.test.ts). An installation whose data is in PostgreSQL, or with `?sqlite`
+// one where it is in SQLite, which shows the org chart to who runs it.
+import { getState } from "../../src/renderer/src/store";
+import { toAgent } from "../../src/shared/agents";
+import type { Method, Request, Result, Snapshot } from "../../src/shared/rpc";
+import type { Agent, WikiPage } from "../../src/shared/types";
+
+const agentOf = (id: string, name: string, reportsTo?: string): Agent => ({
+  ...toAgent(
+    {
+      createdAt: 1,
+      handle: id,
+      id,
+      instructions: "",
+      name,
+      updatedAt: 1,
+      wiki: "none",
+    },
+    false
+  ),
+  ...(reportsTo === undefined ? {} : { reportsTo }),
+});
+const prices: WikiPage = {
+  backlinks: [],
+  body: "Seeds go up in March.",
+  file: "prices.md",
+  hash: "1",
+  kind: "note",
+  links: [],
+  meta: {},
+  missing: [],
+  summary: "Seeds go up in March.",
+  title: "Prices",
+  updatedAt: 1,
+  updatedBy: "raven",
+};
+const METHODS: Method[] = [
+  "snapshot",
+  "updateAgent",
+  "wiki",
+  "wikiHistory",
+  "wikiPage",
+  "wikiRemove",
+  "wikiSave",
+  "wikiSearch",
+];
+const snapshot = (): Snapshot => ({
+  agents: [agentOf("cedar", "Cedar"), agentOf("fern", "Fern", "cedar")],
+  approvals: [],
+  artifacts: [],
+  browsers: [],
+  computers: [],
+  connectors: [],
+  conversations: [],
+  delegations: [],
+  inbox: { approvals: [], questions: [] },
+  isolatedComputers: false,
+  memories: [],
+  messages: [],
+  packaged: false,
+  people: [{ about: "", id: "raven", name: "Raven", role: "owner" }],
+  platform: "linux",
+  routines: [],
+  settings: {
+    ...getState().settings,
+    language: "en",
+    // No window comes up on its own over what is being closed.
+    looksSeen: true,
+    telemetryInvited: true,
+    viewMode: "completo",
+  },
+  skills: [],
+  you: "raven",
+  ...(new URLSearchParams(location.search).has("sqlite")
+    ? {}
+    : {
+        postgres: {
+          agents: { manage: true, service: "available" },
+          boardReplies: [],
+          methods: METHODS,
+          pendingDms: [],
+        },
+      }),
+});
+const wiki = (): Result<"wiki"> => ({
+  dir: "",
+  findings: 0,
+  graph: { edges: [], nodes: [{ kind: "note", links: 0, title: "Prices" }] },
+  kinds: ["note"],
+  log: [],
+  pages: [prices],
+  pending: 0,
+  recent: [],
+  server: true,
+  sources: 0,
+});
+const answers: Partial<Record<Method, () => unknown>> = {
+  listInvites: () => [],
+  snapshot,
+  wiki,
+  wikiChanges: () => [],
+  wikiHistory: () => [],
+  wikiPage: () => prices,
+  wikiSearch: () => [],
+  wikiSources: () => [],
+};
+
+const { port1, port2 } = new MessageChannel();
+port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
+  port2.postMessage({ id: data.id, result: answers[data.method]?.() });
+});
+port2.start();
+const ignore = (): void => {
+  // Nothing of this happens here.
+};
+// How many times what is behind everything on the page heard Esc.
+const heldEsc = { heard: 0 };
+export type HeldEsc = typeof heldEsc;
+Object.assign(window, {
+  // The page of a server: the address says which screen opens.
+  __TUCANO_WEB__: true,
+  heldEsc,
+  tucano: {
+    connect: () => {
+      window.postMessage("core:port", "*", [port1]);
+    },
+    onNavigate: ignore,
+    onUpdate: ignore,
+    updateState: async () => ({ state: "idle" }),
+    viewing: ignore,
+  },
+});
+
+await import("../../src/renderer/src/main");
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    heldEsc.heard += 1;
+  }
+});

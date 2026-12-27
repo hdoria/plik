@@ -393,7 +393,7 @@ describe.each([
     await settled()
     expect(reads()[1]).toEqual({ conversationId: 'd', before: Number.MAX_SAFE_INTEGER, through: 'root' })
     expect([store.offline.pending, store.problem]).toEqual([[], null])
-    expect([...store.messages.keys()]).toEqual(['m9', 'm10'])
+    expect([...store.messages.keys()].sort()).toEqual(['m10', 'm9', 'root'])
   })
 
   test('is found on a line that came back, and the messages missing before it are still asked for', async () => {

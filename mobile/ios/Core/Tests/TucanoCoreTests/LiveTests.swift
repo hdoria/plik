@@ -250,3 +250,54 @@ struct LiveThreadTests {
         await link.stop()
     }
 }
+
+/// Reads again what is here from before a whole state, as the Store does. Only with TUCANO_TEST_AGAIN: the pairing link,
+/// a long conversation, and a thread there from well before its last pages.
+@Suite("What is read again from a real server", .enabled(if: ProcessInfo.processInfo.environment["TUCANO_TEST_AGAIN"] != nil))
+struct LiveReadAgainTests {
+    @Test("is the page and the thread that were here, and nothing between them")
+    func again() async throws {
+        let given = try JSONDecoder().decode([String: String].self, from: Data((ProcessInfo.processInfo.environment["TUCANO_TEST_AGAIN"] ?? "").utf8))
+        let pairing = try #require(Pairing.parse(given["link"] ?? "")), chat = try #require(given["conversation"]), root = try #require(given["thread"])
+        let link = Link(origin: pairing.origin, token: try #require(pairing.token))
+        var events = await link.incoming().makeAsyncIterator()
+        guard case .hello = await events.next() else { Issue.record("no hello"); return }
+        func page(_ asked: History.Page) async throws -> (messages: [Message], since: Double?) {
+            let answer = try await link.call(.olderMessages(asked.conversationId, before: asked.before, through: asked.through))
+            guard case .object(let o)? = answer, case .number(let since)? = o["since"] else { throw URLError(.cannotParseResponse) }
+            return (try o["messages"]?.decode([Message].self) ?? [], since)
+        }
+
+        var history = History()
+        var asked = history.asking()
+        history.open(try await link.call("snapshot", as: Snapshot.self), asked: asked, keep: false)
+        let first = history.older(chat)
+        let older = try #require(first)
+        let brought = try await page(older)
+        try history.join(older, brought.messages, since: brought.since)
+        asked = history.asking()
+        let thread = try await link.call(.threadMessages(root), as: [Message].self)
+        #expect(history.messages[root] == nil && !brought.messages.isEmpty)
+        let here = history.joinThread(chat, root, asked: asked, thread)
+        #expect(here)
+
+        try await link.call("editMessage", ["messageId": .string(root), "text": .string("changed far back")])
+        asked = history.asking()
+        history.open(try await link.call("snapshot", as: Snapshot.self), asked: asked, keep: true, openInTabs: [chat])
+        var read: [Int] = []
+        while let next = history.again(chat) {
+            let now = try await page(next)
+            read.append(now.messages.count)
+            try history.renew(next, now.messages, since: now.since)
+        }
+        for id in history.alone(chat) {
+            asked = history.asking()
+            let now = try await link.call(.threadMessages(id), as: [Message].self)
+            read.append(now.count)
+            _ = history.joinThread(chat, id, asked: asked, now)
+        }
+        #expect(read == [brought.messages.count, thread.count])
+        #expect(history.stale.isEmpty && history.messages[root]?.text == "changed far back")
+        await link.stop()
+    }
+}
