@@ -5,10 +5,8 @@
 // can write a rule, a tag or a script. The identity of the install (ids, data, sessions) is never
 // a brand field.
 import { displayNameProblem, PRODUCT, type ProductManifest } from './product'
-import type { Theme } from './people-view'
-import { isTheme } from './people-view'
-import type { Skin } from './skins'
-import { DEFAULT_SKIN, isSkin } from './skins'
+import type { Skin, Theme } from './skins'
+import { DEFAULT_SKIN, isSkin, isTheme } from './skins'
 
 export interface ThemeSide {
   accent?: string
