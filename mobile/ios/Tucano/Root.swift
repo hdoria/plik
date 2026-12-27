@@ -92,10 +92,13 @@ struct RootView: View {
         Task {
             if store.conversation(c) == nil { await store.reload() }
             guard store.conversation(c) != nil else { paths[1] = []; return }
+            store.openForNotice(c, thread: o.thread)
             paths[1] = [.chat(c)]
             if let thread = o.thread {
                 if store.messageById(thread) == nil { await store.loadOlder(c, through: thread) }
-                if paths[1] == [.chat(c)], store.messageById(thread)?.conversationId == c { paths[1].append(.thread(c, thread)) }
+                guard paths[1] == [.chat(c)] else { return }
+                if store.messageById(thread)?.conversationId == c { paths[1].append(.thread(c, thread)) }
+                else { store.openForNotice(c, thread: nil) }
             }
         }
     }
@@ -384,7 +387,7 @@ struct MoreScreen: View {
                     if store.has(.routines) { link(.routines, String(localized: "Rotinas"), "clock.arrow.circlepath", String(localized: "\(store.routines.filter(\.enabled).count) ligadas")) }
                     if store.has(.memory) { link(.memory, String(localized: "Memória"), "brain.head.profile", "\(store.memories.filter { $0.state == "active" }.count)") }
                     if store.has(.skills) { link(.skills, String(localized: "Skills"), "wand.and.stars", "\(store.library.active.count)") }
-                    let approvals = store.pendingApprovals.count + store.proposals().count
+                    let approvals = store.proposals().count
                     link(.approvals, String(localized: "Aprovações"), "checkmark.shield.fill", approvals == 0 ? "" : String(localized: "\(approvals) esperando"))
                     // From when they ran the installation: only there does anyone connect one.
                     if store.aiReach == .own, let mine = store.ai?.accounts, !mine.isEmpty { link(.aiAccounts, String(localized: "Suas assinaturas"), "sparkles", "\(mine.count)") }

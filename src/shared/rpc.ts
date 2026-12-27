@@ -9,12 +9,14 @@ import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-provider
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
+import type { FolderAccessChange } from './folder-change'
 import type { Call, CallEnd, EnteredCall } from './calls'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { DestinationRules } from './destinations'
 import type { ComputersView } from './computers'
 import type { PushLevel } from './push'
 import type { Answer } from './questions'
+import type { SharedInviteState } from './shared-invite'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
 import type { CompanySignIn, MyCompanyAccount } from './company-sign-in'
 import type { ChannelAnswers, MiniApp } from './types'
@@ -117,10 +119,12 @@ export interface Api {
   // clientId: the page's own id for this send, up to 100 visible ASCII characters; asked again after a lost answer, the
   // same id writes nothing twice (src/core/postgres/message-receipts.ts). shareFiles: on PostgreSQL, send this
   // message's pictures and PDFs to the AI service of the agents it calls (src/shared/agent-files.ts); off unless asked, each message.
+  // shareFilesWith, with it: the agents the person saw when they chose. A message that calls any other is refused whole,
+  // with the code FILES_OTHER_AGENTS. Left out by clients from before it, whose files go to whoever the message calls.
   // shareAnyFile, with it: every other file too, to the computer of each of them (docs/agent-computers.md)
   // searchWeb: those of them that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md); off
   // unless asked, each message, since what is on the conversation may then be in the words that go out.
-  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareAnyFile?: boolean; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
   // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.
@@ -146,7 +150,8 @@ export interface Api {
   // label: the name as it was typed (the #slug comes from it, made free when taken); people: a closed channel,
   // read only by them and by whoever makes it; agentIds: the agents it starts with.
   createChannel(p: { name: string; threads?: boolean; label?: string; topic?: string; people?: string[]; agentIds?: string[] }): string
-  renameChannel(p: { id: string; name: string; label?: string; topic?: string; threads?: boolean }): void // throws a message when the name is taken
+  // `name` left out: the #name stays as it is by then. Empty: it comes from the label. Throws a message when the name is taken.
+  renameChannel(p: { id: string; name?: string; label?: string; topic?: string; threads?: boolean }): void
   // Who reads a channel. `people`: exactly these (its keeper always stays), which closes it; null opens it to everyone,
   // while no one else was ever in it. Or who comes in (`add`) and who goes out (`remove`) of a closed one, over whoever
   // is in it by then. One way or the other, never both.
@@ -199,10 +204,10 @@ export interface Api {
   // What agents keep of the conversations this person reads, or one agent, the newest first (src/shared/agent-memories.ts).
   agentMemories: (p: { agentId?: string }) => AgentMemoryList
   // Its new words, for whoever reads that conversation from now on. The person of the DM; in a channel, whoever manages
-  // agents or approved it.
-  editAgentMemory: (p: { id: string; text: string }) => void
-  // The same people. Gone for good.
-  removeAgentMemory: (p: { id: string }) => void
+  // agents or approved it. `was`: the words as they read them. Refused ('changed') once someone else changed those.
+  editAgentMemory: (p: { id: string; text: string; was?: string }) => void
+  // The same people, and `was` the same. Gone for good. 'not-found': it already was, or isn't theirs to see.
+  removeAgentMemory: (p: { id: string; was?: string }) => void
   tasks(): Task[] // my to-dos on the board (Quadro), in order
   saveTask(p: { task: TaskInput }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
   removeTask(p: { id: string }): void
@@ -429,7 +434,9 @@ export interface Api {
   wikiOpenOriginal(p: { id: string }): { name: string; data: string } | null // on a server: the file itself (base64), to download
   // Documentos: files in folders that say who sees them. Access is checked inside the core (core/docs.ts), per person.
   docs(): DocsTree // what I see: folders, documents (the trashed too), and what I may do in each folder
-  docFolderSave(p: { id?: string; parentId: string | null; name: string; rule: string; access?: FolderAccessInput | null; needsApproval?: boolean }): DocFolder // no id: makes one; access left out keeps it, null follows the parent; needsApproval left out keeps it (access and approval: owner and admins only)
+  // No id: makes one, with its parentId, name and rule, and maybe who gets in (access). With an id: what is left out stays as
+  // it is, and who gets in changes row by row (accessChange). Access and approval: owner and admins only.
+  docFolderSave(p: { id?: string; parentId?: string | null; name?: string; rule?: string; access?: FolderAccessInput | null; accessChange?: FolderAccessChange; needsApproval?: boolean }): DocFolder
   docFolderRemove(p: { id: string }): void // an empty one
   docAdd(p: { folderId: string; name: string; data: string; summary?: string }): Promise<Doc> // data: base64
   docSaveArtifact(p: { artifactId: string; folderId: string; consent?: boolean; audience?: string }): Promise<Doc> // keeps a file from chat, or returns a visible copy
@@ -476,7 +483,7 @@ export interface Api {
   setDelegation(p: { to: string | null; until?: number }): void // someone answers and approves for me until then; null ends it
   createInvite(p: { role: Exclude<Role, 'owner'>; about?: string; name?: string; email?: string; restore?: string; access?: PersonAccess }): { code: string; expiresAt: number } // name: whom it is for (the page fills it in)
   revokeInvite(p: { id: string }): void
-  renewInvite(p: { id: string }): { id: string; code: string; expiresAt: number; mail?: InviteMail } // a new link for an invite not used yet: the old one stops, the new one says the same
+  renewInvite(p: { id: string; email?: string }): { id: string; code: string; expiresAt: number; mail?: InviteMail } // a new link for an invite not used yet: the old one stops, the new one says the same. `email`: for one made without an address
   listInvites(): Invite[]
   removedPeople(p?: { includeUnpurged?: boolean }): (Person & { removedAt: number; purgedAt?: number })[] // admins see recent departures. The PostgreSQL owner can include older accounts awaiting erasure.
   myDevices(): Device[] // my own keys: the browsers and phones signed in as me
@@ -516,6 +523,10 @@ export interface Api {
   myAccess(): AccessView
   peopleAndRoles(): PeopleAndRoles // others' roles and permissions only for whoever manages people or roles
   openInvites(): PendingInvite[] // never their codes
+  // The link that lets several people in: the owner's and admins', and never its code, said only by the call that makes it.
+  sharedInvite: () => SharedInviteState
+  createSharedInvite: (p: { access?: PersonAccess; replaces?: string; teams?: string[] }) => { id: string; code: string; expiresAt: number }
+  closeSharedInvite: (p: { id: string }) => void
   invitePerson(p: { role: Exclude<Role, 'owner'>; name?: string; about?: string; email?: string; access?: PersonAccess; teams?: string[] }): { id: string; code: string; expiresAt: number; mail?: InviteMail } // an admin's, only the owner. `teams`: a member's, those whoever invites may add people to
   saveRole(p: { id?: string; name: string; permissions: Permission[]; wasName?: string; wasPermissions?: Permission[] }): RoleView // a new role, or one changed for everyone who holds it; a change says the role as it was read (was…), and is refused if it changed since
   deleteRole(p: { id: string }): void // taken from everyone who held it
@@ -633,6 +644,8 @@ export interface Api {
   setWebPush: (p: { level: PushLevel; lang?: string; endpoint?: string; p256dh?: string; auth?: string }) => void
   // PostgreSQL: whether nobody is told when I am writing.
   setMyTyping: (p: { hidden: boolean }) => void
+  // PostgreSQL: the version whose news I closed, so no device of mine shows them again. It never goes back.
+  setMySeenVersion: (p: { version: string }) => void
   // What a new installation still lacks, for its owner alone (src/shared/first-setup.ts).
   firstSetup: () => FirstSetup | null
   // The owner leaves it for later, or takes it up again.
@@ -763,6 +776,7 @@ export const _allEventsListed: _AllListed = true
 export type Request = { id: number; method: Method; params: unknown }
 // code: with some refusals, which one it is, and FAILED when it isn't one. passing: with a snapshot the server failed to read, not one it refused, so asking again may work.
 // The server failed at it and nobody knows how far it went: what was asked may be done. A refusal says that nothing was.
+// Also a call that waited too long for its turn and never ran: it wasn't refused, and asking again may work.
 export const FAILED = 'failed'
 export type Response = { id: number; result?: unknown; error?: string; code?: string; passing?: true }
 export type Wire = Response | { event: CoreEvent }

@@ -8,6 +8,7 @@ import { L } from "../../shared/lang";
 import type { AgentService, ReplyOutcome } from "../ai/service";
 import { measured } from "./ai-usage";
 import type { AiUse } from "./ai-usage";
+import { refuseIfStopped } from "./documents-rules";
 import type { Tx } from "./drizzle";
 import { Refusal } from "./refusal";
 
@@ -100,16 +101,21 @@ export async function serviceOrRefuse(
 }
 
 // The same refusal when the subscription changed while the request waited, or
-// when the month's limit had no room for it.
-export function refuseUnanswered(outcome: ReplyOutcome | undefined): void {
-  if (outcome?.ok !== false) {
+// when the month's limit had no room for it. `stopped`: aborted when the server
+// stops (PostgresMethod), and then whoever had no answer yet hears that.
+export function refuseUnanswered(
+  outcome: ReplyOutcome | undefined,
+  stopped: AbortSignal | undefined
+): void {
+  if (outcome?.ok === true) {
     return;
   }
-  const { reason } = outcome;
+  const reason = outcome?.reason;
   if (reason === "account-private" || reason === "signed-out") {
     throw new Refusal(L(REFUSALS[reason]));
   }
   if (reason === "spending-limit") {
     throw new Refusal(L("core.ai.spendingLimit"));
   }
+  refuseIfStopped(stopped, L("core.ai.answerCutShort"));
 }

@@ -278,6 +278,17 @@ describe('post_in_channel', () => {
     expect(reply.run?.steps.some((s) => s.label === 'Postou em #pra-merge')).toBe(true)
   })
 
+  it('posts a long message with no half of an emoji where it is cut', async () => {
+    db.saveAgent(agent())
+    db.createConversation({ id: 'dev', kind: 'channel', name: 'dev', members: ['a1'], threads: true })
+    db.createConversation({ id: 'pm', kind: 'channel', name: 'pra-merge', members: ['a1'] })
+    const r = runnerWith(posting('#pra-merge', `${'x'.repeat(3999)}😀 and more`, []))
+    await r.send('dev', '@lia poste no pra-merge')
+    await r.idle()
+    const posted = db.messages().filter((m) => m.conversationId === 'pm')
+    expect(posted.map((m) => m.text)).toStrictEqual(['x'.repeat(3999)])
+  })
+
   it('only in a channel the agent is in', async () => {
     db.saveAgent(agent())
     db.createConversation({ id: 'dev', kind: 'channel', name: 'dev', members: ['a1'], threads: true })

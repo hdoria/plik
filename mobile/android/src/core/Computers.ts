@@ -54,7 +54,7 @@ export const mayBeGiven = (agents: readonly Agent[]): Agent[] => agents.filter((
 /** The computer of an agent that was given one: ready, or why it isn't (none connected, none isolated, none that answers). */
 export type ComputerStanding = 'ready' | 'off' | 'refused' | 'empty'
 
-/** What came of a change. Busy: it wasn't sent. Stale: the person signed out meanwhile, and there is no one to tell. */
+/** What came of a change. Failed: refused, or a doubt (`refused` tells). Busy: it wasn't sent. Stale: the person signed out meanwhile, and there is no one to tell. */
 export type ComputerChange =
   | { readonly kind: 'done' | 'busy' | 'stale' }
   | { readonly kind: 'failed'; readonly error: unknown }
@@ -72,7 +72,7 @@ type Said = ComputersView | readonly string[]
  * The agents' computers as the server last said them, and the changes to who may use one. (Computers.swift)
  */
 export class ComputerBook {
-  /** The last reading failed: what was said before stays, unless the server refused it. */
+  /** The last reading failed: what was said before stays, unless the server said no to it. */
   lost = false
 
   private said: Said | null = null
@@ -158,8 +158,17 @@ export class ComputerBook {
       end = { kind: 'failed', error }
     }
     if (session !== this.session) return { kind: 'stale' }
+    if (end.kind === 'failed' && !refused(end.error)) {
+      // It may have been done: what the server has now says so.
+      await this.read()
+      if (session !== this.session) return { kind: 'stale' }
+      if (!this.lost && this.view?.agents.includes(agentId) === allowed) end = { kind: 'done' }
+      changing.delete(agentId)
+      this.changed()
+      return end
+    }
     changing.delete(agentId)
-    if (end.kind === 'failed') void this.read() // without an answer, it may have been done
+    if (end.kind === 'failed') void this.read()
     else this.keep(agentId, allowed)
     this.changed()
     return end

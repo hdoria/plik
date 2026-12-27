@@ -297,7 +297,7 @@ describe.skipIf(!PROOF)('team folders in Documentos on PostgreSQL', () => {
     expect(heard()).toEqual([ana])
 
     told.length = 0
-    await call(FIXTURE.owner, 'owner', 'docFolderSave', { id: top.id, parentId: null, name: top.name, rule: '', access: people({ [bia]: 'edit' }) })
+    await call(FIXTURE.owner, 'owner', 'docFolderSave', { id: top.id, accessChange: { people: { [ana]: null } } })
     await settle()
     // Ana, who lost it, is told too, once her access is gone for anyone reading.
     expect(told.find((t) => t.to === ana)).toEqual({ event: { type: 'docs' }, to: ana, sees: false })

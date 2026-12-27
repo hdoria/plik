@@ -4,6 +4,7 @@
 import { nodeOf } from '../shared/node-link'
 import { randomUUID } from 'node:crypto'
 import { accountEmail } from '../shared/account-email'
+import { cut as cutAt } from '../shared/cut'
 import { isLang, L, type Lang } from '../shared/lang'
 import { entryOf } from '../shared/connector-catalog'
 import type { CoreEvent, Snapshot, Wire } from '../shared/rpc'
@@ -12,7 +13,7 @@ import type { Db } from './db'
 import { can, isAdmin, isPersonalSetting, must } from './policy-people'
 import { maskSecrets } from './step-text'
 import { harnessSummary } from './mcp'
-import { agentsFor, assertAgentVisible, pairLabelFor, peopleFor, viewedConversations, withinAccess } from './access-policy'
+import { agentsFor, assertAgentVisible, pairLabelFor, rosterFor, viewedConversations, withinAccess } from './access-policy'
 import { cleanAccess, covers, EVERYTHING, restricted, seesAgent, sharedAccess, visibleAgentIds } from '../shared/access'
 import { requesterDecides } from '../shared/actions'
 import { cleanName, dmOwner, hashSecret, INVITE_DAYS, JOINED_NOTICE_DAYS, MAX_NAME, nameKey, nameLongError, nameTakenError, newInviteCode, newKey, personHandles } from './people-rules'
@@ -365,7 +366,7 @@ export class People {
       case 'agent':
         return this.agentHidden(person, event.agent.id) ? undefined : event
       case 'people':
-        return { type: 'people', people: peopleFor(person, event.people), ...(event.former ? { former: event.former } : {}) }
+        return { type: 'people', people: rosterFor(person, event.people), ...(event.former ? { former: event.former } : {}) }
       // This computer's lines to the servers it's lent to: its owner's only.
       case 'node':
         return person.role === 'owner' ? event : undefined
@@ -688,7 +689,7 @@ export class People {
       agents: agentsFor(this.db, person, base.agents),
       browsers: base.browsers.filter((v) => !this.agentHidden(person, v.agentId) && this.browserReaches(person, v)).map((v) => this.browserFor(person, v)),
       computers: base.computers.filter((c) => !this.agentHidden(person, c.agentId)).map((c) => this.computerFor(person, c)),
-      people: peopleFor(person, this.db.people()),
+      people: rosterFor(person, this.db.people()),
       ...(this.db.formerPeople().length ? { former: this.db.formerPeople() } : {}),
       you: person.id,
       inbox: this.inbox(person),
@@ -804,7 +805,7 @@ export class People {
     const code = newInviteCode()
     const expiresAt = now + INVITE_DAYS * 86_400_000
     const access = p.role === 'member' && p.access?.mode === 'picked' ? this.cleanAccess(p.access) : undefined
-    this.db.saveInvite({ id: hashSecret(code), ...(email ? { email } : {}), role: p.role, about: (p.about ?? '').trim().slice(0, 500), ...(name ? { name } : {}), ...(p.restore ? { restore: p.restore } : {}), ...(access ? { access } : {}), createdBy: by.id, createdAt: now, expiresAt })
+    this.db.saveInvite({ id: hashSecret(code), ...(email ? { email } : {}), role: p.role, about: cutAt((p.about ?? '').trim(), 500).text, ...(name ? { name } : {}), ...(p.restore ? { restore: p.restore } : {}), ...(access ? { access } : {}), createdBy: by.id, createdAt: now, expiresAt })
     this.db.addActivity({ personId: by.id, kind: 'invite.created', target: hashSecret(code), detail: { role: p.role, ...(p.restore ? { restore: p.restore } : {}) }, at: now })
     return { code, expiresAt }
   }
@@ -872,7 +873,7 @@ export class People {
     if (invite.email && this.db.personByEmail(invite.email)) return { error: L('core.people.emailTaken') }
     if (!clean) return { error: L('core.people.tellUsYourName') }
     if (clean.length > MAX_NAME) return { error: nameLongError() }
-    const about = typeof more.about === 'string' ? more.about.trim().slice(0, 500) : invite.about
+    const about = typeof more.about === 'string' ? cutAt(more.about.trim(), 500).text : invite.about
     const lang: Lang | undefined = isLang(more.lang) ? more.lang : undefined
     return this.db.tx(() => {
       const back = invite.restore ? this.db.removedPerson(invite.restore) : undefined
@@ -976,8 +977,13 @@ export class People {
     must(by, { kind: 'person', target: p, role })
     if (p.role === role) return p
     this.db.setRole(id, role)
+    const now = this.db.person(id)!
+    // A member again: what was picked for them counts again, so they cover for no one (as in setPersonAccess).
+    if (restricted(now)) {
+      this.db.dropCoversBy(id)
+    }
     this.db.addActivity({ personId: by.id, kind: 'person.role', target: id, detail: { from: p.role, to: role } })
-    return this.db.person(id)!
+    return now
   }
 
   // What a member sees (the owner and admins always see everything). Admins change members', the owner anyone's.

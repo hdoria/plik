@@ -67,6 +67,24 @@ struct PeopleTests {
         #expect(Pairing.parse("tucano://connect?url=https://ana.example.com&invite=AbCdEfGhIjKlMnOpQrStUv") == nil)
     }
 
+    // popos://connect?…, the button on the invite's own page (src/shared/servers.ts, inviteLink).
+    @Test("the page's button opens the same join, by the rules of any other address")
+    func inviteButton() {
+        let code = "AbCdEfGhIjKlMnOpQrStUv"
+        let link = { (url: String, more: String) in "popos://connect?url=\(url.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)&\(more)" }
+        let invite = "invite=\(code)", ana = "https://ana.example.com"
+        for good in [link(ana, invite), link("https://Ana.example.com:443/", invite), "Abra \(link(ana, invite))."] {
+            #expect(Pairing.parse(good) == Pairing(origin: URL(string: ana)!, invite: code), "\(good)")
+        }
+        #expect(Pairing.parse(link("http://127.0.0.1:7400", invite))?.origin.absoluteString == "http://127.0.0.1:7400")
+        for bad in [
+            link("http://ana.example.com", invite), link("https://ana@ana.example.com", invite), link("https://ana:x@ana.example.com", invite), link(ana + "/team", invite), link("javascript:alert(1)", invite), link("", invite),
+            "popos://connect?\(invite)", "popos://other?url=https%3A%2F%2Fana.example.com&\(invite)", link(ana, "invite=short"), link(ana, "\(invite)&code=\(code)"), link(ana, "\(invite)&token=\(code)"),
+            // A key or a code for a phone comes by tucano://, and by the server's own address.
+            link(ana, "code=\(code)"), link(ana, "token=\(code)"),
+        ] { #expect(Pairing.parse(bad) == nil, "\(bad)") }
+    }
+
     @Test("a key the server made is a person's or an older device's")
     func keys() {
         #expect(Pairing.isKey("p_" + String(repeating: "a", count: 43)))
@@ -84,7 +102,7 @@ struct LiveJoinTests {
         let p = try #require(Pairing.parse(ProcessInfo.processInfo.environment["TUCANO_TEST_INVITE"]!))
         let invite = try #require(p.invite)
         let info = await Pairing.inviteInfo(origin: p.origin, invite: invite)
-        #expect(info != nil)
+        guard case .told = info else { Issue.record("the invite wasn't read"); return }
         let key = try await Pairing.join(origin: p.origin, invite: invite, name: "Teste do iPhone")
         #expect(Pairing.isKey(key))
         await #expect(throws: Pairing.RedeemError.self) { _ = try await Pairing.join(origin: p.origin, invite: invite, name: "De novo") }

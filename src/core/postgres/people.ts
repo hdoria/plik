@@ -15,13 +15,16 @@ import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { inLang, isLang, L, type Lang } from '../../shared/lang'
 import { isPersonPictureContent } from '../../shared/person-picture'
+import { maskedEmail } from '../../shared/sign-in-email'
 import type { Invite, InviteInfo, Person, PersonAccess, Role, Settings } from '../../shared/types'
+import { cut } from '../clip'
+import { VERSION } from '../version'
 import { cleanName, hashSecret, MAX_NAME, nameLongError, nameTakenError, newKey } from '../people-rules'
-import { dropInviteEmails } from './invite-email'
 import { setEmail } from './person-emails'
-import { openInviteById } from './invite-rows'
+import { openInviteById, openSharedInvite } from './invite-rows'
 import type { InviteRow } from './invite-rows'
-import { joinTeams, teamsOfInvite } from './invite-teams'
+import { addressSpent, joinedBy, spendInvite, teamsGiven } from './invite-spend'
+import { joinTeams } from './invite-teams'
 import { keepKey } from './device-keys'
 import { holder, linkStands, lockAdministration, PostgresAdministration, revokeInvitesFor, shareAdministration } from './administration'
 import { historyLimit, openingFor, type Opening } from './opening'
@@ -36,6 +39,8 @@ const INVITE_PAGE_LIST = 6
 const READ = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
 const KEY = /^p_[\w-]{43}$/
 export { NAME_LOCK }
+// The news of a version are for whoever was here before it (seen-version.ts).
+const KNOWN: Pick<Settings, 'seenVersion'> = { seenVersion: VERSION }
 
 // What listeners hear once a join committed: who came in and who invited them. Never a key or a code.
 export interface PersonJoined {
@@ -53,6 +58,9 @@ export interface PostgresPeopleOptions {
   // settings store: unset, or answering nothing, the owner's mode is read from the owner's preferences, as
   // anyone else's is.
   ownerViewMode?: () => Settings['viewMode'] | Promise<Settings['viewMode']>
+  // This installation sends codes by email: an invite made for an address lets in only whoever proved that one
+  // (docs/adr/0013), whatever asks for it.
+  emailCodes?: boolean
 }
 
 interface PersonRow {
@@ -65,12 +73,14 @@ interface PersonRow {
 
 // Why a join let no one in. Said in the page's language only at the end: the language is the process's, and
 // only synchronous code may swap it (src/shared/lang.ts).
-type Refusal = 'invalid' | 'noName' | 'nameLong' | 'nameTaken'
+type Refusal = 'invalid' | 'noName' | 'nameLong' | 'nameTaken' | 'unproved'
 const REFUSALS: Record<Refusal, () => string> = {
   invalid: () => L('core.people.thatInviteIsNoLongerValid'),
   noName: () => L('core.people.tellUsYourName'),
   nameLong: nameLongError,
-  nameTaken: nameTakenError
+  nameTaken: nameTakenError,
+  // Only an app from before the code gets here: the ones of now ask for it first.
+  unproved: () => L('core.people.linkInOlderApp')
 }
 
 const toPerson = (r: PersonRow): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) })
@@ -91,6 +101,12 @@ export class PostgresPeople {
   async person(id: string): Promise<Person | undefined> {
     const { rows } = await this.pool.query<PersonRow>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1 AND active', [id])
     return rows[0] && toPerson(rows[0])
+  }
+
+  // The language they chose, as it was saved.
+  async languageOf(id: string): Promise<unknown> {
+    const { rows } = await this.pool.query<{ language: unknown }>("SELECT prefs->'language' AS language FROM people WHERE id = $1 AND active", [id])
+    return rows[0]?.language
   }
 
   // The person a key opens, while they have access. Notes when the key was last used, as on SQLite.
@@ -153,7 +169,7 @@ export class PostgresPeople {
       const { rows } = await c.query<{ n: number }>('SELECT count(*)::int AS n FROM people')
       if (rows[0]!.n > 0) return 'This installation already has people (an owner, someone removed, or people restored from a copy): its owner is activated only once, in an empty installation'
       const id = randomUUID()
-      const person = (await c.query<PersonRow>("INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'owner', $3) RETURNING id, name, role, about, effective_access(id, access) AS access", [id, clean, now])).rows[0]!
+      const person = (await c.query<PersonRow>("INSERT INTO people (id, name, role, prefs, created_at) VALUES ($1, $2, 'owner', $3, $4) RETURNING id, name, role, about, effective_access(id, access) AS access", [id, clean, KNOWN, now])).rows[0]!
       await c.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), id, 'owner activation', now])
       await firstChannel(c, now)
       await addActivity(c, { personId: id, kind: 'owner.activated', target: id, at: now })
@@ -199,7 +215,34 @@ export class PostgresPeople {
   // What an invite's page shows before anyone comes in: nothing for a code that doesn't let anyone in now (a
   // made-up one learns nothing). For one that does: who invited and whom for, and the people already here.
   async inviteInfo(code: unknown, now = Date.now()): Promise<InviteInfo> {
-    return await transaction(this.pool, async (c) => await this.infoOf(c, await openInvite(c, code, now)), READ)
+    return await transaction(this.pool, async (c) => {
+      const invite = await openInvite(c, code, now)
+      const info = await this.infoOf(c, invite)
+      const address = invite && this.addressToProve(invite)
+      return typeof address === 'string' ? { ...info, codeTo: maskedEmail(address) } : info
+    }, READ)
+  }
+
+  // The address someone must prove to come in by this invite, if any. The link for several people has none of its
+  // own: whoever comes by it proves theirs (email-sign-in.ts).
+  private addressToProve(invite: InviteRow): string | null {
+    return this.options.emailCodes === true ? invite.email : null
+  }
+
+  // `email`: the address they proved, if they did.
+  private lacksProof(invite: InviteRow, email: string | undefined): boolean {
+    const address = this.addressToProve(invite)
+    return address !== null && email !== address
+  }
+
+  // The same of the link for several people. Unset: this code was never one. Empty: it lets nobody in any more.
+  async sharedInviteInfo(code: unknown, now = Date.now()): Promise<InviteInfo | undefined> {
+    if (typeof code !== 'string' || !code) return undefined
+    const hash = hashSecret(code)
+    return await transaction(this.pool, async (c) => {
+      const { rowCount } = await c.query('SELECT 1 FROM shared_invites WHERE hash = $1', [hash])
+      return rowCount === 1 ? await this.infoOf(c, await openSharedInvite(c, hash, now)) : undefined
+    }, READ)
   }
 
   // What the page of this invite shows, in the caller's transaction.
@@ -221,7 +264,8 @@ export class PostgresPeople {
       ...(invite.about ? { about: invite.about } : {}),
       role: invite.role,
       access: invite.access?.mode ?? 'all',
-      people: rows.slice(0, INVITE_PAGE_LIST).map((r) => ({ name: r.name, role: r.role })),
+      // Anyone may hold the link for several people: it names whoever made it, and nobody else.
+      people: invite.shared ? [] : rows.slice(0, INVITE_PAGE_LIST).map((r) => ({ name: r.name, role: r.role })),
       agents: [],
       ...(leve ? { leve: true } : {})
     }
@@ -256,11 +300,14 @@ export class PostgresPeople {
         return 'invalid'
       }
       const { came, invite, email } = held
+      if (this.lacksProof(invite, email)) {
+        return 'unproved'
+      }
       if (!clean) return 'noName'
       if (clean.length > MAX_NAME) return 'nameLong'
       await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
       if (await nameTaken(c, clean)) return 'nameTaken'
-      const about = typeof more.about === 'string' ? more.about.trim().slice(0, 500) : invite.about
+      const about = typeof more.about === 'string' ? cut(more.about.trim(), 500).text : invite.about
       const by = (await c.query<{ name: string }>('SELECT name FROM people WHERE id = $1 AND active', [invite.created_by])).rows[0]
       const view = await this.viewModeOf(c, invite.created_by)
       // They start on the welcome, once, see the chat as whoever invited them does (Leve or Completo), in the
@@ -268,11 +315,12 @@ export class PostgresPeople {
       const prefs = {
         onboarding: { done: true, tour: { done: ['first'] }, guest: { ...(by ? { by: by.name, byId: invite.created_by } : {}), ...(about ? { about } : {}), at: now } },
         ...(view === 'leve' ? { viewMode: view } : {}),
-        ...(lang ? { language: lang } : {})
+        ...(lang ? { language: lang } : {}),
+        ...KNOWN
       }
       const id = randomUUID()
       await c.query('INSERT INTO people (id, name, role, about, prefs, access, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)', [id, clean, invite.role, about, prefs, invite.access, now])
-      const teams = await teamsOfInvite(c, invite.hash)
+      const teams = await teamsGiven(c, invite)
       if (teams.length > 0) {
         const [maker, joined] = [await holder(c, invite.created_by), await holder(c, id)]
         if (maker && joined) {
@@ -280,20 +328,19 @@ export class PostgresPeople {
         }
       }
       const person = (await c.query<PersonRow>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1', [id])).rows[0]!
-      const spent = await c.query('UPDATE invites SET used_at = $2, used_by = $3, email = NULL WHERE hash = $1 AND used_at IS NULL', [invite.hash, now, id])
-      if (spent.rowCount !== 1) return 'invalid'
-      await dropInviteEmails(c, [invite.hash])
+      await spendInvite(c, invite, { now, personId: id })
       // By its link too, where nobody proves the address: there, only what whoever made it could take back, or a
       // member could undo the owner's invite by opening one of their own.
-      if (invite.email !== null) {
-        await revokeInvitesFor(c, invite.email, { actor: id, now, reason: 'address-in-use', ...(email === undefined ? { within: invite.created_by } : {}) })
+      const spent = addressSpent(invite, email)
+      if (spent !== null) {
+        await revokeInvitesFor(c, spent, { actor: id, now, reason: 'address-in-use', ...(email === undefined ? { within: invite.created_by } : {}) })
       }
       if (email !== undefined) {
         await setEmail(c, id, email, now)
       }
       await came?.(id)
       await keepKey(c, key, { label: more.label, now, personId: id })
-      await addActivity(c, { personId: id, kind: 'person.joined', target: id, detail: { role: invite.role, invitedBy: invite.created_by }, at: now })
+      await addActivity(c, { personId: id, kind: 'person.joined', target: id, detail: joinedBy(invite), at: now })
       return {
         person: toPerson(person),
         invite: {

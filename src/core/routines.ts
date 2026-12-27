@@ -3,6 +3,7 @@
 // it also catches up after the Mac wakes or the app opens again.
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { cut } from '../shared/cut'
 import { L, locale } from '../shared/lang'
 import { firstSentence } from '../shared/errors'
 import type { CoreEvent } from '../shared/rpc'
@@ -353,7 +354,7 @@ export class Routines {
     if (!r || !r.enabled) return 'unknown'
     if (this.running.has(r.id)) return 'busy'
     const text = body.trim()
-    this.fire(r.id, { scheduledAt: this.now(), late: false, event: { source: L('core.routines.localCall'), title: text.split('\n')[0]!.slice(0, 120) || L('core.routines.callWithNoContent'), body: text.slice(0, MAX_EVENT_CHARS) || L('core.routines.empty') } })
+    this.fire(r.id, { scheduledAt: this.now(), late: false, event: { source: L('core.routines.localCall'), title: cut(text.split('\n')[0]!, 120).text || L('core.routines.callWithNoContent'), body: cut(text, MAX_EVENT_CHARS).text || L('core.routines.empty') } })
     return 'ok'
   }
 
@@ -793,18 +794,18 @@ export function eventItems(text: string): EventItem[] {
   try {
     data = JSON.parse(text)
   } catch {
-    return [{ key: hash(text), title: L('core.routines.answerChanged'), body: text.slice(0, MAX_EVENT_CHARS), whole: true }]
+    return [{ key: hash(text), title: L('core.routines.answerChanged'), body: cut(text, MAX_EVENT_CHARS).text, whole: true }]
   }
   const list = findList(data, 0)
-  if (!list) return [{ key: hash(text), title: L('core.routines.answerChanged'), body: text.slice(0, MAX_EVENT_CHARS), whole: true }]
+  if (!list) return [{ key: hash(text), title: L('core.routines.answerChanged'), body: cut(text, MAX_EVENT_CHARS).text, whole: true }]
   return list.map((o) => {
     const pick = (...keys: string[]): string | undefined => keys.map((k) => o[k]).find((v): v is string | number => typeof v === 'string' || typeof v === 'number')?.toString()
     const json = JSON.stringify(o, null, 1)
     const id = pick('id', 'identifier', 'number', 'url', 'key')
-    const title = pick('title', 'name', 'subject', 'summary') ?? id ?? json.slice(0, 80)
+    const title = pick('title', 'name', 'subject', 'summary') ?? id ?? cut(json, 80).text
     // Linear's id is already the readable one (OAB-65); a uuid isn't.
     const ref = pick('identifier', 'number', 'key') ?? (id && id.length <= 20 && !/^[0-9a-f-]+$/i.test(id) ? id : undefined)
-    return { key: id ?? hash(json), title: ref && ref !== title ? `${ref} · ${title}` : title, body: json.slice(0, MAX_EVENT_CHARS) }
+    return { key: id ?? hash(json), title: ref && ref !== title ? `${ref} · ${title}` : title, body: cut(json, MAX_EVENT_CHARS).text }
   })
 }
 

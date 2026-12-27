@@ -3,6 +3,7 @@
 import { L } from '../../shared/lang'
 import { firstLine } from '../../shared/titles'
 import { EXECUTION_MAX_DAYS, type ExecutionPage, type ExecutionQuery, type ExecutionRow, type Problem, type Report, type UsageReport } from '../../shared/types'
+import { cut } from '../clip'
 import { weekStart } from '../week-start'
 import { Refusal } from './refusal'
 
@@ -149,7 +150,7 @@ export type PageResult = {
 }
 
 export function executionPage({ count, failed, p50, p95, page }: PageResult): ExecutionPage {
-  const rows = page.slice(0, PAGE).map((r) => ({ ...r, preview: firstLine(r.preview).slice(0, 120) }))
+  const rows = page.slice(0, PAGE).map((r) => ({ ...r, preview: cut(firstLine(r.preview), 120).text }))
   const last = rows.at(-1)
   return {
     rows, count,

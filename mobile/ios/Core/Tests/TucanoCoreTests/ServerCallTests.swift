@@ -12,8 +12,7 @@ struct ServerCallTests {
     }
 
     @Test func aMessageGoesToItsConversationAndToItsThread() throws {
-        try goes(.sendMessage("Hi", to: "c", thread: nil), "sendMessage", #"{"conversationId":"c","text":"Hi"}"#)
-        try goes(.sendMessage("Hi", to: "c", thread: "m1"), "sendMessage", #"{"conversationId":"c","text":"Hi","threadId":"m1"}"#)
+        try goes(.sendMessage("Hi", to: "c", id: "x1"), "sendMessage", #"{"conversationId":"c","text":"Hi","clientId":"x1"}"#)
         try goes(.olderMessages("c", before: 5, through: nil), "olderMessages", #"{"conversationId":"c","before":5}"#)
         try goes(.olderMessages("c", before: 5, through: "m1"), "olderMessages", #"{"conversationId":"c","before":5,"through":"m1"}"#)
         try goes(.markRead("c"), "markRead", #"{"conversationId":"c"}"#)
@@ -32,6 +31,9 @@ struct ServerCallTests {
         try goes(.renameChannel("c", "deals"), "renameChannel", #"{"id":"c","name":"deals"}"#)
         try goes(.setTopic("c", "This week"), "setTopic", #"{"id":"c","topic":"This week"}"#)
         try goes(.setChannelMembers("c", ["a", "b"]), "setChannelMembers", #"{"id":"c","agentIds":["a","b"]}"#)
+        try goes(.changeChannelMembers("c", Choice(add: ["a"], remove: ["b"])), "setChannelMembers", #"{"id":"c","add":["a"],"remove":["b"]}"#)
+        try goes(.changeChannelMembers("c", Choice(add: ["a"])), "setChannelMembers", #"{"id":"c","add":["a"]}"#)
+        try goes(.changeChannelMembers("c", Choice(remove: ["b"])), "setChannelMembers", #"{"id":"c","remove":["b"]}"#)
         try goes(.deleteConversation("c"), "deleteConversation", #"{"id":"c"}"#)
         try goes(.channelSummary("c"), "channelSummary", #"{"conversationId":"c"}"#)
     }

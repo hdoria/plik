@@ -6,6 +6,9 @@ import { L } from '../src/shared/lang'
 import { extractAttachment, extractFile, extractLink, extractPublicPage, MAX_FILE, MAX_PAGE, MAX_TEXT, MAX_ZIP_READ, parseCsv } from '../src/core/wiki-extract'
 import { wordFile } from './helpers/word-file'
 
+// What a cut text ends with.
+const REST = `\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`
+
 // The pages of a PDF that were opened, by number.
 const opened = vi.hoisted((): number[] => [])
 vi.mock(import('unpdf'), async (original) => {
@@ -108,8 +111,23 @@ describe('reading files and links', () => {
     const half = Array.from({ length: MAX_TEXT / 100 }, () => 'word '.repeat(10))
     const long = await extractFile('longo.pdf', pdfOf(Array.from({ length: 9 }, () => half)))
     expect(long).toContain(`${page} 2`)
-    expect(long.slice(MAX_TEXT)).toBe(`\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`)
+    expect(long).toHaveLength(MAX_TEXT)
+    expect(long.slice(-REST.length)).toBe(REST)
     expect(opened.splice(0)).toStrictEqual([1, 2, 3])
+  })
+
+  it.each([
+    ['ends where the text is cut', 2, true],
+    ['would be cut in two', 1, false],
+    ['begins where the text is cut', 0, false]
+  ])('cuts a long file and a long link with no half of an emoji that %s', async (_where, room, stays) => {
+    const before = 'a'.repeat(MAX_TEXT - REST.length - room)
+    const long = `${before}😀${'b'.repeat(50)}`
+    const kept = `${before}${stays ? '😀' : ''}${REST}`
+    const link = await extractLink('https://example.com/notes', async () =>
+      await Promise.resolve(new Response(long, { headers: { 'content-type': 'text/plain' } })))
+    // Compared before they are shown: a difference this long takes long to print.
+    expect([await extractFile('notas.docx', await wordFile([long])) === kept, link.text === kept]).toStrictEqual([true, true])
   })
 
   it('reads formatted text, links, errors, formulas and dates as the sheet shows them', async () => {
@@ -153,10 +171,35 @@ describe('reading files and links', () => {
       [99.9, '$#,##0', '$ 99,9'],
       [7, '#,##0.00 [$€-407]', '7,00 €'],
       [1390.5, '[$-416]#,##0.00', '1390.5'],
+      [1390.5, 'R$ #,##0.00', 'R$ 1.390,50'],
+      [1390.5, 'US$ #,##0.00', 'US$ 1.390,50'],
+      [1390.5, '"US"\\$ #,##0.00', 'US$ 1.390,50'],
+      [1390.5, '#,##0.00 R\\$', '1.390,50 R$'],
+      [99.9, '_($* #,##0.00_);_($* (#,##0.00)', '$ 99,90'],
+      [1390, '"R$ mil" #,##0', 'R$ mil 1.390'],
+      [5, '"R$" General', 'R$ 5'],
+      [1390.5, '"General" R$ #,##0.00', 'R$ 1.390,50'],
+      [1390.5, '#,##0.00 "General" R$', '1.390,50 R$'],
+      [1390.5, '[>=1000]R$ #,##0.00;0', 'R$ 1.390,50'],
+      [0.0525, '"a\\d" 0.0%', '5,25%'],
+      [5.25, '"a\\%" 0.0\\%', '5.25'],
+      [5.25, '0.0\\%', '5.25'],
+      [0.0525, '0.0%', '5,25%'],
+      [5.25, '[>=1]0.0\\%;0', '5.25'],
+      [1390.5, '[$CHF-807] #,##0.00', 'CHF 1.390,50'],
+      [1390, '"Em 2025: R$" #,##0.00', 'Em 2025: R$ 1.390,00'],
+      [1390, '#,##0.00 "R$/100 kg"', '1.390,00 R$/100 kg'],
       [2, '0 "un"', '2'],
       [0.5, `0.${'0'.repeat(120)}%`, `50,${'0'.repeat(20)}%`],
       [sheetTime(8, 30), 'h:mm', '08:30'],
       [sheetTime(37, 15), '[h]:mm', '37:15'],
+      [sheetTime(37, 15), '[mm]:ss', '37:15'],
+      [sheetTime(37, 15), 'hh:mm', '13:15'],
+      [sheetTime(-1, 0), 'hh:mm', '29/12/1899'],
+      [sheetTime(8, 30), 'dd/mm/yyyy hh:mm', '08:30'],
+      [sheetTime(8, 5, Date.UTC(2026, 0, 5)), 'hh:mm', '05/01/2026 08:05'],
+      [sheetTime(37, 15), '[h] \\d\\e mm', '37:15'],
+      [sheetTime(8, 5, Date.UTC(2026, 0, 5)), 'dd/mm/yyyy [hh]:mm', '05/01/2026'],
       [sheetTime(8, 5, Date.UTC(2026, 0, 5)), 'dd/mm/yyyy hh:mm', '05/01/2026 08:05'],
       [sheetTime(8, 5, Date.UTC(2026, 0, 5)), 'dd/mm/yyyy', '05/01/2026']
     ]
@@ -167,6 +210,20 @@ describe('reading files and links', () => {
     }
     const text = await extractFile('vendas.xlsx', Buffer.from(await book.xlsx.writeBuffer()))
     expect(text.split('\n').filter((l) => l.startsWith('| ') && !l.includes('---'))).toStrictEqual(cells.map((c) => `| ${c[2]} |`))
+  })
+
+  it('keeps a formula that comes to zero or to false, by the format of its cell', async () => {
+    const book = new ExcelJS.Workbook()
+    const sheet = book.addWorksheet('Saldo')
+    sheet.addRow([1, 2, 3, 4].map((n) => ({ formula: `${n}-${n}`, result: n })))
+    sheet.getCell('B1').numFmt = '"R$" #,##0.00'
+    sheet.getCell('C1').numFmt = '0%'
+    // ExcelJS writes neither result, so both go in as a sheet program writes them.
+    const zip = await JSZip.loadAsync(await book.xlsx.writeBuffer())
+    const path = 'xl/worksheets/sheet1.xml'
+    const xml = (await zip.file(path)?.async('string')) ?? ''
+    zip.file(path, xml.replaceAll(/<v>\d<\/v>/gu, '<v>0</v>').replace('<c r="D1"', '<c r="D1" t="b"'))
+    await expect(extractFile('saldo.xlsx', await zip.generateAsync({ type: 'nodebuffer' }))).resolves.toBe('## Saldo\n\n| 0 | R$ 0,00 | 0% | false |\n| --- | --- | --- | --- |')
   })
 
   it('says once what merged cells hold, and leaves out a row that is only the rest of one', async () => {
@@ -262,6 +319,15 @@ describe('a .zip attached to a message', () => {
     expect(count).toContain(`f${MAX_ZIP_READ}.txt (`)
     expect(count).toContain(L('core.wikiExtract.zipSkipCount', { max: MAX_ZIP_READ }))
     expect(count).not.toContain(`arquivo ${MAX_ZIP_READ}\n`)
+  })
+
+  it('says why a file is left out after a long one, also when that one was cut before an emoji', async () => {
+    const long = `${'a'.repeat(MAX_TEXT - REST.length - 1)}😀${'b'.repeat(50)}`
+    const text = await extractAttachment('a.zip', await zipOf({ 'dois.txt': 'depois', 'um.txt': long }))
+    expect(text).not.toContain(L('core.wikiExtract.zipSkipTotal'))
+    const after = await extractAttachment('a.zip', await zipOf({ 'a.txt': long, 'b.txt': 'depois' }))
+    expect(after.split('\n').find((line) => line.startsWith('- b.txt'))).toContain(L('core.wikiExtract.zipSkipTotal'))
+    expect(after.split(REST)).toHaveLength(2)
   })
 
   it('says a broken zip is broken, and an empty one is empty', async () => {

@@ -3,12 +3,16 @@
 // to keep or change one: the site, the username, the password and who may use it. Completo's Cofre has
 // the rest (keys, 1Password references, notes, the log).
 import { useEffect, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { L, locale } from '../../../../shared/lang'
 import { isTeam, type Agent } from '../../../../shared/types'
 import { loginOrigin, type VaultLogin } from '../../../../shared/vault'
+import { isRepeat } from '../../repeat-click'
 import { amAdmin, removeVaultLogin, saveVaultLogin, teamMode, useStore, vaultLogins } from '../../store'
+import { useRowFocus } from '../../use-row-focus'
 import { AgentAvatar, Icon } from '../ui'
 import { Back, PageHead } from './Leve'
+import { useNextFocus } from './use-next-focus'
 import { useSheetFocus } from './use-sheet-focus'
 
 const host = (origin: string): string => origin.replace(/^https:\/\//, '')
@@ -24,6 +28,15 @@ export function LeveLogins(): ReactNode {
   const [open, setOpen] = useState<VaultLogin | 'new' | null>(null)
   const load = (): void => void vaultLogins().then(setLogins, (e: unknown) => setError(errorText(e)))
   useEffect(load, [])
+  // Whatever opened the sheet may go with the change made in it: the login deleted, or the button of the empty list.
+  // The rows are buttons, but an Enter still held down presses none: the sheet that closed keeps it.
+  const { row, title } = useRowFocus<HTMLParagraphElement>()
+  const next = useNextFocus()
+  const done = (): void => {
+    // First the sheet gives the focus back to what opened it, which only then goes.
+    flushSync(() => setOpen(null))
+    load()
+  }
   const who = (l: VaultLogin): Agent[] => l.agents.map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => !!a && !a.archived)
   return (
     <div className="lv-page lv-narrow lv-logins">
@@ -33,7 +46,7 @@ export function LeveLogins(): ReactNode {
         lead={L('ui.leve.logins.soSomeoneOnTheTeamCanSign')}
         right={
           logins?.length ? (
-            <button className="lv-btn lv-btn--go lv-btn--tall" onClick={() => setOpen('new')}>
+            <button ref={next} className="lv-btn lv-btn--go lv-btn--tall" onClick={() => setOpen('new')}>
               {L('ui.leve.logins.keepALogin')}
             </button>
           ) : undefined
@@ -45,9 +58,11 @@ export function LeveLogins(): ReactNode {
           <span className="lv-set__icon lv-logins__lock">
             <Icon name="key" size={20} />
           </span>
-          <p>{L('ui.leve.logins.noSavedLoginsYet')}</p>
+          <p ref={title} tabIndex={-1}>
+            {L('ui.leve.logins.noSavedLoginsYet')}
+          </p>
           <p className="lv-calm">{L('ui.leve.logins.whenSomeoneOnTheTeamNeeds')}</p>
-          <button className="lv-btn lv-btn--go lv-btn--tall" onClick={() => setOpen('new')}>
+          <button ref={next} className="lv-btn lv-btn--go lv-btn--tall" onClick={() => setOpen('new')}>
             {L('ui.leve.logins.keepALogin')}
           </button>
         </div>
@@ -56,7 +71,7 @@ export function LeveLogins(): ReactNode {
           {logins.map((l) => {
             const users = who(l)
             return (
-              <button key={l.id} className="lv-set__row" onClick={() => setOpen(l)}>
+              <button key={l.id} ref={row} className="lv-set__row" onClick={() => setOpen(l)}>
                 <span className="lv-set__icon" style={{ background: '#8e8e93' }}>
                   <Icon name="key" size={16} />
                 </span>
@@ -80,7 +95,7 @@ export function LeveLogins(): ReactNode {
           })}
         </div>
       )}
-      {open && <LoginSheet login={open === 'new' ? undefined : open} mine={team && !admin} onClose={() => setOpen(null)} onDone={() => (setOpen(null), load())} />}
+      {open && <LoginSheet login={open === 'new' ? undefined : open} mine={team && !admin} onClose={() => setOpen(null)} onDone={done} />}
     </div>
   )
 }
@@ -89,6 +104,7 @@ export function LeveLogins(): ReactNode {
 // they were unless typed again: neither is ever shown back.
 function LoginSheet({ login: l, mine, onClose, onDone }: { login?: VaultLogin; mine: boolean; onClose: () => void; onDone: () => void }): ReactNode {
   const box = useSheetFocus(onClose)
+  const next = useNextFocus()
   const team = useStore((s) => s.agents.filter((a) => isTeam(a) && !a.archived))
   const [site, setSite] = useState(l ? host(l.origin) : '')
   const [username, setUsername] = useState('')
@@ -107,7 +123,7 @@ function LoginSheet({ login: l, mine, onClose, onDone }: { login?: VaultLogin; m
       .finally(() => setBusy(false))
   }
   const remove = (): void => {
-    if (!l) return
+    if (!l || busy) return
     setBusy(true)
     removeVaultLogin(l.id)
       .then(onDone, (e: unknown) => setError(errorText(e)))
@@ -168,15 +184,26 @@ function LoginSheet({ login: l, mine, onClose, onDone }: { login?: VaultLogin; m
           {l &&
             (sure ? (
               <>
-                <button type="button" className="lv-btn lv-btn--bad" disabled={busy} onClick={remove}>
+                {/* Still focusable while it is deleted, or the keyboard would lose its place. It comes where Delete was:
+                    the second click of a double click there lands on it. */}
+                <button
+                  type="button"
+                  className="lv-btn lv-btn--bad"
+                  aria-disabled={busy}
+                  onClick={(e) => {
+                    if (!isRepeat(e)) {
+                      remove()
+                    }
+                  }}
+                >
                   {L('ui.leve.logins.deleteIt')}
                 </button>
-                <button type="button" className="lv-link" onClick={() => setSure(false)}>
+                <button ref={next} type="button" className="lv-link" onClick={() => setSure(false)}>
                   {L('ui.leve.logins.no')}
                 </button>
               </>
             ) : (
-              <button type="button" className="lv-link lv-login__delete" onClick={() => setSure(true)}>
+              <button ref={next} type="button" className="lv-link lv-login__delete" onClick={() => setSure(true)}>
                 {L('ui.leve.logins.delete')}
               </button>
             ))}

@@ -619,6 +619,7 @@ function SignIn({ desk, asksCode, typed, onType, isNew, onRetry }: { desk: SignI
           </YouSection>
         );
       case 'refused': return over(step.why);
+      case 'maybeStarted': return over(t('Não deu para saber se a entrada começou. Comece de novo: se a conta já foi criada, o app continua nela.'));
       case 'failed': return over(step.said ?? failureWords(step.reason, provider));
       case 'inDoubt': return over(t('Não sei se a entrada foi concluída. Confira a lista antes de começar de novo.'));
       case 'waiting': {
@@ -653,7 +654,8 @@ function SignIn({ desk, asksCode, typed, onType, isNew, onRetry }: { desk: SignI
                 {desk.finishing ? wait(t('Conferindo…')) : <Secret value={typed} onChange={(v) => onType(v.slice(0, SIGN_IN_CODE))} enabled />}
               </YouSection>
             ) : null}
-            {desk.unanswered ? over(t('A resposta do servidor não chegou, e o app continua conferindo. Se demorar, comece de novo.')) : null}
+            {asksCode && desk.notArrived ? <View accessibilityLiveRegion="polite"><YouErrorLine text={t('O código não chegou ao servidor. Cole de novo e envie.')} /></View> : null}
+            {desk.unanswered ? over(t('Ainda não deu para saber se o código foi aceito, e o app continua conferindo. Se demorar, comece de novo.')) : null}
           </>
         );
       }

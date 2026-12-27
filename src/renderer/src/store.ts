@@ -5,7 +5,9 @@ import type { EnvPair, KeyRequestAnswer, VaultKey, VaultKeyInput, VaultLogin, Va
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ThoughtCache, type RetainedThought } from './thoughts'
 import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } from '../../shared/harness-keys'
-import { L, setLang } from '../../shared/lang'
+import { L, lang, langName, setLang } from '../../shared/lang'
+import type { Lang } from '../../shared/lang'
+import { awaitLanguagesWith, bringLanguage, hasLanguage, languageToShow } from './languages'
 import { expireInbox, nextDeadline } from '../../shared/inbox-expiry'
 import type { Answer } from '../../shared/questions'
 import type { Skin } from '../../shared/skins'
@@ -85,17 +87,22 @@ import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { asReacted, forgetReactions, noteReactions, withReactions } from './reacted-messages'
 import { asChanged, forgetChanged, noteChanged } from './changed-messages'
+import { FILES_OTHER_AGENTS } from '../../shared/agent-files'
+import type { FilesLeave } from './files-choice'
+import { newsOf } from './reread'
 import { call, connect, disconnect } from './rpc'
 import type { PeopleChange } from './channel-choice'
+import { Refused } from './rpc-errors'
 import { onPostgres, serves, setServed } from './served'
 import { refreshPush } from './push'
 import { heardMessage, heardTyping } from './typists'
 import { heardCall, lostConversation, openedCalls } from './call-room'
 import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
-import { addProgress, agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
+import { addProgress, agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, recheckProposals, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
-import { hashToThread, hashToView, viewToHash } from './address'
+import { forgetConversation, openForNotice, openPlaces } from './reading-places'
+import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
 
 import type { InboxNotice, MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
@@ -169,6 +176,8 @@ export interface State {
   // What receives someone an invite just brought (components/ArrivalCard.tsx).
   arrival: Arrival | null
   settings: Settings
+  // Picked here and on its way: its texts, then its saving.
+  languagePicked?: Lang
   models: Model[]
   agents: Agent[]
   connectors: Connector[]
@@ -177,7 +186,8 @@ export interface State {
   summaryFloor?: number // channel roots before the installation's first invitation
   messages: Record<string, Message[]> // per conversation, oldest first; read through messagesIn and the indexes below
   history: Record<string, number> // per conversation with older messages still in the core: from when it's here whole
-  // PostgreSQL: from when every run of a routine is here, wherever it ran (loadRuns). None was read since the opening: null.
+  // PostgreSQL: from when every run of a routine is here, wherever it ran (loadRuns). None was read since the opening:
+  // null, or 0 when it brought every conversation whole.
   runsFrom?: number | null
   approvals: Approval[]
   memories: Memory[]
@@ -235,7 +245,7 @@ export interface Toast {
 // link to send, shown once (`summary`: its role, what they do and what they see; `email`: whom this server is
 // emailing it to, or couldn't; `invite`: which one of the open invites it is, and what its member sees, in words);
 // 'person-access': what a member sees, by their id.
-export type Dialog = { kind: 'members' | 'settings' | 'channel-people' | 'call'; id: string } | { kind: 'new-agent' } | { kind: 'agent-archive'; agentId: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string }; invite?: { id: string; scope?: string } } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
+export type Dialog = { kind: 'members' | 'settings' | 'channel-people' | 'call'; id: string } | { kind: 'new-agent' } | { kind: 'agent-archive'; agentId: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string }; invite?: { id: string; scope?: string } } | { kind: 'shared-invite-ready'; link: string } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
 
 // `thread`: the replies to a message (its id), next to the conversation.
 export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string; focus?: string; token?: number }
@@ -307,7 +317,7 @@ let state: State = {
     defaultLimit: 0,
     approvalTtlHours: 24,
     theme: 'system',
-    language: 'pt'
+    language: lang()
   },
   models: MODELS,
   agents: [],
@@ -621,27 +631,27 @@ export const conversationRevision = (id: string): number => removedAt.get(id) ??
 export const openingRevision = (): number => historyOpening
 const withdrawn = (id: string): boolean => removedAt.has(id) && !state.conversations.some(c => c.id === id)
 
-// Older messages, a page at a time as the scroll gets there, or back to `through` (a message to show).
-const loadingOlder = new Map<string, Promise<void>>()
-export function loadOlder(conversationId: string, through?: string): Promise<void> {
+// Older messages, a page at a time as the scroll gets there, or back to `through` (a message to show). Whether they
+// came: with no answer, what is further back is not known.
+const loadingOlder = new Map<string, Promise<boolean>>()
+export function loadOlder(conversationId: string, through?: string): Promise<boolean> {
   const read = conversationRevision(conversationId)
   const busy = loadingOlder.get(conversationId)
-  if (busy) return through ? busy.then(() => {
-    if (read === conversationRevision(conversationId)) return loadOlder(conversationId, through)
-  }) : busy
+  if (busy) return through ? busy.then(() => read === conversationRevision(conversationId) && loadOlder(conversationId, through)) : busy
   const before = state.history[conversationId]
-  if (!before) return Promise.resolve()
+  if (!before) return Promise.resolve(true)
   const started = historyClock
   const p = call('olderMessages', { conversationId, before, ...(through ? { through } : {}) })
     .then(({ messages: page, since }) => {
-      if (read !== conversationRevision(conversationId)) return
+      if (read !== conversationRevision(conversationId)) return false
       const messages = asReacted(asChanged(page, started), started)
       set((s) => {
         const { [conversationId]: _was, ...history } = s.history
         return { ...s, messages: { ...s.messages, [conversationId]: mergeMessages(messagesIn(s, conversationId), messages.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, messages), history: since ? { ...history, [conversationId]: since } : history }
       })
+      return true
     })
-    .catch(() => {}) // the next scroll asks again
+    .catch(() => false) // the next scroll asks again
     .finally(() => {
       if (loadingOlder.get(conversationId) === p) loadingOlder.delete(conversationId)
     })
@@ -668,9 +678,10 @@ export async function loadThread(rootId: string): Promise<void> {
   set((s) => ({ ...s, messages: { ...s.messages, [id]: mergeMessages(messagesIn(s, id), list.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, list) }))
 }
 
-// Whether runs of routines from `from` on aren't here. With every conversation whole, they all are.
+// Whether runs of routines from `from` on aren't here, by what the opening brought: one that a conversation's older
+// pages bring since then comes without how it went.
 const runsMissing = (from: number): boolean =>
-  onPostgres() && serves('routineRuns') && Object.keys(state.history).length > 0 && from < (state.runsFrom ?? Infinity)
+  onPostgres() && serves('routineRuns') && from < (state.runsFrom ?? Infinity)
 
 async function readRuns(from: number): Promise<void> {
   const started = historyClock
@@ -899,6 +910,9 @@ function withSettings(s: State, settings: Settings): State {
   return withMe({ ...s, settings })
 }
 
+// The settings the server says, in a language that this page has the texts of.
+const withTexts = (settings: Settings): Settings => ({ ...settings, language: languageToShow(settings.language) })
+
 // Whether what this conversation had to read is back with it: it is new here, or no longer set aside.
 const cameBack = (next: Conversation): boolean => next.kind === 'channel' && next.archived !== true && state.conversations.every((c) => c.id !== next.id || c.archived === true)
 
@@ -1020,6 +1034,22 @@ function syncRoutines(e: CoreEvent): void {
   void call('listRoutines').then(accept, () => accept([]))
 }
 
+// Whether something that approving a proposal may take changed (src/core/postgres/proposal-approval.ts): what someone may
+// do and who is here, an agent, a service, a computer or a folder, or who answers in a channel. The server says nothing
+// of what waits then, so the page asks.
+function mayMoveApprovals(e: CoreEvent): boolean {
+  if (e.type === 'conversation') {
+    const was = state.conversations.find((c) => c.id === e.conversation.id)
+    return conversationAudienceChanged(e.conversation) || was?.answers !== e.conversation.answers || was?.lead !== e.conversation.lead
+  }
+  // A role change sends every visible agent again. Of an agent, only what it reads is in what it may propose.
+  if (e.type === 'agent') {
+    const was = agentById(state, e.agent.id)
+    return !was || was.wiki !== e.agent.wiki
+  }
+  return e.type === 'people' || e.type === 'connections' || e.type === 'agent_computers' || e.type === 'docs'
+}
+
 function apply(e: CoreEvent): void {
   // Streamed words and the browser's screen come many times a second: they wake only what shows them.
   if (e.type === 'delta') return stream(e.id, e.text)
@@ -1044,6 +1074,10 @@ function apply(e: CoreEvent): void {
   if (onPostgres() && e.type === 'agent' && agentById(state, e.agent.id)?.deleted && !e.agent.deleted) return
   syncSkills(e)
   if (e.type === 'skills_changed') return
+  const moved = onPostgres() && mayMoveApprovals(e)
+  if (moved) {
+    recheckProposals()
+  }
   syncRoutines(e)
   if (e.type === 'routines_changed') return
   if (e.type === 'agent_access' && !e.access.manage) {
@@ -1062,7 +1096,7 @@ function apply(e: CoreEvent): void {
     const lost = e.type === 'conversation_removed' || e.type === 'people' || e.type === 'agent_removed' || e.type === 'agent_access'
     if (lost) set((s) => ({ ...s, inbox: { approvals: [], questions: [] } }))
     if (lost || e.type === 'docs' || (e.type === 'agent_replies' && !onlyStepsMoved(e)) || (e.type === 'inbox' && !e.inbox)) refreshInbox()
-    if (e.type === 'conversation' && serves('readNotices') && cameBack(e.conversation)) {
+    if ((e.type === 'conversation' && serves('readNotices') && cameBack(e.conversation)) || (moved && !lost && e.type !== 'docs' && state.inbox.toolProposals)) {
       refreshInbox('keep')
     }
     if (e.type === 'inbox' && e.inbox) {
@@ -1077,6 +1111,7 @@ function apply(e: CoreEvent): void {
     if (openNext?.conversationId === e.id) openNext = null
     forgetAgentReplies(e.id)
     lostConversation(e.id)
+    forgetConversation(state.you, e.id)
   }
   if (onPostgres() && (
     ((e.type === 'message' || e.type === 'message_changed') && withdrawn(e.message.conversationId)) ||
@@ -1219,9 +1254,9 @@ function apply(e: CoreEvent): void {
       case 'settings': {
         // On PostgreSQL a personal change never includes what is the installation's: its picture, and the agents' pause.
         const { paused, workspacePicture } = s.settings
-        return withSettings(s, onPostgres()
+        return withSettings(s, withTexts(onPostgres()
           ? { ...e.settings, ...(workspacePicture === undefined ? {} : { workspacePicture }), ...(paused === undefined ? {} : { paused }) }
-          : e.settings)
+          : e.settings))
       }
       case 'connector':
         return { ...s, connectors: upsert(s.connectors, e.connector) }
@@ -1423,11 +1458,15 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
 }
 
 export async function start(): Promise<void> {
+  // The notice this page was opened by, or one touched before it knows whose it is (below).
+  let noticed = windowless() ? hashToNotice(location.hash) : undefined
   window.tucano.onNavigate((id, thread) => {
     // A notice can outlive what it was about: whoever left that conversation stays where they are.
     if (state.ready && !stillThere({ kind: 'conversation', id }, state)) {
       return
     }
+    noticed = { conversationId: id, threadId: thread }
+    openForNotice(state.you, noticed)
     navigate({ kind: 'conversation', id })
     if (thread) openThread(thread)
   })
@@ -1466,6 +1505,7 @@ export async function start(): Promise<void> {
       if (!state.ready) return
       const view = stillThere(hashToView(location.hash), state)
       const thread = hashToThread(location.hash)
+      openForNotice(state.you, hashToNotice(location.hash))
       if (view && viewToHash(view) !== (state.view && viewToHash(state.view))) navigate(view)
       else write()
       if (view && thread !== undefined) {
@@ -1487,6 +1527,8 @@ export async function start(): Promise<void> {
   setAgentAccess(snap.postgres?.agents, snap.postgres?.pendingDms, snap.postgres?.boardReplies)
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
+  openPlaces(snap.you, snap.conversations)
+  openForNotice(snap.you, noticed)
   const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
   let route = ''
   let thread = readSession('thread')
@@ -1514,7 +1556,7 @@ export async function start(): Promise<void> {
     const current = snap.postgres && s.view?.kind === 'conversation' ? stillThere(s.view, snap) : s.view
     const view: View = current ?? arrival ?? there ?? (snap.settings.viewMode === 'leve' ? { kind: 'home' } : chatStart(snap.conversations))
     return recheckReports({
-      ...withSettings({ ...s, you: snap.you, people: snap.people }, snap.settings),
+      ...withSettings({ ...s, you: snap.you, people: snap.people }, withTexts(snap.settings)),
       ready: true,
       tasks: null,
       recents: restoredIds('recent', snap.conversations),
@@ -1530,7 +1572,7 @@ export async function start(): Promise<void> {
       summaryFloor: snap.postgres?.summaryFloor,
       messages: byConversation(snap.messages),
       history: snap.since ?? {},
-      runsFrom: null,
+      runsFrom: Object.keys(snap.since ?? {}).length > 0 ? null : 0,
       connectors: snap.connectors,
       approvals: snap.approvals,
       memories: snap.memories,
@@ -1850,9 +1892,38 @@ export function setMyTyping(hidden: boolean): void {
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyTyping', { hidden })
 }
 
+// The version whose news I closed. Nothing is said when it isn't saved: the news come back at the next opening.
+export function setMySeenVersion(version: string): void {
+  set((s) => withSettings(s, { ...s.settings, seenVersion: version }))
+  call('setMySeenVersion', { version }).catch(() => null)
+}
+
+// One chosen on another device, or that wasn't known when the page was made.
+awaitLanguagesWith({
+  onCome: (language) => { set((s) => withSettings(s, { ...s.settings, language })) },
+  onLate: (language) => { toast(L('ui.store.yourLanguageHasntCome', { language: langName(language) })) }
+})
+
+// A language picked here: its texts come first, and without them nothing is saved. The last one picked is the one that
+// counts.
+async function pickLanguage(language: Lang, save: () => Promise<void> | void): Promise<void> {
+  set((s) => ({ ...s, languagePicked: language }))
+  try {
+    await bringLanguage(language)
+    if (state.languagePicked === language) {
+      await save()
+    }
+  } catch {
+    if (state.languagePicked === language) {
+      toast(L('ui.store.iCouldntBringTheLanguage', { language: langName(language) }))
+    }
+  }
+  set((s) => (s.languagePicked === language ? { ...s, languagePicked: undefined } : s))
+}
+
 // Changing language remounts the app. Wait for the settings event so a refusal leaves the page intact.
 export function setMyLanguage(language: Settings['language']): void {
-  void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyLanguage', { language })
+  void pickLanguage(language, async () => { await fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyLanguage', { language }) })
 }
 
 // A settings event or a snapshot replaces the whole list. Until then, replay just the clicks
@@ -1884,8 +1955,17 @@ export function setMyFold(key: string, marked: boolean): void {
 }
 
 export function updateSettings(patch: Partial<Omit<Settings, 'engines'>>): void {
+  const { language } = patch
+  if (language !== undefined && !hasLanguage(language)) {
+    void pickLanguage(language, () => { updateSettings(patch) })
+    return
+  }
   // optimistic, so typing stays instant; the owner's name given here (the introduction) is the name asked once
-  set((s) => ({ ...withSettings(s, { ...s.settings, ...patch }), needsName: patch.workspaceName?.trim() ? false : s.needsName }))
+  set((s) => ({
+    ...withSettings(s, { ...s.settings, ...patch }),
+    needsName: patch.workspaceName?.trim() ? false : s.needsName,
+    ...(language === undefined ? {} : { languagePicked: undefined })
+  }))
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'updateSettings', { patch })
 }
 
@@ -2204,10 +2284,27 @@ export function threadsChoice(s: Pick<State, 'people' | 'you'>, c?: Pick<Convers
   return mentionsOnly(s) ? 'hint' : 'pick'
 }
 
+// The no of a server from before a rename could leave the #name out: it misses the name, and says so before it does
+// anything. That is its only sign, as in the phone apps (mobile/android/src/core/ChannelAgents.ts): it sends no version,
+// and a newer one never answers so.
+const missesName = (error: unknown): boolean => error instanceof Error && error.message.includes('(name)')
+type ChannelEdit = Omit<Params<'renameChannel'>, 'name'>
+async function editChannel(change: ChannelEdit, known: string): Promise<void> {
+  try {
+    await call('renameChannel', change)
+  } catch (error) {
+    if (!missesName(error)) {
+      throw error
+    }
+    await call('renameChannel', { ...change, name: state.conversations.find((c) => c.id === change.id)?.name ?? known })
+  }
+}
+
 // Saves a channel editor: only what differs from `c` goes out. A new name or label goes with the rest in one
-// renameChannel; so do topic and threads changed together, under the current name. The topic alone is setTopic, the
-// threads alone setThreads. Nothing changed: nothing sent. `name` is the #name as typed, `label` the name as people
-// read it (channelTitle). PostgreSQL edits both independently. Leve's local editor derives a #name from a new label.
+// renameChannel; so do topic and threads changed together. A name the person didn't change is left out, so one someone
+// else gave it, which this page may not have heard of, stays. The topic alone is setTopic, the threads alone setThreads.
+// Nothing changed: nothing sent. `name` is the #name as typed, `label` the name as people read it (channelTitle).
+// PostgreSQL edits both independently. Leve's local editor derives a #name from a new label.
 export function saveChannel(c: Pick<Conversation, 'id' | 'name' | 'label' | 'topic' | 'threads'>, next: { name?: string; label?: string; topic?: string; threads?: boolean }): Promise<void> {
   const pg = onPostgres()
   const name = next.name !== undefined && next.name !== c.name ? next.name : undefined
@@ -2216,8 +2313,11 @@ export function saveChannel(c: Pick<Conversation, 'id' | 'name' | 'label' | 'top
   const label = (pg || name === undefined) && next.label !== currentLabel ? next.label : undefined
   const topic = next.topic !== undefined && next.topic !== (c.topic ?? '') ? next.topic : undefined
   const threads = next.threads !== undefined && next.threads !== !!c.threads ? next.threads : undefined
-  if (name !== undefined || label !== undefined || (topic !== undefined && threads !== undefined))
-    return call('renameChannel', { id: c.id, name: name ?? (!pg && label !== undefined ? '' : c.name), ...(label !== undefined ? { label } : {}), ...(topic !== undefined ? { topic } : {}), ...(threads !== undefined ? { threads } : {}) })
+  if (name !== undefined || label !== undefined || (topic !== undefined && threads !== undefined)) {
+    const change = { id: c.id, ...(label !== undefined ? { label } : {}), ...(topic !== undefined ? { topic } : {}), ...(threads !== undefined ? { threads } : {}) }
+    const asked = name ?? (!pg && label !== undefined ? '' : undefined)
+    return asked === undefined ? editChannel(change, c.name) : call('renameChannel', { ...change, name: asked })
+  }
   if (topic !== undefined) return setTopic(c.id, topic)
   if (threads !== undefined) return setThreads(c.id, threads)
   return Promise.resolve()
@@ -2269,18 +2369,32 @@ export const deleteConversation = (id: string): Promise<void> => fire(L('ui.stor
 // A conversation just left (or set aside) may still be on screen for a moment: nothing to mark then.
 export const markRead = (id: string): void => { void call('markRead', { conversationId: id }).catch(() => undefined) }
 
+// Who answers here, as the server has it now: what this page missed comes in as news. The answer keeps its place among
+// the events of the line, so nothing newer is undone. Not read, the page stays as it was.
+const readTeam = async (): Promise<void> => {
+  try {
+    const team = await call('snapshot')
+    for (const event of newsOf(state, team)) {
+      apply(event)
+    }
+  } catch {
+    // The next news, or the next time the page opens, brings it.
+  }
+}
+
 // A message sent outside threads, in a conversation that answers in them: its thread opens when it
 // comes back from the core (a while at most, so one that never does doesn't open a later one).
 let openNext: { conversationId: string; until: number } | null = null
 // `threadId`: a reply in the thread that message started. `mode` 'steer': from a running reply's own pill, for it (`steerTo`).
 // `clientId`: this send's own id. Asking again for the same send after its answer was lost (the composer's draft does,
 // when the person presses send again on what didn't go) passes the same id, and the server writes it once. Left out,
-// each call is a new send with an id of its own. Nothing here asks again by itself. `shareFiles`: on PostgreSQL, the
-// person chose to send this message's pictures and PDFs to the agents it calls (src/shared/agent-files.ts), or 'any'
-// file, when all of them have a computer. `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
-// request alone; apart from `shareFiles`, and left out when not given. `searchWeb`: on PostgreSQL, those of the agents it
+// each call is a new send with an id of its own. Nothing here asks again by itself. `leave`: on PostgreSQL, the
+// person chose to send this message's pictures and PDFs to these agents (src/shared/agent-files.ts), or any file, when all
+// of them have a computer; left out, they go to nobody. It hears when the server refuses because the message calls
+// another agent, and who answers here is read again. `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
+// request alone; apart from `leave`, and left out when not given. `searchWeb`: on PostgreSQL, those of the agents it
 // calls that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md).
-export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), shareFiles: boolean | 'any' = false, sharePersonalDocs = false, searchWeb = false): Promise<boolean> => {
+export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), leave?: FilesLeave, sharePersonalDocs = false, searchWeb = false): Promise<boolean> => {
   if (!(text.trim() || images.length || files.length)) return false
   const conv = state.conversations.find((c) => c.id === conversationId)
   // A stored solo choice survives a join. Don't open an empty thread for ordinary
@@ -2290,11 +2404,19 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
   try {
-    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(shareFiles === false ? {} : { shareFiles: true }), ...(shareFiles === 'any' ? { shareAnyFile: true } : {}), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
+    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(leave === undefined ? {} : { shareFiles: true, shareFilesWith: [...leave.to] }), ...(leave?.any === true ? { shareAnyFile: true } : {}), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
     sentTyped(conversationId, threadId)
     return true
   } catch (e) {
     if (openNext === opening) openNext = null
+    if (e instanceof Refused && e.code === FILES_OTHER_AGENTS) {
+      void readTeam()
+      // The server's words already say that it wasn't sent.
+      if (leave?.refused(e.message) !== true) {
+        toast(e.message)
+      }
+      return false
+    }
     if (!state.coreDown) toast(`${L('ui.store.iCouldntSendTheMessage')} ${e instanceof Error ? e.message : L('ui.store.tryAgain')}`)
     return false
   }

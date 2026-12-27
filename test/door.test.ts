@@ -342,3 +342,176 @@ describe("an invite's link", () => {
     expect(door.view().error).toMatch(/no longer works/u);
   });
 });
+
+const asks = (): Sent[] => sent.filter(({ body }) => body.do === "email");
+
+describe("the link for several people", () => {
+  const CODE = "convite-de-varias-pessoas-0123456789";
+  const joinsAs = "You join as a Member.";
+  const shared = {
+    by: "Bia",
+    joinsAs,
+    role: "member",
+    shared: true,
+  };
+  const opened = async (
+    more: Parameters<typeof server>[0] = {}
+  ): Promise<Door> => {
+    reply = server({ invite: [200, shared], ...more });
+    const door = doorTo();
+    await door.openInvite(ORIGIN, CODE);
+    return door;
+  };
+
+  it("asks for the email first, then the code and the name", async () => {
+    const door = await opened({
+      code: [200, { flow: PROVEN, join: { by: "Bia", role: "member" } }],
+    });
+    expect(door.view()).toMatchObject({
+      go: { do: "email" },
+      host: "popos.example.com",
+      text: `${joinsAs} Type your email to get a code and confirm that it’s you.`,
+      title: "Bia invited you",
+    });
+    await door.act({ do: "email", email: "ana@example.com" });
+    expect(asks().at(-1)?.body.invite).toBe(CODE);
+    // Another code, and another address, are still by the same link.
+    await door.act({ do: "resend" });
+    expect(asks().at(-1)?.body).toMatchObject({ flow: FLOW, invite: CODE });
+    await door.act({ do: "change" });
+    expect(door.view().title).toBe("Bia invited you");
+    await door.act({ do: "email", email: "ana.prado@example.com" });
+    expect(asks().at(-1)?.body.invite).toBe(CODE);
+    await door.act({ code: "123456", do: "code" });
+    expect(door.view()).toMatchObject({ go: { do: "join" } });
+    await door.act({ do: "join", person: "Ana Prado" });
+    expect(kept).toStrictEqual([[ORIGIN, KEY]]);
+    // The next one to sign in here isn't taken for someone with the link.
+    await door.act({ address: "popos.example.com", do: "address" });
+    await door.act({ do: "email", email: "ana@example.com" });
+    expect(asks().at(-1)?.body.invite).toBeUndefined();
+  });
+
+  it("is left behind when the person goes to another server", async () => {
+    const door = await opened();
+    await door.act({ do: "elsewhere" });
+    expect(JSON.stringify(door.view())).not.toContain("Bia");
+    await door.act({ address: "other.example.com", do: "address" });
+    expect(door.view().title).not.toBe("Bia invited you");
+    await door.act({ do: "email", email: "ana@example.com" });
+    expect(asks().at(-1)?.url).toContain("other.example.com");
+    expect(asks().at(-1)?.body.invite).toBeUndefined();
+    expect(sent.at(-1)?.url).not.toContain(CODE);
+  });
+
+  it.each(["email", "code"])(
+    "turned off by the time of the %s says so, and still takes who has an account",
+    async (what) => {
+      const door = await opened({ [what]: [410, { error: "invite" }] });
+      await door.act({ do: "email", email: "ana@example.com" });
+      if (what === "code") {
+        await door.act({ code: "123456", do: "code" });
+      }
+      expect(door.view()).toMatchObject({ go: { do: "email" } });
+      expect(door.view().error).toMatch(/turned off/u);
+      expect(JSON.stringify(door.view())).not.toContain(CODE);
+      reply = server();
+      await door.act({ do: "email", email: "ana@example.com" });
+      expect(asks().at(-1)?.body.invite).toBeUndefined();
+      expect(door.view()).toMatchObject({ go: { do: "code" } });
+    }
+  );
+});
+
+describe("one person's invite that asks for the code", () => {
+  const CODE = "convite-de-uma-pessoa-0123456789";
+  const FOR = "d•••@example.com";
+  const joinsAs = "You join as a Member.";
+  const NOT_YOURS =
+    "If that address isn’t yours, ask whoever invited you for another invite.";
+  const own = {
+    by: "Bia",
+    codeTo: FOR,
+    joinsAs,
+    name: "Duda",
+    role: "member",
+  };
+  // The server says the address in part here too.
+  const asked = { email: FOR, flow: FLOW, resendIn: 30 };
+  const opened = async (
+    more: Parameters<typeof server>[0] = {}
+  ): Promise<Door> => {
+    reply = server({ email: [200, asked], invite: [200, own], ...more });
+    const door = doorTo();
+    await door.openInvite(ORIGIN, CODE);
+    return door;
+  };
+
+  it("sends the code where the invite says, then asks the name", async () => {
+    const door = await opened({
+      code: [
+        200,
+        { flow: PROVEN, join: { by: "Bia", name: "Duda", role: "member" } },
+      ],
+    });
+    // Nothing goes anywhere until they ask, and there is no address to type.
+    expect(asks()).toHaveLength(0);
+    expect(door.view()).toMatchObject({
+      fields: [],
+      go: { do: "email", label: "Send code" },
+      links: [{ do: "elsewhere" }],
+      text: `${joinsAs} We’ll send a code to ${FOR} to confirm that it’s you. ${NOT_YOURS}`,
+      title: "Bia invited you",
+    });
+    await door.act({ do: "email" });
+    expect(asks().at(-1)?.body).toMatchObject({ invite: CODE });
+    expect(asks().at(-1)?.body).not.toHaveProperty("email");
+    expect(door.view()).toMatchObject({
+      go: { do: "code" },
+      links: [{ do: "resend" }, { do: "elsewhere" }],
+    });
+    expect(door.view().text).toContain(FOR);
+    expect(door.view().text).toContain(NOT_YOURS);
+    await door.act({ do: "resend" });
+    expect(asks().at(-1)?.body).toMatchObject({ flow: FLOW, invite: CODE });
+    expect(asks().at(-1)?.body).not.toHaveProperty("email");
+    await door.act({ code: "123456", do: "code" });
+    expect(door.view()).toMatchObject({
+      fields: [{ name: "person", value: "Duda" }, { name: "about" }],
+      go: { do: "join" },
+      links: [{ do: "elsewhere" }],
+    });
+    await door.act({ do: "join", person: "Duda Reis" });
+    expect(kept).toStrictEqual([[ORIGIN, KEY]]);
+  });
+
+  it.each(["email", "code"])(
+    "that stopped by the time of the %s says so, and tells nothing of it",
+    async (what) => {
+      const door = await opened({ [what]: [410, { error: "invite" }] });
+      await door.act({ do: "email" });
+      if (what === "code") {
+        await door.act({ code: "123456", do: "code" });
+      }
+      const view = door.view();
+      expect(view).toMatchObject({
+        fields: [{ name: "email", value: "" }],
+        go: { do: "email" },
+      });
+      expect(view.error).toMatch(/already used.+cancelled/u);
+      expect(JSON.stringify(view)).not.toContain(FOR);
+    }
+  );
+
+  it("stays where it was when the server doesn't answer, and tries again", async () => {
+    const door = await opened();
+    reply = silent;
+    await door.act({ do: "email" });
+    expect(door.view()).toMatchObject({ fields: [], go: { do: "email" } });
+    expect(door.view().error).toMatch(/didn.t answer/u);
+    reply = server({ email: [200, asked] });
+    await door.act({ do: "email" });
+    expect(asks().at(-1)?.body.invite).toBe(CODE);
+    expect(door.view()).toMatchObject({ go: { do: "code" } });
+  });
+});

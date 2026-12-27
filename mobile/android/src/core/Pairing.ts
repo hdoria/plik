@@ -10,7 +10,9 @@ import { type URI, parseURI } from './URI'
  *     tucano://connect?url=https://ana.example.com&code=…    (a one-time code: Settings › Phone, `server.js pair`)
  *     tucano://connect?url=https://ana.example.com&token=…   (the server's own token)
  *     https://ana.example.com/?code=… or ?token=…             (the links that sign a browser in)
- *     https://ana.example.com/?invite=…                       (an invite: someone new joins with their name)
+ *     https://ana.example.com/?invite=…                       (an invite: someone new joins with their name, or, by a
+ *                                                              link for several people, with their email first: JoinDesk)
+ *     popos://connect?url=https://ana.example.com&invite=…    (the same invite, by the button on its page)
  *
  * A code is good once, for minutes: the app trades it at the server (`redeem`) for a key of this
  * phone's own, which is what it keeps. The server lists its devices and can take any one off.
@@ -65,7 +67,7 @@ export class Pairing {
 
   /**
    * A link from anywhere (a QR code, a message, a web page that asks the system to open
-   * tucano://) is read strictly, as the desktop app does (src/shared/servers.ts): https only, or
+   * tucano:// or popos://) is read strictly, as the desktop app does (src/shared/servers.ts): https only, or
    * http on this device's loopback (a server under test); no user or password in the address; a
    * token of the shape the server makes. Anything else is not a pairing.
    *
@@ -84,7 +86,7 @@ export class Pairing {
   }
 
   /**
-   * The tucano:// and http(s):// links in a text, without the punctuation that closes a sentence
+   * The tucano://, popos:// and http(s):// links in a text, without the punctuation that closes a sentence
    * or wraps a link ("(…)", "<…>", "“…”").
    */
   static links(text: string): string[] {
@@ -126,20 +128,49 @@ export class Pairing {
     return KEY.test(key)
   }
 
-  /** Whose Tucano an invite is for, and the name already filled in (someone invited back). */
-  static async inviteInfo(origin: string, invite: string, options: { http?: Http } = {}): Promise<Pairing.InviteInfo | null> {
-    const url = root(origin) + '?invite=' + queryComponent(invite)
+  /**
+   * Whose Tucano an invite is for, and what it says before anyone joins. `lang`: the language of the server's words.
+   * "too-many": the server stopped answering this phone for a while. "moved": the address leads to another one.
+   * Null: no one knows, it didn't say. A page of anything else in its place (a hotel's Wi-Fi) says nothing either.
+   */
+  static async inviteInfo(origin: string, invite: string, options: { lang?: string; http?: Http } = {}): Promise<Pairing.InviteInfo | 'moved' | 'too-many' | null> {
+    const url = `${root(origin)}?invite=${queryComponent(invite)}${options.lang === undefined ? '' : `&lang=${options.lang}`}`
     let answer: Answer
     try {
       answer = await send(options.http ?? HttpDefault.default, { method: 'GET', url, headers: { Accept: 'application/json' }, timeout: 15_000 })
     } catch {
       return null
     }
-    if (answer.status !== 200) return null
-    const o = answer.body
-    if (o === null) return null
-    const name = string(o, 'name')
-    return new Pairing.InviteInfo(string(o, 'owner') ?? '', name !== null && name.length > 0 ? name : null)
+    if (Pairing.moved(answer)) return 'moved'
+    if (answer.status === 429) return 'too-many'
+    const o = answer.status === 200 ? answer.body : null
+    const owner = o === null ? null : string(o, 'owner') // a Tucano always says whose it is
+    if (o === null || owner === null) return null
+    const invited = Pairing.Invited.of(o)
+    const shared = at(o, 'shared') !== true ? null : string(o, 'role') === null ? 'stopped' : invited
+    const codeTo = string(o, 'codeTo') ?? ''
+    const own = shared !== null || codeTo === '' ? null : { codeTo, invited }
+    return new Pairing.InviteInfo(owner, invited.name, shared, own)
+  }
+
+  /** The address leads to another one, where the app doesn't go: what is said here lets someone in. */
+  static moved(answer: Pairing.Answer | null): boolean {
+    return answer !== null && answer.status >= 300 && answer.status < 400
+  }
+
+  /** One step of coming in by email (POST /sign-in, as JSON): what the server answered, or null when nothing came. */
+  static async signIn(origin: string, step: Record<string, string>, options: { http?: Http } = {}): Promise<Pairing.Answer | null> {
+    try {
+      return await send(options.http ?? HttpDefault.default, {
+        method: 'POST',
+        url: joinPath(origin, 'sign-in'),
+        headers: { Accept: 'application/json', 'Content-Type': JSON_TYPE },
+        body: encodeJSON(step),
+        timeout: 20_000,
+      })
+    } catch {
+      return null
+    }
   }
 
   /** The invite and a name, traded at the server for a key of this person's own (POST /join, as JSON). */
@@ -157,12 +188,14 @@ export class Pairing {
     } catch {
       throw new Pairing.RedeemError.Unreachable()
     }
+    if (Pairing.moved(answer)) throw elsewhere()
     const key = answer.body === null ? null : string(answer.body, 'key')
     if (answer.status === 200 && key !== null && Pairing.isKey(key)) return key
     const why = answer.body === null ? null : string(answer.body, 'error')
     if (why !== null && why.length > 0) throw new Pairing.RedeemError.Said(why)
     if (answer.status === 429) throw new Pairing.RedeemError.Said(L.t('Tentativas demais. Espere uns minutos e tente de novo.'))
-    throw answer.status === 400 || answer.status === 410 ? new Pairing.RedeemError.Refused() : new Pairing.RedeemError.Unreachable()
+    const no = answer.body !== null && (answer.status === 400 || answer.status === 410) // a page isn't the server's no
+    throw no ? new Pairing.RedeemError.Refused() : new Pairing.RedeemError.Unreachable()
   }
 
   /** The one-time code, traded at the server for this phone's own key (POST /pair). */
@@ -187,6 +220,7 @@ export class Pairing {
     } catch {
       throw new Pairing.RedeemError.Unreachable()
     }
+    if (Pairing.moved(answer)) throw elsewhere()
     if (answer.status === 401 || answer.status === 410) throw new Pairing.RedeemError.Refused()
     // Too many wrong or late codes from here: the server stops answering them for ten minutes.
     if (answer.status === 429) throw new Pairing.RedeemError.Said(L.t('Tentativas demais. Espere uns minutos e tente de novo.'))
@@ -238,16 +272,44 @@ export namespace Pairing {
     }
   }
 
-  /** Whose Tucano an invite is for, and the name already filled in (someone invited back). */
+  /** What an invite says to whoever it lets in. */
+  export class Invited {
+    constructor(
+      /** Who invited. */
+      readonly by: string | null,
+      /** What they come in as, in the server's words. */
+      readonly joinsAs: string | null,
+      /** The name already filled in (someone invited back). */
+      readonly name: string | null,
+    ) {}
+
+    static of(o: Record<string, JSON>): Invited {
+      const text = (key: string): string | null => string(o, key)?.trim() || null
+      return new Invited(text('by'), text('joinsAs'), text('name'))
+    }
+  }
+
+  /** Whose Tucano an invite is for. */
   export class InviteInfo {
     constructor(
       readonly owner: string,
+      /** The name already filled in (someone invited back). */
       readonly name: string | null,
+      /** A link for several people: what it says, or that it lets no one in anymore. Null: an invite for one. */
+      readonly shared: Invited | 'stopped' | null = null,
+      /** An invite for one that asks for a code first: the address it goes to, in part, and what the invite says. */
+      readonly own: { readonly codeTo: string; readonly invited: Invited } | null = null,
     ) {}
+  }
+
+  /** A status, and the body as a JSON object (null when it isn't one). */
+  export interface Answer {
+    status: number
+    body: Record<string, JSON> | null
   }
 }
 
-const LINK = /(tucano|https?):\/\/[^ \t\n\x0B\f\r<>"'“”‘’«»]+/
+const LINK = /(tucano|popos|https?):\/\/[^ \t\n\x0B\f\r<>"'“”‘’«»]+/
 
 /** Java's \b: a word is letters, digits and "_" (any script's letters). */
 function isWordChar(c: string): boolean {
@@ -269,11 +331,15 @@ function parseLink(text: string): Pairing | null {
   const code = query.get('code') ?? null
   const scheme = link.scheme?.toLowerCase() ?? null
   const path = link.rawPath ?? ''
-  // An invite: the page someone was sent (…/?invite=<code>), on the server's own address.
+  /** The server a connect link names. */
+  const named = (): URI | null => (link.host?.toLowerCase() === 'connect' ? parseURI(query.get('url') ?? '') : null)
+  // An invite: the page someone was sent (…/?invite=<code>), on the server's own address, or the
+  // button there that opens the app, which names that address.
   const invite = query.get('invite') ?? null
-  if (invite !== null && token === null && code === null && (scheme === 'https' || scheme === 'http')) {
-    if (!INVITE.test(invite) || !(path.length === 0 || path === '/')) return null
-    const o = Pairing.origin(link)
+  if (invite !== null && token === null && code === null && (scheme === 'https' || scheme === 'http' || scheme === 'popos')) {
+    const page = scheme === 'popos' ? named() : link
+    if (page === null || !INVITE.test(invite) || !['', '/'].includes(page.rawPath ?? '')) return null
+    const o = Pairing.origin(page)
     return o === null ? null : new Pairing({ origin: o, invite })
   }
   if (token !== null && !TOKEN.test(token)) return null
@@ -284,10 +350,7 @@ function parseLink(text: string): Pairing | null {
   const make = (o: string) => (token !== null ? new Pairing({ origin: o, token, pin }) : new Pairing({ origin: o, code, pin }))
   switch (scheme) {
     case 'tucano': {
-      if (link.host?.toLowerCase() !== 'connect') return null
-      const url = query.get('url')
-      if (url === undefined) return null
-      const server = parseURI(url)
+      const server = named()
       if (server === null) return null
       const o = Pairing.origin(server)
       return o === null ? null : make(o)
@@ -390,14 +453,18 @@ function queryItems(raw: string | null): Map<string, string> | null {
 
 const JSON_TYPE = 'application/json; charset=utf-8'
 
-interface Answer {
-  status: number
-  body: Record<string, JSON> | null
-}
+type Answer = Pairing.Answer
 
-/** A request's status and its body as a JSON object (null when it isn't one). Throws on no answer at all. */
+const elsewhere = (): Pairing.RedeemError =>
+  new Pairing.RedeemError.Said(L.t('O endereço deste link leva a outro lugar, e o app não segue para lá. Peça um link com o endereço certo, ou tente em outra rede.'))
+
+/**
+ * A request's status and its body as a JSON object (null when it isn't one). Throws on no answer at all. It stays at the
+ * link's address, as the desktop app does (src/main/server-door.ts), and nothing a redirect says is read.
+ */
 async function send(http: Http, req: Parameters<Http['request']>[0]): Promise<Answer> {
-  const r = await http.request(req)
+  const r = await http.request({ ...req, redirect: 'manual' })
+  if (Pairing.moved({ status: r.status, body: null })) return { status: r.status, body: null }
   let parsed: JSON | null = null
   try {
     parsed = parseJSON(r.text)

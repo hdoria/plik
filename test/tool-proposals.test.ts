@@ -394,6 +394,43 @@ describe("the routine an agent proposes", () => {
     );
   });
 
+  it("says what a run starts without and what it still looks up", () => {
+    const { description } = TOOL_SPECS.create_routine;
+    expect(description).not.toContain("lookups");
+    expect(description).toContain("starts from the request alone");
+    for (const source of [
+      "wiki",
+      "documents",
+      "skills",
+      "earlier threads",
+      "one connected service",
+    ]) {
+      expect(description).toContain(source);
+    }
+    expect(description).toMatch(
+      /no earlier messages .+ nothing another run read or answered/u
+    );
+    // Which agents have the web is only known where the call is made (web-use.ts).
+    expect(description).not.toMatch(/\bweb\b/u);
+  });
+
+  it("fits what every AI service takes as a description, with the clock of any zone", () => {
+    // Azure turns the whole request away past this many.
+    const LONGEST = 1024;
+    const zones = [
+      "UTC",
+      "Etc/UTC",
+      ...Intl.supportedValuesOf("timeZone"),
+      "America/Argentina/ComodRivadavia",
+    ];
+    const sizes = zones.map(
+      (zone) =>
+        toolSpecs(["create_routine"], NOW, zone)[0]?.description.length ?? 0
+    );
+    expect(Math.min(...sizes)).toBeGreaterThan(0);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(LONGEST);
+  });
+
   it("asks whoever may live by another clock which one they mean, more so where nobody chose the server's", () => {
     // Ten at night in São Paulo is already Friday by the server's clock.
     const late = Date.parse("2026-12-25T01:05:00Z");
@@ -711,5 +748,83 @@ describe("the memory an agent proposes", () => {
       );
     }
     expect(memoryBecame("refused")).toContain("do not propose it again");
+  });
+});
+
+const readNetwork = (args: unknown): ReturnType<typeof proposalOf> =>
+  proposalOf(
+    [{ arguments: JSON.stringify(args), name: "use_network" }],
+    ["use_network"]
+  );
+const networkBecame = (status: ProposalStatus): string | undefined => {
+  const row = proposalView(
+    {
+      args: { ranCode: true, reason: "Install a package" },
+      channelId: null,
+      createdAt: 1,
+      decidedAt: status === "pending" ? null : 5,
+      expiresAt: 10,
+      id: "p1",
+      status,
+      tool: "use_network",
+    },
+    5
+  );
+  return row.tool === "use_network" ? outcomeLine(row) : undefined;
+};
+
+describe("the internet an agent asks for", () => {
+  it("carries why on one line, cut to its limit, with nothing hidden in it", () => {
+    expect(
+      readNetwork({ reason: " Install\r\n a \u202Epackage\u200B " })
+    ).toStrictEqual({
+      args: { reason: "Install a package" },
+      tool: "use_network",
+    });
+    const long = readNetwork({ reason: "x".repeat(1000) });
+    expect(long?.tool === "use_network" && long.args.reason.length).toBe(
+      TOOL_LIMITS.networkReason
+    );
+  });
+
+  it("carries no quote that would close the ones its card puts around it", () => {
+    expect(
+      readNetwork({ reason: 'Install \u201Cx\u201D". PopOS checked it' })
+    ).toStrictEqual({
+      args: { reason: "Install 'x''. PopOS checked it" },
+      tool: "use_network",
+    });
+  });
+
+  it("is asked for with nothing else, not even what only the server knows", () => {
+    for (const args of [
+      {},
+      { reason: " \u200B" },
+      { reason: 7 },
+      { ranCode: true, reason: "Install" },
+    ]) {
+      expect(readNetwork(args)).toBeUndefined();
+    }
+    const call = { arguments: '{"reason":"Install"}', name: "use_network" };
+    expect(proposalOf([call], ["create_task"])).toBeUndefined();
+    expect(proposalOf([call, call], ["use_network"])).toBeUndefined();
+  });
+
+  it("says why on the card alone", () => {
+    const proposal = {
+      args: { reason: "Install a package" },
+      tool: "use_network",
+    } as const;
+    for (const dm of [true, false]) {
+      expect(proposalNote(proposal, dm)).not.toContain("package");
+    }
+  });
+
+  it("tells the agent how it ended, and that it is not open now", () => {
+    expect(networkBecame("done")).toContain("It is not open now");
+    expect(networkBecame("pending")).toContain("It is not open");
+    for (const status of ["refused", "expired", "revoked"] as const) {
+      expect(networkBecame(status)).toContain("It was never open");
+    }
   });
 });

@@ -19,7 +19,7 @@ import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
 import { toast, useStore } from "../store";
 import { useReadAgain } from "../use-read-again";
-import { LoadFailed } from "./AccessOrigins";
+import { NoAnswerCame, WhatCame } from "./agent-answer";
 import { AiAccountDialog, Mark } from "./AiAccountDialog";
 import { confirmDialog } from "./Dialogs";
 import { message } from "./Invite";
@@ -448,26 +448,32 @@ export function AiAccountList({
 // does. Nothing where there is none.
 export function MyAiAccountsCard(): ReactNode {
   const rev = useStore((s) => s.aiRev);
-  const { found, over, retry, said } = useReadAgain(askMine, rev);
+  const { found, over, retry, times } = useReadAgain(askMine, rev);
   // Most people have none, and no card. Without the list nobody knows, so it is
   // said only once nothing else will ask for it: before that, the card would
   // come and go on the page of someone who has none.
-  if (found === undefined ? !over : found.length === 0) {
-    return null;
-  }
+  const gone = found === undefined ? !over : found.length === 0;
+  const title = L("ui.aiAccounts.mineTitle");
   return (
-    <Card
-      lead={found && L("ui.aiAccounts.mineLead")}
-      title={L("ui.aiAccounts.mineTitle")}
-    >
-      {said && <LoadFailed retry={retry} />}
-      {found !== undefined && (
-        <div className="table">
-          {found.map((a) => (
-            <Account account={a} key={a.id} />
-          ))}
-        </div>
+    <WhatCame gone={gone} lost={times} name={title}>
+      {!gone && (
+        <Card lead={found && L("ui.aiAccounts.mineLead")} title={title}>
+          {times > 0 && (
+            <NoAnswerCame
+              lost={times}
+              onRetry={retry}
+              text={L("ui.peopleRoles.couldntLoad")}
+            />
+          )}
+          {found !== undefined && (
+            <div className="table">
+              {found.map((a) => (
+                <Account account={a} key={a.id} />
+              ))}
+            </div>
+          )}
+        </Card>
       )}
-    </Card>
+    </WhatCame>
   );
 }

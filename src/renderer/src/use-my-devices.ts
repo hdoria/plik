@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { inLang, L, LANGS } from "../../shared/lang";
+import { isSaidIn } from "../../shared/lang";
 import type { Device } from "../../shared/types";
 import { myDevices, removeDevice } from "./store";
 import { useReadAgain } from "./use-read-again";
@@ -19,18 +19,17 @@ export interface DeviceList {
 // not be this page's.
 const alreadyOut = (error: unknown): boolean =>
   error instanceof Error &&
-  LANGS.some(
-    (code) =>
-      error.message ===
-      inLang(code, () => L("shared.devices.alreadyDisconnected"))
-  );
+  isSaidIn("shared.devices.alreadyDisconnected", error.message);
 
 // My devices, for each page that lists them: read when it opens, each time
 // `when` changes, and after each try to sign one out. One that is out leaves
 // the list at once, even if that read is lost; signed in again, it comes back
 // under another id. When nobody answered, only the read can tell.
-export function useMyDevices(when: unknown): DeviceList {
-  const { found, retry, said } = useReadAgain(myDevices, when);
+export function useMyDevices(when: unknown): DeviceList & {
+  // How many reads of it were lost, of those worth a word, since one came.
+  lost: number;
+} {
+  const { found, retry, said, times } = useReadAgain(myDevices, when);
   const [out, setOut] = useState<string[]>([]);
   const left = (id: string): void => {
     setOut((ids) => [...ids, id]);
@@ -51,6 +50,7 @@ export function useMyDevices(when: unknown): DeviceList {
   return {
     devices: found?.filter((d) => !out.includes(d.id)),
     disconnect,
+    lost: times,
     retry: said ? retry : undefined,
   };
 }

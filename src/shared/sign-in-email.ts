@@ -22,6 +22,13 @@ export function signInEmail(value: unknown): string | undefined {
     : undefined;
 }
 
+// An address for someone who may not know it all: enough to tell which of their
+// own it is. The dots say nothing of how long it is.
+export function maskedEmail(email: string): string {
+  const at = email.lastIndexOf("@");
+  return `${at > 2 ? email.slice(0, 1) : ""}•••${email.slice(at)}`;
+}
+
 export const CODE_DIGITS = 6;
 
 // A code as people type or paste it, "123 456" too.

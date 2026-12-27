@@ -216,10 +216,6 @@ public enum PickedFile {
 /// The phone's own no: too much text, or a file it couldn't read.
 public enum FileProblem: Error, Equatable { case long, unread }
 
-/// The server's no, explained: nothing was saved. One that failed (FAILED in src/shared/rpc.ts) answers too, and
-/// doesn't know how far it went: that is a doubt, as when no answer comes.
-private func explained(_ e: any Error) -> Bool { refused(e) && (e as? any CodedFailure)?.code != "failed" }
-
 /// Reading a file, showing what it brings and, only when the person says so, saving exactly that.
 @MainActor @Observable
 public final class ImportDesk {
@@ -290,7 +286,7 @@ public final class ImportDesk {
             finish(try (answer ?? .null).decode(Answer.self).agents)
         } catch {
             guard asked == turn else { return }
-            if explained(error) {
+            if refused(error) {
                 // Said of this try alone: in doubt over one before it, the doubt stays, and so does the id.
                 sending = false
                 throw error

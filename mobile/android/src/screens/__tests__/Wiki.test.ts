@@ -43,11 +43,13 @@ let sent: [string, Json][]
 let answers: (() => void)[]
 let held: boolean
 let refused: boolean
+let lost: boolean
 const request = async (method: string, params: Record<string, Json>): Promise<Json | null> => {
   if (method === 'wikiPage') return page && { title: 'Hours', ...page }
   if (method === 'wikiHistory') return [{ id: 1, at: 1, action: 'create', after: 'Open at 8' }, { id: 2, at: 2, action: 'edit', after: page?.body ?? 'x' }]
   sent.push([method, params])
   if (held) await new Promise<void>((go) => answers.push(go))
+  if (lost) throw new Refusal('No line', true)
   if (refused) throw new Refusal('Not yours')
   if (params.expectedHash !== (page?.hash ?? '')) throw new Refusal('This page changed')
   page = method === 'wikiRemove' ? null : { body: 'Open at 8', hash: 'restored' }
@@ -61,6 +63,7 @@ beforeEach(() => {
   answers = []
   held = false
   refused = false
+  lost = false
   phone.shown = true
   phone.nav = { back: vi.fn(), close: vi.fn(), open: vi.fn() }
   phone.store = {
@@ -106,6 +109,22 @@ describe('a page on screen', () => {
     expect(sent[1]).toEqual(['wikiRemove', { title: 'Hours', expectedHash: 'h2' }])
     expect(phone.nav.close).toHaveBeenCalledExactlyOnceWith(Route.Wiki('Hours'))
     expect(phone.store.problem).toBeNull()
+  })
+
+  test('that nobody can tell was deleted stays open and says so, but not to who signed out', async () => {
+    for (const phase of ['live', 'signedOut']) {
+      phone.store.phase = phase
+      phone.store.problem = null
+      lost = true
+      draw()
+      await settled()
+      pick('Apagar página')
+      call(find(draw(), 'Confirm'), 'onConfirm')
+      await settled()
+      expect(phone.nav.close).not.toHaveBeenCalled()
+      expect(phone.store.problem).toBe(phase === 'live' ? 'Não deu para saber se a página foi apagada. Confira antes de tentar de novo.' : null)
+    }
+    expect(sent).toHaveLength(2)
   })
 
   test('two quick taps delete it once, and the wait lasts until the answer', async () => {
@@ -184,6 +203,18 @@ describe('a version of a page', () => {
     await settled()
     expect(sent[2]).toEqual(['wikiRestore', { id: 1, expectedHash: 'h2' }])
     expect(phone.nav.close).toHaveBeenCalledExactlyOnceWith(Route.WikiHistory('Hours'))
+  })
+
+  test('that nobody can tell came back says so in the sheet, and nothing else', async () => {
+    lost = true
+    draw()
+    await settled()
+    draw().filter((p) => p.type === 'YouRow')[1]!.props.onClick!()
+    call(find(draw(), 'Sheet'), 'onConfirm')
+    await settled()
+    expect(JSON.stringify(draw().filter((p) => p.type === 'Text').map((p) => p.props))).toContain('Não deu para saber se a versão voltou.')
+    expect(find(draw(), 'Confirm')).toBeUndefined()
+    expect(sent).toHaveLength(1)
   })
 
   test('of a page deleted after says so, and makes it again only when told to', async () => {

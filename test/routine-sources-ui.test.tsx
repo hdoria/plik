@@ -76,9 +76,7 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
 }));
 vi.mock(import("../src/renderer/src/store"), async (original) => ({
   ...(await original()),
-  loadOlder: async () => {
-    await Promise.resolve();
-  },
+  loadOlder: async () => await Promise.resolve(true),
   navigate: vi.fn<() => void>(),
   useStore: <T,>(select: (s: State) => T): T => select(state),
 }));
@@ -396,6 +394,16 @@ describe("what a routine can look up, on its page", () => {
       again?.focus();
       await click(again);
       expect(document.activeElement).toBe(again);
+      // No answer again: the same words, put there again to be heard.
+      const alert = again?.parentElement;
+      const words = alert?.firstChild;
+      await settle(() => {
+        last().lose(new Refused("no", "not-found"));
+      });
+      expect(words?.isConnected).toBeFalsy();
+      expect(alert?.textContent).toBe(failed);
+      expect(document.activeElement).toBe(again);
+      await click(again);
       await answered({ kinds: ["wiki"] });
       const place = document.activeElement;
       expect(place?.getAttribute("aria-label")).toBe(word("title"));

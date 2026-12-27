@@ -13,6 +13,8 @@ import { headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { canContinue } from '../../../shared/run-progress'
 import { boardCards, costOf, dayStart, liveStep, stepsOf, storyOf, tasksOf, type BoardCard, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
+import { isRepeat, ownClick } from '../repeat-click'
+import { useRequestFocus } from '../use-request-focus'
 import { answerDecision, cancelQuestion, continueRun, getState, isTeam, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation } from '../store'
 import { onPostgres, serves } from '../served'
 import { useAgentsOff } from '../agents-off'
@@ -474,8 +476,10 @@ export function BoardPage(): ReactNode {
         }
         return
       }
-      if (!focus) return
-      if (e.key === 'Enter') return openCard(focus)
+      // Held down, a key acts once: what it answered is gone by then, and another question may be in its place.
+      if (!focus || e.repeat) return
+      // On a button, Enter is the button's.
+      if (e.key === 'Enter') return el?.closest?.('button, a') ? undefined : openCard(focus)
       if (focus.startsWith('t:')) {
         const t = tasks.find((x) => `t:${x.id}` === focus)
         if (t && e.key.toLowerCase() === 's' && canStart) void start(t)
@@ -545,7 +549,7 @@ export function BoardPage(): ReactNode {
         <div className="bd-c-top"><Face agent={a} /><span className="nm">{a?.name ?? L('ui.board.noAgent')}</span><span className="time">{ago(t.createdAt)}</span></div>
         <div className="bd-c-title">{t.title}</div>
         <div className="bd-c-foot">{t.dueAt ? <span>{L('ui.board.by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('ui.board.you')}</span>}{takesTask(conv, t.agentId) ? <Where conv={conv} /> : t.conversationId && <span className="where">{L('ui.board.channelUnavailable')}</span>}</div>
-        {canStart && <button className="bd-go" disabled={starting.has(t.id)} onClick={(e) => void start(t, e.currentTarget)}>{L('ui.board.start')} <kbd>S</kbd></button>}
+        {canStart && <button className="bd-go" disabled={starting.has(t.id)} onClick={(e) => { if (isRepeat(e)) { e.stopPropagation() } else { void start(t, e.currentTarget) } }}>{L('ui.board.start')} <kbd>S</kbd></button>}
       </div>
     )
   }
@@ -652,7 +656,7 @@ export function BoardPage(): ReactNode {
                   <span className="bd-stuck-msg"><b>{a?.name}</b> {paused ? L('ui.board.pausedOn') : L('ui.board.stoppedOn')} “{c.title}” {c.last?.run?.error && <em>· {firstLine(c.last.run.error)}</em>}</span>
                   <span className="bd-grow" />
                   <button className="bd-btn quiet sm" onClick={() => openCard(c.id)}>{L('ui.board.see')}</button>
-                  {c.last?.run && (paused || canContinue(c.last.run) ? can.continue && <button className="bd-btn ink sm" onClick={() => continueRun(c.last!.id)}>{L('ui.board.continue')}</button> : can.retry && RETRYABLE.has(c.last.run.status) && <button className="bd-btn ink sm" onClick={() => retryRun(c.last!.id)}>{L('ui.board.tryAgain')}</button>)}
+                  {c.last?.run && (paused || canContinue(c.last.run) ? can.continue && <button className="bd-btn ink sm" onClick={ownClick(() => continueRun(c.last!.id))}>{L('ui.board.continue')}</button> : can.retry && RETRYABLE.has(c.last.run.status) && <button className="bd-btn ink sm" onClick={ownClick(() => retryRun(c.last!.id))}>{L('ui.board.tryAgain')}</button>)}
                 </div>
               )
             })}
@@ -908,19 +912,19 @@ function CardView({ c, ctx, focus, fresh, onOpen, onDecide, onCancel }: { c: Boa
             // Asked to connect my own account: done in its card, which the task opens.
             <>
               <button className="bd-btn go sm" onClick={onOpen}>{L('ui.board.connectMyAccount')}</button>
-              {ctx.can.decide && <button className="bd-btn quiet sm" onClick={() => onDecide(approval.id, 'refused')}>{L('ui.board.notNow')}</button>}
+              {ctx.can.decide && <button className="bd-btn quiet sm" onClick={ownClick(() => onDecide(approval.id, 'refused'))}>{L('ui.board.notNow')}</button>}
             </>
           ) : approval ? (
             ctx.can.decide && (
               <>
-                <button className="bd-btn go sm" onClick={() => onDecide(approval.id, 'approved')}>{L('ui.board.approve')}</button>
-                <button className="bd-btn quiet sm" onClick={() => onDecide(approval.id, 'refused')}>{L('ui.board.refuse')}</button>
+                <button className="bd-btn go sm" onClick={ownClick(() => onDecide(approval.id, 'approved'))}>{L('ui.board.approve')}</button>
+                <button className="bd-btn quiet sm" onClick={ownClick(() => onDecide(approval.id, 'refused'))}>{L('ui.board.refuse')}</button>
               </>
             )
           ) : (
             <>
               <button className="bd-btn ink sm" onClick={onOpen}>{L('ui.board.answer2')}</button>
-              {question?.decisions?.length && ctx.can.cancelQuestion ? <button className="bd-btn quiet sm" onClick={() => onCancel(question.id)}>{L('ui.board.cancel')}</button> : null}
+              {question?.decisions?.length && ctx.can.cancelQuestion ? <button className="bd-btn quiet sm" onClick={ownClick(() => onCancel(question.id))}>{L('ui.board.cancel')}</button> : null}
             </>
           )}
           {parts > 0 && <span className="bd-of">{L('ui.board.askedOfNameReadyOfPartsDone', { name: a?.name ?? '', ready, parts })}</span>}
@@ -952,8 +956,18 @@ function CardView({ c, ctx, focus, fresh, onOpen, onDecide, onCancel }: { c: Boa
       </>
     )
   }
+  const key = (e: ReactKeyboardEvent): void => {
+    if (e.key === 'Enter' && e.repeat) {
+      // Held down, it presses a button again and again, which may be the one of the task's next part by then.
+      e.preventDefault()
+    } else if (e.key === ' ' && e.target === e.currentTarget) {
+      // On a button, Space is the button's.
+      e.preventDefault()
+      onOpen()
+    }
+  }
   return (
-    <div data-card={c.id} tabIndex={0} className={cls} onClick={onOpen} aria-label={`${c.title}, ${a?.name ?? ''}`} onKeyDown={(e) => e.key === ' ' && (e.preventDefault(), onOpen())}>
+    <div data-card={c.id} tabIndex={0} className={cls} onClick={onOpen} aria-label={`${c.title}, ${a?.name ?? ''}`} onKeyDown={key}>
       {body}
       {ctx.can.cancelRequest && openRequests.map((part) => <DelegationActions key={part.id} delegation={part.delegation} board label={openRequests.length > 1 ? part.delegation?.text : undefined} />)}
     </div>
@@ -1019,6 +1033,9 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
   const approval = q.state === 'approval' ? ctx.inbox.approvals.get(q.last?.run?.approvalId ?? '') : undefined
   const question = q.state === 'question' && q.last ? ctx.inbox.questions.get(q.last.id) : undefined
   const qAgent = ctx.agents.get(q.agentId)
+  // Answered, one part's request gives its place to the next one's: a card of its own (`key`), so nothing open or
+  // written on the first goes to the second, and Enter still held down on its button doesn't answer the other unread.
+  const asks = { ...useRequestFocus(), role: 'group', className: 'bd-box answer-place', 'aria-label': L('ui.board.nameAsks', { name: qAgent?.name ?? '' }) }
   const steps = stepsOf(c)
   const briefIds = c.replies.filter((r) => r.run?.brief).map((r) => r.id)
   const whole = useWholeSteps(briefIds, showSteps && briefIds.length > 0)
@@ -1076,9 +1093,9 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
           {working && c.replies[0] && <> · {L('ui.board.workingFor')} <Since at={c.replies[0].at} /></>}
         </div>
 
-        {approval && <div className="bd-box">{q !== c && <div className="bd-box-who">{L('ui.board.nameAsks', { name: qAgent?.name ?? '' })}</div>}<ApprovalCard approval={approval} /></div>}
+        {approval && <div key={approval.id} {...asks}>{q !== c && <div className="bd-box-who">{L('ui.board.nameAsks', { name: qAgent?.name ?? '' })}</div>}<ApprovalCard approval={approval} /></div>}
         {question && q.last && (
-          <div className="bd-box">
+          <div key={q.last.id} {...asks}>
             <QuestionCard id={q.last.id} agentName={qAgent?.name} askedTo={question.askedTo} question={question.text} {...(question.decisions ? { decisions: question.decisions, ...(question.answers ? { answers: question.answers } : {}) } : {})} answered={false} inbox />
           </div>
         )}

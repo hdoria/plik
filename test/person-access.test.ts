@@ -109,6 +109,17 @@ function team(): { db: Db; people: People; ana: Person; bia: Person; carl: Perso
   return { db, people, ana, bia, carl: join('Carl', 'member'), dani: join('Dani', 'admin') }
 }
 
+// A workspace with nothing in it but its people.
+const nothing: Omit<Snapshot, 'people' | 'you' | 'needsName' | 'conversations' | 'inbox'> = { settings: {} as Settings, agents: [], messages: [], connectors: [], approvals: [], memories: [], artifacts: [], computers: [], browsers: [], routines: [], skills: [], platform: 'mac', packaged: false, isolatedComputers: true }
+
+// What a page gets of the team, when it opens and when the team changes with it open: the same both ways.
+const sentTo = ({ db, people }: ReturnType<typeof team>, id: string): Person[] => {
+  const viewer = db.person(id)!
+  const opened = people.snapshotFor(viewer, nothing).people
+  expect(people.eventFor({ type: 'people', people: db.people() }, viewer)).toStrictEqual({ type: 'people', people: opened })
+  return opened
+}
+
 describe('storing access', () => {
   it('a member keeps what was picked, and "all" stores nothing', () => {
     const { db, bia, carl } = team()
@@ -159,8 +170,7 @@ describe('what a restricted member can reach', () => {
 
   it("another member's access is stripped for a member and kept for the owner; one's own stays", () => {
     const { people, ana, bia, carl } = team()
-    const base: Omit<Snapshot, 'people' | 'you' | 'needsName' | 'conversations' | 'inbox'> = { settings: {} as Settings, agents: [], messages: [], connectors: [], approvals: [], memories: [], artifacts: [], computers: [], browsers: [], routines: [], skills: [], platform: 'mac', packaged: false, isolatedComputers: true }
-    const seen = (viewer: Person) => people.snapshotFor(viewer, base).people.find((p) => p.id === bia.id)
+    const seen = (viewer: Person) => people.snapshotFor(viewer, nothing).people.find((p) => p.id === bia.id)
     expect(seen(carl)?.access).toBeUndefined()
     expect(seen(ana)?.access?.mode).toBe('picked')
     expect(seen(bia)?.access?.mode).toBe('picked')
@@ -244,6 +254,86 @@ describe('covering for someone', () => {
     expect(deciders(db, 'carls')).toContain(carl.id)
     people.setPersonAccess(ana, carl.id, picked({ agents: ['carls'] }))
     expect(db.person(ana.id)?.delegateTo).toBeUndefined()
+  })
+
+  it('an admin who goes back to seeing part of the team stops covering, and no one else does', () => {
+    const { db, people, ana, bia, carl, dani } = team()
+    const week = Date.now() + 7 * 86_400_000
+    // What was picked for Bia waits while she is an admin, who sees everything and may cover.
+    people.setRole(ana, bia.id, 'admin')
+    people.setDelegation(carl, bia.id, week)
+    people.setDelegation(dani, bia.id, week)
+    people.setDelegation(ana, dani.id, week)
+    expect(db.person(carl.id)).toMatchObject({ delegateTo: bia.id, delegateUntil: week })
+    expect(db.person(dani.id)).toMatchObject({ delegateTo: bia.id, delegateUntil: week })
+    people.setRole(ana, bia.id, 'member')
+    expect(db.person(bia.id)?.access?.mode).toBe('picked')
+    for (const covered of [carl, dani]) {
+      expect(db.person(covered.id)).not.toHaveProperty('delegateTo')
+      expect(db.person(covered.id)).not.toHaveProperty('delegateUntil')
+    }
+    expect(db.person(ana.id)).toMatchObject({ delegateTo: dani.id, delegateUntil: week })
+    // Nor does it start again once she sees the whole team.
+    people.setPersonAccess(ana, bia.id, EVERYTHING)
+    expect(db.person(carl.id)).not.toHaveProperty('delegateTo')
+  })
+
+  it('one who sees the whole team goes on covering, as an admin and as a member again', () => {
+    const { db, people, ana, carl } = team()
+    const week = Date.now() + 7 * 86_400_000
+    people.setDelegation(ana, carl.id, week)
+    for (const role of ['admin', 'member'] as const) {
+      people.setRole(ana, carl.id, role)
+      expect(db.person(carl.id)?.role).toBe(role)
+      expect(db.person(ana.id)).toMatchObject({ delegateTo: carl.id, delegateUntil: week })
+    }
+  })
+
+  it('a member is told who can cover for no one, the same people the server refuses, as that changes', () => {
+    const t = team()
+    const { people, ana, bia, carl, dani } = t
+    const week = Date.now() + 7 * 86_400_000
+    const refused = (id: string): boolean => {
+      try {
+        people.setDelegation(carl, id, week)
+        return false
+      } catch {
+        return true
+      }
+    }
+    const told = (): string[] => {
+      const others = sentTo(t, carl.id).filter((p) => p.id !== carl.id)
+      expect(others).toHaveLength(3)
+      const out = others.filter((p) => p.coversNoOne).map((p) => p.id)
+      expect(others.filter((p) => refused(p.id)).map((p) => p.id)).toStrictEqual(out)
+      return out
+    }
+    expect(told()).toStrictEqual([bia.id])
+    people.setPersonAccess(ana, bia.id, EVERYTHING)
+    expect(told()).toStrictEqual([])
+    people.setPersonAccess(ana, bia.id, picked())
+    expect(told()).toStrictEqual([bia.id])
+    // An admin sees everything, whatever was picked for them before.
+    people.setRole(ana, bia.id, 'admin')
+    expect(told()).toStrictEqual([])
+    people.setRole(ana, bia.id, 'member')
+    people.setRole(ana, dani.id, 'member')
+    people.setPersonAccess(ana, dani.id, picked())
+    expect(told()).toStrictEqual([bia.id, dani.id])
+  })
+
+  it('and never what they see, nor their email; whoever is told what they see gets nothing new', () => {
+    const t = team()
+    const { db, ana, bia, carl, dani } = t
+    db.setEmail(bia.id, 'bia@example.com', ana.id)
+    const stored = (): Person => db.people().find((p) => p.id === bia.id)!
+    expect(stored()).toMatchObject({ access: { mode: 'picked' }, email: 'bia@example.com', emailBy: ana.id })
+    const { access: _access, email: _email, emailBy: _by, emailAt: _at, ...open } = stored()
+    const as = (viewer: Person): Person | undefined => sentTo(t, viewer.id).find((p) => p.id === bia.id)
+    expect(as(carl)).toStrictEqual({ ...open, coversNoOne: true })
+    for (const viewer of [ana, dani, bia]) {
+      expect(as(viewer)).toStrictEqual(stored())
+    }
   })
 })
 

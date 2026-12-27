@@ -8,6 +8,7 @@ import { seesChannel } from '../../shared/access'
 import { AGENT_LIMITS, missingFor } from '../../shared/agents'
 import { L } from '../../shared/lang'
 import type { ChannelSummaryView } from '../../shared/rpc'
+import { cut } from '../clip'
 import { mayEditChannel } from '../people-rules'
 import { permissionsIn, shareAdministration } from './administration'
 import { ownerIdIn, presentPerson } from './agents'
@@ -103,7 +104,7 @@ async function context(c: PoolClient, { id, members, join, floor }: Channel, thr
   const lines = []
   let room: number = AGENT_LIMITS.context
   for (const row of rows) {
-    const text = row.text.slice(0, AGENT_LIMITS.input)
+    const { text } = cut(row.text, AGENT_LIMITS.input)
     if (!text.trim()) continue
     if (text.length > room) break
     lines.unshift({ ...row, text })
@@ -146,7 +147,8 @@ export class ChannelSummaries {
     return this.save(actorId, id, text, expectedAt)
   }
 
-  async generate(actorId: string, id: string, expectedAt: number | null): Promise<ChannelSummaryView> {
+  // `stopped`: aborted when the server stops, which lets go of the question.
+  async generate(actorId: string, id: string, expectedAt: number | null, stopped?: AbortSignal): Promise<ChannelSummaryView> {
     validateVersion(expectedAt)
     const askedAt = Date.now()
     if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
@@ -175,12 +177,12 @@ export class ChannelSummaries {
             const now = await reach(again, actorId, id, { expectedAt, generate: true }, askedAt)
             return isDeepStrictEqual(draft, await context(again, now, draft.lines.at(-1)?.seq))
           })
-        })
+        }, stopped)
           .catch(() => undefined)
         return { draft, response }
       })
       const result = await job.response
-      refuseUnanswered(result)
+      refuseUnanswered(result, stopped)
       if (!result?.ok || result.cut || result.calls?.length || !result.text.trim()) throw new Refusal(L('core.dmSummary.failed'))
       return await this.save(actorId, id, result.text, expectedAt, { ...job, askedAt })
     } finally {

@@ -200,21 +200,75 @@ struct AgentFilesTests {
         #expect(sending(nil).reaches([bob]))
     }
 
-    @Test("one whose line went is checked again once, and nothing stays of a conversation the person lost")
+    /// How a message on its way is once it was sent: what becomes of it, its state, and whether it is in doubt.
+    @MainActor private func ended(_ end: SendEnd, lost: Bool = false, checked: Bool = false) -> (PendingSend.After, PendingSend.State, Bool) {
+        var item = sending(nil)
+        item.state = .sending
+        let after = item.ended(end, lost: lost, checked: checked)
+        return (after, item.state, item.doubt)
+    }
+
+    @MainActor @Test("one whose line went is checked again once, and nothing stays of a conversation the person lost")
     func after() {
-        #expect(PendingSend.after(true, lost: false, checked: false) == .over)
-        #expect(PendingSend.after(false, lost: false, checked: false) == .failed)
-        #expect(PendingSend.after(nil, lost: false, checked: false) == .again)
-        #expect(PendingSend.after(nil, lost: false, checked: true) == .failed)
-        for sent in [true, false, nil] {
-            for checked in [true, false] { #expect(PendingSend.after(sent, lost: true, checked: checked) == .over) }
+        #expect(ended(.sent).0 == .over)
+        #expect(ended(.unsent) == (.again, .queued, false))
+        #expect(ended(.unsent, checked: true) == (.failed, .failed, false))
+        for end in [SendEnd.sent, .refused, .unsure, .unsent] {
+            for checked in [true, false] { #expect(ended(end, lost: true, checked: checked).0 == .over) }
+        }
+    }
+
+    @MainActor @Test("one that may have arrived is in doubt until it goes, and a refused one isn't")
+    func doubt() throws {
+        for checked in [true, false] {
+            #expect(ended(.refused, checked: checked) == (.failed, .failed, false))
+            #expect(ended(.unsure, checked: checked) == (.failed, .failed, true))
+        }
+        var item = sending(nil)
+        let sent = item.params
+        _ = item.ended(.unsure, lost: false, checked: false)
+        var kept = try JSONDecoder().decode(PendingSend.self, from: JSONEncoder().encode(item))
+        #expect(kept.doubt && kept.params == sent)
+        // The server's no to the second try says nothing of the first.
+        _ = kept.ended(.refused, lost: false, checked: false)
+        #expect(kept.doubt && kept.state == .failed)
+    }
+
+    @MainActor @Test("in doubt for longer than the server remembers it, it goes again only when the person says so")
+    func tooOld() throws {
+        let week: TimeInterval = 7 * 24 * 3600
+        func item(_ age: TimeInterval, doubt: Bool = true) -> PendingSend {
+            var it = sending(nil)
+            it.created = Date(timeIntervalSinceNow: -age)
+            _ = it.ended(doubt ? .unsure : .refused, lost: false, checked: false)
+            return it
+        }
+        #expect(!item(week - 7200).mayRepeat && !item(week * 2, doubt: false).mayRepeat)
+        var old = item(week)
+        #expect(old.mayRepeat && old.held)
+        old.retry(sure: false)
+        #expect(old.state == .queued && old.held)
+        old.retry(sure: true)
+        let kept = try JSONDecoder().decode(PendingSend.self, from: JSONEncoder().encode(old))
+        #expect(kept.state == .queued && kept.mayRepeat && !kept.held)
+    }
+
+    @MainActor @Test("on its way when the app closed, it is in doubt when it opens, and the others are as they were")
+    func reopened() {
+        for (state, now, doubt) in [(PendingSend.State.sending, PendingSend.State.failed, true), (.queued, .queued, false), (.failed, .failed, false)] {
+            var item = sending(nil)
+            item.state = state
+            item.reopened()
+            #expect(item.state == now && item.doubt == doubt)
         }
     }
 
     @MainActor @Test("the server hears of a leave only when there is one, with the message's own id, also after it was kept")
     func params() throws {
-        for (leave, more) in [(nil, [:]), (FileLeave(any: false, to: ["lia"]), ["shareFiles": .bool(true)]),
-                              (FileLeave(any: true, to: ["lia"]), ["shareFiles": .bool(true), "shareAnyFile": .bool(true)])] as [(FileLeave?, [String: JSON])] {
+        for (leave, more) in [(nil, [:]), (FileLeave(any: false, to: ["lia", "bob"]), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia"), .string("bob")])]),
+                              // Nobody allowed is said too: a client that says nothing is another thing.
+                              (FileLeave(any: false, to: []), ["shareFiles": .bool(true), "shareFilesWith": .array([])]),
+                              (FileLeave(any: true, to: ["lia"]), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia")]), "shareAnyFile": .bool(true)])] as [(FileLeave?, [String: JSON])] {
             let item = sending(leave, thread: "root")
             let plain: [String: JSON] = [
                 "conversationId": .string("c"), "threadId": .string("root"), "text": .string("read"), "clientId": .string(item.id.uuidString),
@@ -227,10 +281,19 @@ struct AgentFilesTests {
         }
     }
 
+    @Test("the server says that a message calls others: the person is asked to choose again, and for no other refusal")
+    func refused() {
+        #expect(PendingSend.notSent("It calls others.", code: PendingSend.otherAgents)
+            == "A mensagem agora chama outros agentes e não foi enviada. Edite-a para escolher de novo se eles recebem os arquivos.")
+        // And the phone, behind on who answers, reads it again.
+        #expect(PendingSend.behind(PendingSend.otherAgents) && !PendingSend.behind("conflict") && !PendingSend.behind(nil))
+        for code in ["conflict", nil] { #expect(PendingSend.notSent("Too many.", code: code) == "Não consegui enviar a mensagem. Too many.") }
+    }
+
     @Test("a message kept by the app of before has no leave")
     func before() {
         let old: PendingSend = Self.decoded(#"{"state":"queued","id":"8C0D7F1E-6A55-4E0B-9B8C-1D0C6B0F0A11","created":1,"conversation":"c","text":"hi","media":{"images":[],"docs":[]}}"#)
-        #expect(old.leave == nil && old.params["shareFiles"] == nil && old.text == "hi")
+        #expect(old.leave == nil && old.params["shareFiles"] == nil && old.text == "hi" && !old.doubt)
     }
 
     @MainActor @Test("brought back to the field, a message asks again about its files")

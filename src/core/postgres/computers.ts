@@ -15,6 +15,7 @@ import type { BoxStanding, JobProblem } from "../../runner/wire.ts";
 import { seesAgent } from "../../shared/access";
 import { COMPUTER_LIMITS } from "../../shared/computers";
 import type { ComputersView, RunnerView } from "../../shared/computers";
+import { mayReach, placeOf } from "../../shared/destinations";
 import { L } from "../../shared/lang";
 import { cleanName, hashSecret } from "../people-rules";
 import { isAdmin } from "../policy-people";
@@ -28,11 +29,12 @@ import {
 } from "./administration";
 import { agentsPaused } from "./agent-pause";
 import { activeAgent, presentPerson } from "./agents";
+import { destinationRules, tellBlocked } from "./destinations";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
 import { OneEachError } from "./one-each-error";
 import { CODE, Computer } from "./open-computer";
-import type { Permit } from "./open-computer";
+import type { Network, Permit } from "./open-computer";
 import { SaidRefusal } from "./said-refusal";
 import { agents, computerAccess, runners as runnersTable } from "./schema";
 import { transaction } from "./transaction";
@@ -42,8 +44,14 @@ const SNAPSHOT = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 const LIFE_MS = 30 * 60_000;
 const CHECK_LIFE_MS = 60_000;
 const CHECK_MS = 10_000;
+// Of the places a computer was kept from by the installation's list, how many
+// the history tells: a script may try as many as it likes.
+const BLOCKED_TOLD = 10;
 
 export interface ComputersOptions {
+  // Whether a person may let one reach the internet. The operator's to say, and
+  // off until then: no screen changes it.
+  network?: boolean;
   runners: Runners;
   // Where a runner finds this server.
   server: string;
@@ -62,16 +70,12 @@ export interface ComputerUser {
   personId: string;
 }
 
-// The agents this person may have use one: someone here who may, agents that
-// may, and agents at work.
-async function agentsFor(c: PoolClient, personId: string): Promise<string[]> {
+// The agents this person may have use one: someone here who may, and agents
+// that may.
+async function allowedFor(c: PoolClient, personId: string): Promise<string[]> {
   const person = await presentPerson(c, personId);
   const holds = await permissionsIn(c, personId);
-  if (
-    person === undefined ||
-    !holds.includes("use_computers") ||
-    (await agentsPaused(c))
-  ) {
+  if (person === undefined || !holds.includes("use_computers")) {
     return [];
   }
   const allowed = await drizzleOn(c)
@@ -82,6 +86,10 @@ async function agentsFor(c: PoolClient, personId: string): Promise<string[]> {
   return allowed.map((a) => a.id).filter((id) => seesAgent(person, [], id));
 }
 
+// Those of them at work.
+const agentsFor = async (c: PoolClient, personId: string): Promise<string[]> =>
+  (await agentsPaused(c)) ? [] : await allowedFor(c, personId);
+
 const mayCompute = async (
   c: PoolClient,
   { agentId, personId }: ComputerUser
@@ -89,6 +97,57 @@ const mayCompute = async (
   const theirs = await agentsFor(c, personId);
   return theirs.includes(agentId);
 };
+
+// Where what one computer runs may go: anywhere on the web, or only where the
+// installation's list says (docs/postgres-destinations.md). Which addresses are
+// of the internet is the runner's to see, where the name is looked up.
+function networkFor({ agentId, personId }: ComputerUser): Network {
+  // The places the history has, or is being told of: whether it kept each. One
+  // it didn't keep leaves.
+  const told = new Map<string, Promise<boolean>>();
+  const tell = async (
+    c: PoolClient,
+    place: string,
+    kept: () => Promise<boolean>
+  ): Promise<void> => {
+    // Of two that come together the second waits, and tells it if the first
+    // couldn't.
+    for (let is = told.get(place); is !== undefined; is = told.get(place)) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      if (await is) {
+        return;
+      }
+    }
+    if (told.size >= BLOCKED_TOLD) {
+      return;
+    }
+    const settle = async (): Promise<boolean> => {
+      const stayed = await kept();
+      if (!stayed) {
+        told.delete(place);
+      }
+      return stayed;
+    };
+    told.set(place, settle());
+    const agent = await activeAgent(c, agentId);
+    await tellBlocked(drizzleOn(c), {
+      actor: personId,
+      agent: agent?.name ?? "",
+      at: Date.now(),
+      place,
+      target: agentId,
+    });
+  };
+  return async (c, url, kept) => {
+    const rules = await destinationRules(drizzleOn(c));
+    if (!mayReach(rules, url)) {
+      await tell(c, placeOf(url), kept);
+      return "list";
+    }
+    // Any other port is another program's, which only a list can name.
+    return rules.restricted || url.port === "" ? undefined : "port";
+  };
+}
 
 async function administrator(c: PoolClient, id: string): Promise<boolean> {
   const here = await presentPerson(c, id);
@@ -183,7 +242,13 @@ export class PostgresComputers {
         });
         const { server } = this.o;
         const reaches = reachable(server);
-        return { agents: access.map((a) => a.id), reaches, runners, server };
+        return {
+          agents: access.map((a) => a.id),
+          ...(this.o.network === true ? { network: true } : {}),
+          reaches,
+          runners,
+          server,
+        };
       },
       SNAPSHOT
     );
@@ -331,6 +396,36 @@ export class PostgresComputers {
     return this.o.runners.has(CODE) && (await mayCompute(c, who));
   }
 
+  // Whether an answer may have the internet on its own, asked the same way. Away:
+  // it could, but no computer connected now has a way out.
+  async network(
+    c: PoolClient,
+    who: ComputerUser
+  ): Promise<"away" | "no" | "yes"> {
+    if (this.o.network !== true || !(await mayCompute(c, who))) {
+      return "no";
+    }
+    return this.o.runners.has(CODE, true) ? "yes" : "away";
+  }
+
+  // The agents that may have it on theirs for this person, whatever keeps one
+  // from it for now: a pause, or no computer connected.
+  async onlineFor(c: PoolClient, personId: string): Promise<string[]> {
+    return this.o.network === true ? await allowedFor(c, personId) : [];
+  }
+
+  // Whether one with the internet would open now for an answer to this person.
+  isFree(personId: string): boolean {
+    return (
+      !this.holdsOne(personId) && this.o.runners.withRoom(CODE, true).length > 0
+    );
+  }
+
+  private holdsOne(personId: string): boolean {
+    const theirs = this.theirs.get(personId);
+    return theirs === "opening" || theirs?.isOpen === true;
+  }
+
   // The same for a page: the agents that could use one for this person now.
   async usableBy(personId: string): Promise<string[]> {
     return this.o.runners.has(CODE)
@@ -344,13 +439,15 @@ export class PostgresComputers {
 
   // One at a time for each person, so that no one takes them all with a few
   // answers. Whoever opens it closes it, and signal does too. permit: what else
-  // has to hold at each step.
+  // has to hold at each step. network: whether what runs there may go out.
   async open(
     who: ComputerUser,
-    o: { permit?: Permit; signal?: AbortSignal } = {}
+    o: { network?: boolean; permit?: Permit; signal?: AbortSignal } = {}
   ): Promise<Computer> {
-    const theirs = this.theirs.get(who.personId);
-    if (theirs === "opening" || theirs?.isOpen === true) {
+    if (o.network === true && this.o.network !== true) {
+      refuse("not-allowed");
+    }
+    if (this.holdsOne(who.personId)) {
       throw new OneEachError();
     }
     this.theirs.set(who.personId, "opening");
@@ -382,25 +479,27 @@ export class PostgresComputers {
     who: ComputerUser,
     o: {
       closed: (computer: Computer) => void;
+      network?: boolean;
       permit?: Permit;
       signal?: AbortSignal;
     }
   ): Promise<Computer> {
     const { runners } = this.o;
-    let last = new JobError(runners.without(CODE));
-    for (const [runner, line] of runners.withRoom(CODE)) {
+    const network = o.network === true;
+    let last = new JobError(runners.without(CODE, network));
+    for (const [runner, line] of runners.withRoom(CODE, network)) {
       const computer = this.on(
         runner,
         line,
         async (c) =>
           (await mayCompute(c, who)) && (await (o.permit?.(c) ?? true)),
-        o
+        { ...o, network: network ? networkFor(who) : undefined }
       );
       try {
         // oxlint-disable-next-line no-await-in-loop -- the next one only if this one had no room
         await computer.start(LIFE_MS);
         // oxlint-disable-next-line no-await-in-loop -- as above
-        await this.used(who, runner);
+        await this.used(who, runner, network);
         return computer;
       } catch (error) {
         computer.close();
@@ -417,12 +516,17 @@ export class PostgresComputers {
     runner: string,
     line: RunnerLine,
     permit: Permit,
-    o: { closed?: (computer: Computer) => void; signal?: AbortSignal } = {}
+    o: {
+      closed?: (computer: Computer) => void;
+      network?: Network | undefined;
+      signal?: AbortSignal;
+    } = {}
   ): Computer {
     return new Computer({
       closed: o.closed,
       env: randomUUID(),
       line,
+      network: o.network,
       permit,
       pool: this.pool,
       runner,
@@ -432,7 +536,8 @@ export class PostgresComputers {
 
   private async used(
     { agentId, personId }: ComputerUser,
-    runner: string
+    runner: string,
+    network: boolean
   ): Promise<void> {
     await transaction(this.pool, async (c) => {
       const { name } = await runnerNamed(drizzleOn(c), runner);
@@ -440,7 +545,11 @@ export class PostgresComputers {
       await audit(c, {
         actor: personId,
         at: Date.now(),
-        detail: { agent: agent?.name ?? "", name },
+        detail: {
+          agent: agent?.name ?? "",
+          name,
+          ...(network ? { network: "yes" } : {}),
+        },
         kind: "computer.used",
         target: agentId,
       });

@@ -99,11 +99,7 @@ function fileSource(title: string, data: Buffer, text: string | null): Contribut
 export async function wikiFile(input: Params<'wikiAddFile'>, extract: Extract, stopped?: AbortSignal): Promise<Contribution> {
   const data = decodeUpload(input?.data)
   const { title, kind } = readableFile(input.name, data)
-  // UTF-8 needs at most four bytes per character. fileKind already validated the whole
-  // upload. Keep the full original, but avoid spreading a 10 MiB text into a character array.
-  const plain = kind === 'text' || kind === 'markdown' || kind === 'csv'
-  const read = plain ? data.subarray(0, DOC_LIMITS.text * 4) : data
-  return fileSource(title, data, await bodyOf(kind, title, read, extract, stopped))
+  return fileSource(title, data, await bodyOf(kind, title, data, extract, stopped))
 }
 
 // A transaction that also needs Documentos takes this lock first, in the order of agent-knowledge.ts.
@@ -170,7 +166,8 @@ function linkSource(url: URL, page: LinkRead | undefined): Contribution | undefi
   if (!page || 'blocked' in page || !page.text.trim()) {
     return undefined
   }
-  const title = clip(cleanTitle(page.title), 200, 800) || clip(url.hostname, 200, 800)
+  // A site may cut its title in the middle of an emoji: the half it leaves isn't kept.
+  const title = clip(cleanTitle(page.title.replaceAll(/\p{Surrogate}/gu, '')), 200, 800) || clip(url.hostname, 200, 800)
   return { kind: 'link', title, body: textOf(page.text, WIKI_LIMITS.body).trim(), url: url.href, data: null }
 }
 

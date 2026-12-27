@@ -3,7 +3,8 @@
 // sends them as their message; anyone else sees what's asked. Answered, the card keeps what
 // was chosen, so the conversation still reads when scrolling back. The message box below stays
 // as it is: writing there is a free answer, with what was picked here going along.
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { L } from '../../../shared/lang'
@@ -13,6 +14,7 @@ import { amAdmin, answerDecision, cancelQuestion, isLeve, personById, submitDeci
 import { Icon } from './ui'
 import { RecordingClock, useDictation, VoiceButton } from './Dictation'
 import { canRecord } from '../voice'
+import { isRepeat, ownClick } from '../repeat-click'
 import { decisionKey } from './decision-keys'
 
 type Step = number | 'review'
@@ -34,6 +36,12 @@ const drafts = new Map<string, AnswerDraft>()
 const draftKey = (messageId: string, index: number): string => `${messageId}:${index}`
 
 const inField = (e: KeyboardEvent): boolean => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement
+// Held down, Enter presses the button that has the focus again and again: by then it may be the one that sends.
+const pressOnce = (e: KeyboardEvent): void => {
+  if (e.repeat && e.key === 'Enter' && e.target instanceof HTMLButtonElement) {
+    e.preventDefault()
+  }
+}
 
 export type AskMode = 'answer' | 'view' | 'done'
 
@@ -202,7 +210,7 @@ function Answering({ id, questions, saved, badge, byline, steps, extra }: { id: 
   // With one decision, clicking the recommended option (already highlighted) is the same thing:
   // the button only earns its place when it answers several at once.
   const recommend = recommended && questions.length > 1 && (
-    <button className="btn btn--sm" disabled={sending} onKeyDown={(e) => e.stopPropagation()} onClick={goRecommended}>
+    <button className="btn btn--sm" disabled={sending} onKeyDown={(e) => e.stopPropagation()} onClick={(e) => { if (!isRepeat(e)) { goRecommended() } }}>
       <Icon name="check" size={12} /> {L('ui.decisions.goWithTheRecommendation')}
     </button>
   )
@@ -255,13 +263,13 @@ function Answering({ id, questions, saved, badge, byline, steps, extra }: { id: 
     ) : undefined
   // Closing without answering: nothing is sent and the agent isn't woken.
   const close = (
-    <button className="icon-btn icon-btn--sm ask__close" disabled={sending} title={L('ui.decisions.closeWithoutAnswering')} aria-label={L('ui.decisions.closeWithoutAnswering')} onClick={cancelAsk}>
+    <button className="icon-btn icon-btn--sm ask__close" disabled={sending} title={L('ui.decisions.closeWithoutAnswering')} aria-label={L('ui.decisions.closeWithoutAnswering')} onClick={ownClick(cancelAsk)}>
       <Icon name="x" size={13} />
     </button>
   )
 
   return (
-    <section className={`ask ask--answer${steps ? ' ask--steps' : ' ticket'}`} aria-label={badge}>
+    <section className={`ask ask--answer${steps ? ' ask--steps' : ' ticket'}`} aria-label={badge} onKeyDownCapture={pressOnce}>
       <Head badge={badge} byline={byline} nav={nav} steps={steps} waiting={!steps} close={close} />
       {questions.length > 1 && (
         <div className="ask__progress" aria-hidden>
@@ -305,6 +313,17 @@ function DecisionStep({ draftId, question, answer, last, takeFocus, onAnswer, re
   const pick = (i: number): void => {
     if (!multiple) return onAnswer({ chosen: [i] })
     edit({ chosen: chosen.includes(i) ? chosen.filter((x) => x !== i) : [...chosen, i] })
+  }
+  // Several answers are ticked as fast as the clicks come, but not by a double click that began somewhere else: on
+  // the decision before this one, or on a card above that is gone by now.
+  const beganHere = useRef(false)
+  const clickOption = (e: MouseEvent, i: number): void => {
+    if (e.detail === 1) {
+      beganHere.current = true
+    }
+    if (!isRepeat(e) || (multiple && beganHere.current)) {
+      pick(i)
+    }
   }
   const openOther = (): void => {
     setFocus(options.length) // the field takes the focus as it opens (autoFocus)
@@ -353,6 +372,10 @@ function DecisionStep({ draftId, question, answer, last, takeFocus, onAnswer, re
     )
     if (!action) return
     e.preventDefault()
+    // Held down, a key answers once: when it repeats, the next decision may be the one here.
+    if (e.repeat && (action.kind === 'confirm' || action.kind === 'other' || action.kind === 'pick')) {
+      return
+    }
     if (action.kind === 'dismiss') {
       // Esc: out of "Something else" (closed when empty), then off the card.
       if (e.target === otherField.current) {
@@ -392,7 +415,7 @@ function DecisionStep({ draftId, question, answer, last, takeFocus, onAnswer, re
           {options.map((o, i) => {
             const on = chosen.includes(i) || (!multiple && !!answer?.chosen?.includes(i))
             return (
-              <button key={i} role={multiple ? 'checkbox' : 'radio'} aria-checked={on} className={`ask-option ${on ? 'is-on' : ''} ${focus === i ? 'is-focus' : ''}`} onMouseEnter={() => setFocus(i)} onClick={() => pick(i)}>
+              <button key={i} role={multiple ? 'checkbox' : 'radio'} aria-checked={on} className={`ask-option ${on ? 'is-on' : ''} ${focus === i ? 'is-focus' : ''}`} onMouseEnter={() => setFocus(i)} onMouseLeave={() => { beganHere.current = false }} onClick={(e) => { clickOption(e, i) }}>
                 <span className="ask-option__key">{i + 1}</span>
                 <span className="ask-option__text">
                   <span className="ask-option__label">
@@ -415,7 +438,7 @@ function DecisionStep({ draftId, question, answer, last, takeFocus, onAnswer, re
               <span className="ask__mic ask__mic--inline">{mic}</span>
             </label>
           ) : (
-            <button className={`ask-option ask-option--other ${focus === options.length ? 'is-focus' : ''}`} onMouseEnter={() => setFocus(options.length)} onClick={openOther}>
+            <button className={`ask-option ask-option--other ${focus === options.length ? 'is-focus' : ''}`} onMouseEnter={() => setFocus(options.length)} onClick={ownClick(openOther)}>
               <span className="ask-option__key">{options.length + 1}</span>
               <span className="ask-option__text">
                 <span className="ask-option__label">{steps ? L('ui.decisions.anotherStep') : L('ui.decisions.somethingElse')}</span>
@@ -438,17 +461,17 @@ function DecisionStep({ draftId, question, answer, last, takeFocus, onAnswer, re
         <span className="ask__hint">{voice === 'recording' ? <RecordingClock since={voiceControls.startedAt()} /> : voice === 'idle' ? keyHint : ''}</span>
         {/* Skipping would wake the agent just to say so: a next-steps card only has Cancel, which closes it quietly. */}
         {!steps && (
-          <button className="btn btn--ghost btn--sm" onClick={explain}>
+          <button className="btn btn--ghost btn--sm" onClick={ownClick(explain)}>
             {L('ui.decisions.explainBetter')}
           </button>
         )}
         {!steps && (
-          <button className="btn btn--ghost btn--sm" onClick={skip}>
+          <button className="btn btn--ghost btn--sm" onClick={ownClick(skip)}>
             {L('ui.decisions.skip')}
           </button>
         )}
         {(question.kind !== 'single' || writing) && (
-          <button className="btn btn--primary btn--sm" disabled={!typed} onClick={confirm}>
+          <button className="btn btn--primary btn--sm" disabled={!typed} onClick={ownClick(confirm)}>
             {steps && last ? L('ui.decisions.doThese') : last ? L('ui.decisions.send') : L('ui.decisions.next')}
           </button>
         )}
@@ -469,7 +492,7 @@ function Review({ takeFocus, questions, answers, onEdit, onSend, sending, recomm
       <ol className="ask-review">
         {questions.map((q, i) => (
           <li key={i}>
-            <button className="ask-review__row" title={L('ui.decisions.changeThisAnswer')} onClick={() => onEdit(i)}>
+            <button className="ask-review__row" title={L('ui.decisions.changeThisAnswer')} onClick={ownClick(() => onEdit(i))}>
               <span className="ask-review__q">{isLong(q) ? L('ui.decisions.question') : q.question}</span>
               <span className={`ask-review__a ${answers[i]?.skipped ? 'is-muted' : ''}`}>{answers[i] ? answerLabel(q, answers[i]) : ''}</span>
               <Icon name="edit" size={12} />
@@ -480,7 +503,7 @@ function Review({ takeFocus, questions, answers, onEdit, onSend, sending, recomm
       <div className="ask__foot ticket__foot">
         {recommend && <div className="ask__recommend ask__recommend--foot">{recommend}</div>}
         <span className="ask__hint">{L('ui.decisions.clickAnAnswerToChangeIt')}</span>
-        <button ref={sendButton} className="btn btn--primary btn--sm" disabled={sending} onClick={onSend}>
+        <button ref={sendButton} className="btn btn--primary btn--sm" disabled={sending} onClick={ownClick(onSend)}>
           <Icon name="send" size={12} /> {L('ui.decisions.send')}
         </button>
       </div>

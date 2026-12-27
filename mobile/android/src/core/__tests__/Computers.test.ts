@@ -5,6 +5,8 @@ import { Agent, type JSON } from '../Models'
 /** A no in the server's own words, and an answer that never came: what the Store throws. */
 const no = Object.assign(new Error('no'), { offline: false })
 const silence = Object.assign(new Error('silence'), { offline: true })
+/** The server failed on the way: it answered, and that is no word on who may see them. */
+const broken = Object.assign(new Error('broken'), { offline: false, code: 'failed' })
 
 const runner = (p: Record<string, JSON> = {}): Record<string, JSON> => ({
   connected: true, id: 'r', name: 'Main', ready: 2, refused: 0, silent: 0, ...p,
@@ -79,15 +81,15 @@ describe('what an administrator sees', () => {
     expect(methods()).toEqual(['agentComputers', 'agentComputers'])
   })
 
-  test('a reading that failed keeps the last one and says so; the next one clears it', async () => {
+  test.each([['with no answer', silence], ['by the server', broken]])('a reading that failed %s keeps the last one and says so; the next one clears it', async (_, why) => {
     void book.read()
-    await failed(1, silence)
+    await failed(1, why)
     expect([book.view, book.lost]).toEqual([null, true])
     void book.read()
     await said(2, view(['vera']))
     expect([book.allows('vera'), book.lost]).toEqual([true, false])
     book.news()
-    await failed(3, silence)
+    await failed(3, why)
     expect([book.allows('vera'), book.lost]).toEqual([true, true])
   })
 
@@ -228,6 +230,52 @@ describe('changing who may use it', () => {
     expect(await change).toEqual({ kind: 'failed', error: no })
     expect(book.allows('nico')).toBe(false)
     expect(methods()).toEqual(['setComputerAccess', 'agentComputers'])
+  })
+
+  test.each([['whose answer never came', silence], ['the server failed at', broken]])('a change %s is told by a new reading, and held until then', async (_what, why) => {
+    const done = book.allow('nico', true)
+    void book.allow('nico', false)
+    await failed(1, why)
+    expect([methods(), book.holds('nico'), book.allows('nico')]).toEqual([['setComputerAccess', 'agentComputers'], true, true])
+    await said(2, view(['vera', 'nico'], runner()))
+    expect((await done).kind).toBe('done')
+    expect([book.holds('nico'), book.allows('nico')]).toEqual([false, true])
+    // As it was, or with no way to read it, nobody knows; and it isn't asked for again.
+    const same = book.allow('vera', false)
+    await failed(3, why)
+    await said(4, view(['vera', 'nico'], runner()))
+    expect(await same).toEqual({ kind: 'failed', error: why })
+    const unread = book.allow('vera', false)
+    await failed(5, why)
+    await failed(6, silence)
+    expect(await unread).toEqual({ kind: 'failed', error: why })
+    expect([book.holds('vera'), book.allows('vera'), asked.length]).toEqual([false, true, 6])
+  })
+
+  test('with nothing read after a lost change, what was here before does not tell how it ended', async () => {
+    const change = book.allow('vera', true) // it had it already
+    await failed(1, silence)
+    await failed(2, silence)
+    expect((await change).kind).toBe('failed')
+  })
+
+  test('a reading on its way since before a lost change does not tell how it ended', async () => {
+    book.news()
+    const change = book.allow('nico', true)
+    await failed(2, silence)
+    await said(1, view(['vera'], runner()))
+    expect(book.holds('nico')).toBe(true)
+    await said(3, view(['vera', 'nico'], runner()))
+    expect((await change).kind).toBe('done')
+  })
+
+  test('signing out while a lost change is looked for tells no one', async () => {
+    const change = book.allow('nico', true)
+    await failed(1, silence)
+    book.left()
+    await said(2, view(['vera', 'nico'], runner()))
+    expect((await change).kind).toBe('stale')
+    expect(book.view).toBeNull()
   })
 
   test('a reading from before the change does not undo it', async () => {

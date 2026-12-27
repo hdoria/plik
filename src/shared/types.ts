@@ -602,6 +602,9 @@ export interface Person {
   devices?: number // how many keys (browsers, apps) they have
   picture?: string // their own picture, a small square as a data URL; unset: their initials
   access?: PersonAccess // what they see; unset: everything. Sent to admins and to the person alone
+  // They see only part of the team, so they can't cover for anyone. Only in what is sent to someone who isn't told their
+  // `access` (SQLite, src/core/access-policy.ts); the server itself decides by `access`.
+  coversNoOne?: true
   sees?: PersonAccess // `access` with what their teams add, and without an agent in test they don't see now (PostgreSQL), only while that differs. Sent to admins alone: `access` stays the selection their editor writes back, and one's own already has it all
 }
 
@@ -655,8 +658,9 @@ export interface Question {
 // A question from someone else's DM comes without where it was asked (they see the question only).
 export interface Inbox {
   refreshInMs?: number // time until the next decision or join notice expires, measured on the server
-  // messageId: the agent's message that says what it proposes, once written.
-  toolProposals?: { conversationId: string; agentId: string; messageId?: string; proposal: ToolProposalView }[]
+  // messageId: the agent's message that says what it proposes, once written. approvalUnavailable: as on its reply
+  // (AgentReplyView).
+  toolProposals?: { conversationId: string; agentId: string; messageId?: string; proposal: ToolProposalView; approvalUnavailable?: true }[]
   approvals: Approval[]
   // With the decisions asked (ask_user's options) and what was answered on the card so far.
   questions: (Omit<Question, 'conversationId' | 'threadId'> & { conversationId?: string; threadId?: string; decisions?: Decision[]; answers?: (Answer | null)[] })[]
@@ -733,6 +737,8 @@ export interface InviteInfo {
   people?: { name: string; role: Role }[] // who is here already (a few)
   agents?: { name: string; role: string; picture?: string; tuca?: true }[] // the agents they will see (a few), the Tuca first
   leve?: boolean // whoever invited uses the Leve: the page speaks of colleagues and groups
+  // It asks for the code sent to the address it was made for, which this says in part (maskedEmail).
+  codeTo?: string
 }
 
 // A person's own memories ("about me") live in this scope.

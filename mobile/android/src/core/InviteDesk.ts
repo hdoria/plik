@@ -3,16 +3,23 @@ import type { JSON } from './Models'
 import { asServerKeeps } from './Names'
 import { Reread } from './Reread'
 
-/** Who asks the server (the Store). What it throws says in `offline` whether the answer never came: only then may the thing have been done. */
+/** Who asks the server (the Store). What it throws says in `offline` whether the answer never came, and in `code` which one came (`refused`). */
 export interface InviteLine {
   request(method: string, params: Record<string, JSON>): Promise<JSON | null>
 }
 
-/** The server's no: what was asked wasn't done. Anything else (no answer, or one that can't be read) leaves it in doubt. */
-export const refused = (e: unknown): boolean => e instanceof Error && 'offline' in e && e.offline === false
+/**
+ * The server's no: what was asked wasn't done, or isn't this person's to see. Anything else leaves it in doubt: no answer,
+ * one that can't be read, or a server that failed (FAILED in src/shared/rpc.ts), which doesn't know how far it went.
+ * An older server doesn't say that it failed, and its failure still reads as a no.
+ */
+export const refused = (e: unknown): boolean => e instanceof Error && 'offline' in e && e.offline === false && !('code' in e && e.code === 'failed')
 
 /** The server's no because the invite isn't open: used, cancelled, or with another link by now. */
 const notOpen = (e: unknown): boolean => refused(e) && e instanceof Error && 'code' in e && e.code === 'not-found'
+
+/** The server's no because of the address said, which goes beside it. */
+export const aboutEmail = (e: unknown): boolean => refused(e) && e instanceof Error && 'code' in e && (e.code === 'email-required' || e.code === 'email-invalid' || e.code === 'email-taken')
 
 /** An invite just made or renewed, for the sheet that sends it. Its link lives only there. */
 export class MadeInvite {
@@ -115,10 +122,11 @@ export class InviteDesk {
     return !this.rights || this.rights.keeps(s)
   }
 
-  /** Why this draft can't go: what was picked is gone, or the rights aren't the ones the form opened with. */
-  blocked(draft: InviteDraft, opened: InviteRights, now: InviteRights | null, here: InviteChoices): 'choices' | 'rights' | null {
+  /** Why this draft can't go: what was picked is gone, the rights aren't the ones the form opened with, or it doesn't say whom it is for. */
+  blocked(draft: InviteDraft, opened: InviteRights, now: InviteRights | null, here: InviteChoices): 'choices' | 'email' | 'rights' | null {
     if (now === null || now.role !== opened.role || !now.issues) return 'rights'
-    return draft.asksAccess(opened) && draft.stale(here) ? 'choices' : null
+    if (draft.asksAccess(opened) && draft.stale(here)) return 'choices'
+    return here.asksEmail === true && draft.email.trim() === '' ? 'email' : null
   }
 
   /** The invite, now in `ready`, or null when nothing was sent or no one knows if it was made (`unsure`). Throws the server's no. */

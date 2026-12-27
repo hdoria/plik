@@ -13,7 +13,7 @@ import { L, lang, locale } from "../../../shared/lang";
 import { call } from "../rpc";
 import { toast, useStore } from "../store";
 import { useReadAgain } from "../use-read-again";
-import { LoadFailed } from "./AccessOrigins";
+import { LoadFailed, NoAnswerCame, WhatCame } from "./agent-answer";
 import { confirmDialog } from "./Dialogs";
 import { message } from "./Invite";
 import { Modal } from "./Modal";
@@ -247,7 +247,7 @@ async function turnOff(linked: number): Promise<void> {
 
 export function CompanySignInCard(): ReactNode {
   const rev = useStore((s) => s.companySignInRev);
-  const { found: view, keep, retry, said } = useReadAgain(askSettings, rev);
+  const { found: view, keep, retry, times } = useReadAgain(askSettings, rev);
   const [open, setOpen] = useState(false);
   const connected = view?.connected;
   return (
@@ -268,8 +268,12 @@ export function CompanySignInCard(): ReactNode {
       lead={L("ui.companySignIn.lead")}
       title={L("ui.companySignIn.title")}
     >
-      {said && <LoadFailed retry={retry} />}
-      {view === undefined && !said && (
+      <LoadFailed
+        lost={times}
+        name={L("ui.companySignIn.title")}
+        retry={retry}
+      />
+      {view === undefined && times === 0 && (
         <p className="muted small" role="status">
           {L("ui.account.loading")}
         </p>
@@ -330,14 +334,13 @@ async function unlink(): Promise<void> {
 // The desktop app has no way back, so it only says where to do it.
 export function MyCompanyAccountRow(): ReactNode {
   const rev = useStore((s) => s.companySignInRev);
-  const { found: mine, over, retry, said } = useReadAgain(askMine, rev);
+  const { found: mine, over, retry, times } = useReadAgain(askMine, rev);
   const [busy, setBusy] = useState(false);
   // No row where the installation has no such way in. Without an answer nobody
   // knows, so it is said only once nothing else will ask for it: before that,
   // the row would come and go where there is none.
-  if (mine === undefined ? !over : !mine.offered) {
-    return null;
-  }
+  const gone = mine === undefined ? !over : !mine.offered;
+  const title = L("ui.companySignIn.mineTitle");
   const during = async (work: () => Promise<void>): Promise<void> => {
     setBusy(true);
     try {
@@ -349,27 +352,42 @@ export function MyCompanyAccountRow(): ReactNode {
   };
   const linked = mine?.linked;
   return (
-    <div className="key-row company-sign-in" data-testid="my-company-account">
-      <Icon name="key" />
-      <div className="grow">
-        <strong>{L("ui.companySignIn.mineTitle")}</strong>
-        {mine !== undefined && <p className="muted small">{mineWords(mine)}</p>}
-        {said && <LoadFailed retry={retry} />}
-      </div>
-      {mine !== undefined && (linked !== undefined || !hasServers()) && (
-        <button
-          className="btn btn--sm"
-          disabled={busy}
-          onClick={() => {
-            void during(linked === undefined ? link : unlink);
-          }}
-          type="button"
+    <WhatCame gone={gone} lost={times} name={title}>
+      {!gone && (
+        <div
+          className="key-row company-sign-in"
+          data-testid="my-company-account"
         >
-          {linked === undefined
-            ? L("ui.companySignIn.link")
-            : L("ui.companySignIn.unlink")}
-        </button>
+          <Icon name="key" />
+          <div className="grow">
+            <strong>{title}</strong>
+            {mine !== undefined && (
+              <p className="muted small">{mineWords(mine)}</p>
+            )}
+            {times > 0 && (
+              <NoAnswerCame
+                lost={times}
+                onRetry={retry}
+                text={L("ui.peopleRoles.couldntLoad")}
+              />
+            )}
+          </div>
+          {mine !== undefined && (linked !== undefined || !hasServers()) && (
+            <button
+              className="btn btn--sm"
+              disabled={busy}
+              onClick={() => {
+                void during(linked === undefined ? link : unlink);
+              }}
+              type="button"
+            >
+              {linked === undefined
+                ? L("ui.companySignIn.link")
+                : L("ui.companySignIn.unlink")}
+            </button>
+          )}
+        </div>
       )}
-    </div>
+    </WhatCame>
   );
 }

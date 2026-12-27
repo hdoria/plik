@@ -107,4 +107,12 @@ describe('the receipt and the contract', () => {
     expect(paramsError('sendMessage', { conversationId: 'c', text: 't' })).toBeUndefined()
     expect(paramsError('sendMessage', { conversationId: 'c', text: 't', shareFiles: 'yes' })).toBeDefined()
   })
+
+  it('takes the agents they are for only as a list of ids', () => {
+    const shared = { conversationId: 'c', shareFiles: true, text: 't' }
+    expect(paramsError('sendMessage', { ...shared, shareFilesWith: ['a1'] })).toBeUndefined()
+    expect(paramsError('sendMessage', { ...shared, shareFilesWith: [] })).toBeUndefined()
+    expect(paramsError('sendMessage', { ...shared, shareFilesWith: 'a1' })).toBeDefined()
+    expect(paramsError('sendMessage', { ...shared, shareFilesWith: [1] })).toBeDefined()
+  })
 })

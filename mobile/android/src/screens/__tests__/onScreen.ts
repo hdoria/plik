@@ -45,7 +45,7 @@ export const hooks = {
   /** What it follows is read at each drawing. */
   useSyncExternalStore: (_: unknown, now: () => unknown) => now(),
   useReducer: (_: unknown, first: unknown) => [first, (): void => { changed = true }],
-  /** Runs after the drawing, when what it depends on changed, and what the last one left is cleaned up first. What leaves the screen isn't. */
+  /** Runs after the drawing, when what it depends on changed, and what the last one left is cleaned up first, as when it leaves the screen. */
   useEffect: (run: () => unknown, on?: unknown[]) => {
     const [mine, i] = slot(() => ({ on: null, clean: null }))
     const last = mine[i] as { on: unknown[] | null; clean: unknown }
@@ -58,10 +58,18 @@ export const hooks = {
   },
 }
 
+const cleans = (slot: unknown): slot is { clean: () => void } => typeof slot === 'object' && slot !== null && typeof (slot as { clean?: unknown }).clean === 'function'
+
 export interface Props {
   children?: ReactNode
   title?: string
   label?: string
+  text?: string
+  placeholder?: string
+  confirmEnabled?: boolean
+  message?: string
+  accessibilityLiveRegion?: string
+  autoFocus?: boolean
   enabled?: boolean
   numberOfLines?: number
   maxLength?: number
@@ -69,6 +77,8 @@ export interface Props {
   onClick?: () => void
   onPress?: () => void
   disabled?: boolean
+  confirm?: string | null
+  footer?: string | null
   onConfirm?: () => void
   onCancel?: () => void
   back?: () => void
@@ -118,12 +128,19 @@ export function onScreen(node: ReactNode): Piece[] {
     effects = []
     const seen = new Set<string>()
     const pieces = draw(node, '', [], seen)
-    for (const path of kept.keys()) if (!seen.has(path)) kept.delete(path)
+    for (const [path, slots] of kept) {
+      if (seen.has(path)) continue
+      kept.delete(path)
+      for (const slot of slots) if (cleans(slot)) slot.clean()
+    }
     for (const run of effects) run()
     if (!changed) return pieces
   }
   throw new Error('It never stops drawing')
 }
+
+/** Something asked for another drawing since the last one: a phone would show it by itself. */
+export const drawsAgain = (): boolean => changed
 
 export function clearScreen(): void {
   kept = new Map()

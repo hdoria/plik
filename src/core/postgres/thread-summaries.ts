@@ -7,6 +7,7 @@ import type { Pool, PoolClient } from 'pg'
 import { seesChannel } from '../../shared/access'
 import { AGENT_LIMITS } from '../../shared/agents'
 import { L } from '../../shared/lang'
+import { cut } from '../clip'
 import { mayEditChannel } from '../people-rules'
 import { shareAdministration } from './administration'
 import { canInvoke } from './agent-access'
@@ -80,7 +81,7 @@ export function threadInput(root: Line, newest: Line[]) {
   let room: number = AGENT_LIMITS.context
   let until = 0
   function take(line: Line): boolean {
-    const text = line.text.slice(0, AGENT_LIMITS.input)
+    const { text } = cut(line.text, AGENT_LIMITS.input)
     if ((line.kind !== 'person' && line.kind !== 'agent') || !text.trim()) return true
     if (text.length > room || input.length >= AGENT_LIMITS.contextMessages) return false
     input.push({ role: line.kind === 'agent' ? 'assistant' : 'user', text })
@@ -120,7 +121,8 @@ export class ThreadSummaries {
     return this.save(actorId, rootId, text, expectedAt)
   }
 
-  async summarize(actorId: string, rootId: string): Promise<void> {
+  // `stopped`: aborted when the server stops, which lets go of the question.
+  async summarize(actorId: string, rootId: string, stopped?: AbortSignal): Promise<void> {
     const askedAt = Date.now()
     if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
     let started = false
@@ -140,12 +142,12 @@ export class ThreadSummaries {
           instructions, input: draft.input, maxOutputTokens: AGENT_LIMITS.outputTokens,
           still: still(this.pool, async (again) =>
             isDeepStrictEqual(draft, await context(again, rootId, await reach(again, actorId, rootId, true, askedAt), draft.lastSeq)))
-        })
+        }, stopped)
           .catch(() => undefined)
         return { draft, response }
       })
       const result = await response
-      refuseUnanswered(result)
+      refuseUnanswered(result, stopped)
       if (!result?.ok || result.calls?.length || !result.text.trim() || result.cut) throw new Refusal(L('core.dmSummary.failed'))
       await this.save(actorId, rootId, result.text, draft.root.version ?? 0, { draft, askedAt })
     } finally {

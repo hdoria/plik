@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, test } from 'vitest'
 import { type JSON as Json, WikiPage, WikiVersion } from '../Models'
 import { PageChanged, WikiDesk } from '../WikiDesk'
 
+const no = (why: string): Error => Object.assign(new Error(why), { offline: false })
+
 /** A wiki of one page, as the server keeps it: a change on another copy than the one it has is refused. */
 class Wiki {
   page: { body: string; hash: string } | null = { body: 'Open at 9', hash: 'h1' }
@@ -23,8 +25,8 @@ class Wiki {
     const { next } = this
     this.next = null
     if (next === 'lost before') throw new Error('offline')
-    if (next === 'refused') throw new Error('not yours')
-    if (params.expectedHash !== (this.page?.hash ?? '') && !(method === 'wikiRemove' && this.page === null)) throw new Error('it changed')
+    if (next === 'refused') throw no('not yours')
+    if (params.expectedHash !== (this.page?.hash ?? '') && !(method === 'wikiRemove' && this.page === null)) throw no('it changed')
     if (method === 'wikiRemove') this.page = null
     else this.write('Open at 8')
     if (next === 'lost after') throw new Error('offline')
@@ -62,9 +64,9 @@ describe('deleting a page', () => {
     expect(wiki.page).toBeNull()
   })
 
-  test('whose answer was lost is done when the page is gone, and says there was no answer when it is as it was', async () => {
+  test('whose answer was lost is done when the page is gone, and nobody can tell when it is as it was', async () => {
     wiki.next = 'lost before'
-    await expect(desk.remove(seen)).rejects.toThrow('offline')
+    expect(await desk.remove(seen)).toBe('unsure')
     wiki.next = 'lost after'
     expect(await desk.remove(seen)).toBe('done')
   })
@@ -74,11 +76,20 @@ describe('deleting a page', () => {
     await expect(desk.remove(seen)).rejects.toThrow('not yours')
   })
 
-  test('with no line to find out, says there was no answer, and takes another try', async () => {
+  test('with no line to find out, nobody can tell, and it takes another try', async () => {
     wiki.down = true
-    await expect(desk.remove(seen)).rejects.toThrow('offline')
+    expect(await desk.remove(seen)).toBe('unsure')
     wiki.down = false
     expect(await desk.remove(seen)).toBe('done')
+  })
+
+  test('that the server failed at is a doubt, and its no is said even when the page cannot be read', async () => {
+    const { request } = wiki
+    const cut = (failure: Error) => { wiki.request = async (method, params) => { throw method === 'wikiPage' ? new Error('offline') : (await request('none', params).catch(() => null), failure) } }
+    cut(Object.assign(new Error('broken'), { offline: false, code: 'failed' }))
+    expect(await desk.remove(seen)).toBe('unsure')
+    cut(no('not yours'))
+    await expect(desk.remove(seen)).rejects.toThrow('not yours')
   })
 
   test('asked twice in a row goes once', async () => {
@@ -129,7 +140,7 @@ describe('going back to a version', () => {
       wiki.next = 'lost after'
       return request(method, params)
     }
-    await expect(desk.restore('Hours', version, seen)).rejects.toThrow('offline')
+    expect(await desk.restore('Hours', version, seen)).toBe('unsure')
     expect(wiki.page?.body).toBe('Open at 8')
     wiki.request = request
     expect(await desk.restore('Hours', version, seen)).toBe('done')

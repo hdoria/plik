@@ -344,6 +344,7 @@ struct PreferencesTests {
         case "answer": answer?.resume(); answer = nil
         case "accept": try await self.step("take"); try await self.step("answer")
         case "refuse": answer?.resume(throwing: Link.Failure.refused("no")); answer = nil
+        case "fail": answer?.resume(throwing: Link.Failure.refused("The server could not answer.", code: "failed")); answer = nil
         case "lose": answer?.resume(throwing: URLError(.networkConnectionLost)); answer = nil
         case "elsewhere": theme = what
         case "told": preferences.heard(state)
@@ -361,14 +362,21 @@ struct PreferencesTests {
 }
 
 private struct LookCase: Decodable, CustomTestStringConvertible {
-    let name: String, theme: String, black: Bool, steps: [String], look: String, blackAfter: Bool, sent: [String], refused: Bool, unsure: Bool?
+    var name: String, theme: String, black: Bool, steps: [String], look: String, blackAfter: Bool, sent: [String], refused: Bool, unsure: Bool?
     var testDescription: String { name }
 
     /// The same table runs on the Android Store (Store.test.ts).
     static var all: [LookCase] {
         get throws {
             let mobile = (0..<5).reduce(URL(filePath: #filePath)) { path, _ in path.deletingLastPathComponent() }
-            return try JSONDecoder().decode([LookCase].self, from: Data(contentsOf: mobile.appending(path: "look-cases.json")))
+            let table = try JSONDecoder().decode([LookCase].self, from: Data(contentsOf: mobile.appending(path: "look-cases.json")))
+            // A server that failed leaves what a lost answer leaves.
+            return table + table.filter { $0.steps.contains("lose") }.map {
+                var look = $0
+                look.name += " (the server failed)"
+                look.steps = look.steps.map { $0 == "lose" ? "fail" : $0 }
+                return look
+            }
         }
     }
 }
@@ -426,13 +434,15 @@ struct OpeningKeptTests {
 @MainActor struct ProfileTests {
     private let gone = URLError(.networkConnectionLost)
 
-    @Test("whose answer never came is saved when the server has it, and else nobody knows")
-    func lost() async {
+    @Test("whose answer never came, or that the server failed at, is saved when the server has it, and else nobody knows", arguments: [
+        URLError(.networkConnectionLost), Link.Failure.refused("The server could not answer.", code: "failed"),
+    ] as [any Error])
+    func lost(_ why: any Error) async {
         let profile = Profile()
-        let had = await profile.change(to: "Ana", taken: true, gone), not = await profile.change(to: "Bia", taken: false, gone)
+        let had = await profile.change(to: "Ana", taken: true, why), not = await profile.change(to: "Bia", taken: false, why)
         // The same as it was before, with no state read since: it proves nothing.
         profile.reads = false
-        let unread = await profile.change(to: "Ana", taken: false, gone)
+        let unread = await profile.change(to: "Ana", taken: false, why)
         #expect(had == .saved && not == .unsure && unread == .unsure)
     }
 
@@ -454,5 +464,29 @@ struct TeamSaysTests {
         #expect(Arrival.Team(agents: 2, paused: true) == .paused)
         #expect(Arrival.Team(agents: 0, paused: true) == .nobody)
         #expect(Arrival.Team(agents: 0, paused: false) == .nobody)
+    }
+}
+
+@Suite("Whom the arrival introduces")
+struct ArrivalTeamTests {
+    private func agents(_ json: String) throws -> [Agent] { try JSONDecoder().decode([Agent].self, from: Data(json.utf8)) }
+    private func read(_ json: String) throws -> JSON { try JSONDecoder().decode(JSON.self, from: Data(json.utf8)) }
+
+    @Test("the agents that answer this person and are still here, and no one without an AI service")
+    func team() throws {
+        let arrival = try #require(Arrival(try read(#"{"arrival":{"agentIds":["b","gone","old","a"]}}"#)))
+        let here = try agents(#"[{"id":"a"},{"id":"b"},{"id":"old","archived":true},{"id":"other"}]"#)
+        #expect(arrival.team(among: here, off: nil).map(\.id) == ["b", "a"])
+        #expect(arrival.team(among: here, off: .paused).map(\.id) == ["b", "a"])
+        #expect(arrival.team(among: here, off: .service).isEmpty)
+    }
+
+    @Test("read again, it is what the server says now, and an answer that can't be read changes nothing")
+    func again() throws {
+        let was = try #require(Arrival(try read(#"{"arrival":{"agentIds":[],"byId":"p"}}"#)))
+        #expect(Arrival.after(try read(#"{"agentIds":["a"],"byId":"p"}"#), was: was)?.agentIds == ["a"])
+        // They wrote something, or closed it on another device.
+        #expect(Arrival.after(.null, was: was) == nil && Arrival.after(nil, was: was) == nil)
+        for odd in ["{}", "3", "[]", #"{"agentIds":"a"}"#] { #expect(Arrival.after(try read(odd), was: was) == was) }
     }
 }

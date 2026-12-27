@@ -1,6 +1,6 @@
 import Foundation
 
-/// Retry both relay and server failures. A refusal (an older server) or a disabled
+/// Retry both relay and server failures. An explained refusal (an older server) or a disabled
 /// server is a final answer. No handle survives an app restart or a token change.
 @MainActor public final class PushRegistration {
     private var accepted: (token: String, at: Date)?
@@ -26,9 +26,8 @@ import Foundation
                 try Task.checkCancellation()
                 accepted = (token, Date())
                 return true
-            } catch Link.Failure.refused { return false }
-            catch Link.Failure.signedOut { return false }
-            catch { if Task.isCancelled { return false } }
+            } catch Link.Failure.signedOut { return false }
+            catch { if Task.isCancelled || refused(error) { return false } }
         }
         return false
     }

@@ -9,6 +9,7 @@ import { REACH_PER_DAY } from '../../../../shared/types'
 import { windowNow } from '../../../../shared/quota-window'
 import { windowless, amAdmin, amOwner, browserSessions, isPersonal, myAccountOn, navigate, setMyName, setViewMode, sharesConnectors, teamMode, toast, updateSettings, useStore, vaultLogins, youPerson } from '../../store'
 import { useMyDevices } from '../../use-my-devices'
+import { radioKeys } from '../../radio-keys'
 import { message as errorText } from '../Invite'
 import { Toggle } from '../Pages'
 import { UsageToggle } from '../UsageSetting'
@@ -94,7 +95,7 @@ function NameRow(): ReactNode {
 
 // The app's language, and the one the team answers in: the system's own menu over the value.
 function LanguageRow(): ReactNode {
-  const language = useStore((s) => s.settings.language)
+  const language = useStore((s) => s.languagePicked ?? s.settings.language)
   return (
     <label className="lv-set__row lv-set__row--pick">
       <span className="lv-set__icon" style={{ background: '#5a7bd8' }}>
@@ -141,7 +142,7 @@ function ThemeRow(): ReactNode {
         <Icon name="sun" size={16} />
       </span>
       <span className="lv-set__text">{L('ui.leve.leveSettings.theme')}</span>
-      <div className="segmented" role="radiogroup" aria-label={L('ui.leve.leveSettings.theme')}>
+      <div className="segmented" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.leve.leveSettings.theme')}>
         {(['light', 'dark', 'system'] as const).map((t) => (
           <button key={t} type="button" role="radio" aria-checked={theme === t} className={theme === t ? 'is-active' : ''} onClick={() => updateSettings({ theme: t })}>
             {t === 'light' ? L('ui.leve.leveSettings.light') : t === 'dark' ? L('ui.leve.leveSettings.dark') : L('ui.leve.leveSettings.automatic')}
@@ -420,7 +421,7 @@ function TeamSettings(): ReactNode {
   const services = useStore((s) => s.connectors.filter((c) => isPersonal(c) || c.status === 'connected').length)
   const [ask, setAsk] = useState(false)
   const [showDevices, setShowDevices] = useState(false)
-  const { devices, retry, disconnect } = useMyDevices(null)
+  const { devices, lost, retry, disconnect } = useMyDevices(null)
   // The logins kept: mine (each person's own) and the company's (no one's in particular). Names, never passwords.
   const [logins, setLogins] = useState<{ mine: number; company: number } | null>(null)
   useEffect(() => {
@@ -518,7 +519,7 @@ function TeamSettings(): ReactNode {
       </div>
 
       {ask && <FullSheet onClose={() => setAsk(false)} />}
-      {showDevices && <SharedDevicesSheet devices={devices} retry={retry} disconnect={disconnect} onClose={() => setShowDevices(false)} />}
+      {showDevices && <SharedDevicesSheet devices={devices} lost={lost} retry={retry} disconnect={disconnect} onClose={() => setShowDevices(false)} />}
     </div>
   )
 }

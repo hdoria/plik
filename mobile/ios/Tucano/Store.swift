@@ -26,6 +26,8 @@ final class Store: PreferenceKeeper {
     enum Phase: Equatable { case connecting, live, offline, signedOut }
 
     let offline: Offline
+    /// Where this person stopped reading each conversation. The lists on screen keep it, and go back to it.
+    let places: ReadingPlaces
     @ObservationIgnored var flushingQueue = false
     @ObservationIgnored var stopped = false
     let server: Server
@@ -37,6 +39,7 @@ final class Store: PreferenceKeeper {
             if phase == .signedOut {
                 Offline.erase(server.id)
                 offline.reset()
+                places.left()
                 chatPins = []
                 favorites = []
                 muted = []
@@ -52,7 +55,6 @@ final class Store: PreferenceKeeper {
                 agentAccess = AgentAccess()
                 lostCreation = nil
                 agentReleases.forget()
-                approvals = []
                 memories = []
                 people = []
                 routines = []
@@ -72,6 +74,9 @@ final class Store: PreferenceKeeper {
                 for shelf in sources.allObjects { shelf.forget() }
                 ownWords = [:]
                 typedWords = [:]
+                asking = Turns()
+                todaySends.clear()
+                suggestedSends.clear()
                 visit += 1
                 lives.removeAll()
                 replyNews += 1
@@ -90,7 +95,6 @@ final class Store: PreferenceKeeper {
     private(set) var arrival: Arrival? // what receives who an invite just brought
     var agents: [Agent] = []
     var conversations: [Conversation] = []
-    var approvals: [Approval] = []
     var routines: [Routine] = []
     var memories: [Memory] = []
     var connectors: [Connector] = []
@@ -113,6 +117,7 @@ final class Store: PreferenceKeeper {
     @ObservationIgnored private var replyBook = ReplyBook()
     private var replyNews = 0 // goes up with every change to the replies but their words
     private let deciding = Turns() // proposals with a decision on its way
+    private var asking = Turns() // the routines with a request to run on its way, in this session
     @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
     @ObservationIgnored private let sources = NSHashTable<SourcesShelf>.weakObjects() // on the screen of a routine
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
@@ -170,9 +175,11 @@ final class Store: PreferenceKeeper {
         favorites = local.favorites()
         muted = local.muted()
         self.server = server
+        let recent = local.recent()
+        places = ReadingPlaces(server: server.id.uuidString, kept: local.places(), person: recent?.you) { local.savePlaces($0) }
         link = Link(origin: server.origin, token: token, pin: server.pin)
         drafts = UserDefaults.standard.dictionary(forKey: draftsKey) as? [String: String] ?? [:]
-        if let cached = offline.recent() {
+        if let cached = recent {
             agents = cached.agents
             conversations = cached.conversations
             people = cached.people
@@ -337,13 +344,13 @@ final class Store: PreferenceKeeper {
             preferences.opened(snap.settings)
             firstSetup = snap.firstSetup
             arrival = snap.arrival
+            arrivalReads.told()
             served = snap.served
             let before = (conversations: conversations, messages: stored)
             history.open(snap, asked: asked, keep: loaded)
             agentAccess = accessMeanwhile ?? snap.agentAccess
             agents = snap.agents
             conversations = snap.conversations.filter { !history.gone($0.id) }
-            approvals = snap.approvals
             memories = snap.memories
             connectors = snap.connectors
             skillBook.opened(snap.skills)
@@ -362,7 +369,7 @@ final class Store: PreferenceKeeper {
                 routines = snap.routines
                 unsure.remove(.routines)
             }
-            replyBook.open(ReplyAccess(available: agentAccess.answers, paused: snap.replies.paused), snap.atWork.filter { !history.gone($0.conversationId) })
+            replyBook.open(ReplyAccess(available: agentAccess.answers == true, paused: snap.replies.paused), snap.atWork.filter { !history.gone($0.conversationId) })
             lives.removeAll()
             // What an access took goes from the phone too: while this was on its way, while there was no line, or with the
             // app closed, when all that says so is what was left here.
@@ -374,6 +381,7 @@ final class Store: PreferenceKeeper {
                 clearPhone(id, Set(before.messages.values.filter { $0.conversationId == id }.map(\.id)))
             }
             offline.keepDrafts(of: here)
+            places.opened(snap.you, here)
             let tag = server.id.uuidString
             Task { await PushCenter.leave(server: tag) { !here.contains($0) } }
             if accessMeanwhile != nil, !agentAccess.manage { stopManaging() }
@@ -389,6 +397,7 @@ final class Store: PreferenceKeeper {
             if newsMeanwhile {
                 Task { await readInbox() }
                 Task { await readRoutines() }
+                Task { await readArrival() }
             }
             keepCopy()
             flushQueue()
@@ -438,6 +447,7 @@ final class Store: PreferenceKeeper {
             if let before, before.archived != a.archived { loadOpenReplies() }
             // How many agents chose each account is in the list too.
             if chosenAi(before) != chosenAi(a) { Task { await readAi() } }
+            Task { await readArrival() }
         case .conversation(let c):
             let before = conversation(c.id)
             history.told(c)
@@ -457,7 +467,6 @@ final class Store: PreferenceKeeper {
         case .messagesRemoved(let ids):
             history.removed(ids)
             bump()
-        case .approval(let a): upsert(&approvals, a)
         case .routine(let r): upsert(&routines, r)
         case .routineRemoved(let id): routines.removeAll { $0.id == id }
         case .routinesChanged:
@@ -484,6 +493,7 @@ final class Store: PreferenceKeeper {
             peopleRevision += 1
             if !gone.isEmpty { former = gone }
             if let me, !me.name.isEmpty { needsName = false }
+            Task { await readArrival() }
             withdrawRoutines { _ in true }
             withdrawInbox()
             // A role that changed says so only here.
@@ -499,6 +509,7 @@ final class Store: PreferenceKeeper {
         case .ai:
             aiRevision += 1
             Task { await readAi() }
+            Task { await readArrival() }
         case .connections: Task { await readConnections() } // the open routine's sources heard it too
         case .agentReplies(let id, let list):
             // A question asked, answered or closed says so only here: the server sends no inbox with it.
@@ -513,7 +524,7 @@ final class Store: PreferenceKeeper {
                 stopManaging()
                 keepCopy()
             }
-            replyBook.access.available = access.answers
+            replyBook.access.available = access.answers == true
             replyNews += 1
             loadOpenReplies()
             withdrawRoutines { _ in true }
@@ -562,6 +573,7 @@ final class Store: PreferenceKeeper {
         for key in typed { drafts[key] = nil }
         if !typed.isEmpty { UserDefaults.standard.set(drafts, forKey: draftsKey) }
         offline.leave(id, drafts: typed + [id + "|"] + messages.map { id + "|" + $0 })
+        places.forget(id)
     }
 
     /// This person lost it, and it hasn't come back.
@@ -606,9 +618,9 @@ final class Store: PreferenceKeeper {
     /// May create agents and change them: the server says who, whatever their role.
     var managesAgents: Bool { agentAccess.manage && serves("createAgent", "updateAgent") }
     /// An AI service can write what a new agent does, from a few words.
-    var draftsAgents: Bool { managesAgents && agentAccess.answers && serves("draftAgent") }
-    /// The pause is why no agent answers now: said to everyone, where the page says it.
-    var saysPaused: Bool { agentAccess.saysPaused(paused) }
+    var draftsAgents: Bool { managesAgents && agentAccess.answers == true && serves("draftAgent") }
+    /// Why no agent answers now, if none does: said to everyone, where the page says it.
+    var agentsOff: AgentAccess.Off? { agentAccess.off(paused: paused) }
     /// What may be done to this agent: its form, bringing it back, or nothing.
     func offers(_ a: Agent) -> AgentAccess.Change? { managesAgents ? agentAccess.offers(a) : nil }
     /// A new agent may start in test, seen only by who manages agents. `first`: the first of all, which never does.
@@ -701,16 +713,12 @@ final class Store: PreferenceKeeper {
         return conversations.sorted { index.lastAt($0.id) > index.lastAt($1.id) }
     }
 
-    /// The approvals this person can decide now: on a server with people, the ones in their inbox
-    /// (an agent's go to its person, whoever covers for them, and the admins).
-    var pendingApprovals: [Approval] { (inbox?.approvals ?? approvals).filter(\.isPending).sorted { $0.createdAt > $1.createdAt } }
-
     /// Questions agents asked this person.
     var asked: [Question] { (inbox?.questions ?? []).filter { $0.state == "open" }.sorted { $0.createdAt > $1.createdAt } }
 
     /// Everything that waits on this person.
     var waitingDocuments: [WaitingDocument] { (inbox?.documents ?? []).sorted { $0.updatedAt < $1.updatedAt } }
-    var waitingCount: Int { pendingApprovals.count + asked.count + waitingDocuments.count + proposals().count }
+    var waitingCount: Int { asked.count + waitingDocuments.count + proposals().count }
 
     /// Who is at work on what this person asked. Without the line, nobody knows.
     var working: [AtWork] {
@@ -732,36 +740,59 @@ final class Store: PreferenceKeeper {
 
     // MARK: actions
 
-    /// True once the server has it. A line that broke mid-way may have delivered it anyway: then
-    /// it shows up in the conversation in a few seconds, and that counts as sent (no double).
+    /// Sends one that isn't in the queue. True once the server has it, and false when this phone was signed out meanwhile.
     @discardableResult
-    func send(_ text: String, to conversationId: String, thread: String? = nil) async -> Bool {
-        await send(.sendMessage(text, to: conversationId, thread: thread), Outgoing(conversation: conversationId, thread: thread, text: text, existing: stored.values)) ?? false
+    func send(_ text: String, to conversationId: String, same: SameSend) async -> Bool {
+        let visit = visit
+        let end = await deliver(.sendMessage(text, to: conversationId, id: same.id(conversationId, text)), to: conversationId, thread: nil, text: text)
+        guard visit == self.visit, end == .sent else { return false }
+        same.went(conversationId, text)
+        return true
     }
 
-    /// The same for one that was waiting, with its files. nil: the line went before it did, and nothing was written. Who
-    /// it calls has to be checked again.
-    func send(_ item: PendingSend) async -> Bool? {
-        await send(.sendMessage(item), Outgoing(conversation: item.conversation, thread: item.thread, text: item.text, existing: stored.values))
+    /// The same for one that was waiting, with its files. `unsent`: who it calls has to be checked again.
+    func send(_ item: PendingSend) async -> SendEnd {
+        await deliver(.sendMessage(item), to: item.conversation, thread: item.thread, text: item.text)
     }
 
-    private func send(_ message: ServerCall, _ outgoing: Outgoing) async -> Bool? {
+    /// A line that broke mid-way, or a server that failed, may have delivered it anyway: then it is in the conversation in
+    /// a few seconds, and that counts as sent (no double).
+    private func deliver(_ message: ServerCall, to conversationId: String, thread: String?, text: String) async -> SendEnd {
+        let visit = visit
+        let outgoing = Outgoing(conversation: conversationId, thread: thread, text: text, existing: stored.values)
         do {
             try await link.call(message)
-            return true
-        } catch Link.Failure.refused(let why, _) {
-            problem = String(localized: "Não consegui enviar a mensagem.") + " " + why
-            return false
-        } catch Link.Failure.gone {
-            return nil
+            return .sent
         } catch {
-            for _ in 0..<20 {
-                if stored.values.contains(where: { outgoing.matches($0) && isMine($0.author) }) { return true }
-                try? await Task.sleep(nanoseconds: 500_000_000)
+            guard visit == self.visit else { return .unsure } // another session: it hears nothing of this one
+            if case Link.Failure.refused(let why, let code) = error, refused(error) {
+                problem = PendingSend.notSent(why, code: code)
+                if PendingSend.behind(code) { Task { await reload() } }
+                return .refused
             }
-            problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.")
-            return false
+            if case Link.Failure.gone = error { return .unsent }
+            var again: (@MainActor () async -> Bool)?
+            if onPostgres { again = { await self.wasSent(message) } }
+            let end = await outgoing.lookedFor(
+                isMine: { self.isMine($0) }, here: { Array(self.stored.values) }, read: { await self.readLast(conversationId, thread: thread) },
+                again: again,
+                reload: { await self.reload() }, left: { visit != self.visit })
+            if end == .unsure, visit == self.visit { problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.") }
+            return end
         }
+    }
+
+    /// Asks for the same send again: whether the server says that it has it. One that keeps no id would write another.
+    private func wasSent(_ message: ServerCall) async -> Bool {
+        do { try await link.call(message) } catch { return false }
+        return true
+    }
+
+    /// The last messages the server has of a conversation, back to `thread`, none when they can't be read. Only to look at:
+    /// what comes in goes through loadOlder or a snapshot.
+    private func readLast(_ conversationId: String, thread: String?) async -> [Message] {
+        guard case .object(let o)? = try? await link.call(.olderMessages(conversationId, before: 9_007_199_254_740_991, through: thread)) else { return [] }
+        return (try? o["messages"]?.decode([Message].self)) ?? []
     }
 
     func called(by text: String, in conversationId: String) -> [Agent] {
@@ -778,18 +809,35 @@ final class Store: PreferenceKeeper {
     /// Earlier messages of a conversation, from the server, before what's here. False when there are none.
     @discardableResult
     func loadOlder(_ conversationId: String, through: String? = nil) async -> Bool {
-        guard let asked = history.older(conversationId) else { return false }
+        await askOlder(conversationId, through: through) == .came
+    }
+
+    /// Whether the server answered with the messages back to this one, or had none left to bring. With no answer, what is further back is not known.
+    func loadBackTo(_ conversationId: String, through: String) async -> Bool {
+        var end = await askOlder(conversationId, through: through)
+        // The whole state came first, and the page was from before it: only that, and it may be asked again.
+        for _ in 0..<2 where end == .stale { end = await askOlder(conversationId, through: through) }
+        return end == .came || end == .nothing
+    }
+
+    /// `stale`: the page doesn't count any more, for a whole state came meanwhile.
+    private enum Older { case came, nothing, stale, lost }
+
+    private func askOlder(_ conversationId: String, through: String?) async -> Older {
+        guard let asked = history.older(conversationId) else { return .nothing }
+        var gone: Older { stopped || phase == .signedOut || history.gone(conversationId) ? .lost : .stale }
         do {
             let answer = try await link.call(.olderMessages(conversationId, before: asked.before, through: through))
-            guard history.counts(asked) else { return false }
+            guard history.counts(asked) else { return gone }
             guard case .object(let o)? = answer, let page = try o["messages"]?.decode([Message].self) else { throw URLError(.cannotParseResponse) }
             let since: Double? = if case .number(let at)? = o["since"] { at } else { nil }
             try history.join(asked, page, since: since)
             revision += 1
-            return !page.isEmpty
+            return page.isEmpty ? .nothing : .came
         } catch {
-            if history.counts(asked) { problem = String(localized: "Não consegui trazer as mensagens anteriores.") }
-            return false
+            guard history.counts(asked) else { return gone }
+            problem = String(localized: "Não consegui trazer as mensagens anteriores.")
+            return .lost
         }
     }
 
@@ -813,11 +861,12 @@ final class Store: PreferenceKeeper {
         return phase == .live ? replyBook.over(conversationId, thread: thread) { agent($0)?.archived == true } : nil
     }
 
-    /// Agents are paused, and this conversation says so over its field.
-    func pausedOver(_ conversationId: String, thread: String?) -> Bool {
+    /// Why no agent answers here, when this conversation says so over its field.
+    func offOver(_ conversationId: String, thread: String?) -> AgentAccess.Off? {
         _ = replyNews
         let c = conversation(conversationId)
-        return replyBook.pausedOver(conversationId, thread: thread, alone: c?.isChannel == false && agent(c?.name) != nil)
+        let alone = c?.isChannel == false && agent(c?.name) != nil
+        return agentAccess.offOver(alone: alone, paused: replyBook.pausedOver(conversationId, thread: thread, alone: alone))
     }
 
     /// Another go at it would be refused: it was repeated already, here or on another device.
@@ -844,15 +893,22 @@ final class Store: PreferenceKeeper {
         replyNews += 1
     }
 
-    /// Decisions whose answer was lost: how they ended, now that it is here.
+    /// Decisions whose answer was lost, or that a service was still running: how they ended, now that it is here.
     private func tellCleared() {
         let ended = replyBook.cleared()
         guard !ended.isEmpty else { return }
         for p in ended { ownWords[p.id] = nil }
-        var endings: [Ending] = []
-        for p in ended { let e = p.ending ?? .unseen; if !endings.contains(e) { endings.append(e) } }
-        let well = endings.filter(\.well).map(\.words).joined(separator: " ")
-        let badly = endings.filter { !$0.well }.map(\.words).joined(separator: " ")
+        func said(well: Bool) -> String {
+            var all: [String] = []
+            for p in ended {
+                let ending = p.ending ?? .unseen
+                let words = p.saidAway(ending.words)
+                if ending.well == well, !all.contains(words) { all.append(words) }
+            }
+            return all.joined(separator: " ")
+        }
+        let well = said(well: true)
+        let badly = said(well: false)
         if !well.isEmpty { tell(well, well: true, lost: true) }
         if !badly.isEmpty { tell(badly, well: false, lost: true) }
     }
@@ -946,6 +1002,20 @@ final class Store: PreferenceKeeper {
         if again { await readRoutines() } else if unsure.contains(.routines) { await reload() }
     }
 
+    @ObservationIgnored private var arrivalReads = Reread()
+    /// Which agents answer who an invite just brought, when what decides it changes, as the page reads it (ArrivalCard.tsx
+    /// useArrivalNews). Without an answer, what's here stays: they asked for nothing.
+    private func readArrival() async {
+        newsMeanwhile = true
+        guard arrival != nil, phase == .live, serves("arrival"), arrivalReads.ask() else { return }
+        let came: Result<JSON?, any Error>
+        do { came = .success(try await link.call("arrival")) } catch { came = .failure(error) }
+        let (keep, again) = arrivalReads.ended()
+        guard !stopped, phase == .live, let was = arrival else { return }
+        if keep, case .success(let answer) = came { arrival = Arrival.after(answer, was: was) }
+        if again { await readArrival() }
+    }
+
     /// An access changed: the routines it may have taken leave now, as on the page, and all are read again.
     private func withdrawRoutines(_ lost: (Routine) -> Bool) {
         guard onPostgres, serves("listRoutines") else { return }
@@ -957,7 +1027,10 @@ final class Store: PreferenceKeeper {
     }
 
     func stop(_ reply: AgentReply) async {
-        await act("cancelAgentReply", reply.named, failed: String(localized: "Não consegui parar."))
+        await act("cancelAgentReply", reply.named, failed: String(localized: "Não consegui parar.")) {
+            guard await self.loadReplies(reply.conversationId) != .failed else { return false }
+            return !self.replyBook.going(reply.conversationId, thread: nil).contains { $0.id == reply.id }
+        }
         await loadReplies(reply.conversationId)
     }
 
@@ -1010,6 +1083,9 @@ final class Store: PreferenceKeeper {
     var typedWords: [String: [String: String]] = [:]
 
     @ObservationIgnored private var visit = 0 // goes up when this phone is signed out
+    /// The ids of what Today asks and of what a new conversation suggests: after a doubt, each goes again as the same message.
+    @ObservationIgnored let todaySends = SameSend()
+    @ObservationIgnored let suggestedSends = SameSend()
 
     /// The memories a screen shows, of every agent or of one: what it read goes when this person may no longer read it.
     func memoryShelf(agentId: String?) -> MemoryShelf {
@@ -1039,66 +1115,62 @@ final class Store: PreferenceKeeper {
         let visit = visit
         let ended = try await deciding.run(p.id) { () async throws -> Decided? in
             let doubted = replyBook.trust(p.id)
-            var refused: Error?
-            do { try await request("decideApproval", decision) } catch { refused = error }
+            var failed: Error?
+            do { try await request("decideApproval", decision) } catch { failed = error }
             guard visit == self.visit, !self.lost(reply.conversationId) else { return nil }
-            replyBook.decided(reply.conversationId, reply: refused == nil ? reply.id : nil)
+            replyBook.decided(reply.conversationId, reply: failed == nil ? reply.id : nil)
             repliesChanged(reply.conversationId)
-            let (known, now) = await readBack(accepted: refused == nil) {
+            let (known, now) = await readBack(accepted: failed == nil) {
                 visit == self.visit ? await loadReplies(reply.conversationId) : .failed // which reads nothing of a lost conversation
             } now: {
                 replyBook.proposal(reply.conversationId, p.id)
             }
             guard visit == self.visit, !self.lost(reply.conversationId) else { return nil }
-            let lost = (refused as? Refusal)?.offline == true
+            let lost = (failed as? Refusal).map { !refused($0) } ?? false
             // The answer to this one was lost, or to one before it: it may have been decided, and how it is now says so.
-            if let now, !now.waits, refused == nil || lost || doubted {
+            if let now, !now.waits, failed == nil || lost || doubted {
                 ownWords[p.id] = nil
-                return .ended(now)
+                return .ended(replyBook.saying(reply.conversationId, now))
             }
-            if refused == nil || lost || doubted { replyBook.doubt(reply.conversationId, p.id) }
-            if let refused, !lost || (known && now?.waits == true) { throw refused }
-            if refused == nil { ownWords[p.id] = nil }
+            if failed == nil || lost || doubted { replyBook.doubt(reply.conversationId, p.id) }
+            if let failed, !lost || (known && now?.waits == true) { throw failed }
+            if failed == nil { ownWords[p.id] = nil }
             return .unconfirmed
         }
         return ended ?? nil
     }
 
-    /// Throws the server's refusal (or no connection), for the sheet to show and keep what was typed.
-    func decide(_ a: Approval, approve: Bool, reason: String? = nil, always: Bool = false) async throws {
-        var p: [String: JSON] = ["id": .string(a.id), "decision": .string(approve ? "approved" : "refused")]
-        if always { p["always"] = .bool(true) }
-        if let reason, !reason.isEmpty { p["reason"] = .string(reason) }
-        try await request("decideApproval", p)
-    }
-
     func setEnabled(_ r: Routine, _ on: Bool) async {
-        await perform(.saveRoutine(r.turned(on)), failed: on ? String(localized: "Não consegui ligar a rotina.") : String(localized: "Não consegui desligar a rotina."))
+        await perform(.saveRoutine(r.turned(on)), failed: on ? String(localized: "Não consegui ligar a rotina.") : String(localized: "Não consegui desligar a rotina."), asked: .routine(r.id, on: on))
     }
 
-    func run(_ r: Routine) async { await perform(.runRoutine(r.id), failed: String(localized: "Não consegui rodar a rotina.")) }
+    /// One request at a time for each routine: a second tap while the first is on its way asks nothing.
+    func run(_ r: Routine) async {
+        await asking.run(r.id) { await perform(.runRoutine(r.id), failed: String(localized: "Não consegui rodar a rotina.")) }
+    }
+    func isAsking(_ r: Routine) -> Bool { asking.has(r.id) }
 
     // people
-    func answer(_ q: Question, _ text: String) async throws { try await request(.answerQuestion(q, text)) }
+    // What is asked about a question says false when this phone was signed out meanwhile (inSession).
+    func answer(_ q: Question, _ text: String) async throws -> Bool {
+        try await inSession({ visit }) { try await request(.answerQuestion(q, text)) }
+    }
     /// Closes the question without an answer: the agent isn't woken. False when this phone was signed out meanwhile: there
     /// is nothing to say, not even what the server refused.
     func dismiss(_ q: Question) async throws -> Bool {
-        let visit = visit
-        do { try await request(.cancelQuestion(q)) } catch {
-            guard visit == self.visit else { return false }
-            throw error
-        }
-        guard visit == self.visit else { return false }
+        guard try await inSession({ visit }, { try await request(.cancelQuestion(q)) }) else { return false }
         inboxBook.dismissed(q.id)
         showInbox()
         return true
     }
     /// One of a question's decisions answered on its card (nil clears it): kept on the question until it's sent.
-    func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws {
-        try await request(.answerDecision(messageId, index, answer))
+    func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws -> Bool {
+        try await inSession({ visit }) { try await request(.answerDecision(messageId, index, answer)) }
     }
     /// Sends the decisions answered on the card, as this person's message.
-    func submitDecisions(_ messageId: String) async throws { try await request(.submitDecisions(messageId)) }
+    func submitDecisions(_ messageId: String) async throws -> Bool {
+        try await inSession({ visit }) { try await request(.submitDecisions(messageId)) }
+    }
     /// The open question of the inbox a reply asked, when it's this person's to answer (or waits for their yes).
     func asked(by messageId: String) -> Question? { asked.first { $0.id == messageId } }
     /// Without `about`, what they said they do stays as it is.
@@ -1125,15 +1197,17 @@ final class Store: PreferenceKeeper {
         case .saved: return
         case .refused(let why): throw Refusal(why)
         case .left: throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true)
-        case .unsure: throw Refusal(String(localized: "A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar."), offline: true)
+        case .unsure: throw Refusal(String(localized: "Não deu para saber se o perfil foi salvo. Confira antes de tentar de novo."), offline: true)
         }
     }
     /// Leaving this Tucano for good: access ends, and what was mine alone (DMs, memories, my routines) goes now.
     func leave() async throws { try await request(.leave) }
-    func watch(_ r: Routine, _ on: Bool) async { await perform(.watchRoutine(r.id, on), failed: String(localized: "Não consegui mudar o aviso.")) }
+    func watch(_ r: Routine, _ on: Bool) async { await perform(.watchRoutine(r.id, on), failed: String(localized: "Não consegui mudar o aviso."), asked: .watch(r.id, by: you, on: on)) }
     /// May change this routine: admins any; a member their own.
     func canEdit(_ r: Routine) -> Bool { isAdmin || (!r.isTeams && (r.owner == nil || r.owner == you)) }
-    func forget(_ m: Memory) async { await act("forgetMemory", ["id": .string(m.id)], failed: String(localized: "Não consegui esquecer.")) }
+    /// "Rodar agora" is there: not while no agent would do it. A tap that comes too late still goes up, and the server says why not.
+    func runs(_ r: Routine) -> Bool { canEdit(r) && agentsOff == nil }
+    func forget(_ m: Memory) async { await perform("forgetMemory", ["id": .string(m.id)], failed: String(localized: "Não consegui esquecer."), asked: .forget(m.id)) }
 
     func dm(with agent: Agent) async -> String? {
         if let c = conversations.first(where: { !$0.isChannel && $0.name == agent.id }) { return c.id }
@@ -1176,6 +1250,18 @@ final class Store: PreferenceKeeper {
     }
     func go(_ r: Route) { route = r }
 
+    /// The list a notice is about: one on screen already goes to its end. `times` tells the same one, tapped again.
+    struct Latest: Equatable {
+        let name: String
+        let times: Int
+    }
+    private(set) var latest: Latest?
+    /// Before a notice opens its conversation, or its thread: it opens at its end, and one on screen already goes there.
+    func openForNotice(_ conversationId: String, thread: String?) {
+        places.notice(conversationId, thread: thread)
+        latest = Latest(name: ReadingPlaces.name(conversationId, thread: thread), times: (latest?.times ?? 0) + 1)
+    }
+
     /// What an agent showed with a message.
     func artifacts(of messageId: String) -> [Artifact] { artifacts.filter { $0.messageId == messageId } }
 
@@ -1198,10 +1284,11 @@ final class Store: PreferenceKeeper {
     // MARK: what the "Tucano completo" did, now here: the same calls its page makes
 
     /// A call whose refusal the form shows: it throws the server's own words. `late`: what to say when
-    /// the answer takes too long, for a call that may.
+    /// the answer takes too long, for a call that may. An answer too late, empty or that can't be read says its own
+    /// words too, and is no refusal (`failed`): the server may have done what was asked.
     @discardableResult
     func request(_ method: String, _ params: [String: JSON] = [:], late: String? = nil) async throws -> JSON? {
-        do { return try await link.call(method, params) } catch Link.Failure.refused(let why, let code) { throw Refusal(why, code: code) } catch Link.Failure.timeout where late != nil { throw Refusal(late ?? "") } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
+        do { return try await link.call(method, params) } catch Link.Failure.refused(let why, let code) { throw Refusal(why, code: code) } catch Link.Failure.timeout where late != nil { throw Refusal(late ?? "", code: "failed") } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
     }
 
     /// As the invites ask (InviteLine): a protocol takes no default.
@@ -1209,18 +1296,23 @@ final class Store: PreferenceKeeper {
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? { try await request(method, params, late: nil) }
 
     func request<T: Decodable>(_ method: String, _ params: [String: JSON] = [:], as type: T.Type, late: String? = nil) async throws -> T {
-        guard let json = try await request(method, params, late: late) else { throw Refusal(String(localized: "Resposta vazia do servidor.")) }
-        return try json.decode(T.self)
+        guard let json = try await request(method, params, late: late) else { throw Refusal(String(localized: "Resposta vazia do servidor."), code: "failed") }
+        do { return try json.decode(T.self) } catch is DecodingError { throw Refusal(String(localized: "Resposta inesperada do servidor."), code: "failed") }
     }
 
     /// Fire and forget, with a banner when it fails.
-    func perform(_ method: String, _ params: [String: JSON] = [:], failed: String) async { await act(method, params, failed: failed) }
+    func perform(_ method: String, _ params: [String: JSON] = [:], failed: String, asked: AskedOfState? = nil) async {
+        await act(method, params, failed: failed) {
+            guard let asked, await self.reload() else { return false }
+            return asked.shown(routines: self.routines, memories: self.memories)
+        }
+    }
 
     // The same for the calls the core writes.
     @discardableResult
     func request(_ call: ServerCall) async throws -> JSON? { try await request(call.method, call.params) }
     func request<T: Decodable>(_ call: ServerCall, as type: T.Type) async throws -> T { try await request(call.method, call.params, as: type) }
-    func perform(_ call: ServerCall, failed: String) async { await act(call.method, call.params, failed: failed) }
+    func perform(_ call: ServerCall, failed: String, asked: AskedOfState? = nil) async { await perform(call.method, call.params, failed: failed, asked: asked) }
 
     /// Deletes pages and brings versions back, over what the person saw.
     @ObservationIgnored private(set) lazy var wikiDesk = WikiDesk(self)
@@ -1259,11 +1351,16 @@ final class Store: PreferenceKeeper {
         if made.inTest { return id }
         if f.testing { problem = String(localized: "\(name) já está disponível para a equipe.") }
         var left: [String] = []
-        for c in f.channelChanges(id, since: AgentFields(), in: conversations) {
-            do { try await setMembers(c.id, c.agentIds) } catch { left.append("#\(conversation(c.id)?.name ?? "")") }
+        var said: [String] = []
+        for c in f.channelChanges(id, in: conversations) {
+            do { try await changeAgents(c.id, c.choice) } catch {
+                // Made by a call whose answer never came, someone may have put it there since: it stays, and the server says why.
+                if !c.choice.add.isEmpty { left.append("#\(conversation(c.id)?.name ?? "")") } else if let no = error as? Refusal { said = [no.why] }
+            }
             guard visit == self.visit else { return nil }
         }
-        if !left.isEmpty { problem = String(localized: "\(name) foi criado, mas não entrou em \(left.joined(separator: ", ")).") }
+        if !left.isEmpty { said.insert(String(localized: "\(name) foi criado, mas não entrou em \(left.joined(separator: ", "))."), at: 0) }
+        if !said.isEmpty { problem = said.joined(separator: " ") }
         return id
     }
     /// The agent with this name that a creation made though its answer never came.
@@ -1295,7 +1392,7 @@ final class Store: PreferenceKeeper {
             var p = f.creation(handleTyped: handleTyped)
             if first { p["first"] = .bool(true) }
             return try await request("createAgent", p, as: Agent.self).id
-        } catch let r as Refusal where r.offline {
+        } catch let r as Refusal where !refused(r) {
             if visit == self.visit { lostCreation = LostCreation(asked: f, before: before) }
             throw r
         } catch let r as Refusal where nameTaken(r) {
@@ -1310,16 +1407,16 @@ final class Store: PreferenceKeeper {
     /// Gives an agent in test to the team: true once it has it, false when there is nothing to say.
     func releaseAgent(_ id: String) async throws -> Bool { try await agentReleases.release(id) }
     /// Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves. `mayBeSaved`:
-    /// the server took the change, or its answer never came. Not called for one it refused.
+    /// the server took the change, or nobody knows. Not called for one it refused.
     func updateAgent(_ id: String, from was: AgentFields, to now: AgentFields, mayBeSaved: () -> Void = {}) async throws {
         if let p = now.changes(id, since: was) {
-            do { try await sendAgent(p) } catch let r as Refusal where r.offline {
+            do { try await sendAgent(p) } catch let r as Refusal where !refused(r) {
                 mayBeSaved()
                 throw r
             }
             mayBeSaved()
         }
-        for c in now.channelChanges(id, since: was, in: conversations) { try await setMembers(c.id, c.agentIds) }
+        for c in now.channelChanges(id, in: conversations) { try await changeAgents(c.id, c.choice) }
     }
     /// What an agent for this job would be told. Nothing is saved.
     func draftAgent(_ job: String, ai: AiChoice?) async throws -> JobDraft {
@@ -1343,7 +1440,13 @@ final class Store: PreferenceKeeper {
     func createChannel(_ name: String) async throws -> String? { try await request(.createChannel(name))?.plain }
     func renameChannel(_ id: String, _ name: String) async throws { try await request(.renameChannel(id, name)) }
     func setTopic(_ id: String, _ topic: String) async throws { try await request(.setTopic(id, topic)) }
+    /// All the agents of a channel just made.
     func setMembers(_ id: String, _ agents: [String]) async throws { try await request(.setChannelMembers(id, agents)) }
+    /// Puts agents in a channel and takes others out, and leaves whoever else is in it.
+    func changeAgents(_ id: String, _ choice: Choice) async throws {
+        let visit = visit
+        try await changeAgents(of: id, choice) { visit == self.visit ? conversation(id)?.members : nil }
+    }
     func deleteConversation(_ id: String) async throws { try await request(.deleteConversation(id)) }
 
     // summaries
@@ -1397,14 +1500,14 @@ final class Store: PreferenceKeeper {
     /// What the server has now, shown unless something asked for after it already is. Neither a list nor a no: there was no answer.
     private func askConnections() async -> (list: Connections?, refused: Bool) {
         let session = connectionWork.session, place = connectionWork.turn()
-        var now: Connections?, refused = false
+        var now: Connections?, no = false
         do { now = try await link.call("connections", as: Connections.self) }
         // A no is about who asks: nothing stays. Without an answer, what's here does, and the screen says that it may be old.
-        catch Link.Failure.refused { refused = true } catch {}
-        guard !stopped, session == connectionWork.session, connectionWork.stands(place) else { return (now, refused) }
+        catch { no = refused(error) }
+        guard !stopped, session == connectionWork.session, connectionWork.stands(place) else { return (now, no) }
         connectionsUnread = now == nil
-        if now != nil || refused { connections = now }
-        return (now, refused)
+        if now != nil || no { connections = now }
+        return (now, no)
     }
 
     /// Being changed now: the service itself, or what one agent may do with it.
@@ -1419,7 +1522,7 @@ final class Store: PreferenceKeeper {
         do {
             let done = try await change()
             return connectionWork.changed(key, in: session) ? done : nil
-        } catch let lost as Refusal where lost.offline && session == connectionWork.session {
+        } catch let lost as Refusal where !refused(lost) && session == connectionWork.session {
             let has = await askConnections()
             guard connectionWork.changed(key, in: session), !has.refused else { return nil }
             switch what.went(by: has.list) {
@@ -1435,7 +1538,7 @@ final class Store: PreferenceKeeper {
 
     /// The same, with a banner when it fails or nobody can tell: whether it went through.
     private func tryChange(_ key: String, _ what: AskedOfConnections, failed: String, _ change: () async throws -> Void) async -> Bool {
-        let doubt = String(localized: "A resposta do servidor não chegou, e não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.")
+        let doubt = String(localized: "Não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.")
         do {
             return try await changeConnection(key, what, went: (), doubt: doubt, change) != nil
         } catch {
@@ -1524,16 +1627,23 @@ final class Store: PreferenceKeeper {
     func readAi() async {
         guard phase == .live, let reach = aiReach, reach == aiFor, aiWork.read() else { return }
         let session = aiWork.session
-        var read: AiHere?, refused = false
-        do {
-            read = reach == .installation ? try AiHere(installation: await link.call("aiSettings") ?? .null) : try AiHere(own: await link.call("myAiAccounts") ?? .null)
-        } catch { if case Link.Failure.refused = error { refused = true } }
+        _ = await askAi()
         guard let again = aiWork.ended(in: session), !stopped else { return }
-        // Refused, it isn't this person's to see. With no answer, what's here stays, and the screen says that it may be old.
-        if refused { ai = nil }
-        aiUnread = read == nil
-        if let read { ai = read }
         if again { await readAi() }
+    }
+
+    /// What the server has now, shown unless something asked for after it already is. Neither the accounts nor a no: there was no answer.
+    private func askAi() async -> (here: AiHere?, refused: Bool) {
+        let session = aiWork.session, place = aiWork.turn()
+        var read: AiHere?, no = false
+        do {
+            read = aiFor == .installation ? try AiHere(installation: await link.call("aiSettings") ?? .null) : try AiHere(own: await link.call("myAiAccounts") ?? .null)
+        } catch { no = refused(error) }
+        guard !stopped, session == aiWork.session, aiWork.stands(place) else { return (read, no) }
+        // Refused, it isn't this person's to see. With no answer, what's here stays, and the screen says that it may be old.
+        aiUnread = read == nil
+        if read != nil || no { ai = read }
+        return (read, no)
     }
 
     /// What an agent answers through, as the count of who chose each account sees it.
@@ -1542,55 +1652,63 @@ final class Store: PreferenceKeeper {
     /// Being changed now: an account, a provider's key, or the default model (`default`).
     func changingAi(_ id: String) -> Bool { aiWork.isChanging(id) }
     /// False: one is on its way already, or how it ended is no longer this person's to know: they signed out, or lost the right.
-    private func changeAi(_ id: String, _ change: () async throws -> Void) async throws -> Bool {
+    /// When the answer is lost, what the server has now says whether it went through; when that can't be told either, it
+    /// says so. `late`: what is said instead of one that took too long.
+    private func changeAi(_ id: String, _ what: AskedOfAi, late: String? = nil, _ change: () async throws -> Void) async throws -> Bool {
         guard aiWork.change(id) else { return false }
         let session = aiWork.session
         do {
             try await change()
             return aiWork.changed(id, in: session)
+        } catch let lost as Refusal where !refused(lost) && session == aiWork.session {
+            let has = await askAi()
+            guard aiWork.changed(id, in: session), !has.refused else { return false }
+            if has.here?.shows(what) == true { return true }
+            throw Refusal(lost.why == late ? lost.why : String(localized: "Não deu para saber se deu certo. Confira a lista antes de tentar de novo."), offline: true)
         } catch {
             guard aiWork.changed(id, in: session) else { return false }
             throw error
         }
     }
-    /// The same, with a banner when it fails: whether it went through.
-    private func tryAi(_ id: String, failed: String, _ change: () async throws -> Void) async -> Bool {
-        do { return try await changeAi(id, change) } catch {
-            problem = (error as? Refusal).map { "\(failed) \($0.why)" } ?? failed
+    /// The same, with a banner when it fails or nobody can tell: whether it went through.
+    private func tryAi(_ id: String, _ what: AskedOfAi, failed: String, _ change: () async throws -> Void) async -> Bool {
+        do { return try await changeAi(id, what, change) } catch {
+            problem = (error as? Refusal).map { $0.offline ? $0.why : "\(failed) \($0.why)" } ?? failed
             return false
         }
     }
 
     func renameAiAccount(_ a: Subscription, _ name: String) async {
-        _ = await tryAi(a.id, failed: String(localized: "Não consegui mudar o nome.")) {
+        _ = await tryAi(a.id, .rename(id: a.id, name: name), failed: String(localized: "Não consegui mudar o nome.")) {
             try await request("renameAiAccount", ["id": .string(a.id), "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines))])
         }
     }
     func removeAiAccount(_ a: Subscription) async -> Bool {
-        await tryAi(a.id, failed: String(localized: "Não consegui remover.")) { try await request("removeAiAccount", ["id": .string(a.id)]) }
+        await tryAi(a.id, .remove(id: a.id), failed: String(localized: "Não consegui remover.")) { try await request("removeAiAccount", ["id": .string(a.id)]) }
     }
     func setAiAudience(_ a: Subscription, _ audience: Subscription.Audience) async {
-        _ = await tryAi(a.id, failed: String(localized: "Não consegui mudar para quem ela responde.")) {
+        _ = await tryAi(a.id, .audience(id: a.id, audience), failed: String(localized: "Não consegui mudar para quem ela responde.")) {
             try await request("setAiAccountAudience", ["id": .string(a.id), "audience": .string(audience.rawValue)])
         }
     }
     /// The provider checks it, and it goes up and is kept nowhere. Throws why it wasn't taken; false: one is on its way already, or the person left.
     func connectAiKey(_ provider: String, _ key: String) async throws -> Bool {
         let late = String(localized: "O provedor está demorando demais. Confira a lista antes de tentar de novo.")
-        return try await changeAi(provider) {
+        return try await changeAi(provider, .connectKey(provider, had: ai?.hasTypedKey(provider)), late: late) {
             try await request("connectAiProvider", ["provider": .string(provider), "key": .string(key.trimmingCharacters(in: .whitespacesAndNewlines))], late: late)
         }
     }
     func checkAiKey(_ provider: String, name: String) async {
-        if await tryAi(provider, failed: String(localized: "Não consegui conferir."), { try await request("checkAiProvider", ["provider": .string(provider)]) }) {
+        let since = ai?.keys.first { $0.provider == provider }?.checkedAt ?? 0
+        if await tryAi(provider, .checkKey(provider, since: since), failed: String(localized: "Não consegui conferir."), { try await request("checkAiProvider", ["provider": .string(provider)]) }) {
             notice = String(localized: "\(name) aceitou a chave.")
         }
     }
     func removeAiKey(_ provider: String) async {
-        _ = await tryAi(provider, failed: String(localized: "Não consegui remover.")) { try await request("removeAiProvider", ["provider": .string(provider)]) }
+        _ = await tryAi(provider, .removeKey(provider), failed: String(localized: "Não consegui remover.")) { try await request("removeAiProvider", ["provider": .string(provider)]) }
     }
     func setAiDefault(_ choice: AiChoice?) async {
-        _ = await tryAi("default", failed: String(localized: "Não consegui mudar o modelo padrão.")) { try await request("setAiDefault", ["choice": choice?.json ?? .null]) }
+        _ = await tryAi("default", .standard(choice), failed: String(localized: "Não consegui mudar o modelo padrão.")) { try await request("setAiDefault", ["choice": choice?.json ?? .null]) }
     }
 
     // skills
@@ -1618,13 +1736,13 @@ final class Store: PreferenceKeeper {
         }
     }
 
-    /// Whether it went through; what the server refused goes to the banner.
+    /// Whether it went through; what the server refused, or nobody can tell, goes to the banner.
     private func said(_ end: SkillChange, failed: String) -> Bool {
         switch end {
         case .done: return true
         case .busy: return false
         case .failed(let error):
-            if let no = error as? Refusal, !no.offline { problem = "\(failed) \(no.why)" } else { problem = failed }
+            problem = if refused(error), let no = error as? Refusal { "\(failed) \(no.why)" } else { String(localized: "Não deu para saber se deu certo. Confira antes de tentar de novo.") }
             return false
         }
     }
@@ -1657,7 +1775,7 @@ final class Store: PreferenceKeeper {
         if end.failed { problem = [String(localized: "Não consegui salvar a configuração."), refused ?? ""].filter { !$0.isEmpty }.joined(separator: " ") }
         if end.unsure { problem = unsureOfSetting }
     }
-    private var unsureOfSetting: String { String(localized: "A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.") }
+    private var unsureOfSetting: String { String(localized: "Não deu para saber se a configuração foi salva. Confira antes de tentar de novo.") }
 
     /// The replies follow the pause the server confirmed.
     private func pauseReplies() {
@@ -1687,9 +1805,16 @@ final class Store: PreferenceKeeper {
         }
     }
 
-    private func act(_ method: String, _ params: [String: JSON], failed: String) async {
+    /// With no answer, `went` finds out whether it was done; when that can't be told, it says so, and nothing goes up again.
+    private func act(_ method: String, _ params: [String: JSON], failed: String, went: () async -> Bool) async {
+        let visit = visit
         do { try await link.call(method, params) } catch {
-            if case Link.Failure.refused(let why, _) = error { problem = "\(failed) \(why)" } else { problem = failed }
+            // Whoever signs in next asked for nothing.
+            guard visit == self.visit else { return }
+            if refused(error), case Link.Failure.refused(let why, _) = error { return problem = "\(failed) \(why)" }
+            let done = await went()
+            guard visit == self.visit, !done else { return }
+            problem = String(localized: "Não deu para saber se deu certo. Confira antes de tentar de novo.")
         }
     }
 

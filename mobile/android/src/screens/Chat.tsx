@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
 import { readAloud, stopReading, useReading } from '../app/ReadAloud';
 import { useKeyboardHeight } from '../ui/Scaffolds';
 import {
   ActivityIndicator,
   Animated,
+  AppState,
   Easing,
   FlatList,
   Keyboard,
@@ -19,6 +20,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   type StyleProp,
+  type ViewProps,
   type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,6 +29,8 @@ import * as Haptics from 'expo-haptics';
 import { shownInTest } from '../core/AgentForm';
 import { FollowsEnd } from '../core/FollowsEnd';
 import { Author, deepEqual, type Agent, type Conversation, type Message, type Routine } from '../core/Models';
+import { placeName, placeOn } from '../core/ReadingPlaces';
+import { Returning, newTakesToEnd, rowsBackTo } from '../core/ReturnPlace';
 import { Help } from '../app/Help';
 import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
@@ -327,11 +331,11 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
 }
 
 /**
- * The messages: a list, the latest 50 (more on demand), opened at the end and following it while
- * the person is there. A FlatList (the window it draws stays light), its rows all drawn at first, so
- * it opens exactly at the end; earlier ones come in above without moving what's on screen.
+ * The messages: a list, the latest 50 (more on demand), opened where the person stopped or at the end, and
+ * following the end while the person is there. A FlatList (the window it draws stays light), its rows all drawn at
+ * first, so it opens exactly there; earlier ones come in above without moving what's on screen.
  */
-function MessageList({ conversationId, threadRootId, all }: { conversationId: string; threadRootId: string | null; all: Message[] }) {
+export function MessageList({ conversationId, threadRootId, all }: { conversationId: string; threadRootId: string | null; all: Message[] }) {
   const store = useStore();
   const T = useTheme();
   const list = useRef<FlatList<Message>>(null);
@@ -340,22 +344,134 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
   const scrollRetries = useRef(0)
   const [highlight,setHighlight] = useState<string | null>(null)
   const [shownCount, setShownCount] = useState(50); // the latest ones; earlier ones on demand
-  const [placed, setPlaced] = useState(false); // opened at the end: shown only once it's there
+  const [placed, setPlaced] = useState(false); // opened where it should: shown only once it's there
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [far, setFar] = useState(false); // from the end: a button leads to it
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
   const dragging = useRef(false);
   const lastY = useRef(0);
 
-  // What's shown is a window (the latest 50), so this stays light.
-  const messages = shownCount >= all.length ? all : all.slice(all.length - shownCount);
+  // Back to where the person stopped (ReturnPlace.ts), unless they came for a message.
+  const name = placeName(conversationId, threadRootId);
+  const [back] = useState(() => new Returning(all.some((m) => m.id === store.focusMessage) ? null : store.places.of(name), threadRootId));
+  const [opened] = useState(() => store.places.visit(name));
+  const visit = useRef(opened);
+  const goal = back.find(all, { cut: !store.wholeHistory.has(conversationId), known: store.loaded });
+  const through = back.through;
+  const live = store.phase === 'live';
+  const frames = useRef(new Map<string, { y: number; height: number }>()).current; // each row, in the content
+
+  const [follow] = useState(() => {
+    const it = new FollowsEnd(() => list.current?.scrollToEnd({ animated: false }), requestAnimationFrame);
+    it.atEnd = !back.looking && (goal === null || goal === 'end');
+    return it;
+  });
+
+  // What's shown is a window (the latest 50), so this stays light. It keeps the message gone back to and, for who isn't
+  // at the end, the first one it had: a new message below takes none from above.
+  const first = useRef<string | null>(null);
+  const count = rowsBackTo(all, shownCount, [goal === null || goal === 'end' ? null : goal.id, follow.atEnd ? null : first.current]);
+  const messages = count >= all.length ? all : all.slice(all.length - count);
   const more = all.length > messages.length || (threadRootId == null && !store.wholeHistory.has(conversationId) && all.length >= 50);
+  const drawn = useRef(messages);
+  useEffect(() => {
+    first.current = messages[0]?.id ?? null;
+    drawn.current = messages;
+  });
 
   const toEnd = (animated: boolean) => list.current?.scrollToEnd({ animated });
-  const [follow] = useState(() => new FollowsEnd(() => list.current?.scrollToEnd({ animated: false }), requestAnimationFrame));
+  /** The end, asked for: where the person stopped doesn't count any more. */
+  const goToEnd = (animated: boolean) => {
+    back.stop();
+    follow.atEnd = true;
+    toEnd(animated);
+  };
+
+  /** On the message it goes back to, as soon as its row is laid out, and again while the ones around it settle. */
+  const settle = () => {
+    if (goal === null || goal === 'end') return;
+    const row = frames.get(goal.id);
+    if (row === undefined) return;
+    if (!back.there || back.holds(Date.now())) {
+      list.current?.scrollToOffset({ offset: Math.max(0, row.y - goal.offset), animated: false });
+      back.arrived(Date.now());
+    }
+    if (!placed) requestAnimationFrame(() => setPlaced(true));
+  };
+  const settles = useRef<{ row: string | null; go: () => void }>({ row: null, go: settle });
+  const goalId = goal === null || goal === 'end' ? goal : goal.id;
+  settles.current = { row: goalId, go: settle };
+  useEffect(() => {
+    if (goalId === null) return;
+    if (goalId === 'end') goToEnd(false);
+    else settle();
+  }, [goalId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [Cell] = useState(() => function Cell({ item, onLayout, ...cell }: ViewProps & { item: Message }) {
+    return (
+      <View
+        {...cell}
+        onLayout={(e) => {
+          const { y, height } = e.nativeEvent.layout;
+          frames.set(item.id, { y, height });
+          onLayout?.(e);
+          if (item.id === settles.current.row) settles.current.go();
+        }}
+      />
+    );
+  });
+
+  // The messages back to it, from the server: again when the line is back, for who had no answer.
+  const asking = useRef(0);
+  useEffect(() => {
+    if (through === null || !live) return;
+    asking.current += 1;
+    const mine = asking.current;
+    setLoadingOlder(true);
+    store.launch(async () => {
+      try {
+        if (await store.loadBackTo(conversationId, through)) back.answered(through);
+      } finally {
+        if (mine === asking.current) { setLoadingOlder(false); redraw(); }
+      }
+    });
+  }, [through, live]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Where the person is, kept as they leave and as the phone puts the app away, which it may never bring back.
+  useEffect(() => {
+    if (!shown) return;
+    const remember = () => {
+      if (!back.there) return;
+      const rows = drawn.current.flatMap(({ at, id }) => {
+        const frame = frames.get(id);
+        return frame === undefined ? [] : [{ at, id, top: frame.y - follow.top, bottom: frame.y + frame.height - follow.top }];
+      });
+      const place = placeOn(rows, { below: follow.atEnd ? 0 : follow.below, height: follow.height });
+      if (place !== undefined) store.places.keep(visit.current, place);
+    };
+    const away = AppState.addEventListener('change', (state) => { if (state === 'background') remember(); });
+    return () => {
+      remember();
+      away.remove();
+    };
+  }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A notice about this list, which was here already: to its end.
+  const heard = useRef(store.latest);
+  useEffect(() => {
+    if (store.latest === heard.current) return;
+    heard.current = store.latest;
+    if (store.latest?.name !== name) return;
+    visit.current = store.places.visit(name);
+    goToEnd(false);
+    setPlaced(true);
+  }, [store.latest]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!focus || !placed) return
     const index = all.findIndex(m => m.id === focus)
     if (index < 0) return
+    back.stop()
     if (all.length - index > shownCount) { setShownCount(all.length - index); return }
     follow.atEnd = false
     scrollRetries.current = 0
@@ -370,17 +486,21 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
   // A new last message: down to it when the person is at the end, or when they sent it.
   const last = all.length > 0 ? all[all.length - 1] : null;
   const seenLast = useRef(last?.id ?? null);
+  const wasLive = useRef(live);
   useEffect(() => {
+    const before = wasLive.current;
+    wasLive.current = live;
     if (last == null || last.id === seenLast.current) return;
     seenLast.current = last.id;
-    if (follow.atEnd || store.isMine(last.author)) requestAnimationFrame(() => toEnd(true));
-  }, [last?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (newTakesToEnd({ atEnd: follow.atEnd, live: before, mine: store.isMine(last.author) })) requestAnimationFrame(() => goToEnd(true));
+  }, [last?.id, live]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Fifty more from what's here, or from the server once what's here is all shown; the view keeps its place. */
   const earlier = () => {
+    back.stop();
     const grow = () => {
       follow.atEnd = false;
-      setShownCount((n) => n + 50);
+      setShownCount(count + 50);
     };
     if (all.length > messages.length) { grow(); return; }
     setLoadingOlder(true);
@@ -397,6 +517,9 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
     const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
     const y = contentOffset.y;
     follow.scrolled(contentSize.height, layoutMeasurement.height, y);
+    // Waiting for the place on a list too short to scroll, the person isn't at its end.
+    if (back.looking) follow.atEnd = false;
+    setFar(follow.far);
     // Dragging the list down puts the keyboard away, as the iPhone's does.
     if (dragging.current && lastY.current - y > 6) Keyboard.dismiss();
     lastY.current = y;
@@ -432,10 +555,13 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
     </View>
   );
 
+  const endLabel = t('Ir para o fim da conversa');
   return (
+    <View style={{ flex: 1 }}>
     <FlatList
       ref={list}
       data={messages}
+      CellRendererComponent={Cell}
       onScrollToIndexFailed={({index,averageItemLength}) => {
         if (scrollRetries.current++ >= 3) return
         list.current?.scrollToOffset({offset:averageItemLength*index,animated:false})
@@ -473,13 +599,14 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
       keyboardShouldPersistTaps="handled"
       scrollEventThrottle={16}
       onScroll={onScroll}
-      onScrollBeginDrag={(e) => { dragging.current = true; lastY.current = e.nativeEvent.contentOffset.y; }}
+      onScrollBeginDrag={(e) => { back.stop(); dragging.current = true; lastY.current = e.nativeEvent.contentOffset.y; }}
       onScrollEndDrag={() => { dragging.current = false; }}
-      onLayout={(e) => follow.resized(e.nativeEvent.layout.height)}
-      // The first time, it goes to the end.
+      onLayout={(e) => { follow.resized(e.nativeEvent.layout.height); setFar(follow.far && !follow.atEnd); }}
+      // The first time, it goes to the end, or waits for the row of the message it goes back to (settle).
       onContentSizeChange={(_w, h) => {
         follow.grew(h);
-        if (!placed) requestAnimationFrame(() => setPlaced(true));
+        setFar(follow.far && !follow.atEnd);
+        if (!placed && (goal === null || goal === 'end')) requestAnimationFrame(() => setPlaced(true));
       }}
       refreshControl={
         <RefreshControl
@@ -500,6 +627,22 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
         />
       }
     />
+    {far && placed ? (
+      <View
+        style={{ position: 'absolute', right: 16, bottom: 12, width: 44, height: 44, borderRadius: 22, overflow: 'hidden', backgroundColor: T.panel, borderWidth: 1, borderColor: T.border }}
+      >
+        <Pressable
+          onPress={() => goToEnd(true)}
+          accessibilityRole="button"
+          accessibilityLabel={endLabel}
+          android_ripple={{ color: alpha(T.text, 0.12) }}
+          style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Icon name={Icons.ArrowDownward} size={22} color={T.actionText} />
+        </Pressable>
+      </View>
+    ) : null}
+    </View>
   );
 }
 
@@ -604,7 +747,7 @@ export function Hello({ agent, conversationId }: { agent: Agent; conversationId:
   const haptic = useHapticFeedback();
   const [sending, setSending] = useState<string | null>(null); // the example on its way: one tap, one message
   const sendingNow = useRef<string | null>(null);
-  const examples = agent.kind === 'tuca' || store.pausedOver(conversationId, null) ? [] : Suggestions.examples(agent);
+  const examples = agent.kind === 'tuca' || store.offOver(conversationId, null) !== null ? [] : Suggestions.examples(agent);
   const hint = t('Envia esta mensagem');
   return (
     <View style={{ alignSelf: 'stretch', paddingHorizontal: 16, paddingTop: 10, gap: 10 }}>
@@ -624,7 +767,7 @@ export function Hello({ agent, conversationId }: { agent: Agent; conversationId:
                 sendingNow.current = e;
                 setSending(e);
                 store.launch(async () => {
-                  await store.send(e, conversationId);
+                  await store.send(e, conversationId, store.suggestedSends);
                   sendingNow.current = null;
                   setSending(null);
                 });

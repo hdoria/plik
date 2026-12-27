@@ -31,6 +31,6 @@ export function agentChat(pool: Pool, options: Omit<PostgresChatOptions, 'agents
   const chat = new PostgresChat(pool, { ...chatOptions, agents: replies })
   replies.attach(chat)
   // A proposal decided: the channel's events through the chat's queue, and whoever asked hears their replies again.
-  const tools = new ToolApprovals(pool, { announce: (out, id) => chat.announce(out, id), ...services, ...(actionFailed ? { failed: actionFailed } : {}), ...(changed ? { changed } : {}), ...(wikiChanged ? { wikiChanged } : {}), ...(documentsChanged ? { documentsChanged } : {}), ...(toolLimits ? { limits: toolLimits } : {}) })
+  const tools = new ToolApprovals(pool, { announce: (out, id) => chat.announce(out, id), replies, ...services, ...(computers ? { computers } : {}), ...(actionFailed ? { failed: actionFailed } : {}), ...(changed ? { changed } : {}), ...(wikiChanged ? { wikiChanged } : {}), ...(documentsChanged ? { documentsChanged } : {}), ...(toolLimits ? { limits: toolLimits } : {}) })
   return { chat, agents: new PostgresAgents(pool, chat, replies, aiServices(service)), replies, tools }
 }

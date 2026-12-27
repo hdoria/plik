@@ -8,7 +8,7 @@
 //   node out/main/server.js owner <name>     the first owner of an empty installation, their key in owner.key
 //   node out/main/server.js pair [minutes] [person]   a one-time link for the owner, or for another person by name or id
 //   node out/main/server.js reconcile        takes back what a restored copy must not give (reconcile.ts)
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
@@ -28,6 +28,7 @@ import { activateOwner, claimRevocations, personHere, revocationsDir, serverData
 import { holdInstanceLock } from './instance-lock'
 import { reconcileRestored, type ReconcileInput } from './reconcile'
 import { PostgresChatPages } from './postgres-chat'
+import { languageOf, pageIn } from './page-language'
 import { PostgresWhatsApp } from './postgres-whatsapp'
 import { whatsappConfig } from './whatsapp-config'
 import { mailConfig } from './mail-config'
@@ -42,7 +43,7 @@ import type { CompanyVisit, Here } from './company-sign-in-http'
 import { serveCompanySignIn } from './postgres-company-sign-in'
 import { serveMyEmail } from './postgres-my-email'
 import { forgettingPage } from './forget-texts'
-import { signInDoorPage, signInHello, signInPost } from './sign-in-http'
+import { linkPage, signInDoorPage, signInHello, signInPost } from './sign-in-http'
 import type { SignInDoor, Visit } from './sign-in-http'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
@@ -87,7 +88,7 @@ import { serveWebSearch } from './postgres-web-search'
 import { CONNECTOR_CALLBACK, signInReturnLink } from '../shared/sign-in-return'
 import { PostgresComputers } from '../core/postgres/computers'
 import { Runners } from '../core/runners/runners.ts'
-import { serveComputers } from './postgres-computers'
+import { reachesInternet, serveComputers } from './postgres-computers'
 import { EarlyAnswers } from './early-answer'
 import { LastRequests } from './last-requests'
 import { formText } from './too-large'
@@ -95,7 +96,7 @@ import { answerRunner, isRunnerPath } from './runner-door.ts'
 import { basePath } from '../shared/base-path'
 import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
-import { appFile, versionOf } from './app-files'
+import { appFile, ownText, versionOf } from './app-files'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
 import { invitePage, joinFields, joinRequest, noAccessPage, roleLine, signinOf, unauthorizedText } from './people'
 import { brandAt, brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
@@ -322,17 +323,18 @@ async function seePeople(): Promise<void> {
   if (owner) [ownerId, ownerName] = [owner.id, owner.name]
 }
 
-// The desktop page, told it's in a browser: the bridge script first.
+// The desktop page, told it's in a browser: the bridge script first. In the language it is made in (inLang).
 function index(): string {
-  return brandIndex(readFileSync(join(page, 'index.html'), 'utf8'), brand)
+  const { icon, ownIcon } = brand.public
+  return brandIndex(pageIn(readFileSync(join(page, 'index.html'), 'utf8'), lang()), brand)
     .replace('frame-src tucano:', "frame-src 'self' tucano:")
-    .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${WEB_VERSION}"></script>\n    <title>`)
+    .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${BRIDGE.version}"></script>\n    <title>`)
     // What opens the page again when the network loses the rest of it, by its content, for the browser to keep: coming
     // back, it doesn't depend on the network that lost the rest.
     .replace('"./lost-app.js"', `"./lost-app.js?v=${versionOf(join(page, 'lost-app.js')) ?? ''}"`)
     // Shown while the app's script and the workspace come down (seconds, more on a slow connection):
     // the app draws the same screen over it as soon as it starts (src/shared/boot-screen.ts).
-    .replace('<div id="root"></div>', `<div id="root">${bootScreen({ title: L('server.index.loadingYourTucano', { product }), slow: L('server.index.takingLongerThanUsual') })}</div>`)
+    .replace('<div id="root"></div>', `<div id="root">${bootScreen({ title: L('server.index.loadingYourTucano', { product }), slow: L('server.index.takingLongerThanUsual'), icon: ownIcon ? icon : null })}</div>`)
 }
 
 const addressOf = visitorAddress(process.env)
@@ -356,6 +358,17 @@ const notOnPostgresYet = (_req: IncomingMessage, res: ServerResponse): void =>
 function reportFailure(req: IncomingMessage, error: unknown): void {
   const code = (error as { code?: unknown } | null)?.code
   console.error('[server]', req.method, 'request failed', typeof code === 'string' && /^[A-Z0-9_]{1,24}$/.test(code) ? code : '')
+}
+
+// The language of the page of whoever is signed in. Theirs not read, it opens in the installation's, and the app
+// changes to theirs once its first state says it.
+async function languageFor(req: IncomingMessage, personId: string): Promise<Lang> {
+  try {
+    return languageOf(await postgresPeople?.languageOf(personId))
+  } catch (error) {
+    reportFailure(req, error)
+    return lang()
+  }
 }
 
 // The database failed while answering: said, never taken for a wrong key or a dead invite.
@@ -403,7 +416,7 @@ async function signedInHere(req: IncomingMessage): Promise<Here | undefined> {
   return found && !('removed' in found) && device !== undefined ? { device, name: found.name, personId: found.id } : undefined
 }
 
-const signInDoor = async (): Promise<SignInDoor> => ({ base: brand.base, brand: brand.page, company: await companyOffered(), emails: emails?.signIn, langOf: pageLang, me: signedInHere })
+const signInDoor = async (): Promise<SignInDoor> => ({ appLink: (code) => inviteLink(publicUrl, code), base: brand.base, brand: brand.page, company: await companyOffered(), emails: emails?.signIn, langOf: pageLang, me: signedInHere })
 const isIndex = (path: string): boolean => path === '/' || path === '/index.html'
 const opensPage = (req: IncomingMessage, url: URL): boolean =>
   req.method === 'GET' && isIndex(url.pathname) && (req.headers.accept ?? '').includes('text/html')
@@ -466,7 +479,7 @@ function atRunnerDoor(req: IncomingMessage, res: ServerResponse, url: URL): bool
     }
     return runner
   }
-  const door = { runnerOf, runners }
+  const door = { runnerOf, runners, server: publicUrl }
   answerRunner(door, req, res, url).catch(unavailable(req, res))
   return true
 }
@@ -548,22 +561,41 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
 // The invite's page, in the language asked (?lang=, the page's own switch) or the browser's, and nothing about
 // the team for a code that lets no one in now (counted as a guess: opening the page never spends a code).
 // An app asks for JSON (accept: application/json): whose Tucano it is, whom the invite is for, and what the page shows,
-// with what they come in as in the language it asked for.
+// with what they come in as in the language it asked for. `codeTo`: a code goes to that address, said in part, and
+// comes before the name (POST /sign-in, docs/adr/0013). `shared`: it goes to the one they type.
 async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL, ip: string): Promise<void> {
   const code = (url.searchParams.get('invite') ?? '').slice(0, 200)
   await seePeople()
   const info = await inviteInfo(code)
-  if (!info.role) doors.fail('join', ip)
   const picked = url.searchParams.get('lang')
+  // The link for several people asks for an email first. One that stopped is no guess: whoever holds it had it from here.
+  const shared = info.role ? undefined : await sharedInvite(code)
+  if (shared) {
+    if (wantsJson(req)) {
+      json(res, 200, { owner: ownerName, ...shared, shared: true, ...joinsAs(shared, picked) })
+    } else {
+      await linkPage({ door: await signInDoor(), ip, link: { code, own: false }, req, res }, picked)
+    }
+    return
+  }
+  if (!info.role) doors.fail('join', ip)
+  // One made for an address asks for the code sent there first, and only then for the name.
+  if (info.codeTo !== undefined && !wantsJson(req)) {
+    await linkPage({ door: await signInDoor(), ip, link: { code, own: true }, req, res }, picked)
+    return
+  }
   if (wantsJson(req)) {
-    // Only for an app that says its language: an older one would show another's words.
-    const joinsAs = info.role && isLang(picked) ? inLang(picked, () => roleLine(info, brand.page.name)) : undefined
-    return json(res, 200, { owner: ownerName, ...info, ...(joinsAs === undefined ? {} : { joinsAs }) })
+    return json(res, 200, { owner: ownerName, ...info, ...joinsAs(info, picked) })
   }
   const pick = pageLang(req, picked)
   const byCompany = await companyOffered()
   htmlPage(res, inLang(pick, () => invitePage({ code, lang: pick, info, owner: ownerName, brand: brand.page, appLink: inviteLink(publicUrl, code), company: byCompany })), info.role ? 200 : 410)
 }
+
+// Only for an app that says its language: an older one would show another's words.
+const joinsAs = (info: InviteInfo, picked: string | null): { joinsAs?: string } => (info.role && isLang(picked) ? { joinsAs: inLang(picked, () => roleLine(info, brand.page.name)) } : {})
+
+const sharedInvite = async (code: string): Promise<InviteInfo | undefined> => await postgresPeople?.sharedInviteInfo(code)
 
 const inviteInfo = async (code: string): Promise<InviteInfo> => (code ? ((await ask<InviteInfo>({ type: 'invite-info', code })) ?? {}) : {})
 
@@ -588,6 +620,18 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
     const info = await inviteInfo(fields.code)
     const byCompany = await companyOffered()
     htmlPage(res, inLang(pick, () => invitePage({ code: fields.code, lang: pick, info, owner: ownerName, brand: brand.page, appLink: inviteLink(publicUrl, fields.code), company: byCompany, error, name: fields.name, ...(fields.about !== undefined ? { about: fields.about } : {}) })), 400)
+  }
+  // An app from before these links asked for a code by email sends a name with the link's own. Nothing is spent, and it
+  // is no guess.
+  const { codeTo } = await inviteInfo(fields.code)
+  if (codeTo !== undefined || (await sharedInvite(fields.code))) {
+    if (app) {
+      json(res, 400, { error: inLang(pick, () => L('core.people.linkInOlderApp')) })
+      return
+    }
+    res.writeHead(303, { ...BASE_HEADERS, 'cache-control': 'no-store', location: `./?invite=${encodeURIComponent(fields.code)}&lang=${pick}` })
+    res.end()
+    return
   }
   if (!fields.name.trim()) {
     const error = inLang(pick, () => L('core.people.tellUsYourName'))
@@ -630,7 +674,7 @@ function signedIn(req: IncomingMessage, res: ServerResponse, url: URL, person: P
   }
   if (url.pathname === '/session' && req.method === 'GET') return json(res, 200, { person: { id: person.id, name: person.name, role: person.role } })
   if (postgresChat?.handles(url.pathname)) return postgresChat.handle(req, res, url, person, deviceIdOf(cookieKey(req)))
-  if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/tucano-web.js' || appFileAt(url.pathname))) return appPage(req, res, url)
+  if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/tucano-web.js' || appFileAt(url.pathname))) return appPage(req, res, url, person.id)
   notOnPostgresYet(req, res)
 }
 function answerPerson(req: IncomingMessage, res: ServerResponse, url: URL, person: Person): void {
@@ -642,18 +686,29 @@ function answerPerson(req: IncomingMessage, res: ServerResponse, url: URL, perso
 }
 
 // The app's page, the bridge it runs on (WEB) and the app's own files.
-function appPage(req: IncomingMessage, res: ServerResponse, url: URL): void {
-  // The page and its bridge go together, so no copy is kept: with none said, a proxy in front (Cloudflare) had browsers
-  // keep it for a day, and a new page ran on an old bridge.
+function appPage(req: IncomingMessage, res: ServerResponse, url: URL, personId: string): void {
+  // No copy of the page is kept. Its bridge has nothing of whoever asks and its address says what is in it, so the
+  // browser keeps that one for good, and a new page never runs on an old bridge.
   // Nor may anything on the way keep one that carries a key (changeFolderKey).
   const withKey = res.hasHeader('set-cookie') ? 'no-store' : undefined
-  if (url.pathname === '/tucano-web.js') return void res.writeHead(200, { ...BASE_HEADERS, 'content-type': TYPES['.js']!, 'cache-control': withKey ?? 'private, no-cache' }).end(WEB)
-  if (url.pathname === '/' || url.pathname === '/index.html') return void res.writeHead(200, { ...PAGE_HEADERS, 'content-type': TYPES['.html']!, 'cache-control': withKey ?? 'no-cache' }).end(index())
+  const asked = { acceptEncoding: req.headers['accept-encoding'], ifNoneMatch: req.headers['if-none-match'], version: url.searchParams.get('v') ?? undefined }
+  if (url.pathname === '/tucano-web.js') {
+    const out = BRIDGE.answer(asked)
+    return void res.writeHead(out.status, { ...BASE_HEADERS, ...out.headers, ...(withKey ? { 'cache-control': withKey } : {}) }).end(req.method === 'HEAD' ? undefined : out.body)
+  }
+  if (isIndex(url.pathname)) {
+    const show = async (): Promise<void> => {
+      const html = inLang(await languageFor(req, personId), index)
+      res.writeHead(200, { ...PAGE_HEADERS, 'content-type': TYPES['.html']!, 'cache-control': withKey ?? 'no-cache' }).end(html)
+    }
+    show().catch(unavailable(req, res))
+    return
+  }
   const name = decodedPath(url.pathname)
   const path = name === undefined ? '' : normalize(join(page, name))
   if (!path.startsWith(page + sep)) return void res.writeHead(404, BASE_HEADERS).end()
   // The app's own files: kept by the browser (for good, those whose address says what is in them) and sent compressed (src/server/app-files.ts).
-  const out = appFile(path, page, TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream', { acceptEncoding: req.headers['accept-encoding'], ifNoneMatch: req.headers['if-none-match'], version: url.searchParams.get('v') ?? undefined })
+  const out = appFile(path, page, TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream', asked)
   if (out.status === 404) return void res.writeHead(404, BASE_HEADERS).end('not found')
   res.writeHead(out.status, { ...BASE_HEADERS, ...out.headers }).end(req.method === 'HEAD' ? undefined : out.body)
 }
@@ -663,13 +718,18 @@ function appPage(req: IncomingMessage, res: ServerResponse, url: URL): void {
 const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   window.__TUCANO_WEB__ = true
   window.__TUCANO_ACCOUNT__ = false
-  // The opening screen, still the server's own before the app's script runs: past a while, it says so.
-  setTimeout(() => {
+  // The opening screen, still the server's own before the app's script runs: past eight seconds from the page's start,
+  // it says that it's slow. On a slow network this script comes later than that, with the screen not in the page yet,
+  // and waits for the page to be read. DOMContentLoaded would be too late: it waits for the app's script.
+  const saySlow = () => {
     const wait = document.querySelector('.boot-wait')
     if (wait) wait.classList.add('is-slow')
-  }, ${BOOT_SLOW_MS})
+    else if (document.readyState === 'loading') document.addEventListener('readystatechange', saySlow, { once: true })
+  }
+  setTimeout(saySlow, Math.max(0, ${BOOT_SLOW_MS} - performance.now()))
   ${ACCESS_SHIM}
   ${RELOAD_SHIM}
+  access.unread = true
   let client = null
   // The conversation open on this page, told to the server once the line is up (and on each change),
   // so what arrives there is read already, as on the desktop. Out of sight (another tab, a locked phone)
@@ -685,10 +745,13 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // Starting fresh is how this page reconnects, once the server answers (reloader). What's typed in
   // the message field is kept first (App.tsx listens), so a reload on its own never costs a draft.
   // Once: the old line is closed first, so a slow reload doesn't keep two streams pulling at once.
+  // Until the app has its port, nothing of the line reached it: only the line starts over then, and what has come down
+  // of the app isn't thrown away. The app asks for the page itself (true).
   let stream = null
   let restarting = false
-  const restart = () => {
+  const restart = (page) => {
     if (access.gone || restarting) return
+    if (!given && page !== true) return connect()
     restarting = true
     if (stream) stream.close()
     window.dispatchEvent(new Event('tucano:reloading'))
@@ -699,7 +762,6 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // has arrived, its beats wait behind it on the same line, and a slow network can take minutes to
   // bring it: reloading then would only start it over, so the page waits five.
   let heard = Date.now()
-  let firstAsk = null
   let loaded = false
   // The first state's request was taken, and the beats heard since. The beats leave after it on the same
   // line, so the third one (50 s later on the server's clock) arriving first means it was lost: start over.
@@ -707,18 +769,17 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // Starting over because the first state didn't come: a little later each time in a row (1 s, 2 s, 4 s…
   // up to 30 s), counted across the reloads, so a proxy that keeps refusing the request (a 429, a 502
   // only there) doesn't reload the page in a tight loop. Forgotten once a state arrives.
-  // Once per page, and not at all if the state arrives during the wait: the page is fine then.
+  // Once per line, and not at all if the state arrives during the wait: the page is fine then.
   const TRIES = 'tucano:first-state-tries'
-  let startingOver = false
+  let startingOver = null
   const startOver = () => {
-    if (startingOver) return
-    startingOver = true
+    if (startingOver !== null) return
     let n = 0
     try {
       n = Number(sessionStorage.getItem(TRIES)) || 0
       sessionStorage.setItem(TRIES, String(n + 1))
     } catch {}
-    setTimeout(() => !loaded && restart(), Math.min(1000 * 2 ** n, 30000))
+    startingOver = setTimeout(() => !loaded && restart(), Math.min(1000 * 2 ** n, 30000))
   }
   let beatsSince = 0
   const stale = () => client && Date.now() - heard > (loaded ? 60_000 : 300_000)
@@ -742,9 +803,76 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     refusals = 0
     if (waitingRetry !== null) retry()
   }
-  // One for the page, however many lines it asks for: its port is handed over once, at the first hello.
+  // One for the page, however many lines it asks for: its port is handed over once, when the app asks for it and a line
+  // is up that isn't about to give its place to another.
   const ch = new MessageChannel()
+  let wanted = false
+  let given = false
+  // The line broke and hasn't said hello again. It may be that the person signed out in another tab, and the browser
+  // only finds out when it tries again, seconds later: until then, nothing that waits here is for the app.
+  let down = false
+  const give = () => {
+    if (!wanted || given || down || client === null || startingOver !== null || access.gone) return
+    given = true
+    window.postMessage('core:port', '*', [ch.port1])
+  }
+  // The page asks for the line as this script runs, and for the state as soon as the line is up, while the app is still
+  // being read. What comes waits here until the app asks for its state, the first thing it does: the state answers that,
+  // once, and what came behind it follows in order. EARLY is the number of the page's own request, which no call of the
+  // app's has: they count from 1 (src/renderer/src/rpc.ts).
+  const EARLY = 0
+  let appAsk = null
+  let kept = []
+  const toApp = (m) => {
+    if (appAsk === null) kept.push(m)
+    else ch.port2.postMessage(m && m.id === EARLY ? { ...m, id: appAsk } : m)
+  }
+  ch.port2.onmessage = (m) => {
+    if (appAsk !== null || !m.data || m.data.method !== 'snapshot') return ask(m.data)
+    appAsk = m.data.id
+    // Signed out with this on its way: what waited here is no longer for this page.
+    if (access.gone) kept = []
+    kept.splice(0).forEach((held) => toApp(held))
+  }
+  const ask = (call) => {
+    const { id } = call
+    // The first state: the app has nothing to show until it comes. Its request is small and taken at
+    // once, so one that hangs (a dead connection after a sleep) or fails for a moment (the server
+    // restarting: 5xx, 408, 429) starts over, rather than leaving the page blank until someone
+    // reloads it by hand. So does one whose line the server doesn't know (410): this browser's key was changed as the
+    // line opened (src/server/folder-key.ts). A refusal that starting over can't change (400, 403: a proxy that blocks
+    // the request) doesn't: it would only loop.
+    // The server may have taken the request that failed for the page (only its answer was lost, or a proxy
+    // answered in its place), and the state still comes on the line. So the app isn't told: it would give up on
+    // it, and the state that comes during the wait to start over would open nothing.
+    const first = !loaded && id === EARLY
+    const passing = (status) => status === 0 || status === 408 || status === 410 || status === 429 || status >= 500
+    const fail = (status) => (first && !loaded && passing(status) ? startOver() : toApp({ id, transport: status }))
+    const body = JSON.stringify(call)
+    if (body.length > 64 * 1024 * 1024 || new Blob([body]).size > 64 * 1024 * 1024) return fail(413)
+    // The line it goes for: once another took its place, what is said of this one is no news.
+    const line = client
+    fetch('./rpc?c=' + encodeURIComponent(line), { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(first ? 20000 : 120000) }).then((r) => {
+      if (line !== client) return
+      if (!r.ok) fail(r.status)
+      if (access.answer(r.status)) return stream.close()
+      if (r.status === 410 && given) restart()
+      else if (first && r.ok) (firstTaken = true), (beatsSince = 0)
+    }, () => line === client && fail(0))
+  }
+  // Another line: what the one before it brought goes, and its state is asked for again.
+  const fresh = () => {
+    client = null
+    kept = []
+    loaded = false
+    firstTaken = false
+    beatsSince = 0
+    clearTimeout(startingOver)
+    startingOver = null
+  }
   const connect = () => {
+    if (stream) stream.close()
+    fresh()
     const es = new EventSource('./events')
     stream = es
     let opened = false
@@ -761,18 +889,26 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     })
     es.addEventListener('hello', (e) => {
       heard = Date.now()
-      if (opened) return restart() // a new connection after a drop: start fresh
+      if (opened && given) return restart() // a new connection after a drop: start fresh
+      if (opened) fresh()
       opened = true
+      down = false
       client = e.data
-      window.postMessage('core:port', '*', [ch.port1])
+      give()
+      ask({ id: EARLY, method: 'snapshot' })
       if (looking) tellViewing()
     })
     // A proxy can permanently close EventSource during a restart. Check
     // access first, then use the existing backoff until the server answers.
     es.onerror = () => {
+      if (es === stream) {
+        down = true
+        if (appAsk === null) kept = []
+      }
       if (es.readyState !== 2 || restarting) return
       void access.check().then((gone) => {
         if (gone) es.close()
+        else if (es !== stream) return // another line took its place meanwhile
         else if (loaded) restart()
         else if (opened) startOver()
         else waitingRetry = setTimeout(retry, (Math.min(1000 * 2 ** refusals++, 30000) * (1 + Math.random())) / 2)
@@ -782,40 +918,20 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       heard = Date.now()
       const m = JSON.parse(e.data)
       if (m && m.notify) return notify(m.notify)
-      if (!loaded && m && firstAsk !== null && m.id === firstAsk) {
+      if (!loaded && m && m.id === EARLY) {
         // The server failed to read the first state, and may read it next time (its database was restarting). No state
-        // came, so the page starts over, and the app isn't told, as when its request fails for a moment (below). A
+        // came, so the page starts over, and the app isn't told, as when its request fails for a moment (ask). A
         // refusal comes without the mark: the app is told, and the page stays, for reloading can't change it.
         if (m.passing === true) return startOver()
+        clearTimeout(startingOver)
+        startingOver = null
         loaded = true
         try {
           sessionStorage.removeItem(TRIES)
         } catch {}
+        give()
       }
-      ch.port2.postMessage(m)
-    }
-    ch.port2.onmessage = (m) => {
-      if (firstAsk === null && m.data && m.data.method === 'snapshot') firstAsk = m.data.id
-      const { id } = m.data
-      // The first state: the app has nothing to show until it comes. Its request is small and taken at
-      // once, so one that hangs (a dead connection after a sleep) or fails for a moment (the server
-      // restarting: 5xx, 408, 429) starts the page over, rather than leaving it blank until someone
-      // reloads it by hand. A refusal that reloading can't change (400, 403: a proxy that blocks the
-      // request) doesn't: starting over would only loop.
-      // The server may have taken the request that failed for the page (only its answer was lost, or a proxy
-      // answered in its place), and the state still comes on the line. So the app isn't told: it would give up on
-      // it, and the state that comes during the wait to start over would open nothing.
-      const first = !loaded && id === firstAsk
-      const passing = (status) => status === 0 || status === 408 || status === 429 || status >= 500
-      const fail = (status) => (first && !loaded && passing(status) ? startOver() : ch.port2.postMessage({ id, transport: status }))
-      const body = JSON.stringify(m.data)
-      if (body.length > 64 * 1024 * 1024 || new Blob([body]).size > 64 * 1024 * 1024) return fail(413)
-      fetch('./rpc?c=' + encodeURIComponent(client), { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(first ? 20000 : 120000) }).then((r) => {
-        if (!r.ok) fail(r.status)
-        if (access.answer(r.status)) return es.close()
-        if (r.status === 410) restart()
-        else if (first && r.ok) (firstTaken = true), (beatsSince = 0)
-      }, () => fail(0))
+      toApp(m)
     }
   }
   // A notification of the system, as the desktop app shows, unless the person is reading that
@@ -933,10 +1049,14 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       choose.focus()
     })
   window.tucano = {
-    connect,
+    connect: () => {
+      wanted = true
+      access.unread = false
+      give()
+    },
     isSignedOut: () => access.gone,
     // Asked for again while it waits: the server is asked at once.
-    reload: () => (restarting ? reloader.nudge() : restart()),
+    reload: () => (restarting ? reloader.nudge() : restart(true)),
     pickFolder: (o) => pickFolder(o),
     // A file from this computer up to the server; where it landed there.
     upload: (file, purpose) =>
@@ -951,6 +1071,8 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     },
     notifyState,
     testNotify,
+    // What this page and its history of versions came with, whatever the version of the app around them.
+    serverVersion: ${JSON.stringify(version)},
     // In the desktop app, the app's own updates (its page is what's on screen, so it is the one to
     // say a version is ready); in a browser, the server's version, which updates on the server.
     updateState: async () => (desktop && desktop.updateState && (await desktop.updateState())) || { version: ${JSON.stringify(version)}, status: 'off' },
@@ -965,10 +1087,11 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       ? { list: () => desktop.places(), onChanged: (cb) => desktop.onPlaces(cb), go: (p) => desktop.go(p), own: (on) => desktop.own(on), os: desktop.os, face: desktop.face ? (face) => desktop.face(face) : undefined }
       : undefined
   }
+  connect()
 })()
 `
-// In its address, so a copy kept from before is never the one a newer page asks for.
-const WEB_VERSION = createHash('sha256').update(WEB).digest('hex').slice(0, 16)
+// Its version goes in its address, so a copy kept from before is never the one a newer page asks for.
+const BRIDGE = ownText(WEB, TYPES['.js']!)
 
 try {
   // One server per installation's database (instance-lock.ts): taken before anything migrates, recovers or
@@ -986,7 +1109,7 @@ try {
   // Before anyone can be taken out of a channel: no registry, no chat.
   const registry = await claimRevocations(database, key, revocations)
   // Someone who joins is news to every open page: its people list says their name.
-  postgresPeople = new PostgresPeople(pool, { notify: () => postgresChat?.peopleChanged() })
+  postgresPeople = new PostgresPeople(pool, { emailCodes: mail !== undefined, notify: () => postgresChat?.peopleChanged() })
   await postgresPeople.ensureFirstChannel()
   // The registry keeps its original identity. Only the sidebar follows a renamed brand.
   const workspaceName = process.env['TUCANO_INSTALLATION_NAME']?.trim() || product
@@ -1019,7 +1142,7 @@ try {
   // The key agents search the web with never goes to an origin of the company's own network: `internal` is for connectors.
   const search = new PostgresWebSearch(pool, { fetch: remoteFetch(), sealer: sealer(key, database.installation.id, 'web search v1') })
   const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
-  computers = new PostgresComputers(pool, { runners, server: publicUrl })
+  computers = new PostgresComputers(pool, { network: reachesInternet(process.env), runners, server: publicUrl })
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, agents: { service, connectors, computers, search } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
@@ -1067,7 +1190,7 @@ try {
     })
     serveMyEmail(postgresChat, emails.mine, product)
   }
-  servePeople(postgresChat, pool, pairing, service.accounts, emails?.invites)
+  servePeople(postgresChat, pool, pairing, service.accounts, emails)
   company = new PostgresCompanySignIn(pool, {
     callback: `${publicUrl}${COMPANY_CALLBACK}`,
     people: postgresPeople,

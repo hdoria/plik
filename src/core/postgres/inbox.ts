@@ -13,7 +13,8 @@ import { drizzleOn } from './drizzle'
 import { noticesFor } from './notices-to-read'
 import { sees } from './opening'
 import { agentQuestions, agentReplies, agents, conversationPeople, conversations, invites, messages, people, toolApprovals } from './schema'
-import { foldersOf, proposalOfRow } from './tool-approvals'
+import type { Carriers } from './proposal-approval'
+import { foldersOf, heldBack, proposalOfRow } from './tool-approvals'
 import { transaction } from './transaction'
 
 const recentJoin = (issuer: string, now: number) => and(
@@ -32,7 +33,8 @@ export async function dismissJoinedNotice(pool: Pool, issuer: string, joiner: st
   })
 }
 
-export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitingFor' | 'datesFor'>, id: string, now = Date.now()): Promise<Inbox> {
+// `by`: what an approval may need to run (ToolApprovals.carriers).
+export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitingFor' | 'datesFor'>, id: string, now = Date.now(), by: Carriers = {}): Promise<Inbox> {
   const result = await transaction(pool, async (c) => {
     const me = await presentPerson(c, id) ?? refuseAgent('not-allowed')
     const admin = me.role === 'owner' || me.role === 'admin'
@@ -85,11 +87,12 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
         ...(q.decisions ? { decisions: q.decisions, answers: q.answers ?? [] } : {})
       })
     }
-    const folders = await foldersOf(c, id, proposals)
-    for (const p of proposals) {
-      const row = visible.get(p.replyId)
-      if (!row || row.conversationId !== p.conversationId || row.agentId !== p.agentId) continue
-      ;(inbox.toolProposals ??= []).push({ agentId: p.agentId, conversationId: p.conversationId, ...(row.answerId === null ? {} : { messageId: row.answerId }), proposal: proposalOfRow(p, now, folders) })
+    const shown = proposals.filter((p) => visible.get(p.replyId)?.conversationId === p.conversationId && visible.get(p.replyId)?.agentId === p.agentId)
+    const folders = await foldersOf(c, id, shown)
+    const held = await heldBack(c, id, shown, now, by)
+    for (const p of shown) {
+      const answerId = visible.get(p.replyId)?.answerId ?? null
+      ;(inbox.toolProposals ??= []).push({ agentId: p.agentId, conversationId: p.conversationId, ...(answerId === null ? {} : { messageId: answerId }), proposal: proposalOfRow(p, now, folders), ...(held.has(p.id) ? { approvalUnavailable: true } : {}) })
     }
     return { inbox, admin }
   }, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { InviteDesk } from '../InviteDesk'
+import { aboutEmail, InviteDesk, refused } from '../InviteDesk'
 import { InviteDraft, InviteRights, InviteTeam } from '../Invites'
+import { Link } from '../Link'
 import { Agent, type JSON } from '../Models'
 
 const code = 'AbCdEfGhIjKlMnOpQrStUv'
@@ -12,6 +13,8 @@ const row = (id: string): Record<string, JSON> => ({ id, role: 'member', name: '
 /** What the Store throws (Refusal): the server's no, or no answer at all. */
 const no = (offline: boolean, code: string | null = null) => Object.assign(new Error('não'), { offline, code })
 const notFound = () => no(false, 'not-found')
+/** An answer that never came, and a server that failed on the way: neither says what was done. */
+const DOUBTS = [['no answer', no(true)], ['a server that failed', no(false, 'failed')]] as const
 
 /** A server whose answers wait until the test gives them. */
 class Server {
@@ -42,6 +45,20 @@ async function opened(...ids: string[]) {
 const at = (desk: InviteDesk, id: string) => desk.list!.find((i) => i.id === id)!
 
 afterEach(() => vi.restoreAllMocks())
+
+test.each([
+  ['explained by its code', no(false, 'limit'), true],
+  ['from a server that sends no code', no(false), true],
+  ['of the line itself', new Link.Failure.Refused('não', 'limit'), true],
+  ['of the line itself, with no code', new Link.Failure.Refused('não'), true],
+  ['that is a failure of the server', no(false, 'failed'), false],
+  ['that is a failure of the server, from the line itself', new Link.Failure.Refused('não', 'failed'), false],
+  ['that never came', no(true), false],
+  ['that never came, from the line itself', new Link.Failure.Timeout(), false],
+  ['this app cannot read', new Error('no link'), false],
+])('an answer %s: whether surely nothing was done', (_, answer, surely) => {
+  expect(refused(answer)).toBe(surely)
+})
 
 /** Making, renewing and taking back invites, and the list of the ones open. */
 describe('InviteDeskTests', () => {
@@ -76,6 +93,26 @@ describe('InviteDeskTests', () => {
     expect(server.asked).toEqual([])
   })
 
+  test('where the server sends email, nothing goes up without an address, and its no about one is known', async () => {
+    const server = new Server()
+    const desk = new InviteDesk(server, origin)
+    const asks = { ...here, asksEmail: true }
+    for (const email of ['', '  ']) {
+      const draft = new InviteDraft({ name: 'Lia', email })
+      expect(desk.blocked(draft, owner, owner, asks)).toBe('email')
+      expect(await desk.make(draft, owner, owner, asks)).toBeNull()
+    }
+    expect(server.asked).toEqual([])
+    const draft = new InviteDraft({ email: ' lia@example.com ' })
+    expect(desk.blocked(draft, owner, owner, asks)).toBeNull()
+    const making = desk.make(draft, owner, owner, asks)
+    expect(server.last('invitePerson').params).toMatchObject({ email: 'lia@example.com' })
+    const taken = no(false, 'email-taken')
+    server.last('invitePerson').fail(taken)
+    await expect(making).rejects.toThrow('não')
+    expect([aboutEmail(taken), aboutEmail(no(false, 'limit')), aboutEmail(no(true))]).toEqual([true, false, false])
+  })
+
   test("the server's no lets the person try again", async () => {
     const server = new Server()
     const desk = new InviteDesk(server, origin)
@@ -87,9 +124,9 @@ describe('InviteDeskTests', () => {
     expect(server.methods).toEqual(['invitePerson', 'invitePerson'])
   })
 
-  test.each([
-    ['no answer', (s: Server) => s.last('invitePerson').fail(no(true))],
-    ['an answer that cannot be read', (s: Server) => s.last('invitePerson').ok({ id: 'h9' })],
+  test.each<[string, (s: Server) => void]>([
+    ...DOUBTS.map(([what, why]): [string, (s: Server) => void] => [what, (s) => s.last('invitePerson').fail(why)]),
+    ['an answer that cannot be read', (s) => s.last('invitePerson').ok({ id: 'h9' })],
   ])('after %s the invite may be there: the list first, and the person says to go on', async (_, answer) => {
     const server = new Server()
     const desk = new InviteDesk(server, origin)
@@ -147,12 +184,12 @@ describe('InviteDeskTests', () => {
     expect(server.last('revokeInvite').params).toEqual({ id: 'A2' })
   })
 
-  test('a renewal with no answer holds the invite until a list from after it', async () => {
+  test.each(DOUBTS)('a renewal with %s holds the invite until a list from after it', async (_, why) => {
     const { server, desk } = await opened('A')
     const early = desk.read() // asked before the answer is lost
     const before = server.last('openInvites')
     const renewing = desk.renew(at(desk, 'A'))
-    server.last('renewInvite').fail(no(true))
+    server.last('renewInvite').fail(why)
     await expect(renewing).rejects.toThrow('não')
     before.ok([row('A')])
     await settled()
@@ -252,7 +289,7 @@ describe('InviteDeskTests', () => {
     expect(server.methods).toEqual(['openInvites', 'openInvites', 'revokeInvite', 'openInvites'])
   })
 
-  test.each([
+  describe.each(DOUBTS)('after %s', (_why, lost) => test.each([
     ['the list', async (server: Server) => server.last('openInvites').ok([])],
     [
       "the server's no",
@@ -264,19 +301,19 @@ describe('InviteDeskTests', () => {
         server.last('openInvites').ok([])
       },
     ],
-  ])('cancelled again after a lost answer, and closed by %s: it is closed, and no one says that nothing was cancelled', async (_, closed) => {
+  ])('cancelled again, and closed by %s: it is closed, and no one says that nothing was cancelled', async (_, closed) => {
     const { server, desk } = await opened('A')
     const first = desk.revoke(at(desk, 'A'))
     server.last('openInvites').ok([row('A')])
     await settled()
-    server.last('revokeInvite').fail(no(true))
+    server.last('revokeInvite').fail(lost)
     await expect(first).rejects.toThrow('não')
     server.last('openInvites').ok([row('A')]) // the server hadn't got to it yet
     await settled()
     const again = desk.revoke(at(desk, 'A'))
     await closed(server)
     expect(await again).toBe('closed')
-  })
+  }))
 
   test('without the list nothing is taken back, and the person hears why', async () => {
     const { server, desk } = await opened('A')
@@ -439,14 +476,14 @@ describe('InviteDeskTests', () => {
     expect(server.methods).toEqual(['openInvites', 'openInvites'])
   })
 
-  test('offline the last list stays; refused, it goes', async () => {
+  test.each(DOUBTS)('with %s the last list stays; refused, it goes', async (_, why) => {
     const { server, desk } = await opened('A')
     let reading = desk.read()
-    server.last('openInvites').fail(no(true))
+    server.last('openInvites').fail(why)
     await reading
     expect([desk.list?.length, desk.lost]).toEqual([1, true])
     reading = desk.read()
-    server.last('openInvites').fail(no(false))
+    server.last('openInvites').fail(no(false, 'not-allowed'))
     await reading
     expect([desk.list, desk.lost]).toEqual([null, true])
   })

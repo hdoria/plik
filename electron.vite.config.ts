@@ -3,6 +3,7 @@ import { defineConfig } from 'electron-vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { desktopApp } from './config/desktop-app'
+import { pageLanguages } from './scripts/standard/page-languages'
 import { PRODUCT } from './src/shared/product'
 
 // Each bundle carries the catalog messages of its own code (locales/, ids grouped by where they
@@ -17,6 +18,9 @@ const catalogPart = (groups: string[]): Plugin => ({
     return { code: JSON.stringify(Object.fromEntries(Object.entries(all).filter(([k]) => groups.includes(k.slice(0, k.indexOf('.')))))), map: null }
   }
 })
+
+// What the window carries: its built page, one language at a time (scripts/standard/page-languages.ts).
+const PAGE_GROUPS = ['ui', 'shared']
 
 // The page's first title, before the app runs: the product's name (config/product.json). A server
 // puts its own brand's over it (src/server/brand.ts brandIndex).
@@ -79,7 +83,7 @@ export default defineConfig({
     }
   },
   renderer: {
-    plugins: [catalogPart(['ui', 'shared']), react(), productTitle()],
+    plugins: [catalogPart(PAGE_GROUPS), pageLanguages(PAGE_GROUPS), react(), productTitle()],
     build: { minify: true }
   }
 })

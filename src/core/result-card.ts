@@ -1,6 +1,7 @@
 // What an agent hands over, as a person reads it: a result card (deliver_result) at the end of the
 // work, and on an approval, what it checked and where it got that from (two more fields next to
 // _motivo). Both are the agent's words, kept short and plain, and only shown: nothing here runs.
+import { cut } from '../shared/cut'
 import { L } from '../shared/lang'
 import type { ApprovalSource, ResultCard } from '../shared/types'
 import type { ToolDef } from './gateway'
@@ -48,7 +49,7 @@ export const DELIVER_RESULT: ToolDef = {
   }
 }
 
-const clip = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max).trim() : '')
+const clip = (v: unknown, max: number): string => (typeof v === 'string' ? cut(v.replace(/\s+/g, ' ').trim(), max).text.trim() : '')
 
 // What deliver_result sent, as kept: text cut short, empty lines left out, at most what the card holds.
 export function parseResult(args: Record<string, unknown>): ResultCard | { error: string } {
@@ -113,7 +114,7 @@ function cleanLink(v: unknown): string | undefined {
 
 // What an approval keeps of the two fields: the note cut short, sources with a name, at most five.
 export function approvalContext(args: Record<string, unknown>): { checked?: string; sources?: ApprovalSource[] } {
-  const checked = typeof args[CHECKED_PARAM] === 'string' ? (args[CHECKED_PARAM] as string).trim().slice(0, CHECKED_MAX).trim() : ''
+  const checked = typeof args[CHECKED_PARAM] === 'string' ? cut((args[CHECKED_PARAM] as string).trim(), CHECKED_MAX).text.trim() : ''
   const raw = Array.isArray(args[SOURCES_PARAM]) ? (args[SOURCES_PARAM] as unknown[]) : []
   const sources = raw
     .flatMap((s): ApprovalSource[] => {

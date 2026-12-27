@@ -568,7 +568,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           of: string,
           change: (was: PhoneAgentFields) => PhoneAgentFields
         ): Promise<void> => {
-          const was = app.agentFields(app.Agent.decode(await seen(of)), []);
+          const was = app.agentFields(app.Agent.decode(await seen(of)));
           const params = app.changes(of, was, change(was));
           await phone.link.call("updateAgent", params ?? {});
         };

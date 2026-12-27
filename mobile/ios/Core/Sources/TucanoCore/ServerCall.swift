@@ -17,10 +17,9 @@ extension Link {
 
 // messages
 extension ServerCall {
-    public static func sendMessage(_ text: String, to conversationId: String, thread: String?) -> Self {
-        var p: [String: JSON] = ["conversationId": .string(conversationId), "text": .string(text)]
-        if let thread { p["threadId"] = .string(thread) }
-        return ServerCall("sendMessage", p)
+    /// `id`: the message's own. Asked again with it, the server writes the message once.
+    public static func sendMessage(_ text: String, to conversationId: String, id: String) -> Self {
+        ServerCall("sendMessage", ["conversationId": .string(conversationId), "text": .string(text), "clientId": .string(id)])
     }
     /// One that was waiting, with its files.
     public static func sendMessage(_ waiting: PendingSend) -> Self { ServerCall("sendMessage", waiting.params) }
@@ -42,6 +41,13 @@ extension ServerCall {
     /// The agents in it, all of them.
     public static func setChannelMembers(_ id: String, _ agents: [String]) -> Self {
         ServerCall("setChannelMembers", ["id": .string(id), "agentIds": .array(agents.map(JSON.string))])
+    }
+    /// Only who comes in and who goes out: whoever else is in it is not said.
+    public static func changeChannelMembers(_ id: String, _ choice: Choice) -> Self {
+        var p: [String: JSON] = ["id": .string(id)]
+        if !choice.add.isEmpty { p["add"] = .array(choice.add.map(JSON.string)) }
+        if !choice.remove.isEmpty { p["remove"] = .array(choice.remove.map(JSON.string)) }
+        return ServerCall("setChannelMembers", p)
     }
     public static func deleteConversation(_ id: String) -> Self { ServerCall("deleteConversation", ["id": .string(id)]) }
     public static func channelSummary(_ conversationId: String) -> Self { ServerCall("channelSummary", ["conversationId": .string(conversationId)]) }

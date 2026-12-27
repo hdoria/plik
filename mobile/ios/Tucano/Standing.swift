@@ -9,6 +9,10 @@ extension View {
 }
 
 extension Standing {
-    /// Whether a tap now was meant for what is on screen.
-    var takes: Bool { takes(at: ProcessInfo.processInfo.systemUptime) }
+    /// Whether a tap now was meant for what is on screen; one that was not is said to have done nothing.
+    @MainActor func takes(_ store: Store) -> Bool {
+        if takes(at: ProcessInfo.processInfo.systemUptime) { return true }
+        store.tell(String(localized: "Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo."), well: false, lost: true)
+        return false
+    }
 }

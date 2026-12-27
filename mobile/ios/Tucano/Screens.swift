@@ -731,7 +731,7 @@ struct RoutinesScreen: View {
     @State private var adding = false
     var body: some View {
         List {
-            if store.saysPaused { PausedNow().listRowBackground(Color.clear).listRowSeparator(.hidden) }
+            if let off = store.agentsOff { PausedNow(off: off).listRowBackground(Color.clear).listRowSeparator(.hidden) }
             ForEach(store.routines.sorted { $0.name < $1.name }) { r in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -762,14 +762,17 @@ struct RoutinesScreen: View {
                             let on = r.watchers.contains(you)
                             Button(on ? "Avisando você" : "Me avise", systemImage: on ? "bell.fill" : "bell") { Task { await store.watch(r, !on) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(on ? Theme.accent : Theme.text2)
                         }
-                        if store.canEdit(r) {
-                            Button("Rodar agora", systemImage: "play.fill") { Task { await store.run(r) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(Theme.accent)
+                        if store.runs(r) {
+                            Button("Rodar agora", systemImage: "play.fill") { Task { await store.run(r) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(Theme.accent).disabled(store.isAsking(r))
                         }
                     }
                 }
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
-                .onTapGesture { if store.opens(r) { editing = r } }
+                .onTapGesture {
+                    guard !store.isAsking(r) else { return } // a tap on a button that is off lands here
+                    if store.opens(r) { editing = r }
+                }
                 .listRowBackground(Theme.panel)
             }
             if store.routines.isEmpty {
@@ -777,7 +780,7 @@ struct RoutinesScreen: View {
             }
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
-        .announces(store.saysPaused ? PausedNow.words : nil)
+        .announces(store.agentsOff?.words)
         .navigationTitle("Rotinas")
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("Nova", systemImage: "plus") { adding = true } } }
         .sheet(item: $editing) { OpenRoutine(routine: $0) }
@@ -785,7 +788,7 @@ struct RoutinesScreen: View {
     }
 }
 
-/// What agents propose and waits for a yes, how the others ended, then every approval, decided or not.
+/// What agents propose and waits for a yes, then how the others this phone has seen ended, the newest first.
 struct ApprovalsScreen: View {
     @Environment(Store.self) private var store
     var body: some View {
@@ -795,24 +798,10 @@ struct ApprovalsScreen: View {
             ForEach(proposals) { r in
                 Section { ProposalView(reply: r, among: among).padding(.vertical, 6).listRowBackground(Theme.panel) }
             }
-            ForEach(store.approvals.sorted { $0.createdAt > $1.createdAt }) { a in
-                HStack(spacing: 12) {
-                    AgentFace(agent: store.agent(a.agentId), size: 30)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(a.toolWords) · \(a.connectorName)").font(.subheadline.weight(.medium)).lineLimit(1)
-                        Text(a.outcome ?? a.why).font(.caption).foregroundStyle(Theme.text3).lineLimit(2)
-                    }
-                    Spacer()
-                    Pill(text: label(a.state), color: a.state == "approved" ? Theme.good : a.state == "pending" ? Theme.accent : Theme.text2)
-                }
-                .listRowBackground(Theme.panel)
-            }
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
         .navigationTitle("Aprovações")
     }
-
-    private func label(_ s: String) -> String { ["approved": String(localized: "aprovada"), "refused": String(localized: "recusada"), "pending": String(localized: "esperando"), "expired": String(localized: "venceu")][s] ?? s }
 }
 
 /// Where a tap goes, inside a tab.

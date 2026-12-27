@@ -6,11 +6,8 @@ import { describe, expect, it } from "vitest";
 
 import type { Asked } from "../src/core/postgres/agent-access";
 import type { KnowledgeRead } from "../src/core/postgres/agent-knowledge";
-import {
-  heldAfter,
-  offeredTools,
-  proposalOfRow,
-} from "../src/core/postgres/tool-approvals";
+import { offeredTools } from "../src/core/postgres/offered-tools";
+import { heldAfter, proposalOfRow } from "../src/core/postgres/tool-approvals";
 import { MAX_DOC_NAME } from "../src/shared/docs";
 import {
   documentRefusal,

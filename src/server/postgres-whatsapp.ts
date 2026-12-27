@@ -23,7 +23,7 @@ function checked<M extends Method>(method: M, params: unknown): Params<M> {
   const error = paramsError(method, params) ?? limitError(method, params)
   if (error) throw new Refusal(error)
   if (method !== 'whatsappState' && method !== 'whatsappAdd' && !(params as { revision?: string }).revision) {
-    throw new Refusal(L('shared.whatsapp.changed'))
+    throw new Refusal(L('shared.whatsapp.changed'), 'changed')
   }
   return params as Params<M>
 }
@@ -208,8 +208,13 @@ export class PostgresWhatsApp {
             await link.stop()
           }
         }
-      } catch {
+      } catch (error) {
         this.changed()
+        // Changed while the session opened, before anything was cleared. Only this refusal is told:
+        // a device's failure, or a role lost meanwhile, says just that it didn't work.
+        if (error instanceof Refusal && error.code === 'changed') {
+          throw error
+        }
         throw unavailable()
       }
       // The phone is gone even if the actor lost their role while we waited.

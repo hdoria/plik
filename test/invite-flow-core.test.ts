@@ -4,7 +4,7 @@
 // each other; the time-bound parts (a week, two weeks) run on a database of their own at the end.
 import { rmSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { Agent, Conversation, Inbox, Invite, InviteInfo, Message, Person, Settings } from '../src/shared/types'
+import type { Agent, Conversation, Inbox, Invite, InviteInfo, Message, Person, Settings, Task } from '../src/shared/types'
 import type { CoreEvent } from '../src/shared/rpc'
 import { Db } from '../src/core/db'
 import { hashSecret, INVITE_DAYS, JOINED_NOTICE_DAYS, People } from '../src/core/people'
@@ -254,4 +254,13 @@ it('carries verified emails through the core and keeps them out of other members
   await bruno.call('updateSettings', { patch: { emailReminderAt } })
   expect((await snap(bruno)).settings.emailReminderAt).toBe(emailReminderAt)
   expect((await snap(ana)).settings.emailReminderAt).toBeUndefined()
+})
+
+describe('a long task', () => {
+  it('is kept with no half of an emoji where its title and its notes are cut', async () => {
+    const [title, notes] = [300, 8000].map((most) => [most - 2, most - 1, most].map((n) => `${'x'.repeat(n)}😀 and more`))
+    const tasks = await Promise.all([0, 1, 2].map(async (i) => await ana.call<Task>('saveTask', { task: { title: title![i], notes: notes![i] } })))
+    expect(tasks.map((t) => t.title)).toStrictEqual([`${'x'.repeat(298)}😀`, 'x'.repeat(299), 'x'.repeat(300)])
+    expect(tasks.map((t) => t.notes)).toStrictEqual([`${'x'.repeat(7998)}😀`, 'x'.repeat(7999), 'x'.repeat(8000)])
+  })
 })

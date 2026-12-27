@@ -11,7 +11,7 @@ The server asks for consent before catalogue suggestions and before answering a 
 | Method | What it does on PostgreSQL |
 | --- | --- |
 | `docs()` | The caller's personal folders and the team folders they see, with every file in them, the trashed ones included, and `can` (`view` or `edit`) per folder. Makes their personal folder the first time they look. |
-| `docFolderSave` | Makes a folder, or renames, describes, moves or shares one (below). |
+| `docFolderSave` | Makes a folder, or renames, describes, moves or shares one (below). What a change leaves out stays as it is. |
 | `docFolderRemove` | Removes a folder when nothing is left in it. |
 | `docAdd` | Keeps a file in a folder the caller may change. |
 | `docSaveArtifact` | Copies a chat attachment, sent by a person or [made by an agent](postgres-agents.md#files-the-agent-makes), into a folder after confirmation. |
@@ -30,7 +30,7 @@ The server asks for consent before catalogue suggestions and before answering a 
 
 ## Private arrivals and reminders
 
-Chegada stores each upload in the sender’s personal folder (`docInboxAdd`). The default choice sends nothing to AI. Opting in for that file lets the configured service receive its name, up to 12,000 characters and up to 40 visible paths of editable team folders. The service can suggest a name, folder, summary and up to six future dates. If the sender has a review in progress or the installation has two, the server refuses the request for analysis before saving. The sender can save without analysis or try later. Once accepted, the upload commits before the service call. The page waits for the suggestion before offering the next file. After a lost response, check the personal folder before retrying.
+Chegada stores each upload in the sender’s personal folder (`docInboxAdd`). The default choice sends nothing to AI. Opting in for that file lets the configured service receive its name, up to 12,000 characters and up to 40 visible paths of editable team folders. The service can suggest a name, folder, summary and up to six future dates. If the sender has a review in progress or the installation has two, the server refuses the request for analysis before saving. The sender can save without analysis or try later. Once accepted, the upload commits before the service call. The page waits for the suggestion before offering the next file. If [the server stops](server.md) meanwhile, the file stays without the suggestion. After a lost response, check the personal folder before retrying.
 
 Only the uploader sees suggestions. A move requires the reviewed version and, for a team destination, its current audience. `docUnfile` can return a filed document to the uploader’s personal folder only if nobody else can see it. New versions discard the earlier suggestions and dates.
 
@@ -52,7 +52,7 @@ Each question requires confirmation, including a retry. Choose a file, a folder 
 
 The service receives the question, file names and up to six excerpts of 1,500 characters each. A question about one file with no match in its text can send the first 6,000 characters of that file. The server skips the trash, drafts and files awaiting approval, even when they have an earlier approved version. It sends no file bytes or conversation history. The answer cites numbered excerpts. The server supplies the links and preview text.
 
-The server allows one question per person at a time. It checks every file it sent again before returning an answer. Losing access, replacing, moving or renaming a file invalidates the result. The page clears displayed answers when its documents change and warns if this interrupts an outstanding question. The service can still charge for a request it received.
+The server allows one question per person at a time. It checks every file it sent again before returning an answer. Losing access, replacing, moving or renaming a file invalidates the result. The page clears displayed answers when its documents change and warns if this interrupts an outstanding question. If the server stops first, the person is told to ask again. The service can still charge for a request it received.
 
 ## Who sees what
 
@@ -66,11 +66,19 @@ The server allows one question per person at a time. It checks every file it sen
 
 ## Sharing
 
-`docFolderSave` with `access` decides who sees a team folder. Left out, the access stays; `null` makes the folder follow the one above; an object says it here.
+`docFolderSave` decides who sees a team folder: with `access`, the whole list, when it makes one, and with `accessChange`, row by row, when the folder exists. Left out, the access stays.
+
+`accessChange` names only the rows that change: a level, or `null` to take away what the folder says for that row. The server lays them over what the folder says once the save has its turn, in the same transaction:
+
+- Two people changing different rows both get what they asked. Someone taken out meanwhile stays out, and on the same row the last save counts.
+- A folder that follows the one above gets its own access, made of what the one above says at that moment and the rows. If that comes out the same as the one above, the folder still follows it. `follows: false` gives it its own access even then.
+- `follows: true` drops what the folder says of its own. It follows the one above again, or says the rows over it when some come along.
+- The limit of people and agents a folder may name counts what it would name after the change.
+- With an `id`, a request that brings `access` is refused with "This page is out of date. Reload it to change who gets into the folder.". It comes from a page opened before `accessChange` existed, whose list could let in someone taken out since.
 
 - **Owner and admins** change any team folder's access, give `everyone`, and switch a folder between its own access and the one above.
 - Editors can change files and create subfolders. Only owners and admins can change who has access, including through a direct request.
-- Taking access away holds from its commit on: the next read, search, history, text or download refuses as for a file that isn't there. A person named on a folder who is later removed stops counting at once and drops out of `access` the next time it is written.
+- Taking access away holds from its commit on: the next read, search, history, text or download refuses as for a file that isn't there. A person named on a folder who is later removed stops counting at once and drops out of the folder's access the next time it is written.
 - A person given access keeps it if whoever gave it later loses theirs: access belongs to the folder, not to who gave it.
 
 ## Folders
@@ -91,7 +99,7 @@ The server allows one question per person at a time. It checks every file it sen
 - **Limits**: 1,000 files and 512 MB per person, the trash included, and 200 personal folders; 10,000 files and 4 GB for the team, the trash included, and 2,000 team folders; at most 8 levels under the personal folder or a team folder at the top; 200 people named on one folder. A file moved between personal and team counts against the side it goes to. Each limit has its own sentence (`core.postgresDocuments.*`); the team's reuse the personal ones' words.
 - **Who owns it**: a file in a team folder is the team's from the start; `createdBy` and `updatedBy` say who added and last changed it.
 - **Changing hands**: only `docMove` does it, never a rename, a trash or a restore. Its person moving a personal file into a team folder they may change gives it to the team. A team file goes into someone's personal folder only when no one else still here sees it where it is ("Other people see this document, so it does not go to a personal folder.").
-- **Text**: kept in `body` when the file is saved, for the viewer and the search. Text, Markdown and CSV are kept as written, a web page as its words (scripts and styles left out), and PDF, Word and Excel as `extractFile` (`src/core/wiki-extract.ts`) reads them, before the transaction opens. A file whose text can't be read is kept without it. Pictures have none. At most 400,000 characters. A file returned without text carries `textless: true`; the reading pane keys on it, so the text an identical re-upload fills in opens without a new version.
+- **Text**: kept in `body` when the file is saved, for the viewer and the search. Text, Markdown and CSV are kept as written, a web page as its words (scripts and styles left out), and PDF, Word and Excel as `extractFile` (`src/core/wiki-extract.ts`) reads them, before the transaction opens. A file whose text can't be read is kept without it. Pictures have none. At most 400,000 characters, where an emoji in a PDF, Word or Excel counts as two. A longer text keeps its beginning and ends with `[the rest of the text was cut]`, within the same limit; a text, Markdown or CSV file still opens whole, from the file itself. A file returned without text carries `textless: true`; the reading pane keys on it, so the text an identical re-upload fills in opens without a new version. An identical re-upload never changes a text already kept, so a file cut before its text said so stays as it was.
 - **Summary**: the one sent (up to 2,000 characters), or the first words of the text.
 
 The browser checks the 10 MiB limit before reading the file. For PDF, Word and Excel, the server starts a separate worker before opening the write transaction. At most two workers run at once. A third upload that needs a reader asks the person to retry. A worker gets 20 seconds and a 192 MiB limit on the old generation of its JavaScript heap. If extraction fails, the original file is still available and search can use the file name. If [the server stops](server.md) first, the file is not kept: its reader ends at once, or it leaves the line, and the person is told to try again. A file already read is saved before the server ends.
@@ -191,7 +199,7 @@ The document version tests cover stale edits, restoration, quota accounting and 
 `test/postgres-documents.test.ts` (personal folders) and `test/postgres-documents-team.test.ts` (team folders: who sees what, granting and revoking access, refusals for agent writes and sectors, files changing hands, histories, events after the commit, and writes in turns) run against real PostgreSQL servers in Docker, so they run only with `POSTGRES_PROOF=1`:
 
 ```sh
-POSTGRES_PROOF=1 npx vitest run test/postgres-documents.test.ts test/postgres-documents-team.test.ts test/postgres-document-versions.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-documents.test.ts test/postgres-documents-team.test.ts test/postgres-document-versions.test.ts test/postgres-stop-ai.test.ts
 ```
 
 `test/postgres-document-audit.test.ts` covers the team's log: each entry, a refusal and a rollback leaving none, who reads them, and the limit on reminders when two are asked at once. Run it with `POSTGRES_PROOF=1`.

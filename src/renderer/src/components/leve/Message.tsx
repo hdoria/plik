@@ -20,6 +20,7 @@ import { LeveConnect } from './Connect'
 import { firstName } from './team/bits'
 import { keeperOf } from './team/home-data'
 import { AgentAvatar, Icon } from '../ui'
+import { ownClick } from '../../repeat-click'
 import { clock, firstLine } from './leve-data'
 import { toolName } from '../../../../shared/tool-aliases'
 
@@ -245,9 +246,10 @@ function HandedRows({ refs }: { refs: DelegationRef[] }): ReactNode {
           )}
         </div>
       )}
-      {/* What a colleague waits on from me shows here, in the conversation I'm in, not only on Início. */}
+      {/* What a colleague waits on from me shows here, in the conversation I'm in, not only on Início. The next request
+          of the same colleague is another card: it takes neither the focus nor how the one before went. */}
       {rows.map((r) =>
-        r.approval ? <LeveApproval key={`a${r.at.id}`} approval={r.approval} agent={r.agent} /> : r.asking ? <AnswersSummary key={`q${r.at.id}`} message={r.asking} /> : null
+        r.approval ? <LeveApproval key={`a${r.at.id}:${r.approval.id}`} approval={r.approval} agent={r.agent} /> : r.asking ? <AnswersSummary key={`q${r.at.id}`} message={r.asking} /> : null
       )}
     </>
   )
@@ -385,12 +387,12 @@ function LeveOk({ approval, agent }: { approval: Approval; agent?: Agent | undef
       </div>
       <div className="lvq__actions">
         {approval.highRisk || noWayBack(approval) || asksKey(approval) ? (
-          <button className="lv-btn lv-btn--go" onClick={see}>
+          <button className="lv-btn lv-btn--go" onClick={ownClick(see)}>
             {L('ui.leve.message.seeAndDecide')}
           </button>
         ) : (
           <>
-            <button className="lv-btn lv-btn--go" disabled={busy} onClick={() => decide('approved')}>
+            <button className="lv-btn lv-btn--go" disabled={busy} onClick={ownClick(() => decide('approved'))}>
               {verbOf(approval) ? L('ui.leve.message.goAhead', { verbOf: verbOf(approval) }) : L('ui.leve.message.goAhead2')}
             </button>
             <button className="lv-btn" onClick={see}>

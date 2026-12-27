@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import type { UsageWindow } from '../../../shared/usage-actions'
+import { followEnter } from '../held-enter'
 import { openedWindow } from '../usage'
 import { Icon } from './ui'
 
@@ -8,7 +9,7 @@ import { Icon } from './ui'
 const openModals: object[] = []
 // What does something in a window, unlike a way out of it: the main button, a switch, a choice.
 const DOES = '.btn--primary, .btn--danger, [type="submit"], [role="switch"], [role="radio"], [role="checkbox"], [aria-pressed], [data-use]'
-const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+const FOCUSABLE = 'button:not([disabled], [tabindex="-1"]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 // Closing plays the opening back, quicker (transitions.dev modal: open --duration-fast, close
 // --duration-quick, both from --scale-large): the card shrinks a little as the shade fades, and the
@@ -57,6 +58,9 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
     return () => closed(touched.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  // As the window gets to the page, with the focus: when it opens once the server answers, the browser may draw it before
+  // the effect below runs, and an Enter still held down would act meanwhile.
+  useLayoutEffect(followEnter, [])
   useEffect(() => {
     const me = {}
     open.current = true
@@ -80,7 +84,13 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
         const at = all.findIndex((one) => one.isSameNode(document.activeElement))
         const inside = card.current.contains(document.activeElement)
         const next = e.shiftKey ? all.at(at <= 0 ? -1 : at - 1) : all[(at + 1) % all.length]
-        if (!next || (inside && (at === -1 || (card.current.contains(next) && all.indexOf(next) === at + (e.shiftKey ? -1 : 1))))) return
+        // On words left where a button was, which Tab doesn't stop at, the browser goes on from there while the window
+        // still has a stop that way. On what isn't known here, such as a fold's words, it always does.
+        const places = [...card.current.querySelectorAll<HTMLElement>(`${FOCUSABLE}, [tabindex="-1"]`)]
+        const here = places.findIndex((one) => one.isSameNode(document.activeElement))
+        const ahead = e.shiftKey ? places.slice(0, here) : places.slice(here + 1)
+        const goesOn = at === -1 && (here === -1 || ahead.some((one) => one.matches(FOCUSABLE)))
+        if (!next || (inside && (goesOn || (at !== -1 && card.current.contains(next) && all.indexOf(next) === at + (e.shiftKey ? -1 : 1))))) return
         e.preventDefault()
         next.focus()
       }

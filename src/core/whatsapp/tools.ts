@@ -2,6 +2,7 @@
 // (who may, how many, whether it asks first) live in src/shared/whatsapp.ts; the service in
 // index.ts applies them. Here: the definitions, reading the agent's arguments, matching a number
 // or a conversation by name, and turning a refusal into what the agent should do next.
+import { cut } from '../../shared/cut'
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { MAX_TEXT, POLL_OPTIONS_MAX, type SendRefusal, type WhatsAppMessage } from '../../shared/whatsapp'
@@ -160,7 +161,7 @@ export function pollOf(v: unknown): Poll | undefined {
 
 export const snippet = (t: string, n: number): string => {
   const one = t.replace(/\s+/g, ' ').trim()
-  return one.length > n ? `${one.slice(0, n - 1)}…` : one
+  return one.length > n ? `${cut(one, n - 1).text}…` : one
 }
 
 // ---------- matching by name ----------

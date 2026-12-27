@@ -1,4 +1,5 @@
-// The first thing the app asks for, when its request fails: the page's bridge
+// The first state, which the page asks for while the app is still being read,
+// and what happens when that request fails: the page's bridge
 // (WEB in src/server/index.ts) as the server sends it, with the app's own calls
 // behind it (src/renderer/src/rpc.ts), in a stand-in browser. A server may have
 // taken a request that failed for the page, and then the state still comes on
@@ -7,11 +8,13 @@
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import { parseHTML } from "linkedom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ACCESS_SHIM, RELOAD_SHIM } from "../src/server/web-shim";
+import { Gate } from "./helpers/gate";
 
 const SERVER = readFileSync(
   path.join(import.meta.dirname, "../src/server/index.ts"),
@@ -56,6 +59,17 @@ class Line {
     this.readyState = 2;
   }
 
+  // Broken on the way: the browser tries again by itself, some seconds later.
+  dropped(): void {
+    this.readyState = 0;
+    this.onerror?.();
+  }
+
+  // The browser's own try got through.
+  back(): void {
+    this.readyState = 1;
+  }
+
   // Answered with anything but a line: the browser closes it for good.
   refused(): void {
     this.close();
@@ -75,38 +89,74 @@ class Line {
   }
 }
 
-// What one end sends, the other hears a moment later.
+// All that a message caused is done.
+const isDone = promisify((done: () => void) => {
+  process.nextTick(done);
+});
+
+// What one end sends, the other hears a moment later, each message once all
+// that the one before it caused is done, as in a browser.
 interface End {
   onmessage?: (event: { data: unknown }) => void;
   postMessage: (data: unknown) => void;
 }
+// While it is there, what is sent stays on its way.
+let onItsWay: Promise<void> | undefined;
 function channel(): { port1: End; port2: End } {
+  let last = Promise.resolve();
+  const send = async (hear: () => void): Promise<void> => {
+    const before = last;
+    const mine = (async () => {
+      await before;
+      await onItsWay;
+      hear();
+      await isDone();
+    })();
+    last = mine;
+    await mine;
+  };
   const port1: End = {
     postMessage: (data) => {
-      queueMicrotask(() => port2.onmessage?.({ data }));
+      void send(() => port2.onmessage?.({ data }));
     },
   };
   const port2: End = {
     postMessage: (data) => {
-      queueMicrotask(() => port1.onmessage?.({ data }));
+      void send(() => port1.onmessage?.({ data }));
     },
   };
   return { port1, port2 };
 }
 
-// What the browser keeps from one load of the page to the next.
+// What the browser keeps from one load of the page to the next, in the tab and
+// for all of them.
 let kept = new Map<string, string>();
+const browserKeeps: Record<string, string> = Object.defineProperty(
+  {},
+  "removeItem",
+  {
+    value: (key: string) => Reflect.deleteProperty(browserKeeps, key),
+  }
+);
 const tries = (): string | undefined => kept.get("tucano:first-state-tries");
 const settle = async (): Promise<void> => {
   await vi.advanceTimersByTimeAsync(0);
 };
 const STATE = { you: "ana" };
+// The number of the page's own request for it.
+const FIRST = 0;
 const AGAIN = "I couldn't answer now. Try again.";
 
-// A page just loaded, whose line of events said nothing yet. Once it does, its
-// app asks for its first state and hears `first`. Any other request hears
+// A page just loaded, whose line of events said nothing yet. Once it does, the
+// page asks for its first state and hears `first`. Any other request hears
 // `other`. `refusing`: its lines are refused, until it is told otherwise.
-const start = async (first: number, other = 502, refusing = false) => {
+// `reading`: its app is still being read, until `read` is called.
+const start = async (
+  first: number,
+  other = 502,
+  refusing = false,
+  reading = false
+) => {
   const { document, Event: PageEvent } = parseHTML(
     "<html lang='en'><body></body></html>"
   );
@@ -117,6 +167,8 @@ const start = async (first: number, other = 502, refusing = false) => {
   const loadedAt = Date.now();
   const line = (): Line => lines.at(-1) ?? new Line();
   const asked: string[] = [];
+  let heldBack: Promise<void> | undefined;
+  let takes = first;
   let refuses = refusing;
   let silent = false;
   let access = 200;
@@ -168,13 +220,16 @@ const start = async (first: number, other = 502, refusing = false) => {
       }
       const isFirst = init.body?.includes('"method":"snapshot"') === true;
       asked.push(isFirst ? "snapshot" : "another");
-      return await answered(isFirst ? first : other);
+      const status = isFirst ? takes : other;
+      await heldBack;
+      return await answered(status);
     },
     location: {
       reload: () => {
         reloads += 1;
       },
     },
+    localStorage: browserKeeps,
     navigator: {},
     sessionStorage: {
       getItem: (key: string) => kept.get(key) ?? null,
@@ -188,36 +243,54 @@ const start = async (first: number, other = 502, refusing = false) => {
   // Each load of the page is a new app.
   vi.resetModules();
   const { call, connect } = await import("../src/renderer/src/rpc");
-  const connected = connect(() => {
-    // No event is told in these tests.
-  });
   // What the app heard of its first state: nothing yet, the state or an error.
   let app: unknown = "waiting";
+  let connected = false;
+  // All that it heard, in order.
+  const heard: unknown[] = [];
   const opening = async (): Promise<void> => {
-    await connected;
+    await connect((event) => {
+      heard.push(event);
+    });
+    connected = true;
     try {
       app = await call("snapshot");
+      heard.push(app);
     } catch (error) {
       app = error;
     }
   };
-  void opening();
+  if (!reading) {
+    void opening();
+  }
   await settle();
   return {
     app: () => app,
     asked,
     call,
+    // Whether the app may ask the server for anything.
+    connected: () => connected,
     document,
+    // Something that happened, told on the line.
+    event: async (name: string) => {
+      line().sends({ event: name });
+      await settle();
+    },
     // As the server says that it could not do what the request with this number
     // asked. `passing`: what failed may pass, as it marks its first state.
     fails: async (id: number, passing?: true) => {
       line().sends({ error: AGAIN, id, ...(passing && { passing }) });
       await settle();
     },
+    heard,
     // The first word of the line: the page is let in.
-    hello: async () => {
-      line().says("hello", "line-1");
+    hello: async (id = "line-1") => {
+      line().says("hello", id);
       await settle();
+    },
+    // The answers to what the page asks from now on wait for this.
+    holdBack: (until?: Promise<void>) => {
+      heldBack = until;
     },
     lines,
     linesAt,
@@ -228,6 +301,11 @@ const start = async (first: number, other = 502, refusing = false) => {
     },
     networkBack: () => {
       window.dispatchEvent(new Event("online"));
+    },
+    // The app is there, and does what it does first.
+    read: async () => {
+      void opening();
+      await settle();
     },
     refuses: (on: boolean) => {
       refuses = on;
@@ -245,9 +323,13 @@ const start = async (first: number, other = 502, refusing = false) => {
     startsOver: () => {
       window.tucano.reload();
     },
+    // What the request for the first state hears from now on.
+    takes: (status: number) => {
+      takes = status;
+    },
     // As the server sends it to the request with this number.
-    stateComes: async () => {
-      line().sends({ id: 1, result: STATE });
+    stateComes: async (state: object = STATE) => {
+      line().sends({ id: FIRST, result: state });
       await settle();
     },
   };
@@ -363,7 +445,7 @@ describe("the page's first request", () => {
         kept.set("tucano:first-state-tries", String(before));
       }
       const page = await load(204);
-      await page.fails(1, true);
+      await page.fails(FIRST, true);
       // The line stays up, and its beats count for nothing more.
       page.line.says("ping");
       page.line.says("ping");
@@ -383,7 +465,7 @@ describe("the page's first request", () => {
   it("counts one load when the request is lost and the server couldn't read the state either", async () => {
     const page = await load(502);
     await vi.advanceTimersByTimeAsync(500);
-    await page.fails(1, true);
+    await page.fails(FIRST, true);
     await vi.advanceTimersByTimeAsync(499);
     expect(page.reloads()).toBe(0);
     await vi.advanceTimersByTimeAsync(MINUTE);
@@ -394,7 +476,7 @@ describe("the page's first request", () => {
   // A refusal has no mark, nor has anything from a server of before it.
   it("stays, and tells the app, when the server says no to the state", async () => {
     const page = await load(204);
-    await page.fails(1);
+    await page.fails(FIRST);
     expect(page.app()).toStrictEqual(new Error(AGAIN));
     page.line.says("ping");
     page.line.says("ping");
@@ -465,6 +547,436 @@ describe("the page's first request", () => {
     expect(page.app()).toStrictEqual(STATE);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(page.reloads()).toBe(0);
+  });
+});
+
+const reading = async (first = 204, refusing = false) =>
+  await start(first, 204, refusing, true);
+
+// What someone wrote and did not send, and what stays with the browser.
+const writes = (): void => {
+  kept.set("tucano-drafts", "not sent yet");
+  kept.set("tucano-agent-edits", "not saved yet");
+  kept.set("tucano-proposal-drafts", "not decided yet");
+  kept.set("tucano:view", "general");
+  Object.assign(browserKeeps, {
+    "popos.myEmail.ana.asked": "ana@example.com",
+    "popos.theme": "dark",
+  });
+};
+// A page whose access ended before its app was there, long after it is: nothing
+// of what came is shown, and nothing that was written is left.
+const later = async (page: Awaited<ReturnType<typeof reading>>) => {
+  const lines = page.lines.length;
+  const says = page.document.body.textContent.includes("signed out");
+  const tab = [...kept.keys()];
+  await page.read();
+  page.networkBack();
+  page.looks("visible");
+  await vi.advanceTimersByTimeAsync(HOUR);
+  return {
+    app: page.app(),
+    browser: Object.keys(browserKeeps),
+    connected: page.connected(),
+    heard: page.heard,
+    moreLines: page.lines.length - lines,
+    reloads: page.reloads(),
+    says,
+    tab,
+  };
+};
+const OVER = {
+  app: "waiting",
+  browser: ["popos.theme"],
+  connected: false,
+  heard: [],
+  moreLines: 0,
+  reloads: 0,
+  says: true,
+  tab: ["tucano:view"],
+};
+
+// The app of a slow device or network takes seconds to be read, and the state
+// is on its way meanwhile.
+describe("a page whose app is still being read", () => {
+  beforeEach(() => {
+    kept = new Map();
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(1);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("asks for its state at once, and the app gets it as the answer to its own request, once, with what came behind it", async () => {
+    const page = await reading();
+    expect(page.lines).toHaveLength(1);
+    await page.hello();
+    expect(page.asked).toStrictEqual(["snapshot"]);
+    await page.stateComes();
+    await page.event("first");
+    await page.event("second");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(page.heard).toStrictEqual([]);
+    await page.read();
+    expect(page.app()).toStrictEqual(STATE);
+    await page.event("third");
+    expect(page.heard).toStrictEqual([STATE, "first", "second", "third"]);
+    expect(page.asked).toStrictEqual(["snapshot"]);
+    expect(page.lines).toHaveLength(1);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it("gives the app a state that comes after it was read, without asking twice", async () => {
+    const page = await reading();
+    await page.hello();
+    await page.read();
+    expect(page.app()).toBe("waiting");
+    await page.stateComes();
+    expect(page.app()).toStrictEqual(STATE);
+    // Another state is a request of the app's own.
+    void page.call("snapshot");
+    await settle();
+    expect(page.asked).toStrictEqual(["snapshot", "snapshot"]);
+  });
+
+  it("waits for the line when the app is read first", async () => {
+    const page = await reading(204, true);
+    await page.read();
+    page.refuses(false);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(page.app()).toBe("waiting");
+    await page.hello();
+    await page.stateComes();
+    expect(page.app()).toStrictEqual(STATE);
+  });
+
+  it("says that the device was signed out when its line is refused, forgets what was written in the tab, and tells the app nothing", async () => {
+    writes();
+    const page = await reading();
+    page.signOut();
+    page.lines[0]?.refused();
+    await settle();
+    await expect(later(page)).resolves.toStrictEqual(OVER);
+  });
+
+  it("does the same when the request for its state is refused", async () => {
+    writes();
+    const page = await reading(401);
+    await page.hello();
+    await expect(later(page)).resolves.toStrictEqual(OVER);
+  });
+
+  it("does the same when access ends with the state already here", async () => {
+    writes();
+    const page = await reading();
+    await page.hello();
+    await page.stateComes();
+    page.signOut();
+    page.lines[0]?.refused();
+    await settle();
+    await expect(later(page)).resolves.toStrictEqual(OVER);
+  });
+
+  it("gives the app nothing when access ends with its request on its way", async () => {
+    const page = await reading();
+    const request = new Gate();
+    onItsWay = request.passed();
+    await page.hello();
+    await page.stateComes();
+    await page.read();
+    expect(page.connected()).toBeTruthy();
+    page.signOut();
+    page.lines[0]?.refused();
+    await settle();
+    onItsWay = undefined;
+    request.open();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(page.document.body.textContent).toContain("signed out");
+    expect(page.app()).toBe("waiting");
+    expect(page.heard).toStrictEqual([]);
+  });
+
+  // The browser tries the line again some 3 s after it broke, and only then
+  // hears that the device was signed out, in another tab.
+  it("gives the app nothing of what came on a line that broke, and says that the device was signed out once the browser hears it", async () => {
+    writes();
+    const page = await reading();
+    await page.hello();
+    await page.stateComes();
+    page.signOut();
+    page.lines[0]?.dropped();
+    await page.read();
+    expect(page.connected()).toBeFalsy();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(page.heard).toStrictEqual([]);
+    page.lines[0]?.refused();
+    await settle();
+    await expect(later(page)).resolves.toStrictEqual(OVER);
+  });
+
+  it("gives the app nothing either when the line breaks with its request on its way", async () => {
+    const page = await reading();
+    const request = new Gate();
+    onItsWay = request.passed();
+    await page.hello();
+    await page.stateComes();
+    await page.read();
+    expect(page.connected()).toBeTruthy();
+    page.lines[0]?.dropped();
+    onItsWay = undefined;
+    request.open();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(page.heard).toStrictEqual([]);
+    expect(page.app()).toBe("waiting");
+  });
+
+  it("opens once the line that broke is back, with the state asked for on it, and loads nothing again", async () => {
+    const page = await reading();
+    await page.hello("line-1");
+    await page.stateComes({ you: "before" });
+    page.lines[0]?.dropped();
+    await page.read();
+    page.lines[0]?.back();
+    await page.hello("line-2");
+    expect(page.asked).toStrictEqual(["snapshot", "snapshot"]);
+    await page.stateComes();
+    expect(page.heard).toStrictEqual([STATE]);
+    expect(page.lines).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it("opens on a line that broke before its first word and got through after", async () => {
+    const page = await reading();
+    page.lines[0]?.dropped();
+    await page.read();
+    page.lines[0]?.back();
+    await page.hello();
+    await page.stateComes();
+    expect(page.app()).toStrictEqual(STATE);
+    expect(page.lines).toHaveLength(1);
+  });
+
+  it("tells the app nothing of a request that fails on the line after the one whose state came", async () => {
+    const page = await reading();
+    await page.hello("line-1");
+    await page.stateComes({ you: "before" });
+    page.takes(502);
+    page.lines[0]?.says("reopen");
+    await page.hello("line-2");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(page.lines).toHaveLength(3);
+    page.takes(204);
+    await page.hello("line-3");
+    await page.stateComes();
+    await page.read();
+    expect(page.heard).toStrictEqual([STATE]);
+    expect(page.app()).toStrictEqual(STATE);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it("asks again on the line that the browser brings back, and the app gets only that state", async () => {
+    const page = await reading();
+    await page.hello("line-1");
+    await page.stateComes({ you: "before" });
+    await page.event("before");
+    await page.hello("line-2");
+    expect(page.asked).toStrictEqual(["snapshot", "snapshot"]);
+    await page.stateComes();
+    await page.event("after");
+    await page.read();
+    expect(page.heard).toStrictEqual([STATE, "after"]);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it("asks for another line, and doesn't load again, when its own is closed for good", async () => {
+    const page = await reading();
+    await page.hello();
+    await page.stateComes({ you: "before" });
+    page.lines[0]?.refused();
+    await settle();
+    expect(page.lines).toHaveLength(2);
+    await page.hello("line-2");
+    await page.stateComes();
+    await page.read();
+    expect(page.heard).toStrictEqual([STATE]);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it("asks for another line when the server says that who sees what has changed", async () => {
+    const page = await reading();
+    await page.hello();
+    await page.stateComes({ you: "before" });
+    page.lines[0]?.says("reopen");
+    await settle();
+    expect(page.lines).toHaveLength(2);
+    await page.hello("line-2");
+    await page.stateComes();
+    await page.read();
+    expect(page.heard).toStrictEqual([STATE]);
+    expect(page.reloads()).toBe(0);
+  });
+
+  // 410: the server doesn't know the line, as when the browser's key was
+  // changed as it opened (src/server/folder-key.ts).
+  it.each([0, 410, 429, 502])(
+    "after a %i, asks for another line a little later each time, and never loads again",
+    async (status) => {
+      const page = await reading(status);
+      const waits = [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000];
+      for (const [n, wait] of waits.entries()) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await page.hello(`line-${n}`);
+        // oxlint-disable-next-line no-await-in-loop -- the same
+        await vi.advanceTimersByTimeAsync(wait - 1);
+        expect(page.lines).toHaveLength(n + 1);
+        // oxlint-disable-next-line no-await-in-loop -- the same
+        await vi.advanceTimersByTimeAsync(1);
+        expect(page.lines).toHaveLength(n + 2);
+      }
+      expect(page.reloads()).toBe(0);
+      expect(
+        page.lines.slice(0, -1).every((line) => line.readyState === 2)
+      ).toBeTruthy();
+      // The state may still come on the last one.
+      await page.hello("line-last");
+      await page.stateComes();
+      expect(tries()).toBeUndefined();
+      await page.read();
+      expect(page.app()).toStrictEqual(STATE);
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      expect(page.reloads()).toBe(0);
+    }
+  );
+
+  it.each([0, 410, 429, 502])(
+    "after a %i, the app that is read meanwhile waits for the next line, and nothing loads again",
+    async (status) => {
+      const page = await reading(status);
+      await page.hello("line-1");
+      await vi.advanceTimersByTimeAsync(500);
+      await page.read();
+      expect(page.connected()).toBeFalsy();
+      page.takes(204);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(page.lines).toHaveLength(2);
+      await page.hello("line-2");
+      await page.stateComes();
+      expect(page.heard).toStrictEqual([STATE]);
+      expect(page.reloads()).toBe(0);
+    }
+  );
+
+  it("goes on with its line when the state comes all the same during that wait", async () => {
+    const page = await reading(502);
+    await page.hello();
+    await page.read();
+    await vi.advanceTimersByTimeAsync(900);
+    await page.stateComes();
+    expect(page.app()).toStrictEqual(STATE);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(page.lines).toHaveLength(1);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it("leaves alone the line that came back during that wait", async () => {
+    const page = await reading(502);
+    await page.hello("line-1");
+    await vi.advanceTimersByTimeAsync(500);
+    page.takes(204);
+    await page.hello("line-2");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(page.lines).toHaveLength(1);
+    await page.stateComes();
+    await page.read();
+    expect(page.heard).toStrictEqual([STATE]);
+  });
+
+  // The page checks every 10 s.
+  it.each([
+    ["a minute of silence after its state", true, 70_000],
+    ["five minutes of silence before it", false, 310_000],
+  ])(
+    "asks for another line, and doesn't load again, after %s",
+    async (_what, came, silence) => {
+      const page = await reading();
+      await page.hello("line-1");
+      if (came) {
+        await page.stateComes({ you: "before" });
+      }
+      await vi.advanceTimersByTimeAsync(silence - 1);
+      expect(page.lines).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(page.lines).toHaveLength(2);
+      await page.hello("line-2");
+      await page.stateComes();
+      await page.read();
+      expect(page.heard).toStrictEqual([STATE]);
+      expect(page.reloads()).toBe(0);
+    }
+  );
+
+  it("asks for another line when the server couldn't read the state", async () => {
+    const page = await reading();
+    await page.hello();
+    await page.fails(FIRST, true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(page.lines).toHaveLength(2);
+    await page.hello("line-2");
+    await page.stateComes();
+    await page.read();
+    expect(page.heard).toStrictEqual([STATE]);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it("listens no more to a request that went for the line before", async () => {
+    const page = await reading(502);
+    const answers = new Gate();
+    page.holdBack(answers.passed());
+    await page.hello("line-1");
+    page.holdBack();
+    page.takes(204);
+    page.lines[0]?.says("reopen");
+    await settle();
+    await page.hello("line-2");
+    answers.open();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(page.lines).toHaveLength(2);
+    expect(tries()).toBeUndefined();
+    await page.stateComes();
+    await page.read();
+    expect(page.heard).toStrictEqual([STATE]);
+  });
+
+  it("tells the app, once it is read, of a no that asking again can't change", async () => {
+    const page = await reading(403);
+    await page.hello();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(page.lines).toHaveLength(1);
+    await page.read();
+    expect(page.app()).toBeInstanceOf(Error);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it("loads again when the app itself asks for that", async () => {
+    const page = await reading();
+    page.startsOver();
+    await settle();
+    expect(page.reloads()).toBe(1);
+  });
+
+  it("loads again, as ever, when the line comes back once the app has its port", async () => {
+    const page = await reading();
+    await page.hello("line-1");
+    await page.stateComes();
+    await page.read();
+    await page.hello("line-2");
+    expect(page.reloads()).toBe(1);
+    expect(page.lines).toHaveLength(1);
   });
 });
 

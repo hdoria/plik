@@ -433,6 +433,9 @@ export const NEEDS: Record<Method, Need> = {
   peopleAndRoles: 'anyone',
   openInvites: 'anyone',
   invitePerson: 'anyone',
+  sharedInvite: 'admin',
+  createSharedInvite: 'admin',
+  closeSharedInvite: 'admin',
   saveRole: 'anyone',
   deleteRole: 'anyone',
   setPersonRoles: 'anyone',
@@ -505,6 +508,7 @@ export const NEEDS: Record<Method, Need> = {
   setMyLanguage: 'anyone',
   setMyFold: 'anyone',
   setMyTyping: 'anyone',
+  setMySeenVersion: 'anyone',
   webPush: 'anyone',
   setWebPush: 'anyone',
   // PostgreSQL only, which answers nothing but to the owner.

@@ -333,7 +333,7 @@ describe.skipIf(!ready)("a call with real media", () => {
     await server.start(settings());
     await withoutFirstSetup(server.admin);
     await server.admin.query(
-      "INSERT INTO people (id, name, role, created_at) VALUES ('person-bia', 'Bia', 'member', 1)"
+      `INSERT INTO people (id, name, role, prefs, created_at) VALUES ('person-bia', 'Bia', 'member', '{"seenVersion":"99.0.0"}', 1)`
     );
   }, 400_000);
 

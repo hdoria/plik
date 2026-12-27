@@ -209,15 +209,15 @@ extension PreferenceKeeper {
         let access = preferences.access
         var next: JSON? = preferences.pick(key, value, own: own) ? value : nil
         while let sending = next {
-            var refused: String?
+            var no: String?
             do { try await write(sending) } catch {
-                if case Link.Failure.refused(let why, _) = error { refused = why } else { refused = "" }
+                if case Link.Failure.refused(let why, _) = error, refused(error) { no = why } else { no = "" }
             }
             // A state asked for before this answer may be from before the change.
             await reread()
-            if refused == nil, preferences.landed(key, under: access) { await reload() }
-            guard let end = preferences.ended(key, accepted: refused == nil, answered: refused != "", under: access) else { return }
-            ended(end, refused)
+            if no == nil, preferences.landed(key, under: access) { await reload() }
+            guard let end = preferences.ended(key, accepted: no == nil, answered: no != "", under: access) else { return }
+            ended(end, no)
             next = end.next
             guard end.lost else { continue }
             await reload()
@@ -233,7 +233,9 @@ extension PreferenceKeeper {
         do {
             try await write()
             return .saved
-        } catch Link.Failure.refused(let why, _) { return access == preferences.access ? .refused(why) : .left } catch {}
+        } catch {
+            if case Link.Failure.refused(let why, _) = error, refused(error) { return access == preferences.access ? .refused(why) : .left }
+        }
         guard access == preferences.access else { return .left }
         let read = await reload()
         guard access == preferences.access else { return .left }
@@ -342,10 +344,23 @@ public struct Arrival: Equatable, Sendable {
     public let agentIds: [String]
     public let byId: String?
 
-    init?(_ postgres: JSON?) {
-        guard let arrival = postgres?["arrival"], case .array(let ids)? = arrival["agentIds"] else { return nil }
+    init?(_ postgres: JSON?) { self.init(answer: postgres?["arrival"]) }
+
+    private init?(answer: JSON?) {
+        guard case .array(let ids)? = answer?["agentIds"] else { return nil }
         agentIds = ids.compactMap(\.words)
-        byId = arrival["byId"]?.words
+        byId = answer?["byId"]?.words
+    }
+
+    /// The server asked again (`arrival`): nil once it is over. An answer that can't be read leaves it as it `was`.
+    public static func after(_ answer: JSON?, was: Arrival) -> Arrival? {
+        guard let answer, answer != .null else { return nil }
+        return Arrival(answer: answer) ?? was
+    }
+
+    /// The agents it introduces, among the ones here now: none without an AI service, as on the page (ArrivalCard.tsx).
+    public func team(among agents: [Agent], off: AgentAccess.Off?) -> [Agent] {
+        off == .service ? [] : agentIds.compactMap { id in agents.first { $0.id == id && !$0.archived } }
     }
 
     /// Who invited them, while still among the ones here now.

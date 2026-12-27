@@ -2,6 +2,8 @@
 
 The phone apps talk straight to a Tucano running as a server (`docs/server.md`, a hosted Tucano
 Pro, or the computer's own Tucano over home Wi-Fi), over the same protocol as its web page.
+They show what an agent proposes on a server with PostgreSQL. The approvals of the older server, with
+SQLite, are not on the phone: they are decided on its web page.
 
 | Folder | What it is |
 |---|---|

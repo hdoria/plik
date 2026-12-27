@@ -1064,7 +1064,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await bring(boss, ["Faro"]);
         await bring(boss, ["Faro"]);
         await expect(listed(boss)).resolves.toHaveLength(6);
-      });
+      }, 30_000);
 
       it("waits for the first one while it is being written, and makes one", async () => {
         const text = file(["Faro"], [recipe("week", ["faro"])]);

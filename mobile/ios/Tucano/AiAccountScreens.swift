@@ -547,6 +547,7 @@ private struct SignInSections: View {
         case .preparing:
             Section { wait(String(localized: "Preparando o \(plan.program) no servidor…")) } footer: { Text("Na primeira vez, o servidor baixa o programa da \(plan.company). Pode levar alguns minutos.") }
         case .refused(let why): over(why)
+        case .maybeStarted: over(String(localized: "Não deu para saber se a entrada começou. Comece de novo: se a conta já foi criada, o app continua nela."))
         case .failed(let reason, let said): over(said ?? plan.words(reason))
         case .inDoubt: over(String(localized: "Não sei se a entrada foi concluída. Confira a lista antes de começar de novo."))
         case .waiting(let url, let userCode):
@@ -589,10 +590,13 @@ private struct SignInSections: View {
             Section("Código da página") {
                 if desk.finishing { wait(String(localized: "Conferindo…")) }
                 else { Secret(value: Binding(get: { typed }, set: { typed = String($0.prefix(SIGN_IN_CODE)) })) }
+                if desk.notArrived { Text(notArrived).foregroundStyle(Theme.danger).onAppear { UIAccessibility.post(notification: .announcement, argument: notArrived) } }
             }
         }
-        if desk.unanswered { over(String(localized: "A resposta do servidor não chegou, e o app continua conferindo. Se demorar, comece de novo.")) }
+        if desk.unanswered { over(String(localized: "Ainda não deu para saber se o código foi aceito, e o app continua conferindo. Se demorar, comece de novo.")) }
     }
+
+    private var notArrived: String { String(localized: "O código não chegou ao servidor. Cole de novo e envie.") }
 
     private func wait(_ words: String) -> some View {
         HStack(spacing: 10) {

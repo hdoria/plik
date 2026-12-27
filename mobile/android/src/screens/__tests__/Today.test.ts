@@ -2,7 +2,10 @@ import { createElement as h, type ComponentProps, type ReactElement } from 'reac
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { Question, WaitingDocument, type JSON as Json } from '../../core/Models'
 import { AgentReply } from '../../core/Replies'
-import { InboxScreen, NeedsYou } from '../Today'
+import { followsFinger } from '../../ui/Standing'
+import * as Haptics from 'expo-haptics'
+import { AskBar, InboxScreen, NeedsYou } from '../Today'
+import { SameSend } from '../../core/SameSend'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown> }))
@@ -10,7 +13,8 @@ const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({
   ...named('ActivityIndicator', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View', 'KeyboardAvoidingView', 'TextInput'),
-  Animated: {}, AppState: {}, Easing: {}, Keyboard: {}, Linking: {}, StyleSheet: { create: (x: unknown) => x }, Platform: { OS: 'android' },
+  Animated: { View: 'Animated.View', Value: class { setValue() {} interpolate() {} }, timing: () => ({ start() {} }) },
+  AppState: {}, Easing: { bezier: () => null }, Keyboard: { dismiss() {} }, Linking: {}, StyleSheet: { create: (x: unknown) => x }, Platform: { OS: 'android' },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
 }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: {} }))
@@ -30,7 +34,6 @@ vi.mock('../../ui/Scaffolds', () => ({ ...named('Screen', 'Sheet'), useKeyboardH
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), softShadow: () => ({}), useTheme: () => ({}) }))
 vi.mock('../../ui/When', () => ({ When: {} }))
 vi.mock('../ActivityFeed', () => named('ActivityFeed', 'WorkSummary'))
-vi.mock('../Approvals', () => named('ApprovalCard', 'ApprovalSheet'))
 vi.mock('../Artifacts', () => ({ absolute: () => '', ArtifactKinds: { icon: () => '' } }))
 vi.mock('../Asked', () => named('AnswerSheet', 'AskedRow'))
 vi.mock('../Chat', () => ({ useHapticFeedback: () => ({ performHapticFeedback: () => {} }) }))
@@ -52,16 +55,20 @@ let now: number
 /** Every decision that left the phone, in order. */
 let sent: unknown[]
 let working: Promise<unknown>[]
+/** What the bar said of a tap that did nothing. */
+let told: unknown[]
 beforeEach(() => {
   clearScreen()
   waits = { asked: [], proposals: [], documents: [] }
   sent = []
   working = []
+  told = []
   now = 0
   vi.spyOn(performance, 'now').mockImplementation(() => now)
   phone.store = {
     agent: () => null, conversation: () => null, isDeciding: () => false, serverZone: 'UTC', wordsOver: () => null, wordsTyped: () => null,
-    pendingApprovals: [], proposals: () => waits.proposals,
+    proposals: () => waits.proposals,
+    tell: (...said: unknown[]) => void told.push(said),
     get asked() { return waits.asked },
     get waitingDocuments() { return waits.documents },
     launch: (work: () => Promise<unknown>) => void working.push(work()),
@@ -74,13 +81,64 @@ beforeEach(() => {
       sent.push(d.id)
       waits.documents = waits.documents.filter((w) => w !== d)
     },
-    answer: async (q: Question, text: string) => void sent.push([q.id, text]),
-    answerDecision: async (id: string, _: number, answer: { chosen: number[] | null }) => void sent.push([id, answer.chosen]),
-    submitDecisions: async (id: string) => void sent.push([id, 'sent']),
+    answer: async (q: Question, text: string) => { sent.push([q.id, text]); return true },
+    answerDecision: async (id: string, _: number, answer: { chosen: number[] | null }) => { sent.push([id, answer.chosen]); return true },
+    submitDecisions: async (id: string) => { sent.push([id, 'sent']); return true },
     dismissQuestion: async (q: Question) => void sent.push([q.id, 'dismissed']),
   }
 })
 afterEach(() => vi.restoreAllMocks())
+
+/** What the field of Today asks goes with an id, which a doubt keeps: the Store has its tests (SendFiles.test.ts). */
+describe('the field of Today', () => {
+  const opened = vi.fn()
+  const field = () => {
+    const all = onScreen(h(AskBar, { dictation: {} as ComponentProps<typeof AskBar>['dictation'], openConversation: opened }))
+    return all.find((p) => p.type === 'Field')!.props as { value: string; onValueChange: (text: string) => void; onDone: () => void }
+  }
+  let sends: SameSend
+  let end: (went: boolean) => void
+  beforeEach(() => {
+    opened.mockReset()
+    sends = new SameSend()
+    Object.assign(phone.store, {
+      conversations: [], team: [{ id: 'lia', name: 'Lia', handle: 'lia' }], todaySends: sends, dm: async () => 'd',
+      send: (text: string, to: string, same: SameSend) => {
+        sent.push([text, to, same === sends])
+        return new Promise<boolean>((done) => { end = done })
+      },
+    })
+  })
+
+  test('sends one message for two quick taps, and another once the first ended', async () => {
+    field().onValueChange('Plan it')
+    const { onDone } = field()
+    onDone()
+    onDone()
+    await vi.waitFor(() => expect(sent).toEqual([['Plan it', 'd', true]]))
+    end(false)
+    await Promise.all(working)
+    expect(field().value).toBe('Plan it')
+    field().onDone()
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    end(true)
+    await Promise.all(working)
+    expect([field().value, opened.mock.calls]).toEqual(['', [['d']]])
+  })
+
+  test('keeps the id of what was written until the field is empty', () => {
+    field().onValueChange('Plan it')
+    field()
+    const id = sends.id('d', 'Plan it')
+    field().onValueChange('Plan it now')
+    field().onValueChange('Plan it')
+    field()
+    expect(sends.id('d', 'Plan it')).toBe(id)
+    field().onValueChange('')
+    field()
+    expect(sends.id('d', 'Plan it')).not.toBe(id)
+  })
+})
 
 const today = (): ReactElement => {
   const all: ComponentProps<typeof NeedsYou>['all'] = [
@@ -88,9 +146,11 @@ const today = (): ReactElement => {
     ...waits.proposals.map((r) => ({ kind: 'proposal', r }) as const),
     ...waits.documents.map((d) => ({ kind: 'document', d }) as const),
   ]
-  return h(NeedsYou, { all, openConversation: () => {}, decide: () => {}, answer: () => {} })
+  return h(NeedsYou, { all, openConversation: () => {}, answer: () => {} })
 }
 const inbox = (): ReactElement => h(InboxScreen)
+
+const IGNORED = ['Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.', false, true]
 
 /** The buttons with this title, in reading order: ours, or whatever is pressed with those words in it. */
 const taps = (all: Piece[], title: string): (() => void)[] =>
@@ -105,6 +165,53 @@ const tap = async (place: () => ReactElement, title: string): Promise<void> => {
   onScreen(place())
 }
 
+describe('a question answered as this phone was signed out', () => {
+  let felt: unknown[]
+  beforeEach(() => {
+    felt = []
+    vi.spyOn(Haptics, 'performAndroidHapticsAsync').mockImplementation(async (kind) => void felt.push(kind))
+  })
+  const ready = (q: Question): void => {
+    waits.asked = [q]
+    onScreen(today())
+    now += 600
+  }
+
+  test('with an option: the request that sends it doesn’t go', async () => {
+    let end = (_: boolean): void => {}
+    phone.store.answerDecision = (id: string) => {
+      sent.push([id, 'kept'])
+      return new Promise<boolean>((done) => { end = done })
+    }
+    ready(question('q', CHOICE))
+    taps(onScreen(today()), 'Red')[0]!()
+    await vi.waitFor(() => expect(sent).toEqual([['q', 'kept']]))
+    end(false)
+    await Promise.all(working)
+    expect(sent).toEqual([['q', 'kept']])
+  })
+
+  test('that didn’t go goes again with another tap', async () => {
+    phone.store.submitDecisions = async (id: string) => {
+      sent.push([id, 'sent'])
+      throw new Error('failed')
+    }
+    ready(question('q', ANSWERED))
+    for (let i = 0; i < 2; i += 1) {
+      taps(onScreen(today()), 'Enviar')[0]!()
+      await Promise.allSettled(working)
+    }
+    expect(sent).toEqual([['q', 'sent'], ['q', 'sent']])
+  })
+
+  test.each([[true, 1], [false, 0]])('is felt as done only by who is still here: %s', async (here, times) => {
+    phone.store.answer = async () => here
+    ready(question('q'))
+    await tap(today, 'Red')
+    expect(felt).toHaveLength(times)
+  })
+})
+
 describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, a second quick tap', (_, place) => {
   test.each([
     ['another proposal', () => { waits.proposals.push(proposal('second')) }],
@@ -116,12 +223,13 @@ describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, a secon
     now += 600
     await tap(place, 'Aprovar')
     expect(sent).toEqual(['first'])
+    expect(told).toEqual([])
     now += 100
     await tap(place, 'Aprovar')
-    expect(sent).toEqual(['first'])
+    expect([sent, told]).toEqual([['first'], [IGNORED]])
     now += 500
     await tap(place, 'Aprovar')
-    expect(sent).toEqual(['first', 'second'])
+    expect([sent, told]).toEqual([['first', 'second'], [IGNORED]])
   })
 
   test('decides nothing of the document after another', async () => {
@@ -151,9 +259,49 @@ describe('in Today, a question that took the place of a proposal', () => {
     await tap(today, 'Aprovar')
     now += 100
     await tap(today, title)
-    expect(sent).toEqual(['first'])
+    expect([sent, told]).toEqual([['first'], [IGNORED]])
     now += 500
     await tap(today, title)
-    expect(sent).toEqual(['first', ...answered])
+    expect([sent, told]).toEqual([['first', ...answered], [IGNORED]])
+  })
+})
+
+describe('a tap the app gets to late', () => {
+  afterEach(() => followsFinger.onTouchEnd())
+  const touch = () => followsFinger.onTouchStartCapture({ nativeEvent: { timestamp: now } })
+
+  test('decides nothing when the finger went down before the card had been there long enough', async () => {
+    waits.proposals = [proposal('first')]
+    onScreen(today())
+    now += 100
+    touch()
+    now += 900
+    await tap(today, 'Aprovar')
+    expect([sent, told]).toEqual([[], [IGNORED]])
+  })
+
+  test('decides when the finger went down in time', async () => {
+    waits.proposals = [proposal('first')]
+    onScreen(today())
+    now += 600
+    touch()
+    now += 900
+    await tap(today, 'Aprovar')
+    expect([sent, told]).toEqual([['first'], []])
+  })
+
+  test.each([
+    ['went up', () => followsFinger.onTouchEnd()],
+    ['was taken by the list to scroll', () => followsFinger.onTouchCancel()],
+    ['was on something that left the screen, so nobody heard it go up', () => followsFinger.onClickCapture()],
+  ])('counts from now when a screen reader or a keyboard gives it, after the last finger %s', async (_what, before) => {
+    waits.proposals = [proposal('first')]
+    onScreen(today())
+    now += 100
+    touch()
+    now += 900
+    before()
+    await tap(today, 'Aprovar')
+    expect([sent, told]).toEqual([['first'], []])
   })
 })

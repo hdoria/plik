@@ -63,14 +63,16 @@ import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
 import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { guestOf } from '../shared/arrival'
 import { AdministrationRefusal } from '../shared/administration'
-import { isLang, L, lang, type Lang } from '../shared/lang'
+import { L } from '../shared/lang'
 import { isPersonalFold } from '../shared/people-view'
 import { isPersonPictureContent } from '../shared/person-picture'
+import { isVersion } from '../shared/release-notes'
 import { isSkin } from '../shared/skins'
 import { FAILED } from '../shared/rpc'
 import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
 import { isPage, openEventStream } from './event-stream'
+import { languageOf } from './page-language'
 import { serveAgentDrafts } from './postgres-agent-drafts'
 import { serveAgentTransfer } from './postgres-agent-transfer'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
@@ -357,7 +359,7 @@ export class PostgresChatPages {
     this.methods.set('inbox', async ({ person, params, now }) => {
       const wrong = paramsError('inbox', params)
       if (wrong) throw new Refusal(wrong)
-      return inboxFor(pool, this.documents, person.id, now)
+      return inboxFor(pool, this.documents, person.id, now, this.tools.carriers)
     })
     this.methods.set('joinedNoticeSeen', async ({ person, params, now }) => {
       const wrong = paramsError('joinedNoticeSeen', params)
@@ -707,7 +709,7 @@ export class PostgresChatPages {
     if (req.destroyed || res.destroyed || res.closed) return
     // Keep the stream open until it ends, then retire its HTTP/1 socket.
     // Otherwise EventSource can keep reusing it after server.close().
-    const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, connection: 'close', 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' }, { count: (bytes) => { this.counted(person.id, bytes); if (bytes < 0) { letOn(line) } }, stallMs: () => stallFor(this.unsent, this.unsentOf.get(person.id) ?? 0, this.openings.waits(person.id), this.room) })
+    const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, connection: 'close', 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' }, { count: (bytes) => { this.counted(person.id, bytes); if (bytes < 0) { letOn(line) } }, stallMs: () => stallFor(this.unsent, this.unsentOf.get(person.id) ?? 0, this.openings.waits(person.id), this.room) })
     const id = randomUUID()
     let closed = false
     // Nothing more once the line ended: an opening or an answer still on its way when its person was removed.
@@ -798,10 +800,11 @@ export class PostgresChatPages {
               }
             )
           },
-          // It waited longer than a phone app waits for a call: not run behind its back.
+          // It waited longer than a phone app waits for a call: not run behind its back. Told as a failure: nobody said
+          // no to it, and a phone app takes what it shows away on a no.
           late: () => {
             if (!line.muted) {
-              line.send({ id, error: L('server.postgresChat.couldntAnswerTryAgain') })
+              line.send({ id, error: L('server.postgresChat.couldntAnswerTryAgain'), code: FAILED })
             }
           }
         })
@@ -1024,7 +1027,7 @@ export class PostgresChatPages {
     }
     snap.skills = await this.skills.list(person.id)
     snap.routines = await this.routines.list(person.id)
-    snap.inbox = await inboxFor(this.pool, this.documents, person.id)
+    snap.inbox = await inboxFor(this.pool, this.documents, person.id, Date.now(), this.tools.carriers)
     return snap
   }
 }
@@ -1084,10 +1087,10 @@ const noEngines = (): Record<EngineId, EngineStatus> => Object.fromEntries(ENGIN
 // The settings a page opens with: the chat at once (Completo, the introduction done), named after the person and
 // the installation, in the person's own language, theme and look when they chose one.
 export function postgresSettings(o: { name: string; installation: string; prefs: Record<string, unknown> }): Settings {
-  const { typingHidden, skin } = o.prefs
+  const { typingHidden, seenVersion, skin } = o.prefs
   const saved = o.prefs['folded']
   const folded = Array.isArray(saved) ? [...new Set(saved.filter((k): k is string => typeof k === 'string' && isPersonalFold(k)))] : []
-  const language: Lang = isLang(o.prefs['language']) ? o.prefs['language'] : lang()
+  const language = languageOf(o.prefs['language'])
   const theme = o.prefs['theme'] === 'light' || o.prefs['theme'] === 'dark' ? o.prefs['theme'] : 'system'
   return {
     workspaceName: o.name,
@@ -1104,6 +1107,7 @@ export function postgresSettings(o: { name: string; installation: string; prefs:
     language,
     ...(folded.length ? { folded } : {}),
     ...(typingHidden === true ? { typingHidden } : {}),
+    ...(isVersion(seenVersion) ? { seenVersion } : {}),
     viewMode: 'completo',
     onboarding: { done: true }
   }

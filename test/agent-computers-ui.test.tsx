@@ -191,10 +191,20 @@ describe("the agents' computer", () => {
       `POPOS_SERVER_URL=https://popos.example\nPOPOS_RUNNER_KEY=${KEY}`
     );
     expect(text()).toContain(L("ui.computers.keyOnce"));
+    expect(text()).not.toContain(L("ui.computers.keyNetwork"));
     expect(text()).not.toContain(L("ui.computers.keyAddress"));
     await press(L("ui.computers.done"));
     expect(document.querySelector("textarea")).toBeNull();
     expect(text()).not.toContain(KEY);
+  });
+
+  it("asks which addresses to keep the internet from, where there may be one", async () => {
+    await show({ network: true });
+    await nameIt("Main server");
+    expect(field("textarea").value).toBe(
+      `POPOS_SERVER_URL=https://popos.example\nPOPOS_RUNNER_KEY=${KEY}\nPOPOS_REFUSED_ADDRESSES=`
+    );
+    expect(text()).toContain(L("ui.computers.keyNetwork"));
   });
 
   it("says when the address only works inside the server", async () => {
@@ -244,6 +254,18 @@ describe("the agents' computer", () => {
     await show({ agents: ["Bia"] });
     expect(text()).toContain(L("ui.computers.empty"));
     expect(text()).toContain(L("ui.computers.access"));
+  });
+
+  it.each([
+    ["it has no network", {}, "ui.computers.lead"],
+    [
+      "a person approves the internet",
+      { network: true },
+      "ui.computers.leadNetwork",
+    ],
+  ] as const)("says that %s", async (_what, more, key) => {
+    await show(more);
+    expect(text()).toContain(L(key));
   });
 
   it("lets an agent use it, or stops it", async () => {

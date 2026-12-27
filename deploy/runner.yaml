@@ -1,6 +1,9 @@
 # The runner: where a company's agents run code (docs/agent-computers.md, docs/adr/0016). Nothing in it holds the
 # container engine's socket. A box has no network at all: the link reaches it through a folder only the two share, and
 # a box can only answer. Each box ends with the environment it was opened for, and Docker starts it again empty.
+#
+# What runs in a box reaches the internet only with the profile "network", which starts a way out for each. Without it
+# nothing here goes out but the link's own calls to the server.
 name: ${POPOS_RUNNER:-popos-runner}
 
 x-logging: &logging
@@ -34,20 +37,48 @@ x-code: &code
     - /tmp:size=128m,mode=1777
   logging: *logging
 
+# Reads what a box's code sends out and connects to where it asked for. It meets whatever is on the internet, so it has
+# no key, no box's folder and a network that nothing else is on. It ends with the environment too.
+x-out: &out
+  image: ${POPOS_RUNNER_LINK_IMAGE:-popos-runner-link}
+  command: ["node", "out.ts"]
+  profiles: [network]
+  # Neither the link's user nor the code's.
+  user: "10003:10003"
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 2s
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  cpus: 0.5
+  cpu_shares: 128
+  mem_limit: 384m
+  memswap_limit: 384m
+  oom_score_adj: 500
+  pids_limit: 64
+  logging: *logging
+
 services:
-  # The only one with a network. It asks the server what to do, so nothing has to reach this machine.
+  # The only one with the key. It asks the server what to do, so nothing has to reach this machine.
   link:
     image: ${POPOS_RUNNER_LINK_IMAGE:-popos-runner-link}
     command: ["node", "link.ts", "serve"]
     environment:
       POPOS_RUNNER_KEY: ${POPOS_RUNNER_KEY:-}
       POPOS_SERVER_URL: ${POPOS_SERVER_URL:-}
+      # The public addresses of the server and of this machine, which what runs in a box may never reach, or none.
+      # Without it nothing uses the ways out of the profile "network".
+      POPOS_REFUSED_ADDRESSES: ${POPOS_REFUSED_ADDRESSES:-}
     init: true
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     cpus: 0.5
+    # Many times what it uses with every box and way out as busy as may be.
+    ulimits:
+      nofile: 4096
     # Two copies of the largest file for each box, and the garbage of those before.
     mem_limit: 512m
     pids_limit: 64
@@ -55,6 +86,9 @@ services:
     volumes:
       - code-1:/boxes/code/1
       - code-2:/boxes/code/2
+      # Empty without the profile.
+      - out-1:/outs/code/1
+      - out-2:/outs/code/2
     logging: *logging
 
   code-1:
@@ -65,6 +99,21 @@ services:
     <<: *code
     volumes: ["code-2:/link:nocopy"]
 
+  out-1:
+    <<: *out
+    networks: [out-1]
+    volumes: ["out-1:/link:nocopy"]
+
+  out-2:
+    <<: *out
+    networks: [out-2]
+    volumes: ["out-2:/link:nocopy"]
+
+# One for each, so that they don't see one another, nor anything else that this file or another starts.
+networks:
+  out-1:
+  out-2:
+
 # One small folder in memory for each box, with room for its socket and nothing else. What is made there takes the
 # link's group (2750), and only the box's own program can write in it. nocopy: a box made again while its folder is
 # empty would otherwise give the folder the image's owner, and the link could no longer get in.
@@ -74,6 +123,15 @@ x-door: &door
     device: tmpfs
     o: size=64k,nr_inodes=16,uid=0,gid=10001,mode=2750
 
+# The same for a way out, which can write in it and not change the folder itself. The link only passes through.
+x-out-door: &out-door
+  driver_opts:
+    type: tmpfs
+    device: tmpfs
+    o: size=64k,nr_inodes=16,uid=0,gid=10003,mode=0771
+
 volumes:
   code-1: *door
   code-2: *door
+  out-1: *out-door
+  out-2: *out-door

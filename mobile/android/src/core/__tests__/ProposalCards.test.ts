@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import type { JSON } from '../Models'
-import { cardOf, editableTexts, reworded, sightOf, ToolProposal, wrongText } from '../Proposals'
+import { cardOf, editableTexts, reworded, saidAway, sightOf, ToolProposal, wrongText } from '../Proposals'
 import { ReplyBook, AgentReply } from '../Replies'
 
 type Fields = Record<string, JSON>
@@ -132,6 +132,13 @@ describe('what a proposal shows before it is decided', () => {
     ])
     expect(cardOf(proposal('remember', { text: ' one\n\ttwo ' }))!.brief).toBe('one two')
     expect(cardOf(proposal('remember', { text: '\u{1F600}'.repeat(81) }))!.brief).toBe('\u{1F600}'.repeat(80) + '…')
+  })
+
+  test('away from its card, a call to a service says which one before how it ended', () => {
+    expect(saidAway(proposal('service_propose'), 'Done.')).toBe('Mail, send_message: Done.')
+    expect(saidAway(proposal('service_propose', { call: 'a'.repeat(81) }), 'Done.')).toBe(`Mail, ${'a'.repeat(80)}…: Done.`)
+    expect(saidAway(proposal('remember'), 'Done.')).toBe('Done.')
+    expect(saidAway(proposal('service_propose', { alsoTells: 'everyone' }), 'Done.')).toBe('Done.')
   })
 
   test('one this phone cannot show whole is never approved', () => {

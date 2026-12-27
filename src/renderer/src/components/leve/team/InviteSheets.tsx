@@ -11,10 +11,12 @@ import { accountEnabled, amOwner, createInvite, inviteLink, openExternal, toast,
 import { Icon, type IconName } from '../../ui'
 import { message as errorText } from '../../Invite'
 import { startWithTuca } from '../Home'
+import { useNextFocus } from '../use-next-focus'
 import { Sheet, inviteLine, roleLine, roleWords } from './bits'
 import { AccessPicker } from './PeopleAccess'
 import { tidyAccess } from './people-data'
 import { inviteSubject, inviteText, mailtoUrl, whatsappUrl } from '../../../invite-share'
+import { radioKeys } from '../../../radio-keys'
 
 // An invite ready to send: its link (shown this once: the engine keeps only what proves it), whom it is for,
 // and what it says in a line.
@@ -53,6 +55,7 @@ export function InviteSheet({ onClose, onMade }: { onClose: () => void; onMade: 
   const [role, setRole] = useState<'member' | 'admin'>('member')
   const [access, setAccess] = useState<PersonAccess>(EVERYTHING)
   const [choosing, setChoosing] = useState(false)
+  const next = useNextFocus()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const make = (): void => {
@@ -92,7 +95,7 @@ export function InviteSheet({ onClose, onMade }: { onClose: () => void; onMade: 
       <div className="lvt-group">
         <span className="lvt-group__label">{L('ui.leve.team.inviteSheets.role')}</span>
         {owner ? (
-          <div className="lvt-proles lvt-proles--row" role="radiogroup" aria-label={L('ui.leve.team.inviteSheets.role')}>
+          <div className="lvt-proles lvt-proles--row" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.leve.team.inviteSheets.role')}>
             {(['member', 'admin'] as const).map((r) => (
               <button key={r} type="button" role="radio" aria-checked={role === r} className={`lvt-prole ${role === r ? 'is-on' : ''}`} onClick={() => setRole(r)}>
                 <strong>{roleWords(r)}</strong>
@@ -113,7 +116,7 @@ export function InviteSheet({ onClose, onMade }: { onClose: () => void; onMade: 
           <span className="lvt-plocked">{L('ui.leve.team.inviteSheets.whoeverLooksAfterTucanoAlways')}</span>
         </div>
       ) : choosing ? (
-        <div className="lvt-group lvt-psees-fold">
+        <div ref={next} className="lvt-group lvt-psees-fold">
           <span className="lvt-group__label">{L('ui.leve.team.inviteSheets.whatThePersonSees')}</span>
           <AccessPicker value={access} onChange={setAccess} label={L('ui.leve.team.inviteSheets.whatThePersonSees')} />
         </div>
@@ -123,7 +126,7 @@ export function InviteSheet({ onClose, onMade }: { onClose: () => void; onMade: 
             <span className="lvt-group__label">{L('ui.leve.team.inviteSheets.whatThePersonSees')}</span>
             <span>{L('ui.leve.team.inviteSheets.everythingEveryAreaAndColleague')}</span>
           </span>
-          <button type="button" className="lv-link lvt-psees-fold__change" onClick={() => setChoosing(true)}>
+          <button ref={next} type="button" className="lv-link lvt-psees-fold__change" onClick={() => setChoosing(true)}>
             {L('ui.leve.team.inviteSheets.change')}
           </button>
         </div>

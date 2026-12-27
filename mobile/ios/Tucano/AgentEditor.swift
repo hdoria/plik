@@ -122,7 +122,8 @@ struct AgentEditor: View {
                     if !channels.isEmpty {
                         Section {
                             ForEach(channels) { c in
-                                Toggle("# \(c.name)", isOn: Binding(get: { !testing && f.channels.contains(c.id) }, set: { on in if on { f.channels.insert(c.id) } else { f.channels.remove(c.id) } }))
+                                let now = id.map { c.members.contains($0) } ?? false
+                                Toggle("# \(c.name)", isOn: Binding(get: { !testing && f.channels.isOn(c.id, now: now) }, set: { f.channels.turn(c.id, $0, now: now) }))
                             }
                             .disabled(testing)
                         } header: { Text("Canais") } footer: {
@@ -349,7 +350,7 @@ struct AgentEditor: View {
 
     private func fill() {
         guard was == nil else { return } // back from the character picker
-        if let a = existing { f = AgentFields(a, in: store.conversations); handleTyped = true } else { f = .firstAsked }
+        if let a = existing { f = AgentFields(a); handleTyped = true } else { f = .firstAsked }
         was = f
         asked = job
         if existing == nil, store.draftsAgents { writeDraft() }
@@ -377,7 +378,7 @@ struct AgentEditor: View {
         guard let was, !busy, !form.drafting else { return }
         if let current {
             let fields = f.overwritten(current, since: was, known: known)
-            if !fields.isEmpty { replacing = Overwrite(fields: fields, theirs: AgentFields(current, in: [])); return }
+            if !fields.isEmpty { replacing = Overwrite(fields: fields, theirs: AgentFields(current)); return }
         }
         taken = nil
         let now = f

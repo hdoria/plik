@@ -27,7 +27,7 @@ beforeEach(() => {
 test('restarting keeps a queued thread reply, but never automatically retries an interrupted request', () => {
   const box = new Offline('server')
   box.enqueue('chat', null, 'Alpha', media)
-  box.setState(box.pending[0], 'sending')
+  box.setState(box.pending[0], { state: 'sending' })
   box.enqueue('chat', 'root', 'Beta', media)
   const reopened = new Offline('server')
   expect(reopened.pending.map((p) => [p.text, p.state, p.thread])).toEqual([
@@ -37,6 +37,21 @@ test('restarting keeps a queued thread reply, but never automatically retries an
   expect(reopened.pending[0].docs).toEqual(media.docs)
   reopened.discard(reopened.pending[0])
   expect(new Offline('server').pending.map((p) => p.text)).toEqual(['Beta'])
+})
+
+test('a message that may have arrived says so after a restart, also once it was tried again or refused', () => {
+  const box = new Offline('server')
+  box.enqueue('chat', null, 'Alpha', media)
+  box.enqueue('chat', null, 'Beta', media)
+  box.setState(box.pending[0], { state: 'sending' })
+  box.setState(box.pending[1], { state: 'failed' })
+  const doubts = () => new Offline('server').pending.map((p) => p.doubt === true)
+  expect(doubts()).toEqual([true, false])
+  const reopened = new Offline('server')
+  reopened.setState(reopened.pending[0], { state: 'queued' })
+  expect([reopened.pending[0].doubt, doubts()]).toEqual([true, [true, false]])
+  reopened.setState(reopened.pending[0], { state: 'failed' })
+  expect([reopened.pending[0].doubt, doubts()]).toEqual([true, [true, false]])
 })
 
 test('a queued message keeps, over a restart, whether its files go to the agents and to which', () => {

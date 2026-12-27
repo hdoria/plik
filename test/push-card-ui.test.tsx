@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { L } from "../src/shared/lang";
 import type { PushLevel } from "../src/shared/push";
 import type { Params } from "../src/shared/rpc";
+import { keepFocus } from "./helpers/keep-focus";
 
 // The folder the page is in, and its server's.
 const HERE = "https://acme.example/os/";
@@ -15,6 +16,7 @@ const HERE = "https://acme.example/os/";
 const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
+keepFocus(window);
 Object.assign(document, { oninput: null });
 Object.assign(window, {
   isSecureContext: true,
@@ -130,12 +132,16 @@ const browser = (has: boolean, userAgent = "Chrome", secure = true): void => {
 // The server.
 let kept: PushLevel = "off";
 let away = false;
+// Held back until the test lets the answer go.
+let slow: Promise<void> | undefined;
+const nothing = (): void => undefined;
 const set = vi.fn<(asked: Params<"setWebPush">) => Promise<void>>();
 vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
   ...(await original()),
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the card asks for these two alone
   call: (async (method: string, params: Params<"setWebPush">) => {
     if (method === "webPush") {
+      await slow;
       if (away) {
         throw new Error("offline");
       }
@@ -164,6 +170,7 @@ beforeEach(() => {
   registration.scope = HERE;
   kept = "off";
   away = false;
+  slow = undefined;
   set.mockReset().mockResolvedValue(undefined);
   unsubscribed.mockReset();
   ask.mockClear();
@@ -277,6 +284,45 @@ describe("what this device is told of", () => {
     await choose(L("ui.peopleRoles.tryAgain"));
     expect(words()).not.toContain(L("ui.peopleRoles.couldntLoad"));
     expect(chosen()).toBe(MINE);
+  });
+
+  it("keeps the keyboard here while it is read again, and says what came of it", async () => {
+    away = true;
+    await show();
+    const region = document.querySelector('.sr-only[role="status"]');
+    document.querySelector<HTMLButtonElement>('[role="alert"] button')?.focus();
+    let letGo = nothing;
+    slow = new Promise((resolve) => {
+      letGo = resolve;
+    });
+    // The choice, still locked, takes the button's place as soon as it is pressed.
+    await choose(L("ui.peopleRoles.tryAgain"));
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.querySelector('[role="radio"]')).not.toBeNull();
+    expect(document.activeElement).toBe(region);
+    expect(region?.textContent).toBe("");
+    await act(async () => {
+      letGo();
+      await slow;
+    });
+    // Another failure is another alert, right after where the keyboard is.
+    expect(document.querySelector('[role="alert"]')).toBe(
+      region?.nextElementSibling
+    );
+    expect(document.activeElement).toBe(region);
+    expect(region?.textContent).toBe("");
+
+    away = false;
+    slow = undefined;
+    await choose(L("ui.peopleRoles.tryAgain"));
+    expect(document.querySelector('.sr-only[role="status"]')).toBe(region);
+    expect(region?.textContent).toBe(
+      L("ui.agentPage.loaded", { names: L("ui.pushCard.title") })
+    );
+    expect(document.activeElement).toBe(region);
+    expect(
+      region?.nextElementSibling?.querySelector('[role="radio"]')
+    ).not.toBeNull();
   });
 
   it("is nothing on a browser that stopped allowing it", async () => {

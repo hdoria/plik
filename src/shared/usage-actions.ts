@@ -362,6 +362,9 @@ export const COUNTED: Record<Method, boolean> = {
   peopleAndRoles: false,
   openInvites: false,
   invitePerson: false,
+  sharedInvite: false,
+  createSharedInvite: false,
+  closeSharedInvite: false,
   saveRole: false,
   deleteRole: false,
   setPersonRoles: false,
@@ -433,6 +436,7 @@ export const COUNTED: Record<Method, boolean> = {
   setMyLanguage: false,
   setMyFold: false,
   setMyTyping: false,
+  setMySeenVersion: false,
   webPush: false,
   setWebPush: false,
   setWorkspacePicture: false

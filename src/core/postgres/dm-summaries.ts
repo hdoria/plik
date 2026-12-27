@@ -6,6 +6,7 @@ import { and, desc, eq, isNull, lte, ne, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { AGENT_LIMITS } from '../../shared/agents'
 import { L } from '../../shared/lang'
+import { cut } from '../clip'
 import { shareAdministration } from './administration'
 import { canInvoke } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
@@ -40,7 +41,7 @@ async function recent(c: PoolClient, id: string, through?: number): Promise<Read
   const input: ReplyTurn[] = []
   let room: number = AGENT_LIMITS.context
   for (const row of rows) {
-    const text = row.body.slice(0, AGENT_LIMITS.input)
+    const { text } = cut(row.body, AGENT_LIMITS.input)
     if (text.length > room) break
     input.unshift({ role: row.kind === 'agent' ? 'assistant' : 'user', text })
     room -= text.length
@@ -55,7 +56,8 @@ export class DmSummaries {
     this.services = aiServices(service)
   }
 
-  async generate(owner: string, id: string): Promise<void> {
+  // `stopped`: aborted when the server stops, which lets go of the question.
+  async generate(owner: string, id: string, stopped?: AbortSignal): Promise<void> {
     const askedAt = Date.now()
     if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
     if (this.busy.has(owner)) throw new Refusal(L('core.dmSummary.busy'))
@@ -77,11 +79,11 @@ export class DmSummaries {
               await reach(again, owner, id, true, askedAt)
               return isDeepStrictEqual({ input, last }, await recent(again, id, last))
             })
-          })
+          }, stopped)
         }
       })
       const result = await response
-      refuseUnanswered(result)
+      refuseUnanswered(result, stopped)
       if (!result.ok || result.calls?.length || !result.text.trim() || result.cut) throw new Refusal(L('core.dmSummary.failed'))
       await this.save(owner, id, result.text, { ...made, askedAt })
     } finally {

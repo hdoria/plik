@@ -8,13 +8,34 @@ import { setTimeout as wait } from "node:timers/promises";
 import { BoxError } from "./box-error.ts";
 import type { AnyBox } from "./boxes.ts";
 import { checked, openClosed } from "./closed.ts";
+import { Kept } from "./kept.ts";
+import type { Address } from "./names.ts";
+import type { Range } from "./out-protocol.ts";
+import type { AnyOut } from "./outs.ts";
 import type { BoxKind } from "./protocol.ts";
-import { JobError, nextOf, WIRE } from "./wire.ts";
-import type { BoxStanding, BoxState, Job, JobProblem, Next } from "./wire.ts";
+import { WayOut } from "./way-out.ts";
+import { bareName, JobError, nextOf, verdictOf, WIRE } from "./wire.ts";
+import type {
+  BoxStanding,
+  BoxState,
+  Job,
+  JobProblem,
+  Next,
+  RefusedFor,
+} from "./wire.ts";
 
 export interface ServeOptions {
   boxes: readonly AnyBox[];
   key: string;
+  // For tests: who looks up the server's own names.
+  lookup?: (host: string) => Promise<Address[]>;
+  // The ways out there may be, each of the box with its kind and name. One that
+  // doesn't answer leaves its box without a network, and nothing else.
+  outs?: readonly AnyOut[];
+  // More addresses the code is kept from: the public ones of the server and of
+  // this machine, which the link can't find by itself. Undefined: nobody said
+  // whether there are any, so nothing runs with a network.
+  refused?: Range[] | undefined;
   // One line for whoever runs it: never a key, a command or what one said.
   say: (line: string) => void;
   signal: AbortSignal;
@@ -32,6 +53,7 @@ export interface ServeOptions {
 const OPEN_MS = 25_000;
 const AGAIN_MS = 500;
 const CALL_MS = 60_000;
+const REACH_MS = 15_000;
 // For how long an answer is said again. Longer than the server may take to see
 // that the one before broke off (runner-door.ts).
 const ANSWER_MS = 90_000;
@@ -41,10 +63,23 @@ const REFUSED_MS = 60_000;
 // How often a box that isn't closed is checked again.
 const LOOK_MS = 60_000;
 
+// Of a runner with a way out.
+export const UNNAMED =
+  "Nothing runs with a network until POPOS_REFUSED_ADDRESSES has the public addresses of the server and of this machine, or none";
+
 const problemOf = (error: unknown): JobProblem =>
   error instanceof BoxError || error instanceof JobError
     ? error.code
     : "broken";
+
+const letsOut = async (out: AnyOut, env: string): Promise<boolean> => {
+  try {
+    await out.open(env);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 class Link {
   private readonly envs = new Map<string, AnyBox>();
@@ -54,17 +89,32 @@ class Link {
   // Between two tries, at first.
   private readonly firstMs: number;
   private hold = new Set<string>();
+  // The ways out that answered when they were last asked.
+  private readonly leading = new Set<AnyOut>();
   private readonly id = randomUUID();
+  private readonly kept: Kept;
   private lastSaid = "";
   private lost: NodeJS.Timeout | undefined;
   // How many questions it asked.
   private nth = 0;
   private readonly o: ServeOptions;
+  // What people call the server, once it said.
+  private server: string | undefined;
   private readonly standings = new Map<AnyBox, BoxStanding>();
   private readonly using = new Set<AnyBox>();
+  // Whoever runs it was told what is missing for a network.
+  private warned = false;
+  // Of the environments that were given a network.
+  private readonly ways = new Map<string, WayOut>();
 
   constructor(o: ServeOptions) {
     this.o = o;
+    this.kept = new Kept({
+      asSite: o.lookup,
+      lookup: o.lookup,
+      own: bareName(o.url),
+      ranges: o.refused ?? [],
+    });
     this.firstMs = o.times?.firstMs ?? FIRST_WAIT_MS;
   }
 
@@ -124,6 +174,7 @@ class Link {
       kind: box.kind,
       name: box.name,
       standing: this.standings.get(box) ?? "silent",
+      ...(this.outOf(box) === undefined ? {} : { network: true }),
     }));
     this.nth += 1;
     const got = { jobs: this.got, nth: this.nth };
@@ -196,7 +247,8 @@ class Link {
     if (job.op === "run") {
       const { command, env, output, timeoutMs } = job;
       const ran = await box.run(env, { command, output, timeoutMs });
-      return JSON.stringify({ ok: true, ran });
+      const refused = this.ways.get(env)?.told() ?? [];
+      return JSON.stringify({ ok: true, ran, refused });
     }
     if (job.op === "get") {
       return await box.get(job.env, job.path, job.most);
@@ -242,15 +294,24 @@ class Link {
     env,
     kind,
     lifeMs,
+    network,
   }: Job & { op: "open" }): Promise<void> {
     const until = Date.now() + (this.o.times?.openMs ?? OPEN_MS);
+    if (network === true && !this.hasOut(kind)) {
+      throw new JobError("away");
+    }
     let refused = 0;
     do {
-      const free = this.free(kind);
+      const free = this.free(kind, network === true);
       refused = 0;
       for (const box of free) {
         // oxlint-disable-next-line no-await-in-loop -- one box after the other
-        const got = await this.tried(box, env, lifeMs);
+        const got = await this.tried(box, {
+          env,
+          lifeMs,
+          network: network === true,
+          until,
+        });
         if (got === "open") {
           return;
         }
@@ -266,29 +327,47 @@ class Link {
     throw new JobError(busy ? "taken" : "away");
   }
 
-  // The ones that passed their last check first.
-  private free(kind: BoxKind): AnyBox[] {
+  // The ones that passed their last check first, and of those the ones without
+  // a way out, unless it takes one.
+  private free(kind: BoxKind, network: boolean): AnyBox[] {
+    const cost = (box: AnyBox): number =>
+      (this.standings.get(box) === "closed" ? 0 : 2) +
+      (this.outOf(box) === undefined ? 0 : 1);
     return this.o.boxes
-      .filter((box) => box.kind === kind && !this.using.has(box))
-      .toSorted(
-        (a, b) =>
-          Number(this.standings.get(b) === "closed") -
-          Number(this.standings.get(a) === "closed")
-      );
+      .filter(
+        (box) =>
+          box.kind === kind &&
+          !this.using.has(box) &&
+          (!network || this.outOf(box) !== undefined)
+      )
+      .toSorted((a, b) => cost(a) - cost(b));
+  }
+
+  // The way out of a box, once it is there.
+  private outOf(box: AnyBox): AnyOut | undefined {
+    return [...this.leading].find(
+      ({ kind, name }) => kind === box.kind && name === box.name
+    );
+  }
+
+  private hasOut(kind: BoxKind): boolean {
+    return this.o.boxes.some(
+      (box) => box.kind === kind && this.outOf(box) !== undefined
+    );
   }
 
   private async tried(
     box: AnyBox,
-    env: string,
-    lifeMs: number
+    o: { env: string; lifeMs: number; network: boolean; until: number }
   ): Promise<"no" | "open" | "unsafe"> {
+    const { env, lifeMs, network, until } = o;
     // Another job took it while this one was at the box before.
     if (this.using.has(box)) {
       return "no";
     }
     this.using.add(box);
     try {
-      const opened = await openClosed(box, lifeMs, env);
+      const opened = await openClosed(box, lifeMs, env, network);
       const closed = !("open" in opened);
       this.standings.set(box, closed ? "closed" : "open");
       if (!closed) {
@@ -305,7 +384,73 @@ class Link {
       this.end(env);
       throw new JobError("not-open");
     }
+    // After the check, which finds the box as closed as any other.
+    if (network && !(await this.letOut(box, env, until))) {
+      this.end(env);
+      return "no";
+    }
     return "open";
+  }
+
+  // As the box, the way out takes some seconds to come back. One that doesn't in
+  // half the time there is leaves the rest of it to another box's.
+  private async letOut(
+    box: AnyBox,
+    env: string,
+    until: number
+  ): Promise<boolean> {
+    const out = this.outOf(box);
+    if (out === undefined) {
+      return false;
+    }
+    const last = Date.now() + (until - Date.now()) / 2;
+    for (;;) {
+      // oxlint-disable-next-line no-await-in-loop -- one try after the other
+      const there = await letsOut(out, env);
+      // The environment ended meanwhile.
+      if (this.envs.get(env) !== box) {
+        out.close(env);
+        throw new JobError("not-open");
+      }
+      if (there) {
+        this.ways.set(env, this.wayOut(box, out, env));
+        return true;
+      }
+      if (Date.now() >= last) {
+        this.leads(out, false);
+        return false;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await this.rest(AGAIN_MS);
+    }
+  }
+
+  private wayOut(box: AnyBox, out: AnyOut, env: string): WayOut {
+    return new WayOut({
+      ask: async (host, port) => await this.reach(env, host, port),
+      call: async (signal) => await box.out(env, signal),
+      env,
+      kept: async () => await this.kept.list(this.server),
+      out,
+    });
+  }
+
+  private async reach(
+    env: string,
+    host: string,
+    port: number
+  ): Promise<RefusedFor | "yes"> {
+    const res = await this.call(
+      `runner/reach?env=${env}`,
+      JSON.stringify({ host, port }),
+      REACH_MS
+    );
+    const said = res.ok ? verdictOf(await res.json()) : undefined;
+    if (said === undefined) {
+      throw new Error("The server didn't say");
+    }
+    this.server = said.server;
+    return said.may;
   }
 
   private end(env: string): void {
@@ -314,6 +459,12 @@ class Link {
       return;
     }
     this.envs.delete(env);
+    this.ways.get(env)?.end();
+    this.ways.delete(env);
+    // Also one that stopped answering meanwhile.
+    for (const out of this.o.outs ?? []) {
+      out.close(env);
+    }
     this.using.delete(box);
     // It ends by itself at its time if it doesn't answer.
     box.close(env).catch(() => null);
@@ -333,8 +484,11 @@ class Link {
     const left = this.o.boxes.filter(
       (box) => !this.using.has(box) && this.standings.get(box) !== "closed"
     );
-    await Promise.all(
-      left.map(async (box) => {
+    await Promise.all([
+      ...(this.o.outs ?? []).map(async (out) => {
+        await this.lookOut(out);
+      }),
+      ...left.map(async (box) => {
         this.using.add(box);
         const { says, standing } = await checked(box);
         this.using.delete(box);
@@ -345,8 +499,40 @@ class Link {
           this.found.set(box, says);
           this.o.say(`${box.kind} ${box.name}: ${says}`);
         }
-      })
-    );
+      }),
+    ]);
+  }
+
+  // Each one, in use or not. One that was there may only be coming back.
+  private async lookOut(out: AnyOut): Promise<void> {
+    if (this.o.refused === undefined) {
+      if ((await out.isThere()) && !this.warned) {
+        this.warned = true;
+        this.o.say(UNNAMED);
+      }
+      return;
+    }
+    const was = this.leading.has(out);
+    const until = was
+      ? Date.now() + (this.o.times?.openMs ?? OPEN_MS)
+      : Date.now();
+    let is = await out.isThere();
+    while (!is && Date.now() < until && !this.o.signal.aborted) {
+      // oxlint-disable-next-line no-await-in-loop -- one try after the other
+      await this.rest(AGAIN_MS);
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      is = await out.isThere();
+    }
+    this.leads(out, is);
+  }
+
+  private leads(out: AnyOut, is: boolean): void {
+    if (this.leading.has(out) !== is) {
+      this.leading[is ? "add" : "delete"](out);
+      this.o.say(
+        `${out.kind} ${out.name}: ${is ? "has a" : "lost its"} way out`
+      );
+    }
   }
 
   private async keepLooking(): Promise<void> {

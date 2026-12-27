@@ -5,9 +5,6 @@ import Testing
 /// A server that answers when the test says.
 @MainActor private final class ComputerServer: ComputerLine {
     struct Asked { let method: String; let params: [String: JSON]; let answer: CheckedContinuation<JSON?, any Error> }
-    /// A no in the server's own words, and an answer that never came: what the Store throws.
-    struct Failure: InviteFailure { let offline: Bool }
-
     var isAdmin = true
     var methods: Set<String> = ["agentComputers", "agentsWithComputer", "setComputerAccess"]
     private(set) var asked: [Asked] = []
@@ -30,8 +27,9 @@ import Testing
         try await sent(n).answer.resume(returning: answer)
         await settle()
     }
-    func fail(_ n: Int, offline: Bool) async throws {
-        try await sent(n).answer.resume(throwing: Failure(offline: offline))
+    func fail(_ n: Int, offline: Bool) async throws { try await fail(n, No(offline: offline)) }
+    func fail(_ n: Int, _ why: No) async throws {
+        try await sent(n).answer.resume(throwing: why)
         await settle()
     }
 }
@@ -119,15 +117,15 @@ struct ComputerBookTests {
         #expect(server.names == ["agentComputers", "agentComputers"])
     }
 
-    @Test("a reading that failed keeps the last one and says so; the next one clears it")
-    func failed() async throws {
+    @Test("a reading that failed keeps the last one and says so; the next one clears it", arguments: doubts)
+    func failed(_ why: No) async throws {
         Task { [book] in await book.read() }
-        try await server.fail(1, offline: true)
+        try await server.fail(1, why)
         #expect(book.view == nil && book.lost)
         try await open(view(["vera"]))
         #expect(book.allows("vera") && !book.lost)
         book.news()
-        try await server.fail(3, offline: true)
+        try await server.fail(3, why)
         #expect(book.allows("vera") && book.lost)
     }
 
@@ -259,6 +257,49 @@ struct ComputerBookTests {
         try await server.say(2, nil)
         _ = await first.value
         #expect(!book.holds("nico"))
+    }
+
+    @Test("a change whose answer never came is told by a new reading, and held until then", arguments: [No(offline: true), No(offline: false, code: "failed")])
+    func lostChange(_ why: No) async throws {
+        try await open(view(["vera"], runner()))
+        let done = try await change("nico", true)
+        try await server.fail(2, why)
+        #expect(server.names.last == "agentComputers" && book.holds("nico") && book.allows("nico"))
+        try await server.say(3, view(["vera", "nico"], runner()))
+        guard case .done = await done.value else { Issue.record("not done"); return }
+        #expect(!book.holds("nico") && book.allows("nico"))
+        // As it was, or with no way to read it, nobody knows; and it isn't asked for again.
+        let same = try await change("vera", false)
+        try await server.fail(4, why)
+        try await server.say(5, view(["vera", "nico"], runner()))
+        guard case .failed(let error) = await same.value else { Issue.record("told without knowing"); return }
+        #expect((error as? No)?.offline == why.offline)
+        let unread = try await change("vera", false)
+        try await server.fail(6, why)
+        try await server.fail(7, offline: true)
+        guard case .failed = await unread.value else { Issue.record("told without knowing"); return }
+        #expect(!book.holds("vera") && book.allows("vera") && server.asked.count == 7)
+    }
+
+    @Test("with nothing read after a lost change, what was here before does not tell how it ended")
+    func lostAndUnread() async throws {
+        try await open(view(["vera"], runner()))
+        let tap = try await change("vera", true) // it had it already
+        try await server.fail(2, offline: true)
+        try await server.fail(3, offline: true)
+        guard case .failed = await tap.value else { Issue.record("told without knowing"); return }
+    }
+
+    @Test("signing out while a lost change is looked for tells no one")
+    func lostAndLeft() async throws {
+        try await open(view(["vera"], runner()))
+        let tap = try await change("nico", true)
+        try await server.fail(2, offline: true)
+        _ = try await server.sent(3)
+        book.left()
+        try await server.say(3, view(["vera", "nico"], runner()))
+        guard case .stale = await tap.value else { Issue.record("told to someone else"); return }
+        #expect(book.view == nil)
     }
 
     @Test("a reading from before the change does not undo it")

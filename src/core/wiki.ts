@@ -14,7 +14,7 @@ import { UserError } from '../shared/errors'
 import type { WikiChange, WikiFinding, WikiHit, WikiImport, WikiOp, WikiPage, WikiPageInfo, WikiSource, WikiVersion } from '../shared/types'
 import { unsynced } from './db'
 import type { ToolDef } from './gateway'
-import { clip } from './clip'
+import { clip, cut } from './clip'
 
 export { clip }
 
@@ -191,7 +191,7 @@ export function summaryOf(body: string): string {
     .find((l) => l && !l.startsWith('#') && !l.startsWith('---') && !l.startsWith('|') && !l.startsWith('```'))
   if (!line) return ''
   const plain = line.replace(/^[-*>]\s+/, '').replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2').replace(/\[\[([^\]]+)\]\]/g, '$1').replace(/[*_`]/g, '')
-  return plain.length > 140 ? `${plain.slice(0, 137).trimEnd()}…` : plain
+  return plain.length > 140 ? `${cut(plain, 137).text.trimEnd()}…` : plain
 }
 
 function chunks(body: string): string[] {

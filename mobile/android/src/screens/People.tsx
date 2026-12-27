@@ -10,7 +10,7 @@ import { L10n, t } from '../ui/L10n'
 import { Confirm, Screen, Sheet } from '../ui/Scaffolds'
 import { alpha, body, useTheme } from '../ui/Theme'
 import { LocalServersHolder } from './Home'
-import { InviteMaker, InvitesCard, startsInvites, useInviteAccess } from './Invites'
+import { InviteMaker, InvitesCard, SharedInviteCard, startsInvites, useInviteAccess } from './Invites'
 import { NameSheet } from './Join'
 import { DropdownMenu, MenuChoice, Refreshable } from './TeamKit'
 
@@ -164,6 +164,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
         </View>
 
         {rights?.reads === true && store.serves('openInvites') ? <InvitesCard rights={rights} /> : null}
+        {rights?.shares === true && store.serves('sharedInvite') ? <SharedInviteCard rights={rights} /> : null}
 
         <View style={{ paddingTop: 18, gap: 8 }}>
           {store.isOwner ? (

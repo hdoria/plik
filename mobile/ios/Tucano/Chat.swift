@@ -16,17 +16,12 @@ struct ChatScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.tabShown) private var tabShown
 
-    @State private var highlight: String?
-    @State private var shown = 50 // the latest ones; earlier ones on demand
-    @State private var atBottom = true // the end of the conversation is on screen
-    @State private var loadingOlder = false
-
     /// The thread's first message as it is now.
     private var threadRoot: Message? { threadRootId.flatMap { store.messageById($0) } }
 
     var body: some View {
         let all = threadRoot.map { [$0] + store.thread($0.id) } ?? store.timeline(conversationId)
-        list(all)
+        MessageList(store: store, conversationId: conversationId, threadRootId: threadRootId, all: all)
         .background(Theme.bg)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
@@ -77,93 +72,6 @@ struct ChatScreen: View {
         .onDisappear { ReplyReader.shared.stop(); if tabShown { store.closed(conversationId) } }
         .onChange(of: tabShown) { if tabShown { store.opened(conversationId) } else { ReplyReader.shared.stop(); store.closed(conversationId) } }
         .onChange(of: all.count) { if store.openConversation == conversationId { store.markRead(conversationId) } }
-    }
-
-    private func list(_ all: [Message]) -> some View {
-        let messages = Array(all.suffix(shown))
-        let more = all.count > messages.count || (threadRootId == nil && !store.wholeHistory.contains(conversationId) && all.count >= 50)
-        return ScrollViewReader { proxy in
-            ScrollView {
-                // A plain stack, not a lazy one: with rows of unknown height a lazy stack anchored at
-                // the bottom guessed wrong, opened blank and, while going back, laid itself out
-                // forever. What's shown is a window (the latest 50, more on demand), so this stays light.
-                VStack(alignment: .leading, spacing: 0) {
-                    if more {
-                        Button { earlier(all, messages, proxy) } label: {
-                            if loadingOlder { ProgressView().controlSize(.small) } else {
-                                Label("Mostrar anteriores", systemImage: "arrow.up.circle").font(.footnote.weight(.semibold))
-                            }
-                        }
-                        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Theme.accent)
-                        .disabled(loadingOlder)
-                        .frame(maxWidth: .infinity).padding(.vertical, 12)
-                    } else if threadRootId == nil, let c = store.conversation(conversationId), let topic = c.topic, !topic.isEmpty {
-                        Text(topic).font(.footnote).foregroundStyle(Theme.text2).padding(.horizontal, 20).padding(.vertical, 12)
-                    }
-                    if all.isEmpty, threadRootId == nil, let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name) {
-                        Hello(agent: a, conversationId: conversationId)
-                    }
-                    ForEach(Array(messages.enumerated()), id: \.element.id) { i, m in
-                        let grouped = i > 0 && Self.together(messages[i - 1], m)
-                        let tail = i + 1 >= messages.count || !Self.together(m, messages[i + 1])
-                        MessageRow(message: m, grouped: grouped, tail: tail, inThread: threadRootId != nil) { store.go(.thread(conversationId, m.id)) }
-                            .equatable()
-                            .background(highlight == m.id ? Theme.accentSoft : .clear)
-                            .id(m.id)
-                        if threadRootId != nil && i == 0 && all.count > 1 {
-                            HStack {
-                                Rectangle().fill(Theme.border).frame(height: 1)
-                                Text(all.count == 2 ? String(localized: "1 resposta") : String(localized: "\(all.count - 1) respostas")).font(.caption).foregroundStyle(Theme.text3)
-                                Rectangle().fill(Theme.border).frame(height: 1)
-                            }
-                            .padding(.horizontal, 20).padding(.vertical, 8)
-                        }
-                    }
-                    GoingReplies(conversationId: conversationId, thread: threadRootId)
-                    Color.clear.frame(height: 8).id("end")
-                }
-                .padding(.vertical, 8)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .task(id: tabShown ? store.focusMessage : nil) {
-                guard tabShown, let id = store.focusMessage, let i = all.firstIndex(where: { $0.id == id }) else { return }
-                shown = max(shown, all.count - i)
-                atBottom = false
-                highlight = id
-                try? await Task.sleep(for: .milliseconds(180))
-                guard !Task.isCancelled else { return }
-                proxy.scrollTo(id, anchor: .center)
-                store.focusMessage = nil
-            }
-            .defaultScrollAnchor(.bottom) // opens at the latest, as a chat does
-            .modifier(FollowsEnd(atBottom: $atBottom, proxy: proxy))
-            .onChange(of: all.last?.id) { if atBottom || all.last.map({ store.isMine($0.author) }) == true { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } } }
-            .background { ForEach(store.goingReplies(conversationId, thread: threadRootId)) { FollowTail(live: store.live($0), atBottom: atBottom, proxy: proxy) } }
-            .refreshable { await store.reload() }
-        }
-        // A soft tap when a message arrives, a success one when it's an agent's answer.
-        .sensoryFeedback(trigger: all.count) { old, new in new > old ? (all.last?.isAnswer == true ? .success : .impact(weight: .light)) : nil }
-    }
-
-    /// Fifty more from what's here, or from the server once what's here is all shown.
-    private func earlier(_ all: [Message], _ messages: [Message], _ proxy: ScrollViewProxy) {
-        let first = messages.first?.id
-        if all.count > messages.count {
-            shown += 50
-            DispatchQueue.main.async { if let first { proxy.scrollTo(first, anchor: .top) } }
-            return
-        }
-        loadingOlder = true
-        Task {
-            if await store.loadOlder(conversationId) { shown += 50 }
-            loadingOlder = false
-            if let first { proxy.scrollTo(first, anchor: .top) }
-        }
-    }
-
-    /// One after the other from the same author, close in time: one group, one name over it.
-    private static func together(_ a: Message, _ b: Message) -> Bool {
-        a.author == b.author && b.at - a.at < 5 * 60_000
     }
 
     private var title: String { store.conversation(conversationId).map(store.title) ?? "" }
@@ -218,6 +126,292 @@ struct ChatScreen: View {
     }
 }
 
+/// The messages: the latest 50 (more on demand), opened where the person stopped or at the end, and following the end
+/// while the person is there. What is kept and where it goes back to are the Core's (ReadingPlaces, Returning): this
+/// measures and scrolls.
+private struct MessageList: View {
+    let store: Store
+    let conversationId: String
+    let threadRootId: String?
+    let all: [Message]
+    @Environment(\.tabShown) private var tabShown
+    @Environment(\.scenePhase) private var scene
+
+    @State private var reading: Measures
+    @State private var highlight: String?
+    @State private var shown = 50 // the latest ones; earlier ones on demand
+    @State private var atBottom: Bool // the end of the conversation is on screen
+    @State private var far = false // from the end: a button leads to it
+    @State private var placed: Bool // opened where it should: shown only once it's there
+    @State private var place: CGFloat = 0 // where the top of the screen goes back to, in the content
+    @State private var loadingOlder = false
+    @State private var asked = 0 // answers to what was asked for to go back
+
+    /// What the list measures. Nothing is drawn again for it.
+    @MainActor private final class Measures {
+        let back: Returning
+        let opensAtEnd: Bool
+        var goal: Returning.Goal?
+        var visit: ReadingPlaces.Visit?
+        var view = ListView()
+        var rows: [String: CGRect] = [:] // each one, in the content
+        var drawn: [Message] = []
+        var asking = 0
+        var focus: String? // the message a search came for, until the rows around it settle
+        init(_ saved: ReadingPlace?, root: String?) {
+            back = Returning(saved, root: root)
+            opensAtEnd = saved == nil
+        }
+    }
+    private struct Ask: Equatable {
+        let through: String?
+        let live: Bool
+    }
+    private struct Newest: Equatable {
+        let id: String?
+        let live: Bool
+    }
+
+    init(store: Store, conversationId: String, threadRootId: String?, all: [Message]) {
+        self.store = store
+        self.conversationId = conversationId
+        self.threadRootId = threadRootId
+        self.all = all
+        // Who comes for a message doesn't go back to where they stopped.
+        let focused = store.focusMessage.map { id in all.contains { $0.id == id } } ?? false
+        let saved = focused ? nil : store.places.of(ReadingPlaces.name(conversationId, thread: threadRootId))
+        _reading = State(initialValue: Measures(saved, root: threadRootId))
+        _atBottom = State(initialValue: saved == nil)
+        _placed = State(initialValue: saved == nil)
+    }
+
+    private var name: String { ReadingPlaces.name(conversationId, thread: threadRootId) }
+    private var now: TimeInterval { Date().timeIntervalSinceReferenceDate }
+
+    /// The messages to draw. They keep the one gone back to and, for who isn't at the end, the first one there was: a new
+    /// message below takes none from above.
+    private func window() -> [Message] {
+        _ = asked
+        let goal = reading.back.find(all, cut: !store.wholeHistory.contains(conversationId), known: store.loaded)
+        let count = Returning.rows(all, asked: shown, backTo: [goal?.id, atBottom ? nil : reading.drawn.first?.id])
+        reading.goal = goal
+        reading.drawn = Array(all.suffix(count))
+        return reading.drawn
+    }
+
+    var body: some View {
+        let messages = window()
+        let more = all.count > messages.count || (threadRootId == nil && !store.wholeHistory.contains(conversationId) && all.count >= 50)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                // A plain stack, not a lazy one: with rows of unknown height a lazy stack anchored at
+                // the bottom guessed wrong, opened blank and, while going back, laid itself out
+                // forever. What's shown is a window (the latest 50, more on demand), so this stays light.
+                VStack(alignment: .leading, spacing: 0) {
+                    if more {
+                        Button { earlier(messages, proxy) } label: {
+                            if loadingOlder { ProgressView().controlSize(.small) } else {
+                                Label("Mostrar anteriores", systemImage: "arrow.up.circle").font(.footnote.weight(.semibold))
+                            }
+                        }
+                        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Theme.accent)
+                        .disabled(loadingOlder)
+                        .frame(maxWidth: .infinity).padding(.vertical, 12)
+                    } else if threadRootId == nil, let c = store.conversation(conversationId), let topic = c.topic, !topic.isEmpty {
+                        Text(topic).font(.footnote).foregroundStyle(Theme.text2).padding(.horizontal, 20).padding(.vertical, 12)
+                    }
+                    if all.isEmpty, threadRootId == nil, let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name) {
+                        Hello(agent: a, conversationId: conversationId)
+                    }
+                    ForEach(Array(messages.enumerated()), id: \.element.id) { i, m in
+                        let grouped = i > 0 && Self.together(messages[i - 1], m)
+                        let tail = i + 1 >= messages.count || !Self.together(m, messages[i + 1])
+                        MessageRow(message: m, grouped: grouped, tail: tail, inThread: threadRootId != nil) { store.go(.thread(conversationId, m.id)) }
+                            .equatable()
+                            .background(highlight == m.id ? Theme.accentSoft : .clear)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("messages")) } action: { frame in
+                                reading.rows[m.id] = frame
+                                if m.id == reading.goal?.id { settle(proxy) }
+                                if m.id == reading.focus { DispatchQueue.main.async { center(proxy) } }
+                            }
+                            .id(m.id)
+                        if threadRootId != nil && i == 0 && all.count > 1 {
+                            HStack {
+                                Rectangle().fill(Theme.border).frame(height: 1)
+                                Text(all.count == 2 ? String(localized: "1 resposta") : String(localized: "\(all.count - 1) respostas")).font(.caption).foregroundStyle(Theme.text3)
+                                Rectangle().fill(Theme.border).frame(height: 1)
+                            }
+                            .padding(.horizontal, 20).padding(.vertical, 8)
+                        }
+                    }
+                    GoingReplies(conversationId: conversationId, thread: threadRootId)
+                    Color.clear.frame(height: 8).id("end")
+                }
+                .padding(.vertical, 8)
+                // What goes to the top of the screen to be back at the place: the message, as far down as it was.
+                .overlay(alignment: .top) { Color.clear.frame(height: 1).id("place").padding(.top, place).allowsHitTesting(false).accessibilityHidden(true) }
+                .coordinateSpace(.named("messages"))
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { frame in
+                    moved(proxy) { $0.top = -frame.minY; $0.content = frame.height }
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in moved(proxy) { $0.height = height } }
+            .scrollDismissesKeyboard(.interactively)
+            .modifier(HandScroll {
+                reading.back.stop()
+                reading.focus = nil
+            })
+            .task(id: tabShown ? store.focusMessage : nil) {
+                guard tabShown, let id = store.focusMessage, let i = all.firstIndex(where: { $0.id == id }) else { return }
+                reading.back.stop()
+                shown = max(shown, all.count - i)
+                atBottom = false
+                highlight = id
+                reading.focus = id
+                try? await Task.sleep(for: .milliseconds(180))
+                guard !Task.isCancelled else {
+                    reading.focus = nil
+                    return
+                }
+                center(proxy)
+                Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    if reading.focus == id { reading.focus = nil }
+                }
+                store.focusMessage = nil // ends this task: nothing after it
+            }
+            .defaultScrollAnchor(reading.opensAtEnd ? .bottom : .top) // at the latest, as a chat does, or on its way to the place
+            .opacity(placed ? 1 : 0)
+            .onChange(of: reading.goal, initial: true) { _, goal in
+                if goal == .end { goToEnd(proxy, animated: false) } else { settle(proxy) }
+                // While the place is looked for, what is here shows.
+                if goal?.id == nil { placed = true }
+            }
+            .onChange(of: Ask(through: reading.back.through, live: store.phase == .live), initial: true) { _, ask in lookBack(ask) }
+            .onChange(of: Newest(id: all.last?.id, live: store.phase == .live)) { was, new in
+                guard was.id != new.id, let last = all.last else { return }
+                if Returning.newTakesToEnd(atEnd: atBottom, live: was.live, mine: store.isMine(last.author)) { goToEnd(proxy, animated: true) }
+            }
+            // A notice about this list, which was here already.
+            .onChange(of: store.latest) { _, latest in
+                guard latest?.name == name else { return }
+                reading.visit = store.places.visit(name)
+                goToEnd(proxy, animated: false)
+                placed = true
+            }
+            .background { ForEach(store.goingReplies(conversationId, thread: threadRootId)) { FollowTail(live: store.live($0), atBottom: atBottom, proxy: proxy) } }
+            .refreshable { await store.reload() }
+            .overlay(alignment: .bottomTrailing) { if far && placed { endButton(proxy) } }
+        }
+        // Where the person is, kept as they leave and as the phone puts the app away, which it may never bring back.
+        .onAppear { if reading.visit == nil { reading.visit = store.places.visit(name) } }
+        .onDisappear { if tabShown { remember() } }
+        .onChange(of: tabShown) { if !tabShown { remember() } }
+        .onChange(of: scene) { if scene == .background, tabShown { remember() } }
+        // A soft tap when a message arrives, a success one when it's an agent's answer.
+        .sensoryFeedback(trigger: all.count) { old, new in new > old ? (all.last?.isAnswer == true ? .success : .impact(weight: .light)) : nil }
+    }
+
+    private func endButton(_ proxy: ScrollViewProxy) -> some View {
+        Button { goToEnd(proxy, animated: true) } label: {
+            Image(systemName: "arrow.down").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.actionText)
+                .frame(width: 44, height: 44)
+                .background(Theme.panel, in: Circle())
+                .overlay(Circle().stroke(Theme.border, lineWidth: 1))
+        }
+        .accessibilityLabel("Ir para o fim da conversa")
+        .padding(.trailing, 16).padding(.bottom, 12)
+    }
+
+    /// The message a search came for, in the middle of the screen, and again while the rows brought with it settle.
+    private func center(_ proxy: ScrollViewProxy) {
+        if let id = reading.focus { proxy.scrollTo(id, anchor: .center) }
+    }
+
+    /// The end, asked for: where the person stopped doesn't count any more.
+    private func goToEnd(_ proxy: ScrollViewProxy, animated: Bool) {
+        reading.back.stop()
+        reading.focus = nil
+        atBottom = true
+        if animated { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } } else { proxy.scrollTo("end", anchor: .bottom) }
+    }
+
+    /// The list scrolled, or it or its room changed size. Who is at the end stays there while what's below grows (a reply,
+    /// a picture that loads); someone reading further up isn't pulled down.
+    private func moved(_ proxy: ScrollViewProxy, _ change: (inout ListView) -> Void) {
+        let was = reading.view
+        change(&reading.view)
+        let view = reading.view
+        guard view.height > 0, view.content > 0 else { return }
+        if atBottom && (view.content > was.content || view.height != was.height) { proxy.scrollTo("end", anchor: .bottom) } else {
+            // On the way to a message, or on a list too short to scroll while one is looked for, the person isn't at the end.
+            let end = view.atEnd && !reading.back.looking && reading.focus == nil
+            if atBottom != end { atBottom = end }
+        }
+        let away = view.far && !atBottom
+        if far != away { far = away }
+    }
+
+    /// On the message it goes back to, as soon as its row is laid out, and again while the ones around it settle.
+    private func settle(_ proxy: ScrollViewProxy) {
+        guard case .row(let id, let offset)? = reading.goal, let row = reading.rows[id] else { return }
+        place = max(0, row.minY - offset)
+        DispatchQueue.main.async {
+            if !reading.back.there || reading.back.holds(now) {
+                proxy.scrollTo("place", anchor: .top)
+                reading.back.arrived(now)
+            }
+            placed = true
+        }
+    }
+
+    /// The messages back to the place, from the server: again when the line is back, for who had no answer.
+    private func lookBack(_ ask: Ask) {
+        guard let through = ask.through, ask.live else { return }
+        reading.asking += 1
+        let mine = reading.asking
+        loadingOlder = true
+        Task {
+            if await store.loadBackTo(conversationId, through: through) { reading.back.answered(through) }
+            guard mine == reading.asking else { return }
+            loadingOlder = false
+            asked += 1
+        }
+    }
+
+    private func remember() {
+        guard reading.back.there, let visit = reading.visit else { return }
+        let rows = reading.drawn.compactMap { m in reading.rows[m.id].map { ListRow(at: m.at, id: m.id, top: $0.minY, bottom: $0.maxY) } }
+        if let spot = ReadingSpot(rows, in: reading.view, atEnd: atBottom) { store.places.keep(visit, spot) }
+    }
+
+    /// Fifty more from what's here, or from the server once what's here is all shown.
+    private func earlier(_ messages: [Message], _ proxy: ScrollViewProxy) {
+        reading.back.stop()
+        let first = messages.first?.id
+        let grow = {
+            atBottom = false
+            shown = messages.count + 50
+        }
+        if all.count > messages.count {
+            grow()
+            DispatchQueue.main.async { if let first { proxy.scrollTo(first, anchor: .top) } }
+            return
+        }
+        loadingOlder = true
+        Task {
+            if await store.loadOlder(conversationId) { grow() }
+            loadingOlder = false
+            if let first { proxy.scrollTo(first, anchor: .top) }
+        }
+    }
+
+    /// One after the other from the same author, close in time: one group, one name over it.
+    private static func together(_ a: Message, _ b: Message) -> Bool {
+        a.author == b.author && b.at - a.at < 5 * 60_000
+    }
+}
+
 /// A conversation with an agent that hasn't started: its hello, and a few things to ask it, a tap away.
 struct Hello: View {
     let agent: Agent
@@ -226,7 +420,7 @@ struct Hello: View {
     @State private var sending: String? // the example on its way: one tap, one message
 
     var body: some View {
-        let examples = agent.kind == "tuca" || store.pausedOver(conversationId, thread: nil) ? [] : Suggestions.examples(for: agent)
+        let examples = agent.kind == "tuca" || store.offOver(conversationId, thread: nil) != nil ? [] : Suggestions.examples(for: agent)
         VStack(alignment: .leading, spacing: 10) {
             Text(Greeting.line(for: agent, you: store.me?.firstName))
                 .font(.system(size: 16)).lineSpacing(3).foregroundStyle(Theme.text)
@@ -240,7 +434,7 @@ struct Hello: View {
                             guard sending == nil else { return }
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             sending = e
-                            Task { await store.send(e, to: conversationId); sending = nil }
+                            Task { await store.send(e, to: conversationId, same: store.suggestedSends); sending = nil }
                         } label: {
                             Text(e).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.agentText(agent.color, custom: agent.customColor))
                                 .multilineTextAlignment(.leading)
@@ -668,7 +862,7 @@ struct Composer: View {
         .disabled(draft.posting)
         .onChange(of: offer?.leave) { draft.offered(offer?.leave) }
         .onChange(of: draft.text) { draft.offered(offer?.leave) }
-        .onChange(of: draft.leaveCleared) { if draft.leaveCleared { UIAccessibility.post(notification: .announcement, argument: Self.leaveCleared) } }
+        .announces(draft.leaveCleared ? Self.leaveCleared : nil)
         // Whether the agents have a computer to open any file on.
         .task(id: attached) { if attached { await store.computers.read() } }
         .onDisappear { dictation.stop(); draft.leave = nil }
@@ -826,37 +1020,25 @@ extension UIImage {
 
 
 /// Takes the view along while the reply being written grows, only when the person is at the end:
-/// someone reading further up isn't pulled down. Only this redraws as the words arrive. iOS 17 can't
-/// tell where the person is reading, so there the view stays where it is.
+/// someone reading further up isn't pulled down. Only this redraws as the words arrive.
 private struct FollowTail: View {
     let live: LiveText
     let atBottom: Bool
     let proxy: ScrollViewProxy
     var body: some View {
         Color.clear
-            .onChange(of: live.text) { if #available(iOS 18.0, *), atBottom { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: live.text) { if atBottom { proxy.scrollTo("end", anchor: .bottom) } }
     }
 }
 
-/// Whether the end of the conversation is on screen, from where the scroll is (iOS 18), and the
-/// view kept there while what's below grows (a reply, a picture that loads). iOS 17 can't read the
-/// scroll: there only a new message takes the view to the end.
-private struct FollowsEnd: ViewModifier {
-    @Binding var atBottom: Bool
-    let proxy: ScrollViewProxy
+/// The person's own hand on the list, and not the list moving by itself.
+private struct HandScroll: ViewModifier {
+    let heard: () -> Void
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content
-                .onScrollGeometryChange(for: Bool.self) { g in
-                    g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom >= g.contentSize.height - 60
-                } action: { _, end in
-                    if atBottom != end { atBottom = end }
-                }
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
-                    if atBottom && new > old { proxy.scrollTo("end", anchor: .bottom) }
-                }
+            content.onScrollPhaseChange { _, phase in if phase == .interacting { heard() } }
         } else {
-            content
+            content.simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in heard() })
         }
     }
 }

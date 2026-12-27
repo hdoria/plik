@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { noAccess, type DocFolder, type FolderAccess } from '../src/shared/docs'
 import type { ActivityEntry, Agent, Message, Person, Routine, Run } from '../src/shared/types'
-import { accessRows, activityWords, areasOf, askedLine, askersIn, askersOf, filterDone, folderWho, pickAccess, routineLists, sameAccess, watching } from '../src/renderer/src/components/leve/team/shared-data'
+import { accessRows, accessToSave, activityWords, areasOf, askedLine, askersIn, askersOf, filterDone, folderWho, pickAccess, routineLists, watching } from '../src/renderer/src/components/leve/team/shared-data'
 import { setProductName } from '../src/shared/lang'
 // The copy here is checked as written, for the product name it names (L()'s `product`, docs/branding.md).
 setProductName('Tucano')
@@ -171,11 +171,20 @@ describe('a folder’s access, as the rows of "Quem entra"', () => {
     expect(rows.everyone).toBe(0)
   })
 
-  it('knows the same access however its keys were written', () => {
-    expect(sameAccess(access({ people: { a: 'view', b: 'edit' } }), access({ people: { b: 'edit', a: 'view' } }))).toBe(true)
-    expect(sameAccess(access(), null)).toBe(false)
-    expect(sameAccess(null, null)).toBe(true)
-    expect(sameAccess(access({ everyone: 'view' }), access({ everyone: 'edit' }))).toBe(false)
+  // Every way one person, or one area, may have been named (`had`) and be marked (`now`), under every mark of the row above.
+  const steps = [0, 1, 2] as const
+  const ways = steps.flatMap((above) => steps.flatMap((had) => steps.map((now) => ({ above, had, now }))))
+
+  it.each(ways)('saves what the rows show, naming only who gets more than the row above gives or was named: $above, $had, $now', ({ above, had, now }) => {
+    const person = [{}, { julia: 'view' }, { julia: 'edit' }] as const
+    const area = [{}, { beto: 'read' }, { beto: 'write' }] as const
+    const rest = [{}, { everyone: 'view', allAgents: 'read' }, { everyone: 'edit', allAgents: 'write' }] as const
+    const of = (step: 0 | 1 | 2): FolderAccess => access({ ...rest[above], people: person[step], sectors: area[step], agents: { ana: 'read' } })
+    const saved = accessToSave(of(now), of(had))
+    expect(accessRows(saved, people, areas)).toStrictEqual(accessRows(of(now), people, areas))
+    // With no more than the row above, whoever was named stays, at the least of what they had and what is marked.
+    const named = now > above ? now : steps[Math.min(now, had)]!
+    expect(saved).toStrictEqual({ ...of(0), people: person[named], sectors: area[named] })
   })
 })
 

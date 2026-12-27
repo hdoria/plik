@@ -5,6 +5,7 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
+import { cut } from '../shared/cut'
 import { L } from '../shared/lang'
 import type { CoreEvent } from '../shared/rpc'
 import { ENGINES, personScope, scopePerson, usable, modelInfo, splitForPrompt, SUMMARY_MAX_AFTER, SUMMARY_WINDOW, type Agent, type Conversation, type EngineId, type Memory, type MemoryScope, type Message, type Person, type RunStatus, type Settings } from '../shared/types'
@@ -93,7 +94,7 @@ export function consolidationPrompt(opts: { summary?: string; messages: Message[
     '',
     thread ? L('core.memory.threadsMessagesSinceTheSummary') : L('core.memory.stretchAboutToLeaveTheWindow'),
     // In a conversation's stretch, thread replies are marked: each thread also has its own summary.
-    ...messages.map((m, i) => `(${i + 1}) [${author(m)}${!thread && m.threadId ? L('core.memory.inAThread') : ''}] ${m.text.trim().slice(0, 4000)}`),
+    ...messages.map((m, i) => `(${i + 1}) [${author(m)}${!thread && m.threadId ? L('core.memory.inAThread') : ''}] ${cut(m.text.trim(), 4000).text}`),
     '',
     L('core.memory.memoriesAboutMe', { me }),
     ...(memories.length ? memories.map((m) => `- [${m.id}] ${m.text}`) : [none]),
@@ -129,7 +130,7 @@ export function parseConsolidation(text: string): { summary: string; ops: Op[] }
   const ops: Op[] = []
   for (const raw of Array.isArray(memories) ? memories : []) {
     const o = (raw ?? {}) as Record<string, unknown>
-    const text = typeof o['text'] === 'string' ? o['text'].trim().slice(0, MAX_MEMORY_CHARS) : ''
+    const text = typeof o['text'] === 'string' ? cut(o['text'].trim(), MAX_MEMORY_CHARS).text : ''
     const id = typeof o['id'] === 'string' ? o['id'] : ''
     const evidence = Array.isArray(o['evidence']) ? o['evidence'].filter((n): n is number => Number.isInteger(n)) : []
     if (o['op'] === 'add' && text) ops.push({ op: 'add', text, evidence })
@@ -729,20 +730,20 @@ export class Memories {
   }
 
   add(scope: MemoryScope, text: string): void {
-    const clean = text.trim().slice(0, MAX_MEMORY_CHARS)
+    const clean = cut(text.trim(), MAX_MEMORY_CHARS).text
     if (clean) this.propose({ scope, text: clean, origin: 'me', messageIds: [], active: true })
   }
 
   // Sent by a person's harness over MCP (src/core/mcp.ts): their AI wrote it and may have read it
   // elsewhere, so it waits for them to accept it, like an agent's proposal does.
   suggest(scope: MemoryScope, text: string): void {
-    const clean = text.trim().slice(0, MAX_MEMORY_CHARS)
+    const clean = cut(text.trim(), MAX_MEMORY_CHARS).text
     if (clean) this.propose({ scope, text: clean, origin: 'me', messageIds: [], active: false })
   }
 
   edit(id: string, text: string): void {
     const m = this.deps.db.memory(id)
-    const clean = text.trim().slice(0, MAX_MEMORY_CHARS)
+    const clean = cut(text.trim(), MAX_MEMORY_CHARS).text
     if (m && clean && (m.state === 'active' || m.state === 'pending')) this.save({ ...m, text: clean, confirmedAt: Date.now() })
   }
 

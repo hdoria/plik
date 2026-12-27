@@ -3,13 +3,14 @@
 // migration 0077), create_routine, a routine of theirs in their conversation with the agent (routines.ts, migration
 // 0080), remember, a note the agent keeps of that conversation (agent-memories.ts, migration 0086), create_wiki_page and
 // edit_wiki_page, a page of the team's wiki (wiki-proposals.ts, migration 0093), create_document, a text file in a folder
-// of Documentos (document-proposals.ts, migration 0097), and service_propose, one call that changes something in a
+// of Documentos (document-proposals.ts, migration 0097), use_network, the same answer again on a computer that reaches
+// the internet (AgentReplies.online, migration 0105), and service_propose, one call that changes something in a
 // connected service (connector-use.ts, migration 0057).
 //
 // - Offered: a call to the AI service carries a tool only for whoever holds what running it takes now
 //   (create_channels; a board everyone has; routines, for whoever may call the agent; a memory of where they are
 //   talking; a wiki page, for whoever calls an agent that reads the wiki; a document, while there is a folder that the
-//   agent reads there and they may change), read in the call's own transaction (AgentReplies.run). A routine only in their own conversation with the agent, where it will answer.
+//   agent reads there and they may change), read in the call's own transaction (offered-tools.ts, AgentReplies.run). A routine only in their own conversation with the agent, where it will answer.
 // - Proposed: an answer with one valid call leaves one pending proposal, written with the agent's message in its
 //   transaction, after it checked again that whoever called may still have the answer and still holds what it takes
 //   (insertProposal). Nothing runs then.
@@ -24,6 +25,10 @@
 //   Events go out after the commit, to whoever asked only: the new channel (theirs alone) or their board, and their
 //   replies there. Every page hears of the wiki, and of a document whoever sees its folder. The team's history says who
 //   approved a to-do, a memory, a wiki page or a document of which agent, never its words: no role reads a board, and a memory is for who reads its conversation.
+//
+// The internet makes nothing here either: the approval leaves one new attempt at that answer. What only keeps that
+// waiting, such as a computer that isn't connected or no room for one more answer, refuses the approval, and the
+// proposal still waits.
 //
 // Whoever asked lost something before deciding: the proposal ends as revoked and runs nothing. A name taken in a
 // channel they read, a board that is full, an agent with all the routines it may run or that keeps no more of that
@@ -41,24 +46,28 @@ import type { Pool, PoolClient } from 'pg'
 import { L } from '../../shared/lang'
 import type { ServiceAction } from '../../shared/agent-service-tools'
 import { approvedWith, editableOf } from '../../shared/proposal-edits'
-import { momentOf, NO_PLACES, outcomeLine, proposalView, TOOL_LIMITS, TOOL_NAMES } from '../../shared/tool-approvals'
-import type { Places, Proposal, ProposalStatus, ToolLimits, ToolName, ToolProposalView } from '../../shared/tool-approvals'
-import { audit, permissionsIn, shareAdministration } from './administration'
+import type { AgentReplyView } from '../../shared/agents'
+import { momentOf, outcomeLine, proposalView, TOOL_LIMITS, TOOL_NAMES } from '../../shared/tool-approvals'
+import type { Proposal, ProposalStatus, ToolLimits, ToolName, ToolProposalView } from '../../shared/tool-approvals'
+import { audit, shareAdministration } from './administration'
 import type { Asked } from './agent-access'
+import type { AgentReplies } from './agent-replies'
 import type { KnowledgeRead } from './agent-knowledge'
 import { readsOnlyWiki } from './agent-knowledge'
 import { keepMemory } from './agent-memories'
 import { neverPausedSince, refuseWhilePaused } from './agent-pause'
 import { ownerIdIn } from './agents'
 import type { ActionEnd, ConnectorUse } from './connector-use'
-import { mayAct, tellAction } from './connector-use'
+import { tellAction } from './connector-use'
 import { makeChannel } from './channels'
 import { conversationAt } from './chat'
 import type { ChatDelivery } from './chat'
-import { DocumentProposals, foldersShown, PLACE_CHANGED, placesFor } from './document-proposals'
+import { DocumentProposals, foldersShown, PLACE_CHANGED } from './document-proposals'
 import type { ShownFolder } from './document-proposals'
 import { drizzleOn } from './drizzle'
 import { namesRead } from './history'
+import { rulingOn, unapprovable } from './proposal-approval'
+import type { Carriers } from './proposal-approval'
 import { stillProposed } from './proposal-standing'
 import { Refusal } from './refusal'
 import { saveRoutine } from './routines'
@@ -66,25 +75,6 @@ import { agentReplies, agents, toolApprovals } from './schema'
 import { addTask } from './tasks'
 import { transaction } from './transaction'
 import { PAGE_CHANGED, WikiProposals } from './wiki-proposals'
-
-// The tools a call to the AI service may carry for this person now: none they couldn't run. A routine is theirs in their
-// own conversation with the agent. Everyone writes in the wiki, and an agent only proposes to if it reads it. `places`:
-// the folders a document may go in (placesFor).
-export async function offeredTools(c: PoolClient, { agent, conversation, person }: Pick<Asked, 'agent' | 'conversation' | 'person'>, { others, paths }: Places): Promise<ToolName[]> {
-  const makesChannels = (await permissionsIn(c, person.id)).includes('create_channels')
-  return [
-    ...(makesChannels ? (['create_channel'] as const) : []),
-    'create_task',
-    ...(conversation.kind === 'dm' ? (['create_routine'] as const) : []),
-    ...(agent.wiki === 'read' ? (['create_wiki_page', 'edit_wiki_page'] as const) : []),
-    ...(others || paths.length > 0 ? (['create_document'] as const) : []),
-    'remember'
-  ]
-}
-
-// Whether what it proposes may still be offered to whoever asked, where they did. The folders are only read for a document.
-export const stillOffered = async (c: PoolClient, a: Asked, tool: ToolName, personal: boolean): Promise<boolean> =>
-  (await offeredTools(c, a, tool === 'create_document' ? await placesFor(c, a, personal) : NO_PLACES)).includes(tool)
 
 // How a proposal the screen's own rule refused ends: a wiki page that changed since the agent read it says so, and so does
 // a folder that isn't the one the card showed.
@@ -112,13 +102,43 @@ export async function insertProposal(c: PoolClient, reply: { id: string; agentId
 // never made, or whose document is gone for good, that lost its words (proposal-words.ts): nobody reads it any more.
 const kept = sql`${toolApprovals.args} <> '{}'::jsonb`
 
-// The proposals on these replies, by reply, as whoever asked reads them.
-export async function proposalsOn(c: PoolClient, personId: string, conversationId: string, now: number): Promise<Map<string, ToolProposalView>> {
-  const rows = await drizzleOn(c).select().from(toolApprovals)
-    .where(and(eq(toolApprovals.requestedBy, personId), eq(toolApprovals.conversationId, conversationId), kept))
-  const folders = await foldersOf(c, personId, rows)
-  return new Map(rows.map((r) => [r.replyId, proposalOfRow(r, now, folders)]))
+function proposalIn({ args }: Pick<Row, 'args'>): Proposal {
+  if ('connectorId' in args) {
+    return { args, tool: 'service_propose' }
+  }
+  if ('reason' in args) {
+    return { args, tool: 'use_network' }
+  }
+  if ('text' in args) {
+    return { args, tool: 'remember' }
+  }
+  if ('schedule' in args) {
+    return { args, tool: 'create_routine' }
+  }
+  if ('folder' in args) {
+    return { args, tool: 'create_document' }
+  }
+  if ('before' in args) {
+    return { args, tool: 'edit_wiki_page' }
+  }
+  if ('body' in args) {
+    return { args, tool: 'create_wiki_page' }
+  }
+  return 'title' in args ? { args, tool: 'create_task' } : { args, tool: 'create_channel' }
 }
+
+// The proposals on these replies, by reply, as whoever asked reads them, and whether each can't be approved now.
+export async function proposalsOn(c: PoolClient, personId: string, replyIds: readonly string[], now: number, by: Carriers): Promise<Map<string, Pick<AgentReplyView, 'approvalUnavailable' | 'proposal'>>> {
+  const rows = await drizzleOn(c).select().from(toolApprovals)
+    .where(and(eq(toolApprovals.requestedBy, personId), sql`${toolApprovals.replyId} = ANY (${sql.param(replyIds)}::text[])`, kept))
+  const folders = await foldersOf(c, personId, rows)
+  const held = await heldBack(c, personId, rows, now, by)
+  return new Map(rows.map((r) => [r.replyId, { proposal: proposalOfRow(r, now, folders), ...(held.has(r.id) ? { approvalUnavailable: true } : {}) }]))
+}
+
+// Which of these proposals of theirs wait, but can't be approved now, by id. In a read-only snapshot.
+export const heldBack = async (c: PoolClient, personId: string, rows: readonly Row[], now: number, by: Carriers): Promise<ReadonlySet<string>> =>
+  await unapprovable(c, personId, rows.filter((row) => row.status === 'pending' && now < row.expiresAt).map((row) => ({ proposal: proposalIn(row), row })), by)
 
 // The folders these proposals of theirs name, by id, as they see them now.
 export const foldersOf = async (c: PoolClient, personId: string, rows: readonly Pick<Row, 'args'>[]): Promise<ReadonlyMap<string, ShownFolder>> =>
@@ -151,28 +171,6 @@ export async function proposalOutcomes(c: PoolClient, a: Asked, messageIds: stri
 }
 
 type Row = typeof toolApprovals.$inferSelect
-
-function proposalIn({ args }: Pick<Row, 'args'>): Proposal {
-  if ('connectorId' in args) {
-    return { args, tool: 'service_propose' }
-  }
-  if ('text' in args) {
-    return { args, tool: 'remember' }
-  }
-  if ('schedule' in args) {
-    return { args, tool: 'create_routine' }
-  }
-  if ('folder' in args) {
-    return { args, tool: 'create_document' }
-  }
-  if ('before' in args) {
-    return { args, tool: 'edit_wiki_page' }
-  }
-  if ('body' in args) {
-    return { args, tool: 'create_wiki_page' }
-  }
-  return 'title' in args ? { args, tool: 'create_task' } : { args, tool: 'create_channel' }
-}
 
 // Ended by its time alone, and still with the words its card shows.
 const lapsed = ({ args, status }: Row): boolean => status === 'expired' && Object.keys(args).length > 0
@@ -213,7 +211,12 @@ export interface ToolApprovalsOptions {
   // The same, of a document saved, to those who see its folder.
   documentsChanged?: (personIds: string[]) => void
   limits?: Partial<ToolLimits>
-  // What runs a call to a connected service. Unset: none is ever proposed, and one left over is revoked.
+  // What answers again with the internet, once it is approved: `online` in the decision's transaction, `approved` after
+  // it. Unset: one left over can't be approved.
+  replies?: Pick<AgentReplies, 'approved' | 'online'>
+  // Where agents run code (computers.ts). Unset: no answer is ever given the internet.
+  computers?: Carriers['computers']
+  // What runs a call to a connected service. Unset: none is ever proposed, and one left over can't be approved.
   services?: ConnectorUse
   // A call ended and that could not be written: it reads as unknown from then on.
   failed?: (error: unknown) => void
@@ -241,35 +244,38 @@ interface Made {
 interface Decided extends Partial<Made> {
   row: Row
   call?: { action: ServiceAction; revision: number }
+  online?: boolean
+}
+
+// Who approved what of which agent, without its words.
+async function tellApproved(c: PoolClient, row: Row, now: number, edited = false): Promise<void> {
+  const [agent] = await drizzleOn(c).select({ name: agents.name }).from(agents).where(eq(agents.id, row.agentId))
+  await audit(c, { actor: row.requestedBy, at: now, detail: { agent: agent?.name ?? '', tool: row.tool, ...(edited ? { edited: 'yes' } : {}) }, kind: 'agent.proposal', target: row.agentId })
 }
 
 // What an approved proposal makes, in the decision's transaction: by createChannel's rule, a closed channel with only
 // whoever asked in it; by the board's, a to-do at the top of their list; by the editor's, a personal routine that the
 // agent answers in the conversation it was asked in, turned on; by the wiki's, a page of it; by the documents', a file in a
 // folder; or what the agent keeps of that conversation.
-async function make(c: PoolClient, row: Row, proposal: Exclude<Proposal, { tool: 'service_propose' }>, by: { asked: Asked; documents: DocumentProposals; personal: boolean; wiki: WikiProposals }, now: number): Promise<Made> {
+async function make(c: PoolClient, row: Row, proposal: Exclude<Proposal, { tool: 'service_propose' | 'use_network' }>, by: { asked: Asked; documents: DocumentProposals; personal: boolean; wiki: WikiProposals }, now: number): Promise<Made> {
   const who = row.requestedBy
   if (proposal.tool === 'create_channel') {
     const { events, id } = await makeChannel(c, { id: who }, { ...proposal.args, people: [] }, now)
     return { channelId: id, events }
   }
-  const said = async (edited = false): Promise<void> => {
-    const [agent] = await drizzleOn(c).select({ name: agents.name }).from(agents).where(eq(agents.id, row.agentId))
-    await audit(c, { actor: who, at: now, detail: { agent: agent?.name ?? '', tool: proposal.tool, ...(edited ? { edited: 'yes' } : {}) }, kind: 'agent.proposal', target: row.agentId })
-  }
   if (proposal.tool === 'remember') {
     await keepMemory(c, row, proposal.args.text, now)
-    await said()
+    await tellApproved(c, row, now)
     return { events: [] }
   }
   if (proposal.tool === 'create_wiki_page' || proposal.tool === 'edit_wiki_page') {
     const changed = await by.wiki.keep(c, who, proposal, now)
-    await said()
+    await tellApproved(c, row, now)
     return { events: [], wiki: changed }
   }
   if (proposal.tool === 'create_document') {
     const { document, name, tell } = await by.documents.keep(c, by.asked, by.personal, proposal.args, now)
-    await said()
+    await tellApproved(c, row, now)
     return { args: { ...proposal.args, document, name }, documents: tell, events: [] }
   }
   if (proposal.tool === 'create_routine') {
@@ -279,12 +285,14 @@ async function make(c: PoolClient, row: Row, proposal: Exclude<Proposal, { tool:
   }
   const { byAgent, due, notes, title } = proposal.args
   await addTask(c, who, { title, ...(notes === undefined ? {} : { notes }), ...(due === undefined ? {} : { dueAt: momentOf(due) }), ...(byAgent ? { agentId: row.agentId } : {}) }, now)
-  await said(proposal.args.edited)
+  await tellApproved(c, row, now, proposal.args.edited)
   return { events: [{ event: { for: who, type: 'tasks' }, to: who }] }
 }
 
 export class ToolApprovals {
   readonly limits: ToolLimits
+  // What an approval may need to run, for whoever shows what waits (inbox.ts).
+  readonly carriers: Carriers
   // Calls to services running now.
   private readonly jobs = new Set<Promise<void>>()
   private stopping = new AbortController()
@@ -298,6 +306,7 @@ export class ToolApprovals {
     this.wiki = new WikiProposals(pool)
     this.documents = new DocumentProposals(pool)
     this.limits = { ...TOOL_LIMITS, ...o.limits }
+    this.carriers = { ...(o.computers && o.replies ? { computers: o.computers } : {}), ...(o.services ? { services: o.services } : {}) }
   }
 
   // At a server's start: a call it left running may have happened, so it is not sent again. What expired while it was
@@ -393,23 +402,26 @@ export class ToolApprovals {
       }
       // Still waiting afterwards: it can be approved once agents work again, within its time.
       const revision = await refuseWhilePaused(c)
-      const still = await stillProposed(c, row)
-      if (proposal.tool === 'service_propose') {
-        const may = still && this.o.services && !this.stopping.signal.aborted ? await mayAct(c, still.asked, proposal.args) : 'revoked'
-        if (may === 'yes') {
-          return { row: await end('running', { decidedBy: actorId }), events: [], call: { action: proposal.args, revision } }
-        }
-        await told(may)
-        return { row: await end(may, { decidedBy: actorId }), events: [] }
+      // No call leaves a server that is stopping.
+      const ruling = await rulingOn(c, row, proposal, this.stopping.signal.aborted ? { ...this.carriers, services: undefined } : this.carriers)
+      if (ruling.may !== 'yes') {
+        await told(ruling.may)
+        return { row: await end(ruling.may, { decidedBy: actorId }), events: [] }
       }
-      // A document's folder is looked at when it is saved, and the card then says that it changed.
-      if (!still || !(proposal.tool === 'create_document' || (await stillOffered(c, still.asked, proposal.tool, still.personal)))) return { row: await end('revoked', { decidedBy: actorId }), events: [] }
+      if (proposal.tool === 'service_propose') {
+        return { row: await end('running', { decidedBy: actorId }), events: [], call: { action: proposal.args, revision } }
+      }
+      if (proposal.tool === 'use_network') {
+        await this.o.replies?.online(c, row.replyId, ruling.asked, now)
+        await tellApproved(c, row, now)
+        return { row: await end('done', { decidedBy: actorId }), events: [], online: true }
+      }
       // What the screen's own rule refuses (a name taken in a channel they read, a board or a memory that is full, one
       // routine too many, a wiki page or a folder that changed) leaves nothing of the attempt.
       await c.query('SAVEPOINT tool_run')
       let made: Made
       try {
-        made = await make(c, row, proposal, { ...still, documents: this.documents, wiki: this.wiki }, now)
+        made = await make(c, row, proposal, { asked: ruling.asked, documents: this.documents, personal: ruling.personal, wiki: this.wiki }, now)
       } catch (error) {
         if (!(error instanceof Refusal)) throw error
         await c.query('ROLLBACK TO SAVEPOINT tool_run')
@@ -434,6 +446,9 @@ export class ToolApprovals {
       this.carryOut(out.row, out.call.action, out.call.revision)
     }
     this.tell(out.row)
+    if (out.online === true) {
+      this.o.replies?.approved()
+    }
     return proposalOfRow(out.row, now, folders)
   }
 

@@ -1,6 +1,7 @@
 // What an agent asks with ask_user: one to four decisions, each a single choice, a multiple
 // choice or a free text. The answers are kept on the asking message, one per decision, and
 // go to the agent as my next message, one line each.
+import { cut } from './cut'
 import { L } from './lang'
 import type { Message, Run } from './types'
 
@@ -101,7 +102,7 @@ export function parseQuestions(args: Record<string, unknown>): { questions: Deci
     if (!KINDS.includes(kind)) return { error: L('shared.questions.questionKindMustBeSingle', { question }) }
     // Past its limit the context is cut, not refused: it only helps the person, the decision stands without it.
     const said = trimmed(item['context'])
-    const context = said.length > MAX_CONTEXT_LENGTH ? `${said.slice(0, MAX_CONTEXT_LENGTH - 1).trimEnd()}…` : said
+    const context = said.length > MAX_CONTEXT_LENGTH ? `${cut(said, MAX_CONTEXT_LENGTH - 1).text.trimEnd()}…` : said
     const why = context ? { context } : {}
     if (kind === 'text') {
       questions.push({ question, ...why, kind })
@@ -168,7 +169,7 @@ export function cleanAnswer(question: Decision, raw: Answer): Answer | undefined
   if (typeof raw !== 'object' || raw === null) return undefined
   // A next-steps card has no Skip: that would wake the agent to say nothing. Cancel closes it quietly.
   if (raw.skipped === true) return isNextSteps(question) ? undefined : { skipped: true }
-  const str = (v: unknown): string => (typeof v === 'string' ? v.trim().slice(0, ANSWER_TEXT_MAX) : '')
+  const str = (v: unknown): string => (typeof v === 'string' ? cut(v.trim(), ANSWER_TEXT_MAX).text : '')
   if (question.kind === 'text') {
     const text = str(raw.text)
     return text ? { text } : undefined

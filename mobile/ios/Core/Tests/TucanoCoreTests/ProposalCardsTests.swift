@@ -163,6 +163,14 @@ struct ProposalSightTests {
         #expect(try proposal("remember", #"{"text":"\#(String(repeating: "\u{1F600}", count: 81))"}"#).card?.brief == String(repeating: "\u{1F600}", count: 80) + "…")
     }
 
+    @Test("away from its card, a call to a service says which one before how it ended")
+    func away() throws {
+        #expect(try proposal("service_propose").saidAway("Done.") == "Mail, send_message: Done.")
+        #expect(try proposal("service_propose", #"{"call":"\#(String(repeating: "a", count: 81))"}"#).saidAway("Done.") == "Mail, \(String(repeating: "a", count: 80))…: Done.")
+        #expect(try proposal("remember").saidAway("Done.") == "Done.")
+        #expect(try proposal("service_propose", #"{"alsoTells":"everyone"}"#).saidAway("Done.") == "Done.")
+    }
+
     @Test("one this phone cannot show whole is never approved")
     func unread() throws {
         #expect(try !proposal("remember", #"{"alsoTells":"everyone"}"#).sight(opened: nil).approve)

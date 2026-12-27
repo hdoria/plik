@@ -27,8 +27,9 @@ self.addEventListener('push', (event) => {
     data: { conversationId: text(note.conversationId), threadId: text(note.threadId) }
   }))
 })
+// Said to be a notice's, for it to open on what came and not where the person had stopped (renderer/src/address.ts).
 const address = ({ conversationId, threadId }) =>
-  conversationId ? '#/c/' + encodeURIComponent(conversationId) + (threadId ? '/t/' + encodeURIComponent(threadId) : '') : ''
+  conversationId ? '#/c/' + encodeURIComponent(conversationId) + (threadId ? '/t/' + encodeURIComponent(threadId) : '/latest') : ''
 const open = async (data) => {
   const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
   const page = pages.find((one) => new URL(one.url).pathname === home.pathname)

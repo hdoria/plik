@@ -316,8 +316,8 @@ const noticeWords = (n: SkillNotice): string => {
         ? t('Esta skill foi arquivada depois que você abriu o formulário. Nada foi salvo, e o seu texto continua aqui. Salvar por cima também coloca a skill de novo em uso.')
         : t('Esta skill mudou depois que você abriu o formulário. Nada foi salvo, e o seu texto continua aqui. Salvar por cima troca a versão atual pela sua.');
     case 'gone': return t('Esta skill foi apagada depois que você abriu o formulário. Nada foi salvo. Copie o seu texto se quiser guardar.');
-    case 'lost': return t('A conexão caiu e a skill não foi salva. Tente de novo.');
-    case 'unsure': return t('A conexão caiu, e não consegui conferir se a skill foi salva. Salve de novo: antes de enviar, o app confere o que ficou no servidor.');
+    case 'lost': return t('A skill ainda não aparece salva. Tente de novo: antes de enviar, o app confere o que ficou no servidor.');
+    case 'unsure': return t('Não deu para saber se a skill foi salva. Salve de novo: antes de enviar, o app confere o que ficou no servidor.');
     case 'refused': return youWords(n.error);
   }
 };

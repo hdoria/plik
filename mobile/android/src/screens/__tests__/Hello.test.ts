@@ -30,7 +30,10 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("react-native-safe-area-context", () => ({}));
 vi.mock("expo-clipboard", () => ({}));
-vi.mock("expo-haptics", () => ({}));
+vi.mock("expo-haptics", () => ({
+  AndroidHaptics: {},
+  performAndroidHapticsAsync: async () => await Promise.resolve(),
+}));
 vi.mock("../../app/Help", () => ({ Help: {} }));
 vi.mock("../../app/Nav", () => ({ Route: {} }));
 vi.mock("../../app/ReadAloud", () => ({}));
@@ -64,9 +67,37 @@ vi.mock("../TalkText", () => named("TalkText"));
 
 beforeEach(clearScreen);
 
-test("what to ask first waits for the pause to end", () => {
-  let paused = false;
-  phone.store = { me: null, pausedOver: (id: string) => paused && id === "d" };
+test("a suggestion goes with the ids that a doubt keeps, once for two quick taps", () => {
+  const send = vi.fn<(...sent: unknown[]) => Promise<boolean>>(
+    async () => await Promise.resolve(false)
+  );
+  const suggestedSends = {};
+  phone.store = {
+    launch: (work: () => Promise<unknown>) => void work(),
+    me: null,
+    offOver: () => null,
+    send,
+    suggestedSends,
+  };
+  const tap = onScreen(
+    createElement(Hello, {
+      agent: Agent.decode({ handle: "lia", id: "a", name: "Lia" }),
+      conversationId: "d",
+    })
+  ).find(({ type }) => type === "Pressable")?.props.onPress;
+  tap?.();
+  tap?.();
+  expect(send.mock.calls).toStrictEqual([
+    ["Resuma a semana", "d", suggestedSends],
+  ]);
+});
+
+test("what to ask first waits for the pause to end, and for an AI service", () => {
+  let off: string | null = null;
+  phone.store = {
+    me: null,
+    offOver: (id: string) => (id === "d" ? off : null),
+  };
   const said = (): unknown[] =>
     onScreen(
       createElement(Hello, {
@@ -77,8 +108,10 @@ test("what to ask first waits for the pause to end", () => {
       .filter(({ type }) => type === "Text")
       .map(({ props }) => props.children);
   expect(said()).toStrictEqual(["Oi!", "Resuma a semana"]);
-  paused = true;
-  expect(said()).toStrictEqual(["Oi!"]);
-  paused = false;
-  expect(said()).toStrictEqual(["Oi!", "Resuma a semana"]);
+  for (const why of ["paused", "service"]) {
+    off = why;
+    expect(said()).toStrictEqual(["Oi!"]);
+    off = null;
+    expect(said()).toStrictEqual(["Oi!", "Resuma a semana"]);
+  }
 });

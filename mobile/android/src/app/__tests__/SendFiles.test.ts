@@ -14,8 +14,9 @@ const { line, Refused, Offline, Gone } = vi.hoisted(() => ({
     there: true,
     reconnect: (): void => {},
   },
-  Refused: class {
-    constructor(readonly why: string) {}
+  Refused: class extends Error {
+    readonly offline = false
+    constructor(readonly why: string, readonly code: string | null = null) { super(why) }
   },
   Offline: class {},
   Gone: class {},
@@ -57,7 +58,7 @@ const leave: FileLeave = { any: false, to: ['lia'] }
 
 let agents: Json[]
 let conversations: Json[]
-let postgres: Record<string, Json>
+let postgres: Record<string, Json> | null
 let role: string
 let computers: Json
 let computing: Json
@@ -113,8 +114,8 @@ describe('a message with files', () => {
     store.enqueue('c', 'root', '@lia read', media, { any: true, to: ['lia'] })
     await settled()
     expect(sent).toEqual([
-      { conversationId: 'd', text: 'read', files, clientId: expect.any(String), shareFiles: true },
-      { conversationId: 'c', threadId: 'root', text: '@lia read', files, clientId: expect.any(String), shareFiles: true, shareAnyFile: true },
+      { conversationId: 'd', text: 'read', files, clientId: expect.any(String), shareFiles: true, shareFilesWith: ['lia'] },
+      { conversationId: 'c', threadId: 'root', text: '@lia read', files, clientId: expect.any(String), shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true },
     ])
     expect(store.offline.pending).toEqual([])
   })
@@ -270,6 +271,293 @@ describe('a message with files', () => {
     expect(store.problem).toBe('Não consegui enviar a mensagem. No PDFs.')
     expect(store.offline.pending).toMatchObject([{ text: 'read', docs: [PDF], state: 'failed' }])
   })
+
+  test('that the server says would reach another agent stays with its words and its files, to choose again', async () => {
+    await line.hear({ kind: 'down' })
+    store.enqueue('d', null, 'read', media, leave)
+    answer = () => { throw new Refused('It calls others.', 'files-other-agents') }
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect(sent).toHaveLength(1)
+    expect(store.problem).toBe('A mensagem agora chama outros agentes e não foi enviada. Edite-a para escolher de novo se eles recebem os arquivos.')
+    expect(store.offline.pending).toMatchObject([{ text: 'read', docs: [PDF], state: 'failed' }])
+  })
+
+  test('that would reach another agent has the phone read who answers again, once, and the option names them', async () => {
+    const asks = vi.spyOn(line, 'call')
+    const snapshots = (): number => asks.mock.calls.filter(([method]) => method === 'snapshot').length
+    expect(store.fileOffer('@lia read', 'c', [PDF])?.leave?.to).toEqual(['lia'])
+    agents = [{ id: 'lia', name: 'Lia', handle: 'old' }, { id: 'bob', name: 'Bob', handle: 'lia' }]
+    answer = () => { throw new Refused('It calls others.', 'files-other-agents') }
+    store.enqueue('c', null, '@lia read', media, leave)
+    await settled()
+    expect(snapshots()).toBe(1)
+    expect(store.fileOffer('@lia read', 'c', [PDF])?.leave?.to).toEqual(['bob'])
+    expect(store.offline.pending).toMatchObject([{ text: '@lia read', state: 'failed' }])
+    expect(store.problem).toContain('A mensagem agora chama outros agentes e não foi enviada.')
+    expect(sent).toHaveLength(1)
+    answer = () => { throw new Refused('No PDFs.') }
+    store.enqueue('d', null, 'read', media, leave)
+    await settled()
+    expect(snapshots()).toBe(1)
+    asks.mockRestore()
+  })
+
+  test('whose answer was lost isn’t told as refused', async () => {
+    answer = () => { throw new Offline() }
+    store.enqueue('d', null, 'read', media, leave)
+    await settled()
+    expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
+    expect(store.offline.pending).toMatchObject([{ text: 'read', docs: [PDF], state: 'failed' }])
+  })
+})
+
+// The server wrote it, or not, and its answer doesn't say: the iPhone goes the same way (Methods.test.ts).
+describe.each([
+  ['whose answer was lost', () => new Offline()],
+  ['answered by a server that failed', () => new Refused('The server could not answer.', 'failed')],
+])('a message %s', (_what, doubt) => {
+  let pages: () => Json
+  let whole: () => object
+  const reads = (): Json[] => vi.mocked(line.call).mock.calls.filter(([method]) => method === 'olderMessages').map(([, params]) => params as Json)
+  const written = (text: string, more: Record<string, Json> = {}): Json => ({ id: 'm9', conversationId: 'd', author: { kind: 'person', id: 'me' }, text, at: Date.now(), ...more })
+  beforeEach(() => {
+    const others = line.call
+    pages = () => ({ messages: [], since: 0 })
+    whole = () => ({})
+    line.call = vi.fn(async (method: string, params: unknown) => {
+      if (method === 'olderMessages') return pages()
+      const said = others(method, params)
+      return method === 'snapshot' ? { ...(said as object), ...(await whole()) } : said
+    })
+    answer = () => { throw doubt() }
+  })
+  /** The first answer is lost, and the server says that it has the one asked for again. */
+  const onceLost = (): void => {
+    let asked = 0
+    answer = () => {
+      asked += 1
+      if (asked === 1) throw doubt()
+      return null
+    }
+  }
+
+  test('isn’t taken for another one with the same words: the server is asked for this one again, a single time', async () => {
+    whole = () => ({ messages: [written('read')] })
+    pages = () => ({ messages: [written('read')], since: 0 })
+    onceLost()
+    store.enqueue('d', null, 'read', media, leave)
+    await settled()
+    expect([store.offline.pending, store.problem, sent.length]).toEqual([[], null, 2])
+    expect(sent[1]).toEqual(sent[0])
+    // It is another one that is there, and this one's second answer is lost too.
+    pages = () => ({ messages: [written('ok')], since: 0 })
+    answer = () => { throw doubt() }
+    store.enqueue('d', null, 'ok', media)
+    await settled()
+    expect(sent).toHaveLength(4)
+    expect(store.offline.pending).toMatchObject([{ text: 'ok', state: 'failed', doubt: true }])
+    expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
+  })
+
+  test('is never sent twice by itself to a server that keeps no id', async () => {
+    postgres = null
+    await store.reload()
+    whole = () => ({ messages: [written('read')] })
+    pages = () => ({ messages: [written('read')], since: 0 })
+    store.enqueue('d', null, 'read', media)
+    await settled()
+    expect([store.offline.pending, store.problem, sent.length]).toEqual([[], null, 1])
+  })
+
+  test('is looked for in the conversation, and stays in doubt when it isn’t there', async () => {
+    store.enqueue('d', null, 'read', media)
+    await settled()
+    expect(reads()).toEqual([{ conversationId: 'd', before: Number.MAX_SAFE_INTEGER }])
+    expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
+    expect(store.offline.pending).toMatchObject([{ text: 'read', docs: [PDF], state: 'failed', doubt: true }])
+  })
+
+  test('is found where the server wrote it without telling anyone, in a thread too', async () => {
+    whole = () => ({ messages: [written('read')] })
+    pages = () => ({ messages: [written('read')], since: 0 })
+    onceLost()
+    store.enqueue('d', null, 'read', media)
+    await settled()
+    onceLost()
+    whole = () => ({ messages: [written('read'), written('again', { id: 'm10', threadId: 'root' })] })
+    pages = () => ({ messages: [written('again', { id: 'm10', threadId: 'root' })], since: 0 })
+    store.enqueue('d', 'root', 'again', media)
+    await settled()
+    expect(reads()[1]).toEqual({ conversationId: 'd', before: Number.MAX_SAFE_INTEGER, through: 'root' })
+    expect([store.offline.pending, store.problem]).toEqual([[], null])
+    expect([...store.messages.keys()]).toEqual(['m9', 'm10'])
+  })
+
+  test('is found on a line that came back, and the messages missing before it are still asked for', async () => {
+    const said = (id: string, at: number): Json => ({ id, conversationId: 'd', text: id, at })
+    whole = () => ({ messages: [said('old', 11)], since: { d: 10 } })
+    await store.reload()
+    // While the phone slept, more than a page came. The line comes back as the message goes, and its snapshot takes a while.
+    const from = Date.now() - 100
+    let come = (): void => {}
+    const late = new Promise<void>((done) => { come = done })
+    whole = () => late.then(() => ({ messages: [said('tip', from), written('Hi')], since: { d: from } }))
+    pages = () => ({ messages: [said('tip', from), written('Hi')], since: from })
+    onceLost()
+    const lost = answer
+    answer = () => {
+      if (sent.length === 1) void line.hear({ kind: 'hello', client: 'y' })
+      return lost()
+    }
+    store.enqueue('d', null, 'Hi', { images: [], docs: [] })
+    await settled()
+    expect([...store.messages.keys()]).toEqual(['old'])
+    come()
+    await settled()
+    expect([store.offline.pending, store.problem]).toEqual([[], null])
+    expect([...store.messages.keys()].sort()).toEqual(['m9', 'old', 'tip'])
+    pages = () => ({ messages: [said('between', 500)], since: 400 })
+    await store.loadOlder('d')
+    expect(reads().at(-1)).toEqual({ conversationId: 'd', before: from })
+    expect(store.messages.has('between')).toBe(true)
+  })
+
+  test('stays in the queue when it was found and the whole state didn’t come to show it, and goes again with the same id', async () => {
+    pages = () => ({ messages: [written('read')], since: 0 })
+    whole = () => { throw new Offline() }
+    onceLost()
+    store.enqueue('d', null, 'read', media)
+    await settled()
+    expect([store.phase, store.messages.size]).toEqual(['offline', 0])
+    expect(store.offline.pending).toMatchObject([{ text: 'read', state: 'failed', doubt: true }])
+    whole = () => ({ messages: [written('read')] })
+    answer = () => null
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    store.retryPending(store.offline.pending[0]!)
+    await settled()
+    expect(sent).toHaveLength(3)
+    expect(new Set(sent.map((p) => JSON.stringify(p))).size).toBe(1)
+    expect(store.offline.pending).toEqual([])
+  })
+
+  test('stays in doubt when the conversation can’t be read, and says only that', async () => {
+    pages = () => { throw new Offline() }
+    store.enqueue('d', null, 'read', media)
+    await settled()
+    expect(store.offline.pending).toMatchObject([{ state: 'failed', doubt: true }])
+    expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
+  })
+
+  test('goes again with the same id and the same content, and a refusal then doesn’t end the doubt', async () => {
+    store.enqueue('d', null, 'read', media, leave)
+    await settled()
+    answer = () => { throw new Refused('No PDFs.') }
+    store.retryPending(store.offline.pending[0]!)
+    await settled()
+    expect(store.problem).toBe('Não consegui enviar a mensagem. No PDFs.')
+    expect(store.offline.pending).toMatchObject([{ state: 'failed', doubt: true }])
+    answer = () => null
+    store.retryPending(store.offline.pending[0]!)
+    await settled()
+    expect(sent).toHaveLength(3)
+    expect([sent[1], sent[2]]).toEqual([sent[0], sent[0]])
+    expect(store.offline.pending).toEqual([])
+  })
+
+  test('older than what the server remembers goes again only when the person says so, also when it was waiting for the line', async () => {
+    const weeks = (n: number) => vi.spyOn(Date, 'now').mockReturnValue(start + n * 7 * 24 * 60 * 60_000)
+    const start = Date.now()
+    store.enqueue('d', null, 'read', media)
+    await settled()
+    const item = store.offline.pending[0]!
+    // Asked to go again in time, with no line until it was too late.
+    store.phase = 'offline'
+    store.retryPending(item)
+    expect(item.state).toBe('queued')
+    const clock = weeks(1)
+    store.problem = null
+    answer = () => null
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect([sent.length, item.state, item.doubt]).toEqual([1, 'failed', true])
+    expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
+    store.retryPending(item)
+    await settled()
+    expect([sent.length, item.state]).toEqual([1, 'failed'])
+    store.retryPending(item, true)
+    store.retryPending(item, true)
+    await settled()
+    expect([sent.length, store.offline.pending]).toEqual([2, []])
+    // Gone while the person read the warning.
+    store.retryPending(Object.assign(item, { state: 'failed' }), true)
+    await settled()
+    expect([sent.length, store.offline.pending]).toEqual([2, []])
+    clock.mockRestore()
+  })
+
+  test('that never went goes however long it waited', async () => {
+    store.phase = 'offline'
+    store.enqueue('d', null, 'read', media)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 30 * 24 * 60 * 60_000)
+    answer = () => null
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect([sent.length, store.offline.pending]).toEqual([1, []])
+    clock.mockRestore()
+  })
+
+  test('keeps its id outside the queue, until the server has it', async () => {
+    const ids = (): unknown[] => sent.map((p) => (p as { clientId: string }).clientId)
+    expect(await store.send('Hi', 'd', store.todaySends)).toBe(false)
+    expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
+    answer = () => null
+    expect(await store.send('Hi', 'd', store.todaySends)).toBe(true)
+    expect(await store.send('Hi', 'd', store.todaySends)).toBe(true)
+    expect(ids()).toEqual([expect.any(String), ids()[0], expect.any(String)])
+    expect(ids()[2]).not.toBe(ids()[0])
+  })
+
+  test('says nothing once this phone was signed out, and the next session starts with other ids', async () => {
+    const [today, suggested] = [store.todaySends.id('d', 'Hi'), store.suggestedSends.id('d', 'Hi')]
+    answer = () => {
+      store.phase = 'signedOut'
+      throw doubt()
+    }
+    expect(await store.send('Hi', 'd', store.todaySends)).toBe(false)
+    expect([store.problem, reads()]).toEqual([null, []])
+    expect([store.todaySends.id('d', 'Hi') === today, store.suggestedSends.id('d', 'Hi') === suggested]).toEqual([false, false])
+  })
+
+  test('stops being looked for when this phone is signed out', async () => {
+    pages = () => {
+      store.phase = 'signedOut'
+      return { messages: [written('Hi')], since: 0 }
+    }
+    expect(await store.send('Hi', 'd', store.todaySends)).toBe(false)
+    expect([store.problem, store.messages.size]).toEqual([null, 0])
+  })
+})
+
+test('a message the server refused ends at once: the conversation isn’t read, and there is no doubt', async () => {
+  const asks = vi.spyOn(line, 'call')
+  answer = () => { throw new Refused('No PDFs.', 'conflict') }
+  store.enqueue('d', null, 'read', media)
+  await settled()
+  expect(asks.mock.calls.map(([method]) => method)).toEqual(['sendMessage'])
+  expect(store.problem).toBe('Não consegui enviar a mensagem. No PDFs.')
+  expect(store.offline.pending[0]!.doubt).toBeUndefined()
+  asks.mockRestore()
+})
+
+test('one the server took as this phone was signed out opens nothing in the next session', async () => {
+  answer = () => {
+    store.phase = 'signedOut'
+    return null
+  }
+  expect(await store.send('Hi', 'd', store.todaySends)).toBe(false)
+  expect(store.problem).toBeNull()
 })
 
 describe('the option to send the files', () => {

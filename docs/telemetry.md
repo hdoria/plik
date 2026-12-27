@@ -153,8 +153,8 @@ And from the other events:
 - **A window that scares:** `window_closed` with `used` false, by `window`.
 - **What breaks on the way:** `error_shown` by `action`.
 - **What goes unused:** what is missing from `feature_used`, `action_done` and `setting_changed`.
-- **The looks:** `window_closed` with `window` `looks`, then `look_try`, `look_keep`, `look_later` and `look_settings`
-  in `feature_used`, and `skin_chosen`.
+- **The looks:** `window_closed` with `window` `looks`, then `look_try` (once, however many were tried on), `look_keep`,
+  `look_later` and `look_settings` in `feature_used`, and `skin_chosen`.
 
 ## Never sent
 

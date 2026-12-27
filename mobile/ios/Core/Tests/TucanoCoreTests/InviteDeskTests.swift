@@ -5,6 +5,9 @@ import Testing
 /// What the Store throws (Refusal): the server's no, or no answer at all.
 struct No: CodedFailure { let offline: Bool; var code: String? = nil }
 
+/// What leaves in doubt whether something was done: no answer, and a server that failed. Neither is its no.
+let doubts = [No(offline: true), No(offline: false, code: "failed")]
+
 /// A server whose answers wait until the test gives them.
 @MainActor final class InviteServer: InviteLine {
     struct Asked { let method: String; let params: [String: JSON] }
@@ -38,10 +41,28 @@ struct No: CodedFailure { let offline: Bool; var code: String? = nil }
         answer(n, .success(try JSONDecoder().decode(JSON.self, from: Data(json.utf8))))
     }
 
-    func fail(_ n: Int, offline: Bool, code: String? = nil) async throws {
+    func fail(_ n: Int, offline: Bool, code: String? = nil) async throws { try await fail(n, No(offline: offline, code: code)) }
+    func fail(_ n: Int, _ why: No) async throws {
         _ = try await call(n)
-        answer(n, .failure(No(offline: offline, code: code)))
+        answer(n, .failure(why))
     }
+}
+
+@Suite("What the server said no to")
+struct RefusedTests {
+    @Test("is what it explained; no answer, and one of a server that failed, are doubts", arguments: [
+        (No(offline: false), true), // an older server says nothing of having failed
+        (No(offline: false, code: "not-allowed"), true),
+        (No(offline: false, code: "failed"), false),
+        (No(offline: true), false),
+        (Link.Failure.refused("no"), true),
+        (Link.Failure.refused("no", code: "not-found"), true),
+        (Link.Failure.refused("no", code: "failed"), false),
+        (Link.Failure.offline, false),
+        (Link.Failure.timeout, false),
+        (URLError(.networkConnectionLost), false),
+    ] as [(any Error, Bool)])
+    func rule(_ e: any Error, _ no: Bool) { #expect(refused(e) == no) }
 }
 
 /// Making, renewing and taking back invites, and the list of the ones open.
@@ -105,6 +126,32 @@ struct InviteDeskTests {
         #expect(server.methods.isEmpty)
     }
 
+    @Test("where the server sends email, nothing goes up without an address, and its no about one is known") func address() async throws {
+        let server = InviteServer()
+        let desk = InviteDesk(server, origin: origin)
+        let asks = InviteChoices(agents: [], conversations: [], teams: [], asksEmail: true)
+        var draft = InviteDraft()
+        for email in ["", "  "] {
+            draft.email = email
+            #expect(desk.blocked(draft, opened: owner, now: owner, here: asks) == .email)
+            #expect(try await desk.make(draft, opened: owner, now: owner, here: asks) == nil)
+        }
+        #expect(server.methods.isEmpty)
+        draft.email = " lia@example.com "
+        #expect(desk.blocked(draft, opened: owner, now: owner, here: asks) == nil)
+        let filled = draft
+        let making = Task { try await desk.make(filled, opened: owner, now: owner, here: asks) }
+        #expect(try await server.call(0).params["email"] == .string("lia@example.com"))
+        try await server.fail(0, offline: false, code: "email-taken")
+        do {
+            _ = try await making.value
+            Issue.record("the server said no")
+        } catch {
+            #expect(aboutEmail(error))
+        }
+        #expect(!aboutEmail(No(offline: false, code: "limit")) && !aboutEmail(No(offline: true)))
+    }
+
     @Test("the server's no lets the person try again") func refused() async throws {
         let server = InviteServer()
         let desk = InviteDesk(server, origin: origin)
@@ -119,12 +166,12 @@ struct InviteDeskTests {
         #expect(server.methods == ["invitePerson", "invitePerson", "openInvites"])
     }
 
-    @Test("after an answer that never came, or can't be read, the invite may be there: the list first, and the person says to go on", arguments: [true, false])
-    func unsure(lost: Bool) async throws {
+    @Test("after an answer that never came, or can't be read, the invite may be there: the list first, and the person says to go on", arguments: doubts + [nil])
+    func unsure(_ why: No?) async throws {
         let server = InviteServer()
         let desk = InviteDesk(server, origin: origin)
         let first = Task { try await desk.make(InviteDraft(), opened: owner, now: owner, here: here) }
-        if lost { try await server.fail(0, offline: true) } else { try await server.ok(0, #"{"id":"h9"}"#) }
+        if let why { try await server.fail(0, why) } else { try await server.ok(0, #"{"id":"h9"}"#) }
         try await server.ok(1, rows("h9"))
         #expect(try await first.value == nil)
         #expect(server.methods == ["invitePerson", "openInvites"])
@@ -180,13 +227,13 @@ struct InviteDeskTests {
         try await server.ok(8, rows("B"))
     }
 
-    @Test("a renewal with no answer holds the invite until a list from after it") func renewalLost() async throws {
+    @Test("a renewal with no answer holds the invite until a list from after it", arguments: doubts) func renewalLost(_ why: No) async throws {
         let (server, desk) = try await opened("A")
         let a = try at(desk, "A")
         let early = Task { await desk.read() } // asked before the answer is lost
         _ = try await server.call(1)
         let renewing = Task { try await desk.renew(a) }
-        try await server.fail(2, offline: true)
+        try await server.fail(2, why)
         await #expect(throws: No.self) { _ = try await renewing.value }
         try await server.ok(1, rows("A"))
         _ = try await server.call(3)
@@ -300,13 +347,13 @@ struct InviteDeskTests {
         #expect(server.methods == ["openInvites", "openInvites", "revokeInvite", "openInvites"])
     }
 
-    @Test("cancelled again after a lost answer, and closed by then: no one says that nothing was cancelled", arguments: [true, false])
-    func lostThenClosed(listed: Bool) async throws {
+    @Test("cancelled again after a lost answer, and closed by then: no one says that nothing was cancelled", arguments: doubts, [true, false])
+    func lostThenClosed(_ why: No, listed: Bool) async throws {
         let (server, desk) = try await opened("A")
         let a = try at(desk, "A")
         let first = Task { try await desk.revoke(a) }
         try await server.ok(1, rows("A"))
-        try await server.fail(2, offline: true)
+        try await server.fail(2, why)
         await #expect(throws: No.self) { try await first.value }
         try await server.ok(3, rows("A")) // the server hadn't got to it yet
         await until { !desk.holds("A") }
@@ -568,11 +615,11 @@ struct InviteDeskTests {
         #expect(server.methods == ["openInvites", "openInvites"])
     }
 
-    @Test("offline the last list stays; refused, it goes") func lists() async throws {
+    @Test("in doubt the last list stays; refused, it goes", arguments: doubts) func lists(_ why: No) async throws {
         let (server, desk) = try await opened("A")
-        let offline = Task { await desk.read() }
-        try await server.fail(1, offline: true)
-        await offline.value
+        let doubt = Task { await desk.read() }
+        try await server.fail(1, why)
+        await doubt.value
         #expect(desk.list?.count == 1 && desk.lost)
         let refused = Task { await desk.read() }
         try await server.fail(2, offline: false)

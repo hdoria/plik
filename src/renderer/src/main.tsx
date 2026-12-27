@@ -1,3 +1,5 @@
+// Before what has words.
+import './languages'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ReactNode } from 'react'
@@ -42,10 +44,16 @@ function Root(): ReactNode {
   )
 }
 
-const root = createRoot(document.getElementById('root')!, { onCaughtError: tellCaughtError })
-closeWithAccess(root)
-root.render(
-  <StrictMode>
-    <Root />
-  </StrictMode>
-)
+// Signed out before the app was read, the page says so already and has no place for it (src/server/web-shim.ts).
+const place = document.getElementById('root')
+if (place !== null) {
+  const root = createRoot(place, { onCaughtError: tellCaughtError })
+  closeWithAccess(root)
+  root.render(
+    <StrictMode>
+      <Root />
+    </StrictMode>
+  )
+} else if (!('__TUCANO_SIGNED_OUT__' in window)) {
+  throw new Error('This page has no place for the app: #root is missing.')
+}

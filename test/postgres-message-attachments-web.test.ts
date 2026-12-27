@@ -2,7 +2,8 @@
 // and a text file with the clip, the member pastes a picture and drops a PDF and sends them without text, and each
 // sees the other's live; the picture opens in the lightbox, the text in the side panel, and the file downloads under
 // its own name. /artifact answers only a signed-in person who reads the message now, with its own name, never cached,
-// under a sandbox, and nothing from another site; after a restart everything is there again.
+// under a sandbox, and nothing from another site; after a restart everything is there again. A picture the network loses
+// comes without loading the page, and one the server refuses isn't asked for over and over.
 // Needs `npm run build`, Chromium (Playwright) and Docker: runs only with POSTGRES_PROOF=1.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -308,6 +309,45 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
 
     await kept.waitFor({ timeout: 5000 })
     expect(await owner.locator('.artifact-image .dc-saved').count()).toBe(0)
+
+    // The network loses each picture once while a page opens: the page asks for them again, and no one has to load it.
+    const late = await owner.context().newPage()
+    late.setDefaultTimeout(20_000)
+    const cameLate = async (): Promise<number> => await late.locator('.artifact-image img').evaluateAll((imgs: HTMLImageElement[], side) => imgs.filter((i) => i.complete && i.naturalWidth === side).length, SIDE)
+    const lost = new Set<string>()
+    await late.route('**/artifact/**', async (route) => {
+      const address = route.request().url()
+      if (lost.has(address)) {
+        await route.fallback()
+        return
+      }
+      lost.add(address)
+      await route.abort('connectionreset')
+    })
+    await late.goto(url())
+    await expect.poll(cameLate).toBe(2)
+    expect(lost.size).toBe(2)
+
+    // One the server refuses: the page asks why, says that it didn't come and leaves it at that, until someone asks again.
+    await late.unroute('**/artifact/**')
+    let refused = true
+    const asked: string[] = []
+    await late.route(`**${path}`, async (route) => {
+      asked.push(route.request().method())
+      await (refused ? route.fulfill({ status: 404 }) : route.fallback())
+    })
+    await late.reload()
+    const again = late.locator('.artifact-image').first().getByRole('button', { name: 'Tentar de novo' })
+    await again.waitFor()
+    expect(asked).toStrictEqual(['GET', 'HEAD'])
+    refused = false
+    await again.press('Enter')
+    await expect.poll(cameLate).toBe(2)
+    // The keyboard goes on from the picture, which opens.
+    await late.locator('.lost-picture').waitFor({ state: 'detached' })
+    await late.keyboard.press('Enter')
+    await late.locator('.lightbox').waitFor()
+    await late.close()
 
     // Six attachments share a single allowance, whether picked together or in batches.
     const picker = owner.locator('.composer input[type="file"]')

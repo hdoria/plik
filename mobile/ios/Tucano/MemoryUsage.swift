@@ -23,7 +23,7 @@ struct MemoryScreen: View {
                         .onTapGesture { if mayChange(m) { editing = m } }
                         .swipeActions { if mayChange(m) { Button("Esquecer", role: .destructive) { Task { await store.forget(m) } } } }
                         .swipeActions(edge: .leading) {
-                            if mayChange(m) { Button("Ainda vale", systemImage: "checkmark") { Task { await store.perform("confirmMemory", ["id": .string(m.id)], failed: String(localized: "Não consegui confirmar.")) } }.tint(Theme.good) }
+                            if mayChange(m) { Button("Ainda vale", systemImage: "checkmark") { Task { await store.perform("confirmMemory", ["id": .string(m.id)], failed: String(localized: "Não consegui confirmar."), asked: .confirm(m.id, since: m.confirmedAt)) } }.tint(Theme.good) }
                         }
                         .listRowBackground(Theme.panel)
                 }
@@ -54,7 +54,7 @@ struct MemoryScreen: View {
         .sheet(item: $editing) { m in MemoryEditor(memory: m) }
         .sheet(isPresented: $adding) { MemoryEditor(memory: nil) }
         .confirmationDialog("Apagar de vez?", isPresented: Binding(get: { purging != nil }, set: { if !$0 { purging = nil } }), titleVisibility: .visible, presenting: purging) { m in
-            Button("Apagar de vez", role: .destructive) { Task { await store.perform("purgeMemory", ["id": .string(m.id)], failed: String(localized: "Não consegui apagar.")) } }
+            Button("Apagar de vez", role: .destructive) { Task { await store.perform("purgeMemory", ["id": .string(m.id)], failed: String(localized: "Não consegui apagar."), asked: .purge(m.id)) } }
         } message: { _ in Text("Some até o registro de que existiu. Não dá pra desfazer.") }
     }
 

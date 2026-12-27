@@ -243,6 +243,12 @@ export function serviceFields(target: ServiceTarget, typed: Typed = {}): readonl
   return known.length > 0 ? known : [TOKEN]
 }
 
+/** Whether connecting is expected to go through the service's own page: said before the tap, which opens it. */
+export function atItsPage(target: ServiceTarget, typed: Typed): boolean {
+  if (target.kind === 'address') return (typed.auth ?? 'oauth') === 'oauth'
+  return (target.kind === 'again' ? target.connection : target.entry).auth === 'oauth'
+}
+
 /** What the company's own app has to be known by, in the words of its provider's guide. */
 export function ownAppFields(guide: OwnAppGuide | null): readonly (ServiceField & { readonly label: string })[] {
   const notes = guide === null || guide.notes.length === 0 ? null : guide.notes.join('\n\n')
@@ -301,9 +307,53 @@ export function connectOutcome(json: JSON): ConnectOutcome {
  * A sign-in page and where it is, when it may be opened: on https, with no user or password in it (the server's
  * own rule), and with nothing a browser would read as another place than the one shown. Null: it isn't opened.
  */
-export function signInPage(page: string): { readonly url: string; readonly host: string } | null {
+export type SignInPage = { readonly url: string; readonly host: string }
+export function signInPage(page: string): SignInPage | null {
   const host = /^https:\/\/([a-z0-9.-]+(?::\d{1,5})?)(?:[/?#][!-[\]-~]*)?$/i.exec(page)?.[1]
   return host === undefined ? null : { url: page, host: host.toLowerCase() }
+}
+
+/**
+ * From the tap on Connect to the service's page. One ask at a time, from the tap and not from the next drawing, and its
+ * answer opens the page once: by itself, and only while who asked is still at that form and may still connect services.
+ * The address has a code that works once, so it isn't kept here, and nothing says it.
+ */
+export class PageOpening {
+  private turn = 0
+  private busy = false
+
+  /** Null: one is on its way, or already had its answer. It starts over with `leave`. */
+  ask(): number | null {
+    if (this.busy) return null
+    this.busy = true
+    return ++this.turn
+  }
+
+  /** The form closed, or is of another service now: what was asked opens and says nothing any more. */
+  leave(): void {
+    this.turn++
+    this.busy = false
+  }
+
+  /** What to show and which page to open now. Null: nothing of either. `out` is null when the Store let the answer go. */
+  answered(turn: number, out: ConnectOutcome | null, manages: boolean): { readonly out: ConnectOutcome; readonly opens: SignInPage | null } | null {
+    if (!this.busy || turn !== this.turn) return null
+    if (out === null || !manages) {
+      this.leave()
+      return null
+    }
+    // Answered: only one that asks for more may go up again from this form.
+    if (out.kind === 'needsApp') this.busy = false
+    else this.turn++
+    return { out, opens: out.kind === 'page' ? signInPage(out.page) : null }
+  }
+
+  /** It was refused, or nobody knows how it ended: whether to say so there. */
+  failed(turn: number): boolean {
+    if (!this.busy || turn !== this.turn) return false
+    this.busy = false
+    return true
+  }
 }
 
 /** A sign-in the form waits for: the service's page, its name on the server, and when it was asked for. */
@@ -340,17 +390,23 @@ export type ServiceForm = {
   readonly asksApp: boolean
   readonly missingApp: boolean
   readonly waited: WaitedSignIn | null
+  /** The phone opened no browser for that page. */
+  readonly unopened: boolean
 }
 export const ServiceForm = {
   open(target: ServiceTarget | null): ServiceForm {
-    return { target, typed: {}, asksApp: target?.kind === 'service' && target.entry.app !== null, missingApp: false, waited: null }
+    return { target, typed: {}, asksApp: target?.kind === 'service' && target.entry.app !== null, missingApp: false, waited: null, unopened: false }
   },
   typing(form: ServiceForm, id: string, value: string): ServiceForm {
     return { ...form, typed: { ...form.typed, [id]: value } }
   },
   answered(form: ServiceForm, out: ConnectOutcome, now: number): ServiceForm {
     if (out.kind === 'needsApp') return { ...form, asksApp: true, missingApp: form.asksApp }
-    return { ...form, typed: {}, missingApp: false, waited: out.kind === 'page' ? { page: out.page, signIn: out.signIn, since: now } : null }
+    return { ...form, typed: {}, missingApp: false, waited: out.kind === 'page' ? { page: out.page, signIn: out.signIn, since: now } : null, unopened: false }
+  },
+  /** What the phone did with a page. Of another than the one waited for, it says nothing here. */
+  shown(form: ServiceForm, page: string, opened: boolean): ServiceForm {
+    return form.waited?.page === page ? { ...form, unopened: !opened } : form
   },
 }
 
@@ -464,6 +520,7 @@ export type CatalogService = {
   readonly name: string
   readonly category: string
   readonly about: string
+  readonly auth: ConnectionAuth
   readonly fields: readonly ServiceField[]
   /** Signs in with an app the company makes there: whose guide says how. */
   readonly app: string | null
@@ -504,7 +561,8 @@ export class ServiceCatalog {
       const fields = listOf((f: JSON): ServiceField => ({
         id: text(f, 'id'), label: text(f, 'label'), placeholder: text(f, 'placeholder'), hint: str(at(obj(f), 'hint')) ?? null, secret: at(obj(f), 'secret') === true,
       }))
-      return { id: text(s, 'id'), name: text(s, 'name'), category: text(s, 'category'), about: text(s, 'about'), fields: fields(at(o, 'fields') ?? null), app: maybe('app'), warning: maybe('warning'), note: maybe('note') }
+      const auth = AUTHS.find((a) => a === maybe('auth')) ?? 'oauth'
+      return { id: text(s, 'id'), name: text(s, 'name'), category: text(s, 'category'), about: text(s, 'about'), auth, fields: fields(at(o, 'fields') ?? null), app: maybe('app'), warning: maybe('warning'), note: maybe('note') }
     })(at(obj(words), 'services') ?? null)
     const categories = listOf((c: JSON) => ({ id: text(c, 'id'), name: text(c, 'name') }))(at(obj(words), 'categories') ?? null)
     const guides = Object.fromEntries(

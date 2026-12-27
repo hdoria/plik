@@ -1,9 +1,12 @@
-// What a person picks in a channel's windows (components/Dialogs.tsx) and in a group's sheet (components/leve/team/
-// Group.tsx): its agents and who reads it. They keep only what the person turned, over what the channel has now: what
-// someone else changes while it is open shows there, and saving sends nothing of theirs.
+// What a person picks in a channel's windows (components/Dialogs.tsx) and in a group's sheets (components/leve/team/
+// Group.tsx): its agents, who reads it, who looks after it next, its name and topic and where its agents answer. They keep
+// only what the person turned, picked or typed, over what the channel has now: what someone else changes while it is open
+// shows there, and saving sends nothing of theirs.
 import { useState } from "react";
 
 import type { Conversation } from "../../shared/types";
+import { saved, shown, toSave, typed } from "./channel-text";
+import type { TextEdit } from "./channel-text";
 
 export interface Choice {
   // Who comes in and who goes out, or nothing to save.
@@ -79,5 +82,71 @@ export const usePeopleChoice = (
       setTurned(on === open ? undefined : on);
     },
     turn,
+  };
+};
+
+export interface NextKeeper {
+  // Someone who is in the channel now, or "" while its keeper is alone there.
+  next: string;
+  pick: (id: string) => void;
+}
+
+// Who looks after a closed channel once its keeper (`you`) leaves it or hands it on: whoever they picked, while in it,
+// or else whoever has been in it the longest.
+export const useNextKeeper = (
+  { people }: Pick<Conversation, "people">,
+  you: string
+): NextKeeper => {
+  const [picked, setPicked] = useState<string>();
+  const others = (people ?? []).filter((p) => p.id !== you);
+  const next = others.find((p) => p.id === picked) ?? others[0];
+  return { next: next?.id ?? "", pick: setPicked };
+};
+
+export interface TextField {
+  // What the channel has once this is saved: what the person changed it to, or else what is there now.
+  next: string;
+  // The server took it as it was: saving again, after a no to something else, doesn't send it once more.
+  taken: () => void;
+  type: (text: string) => void;
+  value: string;
+}
+
+// The name, the label or the topic of a channel (channel-text.ts), over what it is `now`.
+export const useText = (now: string): TextField => {
+  const [edit, setEdit] = useState<TextEdit>();
+  return {
+    next: toSave(edit, now) ?? now,
+    taken: () => {
+      if (edit) {
+        setEdit((later) => saved(later, edit.text.trim()));
+      }
+    },
+    type: (text) => {
+      setEdit((before) => typed(before, text, now));
+    },
+    value: shown(edit, now),
+  };
+};
+
+export interface Switch {
+  on: boolean;
+  taken: () => void;
+  turn: (on: boolean) => void;
+}
+
+// Something of a channel that is one way or the other, as where its agents answer, over how it is `now`.
+export const useSwitch = (now: boolean): Switch => {
+  // What this person turned it to, while it isn't what the channel has.
+  const [turned, setTurned] = useState<boolean>();
+  const on = turned ?? now;
+  return {
+    on,
+    taken: () => {
+      setTurned((later) => (later === on ? undefined : later));
+    },
+    turn: (to) => {
+      setTurned(to === now ? undefined : to);
+    },
   };
 };

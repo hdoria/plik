@@ -23,10 +23,10 @@ if [ -n "$POPOS_APP" ]; then
 fi
 
 # The release notes are this version's section of CHANGELOG.md, between a line on
-# what PopOS is and how to install it.
+# what PopOS is and how to install it. The marks for the app go: Discord's post would show them.
 NOTES="$HOME/Library/Caches/popos/release-notes-$VERSION.md"
 mkdir -p "$(dirname "$NOTES")"
-SECTION=$(awk -v v="$VERSION" '$0 ~ "^## \\[" v "\\]" { on = 1; next } /^## \[/ { on = 0 } /^\[[0-9.]+\]: / { on = 0 } on' CHANGELOG.md)
+SECTION=$(awk -v v="$VERSION" '$0 ~ "^## \\[" v "\\]" { on = 1; next } /^## \[/ { on = 0 } /^\[[0-9.]+\]: / { on = 0 } on' CHANGELOG.md | sed 's/ *<!-- sqlite -->//')
 [ -n "$(echo "$SECTION" | tr -d '[:space:]')" ] || { echo "CHANGELOG.md has no section for $VERSION." >&2; exit 1; }
 cat > "$NOTES" <<NOTES_EOF
 **PopOS is your team of AI agents, on your company's server.** This is its desktop app: it connects to the server, where you talk to people and agents in channels.
@@ -59,6 +59,10 @@ NOTES_EOF
 
 if [ "$1" != "--no-publish" ]; then
   [ -z "$(git status --porcelain)" ] || { echo "There are uncommitted changes." >&2; exit 1; }
+  # The app links to this version's page only where the file says that it's out (src/shared/release-notes.ts).
+  # The line goes in right before the release, and the server's image is made after it: until then the page isn't there.
+  LINK="[$VERSION]: https://github.com/hdoria/popos/releases/tag/$TAG"
+  grep -qxF "$LINK" CHANGELOG.md || { echo "CHANGELOG.md doesn't have this line at its end: $LINK" >&2; exit 1; }
   gh release view "$TAG" --repo hdoria/popos >/dev/null 2>&1 && { echo "Release $TAG already exists: bump the version in package.json." >&2; exit 1; }
 fi
 

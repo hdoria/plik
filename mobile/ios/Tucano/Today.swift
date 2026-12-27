@@ -7,8 +7,6 @@ import UIKit
 struct TodayScreen: View {
     @Environment(Store.self) private var store
     @Binding var openConversation: String?
-    @State private var deciding: Approval?
-    @State private var refusingAtStart = false
     @State private var answering: Question?
     @State private var current: String? // the card on screen, by its need's id
     @State private var busy: String? // a question being answered with one tap
@@ -66,13 +64,10 @@ struct TodayScreen: View {
         .animation(.spring(duration: 0.4), value: needs.map(\.id))
         .onChange(of: needs.map(\.id)) { _, ids in if current.map({ !ids.contains($0) }) ?? true { current = ids.first } }
         .onAppear { if current == nil { current = needs.first?.id } }
-        .sheet(item: $deciding) { a in ApprovalSheet(approval: a, refusingAtStart: refusingAtStart) { openConversation = $0 }.environment(store) }
         .sheet(item: $answering) { q in AnswerSheet(question: q) { openConversation = $0 } }
         #if DEBUG
         // Development only: the first question's sheet, to look at it in the simulator.
         .task(id: store.asked.first?.id) { if ProcessInfo.processInfo.environment["TUCANO_ANSWER"] != nil, answering == nil, let q = store.asked.first { answering = q } }
-        // And the first approval's.
-        .task(id: store.pendingApprovals.first?.id) { if ProcessInfo.processInfo.environment["TUCANO_APPROVE"] != nil, deciding == nil, let a = store.pendingApprovals.first { deciding = a } }
         #endif
     }
 
@@ -153,12 +148,12 @@ struct TodayScreen: View {
     // MARK: what needs you, one card at a time
 
     private enum Need: Identifiable {
-        case approval(Approval), ask(Question), document(WaitingDocument), proposal(AgentReply)
-        var id: String { switch self { case .document(let d): "d" + d.id; case .approval(let a): "a" + a.id; case .ask(let q): "k" + q.id; case .proposal(let r): "m" + r.id } }
+        case ask(Question), document(WaitingDocument), proposal(AgentReply)
+        var id: String { switch self { case .document(let d): "d" + d.id; case .ask(let q): "k" + q.id; case .proposal(let r): "m" + r.id } }
     }
 
     // Questions first: an agent is paused until someone answers.
-    private var needs: [Need] { store.asked.map(Need.ask) + store.pendingApprovals.map(Need.approval) + store.proposals().map(Need.proposal) + store.waitingDocuments.map(Need.document) }
+    private var needs: [Need] { store.asked.map(Need.ask) + store.proposals().map(Need.proposal) + store.waitingDocuments.map(Need.document) }
 
     /// What each card is in the list with.
     private var among: String { needs.map(\.id).joined(separator: ",") }
@@ -209,7 +204,6 @@ struct TodayScreen: View {
         switch n {
         case .document(let d): shell { DocumentReview(item: d, among: among) }
         case .ask(let q): questionCard(q)
-        case .approval(let a): approvalCard(a)
         case .proposal(let r):
             shell {
                 ProposalView(reply: r, among: among)
@@ -287,43 +281,26 @@ struct TodayScreen: View {
         }
     }
 
-    private func approvalCard(_ a: Approval) -> some View {
-        let name = store.agent(a.agentId)?.name ?? String(localized: "Um agente")
-        return shell {
-            HStack(alignment: .center) {
-                who(a.agentId, String(localized: "**\(name.markdownSafe)** pede sua aprovação"))
-                Spacer(minLength: 4)
-                if a.highRisk { Pill(text: String(localized: "alto risco"), color: Theme.danger) }
-            }
-            big(String(localized: "\(name) quer \(a.toolWords)"))
-            if !a.why.isEmpty {
-                Text(a.why).font(.system(size: 15)).foregroundStyle(Theme.text2).lineLimit(3).padding(.top, 6)
-            }
-            VStack(spacing: 8) {
-                inkButton(String(localized: "Ver e aprovar")) { refusingAtStart = false; deciding = a }
-                softButton(String(localized: "Recusar"), color: Theme.danger) { refusingAtStart = true; deciding = a }
-            }
-            .padding(.top, 18)
-        }
-    }
-
     private func answer(_ q: Question, _ text: String) {
-        guard standing.takes else { return }
+        guard standing.takes(store) else { return }
         busy = q.id
         Task {
-            do { try await store.answer(q, text); UINotificationFeedbackGenerator().notificationOccurred(.success) } catch { store.problem = error.localizedDescription }
+            do {
+                guard try await store.answer(q, text) else { return }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch { store.problem = error.localizedDescription }
             busy = nil
         }
     }
 
     /// The one decision's option, sent as the answer (the card's way: kept, then sent).
     private func choose(_ q: Question, _ option: Int) {
-        guard standing.takes else { return }
+        guard standing.takes(store) else { return }
         busy = q.id
         Task {
             do {
-                try await store.answerDecision(q.id, 0, Answer(chosen: [option]))
-                try await store.submitDecisions(q.id)
+                guard try await store.answerDecision(q.id, 0, Answer(chosen: [option])) else { return }
+                guard try await store.submitDecisions(q.id) else { return }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch { store.problem = error.localizedDescription }
             busy = nil
@@ -331,7 +308,7 @@ struct TodayScreen: View {
     }
 
     private func dismiss(_ q: Question) {
-        guard standing.takes else { return }
+        guard standing.takes(store) else { return }
         busy = q.id
         Task {
             do { guard try await store.dismiss(q) else { return } } catch { store.problem = error.localizedDescription }
@@ -402,6 +379,7 @@ struct TodayScreen: View {
             LinearGradient(colors: [Theme.bg.opacity(0), Theme.bg], startPoint: .top, endPoint: .center).padding(.top, -24).ignoresSafeArea(edges: .bottom)
         }
         .animation(.spring(duration: 0.25), value: empty)
+        .onChange(of: empty) { if $1 { store.todaySends.clear() } } // written from the start, the same words are another message
     }
 
     private var askPlaceholder: String {
@@ -417,7 +395,7 @@ struct TodayScreen: View {
         sending = true
         Task {
             if let id = await destination(target) {
-                if await store.send(text, to: id) {
+                if await store.send(text, to: id, same: store.todaySends) {
                     ask = ""
                     askFocused = false
                     openConversation = id
@@ -492,11 +470,11 @@ enum QuickAnswers {
     }
 }
 
-/// Everything that needs you, in full: each approval to decide here, each question to answer in its conversation.
+/// Everything that needs you, in full: each proposal and document to decide here, each question to answer in its conversation.
 struct InboxScreen: View {
     @Environment(Store.self) private var store
     @State private var answering: Question?
-    private var among: String { (store.asked.map(\.id) + store.waitingDocuments.map(\.id) + store.pendingApprovals.map(\.id) + store.proposals().map(\.id)).joined(separator: ",") }
+    private var among: String { (store.asked.map(\.id) + store.waitingDocuments.map(\.id) + store.proposals().map(\.id)).joined(separator: ",") }
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
@@ -504,11 +482,10 @@ struct InboxScreen: View {
                     Button { answering = q } label: { AskedRow(question: q).card() }.buttonStyle(.plain)
                 }
                 ForEach(store.waitingDocuments) { DocumentReview(item: $0, among: among).card() }
-                ForEach(store.pendingApprovals) { ApprovalCard(approval: $0) }
                 ForEach(store.proposals()) { ProposalView(reply: $0, among: among).card() }
             }
             .padding(20)
-            .animation(.spring(duration: 0.35), value: store.approvals)
+            .animation(.spring(duration: 0.35), value: among)
         }
         .background(Theme.bg)
         .navigationTitle("Precisa de você")

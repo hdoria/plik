@@ -20,6 +20,7 @@ import { seesAgent } from '../../shared/access'
 import { L, locale } from '../../shared/lang'
 import { AdministrationRefusal } from '../../shared/administration'
 import { MAX_TASK_NOTES, MAX_TASK_TITLE, type Conversation, type Person, type Task } from '../../shared/types'
+import { cut } from '../clip'
 import { permissionsIn, shareAdministration } from './administration'
 import { refuseWhilePaused } from './agent-pause'
 import { activeAgent, ownerIdIn, presentPerson, reserveDm } from './agents'
@@ -94,10 +95,7 @@ function checkDestination(conv: Conversation, actor: Person, ownerId: string, ag
 
 // A to-do's text as kept, as on SQLite: no control characters but newlines, trimmed, no longer than `max`.
 export const cleanText = (s: string, max: number): string =>
-  s
-    .replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '')
-    .trim()
-    .slice(0, max)
+  cut(s.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '').trim(), max).text
 
 // What a page sent for one field: absent (keep it), cleared (null, '' or 0 where the page clears with it), or a value.
 export const KEEP = Symbol('keep')

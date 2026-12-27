@@ -150,7 +150,9 @@ struct SkillsTests {
     struct Asked { let method: String; let params: [String: JSON]; let answer: CheckedContinuation<JSON?, any Error> }
     struct No: Error {}
     /// The server's no, in its words.
-    struct Refused: InviteFailure { var why = "It changed."; let offline = false }
+    struct Refused: CodedFailure { var why = "It changed."; let offline = false; var code: String? = nil }
+    /// No answer, and a server that failed: neither is its no.
+    nonisolated static let doubts: [any Error] = [No(), Refused(why: "The server could not answer.", code: "failed")]
     private(set) var asked: [Asked] = []
 
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
@@ -330,8 +332,9 @@ struct SkillBookTests {
         ("archiveSkill", #"[{"id":"s","name":"core-tests","state":"archived","updatedAt":11}]"#),
         ("removeSkill", "[]"),
         ("restoreSkill", ##"[{"id":"s","name":"core-tests","description":"Old","body":"# Old","updatedAt":11}]"##),
-    ])
-    func lostChange(_ method: String, _ now: String) async throws {
+    ], FakeServer.doubts)
+    func lostChange(_ change: (String, String), _ why: any Error) async throws {
+        let (method, now) = change
         let s = book.skills[0]
         let old = try list(##"{"id":7,"name":"taken","description":"Old","body":"# Old"}"##).decode(SkillVersion.self)
         for (n, there) in [(1, Self.two), (3, now)] {
@@ -342,7 +345,7 @@ struct SkillBookTests {
                 default: await book.restore(s, old)
                 }
             }
-            try await server.next(n).answer.resume(throwing: FakeServer.No())
+            try await server.next(n).answer.resume(throwing: why)
             try await server.next(n + 1).answer.resume(returning: try list(there))
             let end = await done.value
             if case .done = end { #expect(there == now) } else { #expect(there == Self.two) }
@@ -549,11 +552,11 @@ struct SkillDeskTests {
         #expect(desk.form.body == "# New, and more")
     }
 
-    @Test("what is written while a lost answer is looked for goes too")
-    func writtenOnLost() async throws {
+    @Test("what is written while a lost answer is looked for goes too", arguments: FakeServer.doubts)
+    func writtenOnLost(_ why: any Error) async throws {
         let desk = creating()
         let done = Task { await desk.save() }
-        try await server.next(1).answer.resume(throwing: FakeServer.No())
+        try await server.next(1).answer.resume(throwing: why)
         let look = try await server.next(2)
         desk.form.body = "# New, and more"
         look.answer.resume(returning: try list(Self.made))
@@ -636,12 +639,12 @@ struct SkillDeskTests {
         }
     }
 
-    @Test("an edit whose answer was lost, and is there, was saved: no one else changed it")
-    func lostEdit() async throws {
+    @Test("an edit whose answer was lost, and is there, was saved: no one else changed it", arguments: FakeServer.doubts)
+    func lostEdit(_ why: any Error) async throws {
         let desk = editing()
         desk.form.body = "# Mine\n"
         let done = Task { await desk.save() }
-        try await fail(1, then: Self.mine)
+        try await fail(1, why, then: Self.mine)
         #expect(await done.value)
         #expect(saves == 1)
     }
@@ -660,22 +663,22 @@ struct SkillDeskTests {
         #expect(told(desk) == "changed 12")
     }
 
-    @Test("a new skill whose answer was lost, and is there, was made: the name isn't someone else's")
-    func lostNew() async throws {
+    @Test("a new skill whose answer was lost, and is there, was made: the name isn't someone else's", arguments: FakeServer.doubts)
+    func lostNew(_ why: any Error) async throws {
         let desk = creating()
         #expect(desk.new)
         let done = Task { await desk.save() }
-        try await fail(1, then: Self.made)
+        try await fail(1, why, then: Self.made)
         #expect(await done.value)
         #expect(saves == 1)
     }
 
-    @Test("an equal skill that was here before is not the new one")
-    func same() async throws {
+    @Test("an equal skill that was here before is not the new one", arguments: FakeServer.doubts)
+    func same(_ why: any Error) async throws {
         book.opened(try list(Self.made).decode([Skill].self))
         let desk = creating()
         let done = Task { await desk.save() }
-        try await fail(1, then: Self.made)
+        try await fail(1, why, then: Self.made)
         #expect(await done.value == false)
         #expect(told(desk) == "lost")
     }
@@ -761,11 +764,11 @@ struct SkillDeskTests {
         #expect(await again.value)
     }
 
-    @Test("an answer lost that lands late is told apart when the next one is refused")
-    func late() async throws {
+    @Test("an answer lost that lands late is told apart when the next one is refused", arguments: FakeServer.doubts)
+    func late(_ why: any Error) async throws {
         let desk = editing()
         let done = Task { await desk.save() }
-        try await fail(1, then: Self.two)
+        try await fail(1, why, then: Self.two)
         #expect(await done.value == false)
         #expect(told(desk) == "lost")
         let again = Task { await desk.save() }

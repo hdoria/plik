@@ -11,6 +11,7 @@ import { KEY_PROVIDERS } from './ai-providers'
 import { COMPANY_LIMITS } from './company-sign-in'
 import { CONNECTION_AUTH, CONNECTION_LIMITS } from './connections'
 import { MAX_SERVER_DOC_BYTES } from './docs'
+import { folderSaveError } from './folder-change'
 import { L } from './lang'
 import { PUSH_LEVELS } from './push'
 import type { Method } from './rpc'
@@ -25,7 +26,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   markRead: { conversationId: 's' },
   snapshot: {},
   artifactText: { id: 's' },
-  sendMessage: { conversationId: 's', text: 's', images: 'a?', files: 'a?', threadId: 's?', mode: 's?', steerTo: 's?', clientId: 's?', shareFiles: 'b?', shareAnyFile: 'b?', sharePersonalDocs: 'b?', searchWeb: 'b?' },
+  sendMessage: { conversationId: 's', text: 's', images: 'a?', files: 'a?', threadId: 's?', mode: 's?', steerTo: 's?', clientId: 's?', shareFiles: 'b?', shareFilesWith: 'S?', shareAnyFile: 'b?', sharePersonalDocs: 'b?', searchWeb: 'b?' },
   react: { messageId: 's', emoji: 's', on: 'b' },
   startCall: { conversationId: 's' },
   joinCall: { callId: 's' },
@@ -48,7 +49,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setAgentModels: { agentIds: 'S', modelId: 's' },
   saveAgent: { agent: 'o', channelIds: 'S' },
   createChannel: { name: 's', threads: 'b?', label: 's?', topic: 's?', people: 'S?', agentIds: 'S?' },
-  renameChannel: { id: 's', name: 's', label: 's?', topic: 's?', threads: 'b?' },
+  renameChannel: { id: 's', name: 's?', label: 's?', topic: 's?', threads: 'b?' },
   setChannelPeople: { id: 's', people: 'S|null?', add: 'S?', remove: 'S?' },
   leaveChannel: { id: 's', to: 's?' },
   passChannel: { id: 's', to: 's' },
@@ -82,8 +83,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   continueAgentReply: { id: 's' },
   agentReplies: { conversationId: 's' },
   agentMemories: { agentId: 's?' },
-  editAgentMemory: { id: 's', text: 's' },
-  removeAgentMemory: { id: 's' },
+  editAgentMemory: { id: 's', text: 's', was: 's?' },
+  removeAgentMemory: { id: 's', was: 's?' },
   tasks: {},
   saveTask: { task: 'o' },
   removeTask: { id: 's' },
@@ -289,7 +290,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   wikiAddNote: { text: 's', title: 's?' },
   wikiOpenOriginal: { id: 's' },
   docs: {},
-  docFolderSave: { id: 's?', parentId: 's|null', name: 's', rule: 's', access: 'o|null?', needsApproval: 'b?' },
+  docFolderSave: { id: 's?', parentId: 's|null?', name: 's?', rule: 's?', access: 'o|null?', accessChange: 'o?', needsApproval: 'b?' },
   docFolderRemove: { id: 's' },
   docAdd: { folderId: 's', name: 's', data: 's', summary: 's?' },
   docSaveArtifact: { artifactId: 's', folderId: 's', consent: 'b?', audience: 's?' },
@@ -335,7 +336,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setDelegation: { to: 's|null', until: 'n?' },
   createInvite: { role: 's', about: 's?', name: 's?', email: 's?', restore: 's?', access: 'o?' },
   revokeInvite: { id: 's' },
-  renewInvite: { id: 's' },
+  renewInvite: { id: 's', email: 's?' },
   listInvites: {},
   removedPeople: { includeUnpurged: 'b?' },
   myDevices: {},
@@ -356,6 +357,9 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   myAccess: {},
   peopleAndRoles: {},
   openInvites: {},
+  sharedInvite: {},
+  createSharedInvite: { access: 'o?', replaces: 's?', teams: 'S?' },
+  closeSharedInvite: { id: 's' },
   invitePerson: { role: '[member,admin]', name: 's?', about: 's?', email: 's?', access: 'o?', teams: 'S?' },
   saveRole: { id: 's?', name: 's', permissions: 'S', wasName: 's?', wasPermissions: 'S?' },
   deleteRole: { id: 's' },
@@ -428,6 +432,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setMyLanguage: { language: 's' },
   setMyFold: { key: 's', marked: 'b' },
   setMyTyping: { hidden: 'b' },
+  setMySeenVersion: { version: 's' },
   webPush: {},
   setWebPush: { level: `[${PUSH_LEVELS.join(',')}]`, lang: 's?', endpoint: 's?', p256dh: 's?', auth: 's?' },
   firstSetup: {},
@@ -490,6 +495,9 @@ export function paramsError(method: Method, params: unknown): string | undefined
   }
   const [one, other] = EITHER[method] ?? []
   const brings = (field: string): boolean => given[field] !== undefined && (given[field] !== null || shape[field]?.includes('|null') === true)
+  if (method === 'docFolderSave') {
+    return folderSaveError(given, invalid)
+  }
   return one && other && one.some(brings) === other.some(brings) ? invalid(one.join(', ')) : undefined
 }
 
@@ -534,6 +542,9 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   confirmMyEmail: { code: 100 },
   connectCompanySignIn: { issuer: COMPANY_LIMITS.issuer, clientId: COMPANY_LIMITS.clientId, clientSecret: COMPANY_LIMITS.secret },
   invitePerson: { about: 500, email: 254, name: 200 },
+  renewInvite: { email: 254 },
+  createSharedInvite: { replaces: 200 },
+  closeSharedInvite: { id: 200 },
   saveRole: { name: 200, wasName: 200 },
   saveTeam: { name: 200, wasName: 200 },
   connectAiProvider: { key: 2000 },
@@ -560,7 +571,8 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   editSummary: { text: 20_000 },
   editThreadSummary: { text: 20_000 },
   addMemory: { text: 5_000 },
-  editAgentMemory: { text: AGENT_MEMORY_LIMITS.text },
+  editAgentMemory: { text: AGENT_MEMORY_LIMITS.text, was: AGENT_MEMORY_LIMITS.text },
+  removeAgentMemory: { was: AGENT_MEMORY_LIMITS.text },
   editMemory: { text: 5_000 },
   whatsappUpdate: { id: 100, name: 500, description: 5_000 },
   whatsappRemove: { id: 100 },

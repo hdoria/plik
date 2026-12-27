@@ -643,11 +643,13 @@ export function RoutinesScreen() {
 function RoutineCard({ store, r, tap }: { store: Store; r: Routine; tap: () => void }) {
   const T = useTheme();
   const you = store.you;
+  const asking = store.isAsking(r);
   const destination = store.conversation(r.conversationId);
   const whose = r.isTeams ? t('do canal') : r.owner == null || r.owner === store.you ? t('sua') : t('de %@', store.name(r.owner));
   return (
     <Pressable
-      onPress={tap}
+      // A tap on a button that is off lands here.
+      onPress={asking ? undefined : tap}
       android_ripple={{ color: alpha(T.text, 0.12) }}
       style={{ alignSelf: 'stretch', borderRadius: 22, overflow: 'hidden', backgroundColor: T.panel, paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}
     >
@@ -686,7 +688,7 @@ function RoutineCard({ store, r, tap }: { store: Store; r: Routine; tap: () => v
             );
           })()
         ) : null}
-        {store.canEdit(r) ? <SmallButton title={t('Rodar agora')} icon={Icons.PlayArrow} onClick={() => store.launch(() => store.run(r))} /> : null}
+        {store.runs(r) ? <SmallButton title={t('Rodar agora')} icon={Icons.PlayArrow} enabled={!asking} onClick={() => store.launch(() => store.run(r))} /> : null}
       </View>
     </Pressable>
   );

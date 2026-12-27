@@ -7,6 +7,7 @@ import { isRepeat } from '../../../repeat-click'
 import { toast } from '../../../store'
 import type { DeviceList } from '../../../use-my-devices'
 import { useRowFocus } from '../../../use-row-focus'
+import { LoadFailed } from '../../agent-answer'
 import { message as errorText } from '../../Invite'
 import { Icon } from '../../ui'
 import { useNow } from '../hooks'
@@ -16,7 +17,8 @@ import { Sheet } from './bits'
 // A device by the name it was given; the one an invite's link made has none of its own.
 export const deviceName = (d: Pick<Device, 'label'>): string => (d.label === 'convite' ? L('ui.leve.team.sharedDevices.browserFromTheInvite') : d.label)
 
-export function SharedDevicesSheet({ devices, retry, disconnect, onClose }: DeviceList & { onClose: () => void }): ReactNode {
+// `lost`: how many times the list couldn't be read.
+export function SharedDevicesSheet({ devices, lost, retry, disconnect, onClose }: DeviceList & { lost: number; onClose: () => void }): ReactNode {
   const now = useNow()
   const { row, title } = useRowFocus<HTMLHeadingElement>()
   // One at a time. The ref, because a second click can come before the page draws again.
@@ -45,14 +47,7 @@ export function SharedDevicesSheet({ devices, retry, disconnect, onClose }: Devi
   }
   return (
     <Sheet id="lvt-devices" title={L('ui.leve.team.sharedDevices.yourDevices')} lead={L('ui.leve.team.sharedDevices.whereYouAreSignedInADevice')} onClose={onClose} titleRef={title}>
-      {retry && (
-        <p role="alert" className="lvt-sheet__hint">
-          {L('ui.peopleRoles.couldntLoad')}{' '}
-          <button type="button" className="lv-link" onClick={retry}>
-            {L('ui.peopleRoles.tryAgain')}
-          </button>
-        </p>
-      )}
+      <LoadFailed buttonClassName="lv-link" className="lvt-sheet__hint" lost={lost} name={L('ui.leve.team.sharedDevices.yourDevices')} retry={() => retry?.()} />
       {!devices && !retry && <p role="status" className="lvt-sheet__hint">{L('ui.account.loading')}</p>}
       {devices?.length === 0 && !retry && <p className="lvt-sheet__hint">{L('ui.leve.team.sharedDevices.youAreOnlyOnThisDevice')}</p>}
       {devices && devices.length > 0 && (

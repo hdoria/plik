@@ -218,6 +218,9 @@ describe.skipIf(!ready)('the built server on PostgreSQL under two brands and a r
     expect(app.text).toContain('--accent:#1f5fbf')
     expect(app.text).toMatch(/"name":"Acme Works"/)
     expect(app.text).toMatch(/Carregando Acme Works|Loading Acme Works/)
+    // The opening screen has the company's own icon, at the address the app reads.
+    expect(app.text).toMatch(/<div id="root"><div class="boot-wait"[^>]*><span class="boot-wait__icon" style="background-image:url\(&quot;\/brand\/icon\.png\?v=[\w-]{16}&quot;\)"/u)
+    expect(app.text).not.toContain('boot-wait__bird')
     // The theme reaches links, toasts and the question card too, light and dark.
     expect(app.text).toContain(".conversation .ask{--accent:#1f5fbf;")
     expect(app.text).toMatch(/--lv-link:#[0-9a-f]{6}/)
@@ -257,6 +260,9 @@ describe.skipIf(!ready)('the built server on PostgreSQL under two brands and a r
     expect(app.status).toBe(200)
     expect(app.text).toContain('<title>Globex Lab</title>')
     expect(app.text).toContain('--accent:#0f7b4f')
+    // No icon of its own: the opening screen keeps the toucan.
+    expect(app.text).toContain('boot-wait__bird')
+    expect(app.text).not.toContain('boot-wait__icon')
     expect(await workspaceLabel(server)).toBe('Globex Lab')
     for (const path of ['/', '/brand.json', '/manifest.webmanifest', '/?invite=nothing&lang=en']) {
       const text = (await page(server, path)).text

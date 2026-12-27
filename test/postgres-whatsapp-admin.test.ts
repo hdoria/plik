@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg, { type Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { adminError } from '../src/core/policy-people'
 import { lockAdministration } from '../src/core/postgres/administration'
 import { PostgresAgents } from '../src/core/postgres/agents'
 import { PostgresChat } from '../src/core/postgres/chat'
@@ -10,7 +11,7 @@ import { Refusal } from '../src/core/postgres/refusal'
 import { transaction } from '../src/core/postgres/transaction'
 import { WhatsAppAdmin } from '../src/core/postgres/whatsapp-admin'
 import { WhatsAppStore } from '../src/core/postgres/whatsapp-store'
-import { L } from '../src/shared/lang'
+import { L, setLang } from '../src/shared/lang'
 import { ACCESS_MAX, ALL_CHATS, defaultSettings, DESCRIPTION_MAX, NAME_MAX, type WhatsAppAccess, type WhatsAppNumberInput } from '../src/shared/whatsapp'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
@@ -21,6 +22,12 @@ const input = { name: '  Support ', description: '  Help desk  ' }
 const chat = '101@lid'
 const read: WhatsAppAccess = { agentId: 'one', chat, level: 'read', send: 'ask' }
 const second = { ...read, agentId: 'two' }
+
+// How each call was refused: by which code, and in which words.
+const heard = async (calls: Promise<unknown>[]) => {
+  const results = await Promise.allSettled(calls)
+  return results.map((r) => (r.status === 'rejected' && r.reason instanceof Refusal ? { code: r.reason.code, message: r.reason.message } : { code: r.status, message: 'not refused' }))
+}
 
 describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp administration on PostgreSQL', () => {
   let root = ''
@@ -212,6 +219,48 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp administration 
     expect(writes.find(w => w.status === 'rejected')?.reason.message).toBe(L('shared.whatsapp.changed'))
     await expect(wa.update(owner, { id, revision, name: 'Old' })).rejects.toThrow(L('shared.whatsapp.changed'))
     expect(await run(s => s.access(id))).toHaveLength(1)
+  })
+
+  // Everything that goes by the revision of a number.
+  const asked = (actor: string, ref: { id: string; revision: string }) => [
+    wa.authorize(actor, ref.id, ref.revision),
+    wa.chats(actor, ref),
+    wa.update(actor, { ...ref, name: 'New' }),
+    wa.setAccess(actor, { ...ref, access: [] }),
+    wa.historyAnchor(actor, ref.id, chat, ref.revision)
+  ]
+
+  // A page reads a refusal by its code: its words are in the server's language, which may not be the reader's.
+  describe.each(['pt', 'en'])('refusals of a server in %s', (language) => {
+    beforeEach(() => {
+      setLang(language)
+    })
+
+    afterAll(() => {
+      setLang('pt')
+    })
+
+    it('say by a code that the number changed, or that there is no room', async () => {
+      const { revision = '' } = await wa.add(owner, input)
+      await wa.paired(id, '10000000001')
+      const stale = await heard(asked(owner, { id, revision }))
+      expect(stale).toStrictEqual(stale.map(() => ({ code: 'changed', message: L('shared.whatsapp.changed') })))
+      const full = await heard([new WhatsAppAdmin(pool, []).add(owner, input)])
+      expect(full).toStrictEqual([{ code: 'limit', message: L('shared.whatsapp.noQrSlot') }])
+    })
+
+    it.each([member, 'gone', 'unknown'])('say the same to %s, who does not administer, of any number and of a full installation', async (actor) => {
+      const { revision = '' } = await wa.add(owner, input)
+      await wa.paired(id, '10000000001')
+      const { numbers } = await wa.state(owner)
+      const answers = await heard([
+        ...asked(actor, { id, revision }),
+        ...asked(actor, { id, revision: numbers[0]?.revision ?? '' }),
+        ...asked(actor, { id: other, revision }),
+        new WhatsAppAdmin(pool, []).add(actor, input)
+      ])
+      expect(answers).toStrictEqual(answers.map(() => ({ code: undefined, message: adminError() })))
+    })
   })
 
   it.each(['loggedOut', 'remove'] as const)('clears only the old account on %s, including after restart', async action => {

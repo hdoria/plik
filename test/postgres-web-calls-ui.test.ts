@@ -253,6 +253,29 @@ const blamed = async (one: Someone, name: string): Promise<number> =>
 const widthOf = async (of: Locator): Promise<number> =>
   await of.evaluate((one) => one.getBoundingClientRect().width);
 
+// How far a seat's face is from the middle, and whether the words reach it.
+const faceIn = async (
+  of: Locator
+): Promise<{ covered: boolean; off: number }> =>
+  await of.evaluate((one) => {
+    const face = one.querySelector(".avatar")?.getBoundingClientRect();
+    const words = one
+      .querySelector(".call-seat__name")
+      ?.getBoundingClientRect();
+    if (face === undefined || words === undefined) {
+      throw new Error("A seat with no face or no name");
+    }
+    const { height, top } = one.getBoundingClientRect();
+    return {
+      covered:
+        words.left < face.right &&
+        words.right > face.left &&
+        words.top < face.bottom &&
+        words.bottom > face.top,
+      off: Math.abs(top + height / 2 - (face.top + face.height / 2)),
+    };
+  });
+
 // The preview's own button, after the one that opened it.
 const go = async (one: Someone, name: string): Promise<void> => {
   await one.tab
@@ -418,7 +441,7 @@ describe.skipIf(!ready)("calls on the page", () => {
       "SELECT id FROM people WHERE role = 'owner'"
     );
     await server.admin.query(
-      "INSERT INTO people (id, name, role, created_at) VALUES ('person-bia', 'Bia', 'member', 1)"
+      `INSERT INTO people (id, name, role, prefs, created_at) VALUES ('person-bia', 'Bia', 'member', '{"seenVersion":"99.0.0"}', 1)`
     );
     browser = await chromium.launch({
       args: FAKE_DEVICES,
@@ -976,7 +999,7 @@ describe.skipIf(!ready)("calls on the page", () => {
 
   it("turns off every device of whoever loses access, in a call and before one", async () => {
     await server.admin.query(
-      "INSERT INTO people (id, name, role, created_at) VALUES ('person-caio', 'Caio', 'member', 1)"
+      `INSERT INTO people (id, name, role, prefs, created_at) VALUES ('person-caio', 'Caio', 'member', '{"seenVersion":"99.0.0"}', 1)`
     );
     const caio = await person("person-caio", 1280);
     const [first, second] = await Promise.all(
@@ -1246,6 +1269,9 @@ describe.skipIf(!ready)("calls on the page", () => {
     await seat(ana, "Lia").getByText("Conectando…").waitFor();
     await seat(ana, "Lia").getByText("O agente não está na chamada").waitFor();
     await shot(ana, "18-agent-missing");
+    const missing = await faceIn(seat(ana, "Lia"));
+    expect(missing.covered).toBeFalsy();
+    expect(missing.off).toBeLessThan(2);
 
     const { rows } = await server.admin.query<{ id: string }>(
       "SELECT id FROM calls WHERE conversation_id = $1",
@@ -1290,6 +1316,26 @@ describe.skipIf(!ready)("calls on the page", () => {
       await expect(
         shownOf(ana.tab.getByTitle("Dito em uma chamada"))
       ).resolves.toStrictEqual([true, true]);
+      // The mark is in the room kept for the message's tools, and takes none.
+      const mark = ana.tab.locator(".msg--me .msg__spoken");
+      await expect(
+        mark.evaluate((one) => {
+          const tools = one
+            .closest(".msg")
+            ?.querySelector(".msg__tools")
+            ?.getBoundingClientRect();
+          const { bottom, left, top } = one.getBoundingClientRect();
+          return (
+            tools !== undefined &&
+            top >= tools.top &&
+            bottom <= tools.bottom &&
+            left >= tools.right
+          );
+        })
+      ).resolves.toBeTruthy();
+      const speaking = await faceIn(seat(ana, "Lia"));
+      expect(speaking.covered).toBeFalsy();
+      expect(speaking.off).toBeLessThan(2);
       await shot(ana, "20-agent-speaking");
       await ana.tab.setViewportSize({ height: 800, width: 390 });
       await reachable(button(ana, "Desligar"), "hanging up on a phone");

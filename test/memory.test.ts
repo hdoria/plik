@@ -10,6 +10,7 @@ import type { Engine, Turn } from '../src/core/engines/types'
 import { Gateway } from '../src/core/gateway'
 import { MAX_AFTER, Memories, memorySystem, parseConsolidation, THREAD_QUIET_MS, WINDOW } from '../src/core/memory'
 import { Runner } from '../src/core/runs'
+import { keptAt, longAt } from './helpers/cuts'
 
 const ready = { installed: true, loggedIn: true }
 const agent = (id: string, handle: string, extra: Partial<Agent> = {}): Agent => ({
@@ -74,9 +75,38 @@ describe('parseConsolidation', () => {
     expect(r).toEqual({ summary: 'ok', ops: [{ op: 'add', text: 'Prefere PR pequeno', evidence: [1] }, { op: 'confirm', id: 'ab12' }] })
   })
 
+  it('keeps a long memory with no half of an emoji where it is cut', () => {
+    const memories = longAt(500).map((text) => ({ op: 'add', text, evidence: [1] }))
+    const r = parseConsolidation(JSON.stringify({ summary: 'ok', memories }))
+    expect(r?.ops.map((o) => 'text' in o && o.text)).toStrictEqual(keptAt(500))
+  })
+
   it('needs a summary', () => {
     expect(parseConsolidation('{"memories":[]}')).toBeNull()
     expect(parseConsolidation('não sei')).toBeNull()
+  })
+})
+
+describe('a long memory', () => {
+  it('is kept with no half of an emoji where it is cut, written, suggested or edited', () => {
+    const long = longAt(500)
+    const kept = keptAt(500)
+    const me = personScope(db.ownerId())
+    const saved = (state: 'active' | 'pending'): Set<string> => new Set(db.memories({ scope: me, state }).map((m) => m.text))
+    for (const text of long) {
+      memory.add(me, text)
+    }
+    expect(saved('active')).toStrictEqual(new Set(kept))
+    for (const text of long) {
+      memory.suggest(me, `y${text.slice(1)}`)
+    }
+    expect(saved('pending')).toStrictEqual(new Set(kept.map((text) => `y${text.slice(1)}`)))
+    const { id } = db.memories({ scope: me, state: 'active' })[0]!
+    const edited = long.map((text) => {
+      memory.edit(id, text)
+      return db.memory(id)?.text
+    })
+    expect(edited).toStrictEqual(kept)
   })
 })
 
@@ -112,6 +142,15 @@ describe('summary (short term)', () => {
     await settle()
     expect(db.conversation('d1')!.summary).toContain('Resumo de teste')
     expect(turns.filter((t) => t.system === memorySystem())).toHaveLength(1)
+  })
+
+  it('reads a long message with no half of an emoji where it is cut', async () => {
+    for (const text of [...longAt(4000), ...Array.from({ length: WINDOW }, (_, i) => `mensagem ${i}`)]) {
+      put('c1', { kind: 'person', id: db.ownerId() }, text)
+    }
+    await memory.consolidate('c1', true)
+    const read = turns.find((t) => t.system === memorySystem())!.prompt.split('\n').flatMap((line) => /x{9}.*$/u.exec(line) ?? [])
+    expect(read).toStrictEqual(keptAt(4000))
   })
 
   it('does nothing while the conversation fits the window', async () => {

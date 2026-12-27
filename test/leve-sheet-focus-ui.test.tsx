@@ -11,7 +11,8 @@ import type { MockInstance } from "vitest";
 import type { State } from "../src/renderer/src/store";
 import { L, setLang } from "../src/shared/lang";
 import type { Method, Params, Result } from "../src/shared/rpc";
-import type { Connector, Device, Person } from "../src/shared/types";
+import type { Agent, Connector, Device, Person } from "../src/shared/types";
+import { focusShows } from "./helpers/focus-shows";
 
 const { document, window } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
@@ -50,6 +51,7 @@ const active = (): Element =>
     ? focused
     : document.body;
 Object.defineProperty(document, "activeElement", { get: active });
+focusShows(window);
 
 const PEOPLE: Person[] = [
   { about: "", id: "ana", name: "Ana", role: "owner" },
@@ -68,6 +70,8 @@ vi.mock(import("../src/renderer/src/store"), async (original) => {
   return {
     ...real,
     getState: state,
+    // The page imitated here has no address to make the link from.
+    inviteLink: (code) => `https://time.example/?invite=${code}`,
     useStore: <T,>(select: (s: State) => T): T => select(state()),
   };
 });
@@ -85,6 +89,22 @@ const google = (mine?: Connector["mine"]): Connector => ({
   ...(mine ? { mine } : {}),
 });
 const PHONE: Device = { createdAt: 1, id: "phone", label: "Telefone antigo" };
+const AGENT: Agent = {
+  archived: false,
+  color: "sky",
+  computer: false,
+  effort: "low",
+  grants: {},
+  handle: "bia",
+  id: "bia",
+  instructions: "",
+  limit: 0,
+  memory: "auto",
+  modelId: "sonnet",
+  name: "Bia",
+  role: "Vendas",
+  used: 0,
+};
 const LOGIN = {
   agents: [],
   createdAt: 1,
@@ -97,9 +117,19 @@ type Answers = { [M in Method]?: () => Result<M> | Promise<Result<M>> };
 const answers: Answers = {
   addConnector: async () => "g1",
   connectMyAccount: async () => ({}),
+  createInvite: () => ({ code: "convite", expiresAt: 1 }),
   linkApps: async () => [],
   myDevices: () => [PHONE],
   saveVaultLogin: () => LOGIN,
+  specializeAgent: () => ({
+    area: "Vendas",
+    by: "ana",
+    sources: [],
+    startedAt: 1,
+    state: "studying",
+    threadId: "estudo",
+    topics: [],
+  }),
   vaultLogins: () => [LOGIN],
 };
 async function fakeCall<M extends Method>(
@@ -124,6 +154,10 @@ const { LeveLogins } =
   await import("../src/renderer/src/components/leve/Logins");
 const { ServicesPage } =
   await import("../src/renderer/src/components/leve/Accounts");
+const { SpecializeSheet } =
+  await import("../src/renderer/src/components/leve/Specialist");
+const { InviteSheet } =
+  await import("../src/renderer/src/components/leve/team/InviteSheets");
 const { Sheet } = await import("../src/renderer/src/components/leve/team/bits");
 const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
 const { Modal } = await import("../src/renderer/src/components/Modal");
@@ -170,18 +204,28 @@ const submit = async (): Promise<void> => {
     );
   });
 };
-const key = async (
-  name: string,
-  held: { isComposing?: boolean; repeat?: boolean; shiftKey?: boolean } = {},
-  type = "keydown"
-): Promise<Event> => {
-  const event = Object.assign(new window.Event(type, { cancelable: true }), {
+interface Held {
+  isComposing?: boolean;
+  repeat?: boolean;
+  shiftKey?: boolean;
+}
+const keyEvent = (name: string, held: Held = {}, type = "keydown"): Event =>
+  Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), {
     key: name,
     ...held,
   });
+const hear = async (event: Event, on: EventTarget = window): Promise<void> => {
   await doing(() => {
-    window.dispatchEvent(event);
+    on.dispatchEvent(event);
   });
+};
+const key = async (
+  name: string,
+  held?: Held,
+  type?: string
+): Promise<Event> => {
+  const event = keyEvent(name, held, type);
+  await hear(event);
   return event;
 };
 // One that something on the page already took.
@@ -196,16 +240,27 @@ const takenKey = async (name: string): Promise<void> => {
   });
 };
 // Enter, and what a browser does with it when the page doesn't refuse it: each
-// one, those of a key held down too, presses the button that has the focus.
+// one, those of a key held down too, gets to what has the focus, then presses
+// it, a button, or sends the form it is in, a field.
 const enter = async (repeat = false): Promise<void> => {
-  const event = await key("Enter", { repeat });
-  const here = active();
-  if (event.defaultPrevented || !here.matches("button")) {
+  const event = keyEvent("Enter", { repeat });
+  const kept = vi.spyOn(event, "stopPropagation");
+  // The window hears a key first, and may keep it from the page.
+  await hear(event);
+  if (kept.mock.calls.length === 0) {
+    await hear(keyEvent("Enter", { repeat }), active());
+  }
+  if (event.defaultPrevented) {
     return;
   }
-  await press(here);
-  if (here.getAttribute("type") === "submit") {
+  const here = active();
+  if (here.matches("form input")) {
     await submit();
+  } else if (here.matches("button")) {
+    await press(here);
+    if (here.getAttribute("type") === "submit") {
+      await submit();
+    }
   }
 };
 const letGoOfEnter = async (): Promise<void> => {
@@ -835,6 +890,12 @@ describe("the focus in a sheet", () => {
         )
     );
     expect(added.mock.calls.map(([type]) => type)).toContain("keyup");
+    // Before the page hears it, which is how a held Enter is kept from a field.
+    expect(added.mock.calls).toContainEqual([
+      "keydown",
+      expect.any(Function),
+      true,
+    ]);
     expect(left).toStrictEqual([]);
     Object.assign(window, { addEventListener, removeEventListener });
   });
@@ -919,6 +980,188 @@ describe("the focus in a sheet", () => {
       </Page>
     );
     expect(active()).toBe(field("next"));
+  });
+});
+
+// A page with a button that opens a sheet.
+function Opening({
+  children,
+}: {
+  children: (close: () => void) => ReactNode;
+}): ReactNode {
+  const [on, setOn] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setOn(true);
+        }}
+      >
+        abre
+      </button>
+      {on &&
+        children(() => {
+          setOn(false);
+        })}
+    </>
+  );
+}
+
+const openWithEnter = async (
+  sheet: (close: () => void) => ReactNode
+): Promise<void> => {
+  await show(<Opening>{sheet}</Opening>);
+  focusOn(button("abre"));
+  await enter();
+  expect(dialogs()).toHaveLength(1);
+};
+
+describe("an Enter held down since before a sheet opened", () => {
+  it.each([
+    {
+      asks: "createInvite" as const,
+      sheet: (close: () => void) => (
+        <InviteSheet onClose={close} onMade={stay} />
+      ),
+      which: "an invite, for no one",
+    },
+    {
+      asks: "specializeAgent" as const,
+      sheet: (close: () => void) => (
+        <SpecializeSheet agent={AGENT} onClose={close} />
+      ),
+      which: "a colleague's study, in what they already do",
+    },
+  ])("doesn't send $which", async ({ asks, sheet }) => {
+    const sends = vi.spyOn(answers, asks);
+    await openWithEnter(sheet);
+    expect(active().matches("form input")).toBeTruthy();
+    await enter(true);
+    await enter(true);
+    expect(sends).not.toHaveBeenCalled();
+    await letGoOfEnter();
+    await enter();
+    expect(sends).toHaveBeenCalledOnce();
+    sends.mockRestore();
+  });
+
+  it("isn't heard by a field that acts on Enter by itself", async () => {
+    const acts = vi.fn<(name: string) => void>();
+    await openWithEnter((close) => (
+      <Sheet title="Pasta" onClose={close}>
+        <input
+          autoFocus
+          onKeyDown={(event) => {
+            acts(event.key);
+          }}
+        />
+      </Sheet>
+    ));
+    await enter(true);
+    expect(acts).not.toHaveBeenCalled();
+    await letGoOfEnter();
+    await enter();
+    expect(acts).toHaveBeenCalledExactlyOnceWith("Enter");
+  });
+
+  it("sends nothing in a sheet over the one it was pressed in", async () => {
+    const sends = vi.fn<() => void>();
+    await show(
+      <Sheet id="under" title="Pasta" onClose={stay}>
+        <Opening>
+          {(close) => (
+            <Sheet id="over" title="Nova pasta" form={sends} onClose={close}>
+              <input autoFocus />
+            </Sheet>
+          )}
+        </Opening>
+      </Sheet>
+    );
+    focusOn(button("abre"));
+    await enter();
+    expect(dialogs()).toHaveLength(2);
+    await enter(true);
+    expect(sends).not.toHaveBeenCalled();
+  });
+
+  it("doesn't open the sheet again once Esc closes it", async () => {
+    await openWithEnter((close) => (
+      <Sheet title="Pasta" onClose={close}>
+        <input autoFocus />
+      </Sheet>
+    ));
+    await enter(true);
+    await key("Escape");
+    expect(active()).toBe(button("abre"));
+    await enter(true);
+    expect(dialogs()).toHaveLength(0);
+    await letGoOfEnter();
+    await enter();
+    expect(dialogs()).toHaveLength(1);
+  });
+
+  it.each([
+    {
+      again: async () => {
+        await letGoOfEnter();
+        await enter();
+      },
+      how: "once it is let go",
+    },
+    {
+      again: async () => {
+        await enter();
+      },
+      how: "after it was let go in another program",
+    },
+  ])("sends, held down or not, pressed again $how", async ({ again }) => {
+    const sends = vi.fn<() => void>();
+    await openWithEnter((close) => (
+      <Sheet title="Pasta" form={sends} onClose={close}>
+        <input autoFocus />
+      </Sheet>
+    ));
+    await enter(true);
+    await again();
+    expect(sends).toHaveBeenCalledOnce();
+    await enter(true);
+    expect(sends).toHaveBeenCalledTimes(2);
+  });
+
+  it("writes lines in a longer text, pressed again there", async () => {
+    await openWithEnter((close) => (
+      <Sheet title="Pasta" onClose={close}>
+        <textarea autoFocus />
+      </Sheet>
+    ));
+    const before = await key("Enter", { repeat: true });
+    await letGoOfEnter();
+    const first = await key("Enter");
+    const again = await key("Enter", { repeat: true });
+    expect(
+      [before, first, again].map((event) => event.defaultPrevented)
+    ).toStrictEqual([true, false, false]);
+  });
+
+  it.each([
+    { how: "as Enter", name: "Enter" },
+    { how: "without its name", name: "Process" },
+  ])(
+    "isn't one that ends a character being composed, heard $how",
+    async ({ name }) => {
+      await show(<Typing />);
+      const composing = await key(name, { isComposing: true });
+      const held = await key("Enter", { repeat: true });
+      expect(composing.defaultPrevented).toBeFalsy();
+      expect(held.defaultPrevented).toBeFalsy();
+    }
+  );
+
+  it("isn't one that repeats while a character is composed", async () => {
+    await show(<Typing />);
+    const held = await key("Enter", { isComposing: true, repeat: true });
+    expect(held.defaultPrevented).toBeFalsy();
   });
 });
 

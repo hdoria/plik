@@ -159,7 +159,7 @@ test('says what may have run or been read before what an agent asked of a servic
 })
 
 test('says which agent proposed what somebody approved, by what it was', async () => {
-  const kinds = [['create_task', 'approvedTask'], ['remember', 'approvedMemory'], ['create_wiki_page', 'approvedPage'], ['edit_wiki_page', 'approvedPageEdit'], ['create_document', 'approvedDocument']] as const
+  const kinds = [['create_task', 'approvedTask'], ['remember', 'approvedMemory'], ['create_wiki_page', 'approvedPage'], ['edit_wiki_page', 'approvedPageEdit'], ['create_document', 'approvedDocument'], ['use_network', 'approvedNetwork']] as const
   activity.mockResolvedValueOnce(kinds.map(([tool]) => ({ ...entry, detail: { agent: 'Desk', tool }, id: tool, kind: 'agent.proposal', target: 'a1' })))
   await open()
   const said = rows().map((r) => r.textContent ?? '')
@@ -234,6 +234,23 @@ it('keeps ids and arbitrary details out of the text, even for unknown events or 
   expect(log()!.textContent).toContain(L('ui.teamHistory.renewed'))
 })
 
+test('says why the link for several people stopped, and who joined by it', async () => {
+  const about = [
+    ['shared_invite.created', undefined, 'sharedInviteCreated'],
+    ['shared_invite.closed', { reason: 'off' }, 'sharedInviteClosed'],
+    ['shared_invite.closed', undefined, 'sharedInviteClosed'],
+    ['shared_invite.closed', { reason: 'replaced' }, 'sharedInviteReplaced'],
+    ['shared_invite.closed', { reason: 'person-gone' }, 'sharedInviteStoppedPersonGone'],
+    ['shared_invite.closed', { reason: 'maker' }, 'sharedInviteStoppedMaker'],
+    ['person.joined', { role: 'member', shared: true }, 'joinedBySharedInvite']
+  ] as const
+  activity.mockResolvedValueOnce(about.map(([kind, detail], i) => ({ ...entry, id: String(i), kind, detail })))
+  await open()
+  for (const [i, said] of about.entries()) {
+    expect(rows()[i]?.textContent).toContain(L(`ui.teamHistory.${said[2]}`, { role: 'member' }))
+  }
+})
+
 it('says what happened to team documents and routines and offers their filters', async () => {
   const about = [
     ['document.folder_access', { name: 'Finance › Payroll' }, L('ui.people.changedWhoSeesTheFolderNamed', { named: 'Finance › Payroll' })],
@@ -285,6 +302,7 @@ test('says what happened to connectors, browsers, computers, subscriptions and w
     ['computer.access', { agent: 'Clio', level: 'on' }, L('ui.teamHistory.computerAccess', { agent: 'Clio', level: 'on' })],
     ['computer.access', { agent: 'Clio', level: 'off' }, L('ui.teamHistory.computerAccess', { agent: 'Clio', level: 'off' })],
     ['computer.used', { agent: 'Clio', name: 'Main' }, L('ui.teamHistory.usedComputer', { agent: 'Clio', name: 'Main' })],
+    ['computer.used', { agent: 'Clio', name: 'Main', network: 'yes' }, L('ui.teamHistory.usedComputerOnline', { agent: 'Clio', name: 'Main' })],
     ['ai.account_connected', { name: 'Claude Ira' }, L('ui.teamHistory.connectedAiAccount', { name: 'Claude Ira' })],
     ['ai.account_signed_in', { name: 'Claude Ira' }, L('ui.teamHistory.signedInAiAccount', { name: 'Claude Ira' })],
     ['ai.account_sign_in_undone', { name: 'Claude Ira' }, L('ui.teamHistory.undoneAiAccount', { name: 'Claude Ira' })],
@@ -415,16 +433,16 @@ describe('a read the network lost', () => {
     expect(removedPeople).toHaveBeenCalledTimes(2)
   })
 
-  it('takes both cards away after the last one, and leaves it to the person', async () => {
+  it('is left to the person after the last one, in its own card', async () => {
     activity.mockRejectedValue(new NoAnswer('no answer'))
     await open()
     await seconds(12)
-    expect(departures()!.textContent).toContain(departed.name)
+    expect(log()!.textContent).not.toContain(L('ui.peopleRoles.tryAgain'))
     await seconds(1)
     expect(activity).toHaveBeenCalledTimes(4)
-    expect(log()).toBeNull()
-    expect(departures()).toBeNull()
-    expect(document.body.textContent).toContain(L('ui.peopleRoles.tryAgain'))
+    expect(log()!.textContent).toContain(L('ui.peopleRoles.tryAgain'))
+    expect(departures()!.textContent).toContain(departed.name)
+    expect(departures()!.textContent).not.toContain(L('ui.peopleRoles.tryAgain'))
   })
 
   it('takes both cards away at once when the server refused', async () => {

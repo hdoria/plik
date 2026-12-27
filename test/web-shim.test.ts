@@ -204,7 +204,7 @@ describe('the page when its access ends', () => {
     expect(web).toContain('${ACCESS_SHIM}')
     expect(web).toMatch(/if \(access\.answer\(r\.status\)\) return/)
     expect(web).toMatch(/es\.onerror = /)
-    expect(web).toMatch(/const restart = \(\) => \{\n\s+if \(access\.gone \|\| restarting\) return/)
+    expect(web).toMatch(/const restart = \(page\) => \{\n\s+if \(access\.gone \|\| restarting\) return/)
   })
 })
 
@@ -222,7 +222,7 @@ describe('the bridge script the server sends', () => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     const start = server.indexOf('    es.onerror =')
     const handler = server.slice(start, server.indexOf('    es.onmessage =', start))
-    const connect = new Function('es', 'access', 'loaded', 'restart', 'startOver', 'const opened = true, restarting = false;' + handler)
+    const connect = new Function('es', 'access', 'loaded', 'restart', 'startOver', 'const opened = true, restarting = false, stream = es, appAsk = 1; let down = false, kept = [];' + handler)
     for (const loaded of [true, false]) {
       for (const gone of [true, false]) {
         const es = { readyState: 0, close: vi.fn(), onerror: () => {} }
@@ -251,7 +251,7 @@ describe('the bridge script the server sends', () => {
     const delays: number[] = []
     const reload = vi.fn()
     const schedule = (_fn: () => void, delay: number) => delays.push(delay)
-    new Function('es', 'access', 'restart', 'startOver', 'setTimeout', 'Math', 'const loaded = false, opened = false, restarting = false, retry = () => {}; let refusals = 0, waitingRetry = null;' + handler)(
+    new Function('es', 'access', 'restart', 'startOver', 'setTimeout', 'Math', 'const loaded = false, opened = false, restarting = false, stream = es, appAsk = null, retry = () => {}; let refusals = 0, waitingRetry = null, down = false, kept = [];' + handler)(
       es, { check: async () => false }, reload, reload, schedule, { min: Math.min, random: () => 1 }
     )
     for (let attempt = 0; attempt < 8; attempt++) {
@@ -264,14 +264,16 @@ describe('the bridge script the server sends', () => {
 
   it('answers the right RPC on 413 or network failure, without retry', async () => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
-    const start = server.indexOf('    ch.port2.onmessage =')
-    const handler = server.slice(start, server.indexOf('\n  }\n  // A notification', start))
+    const start = server.indexOf('  const EARLY = 0')
+    const handler = server.slice(start, server.indexOf('\n  // Another line: ', start))
     for (const status of [413, 0]) {
       const fetch = vi.fn(async () => { if (!status) throw new Error('offline'); return { status, ok: false } })
       const postMessage = vi.fn()
       const port2 = { postMessage, onmessage: (_: unknown) => {} }
       const restart = vi.fn()
-      new Function('ch', 'access', 'fetch', 'restart', 'let firstAsk = 1, client = "c", loaded = true, firstTaken = false, beatsSince = 0;' + handler)({ port2 }, { answer: () => false }, fetch, restart)
+      new Function('ch', 'access', 'fetch', 'restart', 'let given = true, client = "c", loaded = true, firstTaken = false, beatsSince = 0;' + handler)({ port2 }, { answer: () => false }, fetch, restart)
+      // The page asked for this one already.
+      port2.onmessage({ data: { id: 1, method: 'snapshot' } })
       port2.onmessage({ data: { id: 42, method: 'sendMessage' } })
       await Promise.resolve()
       expect(postMessage).toHaveBeenCalledWith({ id: 42, transport: status })
@@ -280,25 +282,28 @@ describe('the bridge script the server sends', () => {
     }
   })
 
-  // The handler of the page's requests, with the first state not there yet.
+  // What sends the page's requests, with the first state not there yet: the page asks for that one itself, with a
+  // number of its own, and the app is told under the number it asked with.
+  const FIRST = { id: 0, method: 'snapshot' }
   const firstState = (answer: (status: number) => boolean = () => false) => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
-    const start = server.indexOf('    ch.port2.onmessage =')
-    const handler = server.slice(start, server.indexOf('\n  }\n  // A notification', start))
+    const start = server.indexOf('  const EARLY = 0')
+    const handler = server.slice(start, server.indexOf('\n  // Another line: ', start))
     return (fetch: (...a: unknown[]) => Promise<unknown>) => {
       const postMessage = vi.fn()
       const restart = vi.fn()
       const startOver = vi.fn()
       const port2 = { postMessage, onmessage: (_: unknown) => {} }
-      const state = new Function('ch', 'access', 'fetch', 'restart', 'startOver', 'es', 'let firstAsk = null, client = "c", loaded = false, firstTaken = false, beatsSince = 0;' + handler + '; return () => ({ firstAsk, firstTaken, beatsSince })')({ port2 }, { answer }, fetch, restart, startOver, { close: () => {} }) as () => { firstAsk: unknown; firstTaken: boolean; beatsSince: number }
-      return { port2, postMessage, restart, startOver, state }
+      const { ask, state } = new Function('ch', 'access', 'fetch', 'restart', 'startOver', 'stream', 'let given = true, client = "c", loaded = false, firstTaken = false, beatsSince = 0;' + handler + '; return { ask, state: () => ({ firstTaken, beatsSince }) }')({ port2 }, { answer }, fetch, restart, startOver, { close: () => {} }) as { ask: (call: unknown) => void; state: () => { firstTaken: boolean; beatsSince: number } }
+      port2.onmessage({ data: { id: 1, method: 'snapshot' } })
+      return { ask, port2, postMessage, restart, startOver, state }
     }
   }
 
   it('starts the page over when the request for the first state fails, instead of a blank page', async () => {
     for (const fails of [async () => { throw new Error('offline') }, async () => ({ status: 502, ok: false }), async () => ({ status: 429, ok: false })]) {
       const page = firstState()(vi.fn(fails))
-      page.port2.onmessage({ data: { id: 1, method: 'snapshot' } })
+      page.ask(FIRST)
       await new Promise((r) => setTimeout(r, 0))
       expect(page.startOver).toHaveBeenCalledTimes(1)
       expect(page.restart).not.toHaveBeenCalled() // never at once: startOver waits, longer each time
@@ -310,7 +315,7 @@ describe('the bridge script the server sends', () => {
   it('waits 20 s for the first state’s request (a dead line after a sleep), 120 s for the others', async () => {
     const timeouts = vi.spyOn(AbortSignal, 'timeout')
     const page = firstState()(vi.fn(async () => ({ status: 204, ok: true })))
-    page.port2.onmessage({ data: { id: 1, method: 'snapshot' } })
+    page.ask(FIRST)
     page.port2.onmessage({ data: { id: 2, method: 'listRuns' } })
     expect(timeouts.mock.calls.map((c) => c[0])).toEqual([20000, 120000])
     timeouts.mockRestore()
@@ -322,7 +327,7 @@ describe('the bridge script the server sends', () => {
 
   it('a refused access shows its page, and does not start over', async () => {
     const page = firstState((s) => s === 401)(vi.fn(async () => ({ status: 401, ok: false })))
-    page.port2.onmessage({ data: { id: 1, method: 'snapshot' } })
+    page.ask(FIRST)
     await new Promise((r) => setTimeout(r, 0))
     expect(page.restart).not.toHaveBeenCalled()
     expect(page.startOver).not.toHaveBeenCalled()
@@ -331,7 +336,7 @@ describe('the bridge script the server sends', () => {
   it('does not start over on a refusal reloading cannot change (a proxy blocking the request): no reload loop', async () => {
     for (const status of [400, 403]) {
       const page = firstState()(vi.fn(async () => ({ status, ok: false })))
-      page.port2.onmessage({ data: { id: 1, method: 'snapshot' } })
+      page.ask(FIRST)
       await new Promise((r) => setTimeout(r, 0))
       expect(page.restart).not.toHaveBeenCalled()
       expect(page.startOver).not.toHaveBeenCalled()
@@ -566,6 +571,6 @@ describe('starting the page again after a drop', () => {
     expect(restart).not.toContain('location.reload()')
     expect(web).toMatch(/addEventListener\('online', \(\) => \(reloader\.nudge\(\)/)
     // Pressed again while it waits, "Reload" asks at once instead of doing nothing.
-    expect(web).toContain('reload: () => (restarting ? reloader.nudge() : restart())')
+    expect(web).toContain('reload: () => (restarting ? reloader.nudge() : restart(true))')
   })
 })

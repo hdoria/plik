@@ -1,5 +1,5 @@
-// The screen while a Tucano opens: the Tuca at work, a bar going and what's happening, and after a
-// while a word that it's slower than usual. One markup for both moments of the wait, so the one turns
+// The screen while a Tucano opens: the Tuca at work (or the company's own icon), a bar going and what's happening, and
+// after a while a word that it's slower than usual. One markup for both moments of the wait, so the one turns
 // into the other with nothing seen to change: the server's page has it before the app's script has
 // come down (src/server/index.ts index()), and the app shows it until the workspace arrives
 // (App.tsx BootWait). Styles in styles.css (.boot-wait), which the page loads before its body.
@@ -22,11 +22,22 @@ const BIRD =
   '<path d="M83 57 A9 12 0 0 1 97 47 L97 57 Z" fill="#121212"/>' +
   '</g></svg>'
 
-export function bootScreen(o: { title: string; slow: string; isSlow?: boolean; fade?: boolean }): string {
-  const cls = `boot-wait${o.isSlow ? ' is-slow' : ''}${o.fade === false ? ' boot-wait--now' : ''}`
+// The address inside a string of CSS, where a quote, a backslash or a line's end would close it.
+const inCss = (src: string): string => src.replaceAll(/["\\\n\r\f]/gu, (c) => `\\${(c.codePointAt(0) ?? 0).toString(16)} `)
+
+// A company's own icon in the toucan's place and at its size. A background and not an <img>: its place is there before
+// it comes, and one that never comes leaves the plate, where some browsers draw a broken picture.
+const iconAt = (src: string): string =>
+  `<span class="boot-wait__icon" style="${escape(`background-image:url("${inCss(src)}")`)}" aria-hidden="true"></span>`
+
+// `icon`: where the server serves the company's own icon. Without one, the toucan.
+// The word that it's slow is always in it, unseen until whoever shows it adds the class `is-slow`: drawn again
+// with the class, everything on it would start over.
+export function bootScreen(o: { title: string; slow: string; icon?: string | null; fade?: boolean }): string {
+  const cls = `boot-wait${o.fade === false ? ' boot-wait--now' : ''}`
   return (
     `<div class="${cls}" role="status" aria-live="polite">` +
-    BIRD +
+    (typeof o.icon === 'string' ? iconAt(o.icon) : BIRD) +
     `<p class="boot-wait__title">${escape(o.title)}</p>` +
     '<div class="boot-wait__bar" aria-hidden="true"><i></i></div>' +
     `<p class="boot-wait__slow">${escape(o.slow)}</p>` +

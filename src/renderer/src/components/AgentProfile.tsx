@@ -1,7 +1,7 @@
 // What an agent's page changes (components/PostgresAgentPage.tsx): who it is,
 // at the top, what it does and the model it answers through. Nothing reaches
 // the server before the save, which sends only what changed here.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { AGENT_LIMITS } from "../../../shared/agents";
@@ -20,19 +20,22 @@ import {
   editsUnanswered,
   editsWhere,
   fieldsOf,
+  keepRefusal,
+  refusalFound,
   savingEdits,
+  seekRefusal,
   unansweredPicks,
-  useAgentEdits,
+  useRefusal,
   useSavingEdits,
 } from "../agent-edits";
 import type { AgentEdits, AgentFields } from "../agent-edits";
 import { isPick, picksOf, sendPicks } from "../agent-picks";
 import type { PickKey, PickRow } from "../agent-picks";
-import { useAgentAccess } from "../postgres-agents";
+import { opensAgent, readAccess, useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
-import { NoAnswer } from "../rpc-errors";
+import { NoAnswer, Refused } from "../rpc-errors";
 import { serves } from "../served";
-import { agentById, getState, openDialog, toast } from "../store";
+import { agentById, getState, navigate, openDialog, toast } from "../store";
 import { AgentAiField } from "./AgentAi";
 import { AgentHero } from "./AgentHero";
 import { lookOf } from "./AgentIdentityFields";
@@ -277,6 +280,72 @@ const asked = ({ handle, name, ...rest }: AgentEdits): AgentEdits => ({
   ...(name === undefined ? {} : { name: name.trim() }),
 });
 
+// The agent left them, or managing agents did, and this page may not have heard.
+// Not when it asked for the web: whoever still manages agents is refused that,
+// which only the owner and admins change.
+const closes = (error: unknown, sent: AgentEdits): boolean =>
+  error instanceof Refused &&
+  (error.code === "not-found" ||
+    (error.code === "not-allowed" &&
+      sent.web === undefined &&
+      sent.webSearch === undefined));
+
+// On its page, or in a note on the screen they went to meanwhile. Whoever the
+// page is closed to by now reads neither the agent's name nor the server's
+// words, which may say it. Without `why`, some of it never went.
+const refuse = (id: string, why?: string, closed = false): void => {
+  const agent = agentById(getState(), id);
+  const opens = opensAgent(readAccess(), agent);
+  if (opens && keepRefusal(id, why)) {
+    return;
+  }
+  // To the server, an archived agent isn't there to change either.
+  if (!opens || (closed && !agent.archived)) {
+    toast(
+      `${L("ui.agentPage.saveStoppedUnnamed")} ${L("ui.agentPage.goneWhy")}`
+    );
+    return;
+  }
+  const what = L("ui.agentPage.saveStopped", { name: agent.name });
+  toast(why === undefined ? what : `${what} ${why}`, {
+    label: L("ui.agentPage.backToAgent"),
+    run: () => {
+      seekRefusal(id);
+      navigate({ id, kind: "agent" });
+    },
+  });
+};
+
+// One that was already there when the page opened was said before, by a note or
+// by this page: it isn't said again, and gets the focus only from the note.
+const Reason = ({
+  known,
+  wanted,
+  why,
+}: {
+  known: boolean;
+  wanted: boolean;
+  why: string;
+}): ReactNode => {
+  const at = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (wanted) {
+      at.current?.focus();
+      refusalFound();
+    }
+  }, [wanted]);
+  return (
+    <span
+      className="field__error grow"
+      ref={at}
+      role={known ? "status" : "alert"}
+      tabIndex={-1}
+    >
+      {why}
+    </span>
+  );
+};
+
 // Under every tab, while something here is not saved. `rows`: what a refused
 // channel or skill is called.
 export const SaveEdits = ({
@@ -285,20 +354,19 @@ export const SaveEdits = ({
   rows,
 }: Edited & { rows: PickRow[] }): ReactNode => {
   const saving = useSavingEdits(agent.id);
-  const unsaved = useAgentEdits(agent.id);
-  const [refused, setRefused] = useState<{ of: AgentEdits; why: string }>();
-  const refuse = (why: string): void => {
-    // What was typed meanwhile doesn't hide why.
-    setRefused({ of: editsOf(agent.id), why });
-  };
+  const { refusal, wanted } = useRefusal(agent.id);
+  // The one that was already here when the page opened.
+  const [found, setFound] = useState(refusal);
+  if (found !== undefined && found !== refusal) {
+    setFound(undefined);
+  }
   const nameOf = (key: PickKey): string =>
     rows.find((row) => row.key === key)?.name ?? "";
   const save = async (): Promise<void> => {
     if (edits.name?.trim() === "") {
-      refuse(L("ui.postgresAgents.nameNeeded"));
+      refuse(agent.id, L("ui.postgresAgents.nameNeeded"));
       return;
     }
-    setRefused(undefined);
     savingEdits(agent.id, edits);
     const fields = editsWhere(edits, (field) => !isPick(field));
     let saved: Agent | undefined;
@@ -307,12 +375,10 @@ export const SaveEdits = ({
         saved = await call("updateAgent", { id: agent.id, ...asked(fields) });
       }
     } catch (error) {
-      if (error instanceof NoAnswer) {
-        editsUnanswered(agent, edits);
-      } else {
-        editsRefused(agent, edits);
+      const end = error instanceof NoAnswer ? editsUnanswered : editsRefused;
+      if (end(agent, edits)) {
+        refuse(agent.id, message(error), closes(error, edits));
       }
-      refuse(message(error));
       return;
     }
     const picks = picksOf(edits);
@@ -321,20 +387,22 @@ export const SaveEdits = ({
       picks,
       unansweredPicks(agent.id)
     );
-    if (lost === undefined) {
-      const now = saved ?? agentById(getState(), agent.id) ?? agent;
-      editsSaved(now, edits, { ...fields, ...done });
-    } else {
-      editsUnanswered(agent, edits, { ...fields, ...done }, lost);
+    const now = saved ?? agentById(getState(), agent.id) ?? agent;
+    const through = { ...fields, ...done };
+    const ours =
+      lost === undefined
+        ? editsSaved(now, edits, through)
+        : editsUnanswered(agent, edits, through, lost);
+    if (!ours) {
+      return;
     }
-    if (failed.length > 0) {
-      refuse(
-        failed
-          .map(({ error, key }) => `${nameOf(key)}: ${message(error)}`)
-          .join(" ")
-      );
+    const words = failed.map(
+      ({ error, key }) => `${nameOf(key)}: ${message(error)}`
+    );
+    if (picks.some(([key]) => !Object.hasOwn(done, key))) {
+      refuse(agent.id, words.length > 0 ? words.join(" ") : undefined);
     } else if (
-      // Not while something of it was changed again, or never left.
+      // Not while something of it was changed again.
       !Object.keys(edits).some((field) =>
         Object.hasOwn(editsOf(agent.id), field)
       )
@@ -343,31 +411,23 @@ export const SaveEdits = ({
     }
   };
   const none = Object.keys(edits).length === 0;
-  const why = refused?.of === unsaved ? refused.why : undefined;
-  if (refused !== undefined && why === undefined) {
-    // Gone for good, or it would be back with nothing left to save.
-    setRefused(undefined);
-  }
   // A refusal stays to be read when what it refused left the page meanwhile.
-  if (none && why === undefined) {
+  if (none && refusal === undefined) {
     return null;
   }
   return (
     <div className="agent-page__save">
-      {why === undefined ? (
+      {refusal === undefined ? (
         <span className="grow" role="status">
           {L("ui.agentPage.unsaved")}
         </span>
       ) : (
-        <span className="field__error grow" role="alert">
-          {why}
-        </span>
+        <Reason known={refusal === found} wanted={wanted} why={refusal.why} />
       )}
       <button
         className="btn btn--ghost btn--sm"
         disabled={saving}
         onClick={() => {
-          setRefused(undefined);
           discardEdits(agent.id);
         }}
         type="button"

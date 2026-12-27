@@ -7,6 +7,7 @@
 import { and, inArray } from 'drizzle-orm'
 import { approvalNeeded } from '../../shared/doc-access'
 import type { DocFolder, DocStatus } from '../../shared/docs'
+import { cut } from '../clip'
 import { isAdmin, may, subtree, type World } from './document-access'
 import { documents } from './documents-schema'
 import type { Tx } from './drizzle'
@@ -72,4 +73,4 @@ export async function settleUnder(db: Tx, folders: DocFolder[], folderId: string
 export const waitingWhere = (w: World, seen: Set<string>): string[] => [...seen].filter((id) => asksApproval(w, id) && decides(w, id))
 
 // What a request for changes keeps: its words cleaned, or nothing (refused by the caller).
-export const changeNote = (note: unknown): string => (typeof note === 'string' ? note.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').trim().slice(0, NOTE_MAX) : '')
+export const changeNote = (note: unknown): string => (typeof note === 'string' ? cut(note.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').trim(), NOTE_MAX).text : '')

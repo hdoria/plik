@@ -28,6 +28,10 @@ The sidebar remembers the Channels, People and Agents sections, plus the list of
 
 People also has **Show when I'm writing**. Turned off, `setMyTyping` keeps [who is writing](postgres-typing.md) from being told of you. It is saved like the choices above.
 
+After an update, the page opens with what's new, once for each person. `setMySeenVersion` keeps the last version whose news you closed, on every device of yours. It accepts only a version number, no newer than the server's, and never replaces it with an older one. Whoever comes in starts with the server's version, so earlier news aren't shown to them. Accounts from before this was kept see the news of the version that is running, and none from before it. The news are always the server's, also in a desktop app of another version. They wait for the first setup, and while another window or the card that receives someone new is on the screen, or the field in use has something written. If the server can't save it, they come back at the next opening. A server without the method doesn't show them.
+
+The news are only what your server has. `CHANGELOG.md` is one for every installation, and an item that isn't whole on PostgreSQL ends with `<!-- sqlite -->` there. Versions before 0.9.0 are left out whole. When nothing is left of a version in your language, no window opens, and the version counts as seen. The text says the name of your server's brand. The full notes are a link away only when the version has its page on GitHub, which the end of `CHANGELOG.md` says: your browser asks GitHub nothing.
+
 ### Your picture
 
 In People, pick or remove your picture. `setMyPicture` changes only the signed-in person's row, under the administration lock, so a removed person cannot set one. Send no picture, or an empty one, to remove it. The app shrinks a photo to a 128 px WebP before it sends it. The server accepts only an inline PNG, JPEG or WebP data URL of at most 40,000 characters whose first bytes match the declared type (`isPersonPictureContent` in `src/shared/person-picture.ts`). It refuses addresses, SVG and text sent under an image type. The column `people.picture` (migration 0014) also caps the length. After commit, a `person_picture` event updates just that member on connected pages. Openings and team changes include pictures only for current members. Removing someone clears their picture and their personal to-dos. The server checks the image header only. A client calling the API directly should strip metadata before upload. A picture change writes no audit row, as on SQLite.
@@ -78,6 +82,28 @@ The test does not compare primary key or foreign key names: Drizzle creates noth
 
 The administration test compares the result with the previous SQL on the same installation, including two invites with the same creation time.
 
+## A link for several people
+
+The owner and admins can make one link that lets several people in, for 7 days and up to 100 people. The decision, the limits and what was left out are in [ADR 0020](adr/0020-link-de-convite-geral.md). It needs an installation that sends email (`TUCANO_SMTP_HOST`). Without one, **People and roles** tells the owner and admins so and offers no link.
+
+To make a link:
+
+1. In **People and roles**, select **Invite**, then **Link for several people**.
+2. Pick what the people who join may see, and their teams.
+3. Select **Create link** and copy it. The link is shown once.
+
+The phone apps make it in **People**, from the same window that invites one person, and can also share it or show its QR code.
+
+On a phone, the link opens in the browser, and the button to open the app is on its page. The link can also be pasted in the app.
+
+Whoever opens it, in a browser, the desktop app or a phone app, confirms their email with a code, says their name and joins as a member. An address that already belongs to someone signs in to that account and is not counted. An open invite for that address wins over the link.
+
+**People and roles** shows who made the link, until when it works and how many people joined. **Turn off link** stops it at once, also for someone who has its page open and has not confirmed. **Make another link** turns off the current one. The link also stops when its maker may no longer invite, when anyone is suspended, removed or leaves, and after a restore. The page says which of these happened. **People** in the phone apps shows and does the same. People who already joined stay.
+
+`PostgresSharedInvites` in `src/core/postgres/shared-invites.ts` reads, makes and closes the link. Only the owner and admins may call it, whatever custom roles someone holds. `create` takes the id of the link on the caller's screen in `replaces` and refuses with `changed` when another one is open. Joining goes through `PostgresPeople.accept`, as with any invite. `shared_invites` keeps the hash of the code, never the code, and a unique index allows one open row.
+
+`test/postgres-shared-invites.test.ts` covers the rules on a disposable PostgreSQL, `test/postgres-shared-invites-web.test.ts` the built server in a browser, `test/postgres-shared-invites-ui.test.tsx` the page, and `test/postgres-phone-shared-invites.test.ts` the Android app against the built server.
+
 ## When someone joins
 
 The person who issued the invitation sees the new arrival at the bottom of the page. They can open a conversation, review a member's access if they administer the team, or close the notice. Opening a conversation clears the notice only after the conversation opens. The page asks for the next notice when the oldest one expires.
@@ -97,7 +123,7 @@ Every method takes the id of the person acting, as the server's sign-in found it
 - **Giving.** Only the owner gives or takes a sensitive permission, by role or by base role. Anyone else gives or takes only permissions they hold themselves. Nobody raises their own permissions.
 - **People.** No one acts on the owner or on themselves through these methods. Only the owner acts on an admin or on a member who holds a sensitive permission. A removed person can't be changed and can't act.
 - **Base role.** Only the owner promotes a member to admin or makes an admin a member. Either change drops custom roles. A member's selection is suspended during their time as an admin and applies again on demotion.
-- **Invites.** Holders of `invite_members` can list and revoke member invites. Restricted members cannot create or renew them. Only the owner and admins can configure or renew a selection. Only the owner can invite an admin. An invite can carry [teams](postgres-teams.md#equipes-no-convite), only those its maker may add people to.
+- **Invites.** Holders of `invite_members` can list and revoke member invites. Restricted members cannot create or renew them. Only the owner and admins can configure or renew a selection. Only the owner can invite an admin. An invite can carry [teams](postgres-teams.md#equipes-no-convite), only those its maker may add people to. Only the owner and admins can make, see or turn off the [link for several people](#a-link-for-several-people).
 
 ## What a change leaves behind
 
@@ -108,6 +134,8 @@ Each change runs in one transaction after an advisory lock (`ADMINISTRATION_LOCK
 - **Removing a person** sets `removed_at`, drops their custom roles, takes them out of every team and takes back their pending invites. It also ends [what they had under way](postgres-person-exit.md#what-ends-at-once) with the agents. From the commit, `PostgresPeople.authenticate` refuses their keys and `removedKey` says they were removed. Their name stays reserved. See [leaving and purging personal data](postgres-person-exit.md) and [team history](postgres-team-history.md).
 - **[Suspending a person](postgres-suspension.md)** sets `suspended_at`, deletes their device keys, takes back their pending invites, cancels the agent replies they asked for, expires their approvals and questions, and pauses their routines. Everything else of theirs stays. Reactivating clears it and brings none of that back.
 - **Renewing an invite** checks the selection again, takes the old code back and issues a new one with the same role, name, description, access and teams for another week. If the invite has an address, its email goes again. An active invite keeps its place. Renewing an expired one requires a free place under the limit of 100 active invites.
+- **The address of an invite.** On an installation that sends email (`TUCANO_SMTP_HOST`), an invite for one person needs that person's email. `createInvite` refuses without one (`email-required`), with one nobody can sign in with (`email-invalid`), or with one that someone here already uses (`email-taken`). Invites made without an address before this rule still work until they expire, and `renewInvite` takes the address for them. It refuses a different address for an invite that already has one. An installation that sends no email asks for none, as before.
+- **Coming in by an invite with an address.** Where the installation sends email, `PostgresPeople.accept` creates the person only for whoever proved that address, by the code sent there or by the company's account. It checks this in the transaction that spends the invite, whatever page, app or request it came from, and the person's address starts out confirmed. The link alone gets the page that sends the code. An app that sends only a name is told to open the invite in the browser, and the invite stays open. Cancel the open invites before you turn email off: without it, their links ask only for a name. See [the link of an invite](adr/0013-entrada-por-e-mail.md#o-link-de-um-convite).
 
 Each change returns, after the commit, what the server must do:
 

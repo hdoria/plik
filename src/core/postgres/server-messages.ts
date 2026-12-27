@@ -6,6 +6,7 @@
 //
 // answerRpc answers a page's calls (src/shared/rpc.ts) about talking in a conversation the same way, with the
 // same params, checks at the door and replies. It answers only the methods PostgreSQL has so far.
+import { L } from '../../shared/lang'
 import { limitError, paramsError } from '../../shared/rpc-shapes'
 import type { Method, Params } from '../../shared/rpc'
 import type { InviteInfo, Person } from '../../shared/types'
@@ -46,6 +47,17 @@ export const CHAT_METHODS = ['snapshot', 'olderMessages', 'threadMessages', 'sea
 type ChatMethod = (typeof CHAT_METHODS)[number]
 const isChatMethod = (method: string): method is ChatMethod => (CHAT_METHODS as readonly string[]).includes(method)
 
+// Whom the person let have a send's files. None said (a client from before the list) isn't an empty list, which is no one.
+const allowedAgents = (said: string[] | null | undefined): string[] | undefined => said ?? undefined
+
+// A time the database has no number for would be its error, not a refusal.
+const exactTime = (at: number): number => {
+  if (!Number.isSafeInteger(at)) {
+    throw new Refusal(L('core.postgresTasks.invalid'))
+  }
+  return at
+}
+
 // A page's call by this person (only their id is taken), answered as the SQLite core answers it: the opening,
 // a page further back, a thread, the search's hits, or nothing once the change committed. A refusal rejects with
 // a Refusal (src/core/postgres/refusal.ts), whose words a page may show; a failure of the database rejects with
@@ -59,7 +71,7 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
       return chat.snapshot(person)
     case 'olderMessages': {
       const { conversationId, before, through } = params as Params<'olderMessages'>
-      return chat.olderMessages(person, { conversationId, before, ...(through !== undefined ? { through } : {}) })
+      return chat.olderMessages(person, { conversationId, before: exactTime(before), ...(through !== undefined ? { through } : {}) })
     }
     case 'threadMessages':
       return chat.threadMessages(person, { rootId: (params as Params<'threadMessages'>).rootId })
@@ -73,9 +85,9 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
       return void (await chat.markRead(person, params as Params<'markRead'>, now))
     case 'sendMessage': {
       // Validate uploads before hashing the send or taking the conversation lock.
-      const { conversationId, text, threadId, images, files, mode, steerTo, clientId, shareFiles, shareAnyFile, sharePersonalDocs, searchWeb } = params as Params<'sendMessage'>
+      const { conversationId, text, threadId, images, files, mode, steerTo, clientId, shareFiles, shareFilesWith, shareAnyFile, sharePersonalDocs, searchWeb } = params as Params<'sendMessage'>
       const attachments = readAttachments(images ?? [], files ?? [])
-      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, mode, steerTo, clientId: clientId ?? undefined, ...(shareFiles ? { shareFiles: true, shareAnyFile: shareAnyFile === true } : {}), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
+      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, mode, steerTo, clientId: clientId ?? undefined, ...(shareFiles ? { shareFiles: true, shareFilesWith: allowedAgents(shareFilesWith), shareAnyFile: shareAnyFile === true } : {}), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
     }
     case 'artifactText':
       // Only a text attachment of a message the person reads; anything else (an agent's file): nothing.

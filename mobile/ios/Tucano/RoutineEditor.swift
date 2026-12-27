@@ -19,6 +19,8 @@ struct RoutineEditor: View {
     @State private var sources: SourcesShelf?
 
     private var form: RoutineForm { RoutineForm(existing) }
+    /// The name it has now, not the one being typed.
+    private var nameNow: String { store.routines.first { $0.id == existing?.id }?.name ?? existing?.name ?? "" }
     private let dayNames = Calendar.current.veryShortWeekdaySymbols // Sunday first, in the app's language
 
     var body: some View {
@@ -116,7 +118,7 @@ struct RoutineEditor: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: !form.canSave(fields)) { Task { await save() } } }
             }
-            .confirmationDialog("Apagar \(fields.name)?", isPresented: $deleting, titleVisibility: .visible) {
+            .confirmationDialog("Apagar \(nameNow)?", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Apagar", role: .destructive) {
                     Task {
                         do { if let r = existing { try await store.removeRoutine(r.id) }; dismiss() } catch { self.error = error.localizedDescription }

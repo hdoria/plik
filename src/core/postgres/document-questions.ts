@@ -5,6 +5,7 @@ import { AGENT_LIMITS } from '../../shared/agents'
 import type { DocAnswer } from '../../shared/docs'
 import { L } from '../../shared/lang'
 import type { Params } from '../../shared/rpc'
+import { cut as cutAt } from '../clip'
 import { permissionsIn, shareAdministration } from './administration'
 import { excerpts, stillReadable, type Excerpt } from './document-excerpts'
 import { shareDocsLock } from './documents'
@@ -53,7 +54,7 @@ export function answerFrom(reply: ReplyOutcome, used: Excerpt[]): DocAnswer {
   if (!cited.size) return failed()
   const sources = [...cited].sort((a, b) => a - b).map(n => {
     const { doc, text, snippet } = used[n - 1]!
-    return { n, doc, snippet: (snippet ?? text).replace(/\s+/g, ' ').trim().slice(0, 220) }
+    return { n, doc, snippet: cutAt((snippet ?? text).replace(/\s+/g, ' ').trim(), 220).text }
   })
   return { found: true, answer, sources }
 }
@@ -72,13 +73,15 @@ export class DocumentQuestions {
     this.services = aiServices(service)
   }
 
-  async ask(person: string, p: Question): Promise<DocAnswer> {
+  // `stopped`: aborted when the server stops, which lets go of the question.
+  async ask(person: string, p: Question, stopped?: AbortSignal): Promise<DocAnswer> {
     const question = questionOf(p)
     const askedAt = Date.now()
     if (this.services.state() === 'unavailable') throw new Refusal(L('core.docsBrain.answeringQuestionsNeedsA'))
     if (this.busy.has(person)) throw new Refusal(L('core.docsBrain.imStillAnsweringThePrevious'))
     this.busy.add(person)
     const abort = new AbortController()
+    const cut = stopped === undefined ? abort.signal : AbortSignal.any([abort.signal, stopped])
     try {
       // Start the request under the locks that cover the text. Release them before waiting for an answer.
       const started = await transaction(this.pool, async c => {
@@ -95,13 +98,13 @@ export class DocumentQuestions {
             await authorize(again, person)
             return await stillReadable(again, person, p, used, askedAt)
           })
-        }, abort.signal).catch(() => undefined)
+        }, cut).catch(() => undefined)
         return { used, response }
       })
       if (!started) return missing()
       const reply = await started.response
+      refuseUnanswered(reply, stopped)
       if (!reply) return failed()
-      refuseUnanswered(reply)
       const answer = answerFrom(reply, started.used)
       // Any excerpt might have influenced the result, including one the provider did not cite.
       return await transaction(this.pool, async c => {

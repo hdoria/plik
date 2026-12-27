@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefCallback } from "react";
 
+import { followEnter } from "../../held-enter";
 import { getState, useStore } from "../../store";
 
 // What Tab stops at. A title or a row takes the focus only from code.
-const STOP =
+export const STOP =
   ':is(a[href], button, input, select, textarea, [tabindex]):not(:disabled, [tabindex="-1"])';
 
 interface OpenSheet {
@@ -20,7 +21,7 @@ const openSheets: OpenSheet[] = [];
 const isInModal = (el: Element | null): boolean =>
   el?.closest('[aria-modal="true"]:not(.lv-sheet__box)') instanceof HTMLElement;
 
-const isLost = (): boolean => document.activeElement === document.body;
+export const isLost = (): boolean => document.activeElement === document.body;
 
 const keepTab = (box: HTMLElement, event: KeyboardEvent): void => {
   const here = document.activeElement;
@@ -36,43 +37,6 @@ const keepTab = (box: HTMLElement, event: KeyboardEvent): void => {
   }
   event.preventDefault();
   around.at(event.shiftKey ? -1 : 0)?.focus();
-};
-
-// Follows Enter from when a sheet opens, and returns what to call as it closes.
-// An Enter still held down then would press what has the focus by now, as a rule
-// what opened the sheet, and open it again: until it is let go, it does nothing.
-// Space needs none of this: it presses a button only as it is let go.
-const followEnter = (): (() => void) => {
-  let isDown = false;
-  let isClosed = false;
-  const stop = (): void => {
-    window.removeEventListener("keydown", onEnter, true);
-    window.removeEventListener("keyup", onEnter, true);
-  };
-  const onEnter = (event: KeyboardEvent): void => {
-    if (event.key !== "Enter") {
-      return;
-    }
-    if (isClosed && event.repeat) {
-      event.preventDefault();
-      // Nor does it get to the page: a message field sends its draft with Enter.
-      event.stopPropagation();
-      return;
-    }
-    isDown = event.type === "keydown";
-    if (isClosed) {
-      // Let go, or pressed again after it was let go in another program.
-      stop();
-    }
-  };
-  window.addEventListener("keydown", onEnter, true);
-  window.addEventListener("keyup", onEnter, true);
-  return () => {
-    isClosed = true;
-    if (!isDown) {
-      stop();
-    }
-  };
 };
 
 // What opened the sheet may have gone with the one that turned into it: then it
@@ -126,27 +90,18 @@ export function useSheetFocus(onClose: () => void): RefCallback<HTMLElement> {
         }
         if (event.key === "Tab") {
           keepTab(box, event);
-        } else if (event.key === "Escape") {
+        } else if (
+          event.key === "Escape" &&
           // Not the one that gives up on a character being composed, nor one
           // still held down since it closed what was over the sheet, nor one
           // for the search over it, which hears Esc only with the focus in its
           // field.
-          if (
-            !event.isComposing &&
-            !event.repeat &&
-            getState().dialog?.kind !== "search"
-          ) {
-            event.preventDefault();
-            close.current();
-          }
-        } else if (
-          event.key === "Enter" &&
-          event.repeat &&
-          here?.matches("button") === true
+          !event.isComposing &&
+          !event.repeat &&
+          getState().dialog?.kind !== "search"
         ) {
-          // Still held down since it opened the sheet: it would press the button
-          // that has the focus now, close the sheet and open it again.
           event.preventDefault();
+          close.current();
         }
       };
       const letEnterGo = followEnter();

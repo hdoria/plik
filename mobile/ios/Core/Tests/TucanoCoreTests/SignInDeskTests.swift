@@ -82,6 +82,81 @@ struct SignInDeskTests {
         await left.value
     }
 
+    private func has(_ accounts: String...) -> String { #"{"accounts":[\#(accounts.joined(separator: ","))],"connections":[],"default":null}"# }
+    private let ours = #"{"id":"s1","provider":"anthropic","name":"Claude de Ana","state":"signed-out","mine":true,"owner":"Ana","answers":"owner","signingIn":true,"agents":0}"#
+    private func doubted(code: String? = nil) async throws -> (Server, SignInDesk) {
+        let server = Server()
+        let desk = SignInDesk(server, every: .milliseconds(2))
+        desk.connect(.anthropic, "Claude de Ana")
+        try await server.fail("connectAiAccount", offline: code == nil, code: code)
+        try await until { desk.step != .preparing }
+        return (server, desk)
+    }
+
+    @Test("a start whose answer never came is not said to be refused, and starting over goes on with what it made", arguments: [nil, "failed"]) func maybeStarted(code: String?) async throws {
+        let (server, desk) = try await doubted(code: code)
+        #expect(desk.step == .maybeStarted && server.asked.count == 1)
+        desk.retry()
+        desk.retry()
+        try await server.ok("aiSettings", has(ours.replacingOccurrences(of: "true,\"owner\"", with: "false,\"owner\"").replacingOccurrences(of: "s1", with: "other"), ours))
+        try await server.ok("signInAiAccount", waiting("t2"))
+        try await until { desk.step != .preparing }
+        #expect(server.last("signInAiAccount") == ["id": .string("s1")])
+        #expect(server.count("connectAiAccount") == 1 && desk.name == "Claude de Ana")
+        server.close()
+    }
+
+    @Test("starting over makes one when there is none, and none when there is no way to look") func looksFirst() async throws {
+        let (server, desk) = try await doubted()
+        desk.retry()
+        try await server.fail("aiSettings", offline: true)
+        try await until { desk.step != .preparing }
+        #expect(desk.step == .maybeStarted && server.count("connectAiAccount") == 1)
+        desk.retry()
+        // Signed in to before: it isn't the one just asked for.
+        try await server.ok("aiSettings", has(ours.replacingOccurrences(of: "\"agents\"", with: "\"signedInAt\":5,\"agents\"")))
+        // It got there after it was looked for.
+        try await server.fail("connectAiAccount", offline: false, code: "name-taken")
+        try await server.ok("aiSettings", has(ours))
+        try await server.ok("signInAiAccount", waiting("t2"))
+        try await until { desk.step != .preparing }
+        #expect(server.count("connectAiAccount") == 2 && server.last("signInAiAccount") == ["id": .string("s1")])
+        server.close()
+    }
+
+    @Test("one that may be there is still looked for after another start is refused", arguments: ["name-taken", nil]) func stillLooks(code: String?) async throws {
+        let (server, desk) = try await doubted()
+        desk.retry()
+        try await server.ok("aiSettings", has())
+        try await server.fail("connectAiAccount", offline: false, code: code)
+        if code != nil {
+            try await until { server.count("aiSettings") == 2 }
+            try await server.fail("aiSettings", offline: true)
+        }
+        try await until { desk.step != .preparing }
+        let looks = server.count("aiSettings")
+        desk.retry()
+        try await until { server.count("aiSettings") == looks + 1 || server.count("connectAiAccount") > 2 }
+        #expect(server.count("connectAiAccount") == 2)
+        try await server.ok("aiSettings", has(ours))
+        try await server.ok("signInAiAccount", waiting("t2"))
+        #expect(server.last("signInAiAccount") == ["id": .string("s1")])
+        server.close()
+    }
+
+    @Test("a start of an account there is, with no answer, starts over on the same one") func maybeAgain() async throws {
+        let server = Server()
+        let desk = SignInDesk(server, every: .milliseconds(2))
+        desk.again(id: "s9", .xai, name: "Grok de Ana")
+        try await server.fail("signInAiAccount", offline: true)
+        try await until { desk.step != .preparing }
+        #expect(desk.step == .maybeStarted)
+        desk.retry()
+        try await until { server.count("signInAiAccount") == 2 }
+        #expect(server.asked.count == 2)
+        server.close()
+    }
+
     @Test("two taps make one account, under the name shown") func once() async throws {
         let server = Server()
         let desk = SignInDesk(server, every: .milliseconds(2))
@@ -162,10 +237,10 @@ struct SignInDeskTests {
         await desk.leave().value
     }
 
-    @Test("a code whose answer never came leaves it in doubt, never refused") func doubt() async throws {
+    @Test("a code whose answer never came leaves it in doubt, never refused, and so does a server that failed", arguments: doubts) func doubt(_ why: No) async throws {
         let (server, desk) = try await started(waiting())
         desk.finish("codigo")
-        try await server.fail("finishAiAccount", offline: true)
+        try await server.fail("finishAiAccount", offline: why.offline, code: why.code)
         try await until { desk.unanswered }
         #expect(desk.finishing && desk.step == .waiting(url: page, userCode: nil))
         // One reading may have been on its way since before the code.
@@ -173,6 +248,86 @@ struct SignInDeskTests {
         #expect(desk.finishing)
         try await server.ok("aiAccountSignIn", "null")
         try await until { desk.step == .inDoubt }
+    }
+
+    private let here = #","checking":true"#, notHere = #","checking":false"#
+
+    @Test("a code that never got there is asked for again, and one refused while it is checked after all ends nothing") func notArrived() async throws {
+        let (server, desk) = try await started(waiting("t1", notHere))
+        desk.finish("codigo")
+        try await server.fail("finishAiAccount", offline: true)
+        try await until { desk.unanswered }
+        // One reading may have been on its way since before the code: it says nothing of it.
+        while desk.unanswered { try await server.ok("aiAccountSignIn", waiting("t1", notHere)) }
+        #expect(desk.notArrived && !desk.finishing && desk.step == .waiting(url: page, userCode: nil))
+        desk.finish("codigo")
+        #expect(desk.finishing && !desk.notArrived)
+        try await until { server.count("finishAiAccount") == 2 }
+        try await server.fail("finishAiAccount", offline: false)
+        try await until { desk.unanswered }
+        try await server.ok("aiAccountSignIn", waiting("t1", here))
+        try await server.ok("aiAccountSignIn", waiting("t1", here))
+        #expect(desk.finishing && desk.step == .waiting(url: page, userCode: nil))
+        try await server.ok("aiAccountSignIn", #"{"attempt":"t1","state":"failed","reason":"refused"}"#)
+        try await until { desk.step == .failed(.refused, said: "não") }
+        server.close()
+    }
+
+    @Test("a code being checked is waited for, also when it got there after it was asked for again") func arrivedLate() async throws {
+        let (server, desk) = try await started(waiting("t1", notHere))
+        desk.finish("codigo")
+        try await server.fail("finishAiAccount", offline: false, code: "failed")
+        try await until { desk.unanswered }
+        while desk.unanswered { try await server.ok("aiAccountSignIn", waiting("t1", notHere)) }
+        try await server.ok("aiAccountSignIn", waiting("t1", here))
+        try await until { desk.unanswered }
+        desk.finish("outro")
+        #expect(desk.finishing && !desk.notArrived && server.count("finishAiAccount") == 1)
+        try await server.ok("aiAccountSignIn", "null")
+        try await until { desk.step == .inDoubt }
+        server.close()
+    }
+
+    @Test("a reading asked for before the code went up says nothing of it") func olderReading() async throws {
+        let (server, desk) = try await started(waiting("t1", notHere))
+        try await until { server.count("aiAccountSignIn") == 1 }
+        desk.finish("codigo")
+        try await server.fail("finishAiAccount", offline: true)
+        try await until { desk.unanswered }
+        try await server.ok("aiAccountSignIn", waiting("t1", notHere))
+        try await until { server.count("aiAccountSignIn") == 2 }
+        #expect(desk.unanswered && !desk.notArrived)
+        server.close()
+    }
+
+    @Test("a code asked for again may still have ended a sign-in that is no longer there") func goneAfterDoubt() async throws {
+        let (server, desk) = try await started(waiting("t1", notHere))
+        desk.finish("codigo")
+        try await server.fail("finishAiAccount", offline: true)
+        try await until { desk.unanswered }
+        while desk.unanswered { try await server.ok("aiAccountSignIn", waiting("t1", notHere)) }
+        try await server.ok("aiAccountSignIn", "null")
+        try await until { desk.step == .inDoubt }
+        server.close()
+    }
+
+    @Test("a second code refused without being checked is said in the server's words") func refusedAfterDoubt() async throws {
+        let (server, desk) = try await started(waiting("t1", notHere))
+        desk.finish("codigo")
+        try await server.fail("finishAiAccount", offline: true)
+        try await until { desk.unanswered }
+        while desk.unanswered { try await server.ok("aiAccountSignIn", waiting("t1", notHere)) }
+        desk.finish("errado")
+        try await until { server.count("finishAiAccount") == 2 }
+        try await server.fail("finishAiAccount", offline: false)
+        try await until { desk.unanswered }
+        // The last reading ends it, and there is no other to answer.
+        while desk.unanswered {
+            try await server.ok("aiAccountSignIn", waiting("t1", notHere))
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(desk.step == .failed(.refused, said: "não"))
+        server.close()
     }
 
     @Test("one the server no longer has is over, and why it failed comes from the server") func over() async throws {

@@ -11,6 +11,7 @@ import { L } from '../../../../shared/lang'
 import { autonomyChosen, storedAutonomy } from '../../../../shared/onboarding'
 import { ENGINES, customModel, modelInfo, type EngineId } from '../../../../shared/types'
 import { amAdmin, browserProfiles, navigate, openDm, patchAgent, setAgentModels, teamMode, useStore, type View } from '../../store'
+import { radioKeys } from '../../radio-keys'
 import { AutonomyPick } from '../AutonomyPick'
 import { usableEngines, useEngineModels } from '../Harness'
 import { message as errorText } from '../Invite'
@@ -289,18 +290,21 @@ function BrainRow({ agentId, modelId, name, admin }: { agentId: string; modelId:
   const m = modelInfo(modelId)
   const [open, setOpen] = useState(false)
   const [engine, setEngine] = useState<EngineId | undefined>(m?.engine)
-  const [find, setFind] = useState('')
+  // What was typed to find a model, by program: each one has its own models, and going past one and back finds it there.
+  const [finds, setFinds] = useState<Partial<Record<EngineId, string>>>({})
   const [typing, setTyping] = useState(false)
   const [custom, setCustom] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const shown = engine && usable.includes(engine) ? engine : usable[0]
   const { options, loading } = useEngineModels(open ? shown : undefined)
+  const searchable = options.length > 8
+  const find = searchable && shown ? (finds[shown] ?? '') : ''
   const q = find.trim().toLocaleLowerCase()
   const list = q ? options.filter((o) => `${o.label} ${o.hint ?? ''}`.toLocaleLowerCase().includes(q)) : options
   const close = (): void => {
     setOpen(false)
-    setFind('')
+    setFinds({})
     setTyping(false)
     setError('')
   }
@@ -337,20 +341,20 @@ function BrainRow({ agentId, modelId, name, admin }: { agentId: string; modelId:
       {open && (
         <div className="lv-brain__pick">
           {usable.length > 1 && (
-            <div className="lv-chips" role="radiogroup" aria-label={L('ui.leve.colleague.program')}>
+            <div className="lv-chips" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.leve.colleague.program')}>
               {usable.map((e) => (
-                <button key={e} role="radio" aria-checked={e === shown} className={`lv-chip ${e === shown ? 'is-on' : ''}`} onClick={() => { setEngine(e); setFind(''); setTyping(false) }}>
+                <button key={e} role="radio" aria-checked={e === shown} className={`lv-chip ${e === shown ? 'is-on' : ''}`} onClick={() => { setEngine(e); setTyping(false) }}>
                   {ENGINES[e].label}
                 </button>
               ))}
             </div>
           )}
           {!shown && <p className="lv-muted lv-small">{L('ui.leve.colleague.noAiProgramReadyOnThisComputer')}</p>}
-          {shown && options.length > 8 && (
-            <input className="lv-brain__find" value={find} placeholder={L('ui.leve.colleague.findAModel')} spellCheck={false} onChange={(e) => setFind(e.target.value)} />
+          {shown && searchable && (
+            <input className="lv-brain__find" value={find} placeholder={L('ui.leve.colleague.findAModel')} spellCheck={false} onChange={(e) => setFinds({ ...finds, [shown]: e.target.value })} />
           )}
           {shown && (
-            <div className="lv-brain__list" role="radiogroup" aria-label={L('ui.leve.colleague.model')}>
+            <div className="lv-brain__list" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.leve.colleague.model')}>
               {loading && <p className="lv-muted lv-small">{L('ui.leve.colleague.fetchingTheModels')}</p>}
               {list.map((o) => {
                 const on = o.value === modelId

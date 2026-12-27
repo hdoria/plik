@@ -298,6 +298,10 @@ struct WikiVersionSheet: View {
             let end = try await store.wikiDesk.restore(title, version, over: page)
             if end == .busy { return error = Self.onItsWay }
             if store.problem == Self.onItsWay { store.problem = nil }
+            if end == .unsure {
+                error = String(localized: "Não deu para saber se a versão voltou. Confira a página antes de tentar de novo.")
+                return changed()
+            }
             guard case .changed(let left) = end else { return restored() }
             now = left
             asking = true

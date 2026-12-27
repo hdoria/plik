@@ -6,19 +6,27 @@ import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, Conversation, Person } from '../src/shared/types'
-import type { State } from '../src/renderer/src/store'
+import type { sendMessage, State } from '../src/renderer/src/store'
 import { setServed } from '../src/renderer/src/served'
 import { setAgentAccess } from '../src/renderer/src/postgres-agents'
 import { draftFor } from '../src/renderer/src/composer-drafts'
+import { FILES_OTHER_AGENTS } from '../src/shared/agent-files'
 import { L } from '../src/shared/lang'
 
 const { window, document } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>')
 Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true, matchMedia: () => ({ matches: false }) })
-// Which agents have a computer is all the server answers here.
+// What the server answers here: which agents have a computer, and what a test says of a message sent through it.
+const server: { asked: (() => void)[]; says?: object } = { asked: [] }
 const computers: { asked: number; fails?: boolean; held?: (() => void)[]; ids: string[] } = { asked: 0, ids: [''] }
 const port = {
   onmessage: (_message: { data: object }): void => undefined,
   postMessage: ({ id, method }: { id: number; method: string }): void => {
+    if (method === 'sendMessage') {
+      server.asked.push(() => {
+        port.onmessage({ data: { id, ...server.says } })
+      })
+      return
+    }
     const known = method === 'agentsWithComputer'
     computers.asked += known ? 1 : 0
     const data = known && computers.fails !== true ? { id, result: computers.ids } : { error: 'Not here', id }
@@ -41,7 +49,7 @@ Object.assign(window, { tucano: { connect: joins } })
 Object.assign(globalThis, { ResizeObserver: class { observe(): void {} unobserve(): void {} disconnect(): void {} } })
 
 let fake: State
-const { sent } = vi.hoisted(() => ({ sent: [] as unknown[][] }))
+const { sent } = vi.hoisted(() => ({ sent: [] as Parameters<typeof sendMessage>[] }))
 vi.mock('../src/renderer/src/store', async (original) => {
   const real = await original<typeof import('../src/renderer/src/store')>()
   return {
@@ -49,7 +57,7 @@ vi.mock('../src/renderer/src/store', async (original) => {
     useStore: <T,>(select: (s: State) => T): T => select(fake),
     getState: () => fake,
     voiceStatus: vi.fn(() => new Promise(() => {})),
-    sendMessage: async (...args: unknown[]): Promise<boolean> => (sent.push(args), true)
+    sendMessage: async (...args: Parameters<typeof real.sendMessage>): Promise<boolean> => (sent.push(args), server.says === undefined ? true : await real.sendMessage(...args))
   }
 })
 const { createRoot } = await import('react-dom/client')
@@ -57,6 +65,7 @@ const { connect } = await import('../src/renderer/src/rpc')
 await connect(() => {})
 const { Composer } = await import('../src/renderer/src/components/Conversation')
 const { stands } = await import('../src/renderer/src/files-choice')
+const { getState: stateNow } = await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')
 const base = (await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')).getState()
 
 const lia = { id: 'a1', name: 'Lia', handle: 'lia', role: '', color: 'sky', instructions: '', modelId: '', effort: 'low', limit: 1, used: 0, grants: {}, memory: 'auto', computer: false, archived: false } as Agent
@@ -75,6 +84,7 @@ let root: Root
 beforeEach(() => {
   fake = { ...base, ready: true, people: [ana], you: 'ana', agents: [lia, rex], conversations: [dm, channel, pair], messages: {}, settings: {} } as unknown as State
   sent.length = 0
+  Object.assign(server, { asked: [], says: undefined })
   Object.assign(computers, { asked: 0, fails: false, held: undefined, ids: [] })
   setServed({ postgres: { methods: ['snapshot', 'sendMessage'] } } as never)
   setAgentAccess({ service: 'available', manage: false })
@@ -130,7 +140,21 @@ const submit = async (id = dm.id): Promise<void> => {
     await expect.poll(() => draftFor(id).read().sending).toBe(false)
   })
 }
-const shareOf = (): unknown => sent[0]?.[8]
+// The same, through the page's own store to the server, which answers with `server.says`.
+const submitAnswered = async (): Promise<void> => {
+  const field = await onField()
+  await act(async () => {
+    enter(field)
+    await expect.poll(() => server.asked.length).toBe(1)
+    server.asked.shift()?.()
+    await expect.poll(() => draftFor('ch1').read().sending).toBeFalsy()
+  })
+}
+// Why the message was refused, in the field where the option is.
+const refusedHere = (): string | undefined => document.querySelector('.composer__bar .composer__refusal')?.textContent ?? undefined
+// What the page last said in passing.
+const told = (): string => stateNow().toasts.map(({ text }) => text).join(' ')
+const shareOf = (): Parameters<typeof sendMessage>[8] => sent[0]?.[8]
 // What the option is called, and what it says of itself, as a screen reader hears them.
 const named = (): string | undefined => document.querySelector('.composer__bar label')?.textContent ?? undefined
 const described = (): HTMLElement | null => document.querySelector(`[id="${document.querySelector('.composer__bar input[type="checkbox"]')?.getAttribute('aria-describedby')}"]`)
@@ -187,7 +211,7 @@ describe('sending pictures and PDFs to an agent', () => {
     })
     await submit()
     expect(sent).toHaveLength(1)
-    expect(shareOf()).toBe(false)
+    expect(shareOf()).toBeUndefined()
 
     sent.length = 0
     await act(async () => {
@@ -197,7 +221,8 @@ describe('sending pictures and PDFs to an agent', () => {
     await tick()
     expect(choice()?.checked).toBe(true)
     await submit()
-    expect(shareOf()).toBe(true)
+    expect(shareOf()).toMatchObject({ to: ['a1'] })
+    expect(shareOf()?.any).toBe(false)
     // Sent: the attachments left the field, and the choice with them.
     expect(choice()).toBeNull()
     await act(async () => draftFor('dm1').setItems([picture]))
@@ -234,7 +259,123 @@ describe('sending pictures and PDFs to an agent', () => {
     expect(choice()?.checked).toBeFalsy()
     await tick()
     await submit('ch1')
-    expect(shareOf()).toBeTruthy()
+    expect(shareOf()).toMatchObject({ to: ['a1'] })
+  })
+
+  it('names every agent the option showed when it was ticked', async () => {
+    await attachTo('ch1', [picture])
+    await render('ch1', [lia])
+    await type('@lia @rex look')
+    await tick()
+    await submit('ch1')
+    expect(shareOf()).toMatchObject({ any: false, to: ['a1', 'a2'] })
+  })
+
+  it('unticks the option when the server says the message calls another agent, and keeps the text and the files', async () => {
+    server.says = { code: FILES_OTHER_AGENTS, error: 'It calls others. Choose again.' }
+    await attachTo('ch1', [picture])
+    await render('ch1', [lia])
+    await type('@lia look')
+    await tick()
+    await submitAnswered()
+    expect(choice()?.checked).toBeFalsy()
+    expect(draftFor('ch1').read()).toMatchObject({ items: [picture], text: '@lia look' })
+    // The server's words, which invite to choose again, are by the option they are about, and nothing covers it.
+    expect(refusedHere()).toBe('It calls others. Choose again.')
+    expect(spoken()?.textContent).toBe('It calls others. Choose again.')
+    expect(told()).not.toContain('It calls others. Choose again.')
+    // Sent again as it is, the files go to nobody.
+    server.says = { result: null }
+    await submitAnswered()
+    expect(sent).toHaveLength(2)
+    expect(sent[1]?.[8]).toBeUndefined()
+    expect(sent[1]?.[7]).not.toBe(sent[0]?.[7])
+    expect(refusedHere()).toBeUndefined()
+  })
+
+  it.each([
+    ['the option is ticked again', tick],
+    ['the files change', async (): Promise<void> => {
+      await attachTo('ch1', [picture, pdf])
+    }]
+  ])('says why it was refused until %s, also once who it calls was read again', async (_how, done) => {
+    server.says = { code: FILES_OTHER_AGENTS, error: 'It calls others.' }
+    await attachTo('ch1', [picture])
+    await render('ch1', [lia])
+    await type('@lia look')
+    await tick()
+    await submitAnswered()
+    await agentsNow([{ ...lia, handle: 'old' }, { ...rex, handle: 'lia' }])
+    await type('@lia look here')
+    expect(named()).toBe(L('ui.postgresAgents.shareFiles', { name: 'Rex' }))
+    expect(choice()?.checked).toBeFalsy()
+    expect(refusedHere()).toBe('It calls others.')
+    await done()
+    expect(refusedHere()).toBeUndefined()
+    expect(spoken()?.textContent).toBe('')
+  })
+
+  it('says it in passing when the person already left that conversation, and by the option when they are back', async () => {
+    server.says = { code: FILES_OTHER_AGENTS, error: 'Refused while away.' }
+    await attachTo('ch1', [picture])
+    await render('ch1', [lia])
+    await type('@lia look')
+    await tick()
+    const field = await onField()
+    await act(async () => {
+      enter(field)
+      await expect.poll(() => server.asked.length).toBe(1)
+    })
+    await showDm()
+    await act(async () => {
+      server.asked.shift()?.()
+      await expect.poll(() => draftFor('ch1').read().sending).toBeFalsy()
+    })
+    expect(refusedHere()).toBeUndefined()
+    // Once: the server's words already say that it wasn't sent.
+    expect(stateNow().toasts.at(-1)?.text).toBe('Refused while away.')
+    await render('ch1', [lia])
+    expect(refusedHere()).toBe('Refused while away.')
+    expect(choice()?.checked).toBeFalsy()
+  })
+
+  it.each([
+    ['was refused for something else', { code: 'conflict', error: 'Not now.' }],
+    ['failed with no code', { error: 'Not now.' }],
+    ['got no answer', { error: 'Nobody there.', transport: 504 }]
+  ])('keeps the choice when the message %s', async (_how, says) => {
+    server.says = says
+    await attachTo('ch1', [picture])
+    await render('ch1', [lia])
+    await type('@lia look')
+    await tick()
+    await submitAnswered()
+    expect(choice()?.checked).toBeTruthy()
+    expect(draftFor('ch1').read()).toMatchObject({ items: [picture], text: '@lia look' })
+    // The same send, with the same choice and the same id.
+    await submitAnswered()
+    expect(sent[1]?.[7]).toBe(sent[0]?.[7])
+  })
+
+  it('leaves alone a choice made for something else while the message was on its way', async () => {
+    server.says = { code: FILES_OTHER_AGENTS, error: 'It calls others.' }
+    await attachTo('ch1', [picture])
+    await render('ch1', [lia])
+    await type('@lia look')
+    await tick()
+    const field = await onField()
+    await act(async () => {
+      enter(field)
+      await expect.poll(() => server.asked.length).toBe(1)
+    })
+    await type('@rex look')
+    await tick()
+    await act(async () => {
+      server.asked.shift()?.()
+      await expect.poll(() => draftFor('ch1').read().sending).toBeFalsy()
+    })
+    expect(named()).toBe(L('ui.postgresAgents.shareFiles', { name: 'Rex' }))
+    expect(choice()?.checked).toBeTruthy()
   })
 
   it('is offered for any file when the agent has a computer to open it on, and sends it', async () => {
@@ -255,7 +396,8 @@ describe('sending pictures and PDFs to an agent', () => {
     // Said in full, where no pointer shows a title.
     expect(described()?.hasAttribute('hidden')).toBeFalsy()
     await submit()
-    expect(shareOf()).toBe('any')
+    expect(shareOf()).toMatchObject({ to: ['a1'] })
+    expect(shareOf()?.any).toBe(true)
   })
 
   it('asks again when the agent gets a computer after the choice, which said pictures and PDFs only', async () => {

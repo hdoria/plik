@@ -49,6 +49,7 @@ const { AgentReplyStatus } = await import('../src/renderer/src/components/Postgr
 const proposal = (more: Partial<Extract<ToolProposalView, { tool: 'create_channel' }>> = {}): ToolProposalView => ({ id: 'p1', tool: 'create_channel', channelName: 'launch-plan', status: 'pending', state: 'pending', createdAt: 1, expiresAt: 2, ...more })
 const reply = (p?: ToolProposalView): AgentReplyView => ({ id: 'r1', agentId: 'a1', conversationId: 'dm', requestId: 'm1', status: 'done', createdAt: 1, ...(p ? { proposal: p } : {}) })
 const why = (): (string | null)[] => [...document.querySelectorAll('[data-proposal="p1"] .approval__why')].map((p) => p.textContent)
+const networkCard = (): Element | null => document.querySelector('[data-proposal="p1"]')
 const serviceCard = (): Element | null => document.querySelector('[data-proposal="p2"]')
 const taskCard = (): Element | null => document.querySelector('[data-proposal="p3"]')
 const routineCard = (): Element | null => document.querySelector('[data-proposal="p4"]')
@@ -175,7 +176,7 @@ describe('a proposal over the field on PostgreSQL', () => {
       agentNews({ conversationId: 'dm', replies: [reply(call)], type: 'agent_replies' })
     })
     // Read out by a screen reader only if it was there, empty, before the words came.
-    const region = serviceCard()?.querySelector('[role="status"]')
+    const region = serviceCard()?.querySelector('.approval__decided[role="status"]')
     expect(region?.textContent).toBe('')
 
     const ends = [
@@ -195,9 +196,38 @@ describe('a proposal over the field on PostgreSQL', () => {
         agentNews({ type: 'agent_replies', conversationId: 'dm', replies: [reply({ ...call, state: 'approved', status })] })
       })
       expect(serviceCard()?.querySelector('.approval__decided')?.textContent).toBe(L(`ui.toolApprovals.${key}`))
-      expect(serviceCard()?.querySelector('[role="status"]')).toBe(region)
+      expect(serviceCard()?.querySelector('.approval__decided[role="status"]')).toBe(region)
       expect(serviceCard()?.querySelector('.approval__actions')).toBeNull()
       expect(serviceCard()?.querySelector('pre')?.textContent).toBe(call.arguments)
+    }
+  })
+
+  it('says what the internet would open and why the agent asks, and how it ended', async () => {
+    const asks: ToolProposalView = { createdAt: 1, expiresAt: 2, id: 'p1', reason: '<b>Install</b> a package', state: 'pending', status: 'pending', tool: 'use_network' }
+    stored = [reply(asks)]
+    setAgentAccess({ manage: false, service: 'available' })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    const reason = L('ui.toolApprovals.networkWhy', { reason: asks.reason })
+    expect(networkCard()?.textContent).toContain(L('ui.toolApprovals.networkTitle', { agent: 'Desk' }))
+    expect(why()).toStrictEqual([L('ui.toolApprovals.networkWhat'), reason])
+    expect(networkCard()?.querySelectorAll('button')).toHaveLength(2)
+    const quoted = L('ui.toolApprovals.networkQuoted')
+    for (const [before, key] of [[{ ranCode: true }, 'networkAfterCode'], [{ readOutside: true }, 'networkAfterReading'], [{ ranCode: true, readOutside: true }, 'networkAfterBoth']] as const) {
+      const said = L(`ui.toolApprovals.${key}`)
+      hear('dm', reply({ ...asks, ...before }))
+      expect(why()).toStrictEqual([L('ui.toolApprovals.networkWhat'), `${said} ${quoted}`, reason])
+      hear('dm', reply({ ...asks, ...before, state: 'refused', status: 'refused' }))
+      expect(why()).toStrictEqual([said, reason])
+    }
+    for (const [status, key] of [['done', 'networkDone'], ['refused', 'networkRefused'], ['expired', 'networkExpired'], ['revoked', 'networkRevoked']] as const) {
+      hear('dm', reply({ ...asks, state: status === 'done' ? 'approved' : 'refused', status }))
+      expect(networkCard()?.querySelector('.approval__decided')?.textContent).toBe(L(`ui.toolApprovals.${key}`))
+      expect(networkCard()?.querySelector('.approval__actions')).toBeNull()
+      expect(why()).toStrictEqual([reason])
     }
   })
 

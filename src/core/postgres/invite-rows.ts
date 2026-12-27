@@ -1,9 +1,11 @@
 // The invites that let someone in now, by the email they were made for or by
-// their own id, in the caller's transaction.
+// their own id, and the link for several people, in the caller's transaction.
 import type { PoolClient } from "pg";
 
+import { SHARED_INVITE_MOST } from "../../shared/shared-invite";
 import type { PersonAccess, Role } from "../../shared/types";
-import { validInvite } from "./administration";
+import { isAdmin } from "../policy-people";
+import { holder, validInvite } from "./administration";
 import { emailTaken } from "./person-emails";
 
 export interface InviteRow {
@@ -18,6 +20,23 @@ export interface InviteRow {
   created_by: string;
   created_at: string;
   expires_at: string;
+  // It is the link for several people, which goes on working after this one.
+  shared?: true;
+}
+
+// The link for several people. Whoever comes in by it is always a member, which
+// nobody asks for and nothing here says otherwise.
+export type SharedRow = Pick<
+  InviteRow,
+  "access" | "created_at" | "created_by" | "expires_at" | "hash" | "scoped"
+> & { joined: number };
+
+// Someone who may come in: the address they proved, or say is theirs, and what
+// they came by, by its hash: one person's invite, or the link for several people.
+export interface Newcomer {
+  email: string;
+  invite?: string | undefined;
+  shared: string | null;
 }
 
 const INVITE_COLUMNS =
@@ -65,6 +84,68 @@ export async function openInviteFor(
   return await firstValid(c, rows);
 }
 
+// Whether whoever made the link may still let people in with it, to what it gives.
+export async function sharedInviteStands(
+  c: PoolClient,
+  row: SharedRow
+): Promise<boolean> {
+  const maker = await holder(c, row.created_by);
+  return (
+    maker !== undefined &&
+    isAdmin(maker) &&
+    (await validInvite(c, { ...row, role: "member" }))
+  );
+}
+
+// The link for several people, while it still lets someone in.
+export async function openSharedInvite(
+  c: PoolClient,
+  hash: string,
+  now: number,
+  spend = false
+): Promise<InviteRow | undefined> {
+  const { rows } = await c.query<SharedRow>(
+    `SELECT hash, access, access IS NOT NULL AS scoped, created_by, created_at, expires_at, joined FROM shared_invites
+      WHERE hash = $1 AND closed_at IS NULL AND expires_at > $2 AND joined < $3${spend ? " FOR UPDATE" : ""}`,
+    [hash, now, SHARED_INVITE_MOST]
+  );
+  const [row] = rows;
+  if (!row || !(await sharedInviteStands(c, row))) {
+    return undefined;
+  }
+  const { joined: _count, ...link } = row;
+  return {
+    ...link,
+    about: "",
+    email: null,
+    name: null,
+    role: "member",
+    shared: true,
+  };
+}
+
+// What lets this person in. By an invite's own link, that invite and no other.
+// Otherwise the one made for their address, which says who they are and may give
+// another role, before the link anyone may hold.
+export async function invitationFor(
+  c: PoolClient,
+  { email, invite, shared }: Newcomer,
+  now: number,
+  spend = false
+): Promise<InviteRow | undefined> {
+  if (invite !== undefined) {
+    const opened = await openInviteById(c, invite, now, spend);
+    return opened?.email === email ? opened : undefined;
+  }
+  const own = await openInviteFor(c, email, now, spend);
+  return (
+    own ??
+    (shared === null
+      ? undefined
+      : await openSharedInvite(c, shared, now, spend))
+  );
+}
+
 // Whether this very invite still lets someone in and its message hasn't left:
 // read when the message's turn comes, which may be long after it was made.
 export async function awaitsEmail(
@@ -85,16 +166,15 @@ export async function awaitsEmail(
   );
 }
 
-// Whether an invite waits for this address. Never for one that is already
-// someone's: an invite made before does not let a suspended person back in under
-// another name.
+// Whether something lets this address in. Never one that is already someone's: no
+// invite or link brings a suspended person back in under another name.
 export async function mayJoin(
   c: PoolClient,
-  email: string,
+  who: Newcomer,
   now: number
 ): Promise<boolean> {
   return (
-    !(await emailTaken(c, email)) &&
-    (await openInviteFor(c, email, now)) !== undefined
+    !(await emailTaken(c, who.email)) &&
+    (await invitationFor(c, who, now)) !== undefined
   );
 }
