@@ -15,8 +15,8 @@ const BROKEN = 0xff_fd;
 const SIGNS = new Set([0xd7, 0xd8, 0xf7, 0xf8]);
 
 // Signs that nobody writes between two letters, or before a small one. They
-// are the accented letters of DOS and of the older Macintosh, in which Excel
-// also saves a CSV: preço, São.
+// are some of the accented letters of DOS and of the older Macintosh, in which
+// Excel also saves a CSV: the ç of preço, the ã of São.
 const OTHER_LETTERS = /\p{L}(?:[€‚ƒ„†‡ˆ‰‹¡¢£¤¥]\p{L}|Æ\p{Ll})/u;
 
 // The text of a file in these letters. Undefined when it is in UTF-8, or was
@@ -52,7 +52,7 @@ export function windowsText(data: Uint8Array): string | undefined {
 // and page breaks, which is also how a byte with no letter in Windows reads.
 // Its accented letters are no more than its plain ones, as they would be in
 // another alphabet with a byte for each letter. One with little of another
-// alphabet, among plain letters, can't be told apart, and is taken.
+// alphabet, or with none of the signs above, can't be told apart, and is taken.
 export function isWindowsText(data: Uint8Array): boolean {
   const text = windowsText(data);
   if (

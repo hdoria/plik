@@ -90,7 +90,7 @@ describe('what a file is', () => {
   it.each([
     ['only numbers and signs', '10,00 €;20,00 €\r\n1.234,56 €;9 €'],
     ['tabs and page breaks', 'Preço\tÀ vista\r\n\fSão João\t9 €'],
-    ['measures', 'Nº;1\r\n10×20×30;Ø 10\r\n40×50×60;ø 12'],
+    ['measures', 'Nº;1\r\n10×20×30;Ø 10;ø 9\r\n40×50×60;Ø 12;ø 8'],
     ['capitals, ordinals and hard spaces', 'DESCRIÇÃO;Nº;SITUAÇÃO\r\nPÃO DE AÇÚCAR;1º;R$\u00A09\r\nMAÇÃ;2ª;À VISTA'],
     ['signs beside words', 'Início…fim;A£ 10;“João”;d’água;S/A€;fone‡;Æon']
   ])('takes a text in the letters of Windows with %s', async (_what, text) => {
@@ -115,10 +115,10 @@ describe('what a file is', () => {
       ...[0x81, 0x8d, 0x8e, 0x8f, 0x90, 0x9d, 0x9e].map((byte) => [`no letter of Windows: ${byte}`, Buffer.concat([text, Buffer.from([byte])])] as const),
       // Привет, мир
       ['the letters of another alphabet', Buffer.from([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2, 0x2c, 0x20, 0xec, 0xe8, 0xf0])],
-      // São Paulo, preço and código, as Excel saves them in a CSV for MS-DOS, and São João in one for the Macintosh.
-      ['the letters of DOS', Buffer.from('S\u00C6o Paulo;1', 'latin1')],
-      ['the letters of DOS, elsewhere', Buffer.from('pre\u0087o;1', 'latin1')],
-      ['the letters of DOS, in another', Buffer.from('c\u00A2digo;1', 'latin1')],
+      // São, preço, código, crédito, agência, câmbio, número, SERVIÇO and país, as Excel saves them in a CSV for MS-DOS.
+      ...['S\u00C6o', 'pre\u0087o', 'c\u00A2digo', 'cr\u0082dito', 'ag\u0088ncia', 'c\u0083mbio', 'n\u00A3mero', 'SERVI\u0080O', 'pa\u00A1s']
+        .map((read) => [`the letters of DOS: ${read}`, Buffer.from(`${read};1`, 'latin1')] as const),
+      // São João in one for the Macintosh.
       ['the letters of the Macintosh', Buffer.from('S\u008Bo Jo\u008Bo;1', 'latin1')],
       ['UTF-8 with one broken letter', Buffer.concat([Buffer.from('São João'), Buffer.from([0xe3])])],
       ['UTF-8 by the mark at its start, with no whole letter', Buffer.concat([Buffer.from('\uFEFF'), windowsFile('São João;5')])],
