@@ -3,9 +3,8 @@
 // shares nothing with a box or with the server. It listens on a socket only the
 // runner's link shares.
 //
-// It serves one environment and then exits, and Docker starts it again. Unlike a
-// box, nothing else in the container ends it: see "What this doesn't stop" in
-// docs/agent-computers.md.
+// It serves one environment and then exits, and Docker starts it again. The link
+// doesn't count on that: what ends it for sure is ender.ts, from outside.
 import {
   chmodSync,
   lstatSync,
@@ -20,19 +19,10 @@ import { LITTLE_WAITS } from "./protocol.ts";
 
 const DOOR = "/link";
 const SOCKET = `${DOOR}/out.sock`;
-// Docker waits twice as long before each start, up to a minute, of a container
-// that keeps ending sooner than ten seconds after it started.
-const SHORTEST_S = 10;
 
 const server = createServer({ ...LITTLE_WAITS, allowHalfOpen: true });
 
-const leave = (): void => {
-  const wait = Math.max(0, SHORTEST_S - process.uptime());
-  server.close();
-  setTimeout(() => process.exit(0), wait * 1000);
-};
-
-const leading = new Leading({ leave });
+const leading = new Leading({ leave: () => process.exit(0) });
 server.on("connection", (link) => {
   void leading.serve(link);
 });

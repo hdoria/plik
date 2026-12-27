@@ -25,7 +25,7 @@ async function check(): Promise<boolean> {
   for (const [i, { kind, name }] of boxes.entries()) {
     say(`${kind} ${name}: ${found[i]?.says}`);
   }
-  const outs = outsAt("/outs");
+  const outs = outsAt("/outs", "/enders");
   const there = await Promise.all(outs.map(async (out) => await out.isThere()));
   for (const { kind, name } of outs.filter((_out, i) => there[i] === true)) {
     say(`${kind} ${name}: has a way out`);
@@ -74,7 +74,7 @@ async function work(): Promise<boolean> {
   await serve({
     boxes,
     key,
-    outs: outsAt("/outs"),
+    outs: outsAt("/outs", "/enders"),
     refused,
     say,
     signal: stop.signal,
