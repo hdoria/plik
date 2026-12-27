@@ -248,6 +248,14 @@ it("inviting, the iPhone's screens do what the core decides", () => {
   expect(screen).not.toMatch(/UIPasteboard\.general\.(?:url|string) = /)
 })
 
+// The phone's language may be another one. Android's follow the app's by themselves (L10n.locale).
+it("inviting, the iPhone's screens say every date in the language of the account", () => {
+  const screen = readFileSync(join(mobile, 'ios/Tucano/Invites.swift'), 'utf8')
+  const dates = screen.split('\n').filter((line) => /\.formatted\(|DateFormatter|style: \.(?:date|time|relative)/.test(line))
+  expect(dates).toHaveLength(2)
+  expect(dates.filter((line) => !line.includes('.locale(Spoken.shared.locale))'))).toEqual([])
+})
+
 it.each([
   ['iPhone', 'ios/Tucano/People.swift', /if let rights = access\.rights\(store\.me\), rights\.shares, store\.serves\("sharedInvite"\) \{ SharedInviteCard\(store: store, rights: rights\) \}/],
   ['Android', 'android/src/screens/People.tsx', /\{rights\?\.shares === true && store\.serves\('sharedInvite'\) \? <SharedInviteCard rights=\{rights\} \/> : null\}/],
@@ -267,6 +275,8 @@ it("the button on an invite's page opens both apps, as the system is told at bui
 const COMING_IN: Record<string, RegExp> = {
   'it opens by reading the invite, and leaving lets go of it': /\n {8}\.task \{ await desk\.open\(\) \}\n {8}\.onDisappear \{ desk\.close\(\) \}\n/,
   'each step has its own fields': /switch desk\.step \{\s+case \.email: emailField\s+case \.code: codeField\s+case \.one, \.name: nameFields\s+case \.reading, \.confirm, \.stopped: EmptyView\(\)/,
+  'an invite it could not read asks for nothing but to be read again':
+    /case \.reading: desk\.problem == nil \? String\(localized: "Carregando…"\) : String\(localized: "Não deu pra conectar"\)[\s\S]*case \.reading where desk\.problem != nil: String\(localized: "Tentar de novo"\)[\s\S]*case \.reading: desk\.problem != nil\n[\s\S]*case \.reading: Task \{ await desk\.open\(\) \}/,
   'the button does what the step asks':
     /case \.one: enter \{ await desk\.joinOne\(name\) \}\s+case \.confirm: Task \{ await desk\.confirm\(\) \}\s+case \.email: Task \{ await desk\.sendCode\(email\) \}\s+case \.code: enter \{ await desk\.enter\(code\) \}\s+case \.name: enter \{ await desk\.join\(name\) \}\s+case \.stopped: dismiss\(\)/,
   'nothing goes while something is on its way': /Button\(action: go\) \{(?:(?!\n {16}\}\n)[\s\S])*\n {16}\}\n\s+\.buttonStyle\(\.big\)\n\s+\.disabled\(desk\.busy \|\| !ready\)/,
@@ -276,12 +286,21 @@ const COMING_IN: Record<string, RegExp> = {
     /TimelineView\(\.explicit\(\[desk\.resendAt\]\)\)[\s\S]*let may = desk\.mayResend\(\.now\)[\s\S]*await desk\.resend\(\)[^\n]*\n[^\n]*\n\s+\.disabled\(!may \|\| desk\.busy\)\s+\}\s+if desk\.codeTo == nil \{ startAgain \}\s[\s\S]*Button\(desk\.codeTo == nil \? String\(localized: "Usar outro e-mail"\) : String\(localized: "Pedir outro código"\)\) \{ desk\.change\(\) \}\n[^\n]*\n\s+\.disabled\(desk\.busy\)[\s\S]*if desk\.step == \.name \{ startAgain\./,
   'an invite made for an address says where the code goes, and what to do if it is not theirs':
     /case \.confirm: "\\\(String\(localized: "Vamos enviar um código para \\\(desk\.codeTo \?\? ""\) e confirmar que é você\."\)\) \\\(Self\.notYours\)"[\s\S]*case \.code: desk\.codeTo == nil \? sent : "\\\(sent\) \\\(Self\.notYours\)"\s+case \.stopped:\s+desk\.codeTo == nil \? /,
-  'the code goes from the screen once its step is over': /\.onChange\(of: desk\.step\) \{ if desk\.step != \.code \{ code = "" \} \}/,
-  'what went wrong and what changed show, and are said': /if desk\.changed \{\s+Text\(Self\.changed\)[\s\S]*if let words = desk\.problem\?\.words \{\s+Label\(words[\s\S]*\n {8}\.announces\(said\)\n[\s\S]*return desk\.problem\?\.words \?\? \(desk\.changed \? Self\.changed : /,
-  "the server's address always shows": /\?\? pairing\.name\)\n[^\n]*\n[^\n]*\n\s+if owner != nil \{ Text\(pairing\.name\)/,
+  'the code goes from the screen once its step is over': /\n {8}\.onChange\(of: desk\.step\) \{\s+if desk\.step != \.code \{ code = "" \}/,
+  'the field of the next step is gone to when that step comes, and at no other time':
+    /\n {8}\.onChange\(of: desk\.step\) \{(?:(?!\n {8}\}\n)[\s\S])*switch desk\.next \{\s+case \.email: focus = \.email\s+case \.code: focus = \.code\s+case \.name: focus = \.name\s+case nil: break\s+\}\n {8}\}\n(?![\s\S]*focus = \.)/,
+  'what went wrong and what changed show, and are said': /if desk\.changed \{\s+Text\(Self\.changed\)[\s\S]*if let words = desk\.problem\?\.words \{\s+Label\(words[\s\S]*\n {8}\.announces\(said, first: true\)\n[\s\S]*return desk\.problem\?\.words \?\? \(desk\.changed \? Self\.changed : /,
+  "the server's address always shows, whole: its end says whose it is":
+    /\?\? pairing\.name\)\n[^\n]*\n\s+\.lineLimit\(owner == nil \? nil : 2\)[^\n]*\n\s+if owner != nil \{ Text\(pairing\.name\)(?:(?!lineLimit|truncationMode)[^\n])*\.fixedSize\(horizontal: false, vertical: true\) \}\n/,
   'what was typed holds while it is on its way': /var emailField: (?:(?!\n {4}\}\n)[\s\S])*\.disabled\(desk\.busy\)[\s\S]*var codeField: (?:(?!VStack)[\s\S])*\.disabled\(desk\.busy\)/,
   'who invited and what one comes in as show': /desk\.invited\.map \{ \$0\.by \?\? "" \} \?\? owner[\s\S]*if let joinsAs = desk\.invited\?\.joinsAs \{\s+Text\(verbatim: joinsAs\)/,
 }
+
+// Going to a field speaks too, and would cut the new step short.
+it('on the iPhone, what is said first is not cut short by what has the focus', () => {
+  const said = readFileSync(join(mobile, 'ios/Tucano/Paused.swift'), 'utf8')
+  expect(said).toMatch(/func uncut\([^\n]*\n[^\n]*\[\.accessibilitySpeechAnnouncementPriority: UIAccessibilityPriority\.high\.rawValue\]/)
+})
 
 it.each(Object.entries(COMING_IN))('coming in by an invite, on the iPhone: %s', (_, how) => {
   expect(readFileSync(join(mobile, 'ios/Tucano/Join.swift'), 'utf8')).toMatch(how)
@@ -595,7 +614,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
   // The iPhone keeps every tab it opened on screen, seen or not. What changed under another tab is read in its place later.
   'what changes on screen is heard only in the tab that is shown, and changing tabs says nothing old': [
     ['Paused.swift', /struct Announces: ViewModifier \{\n    let words: String\?\n    @Environment\(\\\.tabShown\) private var tabShown\b/],
-    ['Paused.swift', /func body\(content: Content\) -> some View \{\n\s+content\n\s+\.onAppear \{ shown = true \}\n\s+\.onDisappear \{ shown = false \}\n\s+\.onChange\(of: words\) \{ if shown, tabShown, let words \{ UIAccessibility\.post\(notification: \.announcement, argument: words\) \} \}\n {4}\}/],
+    ['Paused.swift', /func body\(content: Content\) -> some View \{\n\s+content\n\s+\.onAppear \{ shown = true \}\n\s+\.onDisappear \{ shown = false \}\n\s+\.onChange\(of: words\) \{ if shown, tabShown, let words \{ UIAccessibility\.post\(notification: \.announcement, argument: first \? Self\.uncut\(words\) : words\) \} \}\n {4}\}/],
     ['Root.swift', /\.environment\(\\\.tabShown, tab == i\)/],
     ['Chat.swift', /@Entry var tabShown = true/],
     ['Chat.swift', /^(?![\s\S]*(?:UIAccessibility\.post|AccessibilityNotification))[\s\S]*\.announces\(draft\.leaveCleared \? Self\.leaveCleared : nil\)/],

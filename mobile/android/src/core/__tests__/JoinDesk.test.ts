@@ -41,7 +41,8 @@ class Door implements JoinDoor {
     this.#call<Asked>("askMember", email, flow);
   join = (flow: string, name: string) => this.#call<Joined>("join", flow, name);
   joinOne = (name: string) => this.#call<string>("joinOne", name);
-  read = () => this.#call<Pairing.InviteInfo | "too-many" | null>("read");
+  read = () =>
+    this.#call<Pairing.InviteInfo | "moved" | "too-many" | null>("read");
   use = (flow: string, code: string) => this.#call<Used>("use", flow, code);
 
   answer(
@@ -166,6 +167,7 @@ describe("coming in by a link for several people", () => {
     [{ status: "no-email" }, { kind: "no-email" }],
     [{ status: "too-many" }, { kind: "too-many" }],
     [{ status: "unreachable" }, { kind: "no-answer" }],
+    [{ status: "moved" }, { kind: "moved" }],
     [
       { retryIn: 61, status: "limited" },
       { kind: "limited", minutes: 2 },
@@ -353,6 +355,26 @@ describe("an answer that never came", () => {
     ]);
   });
 
+  it("is not told as the internet's when the address leads somewhere else, and is still no refusal", async () => {
+    const code = await atCode();
+    await code.after(code.desk.enter("123456"), { status: "moved" });
+    expect([code.desk.step, code.desk.problem]).toStrictEqual([
+      "code",
+      { kind: "moved" },
+    ]);
+    const { after, desk } = await atName();
+    await after(desk.join("Rui"), { status: "moved" });
+    expect([desk.step, desk.problem]).toStrictEqual([
+      "name",
+      { kind: "moved" },
+    ]);
+    await after(desk.join("Rui"), { status: "refused", why: "It is over." });
+    expect([desk.step, desk.problem]).toStrictEqual([
+      "email",
+      { kind: "maybe-in" },
+    ]);
+  });
+
   // They may have joined before the link stopped: then the invite is no longer needed.
   it("asks for the code without the invite when the link stopped after a lost yes", async () => {
     const { after, clock, desk, door } = await atName();
@@ -453,6 +475,64 @@ describe("an answer that never came", () => {
   });
 });
 
+describe("the field to go to", () => {
+  it("is the one of the step they were led to, by what they did", async () => {
+    const { after, desk } = await atEmail();
+    // The invite is read first: nobody did anything yet.
+    expect(desk.next).toBeNull();
+    const sending = desk.sendCode("rui@example.com");
+    expect(desk.next).toBeNull();
+    await after(sending, sent());
+    expect(desk.next).toBe("code");
+    await after(desk.enter("123456"), proved);
+    expect(desk.next).toBe("name");
+    desk.change();
+    expect([desk.step, desk.next]).toStrictEqual(["email", "email"]);
+  });
+
+  it("is the code after the yes to an address, which has no field to go back to", async () => {
+    const { after, desk } = start();
+    await after(desk.open(), toAddress);
+    expect(desk.next).toBeNull();
+    await after(desk.confirm(), sent());
+    expect(desk.next).toBe("code");
+    desk.change();
+    expect([desk.step, desk.next]).toStrictEqual(["confirm", null]);
+  });
+
+  it("is none where they already are, even the second time it fails", async () => {
+    const { after, clock, desk } = await atCode();
+    clock.now += 30_000;
+    await after(desk.resend(), sent(null));
+    expect([desk.step, desk.next]).toStrictEqual(["code", null]);
+    for (const left of [2, 1]) {
+      await after(desk.enter("111111"), { left, status: "wrong" });
+      expect([desk.step, desk.next]).toStrictEqual(["code", null]);
+    }
+    await after(desk.enter("123456"), proved);
+    await after(desk.join("Rui"), {
+      flow: OTHER,
+      invited: rui,
+      status: "changed",
+    });
+    expect([desk.step, desk.changed, desk.next]).toStrictEqual([
+      "name",
+      true,
+      null,
+    ]);
+  });
+
+  it("is none when it starts again: why is heard first", async () => {
+    const { after, desk } = await atCode();
+    await after(desk.enter("111111"), { left: 0, status: "wrong" });
+    expect([desk.step, desk.problem, desk.next]).toStrictEqual([
+      "email",
+      { kind: "no-tries" },
+      null,
+    ]);
+  });
+});
+
 describe("an invite for one person", () => {
   const join = (desk: JoinDesk, name = "Júlia"): Promise<CameIn | null> =>
     desk.joinOne(name);
@@ -489,35 +569,29 @@ describe("an invite for one person", () => {
     ]);
   });
 
-  it("asks which link it is before a name goes, when the server hadn't said", async () => {
-    const { after, desk, door } = start();
-    await after(desk.open(), null);
-    expect([desk.step, desk.owner]).toStrictEqual(["one", ""]);
-    await after(join(desk), null);
-    expect([desk.step, desk.problem]).toStrictEqual([
-      "one",
-      { kind: "no-answer" },
-    ]);
-    await after(join(desk), several);
-    expect([desk.step, desk.problem]).toStrictEqual(["email", null]);
-    expect(door.asked).toStrictEqual([["read"], ["read"], ["read"]]);
-  });
-
-  it("says that it was too many tries, and not the internet, when that is why", async () => {
-    const { after, desk, door } = start();
-    await after(desk.open(), "too-many");
-    expect([desk.step, desk.owner, desk.problem]).toStrictEqual([
-      "one",
-      "",
-      null,
-    ]);
-    await after(join(desk), "too-many");
-    expect([desk.step, desk.problem]).toStrictEqual([
-      "one",
-      { kind: "too-many" },
-    ]);
-    expect(door.asked).toStrictEqual([["read"], ["read"]]);
-  });
+  it.each([
+    [null, { kind: "no-answer" }],
+    ["too-many", { kind: "too-many" }],
+    ["moved", { kind: "moved" }],
+  ])(
+    "asks for nothing until the server says which link it is, and reads it again: %s",
+    async (answer, problem) => {
+      const { after, desk, door } = start();
+      await after(desk.open(), answer);
+      const now = () => [desk.step, desk.owner, desk.problem, desk.busy];
+      expect(now()).toStrictEqual(["reading", null, problem, false]);
+      await expect(desk.joinOne("Júlia")).resolves.toBeNull();
+      // One of two quick taps goes, and it may fail again.
+      const again = desk.open();
+      expect(now()).toStrictEqual(["reading", null, null, true]);
+      await desk.open();
+      await after(again, answer);
+      expect(now()).toStrictEqual(["reading", null, problem, false]);
+      await after(desk.open(), several);
+      expect(now()).toStrictEqual(["email", "Ana", null, false]);
+      expect(door.asked).toStrictEqual([["read"], ["read"], ["read"]]);
+    }
+  );
 });
 
 describe("an invite for one person that asks for the code sent to them", () => {
@@ -598,6 +672,7 @@ describe("an invite for one person that asks for the code sent to them", () => {
     [{ status: "no-email" }, { kind: "no-email" }],
     [{ status: "too-many" }, { kind: "too-many" }],
     [{ status: "unreachable" }, { kind: "no-answer" }],
+    [{ status: "moved" }, { kind: "moved" }],
     [
       { retryIn: 61, status: "limited" },
       { kind: "limited", minutes: 2 },
@@ -712,16 +787,6 @@ describe("an invite for one person that asks for the code sent to them", () => {
     expect(door.asked.map(([what]) => what)).not.toContain("askMember");
   });
 
-  it("is found out before a name goes, when the server hadn't said", async () => {
-    const { after, desk, door } = start();
-    await after(desk.open(), null);
-    await expect(after(desk.joinOne("Júlia"), toAddress)).resolves.toBeNull();
-    expect([desk.step, door.asked]).toStrictEqual([
-      "confirm",
-      [["read"], ["read"]],
-    ]);
-  });
-
   it("asks nothing more once they left", async () => {
     const { desk, door } = await atConfirm();
     desk.close();
@@ -744,6 +809,7 @@ describe("leaving", () => {
 
   it("asks nothing more, not even what an answer would lead to", async () => {
     const reading = start();
+    await reading.after(reading.desk.open(), null);
     reading.desk.close();
     await reading.desk.open();
     const one = start();
@@ -761,7 +827,7 @@ describe("leaving", () => {
     await doubt.after(asking, { status: "closed" });
     expect(
       [reading, one, email, doubt].map(({ door }) => door.asked.length)
-    ).toStrictEqual([0, 1, 1, 6]);
+    ).toStrictEqual([1, 1, 1, 6]);
   });
 
   it("has no secret of the request in what a log would write", async () => {

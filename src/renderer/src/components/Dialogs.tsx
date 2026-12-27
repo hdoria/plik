@@ -43,8 +43,9 @@ export function Dialogs(): ReactNode {
 // thing: “Excluir #lancamento”), false on Cancelar, Esc or a click outside. danger is for
 // what can't be undone: red button, and Cancelar holds the focus so Enter doesn't destroy.
 // typeToConfirm: what has to be typed before the confirm button works (an agent's name, for a deletion for good).
-type Ask = { title: string; body?: string; confirm: string; danger?: boolean; typeToConfirm?: string; resolve: (ok: boolean) => void }
+type Ask = { title: string; body?: string; confirm: string; danger?: boolean; typeToConfirm?: string; id: number; resolve: (ok: boolean) => void }
 let asking: Ask | null = null
+let asked = 0
 const askListeners = new Set<() => void>()
 const setAsking = (a: Ask | null): void => {
   asking = a
@@ -53,7 +54,7 @@ const setAsking = (a: Ask | null): void => {
 
 export function confirmDialog(o: { title: string; body?: string; confirm: string; danger?: boolean; typeToConfirm?: string }): Promise<boolean> {
   asking?.resolve(false)
-  return new Promise((resolve) => setAsking({ ...o, resolve }))
+  return new Promise((resolve) => setAsking({ ...o, id: (asked += 1), resolve }))
 }
 
 function ConfirmHost(): ReactNode {
@@ -65,7 +66,9 @@ function ConfirmHost(): ReactNode {
     () => asking
   )
   if (!ask) return null
-  return <ConfirmBody key={ask.title} ask={ask} />
+  // Each one is another window, also with the same title: what was typed in one doesn't confirm the next, nor does the
+  // Enter still held down since it answered the one before.
+  return <ConfirmBody key={ask.id} ask={ask} />
 }
 
 function ConfirmBody({ ask }: { ask: Ask }): ReactNode {
@@ -160,7 +163,7 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
   const label = useText(conv?.label ?? '')
   const topic = useText(conv?.topic ?? '')
   const threads = useSwitch(!!conv?.threads)
-  const answersNow = useStore((s) => (conv?.kind === 'channel' && editable && serves('setChannelAnswers') ? answeringIn(s, conv) : undefined))
+  const answersNow = useStore((s) => (conv?.kind === 'channel' && editable && onPostgres() && serves('setChannelAnswers') ? answeringIn(s, conv) : undefined))
   const [answering, setAnswering] = useState<Answering>()
   const [error, setError] = useState<string | null>(null)
   // On PostgreSQL a new channel says who reads it as it is made, so a closed one is never anyone else's news.

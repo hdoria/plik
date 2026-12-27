@@ -1,20 +1,21 @@
 import Foundation
 
 // What the server's door says to someone coming in by an invite (src/server/sign-in-http.ts, docs/adr/0020).
-// `unreachable`: no answer, or one that can't be read. Then what was asked may have been done.
+// `unreachable`: no answer, or one that can't be read. Then what was asked may have been done. `moved`: the address
+// leads to another one, where the app doesn't go.
 
 enum Asked: Equatable, Sendable {
     /// `flow` is nil when it was asked too soon: the request there was still counts. `resendIn`: seconds until another code may be asked for.
     case sent(flow: String?, resendIn: Double)
     case limited(retryIn: Double)
-    case badEmail, closed, noEmail, tooMany, unreachable
+    case badEmail, closed, moved, noEmail, tooMany, unreachable
 }
 
 enum Used: Equatable, Sendable {
     case inside(key: String)
     case join(flow: String, Pairing.Invited)
     case wrong(left: Int)
-    case closed, gone, tooMany, unreachable
+    case closed, gone, moved, tooMany, unreachable
 }
 
 enum Joined: Equatable, Sendable {
@@ -22,7 +23,7 @@ enum Joined: Equatable, Sendable {
     case changed(flow: String, Pairing.Invited)
     /// In the server's words: a name it doesn't take, or an invite that is gone.
     case refused(String)
-    case tooMany, unreachable
+    case moved, tooMany, unreachable
 }
 
 /// The server, as the desk of an invite asks it.
@@ -67,13 +68,13 @@ enum Joined: Equatable, Sendable {
         step["invite"] = invite
         step["flow"] = flow
         guard let answer = await say(step) else { return .unreachable }
-        if answer.status == 200 { return .sent(flow: Self.flow(in: answer), resendIn: Self.number("resendIn", in: answer) ?? 0) }
+        if answer.status == 200, let resendIn = Self.number("resendIn", in: answer) { return .sent(flow: Self.flow(in: answer), resendIn: resendIn) }
         if answer.status == 429 { return Self.number("retryIn", in: answer).map(Asked.limited(retryIn:)) ?? .tooMany }
         switch Self.text("error", in: answer) {
         case "email": return .badEmail
         case "invite": return .closed
         case "no-email": return .noEmail
-        default: return .unreachable
+        default: return Pairing.moved(answer) ? .moved : .unreachable
         }
     }
 
@@ -86,7 +87,7 @@ enum Joined: Equatable, Sendable {
         case "code": return .wrong(left: Int(Self.number("left", in: answer) ?? 0))
         case "invite": return .closed
         case "gone": return .gone
-        default: return .unreachable
+        default: return Pairing.moved(answer) ? .moved : .unreachable
         }
     }
 
@@ -97,7 +98,7 @@ enum Joined: Equatable, Sendable {
         let error = Self.text("error", in: answer)
         if error == "changed", let next = Self.flow(in: answer), let invited = Self.invited(in: answer) { return .changed(flow: next, invited) }
         if error == "join", let why = Self.text("message", in: answer) { return .refused(why) }
-        return .unreachable
+        return Pairing.moved(answer) ? .moved : .unreachable
     }
 
     private func say(_ step: [String: String]) async -> Pairing.Answer? {

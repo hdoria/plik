@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'vitest'
-import { queryComponent, xhrHttp } from '../Http'
+import { phoneHttp, queryComponent, xhrHttp } from '../Http'
 
 /**
  * Not a Kotlin test: React Native's XMLHttpRequest, as RN drives it (readyState 2 with the status,
@@ -104,5 +104,39 @@ describe('xhrHttp', () => {
   test("a query's value is written as OkHttp writes it", () => {
     expect(queryComponent('nota 1+1.txt')).toBe('nota%201%2B1.txt')
     expect(queryComponent('ação/é?')).toBe('a%C3%A7%C3%A3o%2F%C3%A9%3F')
+  })
+})
+
+// React Native's XMLHttpRequest follows every redirect, and has no way to be told not to.
+describe('phoneHttp', () => {
+  const g = globalThis as { XMLHttpRequest?: unknown }
+  afterEach(() => {
+    delete g.XMLHttpRequest
+  })
+  const asked: { url: string; init: RequestInit }[] = []
+  const http = phoneHttp(async (url, init) => {
+    asked.push({ url, init })
+    return new Response('here', { status: 302, headers: { location: 'https://y/' } })
+  })
+
+  test('what stays at its address goes by the fetch that can, and never by XMLHttpRequest', async () => {
+    FakeXHR.last = null
+    g.XMLHttpRequest = FakeXHR
+    const r = await http.request({ method: 'POST', url: 'https://x/join', headers: { Accept: 'a' }, body: '{}', timeout: 1000, redirect: 'manual' })
+    expect([r.status, r.text]).toEqual([302, 'here'])
+    expect(asked).toMatchObject([{ url: 'https://x/join', init: { method: 'POST', headers: { Accept: 'a' }, body: '{}', redirect: 'manual' } }])
+    expect(asked[0].init.signal).toBeInstanceOf(AbortSignal)
+    expect(FakeXHR.last).toBeNull()
+    await expect(xhrHttp.request({ url: 'https://x/join', redirect: 'manual' })).rejects.toThrow()
+    expect(FakeXHR.last).toBeNull()
+  })
+
+  test('the rest goes as before', async () => {
+    g.XMLHttpRequest = FakeXHR
+    const [before, r] = [asked.length, http.request({ url: 'https://x/rpc' })]
+    FakeXHR.last!.status = 200
+    FakeXHR.last!.done()
+    expect([(await r).status, asked.length]).toEqual([200, before])
+    expect(http.stream).toBe(xhrHttp.stream)
   })
 })

@@ -111,11 +111,37 @@ describe("what it takes from the answers", () => {
     await expect(door(200, null).at.read()).resolves.toBeNull();
     await expect(door(502, "").at.read()).resolves.toBeNull();
     await expect(door(429, {}).at.read()).resolves.toBe("too-many");
-    // A server that says nothing of invites: a name, as always.
-    await expect(door(200, "<html>").at.read()).resolves.toStrictEqual(
-      new Pairing.InviteInfo("", null)
-    );
   });
+
+  // The page of a hotel's Wi-Fi, or of anything that isn't a Tucano.
+  it.each([
+    [200, "<html>"],
+    [200, ""],
+    [200, []],
+    [200, {}],
+    [200, { ok: true }],
+    [200, { owner: null, role: "member" }],
+    [200, { owner: 7, shared: true }],
+    [404, { owner: "Ana", role: "member" }],
+    [404, "<html>"],
+  ])(
+    "takes no invite from an answer that isn't one: %i %o",
+    async (status, body) => {
+      await expect(door(status, body).at.read()).resolves.toBeNull();
+    }
+  );
+
+  it.each([400, 403, 410])(
+    "a page isn't a no to the name: %i",
+    async (status) => {
+      await expect(door(status, "<html>").at.joinOne("Rui")).rejects.toThrow(
+        Pairing.RedeemError.Unreachable
+      );
+      await expect(door(410, {}).at.joinOne("Rui")).rejects.toThrow(
+        Pairing.RedeemError.Refused
+      );
+    }
+  );
 
   it.each([
     [
@@ -135,6 +161,10 @@ describe("what it takes from the answers", () => {
     [503, { error: "no-email" }, { status: "no-email" }],
     [503, "", { status: "unreachable" }],
     [200, null, { status: "unreachable" }],
+    [200, "<html>", { status: "unreachable" }],
+    [200, { ok: true }, { status: "unreachable" }],
+    [200, { flow: FLOW, resendIn: "30" }, { status: "unreachable" }],
+    [410, "<html>", { status: "unreachable" }],
   ])("of the email: %i %o", async (status, body, asked) => {
     const answer = await door(status, body).at.ask("rui@example.com", null);
     expect(answer).toStrictEqual(asked);
@@ -154,6 +184,7 @@ describe("what it takes from the answers", () => {
     [500, { error: "code?" }, { status: "unreachable" }],
     [200, { key: "short" }, { status: "unreachable" }],
     [200, null, { status: "unreachable" }],
+    [200, "<html>", { status: "unreachable" }],
   ])("of the code: %i %o", async (status, body, used) => {
     const answer = await door(status, body).at.use(FLOW, "123456");
     expect(answer).toStrictEqual(used);
@@ -174,6 +205,7 @@ describe("what it takes from the answers", () => {
     [429, "", { status: "too-many" }],
     [500, "", { status: "unreachable" }],
     [200, null, { status: "unreachable" }],
+    [400, "<html>", { status: "unreachable" }],
   ])("of the yes: %i %o", async (status, body, joined) => {
     const answer = await door(status, body).at.join(FLOW, "Rui");
     expect(answer).toStrictEqual(joined);

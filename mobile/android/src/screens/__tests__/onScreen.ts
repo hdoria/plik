@@ -69,6 +69,7 @@ export interface Props {
   confirmEnabled?: boolean
   message?: string
   accessibilityLiveRegion?: string
+  autoFocus?: boolean
   enabled?: boolean
   numberOfLines?: number
   maxLength?: number

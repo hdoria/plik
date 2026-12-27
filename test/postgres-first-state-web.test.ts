@@ -2,15 +2,18 @@
 // a PostgreSQL of its own, in Chromium: it starts over by itself, waiting a
 // little longer each time, and opens once the database answers. And a page
 // whose line of events is refused: it asks for the line again. And one whose
-// app is slow to come: it asks for its state meanwhile. Needs
+// app is slow to come: it asks for its state meanwhile. And one whose bridge is
+// slower still: its opening screen says so from the start. Needs
 // `npm run build`, Chromium (Playwright) and Docker: runs only with
 // POSTGRES_PROOF=1.
 import { existsSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { BOOT_SLOW_MS } from "../src/shared/boot-screen";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { withoutFirstSetup } from "./helpers/first-setup";
@@ -166,6 +169,28 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       await page.locator(APP).waitFor();
       expect(asked).toHaveLength(1);
       await expect(tries(page)).resolves.toBeNull();
+      expect(problems).toStrictEqual([]);
+    },
+    LATE
+  );
+
+  it(
+    "says that it's slow before the app is there, when the bridge took eight seconds to come",
+    async () => {
+      const { page } = await ownerPage();
+      const comes = await holdsTheApp(page);
+      await page.route(/\/tucano-web\.js/u, async (route) => {
+        await sleep(BOOT_SLOW_MS);
+        await route.continue();
+      });
+      await page.reload({ waitUntil: "commit" });
+      await page.locator(".boot-wait.is-slow").waitFor();
+      // Counted from when the bridge ran, it would be eight seconds later.
+      await expect(
+        page.evaluate(() => performance.now())
+      ).resolves.toBeLessThan(2 * BOOT_SLOW_MS);
+      comes.open();
+      await page.locator(APP).waitFor();
       expect(problems).toStrictEqual([]);
     },
     LATE

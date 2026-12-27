@@ -130,9 +130,10 @@ export class Pairing {
 
   /**
    * Whose Tucano an invite is for, and what it says before anyone joins. `lang`: the language of the server's words.
-   * "too-many": the server stopped answering this phone for a while. Null: no one knows, it didn't say.
+   * "too-many": the server stopped answering this phone for a while. "moved": the address leads to another one.
+   * Null: no one knows, it didn't say. A page of anything else in its place (a hotel's Wi-Fi) says nothing either.
    */
-  static async inviteInfo(origin: string, invite: string, options: { lang?: string; http?: Http } = {}): Promise<Pairing.InviteInfo | 'too-many' | null> {
+  static async inviteInfo(origin: string, invite: string, options: { lang?: string; http?: Http } = {}): Promise<Pairing.InviteInfo | 'moved' | 'too-many' | null> {
     const url = `${root(origin)}?invite=${queryComponent(invite)}${options.lang === undefined ? '' : `&lang=${options.lang}`}`
     let answer: Answer
     try {
@@ -140,15 +141,21 @@ export class Pairing {
     } catch {
       return null
     }
+    if (Pairing.moved(answer)) return 'moved'
     if (answer.status === 429) return 'too-many'
-    if (answer.status >= 500) return null
     const o = answer.status === 200 ? answer.body : null
-    if (o === null) return new Pairing.InviteInfo('', null) // it answered, and says nothing of invites
+    const owner = o === null ? null : string(o, 'owner') // a Tucano always says whose it is
+    if (o === null || owner === null) return null
     const invited = Pairing.Invited.of(o)
     const shared = at(o, 'shared') !== true ? null : string(o, 'role') === null ? 'stopped' : invited
     const codeTo = string(o, 'codeTo') ?? ''
     const own = shared !== null || codeTo === '' ? null : { codeTo, invited }
-    return new Pairing.InviteInfo(string(o, 'owner') ?? '', invited.name, shared, own)
+    return new Pairing.InviteInfo(owner, invited.name, shared, own)
+  }
+
+  /** The address leads to another one, where the app doesn't go: what is said here lets someone in. */
+  static moved(answer: Pairing.Answer | null): boolean {
+    return answer !== null && answer.status >= 300 && answer.status < 400
   }
 
   /** One step of coming in by email (POST /sign-in, as JSON): what the server answered, or null when nothing came. */
@@ -181,12 +188,14 @@ export class Pairing {
     } catch {
       throw new Pairing.RedeemError.Unreachable()
     }
+    if (Pairing.moved(answer)) throw elsewhere()
     const key = answer.body === null ? null : string(answer.body, 'key')
     if (answer.status === 200 && key !== null && Pairing.isKey(key)) return key
     const why = answer.body === null ? null : string(answer.body, 'error')
     if (why !== null && why.length > 0) throw new Pairing.RedeemError.Said(why)
     if (answer.status === 429) throw new Pairing.RedeemError.Said(L.t('Tentativas demais. Espere uns minutos e tente de novo.'))
-    throw answer.status === 400 || answer.status === 410 ? new Pairing.RedeemError.Refused() : new Pairing.RedeemError.Unreachable()
+    const no = answer.body !== null && (answer.status === 400 || answer.status === 410) // a page isn't the server's no
+    throw no ? new Pairing.RedeemError.Refused() : new Pairing.RedeemError.Unreachable()
   }
 
   /** The one-time code, traded at the server for this phone's own key (POST /pair). */
@@ -211,6 +220,7 @@ export class Pairing {
     } catch {
       throw new Pairing.RedeemError.Unreachable()
     }
+    if (Pairing.moved(answer)) throw elsewhere()
     if (answer.status === 401 || answer.status === 410) throw new Pairing.RedeemError.Refused()
     // Too many wrong or late codes from here: the server stops answering them for ten minutes.
     if (answer.status === 429) throw new Pairing.RedeemError.Said(L.t('Tentativas demais. Espere uns minutos e tente de novo.'))
@@ -445,9 +455,16 @@ const JSON_TYPE = 'application/json; charset=utf-8'
 
 type Answer = Pairing.Answer
 
-/** A request's status and its body as a JSON object (null when it isn't one). Throws on no answer at all. */
+const elsewhere = (): Pairing.RedeemError =>
+  new Pairing.RedeemError.Said(L.t('O endereço deste link leva a outro lugar, e o app não segue para lá. Peça um link com o endereço certo, ou tente em outra rede.'))
+
+/**
+ * A request's status and its body as a JSON object (null when it isn't one). Throws on no answer at all. It stays at the
+ * link's address, as the desktop app does (src/main/server-door.ts), and nothing a redirect says is read.
+ */
 async function send(http: Http, req: Parameters<Http['request']>[0]): Promise<Answer> {
-  const r = await http.request(req)
+  const r = await http.request({ ...req, redirect: 'manual' })
+  if (Pairing.moved({ status: r.status, body: null })) return { status: r.status, body: null }
   let parsed: JSON | null = null
   try {
     parsed = parseJSON(r.text)

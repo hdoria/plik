@@ -333,6 +333,57 @@ describe("coming in by a link for several people", () => {
     await expect(piece("BigField")).resolves.toMatchObject({ value: "" });
   });
 
+  it("doesn't blame the internet when the address leads somewhere else", async () => {
+    answers.push([302, {}]);
+    await shown();
+    await go("rui@example.com");
+    const problem = (await shown()).find(
+      ({ props }) => props.accessibilityLiveRegion === "assertive"
+    )?.props.children;
+    expect(problem).toMatchObject({
+      props: {
+        text: "O endereço deste link leva a outro lugar, e o app não segue para lá. Peça um link com o endereço certo, ou tente em outra rede.",
+      },
+    });
+  });
+
+  it("asks for no name when it couldn't read the invite, and tries again", async () => {
+    answers = [
+      [200, {}],
+      [200, null],
+      [200, link],
+    ];
+    const failed = async () => {
+      const now = await texts();
+      expect(now).toContain("Não deu pra conectar");
+      expect(now).not.toContain("Carregando…");
+      await expect(piece("BigField")).resolves.toBeUndefined();
+      await expect(piece("BigButton", "Tentar de novo")).resolves.toMatchObject(
+        { busy: false, enabled: true }
+      );
+      const problem = (await shown()).find(
+        ({ props }) => props.accessibilityLiveRegion === "assertive"
+      )?.props.children;
+      expect(problem).toMatchObject({
+        props: {
+          text: "Não consegui falar com o seu Tucano. Confira a internet e tente de novo.",
+        },
+      });
+    };
+    await failed();
+    await go();
+    await failed();
+    // Two quick taps are one.
+    const again = await piece("BigButton");
+    again?.onClick?.();
+    again?.onClick?.();
+    expect(await texts()).toContain("Tucano de %@|Bia");
+    await expect(piece("BigField")).resolves.toMatchObject({
+      placeholder: "E-mail",
+    });
+    expect(asked).toHaveLength(3);
+  });
+
   it("asks for another code, or for another email", async () => {
     answers.push(
       [200, { flow: FLOW, resendIn: 0 }],
@@ -406,6 +457,7 @@ describe("coming in by a link for several people", () => {
     ["several people", [200, link]],
     ["one person", [200, { owner: "Bia", role: "member" }]],
     ["someone the server didn't tell of", [200, null]],
+    ["someone a page that isn't its own answers for", [200, {}]],
     ["no one anymore", [200, { owner: "Bia", shared: true }]],
   ])("shows the server's address over an invite for %s", async (_, answer) => {
     // Before the server said anything, and so before any field.
@@ -417,6 +469,40 @@ describe("coming in by a link for several people", () => {
     clearScreen();
     answers = [answer];
     expect(await texts()).toContain("ana.example.com");
+  });
+
+  it("goes to the field of each step they are led to, and to none by itself", async () => {
+    answers.push(
+      [200, { flow: FLOW, resendIn: 0 }],
+      [400, { error: "code", left: 2 }],
+      [200, proved]
+    );
+    const focus = async () => {
+      const field = await piece("BigField");
+      return [field?.placeholder, field?.autoFocus];
+    };
+    await expect(focus()).resolves.toStrictEqual(["E-mail", false]);
+    await go("rui@example.com");
+    const digits = "Os 6 dígitos do e-mail";
+    await expect(focus()).resolves.toStrictEqual([digits, true]);
+    await go("111111");
+    await expect(focus()).resolves.toStrictEqual([digits, false]);
+    await go("123456");
+    await expect(focus()).resolves.toStrictEqual(["Seu nome", true]);
+    (await piece("QuietButton", "Usar outro e-mail"))?.onClick?.();
+    await expect(focus()).resolves.toStrictEqual(["E-mail", true]);
+  });
+
+  // Its end says whose server it is.
+  it("never cuts the server's address, however long", async () => {
+    const address = () =>
+      onScreen(sheet()).filter(
+        ({ props }) => props.children === "ana.example.com"
+      );
+    const cut = ({ props }: Piece) => "numberOfLines" in props;
+    expect(address().map(cut)).toStrictEqual([false]); // nobody said whose it is
+    await shown();
+    expect(address().map(cut)).toStrictEqual([false]);
   });
 
   it("asks nothing more of the server once it left the screen", async () => {
