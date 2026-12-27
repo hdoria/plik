@@ -356,7 +356,8 @@ An agent with a computer can also [attach what its scripts made](agent-computers
 - **When it can't be made,** the answer goes out with the text written for it, and the server's log has the reason under `made-file`.
 - **When there is no room for it.** It counts in [the team's room for files](server.md#sending-files-and-retrying-a-message) and, in a DM, in its owner's too. With no room left, the answer goes out with the text written for the file, as far as a message holds, and says that the file didn't fit.
 - **A PDF writes only Western European letters** (Windows-1252), the ones its built-in fonts have. Text with others, such as Turkish, Polish, Russian or Chinese, or a small number such as ⁶ or ⅓, comes as Word instead, and the message says so.
-- **Later on,** the agent knows it attached files to earlier answers and that it can't open them. Asked for a change, it makes the file again from the conversation. A new attempt at an answer and a routine make no file.
+- **Later on,** the agent knows it attached files to earlier answers and that it can't open them. Asked for a change, it makes the file again from the conversation. A new attempt at an answer makes no file.
+- **In a routine** too, when its request asks for one: see [A file from a run](postgres-routines.md#a-file-from-a-run).
 
 To keep the file in a folder of [Documents](postgres-documents.md#saving-a-chat-attachment), use **Keep in Documents** on it, as with a person's attachment: the folder's permissions and approval apply. An agent saving a file there by itself, and versions of the same file, are not here yet.
 

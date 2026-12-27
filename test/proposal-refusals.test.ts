@@ -354,6 +354,17 @@ describe("a proposal that wasn't made", () => {
     expect(routineRunNote({ called: ["remember"], why: "unavailable" })).toBe(
       `Nada foi guardado na minha memória. ${reason}`
     );
+    // A file needs nobody's approval. Next to something that does, that is the reason.
+    for (const because of ["cut", "together", "unclear"] as const) {
+      expect(
+        routineRunNote({ called: ["make_file", "remember"], why: because })
+      ).toBe(
+        "Nenhum arquivo foi feito. A rotina roda de novo no próximo horário, se houver, ou por Rodar agora."
+      );
+    }
+    expect(
+      routineRunNote({ called: ["make_file", "create_task"], why: "together" })
+    ).toBe(`Nenhum arquivo foi feito. Nenhuma tarefa foi criada. ${reason}`);
   });
 
   it("isn't worth asking for again on its own when there is no such tool", () => {
