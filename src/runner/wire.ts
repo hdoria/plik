@@ -6,12 +6,15 @@
 //   POST /runner/next           what it has; answered with what to do
 //   POST /runner/file?job=…     the bytes to put in a box
 //   POST /runner/answer?job=…   how a job went: JSON, or a file's bytes
+//   GET  /runner/live?job=…     a WebSocket: a line to something in a box (live.ts)
 //   POST /runner/reach?env=…    where a box's code wants to go; whether it may
 import type { BoxProblem } from "./box-error.ts";
 import { boxRequest, isBoxKind, isBoxRefusal, isRecord } from "./protocol.ts";
 import type { BoxKind, BoxRequest } from "./protocol.ts";
 
 export const WIRE = {
+  // For the link to have a line both to the box and to the server.
+  attachMs: 30_000,
   boxes: 64,
   // In one answer. The rest wait for the next one.
   jobs: 200,

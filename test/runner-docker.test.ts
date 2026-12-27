@@ -6,15 +6,18 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import path from "node:path";
+import type { Duplex } from "node:stream";
 import { text as allOf } from "node:stream/consumers";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { Reach, RunnerLine } from "../src/core/runners/line.ts";
 import { Runners } from "../src/core/runners/runners.ts";
+import { LIVE } from "../src/runner/live.ts";
 import { BOX_LIMITS } from "../src/runner/protocol.ts";
 import { UNNAMED } from "../src/runner/serve.ts";
 import { answerRunner } from "../src/server/runner-door.ts";
+import { RunnerLive } from "../src/server/runner-live.ts";
 import { pathsFor, RUN_LIMITS } from "../src/shared/agent-computer-tools";
 
 const REPO = path.join(import.meta.dirname, "..");
@@ -406,12 +409,44 @@ const countOf = (name: string): string =>
     ])
   );
 
+// The most memory the link took so far.
+const PEAK = [container("link"), "cat", "/sys/fs/cgroup/memory.peak"];
+const LIVELY = ["--file", "test/fixtures/runner-live.yaml"];
+
+// So many of the bytes that come, or all of them.
+const firstOf = async (from: Duplex, bytes: number): Promise<Buffer> => {
+  const parts: Uint8Array[] = [];
+  let had = 0;
+  for await (const part of from.iterator({ destroyOnReturn: false })) {
+    if (part instanceof Uint8Array) {
+      parts.push(part);
+      had += part.length;
+    }
+    if (had >= bytes) {
+      break;
+    }
+  }
+  return Buffer.concat(parts);
+};
+
+// A line to what goes on in the environment "one".
+const lineTo = async (line: RunnerLine, to: string): Promise<Duplex> => {
+  const { live } = await line.ask({ env: "one", op: "attach", to }, "code", {
+    ms: 30_000,
+  });
+  if (live === undefined) {
+    throw new Error("No line");
+  }
+  return live;
+};
+
 // The published link, up and connected to a server of this machine's. With a
 // network, its ways out are up as well, and beside the site.
 const served = async (
   work: (line: RunnerLine) => Promise<void>,
   network = false,
-  refused = NAMED
+  refused = NAMED,
+  files: readonly string[] = []
 ): Promise<void> => {
   const key = `popos-runner-${"a".repeat(43)}`;
   const runners = new Runners();
@@ -420,6 +455,10 @@ const served = async (
   const server = createServer((req, res) => {
     const at = new URL(req.url ?? "/", "http://x");
     void answerRunner({ runnerOf, runners }, req, res, at);
+  });
+  const live = new RunnerLive({ runnerOf, runners });
+  server.on("upgrade", (req, socket, head) => {
+    live.upgrade(req, socket, head);
   });
   server.listen(0, "0.0.0.0");
   await once(server, "listening");
@@ -444,7 +483,7 @@ const served = async (
     }
     // All of them at once, as the docs say.
     const all = network ? ["link", ...OUTS] : ["link"];
-    must(compose([...named, "up", "--detach", ...all], { env }));
+    must(compose([...named, ...files, "up", "--detach", ...all], { env }));
     const line = runners.line("runner");
     await vi.waitFor(
       () => {
@@ -1199,6 +1238,61 @@ EOF`;
       ]);
     });
   }, 180_000);
+
+  it("have nothing to give a live line to, and go on when asked", () => {
+    const said = inLink(`await opened(box, "one");
+      const wrong = await problem(box.attach("one", "screen"));
+      return { ran: (await sh("one", "echo here")).stdout, wrong };`);
+    expect(said).toStrictEqual({ ran: "here\n", wrong: "missing" });
+  }, 120_000);
+
+  it("have live lines to what goes on in them, which the link holds little of", async () => {
+    try {
+      await served(
+        async (line) => {
+          await line.ask({ env: "one", lifeMs: 120_000, op: "open" }, "code", {
+            ms: 60_000,
+          });
+          // As many as there may be, all but one with nobody to read them.
+          const unread = await Promise.all(
+            Array.from(
+              { length: LIVE.lines - 1 },
+              async () => await lineTo(line, "pour")
+            )
+          );
+          const echo = await lineTo(line, "echo");
+          const large = Buffer.alloc(BOX_LIMITS.file, "popos");
+          echo.write(large);
+          const back = await firstOf(echo, large.length);
+          expect(large.equals(back)).toBeTruthy();
+          expect(unread.map((one) => one.destroyed)).not.toContain(true);
+          const peak = Number(
+            must(docker(["exec", ...PEAK])).split("\n", 1)[0]
+          );
+          expect(peak).toBeGreaterThan(0);
+          expect(peak).toBeLessThan(256 * 1024 * 1024);
+          expect(countOf(container("link"))).toBe("0 false");
+
+          // The link dies, and nothing else says that its lines did.
+          const gone = Promise.all(
+            unread.map(async (one) => {
+              await once(one.resume(), "close");
+              return one.readableEnded;
+            })
+          );
+          must(docker(["kill", container("link")]));
+          expect(new Set(await gone)).toStrictEqual(new Set([false]));
+        },
+        false,
+        NAMED,
+        LIVELY
+      );
+    } finally {
+      // As the next test expects them.
+      const boxes = ["code-1", "code-2"];
+      must(compose(["up", "--detach", "--force-recreate", ...boxes]));
+    }
+  }, 240_000);
 
   it("give nobody a network without a way out, and go on as they were", async () => {
     await served(async (line) => {

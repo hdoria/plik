@@ -7,6 +7,7 @@ import type { PostgresComputers } from "../../src/core/postgres/computers";
 import type { Runners } from "../../src/core/runners/runners.ts";
 import { serve } from "../../src/runner/serve.ts";
 import { answerRunner } from "../../src/server/runner-door.ts";
+import { RunnerLive } from "../../src/server/runner-live.ts";
 import type { FakeBox } from "./fake-box";
 import { wayOutFor } from "./runner-way-out.ts";
 
@@ -32,6 +33,10 @@ export async function runnerDoor(
     answerRunner(at, req, res, url).catch(() => {
       res.writeHead(503).end();
     });
+  });
+  const live = new RunnerLive(at);
+  door.on("upgrade", (req, socket, head) => {
+    live.upgrade(req, socket, head);
   });
   // oxlint-disable-next-line promise/avoid-new -- listen has no promise
   await new Promise<void>((resolve) => {

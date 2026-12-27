@@ -10,7 +10,7 @@ import { BoxError } from "./box-error.ts";
 import { doorAt, foldersIn, tell } from "./door.ts";
 import type { Door } from "./door.ts";
 import { BOX_LIMITS, Counted, ranOf } from "./protocol.ts";
-import type { BoxKind, Ran } from "./protocol.ts";
+import type { BoxKind, BoxRequest, Ran } from "./protocol.ts";
 
 // What a call may take past the time the box itself gives it.
 const GRACE_MS = 10_000;
@@ -54,17 +54,12 @@ export class Box {
 
   // A line to what the code sends out, once it does. Whoever gets it ends it.
   async out(env: string, signal: AbortSignal): Promise<Socket> {
-    let line: Socket | undefined;
-    await tell(this.door, { env, op: "out" }, BOX_LIMITS.lifeMs, {
-      hand: (link) => {
-        line = link;
-      },
-      signal,
-    });
-    if (line === undefined) {
-      throw new BoxError("broken");
-    }
-    return line;
+    return await this.lineTo({ env, op: "out" }, BOX_LIMITS.lifeMs, signal);
+  }
+
+  // A line to what goes by that name in the box. Whoever gets it ends it.
+  async attach(env: string, to: string): Promise<Socket> {
+    return await this.lineTo({ env, op: "attach", to }, SHORT_MS);
   }
 
   // Ends with everything the command started, also when `signal` stops it.
@@ -148,12 +143,30 @@ export class Box {
       }
     }
   }
+
+  private async lineTo(
+    request: BoxRequest,
+    ms: number,
+    signal?: AbortSignal
+  ): Promise<Socket> {
+    let line: Socket | undefined;
+    await tell(this.door, request, ms, {
+      hand: (link) => {
+        line = link;
+      },
+      signal,
+    });
+    if (line === undefined) {
+      throw new BoxError("broken");
+    }
+    return line;
+  }
 }
 
 // What the rest of the link uses of a box.
 export type AnyBox = Pick<
   Box,
-  "close" | "get" | "kind" | "name" | "open" | "out" | "put" | "run"
+  "attach" | "close" | "get" | "kind" | "name" | "open" | "out" | "put" | "run"
 >;
 
 // The boxes mounted under `root`, each at <kind>/<name>/box.sock.
