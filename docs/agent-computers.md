@@ -327,7 +327,7 @@ It is as closed as a box for code, and the same check looks at it. What is diffe
 
 Whoever uses it has a number, the turn, which only goes up. The server says who is next with the step `pass`, and whether the screen has to start empty. From that moment the box refuses the turn before. To start empty, in this order:
 
-1. The box asks the programs to close, as a person would, and waits up to 15 seconds while they work, so that a document being saved gets there. Once those that are left use almost no processor for 0.3 seconds, it waits no longer: nobody sees the screen meanwhile, so a question about saving has nobody to answer it. What refuses is ended, and what wasn't saved is lost.
+1. The box asks the programs to close, as a person would, and waits up to 15 seconds while they work, so that a document being saved gets there. Once those that are left use almost no processor for 0.3 seconds, it waits no longer: nobody sees the screen meanwhile, so a question about saving has nobody to answer it. What refuses is ended, and what wasn't saved is lost. That includes a save asked for so shortly before that it hadn't begun: the file stays whole, as it was, and one that is new isn't there.
 2. It ends everything that runs there, the screen too, and sees that none is left.
 3. It throws away what the programs wrote, all but the files and folders in the person's folder (`/work/Files`). Links and names that begin with a dot go too, because a program could read those by itself, and no file there stays one that can be run.
 4. It starts the screen, the windows' frames and the bar again, as at the opening, and only then says that the turn may begin.

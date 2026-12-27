@@ -104,6 +104,17 @@ const contents = (name: string): string =>
 // Another one once the file was put in the place of the one before.
 const placeOf = (name: string): string =>
   asUser(`console.log(fs.statSync(${JSON.stringify(`${FILES}/${name}`)}).ino)`);
+// Whether LibreOffice comes to write a file next to the one it saves in time. In
+// one go, since a save is soon over.
+const savingIn = (ms: number): string =>
+  asUser(`
+    const end = Date.now() + ${ms};
+    const isThere = () => fs.readdirSync("${FILES}").some((one) => /^lu.*\\.tmp$/u.test(one));
+    while (!isThere() && Date.now() < end) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+    process.stdout.write(isThere() ? "yes" : "no");
+  `);
 const write = (name: string, text: string): void => {
   const at = JSON.stringify(`${FILES}/${name}`);
   asUser(`fs.writeFileSync(${at}, ${JSON.stringify(text)})`);
@@ -448,15 +459,7 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     await link.starts(1, WRITER);
     await shows("libreoffice-writer");
     await settles();
-    // Long enough for the saving to take a while.
-    await link.types(1, "Word ".repeat(300));
-    for (let n = 0; n < 7; n += 1) {
-      for (const key of ["a", "c", "end", "v"]) {
-        // oxlint-disable-next-line no-await-in-loop -- one key after the other
-        await link.presses(1, key, ...(key === "end" ? [] : ["ctrl"]));
-      }
-    }
-    await settles();
+    await link.types(1, `${"Word ".repeat(30)}\n`.repeat(10));
     await link.presses(1, "s", "ctrl");
     await settles();
     await link.presses(1, "a", "ctrl");
@@ -466,8 +469,16 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     }, 20_000);
     await settles();
     const before = placeOf("long.odt");
-    await link.types(1, "And this");
+    // Long enough for that to take it a while.
+    for (let n = 0; n < 9; n += 1) {
+      for (const key of ["a", "c", "end", "v"]) {
+        // oxlint-disable-next-line no-await-in-loop -- one key after the other
+        await link.presses(1, key, ...(key === "end" ? [] : ["ctrl"]));
+      }
+    }
     await link.presses(1, "s", "ctrl");
+    // Asked to end before it begins to save, it would ask about that instead.
+    expect(savingIn(20_000)).toBe("yes");
     const { error } = await link.ask("pass", { fresh: true, turn: 2 });
     expect(error).toBeUndefined();
     // A new one takes its place once it is whole, and nothing else is left.
