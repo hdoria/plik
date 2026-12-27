@@ -634,6 +634,100 @@ describe('older messages changed or deleted while there was no line', () => {
   })
 })
 
+describe('threads here on their own when the line comes back', () => {
+  let threads: Record<string, Json[]>
+  const read = (): unknown[] => calls.filter(([method]) => method === 'olderMessages' || method === 'threadMessages').map(([, p]) => p.rootId ?? p.through)
+  const down = async (): Promise<void> => { await line.hear({ kind: 'down' }) }
+  const back = async (): Promise<void> => {
+    await down()
+    calls = []
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+  }
+  beforeEach(async () => {
+    const others = line.call
+    threads = {
+      t: [message('t', 'c', 1), message('t1', 'c', 2, { threadId: 't' })],
+      u: [message('u', 'c', 3), message('u1', 'c', 4, { threadId: 'u' })],
+    }
+    line.call = (method, params) => (method === 'threadMessages' ? (calls.push([method, params]), threads[String(params.rootId)] ?? []) : others(method, params))
+    pages.c = { messages: [message('o1', 'c', 8), message('o2', 'c', 9)], since: 8 }
+    await store.loadOlder('c')
+    for (const root of ['t', 'u']) await store.lookForThread('c', root)
+  })
+
+  test('are read each by itself, after the pages, one at a time, and on the phone too', async () => {
+    threads.t = [message('t', 'c', 1, { text: 'better' })]
+    threads.u = []
+    const answers = held('threadMessages')
+    await back()
+    expect([read(), answers.length]).toEqual([['o1', 't'], 1])
+    answers[0]!(threads.t as unknown as Json)
+    await settled()
+    expect([read(), answers.length]).toEqual([['o1', 't', 'u'], 2])
+    answers[1]!([] as unknown as Json)
+    await settled()
+    expect([texts(), store.messageById('t')?.text, store.problem]).toEqual([['c1', 'c2', 'd1', 'o1', 'o2', 't'], 'better', null])
+    expect(store.threadStanding('c', 'u')).toBe('gone')
+    store.pause()
+    expect(offline()?.messages.map((m) => m.id).sort()).toEqual(texts())
+    // Read once, they are as the server has them until the next whole state.
+    await line.hear({ kind: 'hello', client: 'z' })
+    await settled()
+    expect(read()).toEqual(['o1', 't', 'u', 'o1', 't'])
+  })
+
+  test('lose nothing by a refusal, which holds no other part', async () => {
+    const others = line.call
+    const here = texts()
+    for (const refused of ['o1', 't']) {
+      line.call = (method, params) => {
+        const answer = others(method, params)
+        if ([params?.through, params?.rootId].includes(refused)) throw new Error('refused')
+        return answer
+      }
+      await back()
+      expect([refused, read(), texts(), store.problem]).toEqual([refused, ['o1', 't', 'u'], here, null])
+    }
+    line.call = others
+    await back()
+    expect([read(), texts()]).toEqual([['o1', 't', 'u'], here])
+  })
+
+  test('stay when the line goes again, which asks for no more of them, and the next one asks for all', async () => {
+    const here = texts()
+    const others = line.call
+    line.call = async (method, params) => {
+      const answer = others(method, params)
+      if (method !== 'threadMessages') return answer
+      await down()
+      throw new Error('no line')
+    }
+    await back()
+    expect([read(), texts(), store.phase]).toEqual([['o1', 't'], here, 'offline'])
+    line.call = others
+    await back()
+    expect([read(), texts()]).toEqual([['o1', 't', 'u'], here])
+  })
+
+  test('are not asked for when they went with their conversation meanwhile', async () => {
+    const answers = held('threadMessages')
+    await back()
+    await news({ type: 'conversation_removed', id: 'c' })
+    answers[0]!(threads.t as unknown as Json)
+    await settled()
+    expect([read(), texts()]).toEqual([['o1', 't'], ['d1']])
+  })
+
+  test('are asked for once with a reply that waited for the same one', async () => {
+    await down()
+    store.enqueue('c', 't', 'late', { docs: [], images: [] }, null)
+    await back()
+    expect(read().sort()).toEqual(['o1', 't', 'u'])
+    expect(asked('sendMessage').map((p) => p.threadId)).toEqual(['t'])
+  })
+})
+
 describe('a whole state from before', () => {
   test('does not undo what changed while it was on its way', async () => {
     const answers = held('snapshot')
