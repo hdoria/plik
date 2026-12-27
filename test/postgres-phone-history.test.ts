@@ -1,0 +1,193 @@
+// The older messages of a conversation, on the Android app's own Store and Link against the real server and a real
+// PostgreSQL: what was edited, deleted or gone while the phone had no line is there as the server has it once it is back.
+// The iPhone's Store reads the same pages. Only with POSTGRES_PROOF=1.
+import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
+import type { Server } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { hashSecret } from "../src/core/people-rules";
+import { PostgresPeople } from "../src/core/postgres/people";
+import { PostgresChatPages } from "../src/server/postgres-chat";
+import { serveMessageEdits } from "../src/server/postgres-message-edits";
+import { phoneApp } from "./helpers/phone-app";
+import type { PhoneApp, PhoneStore } from "./helpers/phone-app";
+import {
+  cleanProof,
+  connection,
+  defaultRevocations,
+  discardRevocations,
+  FIXTURE,
+  loadProof,
+  prepareProof,
+  revocationsOf,
+  startInstallation,
+} from "./helpers/postgres-proof";
+
+const PROOF = process.env.POSTGRES_PROOF === "1";
+const SOON = { interval: 50, timeout: 20_000 };
+const CHAT = FIXTURE.general;
+
+const nothing = (): void => {
+  // Nobody is told.
+};
+
+describe.skipIf(!PROOF)("the older messages on a phone", () => {
+  let root = "";
+  let sql: Pool;
+  let pool: Pool;
+  let pages: PostgresChatPages;
+  let http: Server;
+  let phone: PhoneApp;
+  let origin = "";
+  /** The key of the phone that has no line now. */
+  let cut: string | null = null;
+  const stores: PhoneStore[] = [];
+  const keys = new Map<PhoneStore, string>();
+
+  const signedIn = async (): Promise<PhoneStore> => {
+    const key = `p_${randomBytes(32).toString("base64url")}`;
+    await sql.query(
+      "INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, 'phone', $3)",
+      [hashSecret(key), FIXTURE.owner, Date.now()]
+    );
+    const store = new phone.Store({ id: randomUUID(), origin, pin: null }, key);
+    stores.push(store);
+    keys.set(store, key);
+    store.start();
+    await vi.waitUntil(() => store.phase === "live", SOON);
+    return store;
+  };
+
+  beforeAll(async () => {
+    phone = await phoneApp();
+    root = path.join(mkdtempSync(path.join(tmpdir(), "pg-phone-")), "proof");
+    mkdirSync(root);
+    await prepareProof(root);
+    const [alpha] = loadProof(root);
+    if (alpha === undefined) {
+      throw new Error("No installation was prepared");
+    }
+    sql = new Pool(connection(alpha, "admin"));
+    sql.on("error", nothing);
+    pool = await startInstallation(alpha);
+    const people = new PostgresPeople(pool);
+    pages = new PostgresChatPages(pool, revocationsOf(alpha), {
+      installation: { name: "Pomar" },
+      log: nothing,
+    });
+    serveMessageEdits(pages, pool);
+    await pages.start();
+    http = createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const key = /tucano=(?<key>[^;]+)/u.exec(req.headers.cookie ?? "")?.groups
+        ?.key;
+      if (key !== undefined && key === cut) {
+        req.socket.destroy();
+        return;
+      }
+      void (async () => {
+        const person = await people.authenticate(key);
+        if (person === undefined || !pages.handles(url.pathname)) {
+          res.writeHead(401).end();
+          return;
+        }
+        pages.handle(req, res, url, person);
+      })();
+    });
+    http.listen(0, "127.0.0.1");
+    await once(http, "listening");
+    const address = http.address();
+    if (address === null || typeof address === "string") {
+      throw new Error("The server has no port");
+    }
+    origin = `http://127.0.0.1:${address.port}`;
+    // Enough for the opening to leave some behind, and a thread among the first ones.
+    await sql.query(
+      `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
+       SELECT 'old-' || n, $1, 'person', $2, 'words ' || n, 1000 + n * 10 FROM generate_series(1, 450) n`,
+      [CHAT, FIXTURE.owner]
+    );
+    await sql.query(
+      `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id)
+       SELECT 'reply-' || n, $1, 'person', $2, 'reply ' || n, 1000 + 20 * 10 + n, 'old-20' FROM generate_series(1, 2) n`,
+      [CHAT, FIXTURE.owner]
+    );
+  }, 300_000);
+
+  afterAll(async () => {
+    for (const store of stores) {
+      store.stop();
+    }
+    await pages?.stop();
+    http?.closeAllConnections();
+    http?.close();
+    await pool?.end();
+    await sql?.end();
+    if (root !== "" && existsSync(path.join(root, "proof.json"))) {
+      await cleanProof(root);
+    }
+    if (root !== "") {
+      discardRevocations(defaultRevocations(root));
+    }
+  }, 120_000);
+
+  /** While the phone has no line, someone does this elsewhere. */
+  const away = async (
+    store: PhoneStore,
+    change: () => Promise<void>
+  ): Promise<void> => {
+    cut = keys.get(store) ?? null;
+    http.closeAllConnections();
+    await vi.waitUntil(() => store.phase !== "live", SOON);
+    await change();
+    cut = null;
+    await vi.waitUntil(() => store.phase === "live", SOON);
+  };
+
+  it("are as the server has them once the line is back", async () => {
+    const [store, other] = [await signedIn(), await signedIn()];
+    expect(store.messageById("old-2")).toBeNull();
+    while (store.messageById("old-1") === null) {
+      // oxlint-disable-next-line no-await-in-loop -- each page starts where the one before it ended
+      await expect(store.loadOlder(CHAT)).resolves.toBeTruthy();
+    }
+    const before = store.messages.size;
+    expect(store.messageById("reply-1")?.text).toBe("reply 1");
+
+    await away(store, async () => {
+      await vi.waitUntil(() => other.phase === "live", SOON);
+      await other.request("editMessage", {
+        messageId: "old-20",
+        text: "better",
+      });
+      await other.request("editMessage", {
+        messageId: "reply-2",
+        text: "better too",
+      });
+      await other.request("deleteMessage", { messageId: "old-30" });
+      await sql.query("DELETE FROM messages WHERE id = ANY($1)", [
+        ["old-1", "old-40", "reply-1"],
+      ]);
+    });
+    await vi.waitFor(() => {
+      expect(store.messageById("old-20")?.text).toBe("better");
+      expect(store.messageById("old-1")).toBeNull();
+    }, SOON);
+    expect(store.messageById("reply-2")?.text).toBe("better too");
+    expect(store.messageById("old-30")?.text ?? "").not.toContain("words");
+    expect(store.messageById("old-40")).toBeNull();
+    expect(store.messageById("reply-1")).toBeNull();
+    // Nothing else moved.
+    expect(store.messages.size).toBeGreaterThanOrEqual(before - 4);
+    expect(store.messageById("old-2")?.text).toBe("words 2");
+    expect(store.messageById("old-150")?.text).toBe("words 150");
+    expect(store.problem).toBeNull();
+  }, 120_000);
+});
