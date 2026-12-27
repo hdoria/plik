@@ -25,8 +25,8 @@ class Reached implements Http {
   /** How many lines are open at this moment, answered or not, and the most there were. */
   open = 0
   most = 0
-  /** Whether a request about the line in sight is never answered. */
-  deaf = false
+  /** Whether what is asked on this line is never answered. */
+  deaf: (line: string) => boolean = () => false
   asked: { readonly line: string; readonly method: string; readonly params: Json }[] = []
   private down: { say: (text: string) => void; fall: () => void } | null = null
 
@@ -70,7 +70,7 @@ class Reached implements Http {
     const method = asked.url.includes('/rpc') ? (plain(at(obj(body), 'method')) ?? '') : 'viewing'
     if (this.now !== 'there') throw new Error('no way there')
     this.asked.push({ line, method, params: at(obj(body), 'params') ?? null })
-    if (this.deaf) await new Promise((_, reject) => { setTimeout(() => reject(new Error('timeout')), asked.timeout) })
+    if (this.deaf(line)) await new Promise((_, reject) => { setTimeout(() => reject(new Error('timeout')), asked.timeout) })
     if (method !== 'viewing') this.down?.say(`data: ${encodeJSON({ id: at(obj(body), 'id') ?? 0, result: this.answer(method) })}\n\n`)
     return { status: 204, text: '', bytes: new Uint8Array() }
   }
@@ -203,12 +203,12 @@ describe('back in the app with no connection', () => {
   test('with a line whose state did not come, it is asked for again on it', async () => {
     server.falls('refuses')
     server.now = 'there'
-    server.deaf = true
+    server.deaf = () => true
     await pass(20)
     server.beats()
     await pass(12) // the state asked for on the new line gave up
     expect([store.phase, server.times('snapshot')]).toEqual(['offline', 1])
-    server.deaf = false
+    server.deaf = () => false
     const tries = server.tries.length
     await away(1)
     await pass(0.1)
@@ -224,5 +224,17 @@ describe('back in the app with no connection', () => {
     await away(10)
     await pass(10)
     expect([server.tries.length, phases]).toEqual([tries, ['offline', 'signedOut']])
+  })
+
+  test('back several times in a row, a line that no longer answers is changed for one', async () => {
+    server.deaf = (line) => line === 'c1'
+    const tries = server.tries.length
+    await away(1)
+    await pass(1)
+    await away(1)
+    await pass(4.5) // both looks at the line gave up, each after 5 s
+    expect(store.phase).toBe('live')
+    await pass(20)
+    expect([server.tries.length, phases]).toEqual([tries + 1, ['connecting', 'live']])
   })
 })

@@ -120,7 +120,8 @@ public actor Link {
     /// The conversation this phone has open (or nil): the server keeps it read and its
     /// notifications quiet, as for its own page. False when the server didn't take it: it no longer
     /// has this line (410), or didn't answer in time. Coming back to the app, that is the sign to
-    /// open a new line now instead of waiting for the watchdog.
+    /// open a new line now instead of waiting for the watchdog. An answer about a line that ended
+    /// meanwhile is no such sign: another is on its way, or here.
     @discardableResult
     public func viewing(_ conversationId: String?, timeout: TimeInterval = 20) async -> Bool {
         guard let client, var c = URLComponents(string: "viewing") else { return false }
@@ -132,8 +133,8 @@ public actor Link {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONEncoder().encode(["conversationId": conversationId.map(JSON.string) ?? .null])
         req.timeoutInterval = timeout
-        guard let (_, response) = try? await session.data(for: req) else { return false }
-        return (response as? HTTPURLResponse)?.statusCode == 204
+        let answer = try? await session.data(for: req)
+        return (answer?.1 as? HTTPURLResponse)?.statusCode == 204 || self.client != client
     }
 
     public func stop() {

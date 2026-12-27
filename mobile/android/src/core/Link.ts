@@ -185,7 +185,8 @@ export class Link {
    * The conversation this phone has open (or null): the server keeps it read and its
    * notifications quiet, as for its own page. False when the server didn't take it: it no longer
    * has this line (410), or didn't answer in time (now: within 5 s). Coming back to the app, that
-   * is the sign to open a new line now instead of waiting for the watchdog.
+   * is the sign to open a new line now instead of waiting for the watchdog. An answer about a line
+   * that ended meanwhile is no such sign: another is on its way, or here.
    */
   async viewing(conversationId: string | null, now = false): Promise<boolean> {
     const client = this.client
@@ -200,9 +201,9 @@ export class Link {
         body,
         timeout: now ? 5_000 : 20_000,
       })
-      return r.status === 204
+      return r.status === 204 || this.client !== client
     } catch {
-      return false
+      return this.client !== client
     }
   }
 

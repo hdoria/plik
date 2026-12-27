@@ -524,6 +524,20 @@ struct ComesBackTests {
         await phone.leave()
     }
 
+    @Test("an answer about a line that was changed for another meanwhile is no sign to open one more")
+    func lateLook() async throws {
+        let phone = try await Phone { _ in Self.good }
+        try await until { await phone.link.quiet() < .infinity }
+        phone.server.disowns(2, after: 0.5)
+        #expect(await !phone.link.viewing("c1", timeout: 5))
+        let link = phone.link
+        let look = Task { await link.viewing("c1", timeout: 5) }
+        try await until { phone.server.asked.count == 2 }
+        await link.reconnect()
+        #expect(await look.value)
+        await phone.leave()
+    }
+
     @Test("with a line, the state is asked for on it, unless it is likely dead")
     func withALine() async throws {
         let phone = try await Phone { _ in Self.good }
