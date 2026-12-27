@@ -848,6 +848,70 @@ describe("an invite for one person that asks for the code sent to them", () => {
   });
 });
 
+describe("an invite that asks for a code no one can send now", () => {
+  const waiting = [
+    ["for several people", new Pairing.InviteInfo("Ana", null, "no-code")],
+    ["for one", new Pairing.InviteInfo("Ana", "Júlia", null, "no-code")],
+  ] as const;
+
+  it.each(waiting)(
+    "says so on opening, and asks for nothing: %s",
+    async (_, info) => {
+      const { after, desk, door } = start();
+      await after(desk.open(), info);
+      expect([
+        desk.step,
+        desk.over,
+        desk.owner,
+        desk.invited,
+        desk.codeTo,
+        desk.problem,
+        desk.busy,
+      ]).toStrictEqual(["no-code", true, "Ana", null, null, null, false]);
+      await desk.confirm();
+      await desk.sendCode("rui@example.com");
+      await desk.resend();
+      await desk.enter("123456");
+      await desk.join("Rui");
+      await desk.joinOne("Rui");
+      desk.change();
+      // Read once: the link opened again is another desk.
+      await desk.open();
+      expect([desk.step, door.asked]).toStrictEqual(["no-code", [["read"]]]);
+    }
+  );
+
+  it("is not one that is over, nor one that goes on", async () => {
+    const steps: unknown[] = [];
+    for (const info of [
+      several,
+      toAddress,
+      forOne,
+      new Pairing.InviteInfo("Ana", null, "stopped"),
+      new Pairing.InviteInfo("Ana", null, null, "stopped"),
+    ]) {
+      const { after, desk } = start();
+      steps.push([desk.step, desk.over]);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one desk at a time
+      await after(desk.open(), info);
+      steps.push([desk.step, desk.over]);
+    }
+    const reading = ["reading", false];
+    expect(steps).toStrictEqual([
+      reading,
+      ["email", false],
+      reading,
+      ["confirm", false],
+      reading,
+      ["one", false],
+      reading,
+      ["stopped", true],
+      reading,
+      ["stopped", true],
+    ]);
+  });
+});
+
 describe("leaving", () => {
   it("keeps a key that was on its way, and lets nothing else go", async () => {
     const { after, desk, door } = await atName();

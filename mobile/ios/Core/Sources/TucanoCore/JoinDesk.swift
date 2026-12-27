@@ -7,8 +7,9 @@ import Observation
 public final class JoinDesk: CustomReflectable {
     /// Where the person is. A link for several people asks for their email, the code sent to it, and a name when they
     /// are new. An invite made for an address says where the code goes instead of asking (`confirm`), and one that needs
-    /// no code asks only for a name (`one`). `stopped`: it lets no one in anymore.
-    public enum Step: Sendable { case reading, one, confirm, email, code, name, stopped }
+    /// no code asks only for a name (`one`). `noCode`: it asks for a code, and its server sends no email now. `stopped`:
+    /// it lets no one in anymore.
+    public enum Step: Sendable { case reading, one, confirm, email, code, name, noCode, stopped }
 
     /// What went wrong, for the screen to say.
     public enum Problem: Equatable, Sendable {
@@ -84,6 +85,9 @@ public final class JoinDesk: CustomReflectable {
 
     // The request's secret is in it: never in a log.
     public nonisolated var customMirror: Mirror { Mirror(self, children: [:]) }
+
+    /// Nothing is asked by this invite now: the screen says why, and is left.
+    public var over: Bool { step == .noCode || step == .stopped }
 
     /// Reads the invite, which spends nothing. Until the server says what it is, nothing is asked, and it may be read again.
     public func open() async {
@@ -165,7 +169,7 @@ public final class JoinDesk: CustomReflectable {
             case .wrong(let left) where left > 0: problem = .wrong(left: left)
             case .wrong: restart(.noTries)
             case .gone: restart(.late)
-            case .closed: stop()
+            case .closed: end(.stopped)
             case .moved: problem = .moved
             case .tooMany: problem = .tooMany
             case .unreachable: problem = .noAnswer
@@ -225,7 +229,10 @@ public final class JoinDesk: CustomReflectable {
         several = info.shared != nil
         switch (info.shared, info.own) {
         case (.stopped, _), (_, .stopped):
-            stop()
+            end(.stopped)
+            return
+        case (.noCode, _), (_, .noCode):
+            end(.noCode)
             return
         case (.open(let said), _): invited = said
         case (nil, .asks(let to, let said)):
@@ -262,7 +269,7 @@ public final class JoinDesk: CustomReflectable {
             self.next = step == .code ? nil : .code
             step = .code
         case .limited(let retryIn): problem = .limited(minutes: max(1, Int((retryIn / 60).rounded(.up))))
-        case .closed: stop()
+        case .closed: end(.stopped)
         case .badEmail: problem = .badEmail
         case .moved: problem = .moved
         case .noEmail: problem = .noEmail
@@ -279,10 +286,10 @@ public final class JoinDesk: CustomReflectable {
         problem = why
     }
 
-    private func stop() {
+    private func end(_ at: Step) {
         flow = nil
         invited = nil
-        step = .stopped
+        step = at
     }
 }
 

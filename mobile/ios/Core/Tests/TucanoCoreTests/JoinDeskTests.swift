@@ -597,6 +597,41 @@ struct JoinDeskTests {
         #expect(!door.asked.contains { $0.hasPrefix("member") })
     }
 
+    // One that asks for a code no one can send now.
+
+    @Test("no code can go: it is said on opening, and nothing is asked", arguments: [
+        Pairing.InviteInfo(owner: "Ana", shared: .noCode), Pairing.InviteInfo(owner: "Ana", name: "Júlia", own: .noCode),
+    ])
+    func noCode(_ info: Pairing.InviteInfo) async throws {
+        try await after(.read(.told(info))) { await desk.open() }
+        #expect(desk.step == .noCode && desk.over && desk.owner == "Ana" && desk.invited == nil && desk.codeTo == nil && desk.problem == nil && !desk.busy)
+        await desk.confirm()
+        await desk.sendCode("rui@example.com")
+        await desk.resend()
+        _ = await desk.enter("123456")
+        _ = await desk.join("Rui")
+        _ = await desk.joinOne("Rui")
+        desk.change()
+        // Read once: the link opened again is another desk.
+        await desk.open()
+        #expect(desk.step == .noCode && door.asked == ["read"])
+    }
+
+    @Test("an invite that ended is read once, and says no address", arguments: [
+        Pairing.InviteInfo(owner: "Ana", shared: .stopped), Pairing.InviteInfo(owner: "Ana", own: .stopped),
+    ])
+    func readOnce(_ info: Pairing.InviteInfo) async throws {
+        try await after(.read(.told(info))) { await desk.open() }
+        await desk.open()
+        #expect(desk.step == .stopped && desk.over && desk.codeTo == nil && door.asked == ["read"])
+    }
+
+    @Test("one that goes on is not over") func goesOn() async throws {
+        #expect(!desk.over)
+        try await atTheirCode()
+        #expect(!desk.over)
+    }
+
     @Test("left, its code isn't asked for") func ownLeft() async throws {
         try await atConfirm()
         desk.close()
@@ -679,6 +714,20 @@ struct JoinDoorTests {
         #expect(await server(200, #"{"owner":"Ana","by":"Ana","joinsAs":"You join as a Member.","role":"member","codeTo":"r•••@example.com"}"#).read()
             == .told(Pairing.InviteInfo(owner: "Ana", own: .asks(codeTo: "r•••@example.com", invited: invited))))
         for none in [#""""#, "7", "null"] { #expect(await server(200, #"{"owner":"Ana","role":"member","codeTo":\#(none)}"#).read() == .told(Pairing.InviteInfo(owner: "Ana"))) }
+        // It asks for a code, and the server sends no email now. One that is over, or that asks for none, waits for nothing.
+        let open = #""owner":"Ana","by":"Ana","joinsAs":"You join as a Member.","role":"member""#, codeTo = #""codeTo":"r•••@example.com""#
+        let waits: [(String, Pairing.InviteInfo)] = [
+            ("\(open),\"shared\":true", Pairing.InviteInfo(owner: "Ana", shared: .noCode)), ("\(open),\(codeTo)", Pairing.InviteInfo(owner: "Ana", own: .noCode)),
+            (#""owner":"Ana","shared":true"#, Pairing.InviteInfo(owner: "Ana", shared: .stopped)), (#""owner":"Ana""#, Pairing.InviteInfo(owner: "Ana", own: .stopped)),
+            (#""owner":"Ana","role":"member""#, Pairing.InviteInfo(owner: "Ana")),
+        ]
+        for (body, info) in waits { #expect(await server(200, "{\(body),\"noCode\":true}").read() == .told(info)) }
+        // A server that doesn't say it: the same as before.
+        for other in ["false", "null", #""true""#] {
+            #expect(await server(200, "{\(open),\(codeTo),\"noCode\":\(other)}").read()
+                == .told(Pairing.InviteInfo(owner: "Ana", own: .asks(codeTo: "r•••@example.com", invited: invited))))
+            #expect(await server(200, "{\(open),\"shared\":true,\"noCode\":\(other)}").read() == .told(Pairing.InviteInfo(owner: "Ana", shared: .open(invited))))
+        }
         // The page of a hotel's Wi-Fi, or of anything that isn't a Tucano.
         for body in ["<html>", "", "[]", "{}", #"{"ok":true}"#, #"{"owner":null,"role":"member"}"#, #"{"owner":7,"shared":true}"#] {
             #expect(await server(200, body).read() == .unreachable)

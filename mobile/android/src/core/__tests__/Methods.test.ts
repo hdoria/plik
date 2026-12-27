@@ -307,11 +307,11 @@ it('on the iPhone, a link the app may not read goes in a field', () => {
 /** What the iPhone's sheet of an invite asks of the core (JoinDesk). Android's is run (Join.test.ts). */
 const COMING_IN: Record<string, RegExp> = {
   'it opens by reading the invite, and leaving lets go of it': /\n {8}\.task \{ await desk\.open\(\) \}\n {8}\.onDisappear \{ desk\.close\(\) \}\n/,
-  'each step has its own fields': /switch desk\.step \{\s+case \.email: emailField\s+case \.code: codeField\s+case \.one, \.name: nameFields\s+case \.reading, \.confirm, \.stopped: EmptyView\(\)/,
+  'each step has its own fields': /switch desk\.step \{\s+case \.email: emailField\s+case \.code: codeField\s+case \.one, \.name: nameFields\s+case \.reading, \.confirm, \.noCode, \.stopped: EmptyView\(\)/,
   'an invite it could not read asks for nothing but to be read again':
     /case \.reading: desk\.problem == nil \? String\(localized: "Carregando…"\) : String\(localized: "Não deu pra conectar"\)[\s\S]*case \.reading where desk\.problem != nil: String\(localized: "Tentar de novo"\)[\s\S]*case \.reading: desk\.problem != nil\n[\s\S]*case \.reading: Task \{ await desk\.open\(\) \}/,
   'the button does what the step asks':
-    /case \.one: enter \{ await desk\.joinOne\(name\) \}\s+case \.confirm: Task \{ await desk\.confirm\(\) \}\s+case \.email: Task \{ await desk\.sendCode\(email\) \}\s+case \.code: enter \{ await desk\.enter\(code\) \}\s+case \.name: enter \{ await desk\.join\(name\) \}\s+case \.stopped: dismiss\(\)/,
+    /case \.one: enter \{ await desk\.joinOne\(name\) \}\s+case \.confirm: Task \{ await desk\.confirm\(\) \}\s+case \.email: Task \{ await desk\.sendCode\(email\) \}\s+case \.code: enter \{ await desk\.enter\(code\) \}\s+case \.name: enter \{ await desk\.join\(name\) \}\s+case \.noCode, \.stopped: dismiss\(\)/,
   'nothing goes while something is on its way': /Button\(action: go\) \{(?:(?!\n {16}\}\n)[\s\S])*\n {16}\}\n\s+\.buttonStyle\(\.big\)\n\s+\.disabled\(desk\.busy \|\| !ready\)/,
   'a key is kept, and only who just joined goes through the steps of someone new':
     /guard let came = await coming\(\) else \{ return \}\s+let s = servers\.keep\(origin: pairing\.origin, key: came\.key\)\s+if came\.joined \{ OnboardingMemo\.joined\(s, about: about\) \}\s+dismiss\(\)\s+joined\(s\)/,
@@ -321,6 +321,8 @@ const COMING_IN: Record<string, RegExp> = {
     /case \.confirm: "\\\(String\(localized: "Vamos enviar um código para \\\(desk\.codeTo \?\? ""\) e confirmar que é você\."\)\) \\\(Self\.notYours\)"[\s\S]*case \.code: desk\.codeTo == nil \? sent : "\\\(sent\) \\\(Self\.notYours\)"/,
   'an invite that is over says it as what it was, a link for several people or an invite for one':
     /case \.stopped:\s+desk\.several \? String\(localized: "O link venceu[^\n]*\n\s+: String\(localized: "Ele já foi usado, /,
+  'an invite whose code can not go says so, whose it is stays out, and there is only a way out':
+    /if !desk\.over \{\s+Text\("Seu acesso é só seu\.[\s\S]*var heading: [\s\S]*case \.noCode: String\(localized: "Este convite não pode ser aceito agora"\)[\s\S]*var detail: [\s\S]*case \.noCode: String\(localized: "Ele pede um código por e-mail, e este servidor não está enviando e-mail\. Peça outro convite a quem te chamou\."\)[\s\S]*var button: [\s\S]*case \.noCode, \.stopped: String\(localized: "Fechar"\)[\s\S]*var ready: [\s\S]*case \.confirm, \.noCode, \.stopped: true[\s\S]*let by = desk\.over \? nil : desk\.invited\.map/,
   'the code goes from the screen once its step is over': /\n {8}\.onChange\(of: desk\.step\) \{\s+if desk\.step != \.code \{ code = "" \}/,
   'the field of the next step is gone to when that step comes, and at no other time':
     /\n {8}\.onChange\(of: desk\.step\) \{(?:(?!\n {8}\}\n)[\s\S])*switch desk\.next \{\s+case \.email: focus = \.email\s+case \.code: focus = \.code\s+case \.name: focus = \.name\s+case nil: break\s+\}\n {8}\}\n(?![\s\S]*focus = \.)/,
