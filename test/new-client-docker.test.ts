@@ -108,7 +108,9 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
       serverKey: await docker('exec', `popos-${slug}-server-1`, 'sha256sum', '/state/server.key'),
       registryFile: await docker('exec', `popos-${slug}-server-1`, 'sh', '-c', 'cat /revocations/*.jsonl | sha256sum'),
       people: await sql(slug, 'SELECT id, name, role FROM people ORDER BY id'),
-      conversations: await sql(slug, 'SELECT id, name FROM conversations ORDER BY id')
+      conversations: await sql(slug, 'SELECT id, name FROM conversations ORDER BY id'),
+      // The team that waits for the owner: a restart, another container or another version leaves it there.
+      readyTeam: await docker('exec', `popos-${slug}-server-1`, 'sh', '-c', 'cd /state && find . -name "ready-team.txt*" -exec sha256sum {} +')
     }
   }
   const containers = (slug: string): Promise<string> => docker('inspect', '--format', '{{.Id}} {{.State.StartedAt}}', `popos-${slug}-server-1`, `popos-${slug}-database-1`)
@@ -233,8 +235,24 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
   }, 900_000)
 
   it('installs a second company beside it and activates its owner later', async () => {
-    const first = await newClient(install(beta, '--image', image))
+    const team = join(base, 'team.json')
+    const work = { effort: 'medium', instructions: `Never said ${tag}`, look: { color: 'teal' }, role: 'Support' }
+    const agents = [{ ...work, handle: 'lia', name: 'Lia' }, { ...work, handle: 'teo', name: 'Teo' }]
+    writeFileSync(team, JSON.stringify({ agents, format: 'popos-agents', skills: [], version: 1 }))
+    const first = await newClient(install(beta, '--image', image, '--agents', team))
     expect(first.out).toContain('Nobody is in it yet')
+    expect(first.out).toContain('The agents file waits for the owner: 2 agents, 0 skills, 0 channels, 0 routines')
+    expect(first.out).not.toContain(`Never said ${tag}`)
+    const server = `popos-${beta}-server-1`
+    // Only the server's user reads it, and no agent is here before the owner confirms.
+    await expect(docker('exec', server, 'stat', '-c', '%a', '/state/ready-team.txt')).resolves.toBe('600')
+    await docker('exec', server, 'test', '-O', '/state/ready-team.txt')
+    await expect(sql(beta, 'SELECT count(*) FROM agents')).resolves.toBe('0')
+    // The server reads what new-client does not, and one it refuses leaves the other there.
+    const bad = `echo '{"format":"popos-agents","version":1,"agents":[{"name":"X"}],"skills":[]}' | node out/main/server.js agents`
+    await expect(docker('exec', server, 'sh', '-c', bad)).rejects.toThrow('The agents file was not kept: Agent 1 in the file')
+    const { readyTeam } = await identity(beta)
+    expect(readyTeam).toContain(hash(readFileSync(team)))
     expect(first.code, shown(first.out)).toBe(0)
     // As an activation killed between writing the key and its commit leaves it.
     await docker('exec', `popos-${beta}-server-1`, 'sh', '-c', 'echo unused > /state/owner.key')

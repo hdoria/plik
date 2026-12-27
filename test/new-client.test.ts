@@ -28,7 +28,7 @@ describe('what new-client accepts', () => {
 
   it('reads the command line, and says how to use it when it is wrong', () => {
     expect(parseOptions(['acme', '--domain', 'chat.acme.com', '--brand', '/b', '--dry-run'])).toMatchObject({ slug: 'acme', domain: 'chat.acme.com', brand: '/b', dryRun: true, build: false })
-    for (const argv of [[], ['a', 'b'], ['acme', '--force'], ['acme', '--tls', 'off'], ['acme', '--image', 'x', '--build'], ['acme', '--image', '--privileged'], ['acme', '--owner', ' ']]) expect(() => parseOptions(argv), argv.join(' ')).toThrow(UsageError)
+    for (const argv of [[], ['a', 'b'], ['acme', '--force'], ['acme', '--tls', 'off'], ['acme', '--image', 'x', '--build'], ['acme', '--image', '--privileged'], ['acme', '--owner', ' '], ['acme', '--agents', '']]) expect(() => parseOptions(argv), argv.join(' ')).toThrow(UsageError)
   })
 
   it('takes a port, or one on an address', () => {
@@ -145,6 +145,8 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
   let people = 0
   let owners = 0
   let keyLeft = false
+  // What the server says of the agents file, or why it takes none.
+  let team: string | Error = ''
   // The call that fails, as if the run had been stopped there.
   let stopAt = Infinity
 
@@ -217,6 +219,12 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
         running.add(service)
       }
     }
+    if (line.endsWith('/server.js agents')) {
+      if (typeof team !== 'string') {
+        throw team
+      }
+      return team
+    }
     if (line.includes(' owner ')) {
       if (keyLeft) throw new Error('owner.key already exists')
       people = owners = 1
@@ -263,6 +271,7 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     served = []
     people = owners = 0
     keyLeft = false
+    team = 'The agents file waits for the owner: 2 agents'
     stopAt = Infinity
     // Nothing listens on port 1, so HTTPS is never there and no other server of this machine is asked.
     mkdirSync(join(root, '_proxy'), { recursive: true })
@@ -322,6 +331,80 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     for (const secret of [identity.appPassword, identity.migrationPassword, password]) expect(visible.includes(secret)).toBe(false)
     // The roles get theirs through standard input.
     expect(calls.filter((c) => c.input.includes(identity.appPassword))).toHaveLength(1)
+  })
+
+  describe('with an agents file for the owner', () => {
+    const SECRET = 'Sell the blue boat first'
+    const TEAM = JSON.stringify({ format: 'popos-agents', version: 2, agents: [{ name: 'Lia', instructions: SECRET }], skills: [] })
+    let file = ''
+    const failed = async (...more: string[]): Promise<string> => {
+      try {
+        await install('--agents', file, ...more)
+        return 'it did not fail'
+      } catch (error) {
+        return String(error)
+      }
+    }
+    beforeEach(() => {
+      file = join(base, 'team.json')
+      writeFileSync(file, TEAM)
+    })
+
+    it('says on a dry run that it will be used, and writes and starts nothing', async () => {
+      const before = tree()
+      await expect(install('--agents', file, '--dry-run')).resolves.toBeTruthy()
+      expect(said.join('\n')).toContain(`agents      from ${file}`)
+      expect(said.join('\n')).not.toContain(SECRET)
+      expect(tree()).toStrictEqual(before)
+      expect(changes()).toStrictEqual([])
+    })
+
+    it('leaves it before there is an owner, through standard input, and repeats nothing of it', async () => {
+      await install('--agents', file, '--owner', 'Ana Ficticia')
+      const left = calls.filter((c) => c.args.at(-1) === 'agents')
+      expect(left.map((c) => c.input)).toStrictEqual([TEAM])
+      expect(left[0]?.args.slice(-6)).toStrictEqual(['exec', '-T', 'server', 'node', 'out/main/server.js', 'agents'])
+      const lines = calls.map((c) => c.args.join(' '))
+      const at = (what: string): number => lines.findIndex((line) => line.includes(what))
+      expect(at('server.js agents')).toBeGreaterThan(at('--wait-timeout 180 server'))
+      expect(at('server.js agents')).toBeLessThan(at('server.js owner'))
+      expect(said).toContain('The agents file waits for the owner: 2 agents')
+      expect([...said, ...lines, readFileSync(layoutOf(checkRoot(root), 'acme').settings, 'utf-8')].join('\n')).not.toContain(SECRET)
+      // Run again without it, nothing is left.
+      calls = []
+      await install()
+      expect(calls.filter((c) => c.args.at(-1) === 'agents')).toStrictEqual([])
+    })
+
+    it.each([
+      ['is not there', () => { rmSync(file) }, 'There is no agents file at'],
+      ['is a folder', () => { rmSync(file); mkdirSync(file) }, 'There is no agents file at'],
+      ['is too long', () => { writeFileSync(file, 'a'.repeat(4_000_001)) }, 'too much text'],
+      ['is not text', () => { writeFileSync(file, Buffer.from([0x7b, 0xff])) }, "isn't an agents file"],
+      ['is something else', () => { writeFileSync(file, JSON.stringify({ private: SECRET })) }, "isn't an agents file"],
+      ['was cut short', () => { writeFileSync(file, TEAM.slice(0, -5)) }, 'cut short or damaged'],
+      ['is of a newer version', () => { writeFileSync(file, TEAM.replace('"version":2', '"version":3')) }, 'comes from a newer version'],
+      ['has no agent', () => { writeFileSync(file, JSON.stringify({ format: 'popos-agents', version: 1, agents: [], skills: [] })) }, 'there are no agents in it']
+    ])('refuses one that %s before writing anything, on a dry run too', async (_, spoil, why) => {
+      const before = tree()
+      spoil()
+      for (const refused of [await failed(), await failed('--dry-run')]) {
+        expect(refused).toContain(why)
+        expect(refused).toContain(file)
+        expect(refused).not.toContain(SECRET)
+      }
+      expect(tree()).toStrictEqual(before)
+      expect(changes()).toStrictEqual([])
+    })
+
+    it('finishes the installation when the server takes none, and says so last', async () => {
+      team = new Error('docker compose exec failed: The agents file was not kept: Agent 1 in the file cannot come in')
+      await expect(install('--agents', file, '--owner', 'Ana Ficticia')).resolves.toBeFalsy()
+      expect(said.join('\n')).toContain('Owner activated: Ana Ficticia')
+      expect(said.at(-2)).toContain('Agent 1 in the file cannot come in')
+      expect(said.at(-1)).toContain('npm run update -- acme')
+      expect(said.at(-1)).toContain(root)
+    })
   })
 
   it('finishes a run cut short at any step, with the same secrets and volumes', async () => {
