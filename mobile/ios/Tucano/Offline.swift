@@ -13,6 +13,7 @@ final class Offline {
     }
     static func erase(_ id: UUID) {
         try? FileManager.default.removeItem(at: path(id))
+        ReadingPlaces.erase(id.uuidString)
         ExportFile.erase()
         UserDefaults.standard.removeObject(forKey: "backup-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: "drafts-" + id.uuidString)
@@ -110,6 +111,13 @@ final class Offline {
         (try? JSONDecoder().decode([String].self, from: Data(contentsOf: folder.appending(path: "muted")))) ?? []
     }
     func saveMuted(_ ids: [String]) throws { try write(JSONEncoder().encode(ids), "muted") }
+    /// Where the person stopped reading, as it was written: ReadingPlaces reads it.
+    func places() -> Data? { try? Data(contentsOf: folder.appending(path: "places")) }
+    /// When they can't be written, the ones from before go: what the person lost since would still be in them.
+    func savePlaces(_ kept: Data?) {
+        if let kept, (try? write(kept, "places")) != nil { return }
+        try? FileManager.default.removeItem(at: folder.appending(path: "places"))
+    }
     func recent() -> Snapshot? {
         try? JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: folder.appending(path: "recent")))
     }

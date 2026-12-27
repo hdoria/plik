@@ -26,6 +26,8 @@ final class Store: PreferenceKeeper {
     enum Phase: Equatable { case connecting, live, offline, signedOut }
 
     let offline: Offline
+    /// Where this person stopped reading each conversation. The lists on screen keep it, and go back to it.
+    let places: ReadingPlaces
     @ObservationIgnored var flushingQueue = false
     @ObservationIgnored var stopped = false
     let server: Server
@@ -37,6 +39,7 @@ final class Store: PreferenceKeeper {
             if phase == .signedOut {
                 Offline.erase(server.id)
                 offline.reset()
+                places.left()
                 chatPins = []
                 favorites = []
                 muted = []
@@ -172,9 +175,11 @@ final class Store: PreferenceKeeper {
         favorites = local.favorites()
         muted = local.muted()
         self.server = server
+        let recent = local.recent()
+        places = ReadingPlaces(server: server.id.uuidString, kept: local.places(), person: recent?.you) { local.savePlaces($0) }
         link = Link(origin: server.origin, token: token, pin: server.pin)
         drafts = UserDefaults.standard.dictionary(forKey: draftsKey) as? [String: String] ?? [:]
-        if let cached = offline.recent() {
+        if let cached = recent {
             agents = cached.agents
             conversations = cached.conversations
             people = cached.people
@@ -376,6 +381,7 @@ final class Store: PreferenceKeeper {
                 clearPhone(id, Set(before.messages.values.filter { $0.conversationId == id }.map(\.id)))
             }
             offline.keepDrafts(of: here)
+            places.opened(snap.you, here)
             let tag = server.id.uuidString
             Task { await PushCenter.leave(server: tag) { !here.contains($0) } }
             if accessMeanwhile != nil, !agentAccess.manage { stopManaging() }
@@ -567,6 +573,7 @@ final class Store: PreferenceKeeper {
         for key in typed { drafts[key] = nil }
         if !typed.isEmpty { UserDefaults.standard.set(drafts, forKey: draftsKey) }
         offline.leave(id, drafts: typed + [id + "|"] + messages.map { id + "|" + $0 })
+        places.forget(id)
     }
 
     /// This person lost it, and it hasn't come back.
@@ -802,18 +809,35 @@ final class Store: PreferenceKeeper {
     /// Earlier messages of a conversation, from the server, before what's here. False when there are none.
     @discardableResult
     func loadOlder(_ conversationId: String, through: String? = nil) async -> Bool {
-        guard let asked = history.older(conversationId) else { return false }
+        await askOlder(conversationId, through: through) == .came
+    }
+
+    /// Whether the server answered with the messages back to this one, or had none left to bring. With no answer, what is further back is not known.
+    func loadBackTo(_ conversationId: String, through: String) async -> Bool {
+        var end = await askOlder(conversationId, through: through)
+        // The whole state came first, and the page was from before it: only that, and it may be asked again.
+        for _ in 0..<2 where end == .stale { end = await askOlder(conversationId, through: through) }
+        return end == .came || end == .nothing
+    }
+
+    /// `stale`: the page doesn't count any more, for a whole state came meanwhile.
+    private enum Older { case came, nothing, stale, lost }
+
+    private func askOlder(_ conversationId: String, through: String?) async -> Older {
+        guard let asked = history.older(conversationId) else { return .nothing }
+        var gone: Older { stopped || phase == .signedOut || history.gone(conversationId) ? .lost : .stale }
         do {
             let answer = try await link.call(.olderMessages(conversationId, before: asked.before, through: through))
-            guard history.counts(asked) else { return false }
+            guard history.counts(asked) else { return gone }
             guard case .object(let o)? = answer, let page = try o["messages"]?.decode([Message].self) else { throw URLError(.cannotParseResponse) }
             let since: Double? = if case .number(let at)? = o["since"] { at } else { nil }
             try history.join(asked, page, since: since)
             revision += 1
-            return !page.isEmpty
+            return page.isEmpty ? .nothing : .came
         } catch {
-            if history.counts(asked) { problem = String(localized: "Não consegui trazer as mensagens anteriores.") }
-            return false
+            guard history.counts(asked) else { return gone }
+            problem = String(localized: "Não consegui trazer as mensagens anteriores.")
+            return .lost
         }
     }
 
@@ -1225,6 +1249,18 @@ final class Store: PreferenceKeeper {
         else { problem = String(localized: "Mensagem indisponível. Atualize a conversa.") }
     }
     func go(_ r: Route) { route = r }
+
+    /// The list a notice is about: one on screen already goes to its end. `times` tells the same one, tapped again.
+    struct Latest: Equatable {
+        let name: String
+        let times: Int
+    }
+    private(set) var latest: Latest?
+    /// Before a notice opens its conversation, or its thread: it opens at its end, and one on screen already goes there.
+    func openForNotice(_ conversationId: String, thread: String?) {
+        places.notice(conversationId, thread: thread)
+        latest = Latest(name: ReadingPlaces.name(conversationId, thread: thread), times: (latest?.times ?? 0) + 1)
+    }
 
     /// What an agent showed with a message.
     func artifacts(of messageId: String) -> [Artifact] { artifacts.filter { $0.messageId == messageId } }

@@ -22,6 +22,10 @@ vi.mock('../../app/Offline', () => ({
     muted() {
       return []
     }
+    places() {
+      return null
+    }
+    savePlaces() {}
     recent() {
       return null
     }

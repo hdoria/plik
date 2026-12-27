@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
+import { type Place, placeName } from '../../core/ReadingPlaces'
 import { Incoming } from '../../core/Wire'
 import { Notifications } from '../Notifications'
-import { Offline } from '../Offline'
+import { Offline, eraseOffline } from '../Offline'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 import phoneStorage, { disk, notifications, storage } from './phone'
@@ -651,5 +652,166 @@ describe("a thread's summary from before people came in", () => {
     expect(said('early')).toBe('Said before')
     await news({ type: 'invites', summaryFloor: 20 })
     expect(said('early')).toBeNull()
+  })
+})
+
+// The rules are the core's (ReadingPlaces.test.ts, ReturnPlace.test.ts). Here, that this phone asks them, and when.
+describe('where this person stopped reading', () => {
+  const chat = placeName('c', null)
+  const thread = placeName('c', 'c1')
+  const other = placeName('d', null)
+  const at = (id: string): Place => ({ at: 11, id, next: 'later', offset: -20 })
+  const leave = (name: string, id: string): void => store.places.keep(store.places.visit(name), at(id))
+  const file = (server: string): string | undefined => [...disk].find(([path]) => path.endsWith(`/${server}/places.json`))?.[1]
+  const again = async (server = phone): Promise<void> => {
+    store.close()
+    store = new Store(server, 'test')
+    store.start()
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+  }
+
+  beforeEach(() => {
+    leave(chat, 'c1')
+    leave(thread, 'c2')
+    leave(other, 'd1')
+  })
+
+  test('is there after the app closes, also before the server answers, and has nothing of what was said', async () => {
+    store.close()
+    store = new Store(phone, 'test')
+    expect(store.places.of(chat)).toEqual(at('c1'))
+    store.start()
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect([store.places.of(thread), store.places.of(other)]).toEqual([at('c2'), at('d1')])
+    expect(file('s')).not.toContain('words of')
+  })
+
+  test('goes from the phone when it is signed out, and nothing is written after', async () => {
+    const still = store.places.visit(chat)
+    store.phase = 'signedOut'
+    expect([written().includes('chat/'), store.places.of(chat)]).toEqual([false, null])
+    store.places.keep(still, at('c1'))
+    leave(other, 'd1')
+    await settled()
+    expect(file('s')).toBeUndefined()
+    await again()
+    expect([store.places.of(chat), store.places.of(other)]).toEqual([null, null])
+  })
+
+  test('is not put back by a list left open on a server that was removed from the phone', () => {
+    const still = store.places.visit(chat)
+    eraseOffline('s')
+    store.places.keep(still, at('c1'))
+    store.places.forget('d')
+    expect(file('s')).toBeUndefined()
+  })
+
+  test('does not come back with the messages that were on their way when the phone was signed out', async () => {
+    const answers = held('olderMessages')
+    const read = store.loadBackTo('c', 'c0')
+    await settled()
+    store.phase = 'signedOut'
+    answers[0]!({ messages: [message('c0', 'c', 5)], since: 0 })
+    expect([await read, texts(), file('s'), store.problem]).toEqual([false, [], undefined, null])
+  })
+
+  test('is nothing to another person on the same phone, who leaves none of it there', async () => {
+    state = { ...state, you: 'p' }
+    await again()
+    expect([store.places.of(chat), store.places.of(other)]).toEqual([null, null])
+    expect(file('s')).toBeUndefined()
+    leave(chat, 'c2')
+    state = { ...state, you: 'me' }
+    await again()
+    expect(store.places.of(chat)).toBeNull()
+  })
+
+  test('is apart for each server, and one that goes takes only its own', async () => {
+    const elsewhere = { ...phone, id: 't' } as Server
+    await again(elsewhere)
+    expect(store.places.of(chat)).toBeNull()
+    leave(chat, 'c2')
+    store.phase = 'signedOut'
+    expect([file('t'), file('s')]).toEqual([undefined, expect.stringContaining('chat/c')])
+    await again()
+    expect(store.places.of(chat)).toEqual(at('c1'))
+  })
+
+  test('goes with the conversation, and only that one', async () => {
+    const still = store.places.visit(chat)
+    await news({ type: 'conversation_removed', id: 'c' })
+    store.places.keep(still, at('c1'))
+    expect([store.places.of(chat), store.places.of(thread), store.places.of(other)]).toEqual([null, null, at('d1')])
+    expect(file('s')).not.toContain('/c')
+  })
+
+  test('goes with a conversation lost while the app was closed', async () => {
+    state = { ...state, conversations: [channel('d')], messages: [message('d1', 'd', 13)], artifacts: [] }
+    await again()
+    expect(file('s')).not.toContain('/c')
+    expect(store.places.of(other)).toEqual(at('d1'))
+  })
+
+  test('leaves no old copy when the new one cannot be written', async () => {
+    const write = vi.spyOn(Offline.prototype as unknown as { write(name: string): void }, 'write').mockImplementation(() => { throw new Error('disk full') })
+    store.places.forget('c')
+    write.mockRestore()
+    expect(file('s')).toBeUndefined()
+  })
+
+  test('gives way to a notice, which tells the list on screen', () => {
+    store.openForNotice('c', 'c1')
+    expect([store.places.of(chat), store.places.of(thread), store.places.of(other)]).toEqual([null, null, at('d1')])
+    const first = store.latest
+    expect(first).toEqual({ name: thread })
+    // The same notice twice is asked for twice.
+    store.openForNotice('c', 'c1')
+    expect(store.latest).not.toBe(first)
+  })
+})
+
+describe('the messages back to the one where the person stopped', () => {
+  const page = { messages: [message('c0', 'c', 5)], since: 4 }
+
+  test('are asked for by its id, and an answer without it is an answer', async () => {
+    pages.c = page
+    expect(await store.loadBackTo('c', 'gone')).toBe(true)
+    expect(asked('olderMessages')).toEqual([{ conversationId: 'c', before: 10, through: 'gone' }])
+    pages.c = { messages: [], since: 0 }
+    expect(await store.loadBackTo('c', 'gone')).toBe(true)
+    // There is nothing further back to ask for.
+    calls = []
+    expect([await store.loadBackTo('c', 'gone'), asked('olderMessages')]).toEqual([true, []])
+  })
+
+  test('that do not come say nothing of whether it is there', async () => {
+    const others = line.call
+    for (const failure of [new Error('the line fell'), new Error('server failed')]) {
+      line.call = (method, params) => (method === 'olderMessages' ? Promise.reject(failure) : others(method, params))
+      expect(await store.loadBackTo('c', 'c0')).toBe(false)
+    }
+    line.call = (method, params) => (method === 'olderMessages' ? { messages: 'no' } : others(method, params))
+    expect(await store.loadBackTo('c', 'c0')).toBe(false)
+  })
+
+  test('are asked for again when a new whole state came meanwhile, and not for ever', async () => {
+    const answers = held('olderMessages')
+    const read = store.loadBackTo('c', 'c0')
+    await settled()
+    await store.reload()
+    answers[0]!(page)
+    await settled()
+    answers[1]!(page)
+    expect([await read, store.messageById('c0')?.id]).toEqual([true, 'c0'])
+    pages.c = page
+    const never = store.loadBackTo('d', 'd0')
+    for (let i = 2; i < 5; i++) {
+      await settled()
+      await store.reload()
+      answers[i]!(page)
+    }
+    expect([await never, answers.length]).toEqual([false, 5])
   })
 })

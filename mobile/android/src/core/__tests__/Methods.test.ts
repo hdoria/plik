@@ -624,6 +624,55 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /func run\(_ r: Routine\) async \{\s+await asking\.run\(r\.id\) \{ await perform\(\.runRoutine\(r\.id\), failed: String\(localized: "Não consegui rodar a rotina\."\)\) \}\s+\}/],
     ['Screens.swift', /\n( *)if store\.runs\(r\) \{\n\s+Button\("Rodar agora"[^\n]*store\.run\(r\)[^\n]*\n\1\}/],
   ],
+  // What is kept and which message opens are the Core's to say (ReadingPlacesTests.swift, ReturnPlaceTests.swift); on Android the
+  // Store has these in Leaving.test.ts, the notice in Notices.test.ts and the list in ReadingPlace.test.ts.
+  'where the person stopped reading goes with who signed out, and with a conversation they lost': [
+    ['Store.swift', /if phase == \.signedOut \{\s+Offline\.erase\(server\.id\)(?:(?!\n {12}\}\n)[\s\S])*\n {16}places\.left\(\)\n/],
+    ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}ReadingPlaces\.erase\(id\.uuidString\)\n/],
+    ['Offline.swift', /func savePlaces\(_ kept: Data\?\) \{\n {8}if let kept, \(try\? write\(kept, "places"\)\) != nil \{ return \}\n {8}try\? FileManager\.default\.removeItem\(at: folder\.appending\(path: "places"\)\)\n/],
+    ['Store.swift', /\n {8}places = ReadingPlaces\(server: server\.id\.uuidString, kept: local\.places\(\), person: recent\?\.you\) \{ local\.savePlaces\(\$0\) \}\n/],
+    ['Store.swift', /\n {12}offline\.keepDrafts\(of: here\)\n {12}places\.opened\(snap\.you, here\)\n/],
+    ['Store.swift', /\n {8}offline\.leave\(id, drafts: [^\n]*\n {8}places\.forget\(id\)\n/],
+  ],
+  'where the person stopped reading is kept as they leave the list, its tab or the app, and only by the visit that read it': [
+    ['Chat.swift', /\.onAppear \{ if reading\.visit == nil \{ reading\.visit = store\.places\.visit\(name\) \} \}\n/],
+    ['Chat.swift', /\.onDisappear \{ if tabShown \{ remember\(\) \} \}\n/],
+    ['Chat.swift', /\.onChange\(of: tabShown\) \{ if !tabShown \{ remember\(\) \} \}\n/],
+    ['Chat.swift', /\.onChange\(of: scene\) \{ if scene == \.background, tabShown \{ remember\(\) \} \}\n/],
+    ['Chat.swift', /func remember\(\) \{\n {8}guard reading\.back\.there, let visit = reading\.visit else \{ return \}\n(?:(?!\n {4}\}\n)[\s\S])*ReadingSpot\(rows, in: reading\.view, atEnd: atBottom\) \{ store\.places\.keep\(visit, spot\) \}/],
+  ],
+  'the messages back to where the person stopped are asked for again only when nothing was said of them': [
+    ['Store.swift', /func loadBackTo\([^\n]*\n {8}var end = await askOlder\(conversationId, through: through\)\n[^\n]*\n {8}for _ in 0\.\.<2 where end == \.stale \{ end = await askOlder\(conversationId, through: through\) \}\n {8}return end == \.came \|\| end == \.nothing\n/],
+    ['Store.swift', /var gone: Older \{ stopped \|\| phase == \.signedOut \|\| history\.gone\(conversationId\) \? \.lost : \.stale \}/],
+    ['Store.swift', /problem = String\(localized: "Não consegui trazer as mensagens anteriores\."\)\n {12}return \.lost\n/],
+    ['Chat.swift', /if await store\.loadBackTo\(conversationId, through: through\) \{ reading\.back\.answered\(through\) \}/],
+    ['Chat.swift', /\.onChange\(of: Ask\(through: reading\.back\.through, live: store\.phase == \.live\), initial: true\) \{ _, ask in lookBack\(ask\) \}/],
+  ],
+  'a notice, a search, a finger and the way to the end all come before where the person stopped': [
+    ['Root.swift', /store\.openForNotice\(c, thread: o\.thread\)\n {12}paths\[1\] = \[\.chat\(c\)\]\n/],
+    ['Root.swift', /paths\[1\]\.append\(\.thread\(c, thread\)\) \}\n {16}else \{ store\.openForNotice\(c, thread: nil\) \}\n/],
+    ['Store.swift', /func openForNotice\([^\n]*\n {8}places\.notice\(conversationId, thread: thread\)\n {8}latest = Latest\([^\n]*times: \(latest\?\.times \?\? 0\) \+ 1\)\n/],
+    ['Chat.swift', /\.onChange\(of: store\.latest\) \{ _, latest in\n {16}guard latest\?\.name == name else \{ return \}\n {16}reading\.visit = store\.places\.visit\(name\)\n {16}goToEnd\(proxy, animated: false\)\n/],
+    ['Chat.swift', /let saved = focused \? nil : store\.places\.of\(/],
+    ['Chat.swift', /let id = store\.focusMessage, let i = [^\n]*\n {16}reading\.back\.stop\(\)\n/],
+    ['Chat.swift', /\.modifier\(HandScroll \{\n {16}reading\.back\.stop\(\)\n {16}reading\.focus = nil\n {12}\}\)/],
+    ['Chat.swift', /onScrollPhaseChange \{ _, phase in if phase == \.interacting \{ heard\(\) \} \}/],
+    ['Chat.swift', /func goToEnd\([^\n]*\n {8}reading\.back\.stop\(\)\n {8}reading\.focus = nil\n {8}atBottom = true\n/],
+  ],
+  // The rows a search brings grow the list under it: taken for someone at the end, the person was pulled there.
+  'the message a search found stays in the middle while the rows around it are laid out': [
+    ['Chat.swift', /if m\.id == reading\.focus \{ DispatchQueue\.main\.async \{ center\(proxy\) \} \}/],
+    ['Chat.swift', /atBottom = false\n {16}highlight = id\n {16}reading\.focus = id\n/],
+    ['Chat.swift', /let end = view\.atEnd && !reading\.back\.looking && reading\.focus == nil\n/],
+    ['Chat.swift', /func center\([^\n]*\n {8}if let id = reading\.focus \{ proxy\.scrollTo\(id, anchor: \.center\) \}\n/],
+  ],
+  'a new message takes only who is at the end there, and a button leads the others to it': [
+    ['Chat.swift', /if Returning\.newTakesToEnd\(atEnd: atBottom, live: was\.live, mine: store\.isMine\(last\.author\)\) \{ goToEnd\(proxy, animated: true\) \}/],
+    ['Chat.swift', /Returning\.rows\(all, asked: shown, backTo: \[goal\?\.id, atBottom \? nil : reading\.drawn\.first\?\.id\]\)/],
+    ['Chat.swift', /let away = view\.far && !atBottom\n/],
+    ['Chat.swift', /if far && placed \{ endButton\(proxy\) \}/],
+    ['Chat.swift', /Button \{ goToEnd\(proxy, animated: true\) \} label: \{(?:(?!\n {4}\}\n)[\s\S])*\.accessibilityLabel\("Ir para o fim da conversa"\)/],
+  ],
   // One at a time for each is the Core's to say (Turns, ProposalsTests.swift).
   'a routine asked to run is off until the answer comes, and only that one': [
     ['Store.swift', /func isAsking\(_ r: Routine\) -> Bool \{ asking\.has\(r\.id\) \}/],
