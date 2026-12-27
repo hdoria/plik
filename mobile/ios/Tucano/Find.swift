@@ -15,6 +15,7 @@ struct FindResults: View {
         let documents = store.waitingDocuments.filter { ($0.doc.name + " " + ($0.doc.summary ?? "")).localizedCaseInsensitiveContains(query) }
         let agents = store.team.filter { ($0.name + " " + $0.role + " " + $0.handle).localizedCaseInsensitiveContains(query) }
         let routines = !store.has(.routines) ? [] : store.routines.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        let shown = store.found(hits)
         LazyVStack(alignment: .leading, spacing: 14) {
             if looking { ProgressView().frame(maxWidth: .infinity) }
             if missing {
@@ -27,10 +28,10 @@ struct FindResults: View {
                 store.page = URL(string: f.path, relativeTo: store.server.origin.appendingPathComponent(""))?.absoluteURL
             } }
             ForEach(wiki.prefix(6)) { hit in result(hit.title, hit.snippet, "book") { store.go(.wiki(hit.title)) } }
-            ForEach(hits) { hit in result(hit.location + " · " + hit.author, hit.snippet, "bubble.left") {
+            ForEach(shown) { hit in result(hit.location + " · " + hit.author, hit.snippet, "bubble.left") {
                 Task { await store.openHit(hit) }
             } }
-            if !looking && !missing && hits.isEmpty && wiki.isEmpty && documents.isEmpty && files.isEmpty && agents.isEmpty && routines.isEmpty {
+            if !looking && !missing && shown.isEmpty && wiki.isEmpty && documents.isEmpty && files.isEmpty && agents.isEmpty && routines.isEmpty {
                 Text("Nenhum outro resultado.").foregroundStyle(Theme.text2)
             }
         }.padding(.vertical,14)

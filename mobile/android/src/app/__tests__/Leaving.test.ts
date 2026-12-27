@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { beforeEach, describe, expect, type MockInstance, test, vi } from 'vitest'
 import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
 import { type Place, placeName } from '../../core/ReadingPlaces'
 import { Incoming } from '../../core/Wire'
@@ -7,6 +7,7 @@ import { Offline, eraseOffline } from '../Offline'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 import phoneStorage, { disk, notifications, storage } from './phone'
+import * as phoneParts from './phone'
 
 /**
  * What a phone keeps of a conversation or of a permission this person no longer has: nothing, on the screens or on the
@@ -188,6 +189,26 @@ describe('a conversation this person lost', () => {
     expect([...notifications.values()].map((d) => `${String(d.server)} ${String(d.conversation)}`).sort()).toEqual(['other c', 'other e', 's d'])
   })
 
+  test.each([
+    ['still asking the phone whether it may', 'getPermissionsAsync'],
+    ['still being given to the phone', 'scheduleNotificationAsync'],
+  ] as const)('takes the notice that came just before, %s', async (_, slow) => {
+    let go = (): void => {}
+    const parts = phoneParts as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+    const real = parts[slow]!
+    const wait = vi.spyOn(parts, slow).mockImplementation((...a) => new Promise((done) => { go = () => done(real(...a)) }))
+    await line.hear({ kind: 'notify', title: 'Ana', body: 'words of c', conversationId: 'c' })
+    await settled()
+    await news({ type: 'conversation_removed', id: 'c' })
+    // A whole state that no longer has it doesn't make it pass for one this person reads.
+    state = { ...state, conversations: [channel('d')], messages: [message('d1', 'd', 13)], artifacts: [] }
+    await store.reload()
+    go()
+    await settled()
+    wait.mockRestore()
+    expect([...notifications.values()]).toEqual([])
+  })
+
   test('brings nothing back with news that comes late', async () => {
     await news({ type: 'conversation_removed', id: 'c' })
     await news({ type: 'message', message: message('c3', 'c', 14) })
@@ -247,6 +268,48 @@ describe('a conversation this person lost', () => {
     expect([await read(), await read()]).toEqual([files, []])
     await news({ type: 'conversation_removed', id: 'c' })
     expect(await read()).toEqual([files[0]])
+  })
+
+  test.each([
+    ['news of it', () => news({ type: 'conversation_removed', id: 'c' })],
+    ['a whole state without it', () => { state = { ...state, conversations: [channel('d')], messages: [message('d1', 'd', 13)], artifacts: [file('f2', 'd', 'd1')] }; return store.reload() }],
+    ['signing out', () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })],
+  ])('leaves no bytes of its files, those still coming too: %s', async (_, go) => {
+    const others = line.call
+    let asked = 0
+    line.call = (method, params) => (method === 'fetch' ? (asked++, [1]) : others(method, params))
+    state = { ...state, artifacts: [file('f1', 'c', 'c1'), file('f2', 'd', 'd1'), file('f3', 'c', 'c1')] }
+    await store.reload()
+    const [here, , coming] = store.artifacts.map((a) => a.path)
+    const drawn = { uri: 'data:', width: 1, height: 1 }
+    await store.fetch(here!)
+    store.pictures.put(here!, drawn)
+    const late = held('fetch')
+    const read = store.fetch(coming!)
+    await settled()
+    await go()
+    late[0]!([1])
+    expect([...(await read)]).toEqual([1]) // who asked for it before gets it
+    store.pictures.put(coming!, drawn)
+    expect([store.pictures.get(here!), store.pictures.get(coming!)]).toEqual([null, null])
+    asked = 0
+    void store.fetch(here!)
+    void store.fetch(coming!)
+    await settled()
+    expect(asked).toBe(2)
+  })
+
+  test('takes what an open search found there, until it comes back', async () => {
+    const hits = ['c', 'd', 'unknown'].map((conversationId) => ({ conversationId }))
+    const found = (): string[] => store.found(hits).map((h) => h.conversationId)
+    expect(found()).toEqual(['c', 'd', 'unknown'])
+    await news({ type: 'conversation_removed', id: 'c' })
+    expect(found()).toEqual(['d', 'unknown'])
+    state = { ...state, conversations: [channel('d')] }
+    await store.reload()
+    expect(found()).toEqual(['d', 'unknown'])
+    await news({ type: 'conversation', conversation: channel('c') })
+    expect(found()).toEqual(['c', 'd', 'unknown'])
   })
 
   test('stays out when the whole state on its way is from before', async () => {
@@ -334,6 +397,78 @@ describe('a conversation this person lost', () => {
   })
 })
 
+describe('the copy on the phone, as messages are taken back', () => {
+  let copies: MockInstance<(name: string) => void>
+  const writes = (): number => copies.mock.calls.filter(([name]) => name === 'recent').length
+  const takenBack = (id: string, conversationId: string): Promise<void> =>
+    news({ type: 'message_changed', message: message(id, conversationId, 11, { text: '', deletedAt: 20 }) })
+  const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
+  beforeEach(() => {
+    copies = vi.spyOn(Offline.prototype as unknown as { write(name: string): void }, 'write')
+    return () => copies.mockRestore()
+  })
+
+  test('is written again soon, once for all of them', async () => {
+    await takenBack('c1', 'c')
+    await takenBack('d1', 'd')
+    await news({ type: 'messages_removed', ids: ['c2'] })
+    expect(writes()).toBe(0)
+    await wait(700)
+    expect(writes()).toBe(1)
+    expect(offline()?.messages.map((m) => [m.id, m.deleted]).sort()).toEqual([['c1', true], ['d1', true]])
+    expect(written()).not.toMatch(/words of/)
+  })
+
+  test('is written again for one deleted for good, by itself', async () => {
+    await news({ type: 'messages_removed', ids: ['c2'] })
+    await wait(700)
+    expect([writes(), offline()?.messages.map((m) => m.id).sort()]).toEqual([1, ['c1', 'd1']])
+  })
+
+  test('is not for one that only changed, or that is not here', async () => {
+    await news({ type: 'message_changed', message: message('c1', 'c', 11, { text: 'better' }) })
+    await takenBack('old', 'c')
+    await wait(700)
+    expect(writes()).toBe(0)
+  })
+
+  test.each([
+    ['goes away', () => store.pause()],
+    ['opens another server', () => store.close()],
+  ])('is written at once when the app %s', async (_, go) => {
+    await takenBack('c1', 'c')
+    go()
+    expect(offline()?.messages.find((m) => m.id === 'c1')?.deleted).toBe(true)
+    await wait(700)
+    expect(writes()).toBe(1)
+  })
+
+  test.each([
+    ['signing out', () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })],
+    ['this server leaving the phone', () => { eraseOffline('s'); store.close() }],
+  ])('does not come back after %s', async (_, go) => {
+    await takenBack('c1', 'c')
+    await go()
+    await wait(700)
+    expect([writes(), offline()]).toEqual([0, null])
+  })
+
+  test('is the only write when a conversation goes right after', async () => {
+    await takenBack('d1', 'd')
+    await news({ type: 'conversation_removed', id: 'c' })
+    await wait(700)
+    expect(writes()).toBe(1)
+    expect(offline()?.messages.map((m) => [m.id, m.deleted])).toEqual([['d1', true]])
+  })
+
+  test('goes when it cannot be written: it would still have the words', async () => {
+    copies.mockImplementation(() => { throw new Error('disk full') })
+    await takenBack('c1', 'c')
+    await wait(700)
+    expect(offline()).toBeNull()
+  })
+})
+
 describe('older messages', () => {
   const page = { messages: [message('c0', 'c', 5)], since: 0 }
 
@@ -417,6 +552,85 @@ describe('older messages', () => {
     line.call = () => ({ messages: [message('old1', 'c', 5, { text: 'best' })], since: 0 })
     await store.loadOlder('c')
     expect(store.messageById('old1')?.text).toBe('best')
+  })
+})
+
+describe('older messages changed or deleted while there was no line', () => {
+  const old = [message('o1', 'c', 5), message('o2', 'c', 6), message('o3', 'c', 7)]
+  const back = async (): Promise<void> => {
+    await line.hear({ kind: 'down' })
+    calls = []
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+  }
+  beforeEach(async () => {
+    pages.c = { messages: old, since: 4 }
+    await store.loadOlder('c')
+    pages.c = { messages: [message('o1', 'c', 5, { text: 'better' }), message('o3', 'c', 7, { text: '', deletedAt: 9 })], since: 4 }
+  })
+
+  test('show as they are on the server once it is back, on the phone too', async () => {
+    await back()
+    expect(asked('olderMessages')).toEqual([{ conversationId: 'c', before: 8, through: 'o1' }])
+    expect([store.messageById('o1')?.text, store.messageById('o2'), store.messageById('o3')?.deleted]).toEqual(['better', null, true])
+    expect(texts()).toEqual(['c1', 'c2', 'd1', 'o1', 'o3'])
+    store.pause()
+    expect(offline()?.messages.find((m) => m.id === 'o1')?.text).toBe('better')
+    expect(written()).not.toContain('words of o')
+  })
+
+  test('stay as they were while the server does not say, and are asked for again with the next whole state', async () => {
+    const others = line.call
+    line.call = (method, params) => { const answer = others(method, params); if (method === 'olderMessages') throw new Error('no answer'); return answer }
+    await back()
+    expect(asked('olderMessages')).toHaveLength(1)
+    expect([texts(), store.problem]).toEqual([['c1', 'c2', 'd1', 'o1', 'o2', 'o3'], null])
+    line.call = others
+    await store.reload()
+    await settled()
+    expect(texts()).toEqual(['c1', 'c2', 'd1', 'o1', 'o3'])
+  })
+
+  test('of the conversation on screen come first, and one refused holds no other', async () => {
+    pages.d = { messages: [message('p1', 'd', 5)], since: 4 }
+    await store.loadOlder('d')
+    pages.d = { messages: [message('p1', 'd', 5, { text: 'better' })], since: 4 }
+    store.opened('d')
+    await back()
+    expect(asked('olderMessages').map((p) => p.conversationId)).toEqual(['d', 'c'])
+    const others = line.call
+    line.call = (method, params) => { if (method === 'olderMessages' && params.conversationId === 'd') throw new Error('refused'); return others(method, params) }
+    pages.c = { messages: [message('o1', 'c', 5, { text: 'best' })], since: 4 }
+    await back()
+    expect([store.messageById('o1')?.text, store.messageById('p1')?.text]).toEqual(['best', 'better'])
+  })
+
+  test('are not read again when they are too many and open in no tab: they come when asked for, and the place is kept', async () => {
+    const many = Array.from({ length: 1001 }, (_, i) => message(`m${i}`, 'c', 1 + i / 1001))
+    pages.c = { messages: many, since: 0 }
+    await store.loadOlder('c')
+    expect(store.wholeHistory.has('c')).toBe(true)
+    const place: Place = { at: 1, id: 'm0', next: 'm1', offset: -20 }
+    store.places.keep(store.places.visit(placeName('c', null)), place)
+
+    await back()
+    expect([asked('olderMessages'), texts()]).toEqual([[], ['c1', 'c2', 'd1']])
+    expect([store.wholeHistory.has('c'), store.places.of(placeName('c', null))]).toEqual([false, place])
+    expect(await store.loadBackTo('c', 'm0')).toBe(true)
+    expect(asked('olderMessages')).toEqual([{ conversationId: 'c', before: 10, through: 'm0' }])
+    expect([texts().length, store.wholeHistory.has('c')]).toEqual([1004, true])
+  })
+
+  test('bring nothing of a conversation that went meanwhile, and a second whole state asks once for each', async () => {
+    const answers = held('olderMessages')
+    await back()
+    await store.reload()
+    await settled()
+    expect(answers).toHaveLength(2)
+    await news({ type: 'conversation_removed', id: 'c' })
+    for (const bring of answers) bring(pages.c!)
+    await settled()
+    expect([texts(), answers.length]).toEqual([['d1'], 2])
   })
 })
 
@@ -798,20 +1012,19 @@ describe('the messages back to the one where the person stopped', () => {
 
   test('are asked for again when a new whole state came meanwhile, and not for ever', async () => {
     const answers = held('olderMessages')
-    const read = store.loadBackTo('c', 'c0')
-    await settled()
-    await store.reload()
-    answers[0]!(page)
-    await settled()
-    answers[1]!(page)
-    expect([await read, store.messageById('c0')?.id]).toEqual([true, 'c0'])
-    pages.c = page
     const never = store.loadBackTo('d', 'd0')
-    for (let i = 2; i < 5; i++) {
+    for (let i = 0; i < 3; i++) {
       await settled()
       await store.reload()
       answers[i]!(page)
     }
-    expect([await never, answers.length]).toEqual([false, 5])
+    expect([await never, answers.length]).toEqual([false, 3])
+    const read = store.loadBackTo('c', 'c0')
+    await settled()
+    await store.reload()
+    answers[3]!(page)
+    await settled()
+    answers[4]!(page)
+    expect([await read, store.messageById('c0')?.id]).toEqual([true, 'c0'])
   })
 })

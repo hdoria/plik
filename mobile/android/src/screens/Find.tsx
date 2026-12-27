@@ -7,12 +7,13 @@ import { body, useTheme } from '../ui/Theme'
 import { t } from '../ui/L10n'
 import { absolute } from './Artifacts'
 
-type Hit = { id: string; chat: string; label: string; snippet: string }
+type Hit = { id: string; conversationId: string; label: string; snippet: string }
 export function FindResults({ query }: { query: string }) {
   const store = useStore()
   const T = useTheme()
   const [retry, again] = useState(0)
-  const [hits, setHits] = useState<Hit[]>([])
+  const [found, setHits] = useState<Hit[]>([])
+  const hits = store.found(found)
   const [wiki, setWiki] = useState<WikiHit[]>([])
   const [phase, setPhase] = useState<'loading' | 'ready' | 'partial'>('loading')
   useEffect(() => {
@@ -28,9 +29,9 @@ export function FindResults({ query }: { query: string }) {
         (list ?? []).flatMap((value) => {
           const o = obj(value)
           const id = str(o?.messageId),
-            chat = str(o?.conversationId)
-          return id && chat
-            ? [{ id, chat, label: [str(o?.where), str(o?.author)].filter(Boolean).join(' · '), snippet: str(o?.snippet) ?? '' }]
+            conversationId = str(o?.conversationId)
+          return id && conversationId
+            ? [{ id, conversationId, label: [str(o?.where), str(o?.author)].filter(Boolean).join(' · '), snippet: str(o?.snippet) ?? '' }]
             : []
         }),
       )
@@ -82,7 +83,7 @@ export function FindResults({ query }: { query: string }) {
         }),
       )}
       {wiki.slice(0, 6).map((w) => row('w' + w.title, w.title, w.snippet, () => store.go(Route.Wiki(w.title))))}
-      {hits.map((h) => row('m' + h.id, h.label, h.snippet, () => void store.openHit(h.chat, h.id)))}
+      {hits.map((h) => row('m' + h.id, h.label, h.snippet, () => void store.openHit(h.conversationId, h.id)))}
       {phase === 'ready' &&
         !agents.length &&
         !routines.length &&

@@ -1,0 +1,388 @@
+import { createElement } from "react";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+import { placeName } from "../../core/ReadingPlaces";
+import {
+  clearScreen,
+  drawsAgain,
+  onScreen,
+} from "../../screens/__tests__/onScreen";
+import type { Piece } from "../../screens/__tests__/onScreen";
+import { Route } from "../Nav";
+import type { Nav } from "../Nav";
+import { RootView } from "../Root";
+import type { Server } from "../Servers";
+import type { Store } from "../Store";
+import { storage } from "./phone";
+
+// The tabs, their stacks, the conversations in them and the Store are the app's: only the phone, the line and the
+// other screens are invented. Every screen in a stack stays alive under another one and in a tab not shown, with what it
+// was showing (Root.tsx, TabStack).
+const ROW = 100;
+const SCREEN = 500;
+
+const app = vi.hoisted(() => ({
+  answer: (_method: string, _params: Record<string, unknown>): unknown => null,
+  asked: [] as unknown[],
+  hear: (_: unknown): unknown => null,
+  heard: new Set<(state: string) => void>(),
+  nav: null as unknown,
+  store: null as unknown,
+}));
+const named = vi.hoisted(
+  () =>
+    (...names: string[]): Record<string, string> =>
+      Object.fromEntries(names.map((name) => [name, name]))
+);
+vi.mock("react", async (original) => ({
+  ...(await original<object>()),
+  ...(await import("../../screens/__tests__/onScreen")).hooks,
+}));
+vi.mock("react-native", async () => {
+  const listens = { addListener: () => ({ remove: () => null }) };
+  return {
+    ...(await import("./phone")),
+    ...named(
+      "ActivityIndicator",
+      "FlatList",
+      "Modal",
+      "Pressable",
+      "RefreshControl",
+      "Text",
+      "View"
+    ),
+    Animated: {
+      Value: class {},
+      View: "Animated.View",
+      timing: () => ({ start: () => null }),
+    },
+    AppState: {
+      addEventListener: (_: string, heard: (state: string) => void) => {
+        app.heard.add(heard);
+        return { remove: () => app.heard.delete(heard) };
+      },
+    },
+    BackHandler: { addEventListener: () => ({ remove: () => null }) },
+    Easing: { bezier: () => null, cubic: null, out: () => null },
+    Keyboard: { ...listens, dismiss: () => null },
+    Linking: {},
+    useWindowDimensions: () => ({ height: SCREEN, width: 400 }),
+  };
+});
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ bottom: 0, top: 0 }),
+}));
+vi.mock(
+  "@react-native-async-storage/async-storage",
+  async () => await import("./phone")
+);
+vi.mock("expo-clipboard", () => ({}));
+vi.mock("expo-crypto", async () => await import("./phone"));
+vi.mock("expo-file-system", async () => await import("./phone"));
+vi.mock("expo-haptics", () => ({
+  AndroidHaptics: {},
+  performAndroidHapticsAsync: async () => {
+    await Promise.resolve();
+  },
+}));
+vi.mock("expo-linking", () => ({}));
+vi.mock("expo-notifications", async () => await import("./phone"));
+vi.mock("../../core/Link", async () => {
+  const { decodeWith } = await import("../../core/Models");
+  return {
+    Link: class {
+      static Failure = { Refused: class {}, SignedOut: class {} };
+      incoming = (hear: (i: unknown) => unknown) => {
+        app.hear = hear;
+        return () => null;
+      };
+      viewing = async () => await Promise.resolve(true);
+      stop = () => null;
+      call = async (method: string, a?: unknown, b?: unknown) => {
+        const typed =
+          typeof a === "function" ||
+          typeof (a as { decode?: unknown } | undefined)?.decode === "function";
+        const type = typed ? a : b;
+        const answer = await Promise.resolve(
+          app.answer(
+            method,
+            typed ? {} : ((a ?? {}) as Record<string, unknown>)
+          )
+        );
+        return type === undefined
+          ? answer
+          : decodeWith(answer as never, type as never);
+      };
+    },
+  };
+});
+vi.mock("../Account", () => ({ useAccountLook: () => null }));
+vi.mock("../Help", () => ({ Help: {} }));
+vi.mock("../Links", () => ({ Links: {} }));
+vi.mock("../ReadAloud", () => ({
+  stopReading: () => null,
+  useReading: () => false,
+}));
+vi.mock("../TabBar", () => named("TabBar"));
+vi.mock("../../ui/Components", async () => ({
+  ...named("AgentFace", "GroupFace", "PersonFace"),
+  LocalOpenUrl: (
+    await vi.importActual<{ createContext: (first: unknown) => object }>(
+      "react"
+    )
+  ).createContext(null),
+}));
+vi.mock("../../ui/Design", () => ({
+  ...named("Flow", "Icon"),
+  BubbleShape: class {},
+  Icons: { AutoMirrored: { Rounded: {} }, Rounded: {} },
+}));
+vi.mock("../../ui/L10n", () => ({ t: (text: string) => text }));
+vi.mock("../../ui/Presence", () => named("Greeting", "Suggestions"));
+vi.mock("../../ui/Scaffolds", async () => ({
+  ...named("Empty", "Screen", "Sheet", "TopBar"),
+  SheetOverlay: (
+    await vi.importActual<{ createContext: (first: unknown) => object }>(
+      "react"
+    )
+  ).createContext(null),
+  useKeyboardHeight: () => 0,
+}));
+vi.mock("../../ui/Theme", () => ({
+  alpha: () => "",
+  body: () => ({}),
+  useTheme: () => ({}),
+}));
+vi.mock("../../ui/When", () => ({ When: {} }));
+vi.mock("../../screens/Today", async () => {
+  const { useNav } = await import("../Nav");
+  const { useStore } = await import("../Store");
+  return {
+    ...named("InboxScreen"),
+    /** The first screen there is: through it, the test has what the app made. */
+    TodayScreen: () => {
+      app.nav = useNav();
+      app.store = useStore();
+      return null;
+    },
+  };
+});
+vi.mock("../../screens/Team", () =>
+  named("AgentScreen", "RoutinesScreen", "TeamScreen")
+);
+vi.mock("../../screens/Chats", () => named("ChatsScreen"));
+vi.mock("../../screens/More", () => named("MoreScreen"));
+vi.mock("../../screens/Advanced", () => ({}));
+vi.mock("../../screens/AgentPanels", () => named("SummarySheet"));
+vi.mock("../../screens/AgentTest", () => named("AgentInTest"));
+vi.mock("../../screens/AiAccounts", () => ({}));
+vi.mock("../../screens/Approvals", () => ({}));
+vi.mock("../../screens/Artifacts", () => named("ArtifactStrip", "ServerPage"));
+vi.mock("../../screens/Channels", () => named("ChannelSettings"));
+vi.mock("../../screens/Computers", () => ({}));
+vi.mock("../../screens/Connectors", () => ({}));
+vi.mock("../../screens/Home", () => named("AccessGoneBanner"));
+vi.mock("../../screens/Join", () => named("NameSheet"));
+vi.mock("../../screens/MemoryUsage", () => ({}));
+vi.mock("../../screens/Onboarding", () => named("OnboardingFlow"));
+vi.mock("../../screens/Paused", () => named("PausedOver"));
+vi.mock("../../screens/People", () => ({}));
+vi.mock("../../screens/Proposals", () => named("ChatProposal"));
+vi.mock("../../screens/Replies", () =>
+  named("GoingReplies", "NoNews", "ReplyAttempts")
+);
+vi.mock("../../screens/Skills", () => ({}));
+vi.mock("../../screens/TalkComposer", () => named("Composer"));
+vi.mock("../../screens/TalkText", () => named("TalkText"));
+vi.mock("../../screens/Wiki", () => ({}));
+
+interface ListProps {
+  CellRendererComponent: (props: object) => {
+    props: { onLayout: (event: object) => void };
+  };
+  data: { id: string }[];
+  onContentSizeChange: (width: number, height: number) => void;
+  onLayout: (event: object) => void;
+  onScroll: (event: object) => void;
+  ref: { current: object | null };
+}
+
+const nav = (): Nav => app.nav as Nav;
+const store = (): Store => app.store as Store;
+const settled = async (): Promise<void> => {
+  await new Promise((done) => {
+    setTimeout(done);
+  });
+};
+const root = createElement(RootView, {
+  server: { id: "s", origin: "http://localhost", pin: null } as Server,
+  switchServer: () => null,
+  token: "k",
+});
+const lists = (pieces: Piece[]): ListProps[] =>
+  pieces
+    .filter(({ type }) => type === "FlatList")
+    .map(({ props }) => props as unknown as ListProps);
+
+/** The phone draws, lays every list out and scrolls it where it asks, until nothing changes. */
+const show = async (): Promise<Piece[]> => {
+  let pieces = onScreen(root);
+  for (let i = 0; i < 6 || drawsAgain(); i += 1) {
+    for (const list of lists(pieces)) {
+      const height = list.data.length * ROW;
+      const scrolled = (to: number): void => {
+        const y = Math.max(0, Math.min(to, height - SCREEN));
+        list.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentSize: { height },
+            layoutMeasurement: { height: SCREEN },
+          },
+        });
+      };
+      list.ref.current = {
+        scrollToEnd: () => {
+          scrolled(height);
+        },
+        scrollToOffset: ({ offset }: { offset: number }) => {
+          scrolled(offset);
+        },
+      };
+      list.onLayout({ nativeEvent: { layout: { height: SCREEN } } });
+      list.onContentSizeChange(0, height);
+      for (const [n, item] of list.data.entries()) {
+        list.CellRendererComponent({ item }).props.onLayout({
+          nativeEvent: { layout: { height: ROW, y: n * ROW } },
+        });
+      }
+    }
+    // oxlint-disable-next-line no-await-in-loop -- one frame after the other
+    await settled();
+    pieces = onScreen(root);
+  }
+  return pieces;
+};
+const shown = async (): Promise<string[][]> =>
+  lists(await show()).map(({ data }) => data.map(({ id }) => id));
+
+const message = (id: string, at: number, threadId?: string): object => ({
+  at,
+  author: { id: "p", kind: "person" },
+  conversationId: "c",
+  id,
+  text: id,
+  ...(threadId === undefined ? {} : { threadId }),
+});
+/** One more than a conversation no screen has open keeps, one of them a reply to the first. */
+const older = [
+  ...Array.from({ length: 1000 }, (_, i) => message(`m${i}`, 1 + i / 1000)),
+  message("r0", 3, "m0"),
+];
+
+/** The phone put away and taken out again, on a new line, which brings a whole state. */
+const awayAndBack = async (): Promise<void> => {
+  for (const heard of app.heard) {
+    heard("background");
+  }
+  await app.hear({ kind: "down" });
+  await show();
+  app.asked = [];
+  await app.hear({ client: "y", kind: "hello" });
+  await show();
+};
+
+beforeEach(async () => {
+  clearScreen();
+  storage.clear();
+  storage.set("app:ai-consent-s", "true");
+  app.heard.clear();
+  app.asked = [];
+  vi.stubGlobal("__DEV__", false);
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => {
+    setTimeout(run);
+  });
+  app.answer = (method, params) => {
+    if (method === "snapshot") {
+      return {
+        agents: [{ id: "a", name: "Ana" }],
+        conversations: [{ id: "c", kind: "channel", name: "c" }],
+        messages: [message("last", 11)],
+        since: { c: 10 },
+        you: "me",
+      };
+    }
+    if (method === "olderMessages") {
+      app.asked.push(params);
+      return { messages: older, since: 0 };
+    }
+    return method === "agentReplies" ? [] : null;
+  };
+  await show();
+  await app.hear({ client: "x", kind: "hello" });
+  await show();
+  expect(store().phase).toBe("live");
+  await store().loadOlder("c");
+  expect(store().messages.size).toBe(1002);
+});
+
+describe("a phone put away and taken out again", () => {
+  test("leaves a conversation as it was under another screen, and where the person was in it", async () => {
+    const place = { at: 1.5, id: "m500", next: "m501", offset: -30 };
+    store().places.keep(store().places.visit(placeName("c", null)), place);
+    nav().tab = 1;
+    nav().open(Route.Chat("c"));
+    const [before] = await shown();
+    expect(before?.[0]).toBe("m500");
+
+    nav().open(Route.Agent("a"));
+    await show();
+    expect(store().onScreen).toStrictEqual([]);
+    await awayAndBack();
+    nav().back();
+    await expect(shown()).resolves.toStrictEqual([before]);
+    nav().back();
+    await show();
+    expect(store().places.of(placeName("c", null))).toStrictEqual(place);
+  });
+
+  test("leaves a conversation as it was in another tab", async () => {
+    nav().open(Route.Chat("c"), 1);
+    nav().tab = 1;
+    const before = await shown();
+    nav().tab = 0;
+    await show();
+    await awayAndBack();
+    expect([store().messages.size, store().wholeHistory.has("c")]).toEqual([
+      1002,
+      true,
+    ]);
+    nav().tab = 1;
+    await expect(shown()).resolves.toStrictEqual(before);
+  });
+
+  test("leaves an old thread in another tab showing the thread, not the whole channel", async () => {
+    nav().open(Route.Thread("c", "m0"), 2);
+    nav().tab = 2;
+    await expect(shown()).resolves.toStrictEqual([["m0", "r0"]]);
+    nav().tab = 0;
+    await show();
+    await awayAndBack();
+    await expect(shown()).resolves.toStrictEqual([["m0", "r0"]]);
+  });
+
+  test("keeps no more of one that no tab has open any more, and reads none of it again", async () => {
+    nav().open(Route.Chat("c"), 1);
+    nav().open(Route.Thread("c", "m0"), 1);
+    nav().tab = 1;
+    await show();
+    nav().back();
+    await show();
+    await awayAndBack();
+    expect([store().messages.size, app.asked.length]).toEqual([1002, 1]);
+    nav().back();
+    await show();
+    await awayAndBack();
+    expect([[...store().messages.keys()], app.asked]).toEqual([["last"], []]);
+    expect(store().wholeHistory.has("c")).toBe(false);
+  });
+});

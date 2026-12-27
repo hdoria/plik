@@ -632,8 +632,8 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}ReadingPlaces\.erase\(id\.uuidString\)\n/],
     ['Offline.swift', /func savePlaces\(_ kept: Data\?\) \{\n {8}if let kept, \(try\? write\(kept, "places"\)\) != nil \{ return \}\n {8}try\? FileManager\.default\.removeItem\(at: folder\.appending\(path: "places"\)\)\n/],
     ['Store.swift', /\n {8}places = ReadingPlaces\(server: server\.id\.uuidString, kept: local\.places\(\), person: recent\?\.you\) \{ local\.savePlaces\(\$0\) \}\n/],
-    ['Store.swift', /\n {12}offline\.keepDrafts\(of: here\)\n {12}places\.opened\(snap\.you, here\)\n/],
-    ['Store.swift', /\n {8}offline\.leave\(id, drafts: [^\n]*\n {8}places\.forget\(id\)\n/],
+    ['Store.swift', /\n {12}offline\.draftFiles\.keep\(of: here\)\n {12}places\.opened\(snap\.you, here\)\n/],
+    ['Store.swift', /\n {8}offline\.leave\(id, left\)\n {8}places\.forget\(id\)\n/],
   ],
   'where the person stopped reading is kept as they leave the list, its tab or the app, and only by the visit that read it': [
     ['Chat.swift', /\.onAppear \{ if reading\.visit == nil \{ reading\.visit = store\.places\.visit\(name\) \} \}\n/],
@@ -725,4 +725,56 @@ const KEPT: Record<string, [string, RegExp][]> = {
 
 it.each(Object.entries(KEPT))('on the iPhone, %s', (_, asks) => {
   for (const [file, how] of asks) expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(how)
+})
+
+// What goes with a conversation this person lost is the Core's to say (HistoryTests, NoticeTests). That the iPhone asks it, and with what,
+// is read here: its Store has no tests of its own. Android's are run (Leaving.test.ts).
+const LOST: Record<string, [string, RegExp][]> = {
+  'a notice looks again at whether its conversation went': [
+    ['Store.swift', /await Notice\.give\(lost: \{ phase == \.signedOut \|\| history\.gone\(conversationId\) \}\) \{\s+try\? await center\.add\(UNNotificationRequest\(identifier: id, /],
+    ['Store.swift', /\} take: \{\s+center\.removePendingNotificationRequests\(withIdentifiers: \[id\]\)\s+center\.removeDeliveredNotifications\(withIdentifiers: \[id\]\)\s+\}/],
+  ],
+  'a message taken back leaves the copy on the phone soon, or as the app goes': [
+    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \{ copying\.soon\(\) \}\s+\}/],
+    ['Store.swift', /case \.messagesRemoved\(let ids\):\s+history\.removed\(ids\)\s+bump\(\)\s+copying\.soon\(\)/],
+    ['Store.swift', /lazy var copying = OneWrite \{ \[weak self\] in\s+guard let self, offline\.hasCopy else \{ return \}\s+keepCopy\(\)\s+\}/],
+    ['Store.swift', /func keepCopy\(\) \{\s+copying\.drop\(\)\s+offline\.cache\(/],
+    ['Store.swift', /if phase == \.signedOut \{(?:(?!\n {12}\}\n)[\s\S])*\n {16}copying\.drop\(\)\n/],
+    ['Store.swift', /func pause\(\) \{\s+pausedAt = Date\(\)\s+copying\.now\(\)/],
+    ['Store.swift', /func stop\(\) \{\s+stopped = true\s+copying\.now\(\)/],
+  ],
+  'the pages from before a whole state are read again': [
+    ['Store.swift', /history\.open\(snap, asked: asked, keep: loaded, openInTabs: openInTabs\)\n/],
+    // Of every screen in every tab: one under another, or in a tab not shown, is alive too.
+    ['Root.swift', /\n {8}\.onChange\(of: paths, initial: true\) \{ store\.openInTabs = paths\.conversations\(\\\.conversation\) \}\n/],
+    ['Screens.swift', /var conversation: String\? \{\s+switch self \{\s+case \.chat\(let id\), \.thread\(let id, _\): id\s+default: nil\s+\}/],
+    ['Store.swift', /loaded = true\n {12}phase = \.live\n(?:(?! {12}return true\n)[\s\S])*\n {12}Task \{ await renewPages\(\); await settleDraftFiles\(\) \}\n/],
+    ['Store.swift', /for id in history\.stale\.sorted\(by: \{ a, b in a == open && b != open \}\) \{\s+while let page = history\.again\(id\) \{\s+let now = try\? await readPage\(id, before: page\.before, through: page\.through\)\s+if stopped \|\| mine != renewals \{ return \}\s+guard let now, history\.counts\(page\), \(try\? history\.renew\(page, now\.messages, since: now\.since\)\) != nil else \{ break \}\s+revision \+= 1\s+copying\.soon\(\)/],
+  ],
+  'a draft file with the name of before has an end': [
+    ['Store.swift', /known = Array\(drafts\.keys\) \+ openDrafts\.keys \+ conversations\.map \{ \$0\.id \+ "\|" \} \+ stored\.values\.map \{ \$0\.conversationId \+ "\|" \+ \$0\.id \}\n/],
+    ['Store.swift', /draftFiles\.settle\(known: known, here: \{ !stopped && phase != \.signedOut \? Set\(conversations\.map\(\\\.id\)\) : nil \}\) \{ id, before in\s+try await readPage\(id, before: before, through: nil\)/],
+    ['Offline.swift', /guard let data = draftFiles\.read\(key\), let media/],
+    ['Offline.swift', /if !empty \{ try write\([^\n]*, DraftFiles\.name\(key\)\) \}\n {8}try draftFiles\.saved\(key, empty: empty\)\n/],
+  ],
+  'what was being written in a lost conversation goes': [
+    // A whole state, with what is left of the ones it doesn't have; and one lost, with the messages that went.
+    ['Store.swift', /let here = Set\(conversations\.map\(\\\.id\)\)\n {12}for id in Leaving\.lost\(having: here, before: before\.conversations, drafts: Array\(drafts\.keys\) \+ openDrafts\.keys, waiting: offline\.pending\) \{\s+history\.leave\(id\)\s+clearPhone\(id, Leaving\.messages\(of: id, in: before\.messages\.values\)\)\s+\}\n {12}offline\.draftFiles\.keep\(of: here\)\n/],
+    ['Store.swift', /func lose\(_ id: String\) \{\n {8}let messages = history\.leave\(id\)\n {8}conversations\.removeAll \{ \$0\.id == id \}\n {8}artifacts = Access\.files\(artifacts, without: id, messages\)\n {8}clearPhone\(id, messages\)\n/],
+    ['Store.swift', /let left = Leaving\(id, messages: messages, typed: drafts\.keys, open: openDrafts\.keys, waiting: offline\.pending\)\n {8}for key in left\.open \{\n {12}openDrafts\[key\]\?\.clear\(\)\n {12}openDrafts\[key\] = nil\n {8}\}\n {8}for key in left\.typed \{ drafts\[key\] = nil \}\n {8}if !left\.typed\.isEmpty \{ UserDefaults\.standard\.set\(drafts, forKey: draftsKey\) \}\n {8}offline\.leave\(id, left\)\n {8}places\.forget\(id\)\n/],
+    ['Offline.swift', /func leave\(_ conversation: String, _ left: Leaving\) \{\n {8}draftFiles\.leave\(conversation, keys: left\.files\)\n {8}for item in left\.sends \{ try\? discard\(item\) \}\n/],
+  ],
+  'an open search shows nothing of it': [
+    ['Store.swift', /func found\(_ hits: \[MessageHit\]\) -> \[MessageHit\] \{\s+_ = revision [^\n]*\n\s+return Access\.found\(hits, without: history\.gone\)/],
+    ['Find.swift', /let shown = store\.found\(hits\)\n[\s\S]*ForEach\(shown\) \{ hit in result\(hit\.location/],
+    ['Find.swift', /^(?:(?!ForEach\(hits\))[\s\S])*$/],
+  ],
+  'the bytes of files are only of the ones there now, however they went': [
+    ['Store.swift', /\n {4}var artifacts: \[Artifact\] = \[\] \{ didSet \{ files\.only\(artifacts\.map\(\\\.path\)\) \} \}\n/],
+    ['Store.swift', /if let d = files\[path\] \{ return d \}\s+let d = try await link\.fetch\(path\)\s+if d\.count < 8_000_000 \{ files\.put\(path, d\) \}\s+return d/],
+  ],
+}
+
+describe.each(Object.entries(LOST))('a conversation lost, on the iPhone: %s', (_, reads) => {
+  it.each(reads)('%s', (file, code) => expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code))
 })

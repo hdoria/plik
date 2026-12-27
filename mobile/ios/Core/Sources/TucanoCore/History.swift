@@ -8,7 +8,15 @@ public struct History: Sendable {
         public let conversationId: String
         public let before: Double
         let asked: Int
+        /// Back to this message, for a page already here that is read again.
+        public var through: String? = nil
     }
+    /// How many messages from before a whole state a conversation not open in any tab keeps, replies too: keeping them
+    /// is reading them again, with every new line, on mobile data. With more, all of them go, and come again when they
+    /// are scrolled to. One open in a tab loses none, also under another screen: its screen is alive, with the place and
+    /// the thread it was showing.
+    private static let mostKept = 1000
+    private struct Kept { var before: Double; var from: Double; var through: String, ids: Set<String> = [] }
     private struct Change { let at: Int; let message: Message? } // nil: deleted for good
     private struct Summary { let at: Int; let text: String; let written: Double }
 
@@ -22,7 +30,9 @@ public struct History: Sendable {
     private var left: [String: Int] = [:] // when this person last lost each conversation, also one that came back
     private var out: Set<String> = []
     private var direct: Set<String> = []
-    private var changes: [String: Change] = [:] // since the snapshot, here or not
+    /// The pages from before the snapshot that stayed: what changed in them while there was no line, nothing else says.
+    private var kept: [String: Kept] = [:]
+    private var changes: [String: Change] = [:] // what came or changed since the snapshot, here or not
     private var summaries: [String: Summary] = [:] // each thread's latest since the snapshot, its first message here or not
     private var floor = 0.0
 
@@ -40,7 +50,9 @@ public struct History: Sendable {
         index = MessageIndex()
         cursors = [:]
         whole = []
+        kept = [:]
         forgetNews(before: .max)
+        out = []
         floor = 0
         opened = tick()
     }
@@ -54,12 +66,16 @@ public struct History: Sendable {
     public mutating func asking() -> Int { tick() }
 
     /// The snapshot takes the place of what is here. `keep`: what is here came from the server too, and the pages before
-    /// the snapshot's stay. A conversation lost while it was on its way stays out.
-    public mutating func open(_ snap: Snapshot, asked: Int, keep: Bool) {
+    /// the snapshot's stay, but for the ones of a conversation with too many and not `openInTabs`. A conversation
+    /// lost while it was on its way stays out.
+    public mutating func open(_ snap: Snapshot, asked: Int, keep: Bool, openInTabs: Set<String> = []) {
         forgetNews(before: asked)
         opened = tick()
         floor = snap.summaryFloor
-        for c in snap.conversations { name(c) }
+        for c in snap.conversations {
+            if left[c.id] == nil { out.remove(c.id) } // lost before this was asked for: it is this person's again
+            name(c)
+        }
         var fresh: [String: Message] = [:]
         for old in snap.messages {
             if let m = asNow(old, asked), !gone(m.conversationId) { fresh[m.id] = visible(m) }
@@ -70,8 +86,22 @@ public struct History: Sendable {
             for m in snap.messages { bounds[m.conversationId] = min(bounds[m.conversationId] ?? .infinity, m.at) }
         }
         for id in out { bounds[id] = nil }
+        kept = [:]
+        var dropped: Set<String> = []
         if keep {
-            for m in messages.values where m.at < (bounds[m.conversationId] ?? -.infinity) && fresh[m.id] == nil { fresh[m.id] = visible(m) }
+            let before = Dictionary(grouping: messages.values.filter { $0.at < (bounds[$0.conversationId] ?? -.infinity) && fresh[$0.id] == nil }, by: \.conversationId)
+            dropped = Set(before.filter { $0.value.count > Self.mostKept && !openInTabs.contains($0.key) }.keys)
+            let stayed = before.filter { !dropped.contains($0.key) }.values.joined().map(visible)
+            for m in stayed { fresh[m.id] = m }
+            for m in stayed {
+                // A page is of messages outside threads, each with its thread.
+                let start = m.threadId.flatMap { fresh[$0] } ?? m
+                var page = kept[m.conversationId] ?? Kept(before: 0, from: .infinity, through: "")
+                page.ids.insert(m.id)
+                page.before = max(page.before, start.at + 1)
+                if start.at < page.from { (page.from, page.through) = (start.at, start.id) }
+                kept[m.conversationId] = page
+            }
         }
         // Only join windows that share an item inside both continuous ranges.
         // A reply from before either boundary cannot prove continuity.
@@ -79,7 +109,7 @@ public struct History: Sendable {
         if keep, snap.since != nil {
             for m in snap.messages {
                 let chat = m.conversationId
-                guard let start = bounds[chat], m.at >= start, messages[m.id] != nil else { continue }
+                guard let start = bounds[chat], m.at >= start, messages[m.id] != nil, !dropped.contains(chat) else { continue }
                 if whole.contains(chat) { complete.insert(chat) }
                 else if let prior = cursors[chat], m.at >= prior { bounds[chat] = min(start, prior) }
             }
@@ -90,10 +120,7 @@ public struct History: Sendable {
     }
 
     private mutating func forgetNews(before: Int) {
-        for (id, at) in left where at < before {
-            left[id] = nil
-            out.remove(id)
-        }
+        left = left.filter { $0.value >= before }
         changes = changes.filter { $0.value.at >= before }
         summaries = summaries.filter { $0.value.at >= before }
         direct = []
@@ -116,6 +143,7 @@ public struct History: Sendable {
         out.insert(conversationId)
         cursors[conversationId] = nil
         whole.remove(conversationId)
+        kept[conversationId] = nil
         changes = changes.filter { $0.value.message?.conversationId != conversationId }
         let lost = messages.values.filter { $0.conversationId == conversationId }.map(\.id)
         index.remove(lost)
@@ -124,7 +152,9 @@ public struct History: Sendable {
 
     /// A message came.
     public mutating func heard(_ m: Message) {
-        if !gone(m.conversationId) { index.put(visible(m)) }
+        guard !gone(m.conversationId) else { return }
+        changes[m.id] = Change(at: tick(), message: m)
+        index.put(visible(m))
     }
 
     /// A message changed. One from further back comes changed with its page. True when it is here.
@@ -175,9 +205,41 @@ public struct History: Sendable {
         let next = since ?? old.map(\.at).min() ?? 0
         if next != 0 && next >= page.before { throw WrongPage() }
         if next == 0 { whole.insert(page.conversationId) } else { cursors[page.conversationId] = next }
-        for m in old where messages[m.id] == nil {
-            if let now = asNow(m, page.asked) { index.put(visible(now)) }
+        settle(page, old, since)
+    }
+
+    /// The conversations with pages from before the snapshot, still to read again.
+    public var stale: [String] { Array(kept.keys) }
+
+    /// To read them again, from the last one. nil: they are as the server has them.
+    public mutating func again(_ conversationId: String) -> Page? {
+        guard let page = kept[conversationId] else { return nil }
+        return Page(conversationId: conversationId, before: page.before, asked: tick(), through: page.through)
+    }
+
+    /// What is there now takes the place of what was. Where the conversation starts here doesn't change. Throws as `join`.
+    public mutating func renew(_ page: Page, _ read: [Message], since: Double?) throws {
+        guard let since, since < page.before else { throw WrongPage() }
+        settle(page, read, since)
+        // Without the message it was to go back to, deleted meanwhile, the server brings only one more page.
+        if let from = kept[page.conversationId]?.from, since > from { kept[page.conversationId]?.before = since }
+        else { kept[page.conversationId] = nil }
+    }
+
+    /// A page as the server has it, back to `since`, but for what changed since it was asked for. What stayed from
+    /// before the snapshot and isn't there was deleted for good; a thread whose first message isn't here is in no page that can be told.
+    /// At `since` itself a server may leave out messages of that same moment, but a thread that came, came whole.
+    private mutating func settle(_ page: Page, _ read: [Message], _ since: Double?) {
+        let there = Set(read.map(\.id))
+        var lost: [String] = []
+        if let since {
+            for id in kept[page.conversationId]?.ids ?? [] where !there.contains(id) && (changes[id]?.at ?? 0) <= page.asked {
+                guard let m = messages[id], let start = m.threadId == nil ? m : messages[m.threadId ?? ""] else { continue }
+                if start.at < page.before && (since == 0 || start.at > since || there.contains(start.id)) { lost.append(m.id) }
+            }
         }
+        for old in read { if let now = asNow(old, page.asked) { index.put(visible(now)) } }
+        index.remove(lost)
     }
 
     /// One that was read, with what changed since it was asked for. nil: deleted for good.
@@ -206,4 +268,9 @@ public struct History: Sendable {
         plain.threadSummaryAt = 0
         return plain
     }
+}
+
+extension Sequence where Element: Sequence {
+    /// The conversations with a screen in any of these stacks, shown or not: every screen in a stack is alive.
+    public func conversations(_ of: (Element.Element) -> String?) -> Set<String> { Set(joined().compactMap(of)) }
 }

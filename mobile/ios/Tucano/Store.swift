@@ -84,6 +84,7 @@ final class Store: PreferenceKeeper {
                 agents = []
                 revision += 1
                 loaded = false
+                copying.drop()
             }
         }
     }
@@ -105,7 +106,7 @@ final class Store: PreferenceKeeper {
     private(set) var ai: AiHere? // the accounts agents answer through that this person reaches; nil until read
     private(set) var aiUnread = false // the last read of them failed
     private var aiWork = ConnectionWork() // the same, for them: it starts over when what this person reaches changes
-    var artifacts: [Artifact] = []
+    var artifacts: [Artifact] = [] { didSet { files.only(artifacts.map(\.path)) } }
     // People: who has access, who this phone is, and what waits on them. An older server (before
     // people, 0.2.14) sends none of this: it has one person, and everything is theirs.
     var people: [Person] = []
@@ -158,6 +159,8 @@ final class Store: PreferenceKeeper {
     /// notifications stay quiet, and the server keeps the top one read.
     private(set) var onScreen: [String] = []
     var openConversation: String? { onScreen.last }
+    /// The conversations with a screen in any tab, shown or not (Root's stacks): what they are showing stays.
+    @ObservationIgnored var openInTabs: Set<String> = []
     /// What's typed and not sent yet, per conversation (and thread): kept when the person leaves,
     /// and while the app is away.
     @ObservationIgnored private(set) var drafts: [String: String] = [:]
@@ -263,6 +266,7 @@ final class Store: PreferenceKeeper {
     /// The app went away: nothing is on screen for the server.
     func pause() {
         pausedAt = Date()
+        copying.now()
         Task { await link.viewing(nil) }
     }
     @ObservationIgnored private var pausedAt: Date?
@@ -278,6 +282,7 @@ final class Store: PreferenceKeeper {
 
     func stop() {
         stopped = true
+        copying.now()
         pushTask?.cancel()
         pushTask = nil
         if PushCenter.shared.liveServer == server.id.uuidString { PushCenter.shared.liveServer = nil }
@@ -347,7 +352,7 @@ final class Store: PreferenceKeeper {
             arrivalReads.told()
             served = snap.served
             let before = (conversations: conversations, messages: stored)
-            history.open(snap, asked: asked, keep: loaded)
+            history.open(snap, asked: asked, keep: loaded, openInTabs: openInTabs)
             agentAccess = accessMeanwhile ?? snap.agentAccess
             agents = snap.agents
             conversations = snap.conversations.filter { !history.gone($0.id) }
@@ -374,13 +379,11 @@ final class Store: PreferenceKeeper {
             // What an access took goes from the phone too: while this was on its way, while there was no line, or with the
             // app closed, when all that says so is what was left here.
             let here = Set(conversations.map(\.id))
-            let kept = Set(before.conversations.map(\.id)).union((Array(drafts.keys) + openDrafts.keys).map(Access.conversation(ofDraft:)))
-                .union(offline.pending.map(\.conversation))
-            for id in kept.subtracting(here) {
+            for id in Leaving.lost(having: here, before: before.conversations, drafts: Array(drafts.keys) + openDrafts.keys, waiting: offline.pending) {
                 history.leave(id)
-                clearPhone(id, Set(before.messages.values.filter { $0.conversationId == id }.map(\.id)))
+                clearPhone(id, Leaving.messages(of: id, in: before.messages.values))
             }
-            offline.keepDrafts(of: here)
+            offline.draftFiles.keep(of: here)
             places.opened(snap.you, here)
             let tag = server.id.uuidString
             Task { await PushCenter.leave(server: tag) { !here.contains($0) } }
@@ -400,6 +403,7 @@ final class Store: PreferenceKeeper {
                 Task { await readArrival() }
             }
             keepCopy()
+            Task { await renewPages(); await settleDraftFiles() }
             flushQueue()
             registerPush()
             return true
@@ -433,7 +437,10 @@ final class Store: PreferenceKeeper {
                 artifacts.removeAll { $0.messageId == m.id }
                 readInboxAgain()
             }
-            if history.changed(m) { bump() }
+            if history.changed(m) {
+                bump()
+                if m.deleted { copying.soon() }
+            }
         case .threadSummary(let id, let text, let at):
             if history.summed(id, text, at: at) { bump() }
         case .agent(let a):
@@ -467,6 +474,7 @@ final class Store: PreferenceKeeper {
         case .messagesRemoved(let ids):
             history.removed(ids)
             bump()
+            copying.soon()
         case .routine(let r): upsert(&routines, r)
         case .routineRemoved(let id): routines.removeAll { $0.id == id }
         case .routinesChanged:
@@ -547,9 +555,7 @@ final class Store: PreferenceKeeper {
     private func lose(_ id: String) {
         let messages = history.leave(id)
         conversations.removeAll { $0.id == id }
-        let files = Access.files(artifacts, without: id, messages)
-        for a in artifacts where !files.contains(a) { fetched[a.path] = nil }
-        artifacts = files
+        artifacts = Access.files(artifacts, without: id, messages)
         clearPhone(id, messages)
         let tag = server.id.uuidString
         Task { await PushCenter.leave(server: tag) { $0 == id } }
@@ -565,14 +571,14 @@ final class Store: PreferenceKeeper {
             typedWords[proposal] = nil
         }
         if serves("agentMemories") { for shelf in shelves.allObjects { Task { await shelf.left(id) } } }
-        let typed = Access.drafts(drafts.keys, of: id)
-        for key in Access.drafts(openDrafts.keys, of: id) {
+        let left = Leaving(id, messages: messages, typed: drafts.keys, open: openDrafts.keys, waiting: offline.pending)
+        for key in left.open {
             openDrafts[key]?.clear()
             openDrafts[key] = nil
         }
-        for key in typed { drafts[key] = nil }
-        if !typed.isEmpty { UserDefaults.standard.set(drafts, forKey: draftsKey) }
-        offline.leave(id, drafts: typed + [id + "|"] + messages.map { id + "|" + $0 })
+        for key in left.typed { drafts[key] = nil }
+        if !left.typed.isEmpty { UserDefaults.standard.set(drafts, forKey: draftsKey) }
+        offline.leave(id, left)
         places.forget(id)
     }
 
@@ -587,8 +593,15 @@ final class Store: PreferenceKeeper {
         for id in left.lost { lose(id) }
     }
 
+    /// The copy again, soon: something in it went. With no copy (this server left the phone meanwhile), there is nothing to take out.
+    @ObservationIgnored private lazy var copying = OneWrite { [weak self] in
+        guard let self, offline.hasCopy else { return }
+        keepCopy()
+    }
+
     /// What is here now, for the next time the app opens without a line.
     private func keepCopy() {
+        copying.drop()
         offline.cache(you: you, people: people, agents: agents, conversations: conversations, messages: Array(stored.values), served: served)
     }
 
@@ -827,17 +840,47 @@ final class Store: PreferenceKeeper {
         guard let asked = history.older(conversationId) else { return .nothing }
         var gone: Older { stopped || phase == .signedOut || history.gone(conversationId) ? .lost : .stale }
         do {
-            let answer = try await link.call(.olderMessages(conversationId, before: asked.before, through: through))
+            let page = try await readPage(asked.conversationId, before: asked.before, through: through)
             guard history.counts(asked) else { return gone }
-            guard case .object(let o)? = answer, let page = try o["messages"]?.decode([Message].self) else { throw URLError(.cannotParseResponse) }
-            let since: Double? = if case .number(let at)? = o["since"] { at } else { nil }
-            try history.join(asked, page, since: since)
+            try history.join(asked, page.messages, since: page.since)
             revision += 1
-            return page.isEmpty ? .nothing : .came
+            return page.messages.isEmpty ? .nothing : .came
         } catch {
             guard history.counts(asked) else { return gone }
             problem = String(localized: "Não consegui trazer as mensagens anteriores.")
             return .lost
+        }
+    }
+
+    private func readPage(_ conversationId: String, before: Double, through: String?) async throws -> (messages: [Message], since: Double?) {
+        let answer = try await link.call(.olderMessages(conversationId, before: before, through: through))
+        guard case .object(let o)? = answer, let messages = try o["messages"]?.decode([Message].self) else { throw URLError(.cannotParseResponse) }
+        let since: Double? = if case .number(let at)? = o["since"] { at } else { nil }
+        return (messages, since)
+    }
+
+    @ObservationIgnored private var renewals = 0
+    /// The pages from before the whole state that came, as they are now: nothing else says what was changed or deleted
+    /// there while there was no line. One at a time, the conversation on screen first. One with no answer stays for the next whole state.
+    private func renewPages() async {
+        renewals += 1
+        let mine = renewals, open = openConversation
+        for id in history.stale.sorted(by: { a, b in a == open && b != open }) {
+            while let page = history.again(id) {
+                let now = try? await readPage(id, before: page.before, through: page.through)
+                if stopped || mine != renewals { return }
+                guard let now, history.counts(page), (try? history.renew(page, now.messages, since: now.since)) != nil else { break }
+                revision += 1
+                copying.soon()
+            }
+        }
+    }
+
+    /// The draft files the app of before left without saying whose they are. With none, nothing is asked.
+    private func settleDraftFiles() async {
+        let known = Array(drafts.keys) + openDrafts.keys + conversations.map { $0.id + "|" } + stored.values.map { $0.conversationId + "|" + $0.id }
+        await offline.draftFiles.settle(known: known, here: { !stopped && phase != .signedOut ? Set(conversations.map(\.id)) : nil }) { id, before in
+            try await readPage(id, before: before, through: nil)
         }
     }
 
@@ -1236,6 +1279,12 @@ final class Store: PreferenceKeeper {
         return try await link.call(.wikiSearch(q), as: [WikiHit].self)
     }
 
+    /// The open search shows nothing of a conversation this person lost since.
+    func found(_ hits: [MessageHit]) -> [MessageHit] {
+        _ = revision // goes up as a conversation goes, and the history isn't observed
+        return Access.found(hits, without: history.gone)
+    }
+
     var focusMessage: String?
     func openResult(_ m: Message) {
         focusMessage = m.id
@@ -1266,11 +1315,11 @@ final class Store: PreferenceKeeper {
     func artifacts(of messageId: String) -> [Artifact] { artifacts.filter { $0.messageId == messageId } }
 
     /// A file of the server's, signed in; pictures are kept while the app runs.
-    @ObservationIgnored private var fetched: [String: Data] = [:]
+    @ObservationIgnored private var files = KeptFiles()
     func fetch(_ path: String) async throws -> Data {
-        if let d = fetched[path] { return d }
+        if let d = files[path] { return d }
         let d = try await link.fetch(path)
-        if d.count < 8_000_000 { fetched[path] = d }
+        if d.count < 8_000_000 { files.put(path, d) }
         return d
     }
 
@@ -1898,7 +1947,13 @@ final class Store: PreferenceKeeper {
         Task {
             let center = UNUserNotificationCenter.current()
             guard PushCenter.allowed(await center.notificationSettings().authorizationStatus) else { return }
-            try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            let id = UUID().uuidString
+            await Notice.give(lost: { phase == .signedOut || history.gone(conversationId) }) {
+                try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+            } take: {
+                center.removePendingNotificationRequests(withIdentifiers: [id])
+                center.removeDeliveredNotifications(withIdentifiers: [id])
+            }
         }
     }
 }
