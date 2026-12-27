@@ -1986,7 +1986,6 @@ export class Store {
 
   // routines
   async removeRoutine(id: string): Promise<void> { await this.request('removeRoutine', { id }) }
-  async checkTrigger(trigger: JSON): Promise<string> { return plain(await this.request('checkTrigger', { trigger })) ?? '' }
 
   // the connected services
   /** Sees and changes them: an admin, once the app knows who this is. */

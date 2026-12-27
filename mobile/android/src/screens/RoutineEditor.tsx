@@ -4,7 +4,6 @@ import { Refusal, useStore } from '../app/Store';
 import { deepEqual, type Routine } from '../core/Models';
 import { RoutineClock } from '../core/RoutineClock';
 import { RoutineForm, newRoutine, type RoutineFields, type ServerClock } from '../core/RoutineForm';
-import { Icons } from '../ui/Design';
 import { L10n, t } from '../ui/L10n';
 import { Confirm } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme } from '../ui/Theme';
@@ -47,7 +46,6 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
   const [tool, setTool] = useState(newRoutine.tool);
   const [args, setArgs] = useState(newRoutine.args);
   const [every, setEvery] = useState(newRoutine.every);
-  const [check, setCheck] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -71,7 +69,6 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
     setStart(f);
   }, []);
 
-  const trigger = form.trigger(fields());
   const preserveSchedule = form.keepsSchedule;
 
   const save = () => {
@@ -103,20 +100,6 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
       } finally {
         saving.current = false;
         setBusy(false);
-      }
-    });
-  };
-
-  const test = () => {
-    const tr = trigger;
-    if (tr == null) return;
-    setCheck(t('Olhando…'));
-    store.launch(async () => {
-      try {
-        setCheck(await store.checkTrigger(tr));
-      } catch (e) {
-        if (!(e instanceof Refusal)) throw e;
-        setCheck(e.why);
       }
     });
   };
@@ -237,8 +220,6 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
                     />
                     {RoutineForm.args(args) == null ? <Text style={[body(12), { color: T.danger }]}>{t('JSON inválido: use um objeto, ex.: {"state": "Todo"}')}</Text> : null}
                   </View>
-                  {store.serves('checkTrigger') ? <FormButton title={t('Testar agora')} icon={Icons.Search} enabled={trigger != null} onClick={test} /> : null}
-                  {check != null ? <Text style={[body(12), { color: T.text2, paddingBottom: 10 }]}>{check}</Text> : null}
                 </>
               )}
             </FormSection>

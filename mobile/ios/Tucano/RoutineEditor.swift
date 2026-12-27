@@ -11,7 +11,6 @@ struct RoutineEditor: View {
 
     @State private var fields = RoutineFields()
     @State private var partial: ServerClock? // saved, and still to go once more by the clock that save told
-    @State private var check: String?
     @State private var error: String?
     @State private var busy = false
     @State private var deleting = false
@@ -95,10 +94,6 @@ struct RoutineEditor: View {
                                 TextField("{\"label\": \"agente\"}", text: $fields.args, axis: .vertical).font(.system(.callout, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()
                                 if RoutineForm.args(fields.args) == nil { Text("JSON inválido: use um objeto, ex.: {\"state\": \"Todo\"}").font(.caption).foregroundStyle(Theme.danger) }
                             }
-                            if store.serves("checkTrigger") {
-                                Button("Testar agora", systemImage: "magnifyingglass") { Task { await test() } }.disabled(form.trigger(fields) == nil)
-                                if let check { Text(check).font(.caption).foregroundStyle(Theme.text2) }
-                            }
                         }
                     } header: { Text("Quando") } footer: {
                         if fields.when == .poll { Text("O Tucano olha o conector de tempos em tempos; cada item novo vira um pedido pro agente.") }
@@ -170,11 +165,5 @@ struct RoutineEditor: View {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
         } catch { self.error = partial == nil ? error.localizedDescription : String(localized: "Rotina salva. Falta ajustar o horário. Salve de novo para concluir.") }
-    }
-
-    private func test() async {
-        guard let trigger = form.trigger(fields) else { return }
-        check = String(localized: "Olhando…")
-        do { check = try await store.checkTrigger(trigger) } catch { check = error.localizedDescription }
     }
 }

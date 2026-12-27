@@ -18,7 +18,6 @@ vi.mock('../../app/Store', () => ({
 }))
 vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'en' }, t: (x: string, ...args: unknown[]) => args.reduce<string>((text, a) => text.replace('%@', String(a)), x) }))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), useTheme: () => ({}) }))
-vi.mock('../../ui/Design', () => ({ Icons: {} }))
 vi.mock('../../ui/Scaffolds', () => names('Confirm'))
 vi.mock('../RoutineSources', () => names('RoutineSources'))
 vi.mock('../TeamKit', () => ({

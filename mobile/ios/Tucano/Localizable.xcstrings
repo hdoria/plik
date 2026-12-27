@@ -10627,22 +10627,6 @@
         }
       }
     },
-    "Olhando…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checking…"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Olhando…"
-          }
-        }
-      }
-    },
     "Olhar a cada": {
       "localizations": {
         "en": {
@@ -13171,22 +13155,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tentativas demais. Espere uns minutos e tente de novo."
-          }
-        }
-      }
-    },
-    "Testar agora": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Test now"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Testar agora"
           }
         }
       }
