@@ -93,8 +93,9 @@ const LEO: Agent = { ...LIA, handle: "leo", id: "leo", name: "Leo" };
 const ANA: Person = { about: "", id: "ana", name: "Ana", role: "owner" };
 const BIA: Person = { about: "", id: "bia", name: "Bia", role: "member" };
 // Services each person links their own account on.
+let auth: Connector["auth"];
 const service = (id: string): Connector => ({
-  auth: "oauth",
+  auth,
   id,
   kind: "remote",
   name: id,
@@ -195,6 +196,10 @@ const answers: Answers = {
   decideApproval: ({ decision, id }) => {
     told("decideApproval", id, decision);
     settle(id, decision);
+  },
+  setMyConnectorToken: ({ approval: id, token }) => {
+    told("setMyConnectorToken", id!, token);
+    settle(id!, "approved");
   },
   snapshot: () => {
     const { postgres: _, ...snapshot } = postgresSnapshot(
@@ -299,6 +304,17 @@ const click = async (find: Find, count: number): Promise<void> => {
     await settled();
   });
 };
+const type = async (field: Element, text: string): Promise<void> => {
+  await act(async () => {
+    // As the browser types: React hears only what doesn't go through its own setter.
+    Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value"
+    )?.set?.call(field, text);
+    field.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await settled();
+  });
+};
 const enterInField = async (field: Element, repeat = false): Promise<void> => {
   const taken = await press("Enter", { repeat });
   if (!taken && field.isConnected) {
@@ -348,6 +364,7 @@ const both = (one: Approval, two: Approval): Card[] => [
 beforeEach(() => {
   setLang("pt");
   told.mockClear();
+  auth = "oauth";
   cards = [];
   questions = [];
   people = [ANA];
@@ -395,6 +412,23 @@ describe.each([
     expect(told.mock.calls).toStrictEqual([approved("one")]);
   });
 
+  it("does not go to the page of the one that came up", async () => {
+    await show(
+      page,
+      both(approval("one"), approval("two", { highRisk: true }))
+    );
+    await act(async () => {
+      store.navigate({ kind: "home" });
+      await settled();
+    });
+    await click(go, 1);
+    await click(go, 2);
+    expect(store.getState().view).toStrictEqual({ kind: "home" });
+    await click(go, 1);
+    expect(store.getState().view).toStrictEqual({ id: "two", kind: "decide" });
+    expect(told.mock.calls).toStrictEqual([approved("one")]);
+  });
+
   it.each(["Enter", " "])("answers each with the key %j", async (key) => {
     await show(page, both(approval("one"), approval("two")));
     await focus(go());
@@ -421,7 +455,8 @@ describe.each([
 ])("$where, waiting for something else now", ({ page }) => {
   it("is not answered by the Enter still held down", async () => {
     await show(page, [{ asks: approval("one"), who: LIA }]);
-    await focus(go());
+    const pressed = go();
+    await focus(pressed);
     vi.spyOn(answers, "decideApproval").mockImplementationOnce(({ id }) => {
       told("decideApproval", id, "approved");
     });
@@ -429,6 +464,11 @@ describe.each([
     expect(told.mock.calls).toStrictEqual([approved("one")]);
     await load([{ asks: approval("two"), who: LIA }]);
     expect(go()?.matches(":enabled")).toBeTruthy();
+    // Not every browser takes the focus from a button that is off for a moment,
+    // and none leaves it on one that is gone.
+    if (pressed?.isConnected === true) {
+      await focus(pressed);
+    }
     await press("Enter", { repeat: true });
     expect(told.mock.calls).toStrictEqual([approved("one")]);
   });
@@ -472,6 +512,24 @@ describe("For you, with two accounts to link", () => {
     expect(told.mock.calls).toStrictEqual([linked("one")]);
     await click(connectMine, 1);
     expect(told.mock.calls).toStrictEqual([linked("one"), linked("two")]);
+  });
+
+  it("does not send the token already pasted for the one that came up", async () => {
+    auth = "token";
+    await show(<InboxPage />, both(account("one"), account("two")));
+    for (const [i, field] of all(".key-request__form input").entries()) {
+      // oxlint-disable-next-line no-await-in-loop -- One field after the other, as the person's.
+      await type(field, `token-${i}`);
+    }
+    await click(connectMine, 1);
+    await click(connectMine, 2);
+    const one = ["setMyConnectorToken", "one", "token-0"];
+    expect(told.mock.calls).toStrictEqual([one]);
+    await click(connectMine, 1);
+    expect(told.mock.calls).toStrictEqual([
+      one,
+      ["setMyConnectorToken", "two", "token-1"],
+    ]);
   });
 });
 
