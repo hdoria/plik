@@ -198,8 +198,12 @@ interface Sent {
 }
 const refusals = new Map<string, Refusal>();
 // The agent this page had as it sent the last save, by id, and what the server
-// answered: until it hears of anything newer, it may still hear of that save.
-const answers = new Map<string, { fields?: AgentFields; shown?: Agent }>();
+// answered of the fields it saved: until it hears of anything newer, it may still
+// hear of that save. Any other field of the answer may be someone else's.
+const answers = new Map<
+  string,
+  { fields?: Partial<AgentFields>; shown?: Agent }
+>();
 // The agents whose bar is on screen, and says why by itself.
 const watched = new Set<string>();
 // The one asked for from elsewhere, until its page shows it.
@@ -384,9 +388,10 @@ export const editAgent = (agent: Agent, change: AgentEdits): void => {
   const knows: Known = { ...knownOf(agent.id) };
   for (const field of FIELDS) {
     if (Object.hasOwn(change, field) && !Object.hasOwn(typed, field)) {
-      knows[field] = unheard
-        ? [fields[field], unheard[field]]
-        : [fields[field]];
+      knows[field] =
+        unheard && Object.hasOwn(unheard, field)
+          ? [fields[field], unheard[field]]
+          : [fields[field]];
     }
   }
   put(agent.id, standing(agent.id, next, serverHas(agent)), knows);
@@ -599,9 +604,14 @@ export const editsSaved = (
   const ours = answered(saved.id, sent);
   const isDone = (field: string): boolean => Object.hasOwn(done, field);
   if (ours) {
+    const { webSearch, ...fields } = fieldsOf(saved);
     answers.set(saved.id, {
       ...answers.get(saved.id),
-      fields: fieldsOf(saved),
+      fields: {
+        ...editsWhere(fields, isDone),
+        // The web takes the search away with it.
+        ...(isDone("webSearch") || done.web === false ? { webSearch } : {}),
+      },
     });
     settleDoubt(saved.id, done);
     const typed = differing(editsOf(saved.id), done);

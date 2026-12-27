@@ -429,6 +429,31 @@ describe("what is not saved on an agent's page", () => {
     });
   });
 
+  it("doesn't know someone else's field that came with its own save's answer", () => {
+    agents = [agent];
+    page.editAgent(agent, { name: "Front" });
+    const sent = page.editsOf("a1");
+    page.savingEdits("a1", sent);
+    page.editsSaved({ ...agent, name: "Front", role: "Buys" }, sent);
+    page.editAgent(agent, { role: "Sells" });
+    hears({ ...agent, name: "Front", role: "Buys" });
+    expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({ role: "" });
+  });
+
+  it("knows that the search went with the web it turned off", () => {
+    const searches: Agent = { ...agent, web: true, webSearch: true };
+    agents = [searches];
+    page.editAgent(searches, { web: false });
+    const sent = page.editsOf("a1");
+    page.savingEdits("a1", sent);
+    page.editsSaved(agent, sent);
+    page.editAgent(searches, { webSearch: false });
+    hears(agent);
+    expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({
+      webSearch: false,
+    });
+  });
+
   it("knows no save of its own that someone went over before the answer", () => {
     agents = [agent];
     page.editAgent(agent, { name: "Front" });
