@@ -101,8 +101,9 @@ describe("a port chosen for a test", () => {
     expect(other.port).toBeGreaterThan(0);
     const next = await freePort();
     expect(next).not.toBe(other.port);
-    // Both did look from the same place on.
-    expect((next - other.port + 12_768) % 12_768).toBeLessThan(200);
+    // Both did look from the same place on, maybe around the end of the range.
+    const apart = Math.abs(next - other.port);
+    expect(Math.min(apart, 12_768 - apart)).toBeLessThan(200);
 
     // That test ended, and left a server on its port.
     await other.end();
