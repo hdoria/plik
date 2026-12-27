@@ -808,8 +808,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(out).resolves.toMatchObject({ ok: true });
       // Nor does one of theirs still on its way write it again.
       const late = giving(answered(3));
-      await expect(callingFor(WHO, late)).resolves.toMatchObject({
+      await expect(callingFor(WHO, late)).resolves.toStrictEqual({
         ok: false,
+        reason: "unavailable",
         unsent: true,
       });
       expect(late).not.toHaveBeenCalled();

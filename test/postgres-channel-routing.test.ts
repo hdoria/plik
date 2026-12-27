@@ -1422,7 +1422,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       return rows[0]?.tokens ?? 0;
     };
 
-    it("spends the choice from the month of whoever wrote, never from an agent's, and tells nobody of their limit", async () => {
+    it("spends the choice from the month of whoever wrote, never from an agent's, and tells nobody else of their limit", async () => {
       const boss = await pageOf(owner);
       const bia = await pageOf(member);
       const chosen = await make(boss);
@@ -1437,6 +1437,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ]);
         await expect(views(boss, id)).resolves.toStrictEqual([]);
         await expect(said(id)).resolves.toStrictEqual([]);
+        // Whoever wrote hears it, and nobody else would tell them.
+        const [told, ...more] = await views(bia, id);
+        expect(told).toMatchObject({
+          limitOf: "person",
+          picked: "choosing",
+          reason: "spending-limit",
+        });
+        expect(told).not.toHaveProperty("leadOut");
+        expect(more).toStrictEqual([]);
         await sql.query("DELETE FROM ai_person_limits");
 
         // The choice still goes when the one it chooses has no room to answer,

@@ -109,10 +109,10 @@ const NO_LIMIT = "9223372036854775807";
 
 // A purge under way takes the person's rows: this waits for it, and then finds
 // nobody.
-const HERE: Record<LimitOf, string> = {
-  agent: "SELECT id FROM agents WHERE id = $2",
-  person: "SELECT id FROM people WHERE id = $2 AND purged_at IS NULL FOR SHARE",
-};
+const here = (of: LimitOf, id: "$1" | "$2"): string =>
+  of === "agent"
+    ? `SELECT id FROM agents WHERE id = ${id}`
+    : `SELECT id FROM people WHERE id = ${id} AND purged_at IS NULL FOR SHARE`;
 
 // One statement for each month: of two calls that arrive together, the second
 // reads what the first took.
@@ -122,7 +122,7 @@ const TAKE_ALL = `INSERT INTO ai_months AS m (month, tokens, held)
    WHERE m.tokens + excluded.tokens <= coalesce((SELECT tokens FROM ai_limit), ${NO_LIMIT})`;
 const takeOwn = (of: LimitOf): string =>
   `INSERT INTO ai_${of}_months AS m (month, ${of}_id, tokens, held)
-  SELECT $1, h.id, $3::bigint, $3::bigint FROM (${HERE[of]}) h
+  SELECT $1, h.id, $3::bigint, $3::bigint FROM (${here(of, "$2")}) h
    WHERE NOT EXISTS (SELECT 1 FROM ai_${of}_limits l WHERE l.${of}_id = h.id AND l.tokens < $3::bigint)
   ON CONFLICT (${of}_id, month) DO UPDATE SET tokens = m.tokens + excluded.tokens, held = m.held + excluded.held
    WHERE m.tokens + excluded.tokens <= coalesce((SELECT l.tokens FROM ai_${of}_limits l WHERE l.${of}_id = m.${of}_id), ${NO_LIMIT})`;
@@ -142,12 +142,13 @@ async function took(
 }
 
 // All of the room is held until the call ends, and what no count vouches for
-// stays held. Says whose month had no room: then nothing was taken in any.
+// stays held. Says whose month had no room, or that whoever it counts for is
+// gone: then nothing was taken in any.
 async function take(
   pool: Pool,
   { counts, month }: Call,
   room: number
-): Promise<LimitOf | "installation" | undefined> {
+): Promise<LimitOf | "installation" | "gone" | undefined> {
   // What it says takes back all of it (transaction.ts).
   return await transaction(pool, async (c) => {
     for (const of of ORDER) {
@@ -156,7 +157,8 @@ async function take(
         // oxlint-disable-next-line no-await-in-loop -- in that order, on one connection
         const fits = await took(c, takeOwn(of), [month, id, room]);
         if (!fits) {
-          return of;
+          // oxlint-disable-next-line no-await-in-loop -- the last one asked
+          return (await took(c, here(of, "$1"), [id])) ? of : "gone";
         }
       }
     }
@@ -226,6 +228,9 @@ export function limited(
       const room = roomFor(request, service.asks);
       try {
         const full = await take(pool, call, room);
+        if (full === "gone") {
+          return { ok: false, reason: "unavailable", unsent: true };
+        }
         if (full !== undefined) {
           return {
             ok: false,

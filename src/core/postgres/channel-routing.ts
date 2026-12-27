@@ -54,9 +54,9 @@ export const unasked = (reply: {
 
 const LASTING = LASTING_FAILURES.map((reason) => `'${reason}'`).join(", ");
 // One of those that ended with nothing to tell whoever wrote: no answer to give, no longer the lead's to answer, stopped
-// (by an edit, a removal, a pause or themselves), or a failure that trying again wouldn't mend. It leaves what they did
-// ask for as it was, with its controls.
-export const WORDLESS = `(${UNASKED} AND ((status = 'done' AND answer_id IS NULL) OR status IN ('refused', 'cancelled') OR (status = 'failed' AND reason IN (${LASTING}))))`;
+// (by an edit, a removal, a pause or themselves), or a failure that trying again wouldn't mend and someone else has to
+// see to. It leaves what they did ask for as it was, with its controls. Their own limit is theirs alone to hear of.
+export const WORDLESS = `(${UNASKED} AND ((status = 'done' AND answer_id IS NULL) OR status IN ('refused', 'cancelled') OR (status = 'failed' AND reason IN (${LASTING}) AND limit_of IS DISTINCT FROM 'person')))`;
 
 // What the server tells an agent nobody asked. Asked again, it answers as any other.
 export const ownRule = (reply: Parameters<typeof unasked>[0]): string => {
