@@ -1180,7 +1180,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         log: () => {},
       });
       o.near = async () => {
-        await pages.limitNear();
+        await pages.tellAdministrators();
       };
       serveAi(pages, ai);
       serveTeamHistory(pages, pool);
