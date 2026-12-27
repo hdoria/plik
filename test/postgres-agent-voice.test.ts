@@ -59,6 +59,7 @@ import {
   startInstallation,
 } from "./helpers/postgres-proof";
 import type { ProofInstallation } from "./helpers/postgres-proof";
+import { WholeAnswers } from "./helpers/whole-answers";
 
 const BRIDGE = "b".repeat(40);
 // Long enough for a call to the database to be none of it.
@@ -143,8 +144,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let asked: ReplyRequest[];
     let model: AgentService["reply"];
     let spent: { personId: string; purpose: string }[];
-    // Every spoken answer, until what it didn't use of the month is given back.
-    let counted: Promise<ReplyOutcome>[];
+    let whole: WholeAnswers;
 
     // Whether no AI service is set up.
     let noService = false;
@@ -176,20 +176,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ...(noService
             ? {}
             : {
-                resolve: async (_db, _choice, [person], agentId) => {
-                  const within = limited(service, pool, undefined, undefined, {
-                    agent: agentId,
-                    person,
-                  });
-                  return await Promise.resolve({
-                    ...within,
-                    reply: async (request, signal) => {
-                      const answer = within.reply(request, signal);
-                      counted.push(answer);
-                      return await answer;
-                    },
-                  });
-                },
+                resolve: async (_db, _choice, [person], agentId) =>
+                  await Promise.resolve(
+                    whole.of(
+                      limited(service, pool, undefined, undefined, {
+                        agent: agentId,
+                        person,
+                      })
+                    )
+                  ),
               }),
           spent: async ({ personId, purpose }) => {
             spent.push({ personId, purpose });
@@ -231,9 +226,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         one.closeAllConnections();
         one.close();
       }
-      // Whoever listens for an answer that is cut short doesn't wait for the rest
-      // of it (call-time.ts): it still writes to the months deleted after a test.
-      await Promise.allSettled(counted);
+      await whole.over();
     };
 
     const ask = async (
@@ -332,7 +325,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       voice = new FakeVoiceService();
       asked = [];
       spent = [];
-      counted = [];
+      whole = new WholeAnswers();
       model = async () =>
         await Promise.resolve({ cut: false, ok: true, text: "Bom dia, Ana." });
       await serve(BRIDGE);
@@ -1118,7 +1111,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(answer.text()).resolves.toContain("reply_failed");
     });
 
-    it("is over only once a stopped answer gave back what it took of the month", async () => {
+    it("cleans up only once an answer that was cut short is counted", async () => {
       const call = await start();
       model = async ({ wrote }, signal) => {
         wrote?.("Bom");
@@ -1128,12 +1121,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const answer = await reply(call.id);
       const lock = await sql.connect();
       try {
-        // Giving back, it holds the person's month and then reads their limit,
+        // Counted, it holds the person's month and then reads their limit,
         // before it goes on to the agent's month.
         await lock.query("BEGIN; LOCK TABLE ai_person_limits");
         await page.call("deleteConversation", { id: dm });
         await expect(answer.text()).resolves.toContain("reply_failed");
-        await waitFor("it to be giving back", async () => {
+        await waitFor("the count to be under way", async () => {
           const { rowCount } = await sql.query(
             "SELECT 1 FROM pg_locks WHERE relation = 'ai_person_limits'::regclass AND NOT granted"
           );
@@ -1156,8 +1149,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "SELECT going::int FROM ai_person_months UNION ALL SELECT going::int FROM ai_agent_months"
       );
       expect(rows).toStrictEqual([{ going: 0 }, { going: 0 }]);
-      voice = new FakeVoiceService();
-      await serve(BRIDGE);
     });
 
     it("keeps the last words said, for a minute and no more", async () => {
