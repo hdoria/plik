@@ -4,6 +4,7 @@
 // nothing leaves the computer except the fetch of the link itself.
 import type { Cell, CellValue } from 'exceljs'
 import { extname } from 'node:path'
+import { csvSeparator } from '../shared/csv'
 import { L, locale } from '../shared/lang'
 import { MAX_WIKI_FILE } from '../shared/rpc-shapes'
 import { cut } from './clip'
@@ -46,7 +47,7 @@ function table(rows: string[][], max = 400): string {
 
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = []
-  const sep = (text.split('\n')[0]!.match(/;/g)?.length ?? 0) > (text.split('\n')[0]!.match(/,/g)?.length ?? 0) ? ';' : ','
+  const sep = csvSeparator(text)
   let row: string[] = []
   let cur = ''
   let quoted = false

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import type { UsageWindow } from '../../../shared/usage-actions'
-import { followEnter } from '../held-enter'
+import { followEnter, followSpace } from '../held-enter'
 import { openedWindow } from '../usage'
 import { Icon } from './ui'
 
@@ -24,6 +24,24 @@ function closeAnimated(shade: HTMLElement | null, done: () => void): void {
   const timing = { duration: parseFloat(css.getPropertyValue('--duration-quick')) || 150, easing: css.getPropertyValue('--ease-smooth-out').trim() || 'ease-out', fill: 'forwards' as const }
   shade.firstElementChild?.animate({ transform: `scale(${css.getPropertyValue('--scale-large').trim() || 0.96})` }, timing)
   shade.animate({ opacity: 0 }, timing).finished.then(done, done)
+}
+
+// Esc, for the window on top. Still held down since it closed a menu in it or a window over it, it closes nothing more;
+// nor does it as it gives up on a character being composed. Neither is for what's behind the window.
+function hearEsc(e: KeyboardEvent, close: () => void): void {
+  const isNew = !e.repeat && !e.isComposing
+  // With a select's menu open, it closes just the menu (it's in a portal, outside the card).
+  // …and the same for an open level's menu (AccessPill), which closes itself.
+  if (isNew && e.target instanceof Element && e.target.closest('.select__menu, .pill-pick.is-open')) {
+    return
+  }
+  e.stopImmediatePropagation()
+  if (!e.isComposing) {
+    e.preventDefault()
+  }
+  if (isNew) {
+    close()
+  }
 }
 
 // `className`: a card of another size (the news after an update). `variant: 'form'`: a form
@@ -59,8 +77,9 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // As the window gets to the page, with the focus: when it opens once the server answers, the browser may draw it before
-  // the effect below runs, and an Enter still held down would act meanwhile.
+  // the effect below runs, and an Enter or a Space still held down would act meanwhile.
   useLayoutEffect(followEnter, [])
+  useLayoutEffect(followSpace, [])
   useEffect(() => {
     const me = {}
     open.current = true
@@ -71,13 +90,8 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
     // Captured before the page's own keys, so an Esc here doesn't also close what's behind.
     const keys = (e: KeyboardEvent): void => {
       if (openModals[openModals.length - 1] !== me) return
-      // Esc with a select's menu open closes just the menu (it's in a portal, outside the card).
-      // …and the same for an open level's menu (AccessPill), which closes itself.
-      if (e.key === 'Escape' && e.target instanceof Element && e.target.closest('.select__menu, .pill-pick.is-open')) return
       if (e.key === 'Escape') {
-        e.stopImmediatePropagation()
-        e.preventDefault()
-        close.current()
+        hearEsc(e, close.current)
       } else if (e.key === 'Tab' && card.current) {
         // Someone calling is over the window too, and is answered from it.
         const all = [...card.current.querySelectorAll<HTMLElement>(FOCUSABLE), ...document.querySelectorAll<HTMLElement>('.call-rings button:not([disabled])')]

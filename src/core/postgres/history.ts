@@ -23,6 +23,7 @@ import type { Conversation, Message, MessageHit, Person, PersonAccess, Role } fr
 import { snippetOf } from '../message-snippet'
 import { attachmentAt, attachmentData, withAttachments } from './attachment-store'
 import { withReactions } from './reaction-store'
+import { attachedText } from './attachments'
 import type { AttachmentKind } from './attachments'
 import { visibleAt } from '../message-routing'
 import { historyLimit, KIND_COLUMNS, threadSummaryColumn, sees, toConversation, toMessage, type ConversationRow, type MessageRow } from './opening'
@@ -42,7 +43,7 @@ const SEARCH_SHOW = 8
 const SEARCH_WINDOW_DAYS = 180
 const SEARCH_SCAN_ROWS = 20_000
 
-export const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run, edited_at, deleted_at, picked, picked_why, web_pages, web_searches'
+export const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run, edited_at, deleted_at, picked, picked_why, web_pages, web_searches, files_removed'
 
 // Who reads, as the database has them now.
 export interface Reader {
@@ -189,7 +190,7 @@ export async function readableAttachments<T extends { conversationId: string; at
 // A text attachment's text, for the side panel (artifactText), under the same rule. Null for anything else.
 export async function attachmentText(pool: Pool, who: Pick<Person, 'id'>, id: string): Promise<string | null> {
   const file = await attachmentFile(pool, who, id)
-  return file && (file.kind === 'text' || file.kind === 'csv') ? file.data.toString('utf8') : null
+  return file ? attachedText(file) : null
 }
 
 function read<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {

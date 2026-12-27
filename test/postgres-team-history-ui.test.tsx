@@ -249,6 +249,19 @@ it('keeps ids and arbitrary details out of the text, even for unknown events or 
   expect(log()!.textContent).toContain(L('ui.teamHistory.renewed'))
 })
 
+test('says who freed the room of files, whose and how much', async () => {
+  const about = [
+    ['files.removed', { bytes: 3 * 1024 ** 2, files: 1 }, 'freedTeamFiles', { count: 1, size: '3 MB' }],
+    ['person.files_removed', { bytes: 1536 * 1024 ** 2, files: 12 }, 'freedPersonFiles', { count: 12, size: '1,5 GB', who: reader.name }],
+    ['person.files_removed', undefined, 'updated', {}]
+  ] as const
+  activity.mockResolvedValueOnce(about.map(([kind, detail], i) => ({ ...entry, detail, id: String(i), kind, target: reader.id })))
+  await open()
+  for (const [i, said] of about.entries()) {
+    expect(rows()[i]?.textContent).toContain(L(`ui.teamHistory.${said[2]}`, said[3]))
+  }
+})
+
 test('says why the link for several people stopped, and who joined by it', async () => {
   const about = [
     ['shared_invite.created', undefined, 'sharedInviteCreated'],

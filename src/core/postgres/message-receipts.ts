@@ -7,6 +7,7 @@
 // or a server from before that list, asking or answering the same send again, finds the same message. A send without an id is written
 // each time, as before.
 import { createHash } from 'node:crypto'
+import { OCTETS, WINDOWS_PLAIN } from './attachments'
 import type { NewAttachment } from './attachments'
 
 // The same validated fields reach storage and the receipt. Ignore generated attachment ids.
@@ -37,11 +38,15 @@ export interface Receipt {
 export const CLIENT_ID = /^[\x21-\x7e]{1,100}$/
 export const isClientId = (id: unknown): id is string => typeof id === 'string' && CLIENT_ID.test(id)
 
+// What an attachment is, as every receipt has it. A text in the letters of Windows was a mere file to the servers from
+// before they were read, and still is one here: a send asked again after an update finds the message it wrote before.
+const whatItIs = ({ kind, mime }: NewAttachment): readonly [kind: string, mime: string] => (mime === WINDOWS_PLAIN ? ['file', OCTETS] : [kind, mime])
+
 // Fixed positions keep the encoding independent of JSON key order. Hash each bounded binary
 // payload directly without serializing the upload or walking arbitrary fields in a client object.
 export function contentHash(p: SentContent): string {
   const text = p.text.replace(/\r\n?/g, '\n').normalize('NFC').trim()
-  const files = p.attachments?.map(({ name, kind, mime, data }) => [name, kind, mime, createHash('sha256').update(data).digest('hex')]) ?? []
+  const files = p.attachments?.map((a) => [a.name, ...whatItIs(a), createHash('sha256').update(a.data).digest('hex')]) ?? []
   // Appended only when asked, so the digest of every send without it stays what earlier receipts hold.
   const fields = [text, p.threadId ?? '', p.mode ?? '', p.steerTo ?? '', files, ...(p.shareFiles ? ['share-files'] : []), ...(p.shareAnyFile === true ? ['share-any-file'] : []), ...(p.sharePersonalDocs ? ['share-personal-docs'] : []), ...(p.searchWeb === true ? ['search-web'] : [])]
   return createHash('sha256').update(JSON.stringify(fields)).digest('hex')
