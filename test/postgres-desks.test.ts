@@ -720,6 +720,26 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(seen(owner, again)).resolves.toBe("nothing");
     }, 60_000);
 
+    it("waits for a box that is on its way back, and says that it is opening", async () => {
+      const { agentId, box } = await opened();
+      box.away = true;
+      const ask = await now(owner, agentId);
+      await desks.change(owner, { ...ask, step: "close" });
+      await vi.waitFor(() => {
+        expect(box.env).toBeUndefined();
+      }, SOON);
+      const opens = outcome(desks.open(owner, agentId));
+      await setTimeout(1500);
+      await expect(desks.view(owner, agentId)).resolves.toStrictEqual({
+        state: "opening",
+      });
+      box.away = false;
+      await expect(opens).resolves.toBe("ok");
+      await expect(state(owner, agentId)).resolves.toMatchObject({
+        state: "shown",
+      });
+    }, 60_000);
+
     it("shows what a hand did without waiting for the next picture's time", async () => {
       const { agentId, box } = await opened({ pictureMs: 10_000 });
       const mine = await take(owner, agentId);

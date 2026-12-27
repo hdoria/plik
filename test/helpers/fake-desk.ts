@@ -4,6 +4,7 @@
 import type { Socket } from "node:net";
 import { setTimeout } from "node:timers/promises";
 
+import { BoxError } from "../../src/runner/box-error.ts";
 import { linesOf } from "../../src/runner/desk/lines.ts";
 import { Pictures, SIZE } from "../../src/runner/desk/picture.ts";
 import { FakeBox } from "./fake-box";
@@ -45,6 +46,8 @@ export class FakeDesk extends FakeBox {
   holds: Promise<void> | undefined;
   // Set, what the hands do waits for it.
   typing: Promise<void> | undefined;
+  // Set, it is on its way back from the one before, and answers nobody.
+  away = false;
   // Requests for a picture that wait for it to change.
   waiting = 0;
   private turn = 0;
@@ -55,6 +58,13 @@ export class FakeDesk extends FakeBox {
 
   constructor(name: string) {
     super(name, "desk");
+  }
+
+  override async open(...asked: Parameters<FakeBox["open"]>): Promise<void> {
+    if (this.away) {
+      throw new BoxError("away");
+    }
+    await super.open(...asked);
   }
 
   override async pass(
