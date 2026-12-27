@@ -427,3 +427,43 @@
   --bar-icon: light-dark(#5f594f, #b3ada1);
   --art-logo: light-dark(#1d1a16, #efeae2);
 }
+
+/* Delta Academy. Surface and divider colors are the four brand colors
+   composited on pine or cream so tiles use the same palette as the page. */
+:root[data-skin='delta'][data-skin][data-skin],
+.skin-tile[data-skin='delta'] {
+  --panel: light-dark(#fcfffa, #182626);
+  --bg: light-dark(#eff2ed, #182626);
+  --field: light-dark(#fcfffa, #283535);
+  --bubble: light-dark(#e2e9e0, #293532);
+  --border: light-dark(#e1e5e1, #333f3f);
+  --border-strong: light-dark(#c3c9c5, #515c5b);
+  --text: light-dark(#182626, #fcfffa);
+  --text-2: light-dark(#445141, #d3d8d4);
+  --text-3: light-dark(#516b4b, #b8beba);
+  --primary: light-dark(#516b4b, #abcca3);
+  --primary-text: light-dark(#fcfffa, #182626);
+  --accent: light-dark(#516b4b, #abcca3);
+  --notice: light-dark(#abcca3, #abcca3);
+  --on-notice: light-dark(#182626, #182626);
+  --ticket: light-dark(#e2e9e0, #253531);
+  --ticket-pale: light-dark(#eff2ed, #182626);
+  --ticket-line: light-dark(#c3c9c5, #44584c);
+  --ticket-dash: light-dark(#8d9d88, #abcca3);
+  --bar: light-dark(#182626, #182626);
+  --bar-foot: light-dark(#182626, #182626);
+  --bar-on: light-dark(#34463d, #34463d);
+  --bar-text: light-dark(#d3d8d4, #d3d8d4);
+  --bar-dim: light-dark(#b8beba, #b8beba);
+  --bar-icon: light-dark(#abcca3, #abcca3);
+  --art-logo: light-dark(#fcfffa, #fcfffa);
+  --art-sky: light-dark(#182626, #182626);
+  --bar-strong: #fcfffa;
+  --bar-unread: #abcca3;
+  --bar-line: rgb(252 255 250 / 0.12);
+  --bar-hover: rgb(171 204 163 / 0.09);
+  --font: 'Aeonik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --i-display: 'Eurostile', var(--font);
+  --radius: 8px;
+  --radius-lg: 20px;
+}

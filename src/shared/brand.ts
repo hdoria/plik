@@ -5,7 +5,10 @@
 // can write a rule, a tag or a script. The identity of the install (ids, data, sessions) is never
 // a brand field.
 import { displayNameProblem, PRODUCT, type ProductManifest } from './product'
-import { DEFAULT_SKIN } from './skins'
+import type { Theme } from './people-view'
+import { isTheme } from './people-view'
+import type { Skin } from './skins'
+import { DEFAULT_SKIN, isSkin } from './skins'
 
 export interface ThemeSide {
   accent?: string
@@ -25,6 +28,8 @@ export interface BrandFile {
   name: string
   shortName?: string
   theme?: BrandTheme
+  defaultSkin?: Skin
+  defaultTheme?: Theme
   icon?: string
   support?: { url?: string; email?: string }
   legal?: Partial<Record<LegalDoc, string>>
@@ -124,12 +129,19 @@ function brandPath(value: unknown, folder: 'art' | 'legal', ext: RegExp, field: 
 export function checkBrandFile(raw: unknown): { brand?: BrandFile; problems: string[] } {
   const problems: string[] = []
   if (!isObject(raw)) return { problems: ['brand.json must be a JSON object'] }
-  unknownKeys(raw, ['name', 'shortName', 'theme', 'icon', 'support', 'legal'], '', problems)
+  unknownKeys(raw, ['name', 'shortName', 'theme', 'defaultSkin', 'defaultTheme', 'icon', 'support', 'legal'], '', problems)
   const name = displayNameProblem(raw['name'], 'name', 40)
   if (name) problems.push(name)
   if (raw['shortName'] !== undefined) {
     const short = displayNameProblem(raw['shortName'], 'shortName', 12)
     if (short) problems.push(short)
+  }
+  const { defaultSkin, defaultTheme } = raw
+  if (defaultSkin !== undefined && !isSkin(defaultSkin)) {
+    problems.push('defaultSkin must be a known look')
+  }
+  if (defaultTheme !== undefined && !isTheme(defaultTheme)) {
+    problems.push('defaultTheme must be light, dark or system')
   }
   const theme = checkTheme(raw['theme'], problems)
   const icon = raw['icon'] === undefined ? undefined : brandPath(raw['icon'], 'art', /\.png$/, 'icon', problems)
@@ -166,6 +178,8 @@ export function checkBrandFile(raw: unknown): { brand?: BrandFile; problems: str
     brand: {
       name: raw['name'] as string,
       ...(raw['shortName'] !== undefined ? { shortName: raw['shortName'] as string } : {}),
+      ...(isSkin(defaultSkin) ? { defaultSkin } : {}),
+      ...(isTheme(defaultTheme) ? { defaultTheme } : {}),
       ...(theme ? { theme } : {}),
       ...(icon ? { icon } : {}),
       ...(support ? { support } : {}),

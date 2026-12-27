@@ -1,12 +1,12 @@
 // The looks a person picks on their account: every one by day and by night, the choice in People and roles,
 // the workspace's menu over the landscape, the bell's window and a phone's drawer. Made-up people and messages.
 import assert from 'node:assert/strict'
+import { SKINS } from '../src/shared/skins.ts'
 import { agent, person } from './lib/bench-desktop.mjs'
 import { measure, settle, shot, until, withApp, writeFrames } from './screens/lib.mjs'
 
 export const size = '1280x860'
 
-const SKINS = ['mata', 'praia', 'ipe', 'sertao', 'serra', 'cidade', 'olinda', 'papel']
 const channels = ['geral', 'atendimento']
 const agents = [['lia', 'Lia', 'sky', 'Pesquisa'], ['bento', 'Bento', 'rose', 'Suporte'], ['nina', 'Nina', 'green', 'Relatórios']]
   .map(([id, name, color, role]) => ({ id, name, handle: id, role, color, modelId: 'sonnet', effort: 'low', instructions: '', limit: 0, grants: {}, memory: 'auto', archived: false, computer: false }))
