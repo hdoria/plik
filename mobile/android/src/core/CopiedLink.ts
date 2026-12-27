@@ -1,18 +1,27 @@
 import { INVITE_LIMITS } from './Invites'
 
+/** A moment by a clock no one sets: how long the phone had been on (ms, asleep too), the `boot`th time it was turned on. */
+export interface Moment {
+  readonly at: number
+  readonly boot: number
+}
+
 /** The phone's clipboard, for a link that lets someone in. What is on it is never read: only whether it is that link, and since when. */
 export interface LinkClipboard {
   /** Puts it there, marked. False where this app couldn't tell it from the rest later: nothing was copied. */
   put(link: string): boolean
-  /** When the link there was copied (ms). null when what is there is anything else, or the system doesn't let this app look now. */
-  since(): number | null
+  /** When the link there was copied, and now. null when what is there is anything else, or the system doesn't let this app look now. */
+  copied(): { readonly since: Moment; readonly now: Moment } | null
   /** Empties it, if it still is the link copied then. */
-  clear(since: number): void
+  clear(since: Moment): void
 }
 
 const LASTS = INVITE_LIMITS.copiedMinutes * 60_000
 /** Back on screen, how long until the system surely lets the app look at the clipboard. */
 const SETTLES = 1000
+
+/** How long the link still has (ms). None once the phone was restarted: how long it was off, no one knows. */
+const left = (since: Moment, now: Moment): number => (since.boot === now.boot && since.at <= now.at ? since.at + LASTS - now.at : 0)
 
 /**
  * A copied link that lets someone in leaves the clipboard when its time is over. The iPhone does that by itself; Android
@@ -28,7 +37,7 @@ export class CopiedLink {
   copy(link: string): boolean {
     if (!this.clipboard.put(link)) return false
     this.look()
-    return this.clipboard.since() !== null
+    return this.clipboard.copied() !== null
   }
 
   /** The app opened, or is in use again. */
@@ -39,10 +48,10 @@ export class CopiedLink {
 
   private look(): void {
     clearTimeout(this.next)
-    const since = this.clipboard.since()
-    if (since === null) return
-    const left = since + LASTS - Date.now()
-    if (left <= 0) this.clipboard.clear(since)
-    else this.next = setTimeout(() => this.look(), Math.min(left, LASTS)) // more than that: the phone's clock went back
+    const copied = this.clipboard.copied()
+    if (copied === null) return
+    const wait = left(copied.since, copied.now)
+    if (wait <= 0) this.clipboard.clear(copied.since)
+    else this.next = setTimeout(() => this.look(), wait)
   }
 }

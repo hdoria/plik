@@ -14,10 +14,13 @@ type Native = {
   takeDownloads(tag: number): Promise<boolean>;
   setCookie(url: string, cookie: string): Promise<boolean>;
   copyLink(link: string): void;
-  copiedLinkSince(): number | null;
-  clearCopiedLink(since: number): void;
+  copiedLink(): { since: Moment; now: Moment } | null;
+  clearCopiedLink(at: number, boot: number): void;
   addListener(event: 'onDownload', listener: (e: DownloadEvent) => void): { remove(): void };
 };
+
+/** How long the phone had been on (ms, asleep too), the `boot`th time it was turned on: a clock no one sets. */
+type Moment = { readonly at: number; readonly boot: number };
 
 /** A download a WebView handed over: the address, and what the server said it is. */
 export type DownloadEvent = { tag: number; url: string; disposition: string | null; mime: string | null };
@@ -99,23 +102,23 @@ export function copyLink(link: string): boolean {
   }
 }
 
-/** When the link on the clipboard was copied (ms), or null: it's something else, or the system lets no one look now. */
-export function copiedLinkSince(): number | null {
+/** When the link on the clipboard was copied, and now. Null: it's something else, or the system lets no one look now. */
+export function copiedLink(): { since: Moment; now: Moment } | null {
   try {
-    return native?.copiedLinkSince() ?? null;
+    return native?.copiedLink() ?? null;
   } catch {
     return null;
   }
 }
 
 /** Empties the clipboard, if it still has the link copied then. */
-export function clearCopiedLink(since: number): void {
+export function clearCopiedLink({ at, boot }: Moment): void {
   try {
-    native?.clearCopiedLink(since);
+    native?.clearCopiedLink(at, boot);
   } catch {}
 }
 
 /** Whether cookies can be set natively here (Android). */
 export const hasNativeCookies = native != null;
 
-export default { setPins, pinWebView, takeDownloads, setCookie, hasNativeCookies, copyLink, copiedLinkSince, clearCopiedLink };
+export default { setPins, pinWebView, takeDownloads, setCookie, hasNativeCookies, copyLink, copiedLink, clearCopiedLink };

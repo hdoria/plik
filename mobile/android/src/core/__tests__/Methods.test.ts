@@ -273,6 +273,16 @@ it("the button on an invite's page opens both apps, as the system is told at bui
   expect(said('ios/project.yml')).toMatch(/CFBundleURLSchemes: \[tucano, popos\]/)
 })
 
+// CopiedLink.ts decides by these; the time of day, which the person can set, says nothing of how long it has been there.
+it("on Android, a copied link carries when it was copied by the clock that no one sets, and which start of the phone's", () => {
+  const pin = readFileSync(join(mobile, 'android/modules/tucano-pin/android/src/main/java/sh/tucano/pin/TucanoPinModule.kt'), 'utf8')
+  expect(pin).toMatch(/private fun now\(\) = Moment\(\s+SystemClock\.elapsedRealtime\(\),\s+Settings\.Global\.getInt\([^\n]*Settings\.Global\.BOOT_COUNT, 0\),\s+\)/)
+  expect(pin).toMatch(/putBoolean\(COPIED_LINK, true\)\s+putLong\(COPIED_AT, now\.at\)\s+putInt\(COPIED_BOOT, now\.boot\)/)
+  expect(pin).toMatch(/takeIf \{ it\.getBoolean\(COPIED_LINK\) \}\?\.let \{ Moment\(it\.getLong\(COPIED_AT, -1\), it\.getInt\(COPIED_BOOT, -1\)\) \}/)
+  expect(pin).toMatch(/if \(copiedLink\(\) == Moment\(at\.toLong\(\), boot\)\) \{\s+if [^\n]*clearPrimaryClip\(\)/)
+  expect(pin).not.toMatch(/\.timestamp|currentTimeMillis/)
+})
+
 // Whoever is invited has the phone they have.
 it('both apps ask for the camera of any phone, in every language', () => {
   const said = (path: string): string => readFileSync(join(mobile, path), 'utf8')
