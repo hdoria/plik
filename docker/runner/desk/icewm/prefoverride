@@ -1,0 +1,9 @@
+# Over what the theme says.
+TaskBarClockLeds=0
+ColorClock="rgb:E6/E6/E6"
+ColorClockText="rgb:20/20/20"
+TitleFontNameXft="DejaVu Sans:size=10"
+NormalTaskBarFontNameXft="DejaVu Sans:size=10"
+ActiveTaskBarFontNameXft="DejaVu Sans:size=10"
+ClockFontNameXft="DejaVu Sans:size=10"
+ToolTipFontNameXft="DejaVu Sans:size=10"

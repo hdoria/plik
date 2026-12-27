@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,6 +11,7 @@ import { maskResult } from '../src/core/runs'
 import { plainCipher, Secrets } from '../src/core/secrets'
 import { Vault } from '../src/core/vault'
 import { systemName } from '../src/core/platform'
+import { freePort } from './helpers/postgres-proof'
 
 // This file drives real processes (python3, node, lsof, a port) the way the core tests drive the
 // core, so it gets their deadline rather than the 5 s default: on GitHub's macOS runner the service
@@ -41,13 +41,6 @@ const text = (r: { content: unknown[] }): string => (r.content[0] as { text: str
 const win = process.platform === 'win32'
 const PWD = win ? 'pwd -W' : 'pwd'
 const slashes = (p: string): string => (win ? p.replace(/\\/g, '/') : p)
-const freePort = (): Promise<number> =>
-  new Promise((resolve) => {
-    const s = createServer().listen(0, '127.0.0.1', () => {
-      const { port } = s.address() as { port: number }
-      s.close(() => resolve(port))
-    })
-  })
 
 describe('what a shown file is', () => {
   it('videos play in the side panel; code and text open as text', () => {

@@ -148,6 +148,16 @@ extension Store {
                         problem = String(localized: "A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos.")
                         continue
                     }
+                    // While it waited, the thread's first message may have been deleted: without it, the server would write the reply in the channel.
+                    let standing = await threadForReply(item)
+                    guard !stopped else { return }
+                    guard phase == .live, offline.pending.contains(where: { $0.id == item.id && $0.state == .queued }) else { continue }
+                    guard standing == .here else {
+                        item.state = .failed
+                        try offline.put(item)
+                        problem = standing == .gone ? String(localized: "A thread não está mais aqui, e a resposta não foi enviada.") : String(localized: "Não consegui enviar a mensagem.")
+                        continue
+                    }
                     item.state = .sending
                     try offline.put(item)
                     let end = await send(item)
@@ -174,6 +184,7 @@ struct OutboxRows: View {
     let conversation: String
     let thread: String?
     let draft: ChatDraft
+    var standing = ThreadStanding.here // where the thread's first message is: without it nothing is sent
     @State private var removing: PendingSend?
     @State private var repeating: PendingSend? // one that could be there twice, for the person to hear it first
     @State private var editing: PendingSend? // one that may be in the conversation already, for the person to hear it first
@@ -190,11 +201,13 @@ struct OutboxRows: View {
                             case .queued: Text("Aguardando conexão")
                             case .failed:
                                 Text(item.doubt ? "Sem confirmação" : "Não enviado").foregroundStyle(.red)
-                                Button("Tentar novamente") { if item.mayRepeat { repeating = item } else { retry(item, sure: false) } }
+                                if standing != .gone { Button("Tentar novamente") { if item.mayRepeat { repeating = item } else { retry(item, sure: false) } } }
                             }
                             Spacer()
                             if item.state != .sending {
-                                if !draft.hasContent && !draft.busy {
+                                if standing != .here {
+                                    if !item.text.isEmpty { Button("Copiar") { UIPasteboard.general.string = item.text } }
+                                } else if !draft.hasContent && !draft.busy {
                                     Button("Editar") { if item.doubt { editing = item } else { edit(item) } }
                                 }
                                 Button(role: .destructive) { removing = item } label: { Image(systemName: "trash") }.accessibilityLabel("Descartar")

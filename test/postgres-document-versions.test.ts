@@ -10,6 +10,7 @@ import { extractFile } from '../src/core/wiki-extract'
 import { noAccess, type Doc } from '../src/shared/docs'
 import { L } from '../src/shared/lang'
 import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, startInstallation } from './helpers/postgres-proof'
+import { windowsFile } from './helpers/windows-file'
 import { wordFile } from './helpers/word-file'
 
 const data = (text: string) => Buffer.from(text).toString('base64')
@@ -143,6 +144,34 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document versions on Pos
       await files.trash(member, id)
       await files.purge(member, id)
     }))
+  })
+
+  it('reads and finds a CSV in the letters of Windows by its accents, and keeps the bytes of each version', async () => {
+    const { folders } = await docs.tree(member)
+    const folderId = folders.find((f) => f.privateTo === member)?.id ?? ''
+    const sheet = 'Cliente;Preço\r\nSão João;R$ 1.234,56\r\n“AÇAÍ DO CAFÉ”;à vista'
+    const bytes = windowsFile(sheet)
+    const first = await docs.add(member, { folderId, name: 'preços.csv', data: bytes.toString('base64') })
+    const found = await docs.search(member, 'são joão')
+    expect(found.map((hit) => [hit.doc.id, hit.snippet.includes('São João;R$ 1.234,56')])).toStrictEqual([[first.id, true]])
+    // The same sheet in UTF-8 is a new version of it.
+    await docs.addVersion(member, { ...replacement(first, sheet), name: 'preços.csv' })
+    const versions = async (list: number[]) => await Promise.all(list.map(async (n) => {
+      const file = await docs.file(member, first.id, n)
+      const { text } = await docs.text(member, first.id, n)
+      return { data: file?.data, text }
+    }))
+    const windows = { data: bytes, text: sheet }
+    const unicode = { data: Buffer.from(sheet), text: sheet }
+    await expect(versions([1, 2])).resolves.toStrictEqual([windows, unicode])
+    await docs.restoreVersion(member, { id: first.id, n: 1, expectedVersion: 2 })
+    await expect(versions([1, 2, 3])).resolves.toStrictEqual([windows, unicode, windows])
+    // What isn't a text is not kept, as a file or as a version.
+    const photo = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]).toString('base64')
+    await expect(docs.add(member, { folderId, name: 'foto.csv', data: photo })).rejects.toBeInstanceOf(Refusal)
+    await expect(docs.addVersion(member, { ...replacement({ ...first, version: 3 }, ''), name: 'preços.csv', data: photo })).rejects.toBeInstanceOf(Refusal)
+    await docs.trash(member, first.id)
+    await docs.purge(member, first.id)
   })
 
   it('fills the text of a file waiting for approval without approving it', async () => {

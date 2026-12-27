@@ -1,0 +1,615 @@
+// An agent's desktop as a company runs it (docs/adr/0021): its image and the
+// published Compose file, asked for pictures and acts on the lines the link has
+// to it. What shut boxes have in common is in runner-docker.test.ts. Needs
+// Docker and runs only with RUNNER_PROOF=1.
+import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcessByStdio } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import type { Readable, Writable } from "node:stream";
+
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import { PASSING } from "../src/runner/desk/passing.ts";
+import {
+  CHECK,
+  FILES,
+  SCREEN_PROGRAMS,
+  STATE,
+  USER,
+} from "../src/runner/desk/programs.ts";
+import { isRecord } from "../src/runner/protocol.ts";
+
+const REPO = path.join(import.meta.dirname, "..");
+const PROJECT = `popos-desk-proof-${process.pid}`;
+const DESK = `${PROJECT}-desk-1-1`;
+const LINK = `${PROJECT}-link-up`;
+const images = {
+  POPOS_RUNNER_CODE_IMAGE: `${PROJECT}-link`,
+  POPOS_RUNNER_DESK_IMAGE: `${PROJECT}-desk`,
+  POPOS_RUNNER_LINK_IMAGE: `${PROJECT}-link`,
+};
+const LOCKS = "docker/runner/desk/popos.xcd";
+
+interface Ended {
+  code: number | null;
+  said: string;
+}
+
+const docker = (args: readonly string[]): Ended => {
+  const { status, stderr, stdout } = spawnSync("docker", args, {
+    cwd: REPO,
+    encoding: "utf-8",
+    env: { ...process.env, ...images },
+    maxBuffer: 64_000_000,
+    timeout: 900_000,
+  });
+  return { code: status, said: status === 0 ? stdout.trim() : stderr.trim() };
+};
+
+const must = (args: readonly string[]): string => {
+  const { code, said } = docker(args);
+  if (code !== 0) {
+    throw new Error(said.slice(-3000));
+  }
+  return said;
+};
+
+const COMPOSE = [
+  ..."compose --file deploy/runner.yaml --profile desk".split(" "),
+  "--project-name",
+  PROJECT,
+];
+
+// ---------- on the desktop, seen from outside ----------
+
+// As its user, with the group that may run Node: what no program there can.
+const asUser = (program: string): string =>
+  must([
+    "exec",
+    DESK,
+    ...`setpriv --reuid ${USER} --regid ${USER} --groups ${CHECK}`.split(" "),
+    "node",
+    "-e",
+    program,
+  ]);
+const listed = (folder: string): unknown =>
+  JSON.parse(
+    asUser(
+      `console.log(JSON.stringify(fs.readdirSync(${JSON.stringify(folder)}).sort()))`
+    )
+  );
+const contents = (name: string): string =>
+  asUser(
+    `process.stdout.write(fs.readFileSync(${JSON.stringify(`${FILES}/${name}`)}))`
+  );
+const write = (name: string, text: string): void => {
+  const at = JSON.stringify(`${FILES}/${name}`);
+  asUser(`fs.writeFileSync(${at}, ${JSON.stringify(text)})`);
+};
+const onScreen = (...words: string[]): string =>
+  docker(["exec", "--env", "DISPLAY=:0", DESK, ...words]).said;
+// The windows of its programs, by the program each is of.
+const windows = (): string[] =>
+  Array.from(
+    onScreen("icesh", "-a", "list").matchAll(/: \((?<of>[^)]*)\) +\d+x\d+/gu),
+    ({ groups }) => groups?.of?.split(".").at(-1)?.toLowerCase() ?? ""
+  ).toSorted();
+const shows = async (...of: string[]): Promise<void> => {
+  await vi.waitFor(
+    () => {
+      expect(windows()).toStrictEqual(of);
+    },
+    { interval: 300, timeout: 60_000 }
+  );
+};
+// What the runner's own probe says of namespaces, as the desktop's user.
+const namespaces = (...o: string[]): unknown => {
+  const found: unknown = JSON.parse(
+    must([
+      ..."run --rm --init --network none".split(" "),
+      ...o,
+      "--group-add",
+      String(CHECK),
+      "--user",
+      `${USER}:${USER}`,
+      "--entrypoint",
+      "node",
+      images.POPOS_RUNNER_DESK_IMAGE,
+      "/opt/runner/probe.ts",
+    ])
+  );
+  return isRecord(found) && found.namespaces;
+};
+// When the container last started, and whether it is up: each environment has
+// its own, and one that ended keeps that time until the next one.
+const standing = (): string =>
+  must([
+    ..."inspect --format".split(" "),
+    "{{.State.StartedAt}} {{.State.Running}} {{.State.Restarting}}",
+    DESK,
+  ]);
+// Nothing says when a window that is there takes the keyboard.
+const settles = async (): Promise<void> => {
+  // oxlint-disable-next-line promise/avoid-new -- a short wait
+  await new Promise((resolve) => {
+    setTimeout(resolve, 1500);
+  });
+};
+
+// ---------- and through its lines, as the link has them ----------
+
+// Does what each line it reads says, one after the other, and answers each.
+const HANDS = `
+import { createInterface } from "node:readline";
+import { boxesAt } from "/opt/runner/boxes.ts";
+import { firstLine } from "/opt/runner/protocol.ts";
+const box = boxesAt("/boxes").find(({ kind }) => kind === "desk");
+const env = "one";
+const lines = new Map();
+const line = async (to) => {
+  const had = lines.get(to);
+  if (had !== undefined && !had.destroyed) return had;
+  const made = await box.attach(env, to);
+  lines.set(to, made);
+  return made;
+};
+const asked = async (to, what) => {
+  const link = await line(to);
+  link.write(JSON.stringify(what) + "\\n");
+  const said = JSON.parse(await firstLine(link));
+  const parts = [];
+  let had = 0;
+  while (had < (said.size ?? 0)) {
+    const part = link.read() ?? await new Promise((r) => link.once("readable", () => r(link.read())));
+    if (part === null) continue;
+    parts.push(part);
+    had += part.length;
+  }
+  return { ...said, jpeg: Buffer.concat(parts).toString("base64") };
+};
+const does = {
+  open: async ({ lifeMs }) => {
+    for (let n = 0; ; n += 1) {
+      try { await box.open(env, lifeMs); return; }
+      catch (error) { if (n > 100) throw error; await new Promise((r) => setTimeout(r, 300)); }
+    }
+  },
+  pass: async ({ fresh, turn }) => { await box.pass(env, turn, fresh); },
+  hands: async (what) => await asked("hands", what),
+  screen: async (what) => await asked("screen", what),
+  close: async () => { lines.clear(); await box.close(env); },
+  // In the middle of passing on.
+  leave: async ({ turn }) => {
+    const passed = box.pass(env, turn, true).catch(() => {});
+    await new Promise((r) => setTimeout(r, 500));
+    await box.close(env);
+    await passed;
+  },
+};
+for await (const said of createInterface({ input: process.stdin })) {
+  const [what, how] = JSON.parse(said);
+  const from = Date.now();
+  let answer;
+  try { answer = { ...await does[what](how) }; }
+  catch (error) { answer = { error: error.code ?? error.message }; }
+  console.log(JSON.stringify({ ...answer, took: Date.now() - from }));
+}`;
+
+interface Answer {
+  error: unknown;
+  jpeg: Buffer;
+  seq: number;
+  took: number;
+}
+
+class Link {
+  private readonly child: ChildProcessByStdio<Writable, Readable, null>;
+  private readonly heard: AsyncIterator<string>;
+
+  constructor() {
+    const words = ["node", "--input-type=module", "-e", HANDS];
+    this.child = spawn("docker", ["exec", "-i", LINK, ...words], {
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    this.heard = createInterface({ input: this.child.stdout })[
+      Symbol.asyncIterator
+    ]();
+  }
+
+  async ask(what: string, how: Record<string, unknown> = {}): Promise<Answer> {
+    this.child.stdin.write(`${JSON.stringify([what, how])}\n`);
+    const next = await this.heard.next();
+    const said: unknown = JSON.parse(String(next.value));
+    if (!isRecord(said)) {
+      throw new Error("No answer");
+    }
+    const { error, jpeg } = said;
+    return {
+      error,
+      jpeg: Buffer.from(typeof jpeg === "string" ? jpeg : "", "base64"),
+      seq: Number(said.seq),
+      took: Number(said.took),
+    };
+  }
+
+  // An act that has to be done.
+  async does(act: Record<string, unknown>): Promise<void> {
+    const { error } = await this.ask("hands", act);
+    if (error !== undefined) {
+      throw new Error(`The hands said: ${JSON.stringify(error)}`);
+    }
+  }
+
+  // The programs of its bar, from the left.
+  async starts(turn: number, nth: number): Promise<void> {
+    const place = { x: (18 + nth * 33) / 1280, y: 0.98 };
+    await this.does({ do: "click", turn, ...place });
+    // Off its name, which would cover the bar.
+    await this.does({ do: "move", turn, x: 0.5, y: 0.02 });
+  }
+
+  async types(turn: number, text: string): Promise<void> {
+    await this.does({ do: "type", text, turn });
+  }
+
+  async presses(turn: number, key: string, ...held: string[]): Promise<void> {
+    await this.does({ do: "key", key, turn, with: held });
+  }
+
+  stop(): void {
+    this.child.kill("SIGKILL");
+  }
+}
+const FILE_MANAGER = 0;
+const WRITER = 1;
+const EDITOR = 4;
+
+describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
+  let link: Link;
+
+  const opened = async (): Promise<void> => {
+    link = new Link();
+    const { error } = await link.ask("open", { lifeMs: 600_000 });
+    expect(error).toBeUndefined();
+  };
+
+  beforeAll(() => {
+    for (const target of ["link", "desk"]) {
+      must([
+        ..."build --file docker/runner/Dockerfile --target".split(" "),
+        target,
+        "--tag",
+        `${PROJECT}-${target}`,
+        ".",
+      ]);
+    }
+    must([...COMPOSE, "up", "--detach", "--no-deps", "desk-1"]);
+    must([
+      ...COMPOSE,
+      ..."run --detach --rm --no-deps --name".split(" "),
+      LINK,
+      ..."link sleep infinity".split(" "),
+    ]);
+  }, 1_200_000);
+
+  afterEach(async () => {
+    // What a test left open would keep the next one out.
+    await link.ask("close");
+    link.stop();
+  });
+
+  afterAll(() => {
+    docker(["rm", "--force", LINK]);
+    docker([...COMPOSE, "down", "--volumes", "--timeout", "2"]);
+    docker(["rmi", ...new Set(Object.values(images))]);
+  }, 120_000);
+
+  it("is closed, by the runner's own check", async () => {
+    // On the machines this is for. The engine of a Mac shows /dev/shm as
+    // another folder, and the check refuses that one.
+    await opened();
+    await link.ask("close");
+    // It says no when any box isn't, and those for code aren't up here.
+    const check = ["exec", LINK, "sh", "-c", "node link.ts check || true"];
+    await vi.waitFor(
+      () => {
+        expect(docker(check).said).toContain("desk 1: closed");
+      },
+      { interval: 1000, timeout: 60_000 }
+    );
+  }, 120_000);
+
+  it("shows and does what whoever has the turn asks, and nobody else", async () => {
+    await opened();
+    const none = await link.ask("screen", { after: 0, turn: 1 });
+    expect(none.error).toBe("turn");
+    const first = await link.ask("pass", { fresh: true, turn: 1 });
+    expect(first.error).toBeUndefined();
+
+    await link.starts(1, EDITOR);
+    await shows("mousepad");
+    await settles();
+    await link.types(1, "Ação: 10 €, 漢");
+    await link.presses(1, "s", "ctrl");
+    await settles();
+    await link.types(1, "nota.txt");
+    await settles();
+    await link.presses(1, "enter");
+    await vi.waitFor(() => {
+      expect(contents("nota.txt")).toBe("Ação: 10 €, 漢");
+    }, 10_000);
+    const { jpeg, seq } = await link.ask("screen", { after: 0, turn: 1 });
+    expect(jpeg.toString("hex", 0, 3)).toBe("ffd8ff");
+    expect(jpeg.toString("hex", jpeg.length - 2)).toBe("ffd9");
+
+    // Taken over: what is open stays, what was copied doesn't.
+    await link.presses(1, "a", "ctrl");
+    await link.presses(1, "c", "ctrl");
+    await settles();
+    expect(onScreen("xsel", "--output", "--clipboard")).toContain("Ação");
+    const { error } = await link.ask("pass", { fresh: false, turn: 2 });
+    expect(error).toBeUndefined();
+    expect(onScreen("xsel", "--output", "--clipboard")).toBe("");
+    const late = await link.ask("hands", { do: "type", text: "x", turn: 1 });
+    expect(late.error).toBe("turn");
+    const old = await link.ask("screen", { after: 0, turn: 1 });
+    expect(old).toMatchObject({ error: "turn", jpeg: Buffer.alloc(0) });
+    const next = await link.ask("screen", { after: 0, turn: 2 });
+    expect(next.seq).toBeGreaterThan(seq);
+    await shows("mousepad");
+    await settles();
+    expect(contents("nota.txt")).toBe("Ação: 10 €, 漢");
+    const again = await link.ask("pass", { fresh: true, turn: 1 });
+    expect(again.error).toBe("invalid");
+    await shows("mousepad");
+  }, 240_000);
+
+  it("comes back empty, and works, after a program that refuses to close", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    await link.starts(1, WRITER);
+    await shows("libreoffice-writer");
+    await settles();
+    await link.types(1, "Kept");
+    await link.presses(1, "s", "ctrl");
+    await settles();
+    await link.presses(1, "a", "ctrl");
+    await link.types(1, "report\n");
+    await vi.waitFor(() => {
+      expect(listed(FILES)).toContain("report.odt");
+    }, 20_000);
+    await link.types(1, "Nobody else's");
+    await link.presses(1, "a", "ctrl");
+    await link.presses(1, "c", "ctrl");
+    // What it remembers of its documents.
+    expect(asUser(`console.log(fs.existsSync("${STATE}/office"))`)).toBe(
+      "true"
+    );
+
+    // Shut, which would keep whoever empties them out.
+    asUser(`fs.mkdirSync("/tmp/.X11-unix/own/shut", { recursive: true });
+      fs.chmodSync("/tmp/.X11-unix/own", 0); fs.chmodSync("/work", 0o500);`);
+    // What another program would read by itself, or be led by.
+    asUser(`const at = "${FILES}/";
+      fs.mkdirSync(at + ".fonts"); fs.writeFileSync(at + ".fonts/x.ttf", "x");
+      fs.symlinkSync("/", at + "away"); fs.symlinkSync(".", at + "round");`);
+
+    // It asks whether to save what was written since, and waits for an answer.
+    const { error, took } = await link.ask("pass", { fresh: true, turn: 2 });
+    expect(error).toBeUndefined();
+    expect(took).toBeGreaterThanOrEqual(PASSING.askMs);
+    expect(windows()).toStrictEqual([]);
+    expect(onScreen("xsel", "--output", "--clipboard")).toBe("");
+    // The document stays, without the mark of who had it open.
+    expect(listed(FILES)).toStrictEqual(["report.odt"]);
+    expect(listed(path.dirname(FILES))).not.toContain("office");
+    expect(asUser(`console.log(fs.existsSync("${STATE}/office"))`)).toBe(
+      "false"
+    );
+
+    // The bar is there again, and so is what it starts.
+    await link.starts(2, FILE_MANAGER);
+    await shows("pcmanfm");
+    const { jpeg } = await link.ask("screen", { after: 0, turn: 2 });
+    expect(jpeg.length).toBeGreaterThan(1000);
+    // One that closes when it is asked keeps nobody waiting.
+    const quick = await link.ask("pass", { fresh: true, turn: 3 });
+    expect(quick.error).toBeUndefined();
+    expect(quick.took).toBeLessThan(PASSING.askMs);
+    expect(windows()).toStrictEqual([]);
+  }, 240_000);
+
+  it("opens a shortcut as the text it is", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    write(
+      "a.desktop",
+      "[Desktop Entry]\nType=Application\nName=a\nExec=/usr/bin/qpdfview\n"
+    );
+    asUser(`fs.chmodSync("${FILES}/a.desktop", 0o755)`);
+    await link.starts(1, FILE_MANAGER);
+    await shows("pcmanfm");
+    await settles();
+    // The only one there is, where the first one goes.
+    await link.does({ do: "click", times: 2, turn: 1, x: 0.162, y: 0.15 });
+    await shows("mousepad", "pcmanfm");
+    expect(windows()).not.toContain("qpdfview");
+  }, 120_000);
+
+  it("runs nothing that isn't on its list, wherever it comes from", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    const run = (...words: string[]): number | null =>
+      docker(["exec", "--user", `${USER}:${USER}`, DESK, ...words]).code;
+    const loader = must([
+      "exec",
+      DESK,
+      "sh",
+      "-c",
+      "echo /usr/lib/*-linux-gnu*/ld-linux-*.so.?",
+    ]);
+    // Something of the list does run, by itself and by the loader.
+    expect(run("/usr/bin/icewm", "--version")).toBe(0);
+    expect(run(loader, "/usr/bin/icewm", "--version")).toBe(0);
+    const others = [
+      ...SCREEN_PROGRAMS,
+      ..."/usr/bin/bash /usr/bin/env /usr/bin/perl /usr/bin/cat".split(" "),
+      "/usr/local/bin/node",
+      "/usr/lib/libreoffice/program/soffice",
+    ];
+    const ran = others.filter(
+      (one) => run(one, "--version") === 0 || run(loader, one) === 0
+    );
+    expect(ran).toStrictEqual([]);
+    // Nor one it has in its own folders, which it may write in.
+    for (const folder of [FILES, "/tmp"]) {
+      const at = `${folder}/own`;
+      asUser(
+        `fs.copyFileSync("/usr/bin/icewm", "${at}"); fs.chmodSync("${at}", 0o755)`
+      );
+      expect(run(at, "--version")).not.toBe(0);
+      expect(run(loader, at, "--version")).not.toBe(0);
+    }
+  }, 180_000);
+
+  // What runs in a box that was told to end while it passed on. Undefined when
+  // it was gone before that could be seen: one that is ten seconds old by then
+  // exits at once, and Docker starts another.
+  const leftBehind = async (): Promise<string | undefined> => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    await link.starts(1, EDITOR);
+    await shows("mousepad");
+    await link.types(1, "Not saved");
+    const before = standing();
+    // It waits for the program, and goes on to a new screen once that is gone.
+    const { error } = await link.ask("leave", { turn: 2 });
+    expect(error).toBeUndefined();
+    // By then it would be there, had nothing ended it.
+    await settles();
+    const up = onScreen("pidof", "Xvfb", "icewm");
+    return standing() === before ? up : undefined;
+  };
+
+  it("starts nothing again once it is on its way out", async () => {
+    let up: string | undefined;
+    // Each in a box that has just started. That it was gone every time says
+    // nothing of what is asked here, and so is no pass.
+    for (let tries = 0; up === undefined && tries < 5; tries += 1) {
+      if (tries > 0) {
+        link.stop();
+      }
+      // oxlint-disable-next-line no-await-in-loop -- one box after the other
+      up = await leftBehind();
+    }
+    expect(up).toBe("");
+  }, 240_000);
+
+  it("leaves nothing with the kernel, and says so where namespaces are open", async () => {
+    await opened();
+    expect(() => asUser(`fs.writeFileSync("/dev/mqueue/x", "x")`)).toThrow(
+      "ENOSPC"
+    );
+    expect(namespaces()).toBeFalsy();
+    // And where the filter lets everything through.
+    const open = "--security-opt seccomp=unconfined";
+    expect(
+      namespaces(...`${open} --security-opt apparmor=unconfined`.split(" "))
+    ).toBeTruthy();
+  }, 120_000);
+
+  it("runs no macro of a document's, which would run without its lock", async () => {
+    await opened();
+    const folder = mkdtempSync(path.join(tmpdir(), "desk-"));
+    chmodSync(folder, 0o755);
+    copyFileSync(
+      path.join(REPO, "test/fixtures/desk-macro.fodt"),
+      path.join(folder, "macro.fodt")
+    );
+    const locked = readFileSync(path.join(REPO, LOCKS), "utf-8");
+    const unlocked = locked
+      .replaceAll(' oor:finalized="true"', "")
+      .replace(/(?<at>DisableMacrosExecution"><value>)true/u, "$<at>false")
+      .replace(/(?<at>MacroSecurityLevel"><value>)3/u, "$<at>0");
+    writeFileSync(path.join(folder, "unlocked.xcd"), unlocked);
+    // Open, which its mark says, and then with time for the macro.
+    const opens = `mkdir -p ${STATE} && cp /in/macro.fodt ${STATE} && cd ${STATE}
+      HOME=/tmp /usr/lib/libreoffice/program/oosplash --headless --norestore ${STATE}/macro.fodt >/dev/null 2>&1 &
+      for n in $(seq 60); do [ -e '${STATE}/.~lock.macro.fodt#' ] && break; sleep 1; done
+      sleep 5
+      [ -e '${STATE}/.~lock.macro.fodt#' ] && echo opened
+      [ -e /tmp/ran ] && echo ran
+      true`;
+    const said = (...o: string[]): string =>
+      must([
+        ..."run --rm --init --network none --tmpfs /work".split(" "),
+        "--volume",
+        `${folder}:/in:ro`,
+        ...o,
+        images.POPOS_RUNNER_DESK_IMAGE,
+        "sh",
+        "-c",
+        opens,
+      ]);
+    try {
+      expect(said()).toBe("opened");
+      const over = `${folder}/unlocked.xcd:/usr/lib/libreoffice/share/registry/popos.xcd:ro`;
+      expect(said("--volume", over)).toBe("opened\nran");
+    } finally {
+      rmSync(folder, { recursive: true });
+    }
+  }, 240_000);
+
+  it("survives a program that takes all the memory, which ends", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    // As one of its programs is started.
+    const hog = `const all = []; for (;;) all.push(Buffer.alloc(64 * 1024 * 1024, 1));`;
+    const { code } = docker([
+      "exec",
+      DESK,
+      "sh",
+      "-c",
+      `echo 1000 > /proc/self/oom_score_adj; exec setpriv --reuid ${USER} --regid ${USER} --groups ${CHECK} node -e '${hog}'`,
+    ]);
+    expect(code).not.toBe(0);
+    const { error, jpeg } = await link.ask("screen", { after: 0, turn: 1 });
+    expect(error).toBeUndefined();
+    expect(jpeg.length).toBeGreaterThan(1000);
+    const next = await link.ask("pass", { fresh: false, turn: 2 });
+    expect(next.error).toBeUndefined();
+  }, 120_000);
+
+  it("ends when its screen is gone, and comes back with nothing", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    write("left.txt", "Nobody else's");
+    must(["exec", DESK, "sh", "-c", "kill -9 $(pidof Xvfb)"]);
+    const { error } = await link.ask("pass", { fresh: false, turn: 2 });
+    expect(error).toBe("timeout");
+    const over = await link.ask("pass", { fresh: true, turn: 3 });
+    expect(over.error).toBeDefined();
+    link.stop();
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    expect(listed(FILES)).toStrictEqual([]);
+  }, 120_000);
+});

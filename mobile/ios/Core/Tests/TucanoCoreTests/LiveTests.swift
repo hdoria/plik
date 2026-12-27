@@ -192,3 +192,61 @@ struct LiveQuietRunTests {
         await link.stop()
     }
 }
+
+/// Deletes the first message of a thread for good while the thread is open, on the desktop's Tucano. Only with
+/// TUCANO_TEST_THREAD, which has its pairing link: it makes a channel there.
+@Suite("A thread whose first message goes", .enabled(if: ProcessInfo.processInfo.environment["TUCANO_TEST_THREAD"] != nil))
+struct LiveThreadTests {
+    @Test("shows nothing in its place, and only the server says that it is gone")
+    func gone() async throws {
+        let pairing = try #require(Pairing.parse(ProcessInfo.processInfo.environment["TUCANO_TEST_THREAD"] ?? ""))
+        let link = Link(origin: pairing.origin, token: try #require(pairing.token), pin: pairing.pin)
+        var events = await link.incoming().makeAsyncIterator()
+        guard case .hello = await events.next() else { Issue.record("no hello"); return }
+        var history = History()
+        let roots = await ThreadRoots()
+        let asked = history.asking()
+        history.open(try await link.call("snapshot", as: Snapshot.self), asked: asked, keep: false)
+        let channel = try #require(try await link.call("createChannel", ["name": .string("iphone-thread")])?.plain)
+        func say(_ text: String, thread: String? = nil) async throws -> String {
+            var params: [String: JSON] = ["conversationId": .string(channel), "text": .string(text)]
+            if let thread { params["threadId"] = .string(thread) }
+            try await link.call("sendMessage", params)
+            while let next = await events.next() {
+                guard case .event(.message(let m)) = next, m.conversationId == channel, m.text == text else { continue }
+                history.heard(m)
+                return m.id
+            }
+            throw URLError(.networkConnectionLost)
+        }
+        let other = try await say("Another one")
+        let root = try await say("The first one")
+        let reply = try await say("Its reply", thread: root)
+        // What the person said: the server says after each message when no agent is there to answer.
+        func rows(_ thread: String?) -> [String] {
+            history.index.rows(channel, thread: thread, flat: false).map(\.id).filter { [other, root, reply].contains($0) }
+        }
+        #expect(rows(root) == [root, reply] && rows(nil) == [other, root])
+
+        try await link.call("deleteMessage", ["messageId": .string(root)])
+        while let next = await events.next() {
+            guard case .event(.messagesRemoved(let ids)) = next else { continue }
+            #expect(Set(ids).isSuperset(of: [root, reply]))
+            history.removed(ids)
+            await roots.removed(ids)
+            break
+        }
+        #expect(rows(root).isEmpty && rows(nil) == [other])
+        let left = history.messages[root]
+        #expect(await roots.standing(root, in: channel, root: left, online: true) == .gone)
+
+        await roots.opened()
+        #expect(await roots.standing(root, in: channel, root: nil, online: true) == .looking)
+        let thread = try await link.call(.threadMessages(root), as: [Message].self)
+        let when = history.asking()
+        let there = history.joinThread(channel, root, asked: when, thread)
+        #expect(thread.isEmpty && !there && rows(root).isEmpty)
+        #expect(try await link.call(.threadMessages(other), as: [Message].self).first?.id == other)
+        await link.stop()
+    }
+}

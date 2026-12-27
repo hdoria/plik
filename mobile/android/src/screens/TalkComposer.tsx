@@ -3,12 +3,14 @@ import { Alert, Animated, Easing, Pressable, ScrollView, Text, TextInput, View, 
 import { Image } from 'expo-image';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
+import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { stopReading } from '../app/ReadAloud';
 import { type FileLeave, type FilesChoice, follow } from '../core/AgentFiles';
 import { Attach } from '../core/Attach';
 import { mayRepeat } from '../core/Outgoing';
+import type { ThreadStanding } from '../core/ThreadRoots';
 import { useTabShown } from '../app/Nav';
 import type { PendingSend } from '../app/Offline';
 import { Refusal, useStore } from '../app/Store';
@@ -41,8 +43,12 @@ function decodedSize(base64: string): number {
   return Math.max(0, Math.floor((base64.length * 3) / 4) - pad);
 }
 
-/** The field: what you type (or say), photos and files, and who you're calling with @. (Composer in Chat.swift) */
-export function Composer({ conversationId, thread }: { conversationId: string; thread: string | null }) {
+/**
+ * The field: what you type (or say), photos and files, and who you're calling with @. (Composer in Chat.swift)
+ * `standing`: where the thread's first message is. Without it nothing is sent, and what was written stays in view, to be
+ * taken elsewhere: the field is only put away, so a photo or a file still being read ends up with it.
+ */
+export function Composer({ conversationId, thread, standing = 'here' }: { conversationId: string; thread: string | null; standing?: ThreadStanding }) {
   const store = useStore();
   const T = useTheme();
   const haptic = useHapticFeedback();
@@ -94,11 +100,14 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
   latest.current = { text, images, docs };
 
   // Away from the screen (another one over it, another tab), the dictation stops and the leave is taken back, as leaving it does.
+  // And with nowhere to send it to.
+  const open = standing === 'here';
   useEffect(() => {
-    if (shownNow) return;
+    if (shownNow && open) return;
     dictation.stop();
+    setAttach(false);
     setChoice(null);
-  }, [shownNow, dictation]);
+  }, [shownNow, open, dictation]);
 
   const canSend = text.trim().length > 0 || images.length > 0 || docs.length > 0;
 
@@ -182,7 +191,7 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
 
   const send = () => {
     // A second tap before the next drawing finds the photos of the message that went: each message has a list of its own.
-    if (busy || !canSend || sentOnce.current === images) return;
+    if (!open || busy || !canSend || sentOnce.current === images) return;
     dictation.stop();
     const now: FileLeave | null = offerNow()?.leave ?? null;
     if (!store.enqueue(conversationId, thread, text.trim(), { images, docs }, follow(files, text, now, held)?.on === true ? now : null)) return;
@@ -211,6 +220,9 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
     if (!mayRepeat(p)) { store.retryPending(p); return; }
     Alert.alert(t('Esta mensagem pode já estar na conversa'), t('Confira a conversa antes. Enviada de novo agora, ela pode aparecer duas vezes.'), [{ text: t('Cancelar') }, { text: t('Tentar novamente'), onPress: () => store.retryPending(p, true) }]);
   };
+
+  const copy = (written: string) => { void Clipboard.setStringAsync(written); };
+  const discardDraft = () => Alert.alert(t('Descartar mensagem?'), undefined, [{ text: t('Cancelar') }, { text: t('Descartar'), onPress: () => { setText(''); setImages([]); setDocs([]); } }]);
 
   // What's typed after the last @, while it's being typed.
   let mentionQuery: string | null = null;
@@ -245,7 +257,7 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
   const micPulse = pulse(dictation.listening);
 
   let suggestions: ReactNode = null;
-  if (mentionQuery != null) {
+  if (open && mentionQuery != null) {
     const q = mentionQuery;
     const options = store.team.filter((a) => q.length === 0 || a.name.toLowerCase().startsWith(q) || a.handle.toLowerCase().startsWith(q)).slice(0, 6);
     // Someone of the team too, with a server shared by several people: @ana asks Ana.
@@ -270,9 +282,10 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
             <Text style={[body(14),{color:T.text}]} numberOfLines={2}>{p.text || p.docs[0]?.name || p.images[0]?.name}</Text>
             <View style={{flexDirection:'row',flexWrap:'wrap',gap:14}}>
               <Text style={[body(13),{color:T.text2}]}>{p.state==='sending'?t('Enviando…'):p.state==='queued'?t('Na fila'):p.doubt===true?t('Sem confirmação'):t('Não enviado')}</Text>
-              {p.state==='failed'&&<Pressable accessibilityRole="button" onPress={()=>retry(p)}><Text style={{color:T.accent}}>{t('Tentar novamente')}</Text></Pressable>}
+              {p.state==='failed'&&standing!=='gone'&&<Pressable accessibilityRole="button" onPress={()=>retry(p)}><Text style={{color:T.accent}}>{t('Tentar novamente')}</Text></Pressable>}
               {p.state!=='sending'&&<Pressable accessibilityRole="button" onPress={()=>Alert.alert(t('Descartar mensagem?'),undefined,[{text:t('Cancelar')},{text:t('Descartar'),onPress:()=>store.removePending(p)}])}><Text style={{color:T.danger}}>{t('Descartar')}</Text></Pressable>}
-              {p.state!=='sending'&&!canSend&&!busy&&<Pressable accessibilityRole="button" onPress={()=>edit(p)}><Text style={{color:T.accent}}>{t('Editar')}</Text></Pressable>}
+              {!open&&p.text.length>0&&<Pressable accessibilityRole="button" onPress={()=>copy(p.text)}><Text style={{color:T.accent}}>{t('Copiar')}</Text></Pressable>}
+              {open&&p.state!=='sending'&&!canSend&&!busy&&<Pressable accessibilityRole="button" onPress={()=>edit(p)}><Text style={{color:T.accent}}>{t('Editar')}</Text></Pressable>}
             </View>
           </View>)}</ScrollView>}
       {suggestions}
@@ -325,9 +338,29 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
           ))}
         </ScrollView>
       ) : null}
-      {offer !== null ? <SendFiles offer={offer} on={files?.on === true} onChange={(on) => setChoice(on && offer.leave !== null ? { on, now: offer.leave, text, files: held } : null)} /> : null}
-      {attached ? <FilesCleared cleared={files?.on === false} /> : null}
-      <View style={{ alignSelf: 'stretch', paddingHorizontal: 12, paddingBottom: 8, flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+      {!open && canSend ? (
+        <View style={{ paddingHorizontal: 16, paddingVertical: 8, gap: 6, backgroundColor: T.panel }}>
+          {text.trim().length > 0 ? (
+            <ScrollView style={{ maxHeight: 136 }}>
+              <Text selectable style={[body(16), { color: T.text }]}>{text.trim()}</Text>
+            </ScrollView>
+          ) : null}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 14 }}>
+            <Text style={[body(13), { color: T.text2 }]}>{t('Não enviado')}</Text>
+            {text.trim().length > 0 ? (
+              <Pressable accessibilityRole="button" onPress={() => copy(text.trim())} style={{ minHeight: 44, justifyContent: 'center' }}>
+                <Text style={[body(14), { color: T.accent }]}>{t('Copiar')}</Text>
+              </Pressable>
+            ) : null}
+            <Pressable accessibilityRole="button" onPress={discardDraft} style={{ minHeight: 44, justifyContent: 'center' }}>
+              <Text style={[body(14), { color: T.danger }]}>{t('Descartar')}</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+      {open && offer !== null ? <SendFiles offer={offer} on={files?.on === true} onChange={(on) => setChoice(on && offer.leave !== null ? { on, now: offer.leave, text, files: held } : null)} /> : null}
+      {open && attached ? <FilesCleared cleared={files?.on === false} /> : null}
+      {open ? <View style={{ alignSelf: 'stretch', paddingHorizontal: 12, paddingBottom: 8, flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
         <View ref={attachAnchor} collapsable={false} style={{ paddingBottom: 2 }}>
           <Pressable
             disabled={busy}
@@ -411,7 +444,7 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
             </Pressable>
           </AnimatedVisibility>
         </View>
-      </View>
+      </View> : null}
     </View>
   );
 }

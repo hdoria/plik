@@ -223,4 +223,46 @@ describe.skipIf(!PROOF)("the older messages on a phone", () => {
     expect(store.messageById("old-2")).toBeNull();
     expect(store.problem).toBeNull();
   }, 120_000);
+
+  it("bring a thread asked for on its own, and the channel never takes its place", async () => {
+    const store = await signedIn();
+    // Written once the phone was in, so that the opening doesn't bring the thread already.
+    await sql.query(
+      `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id)
+       VALUES ('answer-60', $1, 'person', $2, 'answer 60', 1605, 'old-60')`,
+      [CHAT, FIXTURE.owner]
+    );
+    const rows = (): string[] => store.rows(CHAT, "old-60").map(({ id }) => id);
+    expect([rows(), store.threadStanding(CHAT, "old-60")]).toStrictEqual([
+      [],
+      "looking",
+    ]);
+    await expect(store.lookForThread(CHAT, "old-60")).resolves.toBe("here");
+    expect(rows()).toStrictEqual(["old-60", "answer-60"]);
+    await expect(store.lookForThread(CHAT, "nowhere")).resolves.toBe("gone");
+    expect([store.rows(CHAT, "nowhere"), store.problem]).toStrictEqual([
+      [],
+      null,
+    ]);
+  }, 120_000);
+
+  it("take no reply that waited for a first message no longer there, and one taken back still does", async () => {
+    const [store, other] = [await signedIn(), await signedIn()];
+    const [gone, back] = ["old-450", "old-449"];
+    await away(store, async () => {
+      store.enqueue(CHAT, gone, "to nobody", { docs: [], images: [] }, null);
+      store.enqueue(CHAT, back, "still said", { docs: [], images: [] }, null);
+      await sql.query("DELETE FROM messages WHERE id = $1", [gone]);
+      await vi.waitUntil(() => other.phase === "live", SOON);
+      await other.request("deleteMessage", { messageId: back });
+    });
+    await vi.waitUntil(() => store.rows(CHAT, back).length === 2, SOON);
+    expect(store.offline.pending.map((p) => [p.text, p.state])).toStrictEqual([
+      ["to nobody", "failed"],
+    ]);
+    const { rows } = await sql.query<{ text: string; thread_id: string }>(
+      "SELECT text, thread_id FROM messages WHERE text IN ('to nobody', 'still said')"
+    );
+    expect(rows).toStrictEqual([{ text: "still said", thread_id: back }]);
+  }, 120_000);
 });
