@@ -381,7 +381,7 @@ final class Store: PreferenceKeeper {
                 history.leave(id)
                 clearPhone(id, Leaving.messages(of: id, in: before.messages.values))
             }
-            offline.keepDrafts(of: here)
+            offline.draftFiles.keep(of: here)
             places.opened(snap.you, here)
             let tag = server.id.uuidString
             Task { await PushCenter.leave(server: tag) { !here.contains($0) } }
@@ -401,7 +401,7 @@ final class Store: PreferenceKeeper {
                 Task { await readArrival() }
             }
             keepCopy()
-            Task { await renewPages() }
+            Task { await renewPages(); await settleDraftFiles() }
             flushQueue()
             registerPush()
             return true
@@ -871,6 +871,14 @@ final class Store: PreferenceKeeper {
                 revision += 1
                 copying.soon()
             }
+        }
+    }
+
+    /// The draft files the app of before left without saying whose they are. With none, nothing is asked.
+    private func settleDraftFiles() async {
+        let known = Array(drafts.keys) + openDrafts.keys + conversations.map { $0.id + "|" } + stored.values.map { $0.conversationId + "|" + $0.id }
+        await offline.draftFiles.settle(known: known, here: { !stopped && phase != .signedOut ? Set(conversations.map(\.id)) : nil }) { id, before in
+            try await readPage(id, before: before, through: nil)
         }
     }
 

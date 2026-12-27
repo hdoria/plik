@@ -6,7 +6,7 @@ public struct Leaving: Sendable {
     /// The keys of the words kept, and of the drafts a screen may have open.
     public let typed: [String]
     public let open: [String]
-    /// The keys its drafts' files may have, for the ones from before each said whose it is (Offline.leave).
+    /// The keys its drafts' files may have, for the ones from before each said whose it is (DraftFiles.leave).
     public let files: [String]
     /// What waited to be sent there. One on its way ends where it is (Store.flushQueue).
     public let sends: [PendingSend]
