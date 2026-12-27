@@ -3324,7 +3324,7 @@
   "server.people.deadOpen": "I already have access: open {product}",
   "server.people.deadSignIn": "Sign in with my email",
   "server.people.deadUsed": "If you already joined with this invite, sign in with the email it was sent to.",
-  "server.people.haveApp": "Have {product} on this computer?",
+  "server.people.haveApp": "Have {product} on this device?",
   "server.people.hi": "Hi!",
   "server.people.hiName": "Hi, {name}!",
   "server.people.howItWorksHere": "How it works here",

@@ -3324,7 +3324,7 @@
   "server.people.deadOpen": "Já tenho acesso: abrir {product}",
   "server.people.deadSignIn": "Entrar com meu e-mail",
   "server.people.deadUsed": "Se você já entrou por este convite, entre agora com o e-mail em que ele chegou.",
-  "server.people.haveApp": "Tem o {product} neste computador?",
+  "server.people.haveApp": "Tem o {product} neste aparelho?",
   "server.people.hi": "Oi!",
   "server.people.hiName": "Oi, {name}!",
   "server.people.howItWorksHere": "Como funciona aqui",

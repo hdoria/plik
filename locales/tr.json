@@ -1404,7 +1404,7 @@
   "server.people.alreadyHere": "Şu an burada olanlar",
   "server.people.companyHint": "Şirket sana zaten bir hesap verdiyse onunla giriş yap. Adını sonra onaylarsın.",
   "server.people.deadOpen": "Zaten erişimim var: {product}'yu aç",
-  "server.people.haveApp": "Bu bilgisayarda {product} var mı?",
+  "server.people.haveApp": "Bu cihazda {product} var mı?",
   "server.people.hi": "Merhaba!",
   "server.people.hiName": "Merhaba, {name}!",
   "server.people.howItWorksHere": "Burada işler nasıl yürür",
