@@ -57,6 +57,7 @@ The app also shows a version's section after an update: of each item, what is in
 
 ### Fixed
 
+- **A conversation still opens where you stopped after the network fails.** The messages back to that place were asked for only once. If they didn't come, and the last ones didn't fill the screen, the earlier ones never came, and nothing said so. Now the page asks again a few times, when the network is back, and when you try to scroll. Then it opens on the place, unless you already scrolled or wrote something.
 - **The phone apps say that an invite is over as soon as it is opened.** One that was used, cancelled or late asked for a name first, and only then said so. If the phone can't reach the server, nothing is said of the invite, and it can be read again.
 - **On PostgreSQL, the phone apps say who joined while an invite was being cancelled.** When the answer is lost, the app looks at the team again before it says that the invite was cancelled. If someone came in meanwhile, it says who. If it can't know, it says only that the invite is no longer open.
 - **On an iPhone, an invite's link can be pasted by hand.** Without permission to read what was copied, the app said that it wasn't a Tucano link. Now it says that it couldn't read it and shows a field for the link. Under an invite's QR code, the words also ask for the camera of any phone, and not only of an iPhone.
