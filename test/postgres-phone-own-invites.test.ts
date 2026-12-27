@@ -123,6 +123,18 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
       await desk.confirm();
     });
 
+  /** What happens while the server sends no email. */
+  const withoutEmail = async (what: () => Promise<void>): Promise<void> => {
+    await server.stop();
+    await server.start({ TUCANO_URL: "https://popos.example.com/" });
+    try {
+      await what();
+    } finally {
+      await server.stop();
+      await server.start(settings());
+    }
+  };
+
   const members = async (): Promise<{ email: string; name: string }[]> => {
     const { rows } = await server.admin.query<{ email: string; name: string }>(
       `SELECT p.name, e.email FROM people p JOIN person_emails e ON e.person_id = p.id
@@ -260,6 +272,83 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
     LATE
   );
 
+  it(
+    "says on opening that no code can go once the server stops sending email, and asks for it once it sends again",
+    async () => {
+      const made = await invited("Duda Reis");
+      const several = await ana.request("createSharedInvite", {});
+      if (!isMade(several)) {
+        throw new Error("the server gave no link");
+      }
+      secrets.push(several.code);
+      const many = { ...several, email: "" };
+      await withoutEmail(async () => {
+        for (const [one, isLink] of [
+          [made, false],
+          [many, true],
+        ] as const) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after another
+          const desk = await opened(one);
+          expect(desk).toMatchObject({
+            codeTo: null,
+            invited: null,
+            problem: null,
+            several: isLink,
+            step: "no-code",
+          });
+        }
+      });
+      const desk = await opened(made);
+      const code = await confirmed(desk, made);
+      await expect(desk.enter(code)).resolves.toBeNull();
+      const came = await desk.join("Duda Reis");
+      expect(came?.joined).toBeTruthy();
+      // Opened again once it was used, it says so before any name.
+      const again = await opened(made);
+      expect([again.step, again.several]).toStrictEqual(["stopped", false]);
+      const link = await opened(many);
+      expect(link.step).toBe("email");
+    },
+    LATE
+  );
+
+  it(
+    "says the same when the server stops midway, at the code's request, at the code and at the name",
+    async () => {
+      const [asking, typing, naming] = [
+        await invited("Ivo Sá"),
+        await invited("Lia Sá"),
+        await invited("Noa Sá"),
+      ];
+      const atRequest = await opened(asking);
+      const atCode = await opened(typing);
+      const code = await confirmed(atCode, typing);
+      const atName = await opened(naming);
+      await atName.enter(await confirmed(atName, naming));
+      expect([atRequest.step, atCode.step, atName.step]).toStrictEqual([
+        "confirm",
+        "code",
+        "name",
+      ]);
+      const before = await members();
+      await withoutEmail(async () => {
+        await atRequest.confirm();
+        await expect(atCode.enter(code)).resolves.toBeNull();
+        await expect(atName.join("Noa Sá")).resolves.toBeNull();
+      });
+      for (const desk of [atRequest, atCode, atName]) {
+        expect([desk.step, desk.problem]).toStrictEqual(["no-code", null]);
+      }
+      await expect(members()).resolves.toStrictEqual(before);
+      // It spent nothing: the link opened again goes on.
+      const again = await opened(naming);
+      await again.enter(await confirmed(again, naming));
+      const came = await again.join("Noa Sá");
+      expect(came?.joined).toBeTruthy();
+    },
+    LATE
+  );
+
   it("left no invite, address or code in what the server printed", () => {
     const printed = server.log();
     expect(secrets.length).toBeGreaterThan(0);
@@ -272,33 +361,4 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
       expect(printed).not.toMatch(new RegExp(`\\b${code}\\b`, "u"));
     }
   });
-
-  it(
-    "says that no code can go on a server that stopped sending email, and goes on once it does",
-    async () => {
-      const made = await invited("Duda Reis");
-      await server.stop();
-      await server.start({ TUCANO_URL: "https://popos.example.com/" });
-      const desk = await opened(made);
-      expect(desk).toMatchObject({
-        codeTo: "p•••@example.com",
-        step: "confirm",
-      });
-      await desk.confirm();
-      expect([desk.step, desk.problem]).toStrictEqual([
-        "confirm",
-        { kind: "no-email" },
-      ]);
-      await server.stop();
-      await server.start(settings());
-      const code = await confirmed(desk, made);
-      await expect(desk.enter(code)).resolves.toBeNull();
-      const came = await desk.join("Duda Reis");
-      expect(came?.joined).toBeTruthy();
-      // Opened again once it was used, it says so before any name.
-      const again = await opened(made);
-      expect([again.step, again.several]).toStrictEqual(["stopped", false]);
-    },
-    LATE
-  );
 });

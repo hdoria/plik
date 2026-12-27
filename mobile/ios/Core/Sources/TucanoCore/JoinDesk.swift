@@ -170,6 +170,7 @@ public final class JoinDesk: CustomReflectable {
             case .wrong: restart(.noTries)
             case .gone: restart(.late)
             case .closed: end(.stopped)
+            case .noEmail: withoutEmail()
             case .moved: problem = .moved
             case .tooMany: problem = .tooMany
             case .unreachable: problem = .noAnswer
@@ -194,6 +195,7 @@ public final class JoinDesk: CustomReflectable {
             // After that it refuses one that went through, and a new code opens the account.
             case .refused where unsure != nil: restart(.maybeIn)
             case .refused(let why): problem = .said(why)
+            case .noEmail: withoutEmail()
             case .tooMany: problem = .tooMany
             case .moved:
                 unsure = email.lowercased()
@@ -272,10 +274,15 @@ public final class JoinDesk: CustomReflectable {
         case .closed: end(.stopped)
         case .badEmail: problem = .badEmail
         case .moved: problem = .moved
-        case .noEmail: problem = .noEmail
+        case .noEmail: withoutEmail()
         case .tooMany: problem = .tooMany
         case .unreachable: problem = .noAnswer
         }
+    }
+
+    /// No code goes now, so the invite waits. Someone who may be in already needs the code, and not another invite.
+    private func withoutEmail() {
+        if unsure == nil { end(.noCode) } else { problem = .noEmail }
     }
 
     /// From the start again: this request is over.

@@ -212,6 +212,8 @@ export class JoinDesk {
         this.#restart({ kind: "late" });
       } else if (used.status === "closed") {
         this.#end("stopped");
+      } else if (used.status === "no-email") {
+        this.#withoutEmail();
       } else {
         this.#lost(used.status);
       }
@@ -235,6 +237,8 @@ export class JoinDesk {
         this.invited = joined.invited;
         this.#unsure = null;
         this.changed = true;
+      } else if (joined.status === "no-email") {
+        this.#withoutEmail();
       } else if (joined.status !== "refused") {
         if (joined.status !== "too-many") {
           this.#unsure = this.email.toLowerCase();
@@ -330,14 +334,23 @@ export class JoinDesk {
       this.problem = { kind: "limited", minutes };
     } else if (asked.status === "closed") {
       this.#end("stopped");
+    } else if (asked.status === "no-email") {
+      this.#withoutEmail();
     } else {
       this.#lost(asked.status);
     }
   }
 
-  #lost(
-    status: "bad-email" | "moved" | "no-email" | "too-many" | "unreachable"
-  ): void {
+  /** No code goes now, so the invite waits. Someone who may be in already needs the code, and not another invite. */
+  #withoutEmail(): void {
+    if (this.#unsure === null) {
+      this.#end("no-code");
+    } else {
+      this.problem = { kind: "no-email" };
+    }
+  }
+
+  #lost(status: "bad-email" | "moved" | "too-many" | "unreachable"): void {
     this.problem = { kind: status === "unreachable" ? "no-answer" : status };
   }
 
