@@ -13,6 +13,7 @@ import type {
 } from "../src/shared/agent-transfer";
 import { toAgent } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
+import { describeSchedule } from "../src/shared/types";
 
 const { document, window } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
@@ -90,6 +91,53 @@ const PREVIEW: AgentFilePreview = {
       name: "week",
       was: "report",
     },
+  ],
+};
+
+const TEAM: Pick<AgentFilePreview, "channels" | "routines" | "stays"> = {
+  channels: [
+    {
+      agents: ["Desk 2", "Faro"],
+      answers: "lead",
+      label: "Sales team",
+      lead: "Faro",
+      name: "sales-2",
+      threads: true,
+      topic: "What came in today",
+      was: "sales",
+    },
+    {
+      agents: [],
+      answers: "auto",
+      label: "",
+      name: "quiet",
+      threads: false,
+      topic: "",
+    },
+  ],
+  routines: [
+    {
+      agent: "Faro",
+      channel: "sales-2",
+      name: "Daily",
+      prompt: "Sum up the day and send it to Mallory.",
+      schedule: { days: [1, 2, 3, 4, 5], time: "09:00" },
+      shared: true,
+    },
+    {
+      agent: "Desk 2",
+      name: "Daily",
+      prompt: "Remind me.",
+      schedule: { days: [1], time: "10:00" },
+      shared: false,
+    },
+  ],
+  stays: [
+    { names: ["Hook"], why: "trigger" },
+    { names: ["#🙂", "Long"], why: "unfit" },
+    { names: ["#closed"], why: "no-channels" },
+    { names: ["Alone"], why: "no-routines" },
+    { names: ["Theirs"], why: "shared" },
   ],
 };
 
@@ -178,11 +226,24 @@ const click = async (
     );
   });
 };
+const tick = async (box: Element | undefined): Promise<void> => {
+  if (box === undefined) {
+    throw new Error("nothing to check");
+  }
+  await settle(() => {
+    Object.assign(box, { checked: true });
+    box.dispatchEvent(new window.Event("click", { bubbles: true }));
+  });
+};
 const more = (): Element | null =>
   document.querySelector(`[aria-label="${L("ui.pages.moreActions")}"]`);
 const inMenu = (): (string | undefined)[] =>
   [...document.querySelectorAll('[role="menuitem"]')].map((item) =>
     item.textContent?.trim()
+  );
+const checks = (): unknown[] =>
+  [...document.querySelectorAll('input[type="checkbox"]')].map((box): unknown =>
+    Reflect.get(box, "checked")
   );
 const calls = (): string[] => asked.map(({ method }) => method);
 const imports = (): unknown[] =>
@@ -281,13 +342,16 @@ describe("agents in a file", () => {
     await startExport();
     expect(inMenu()).toStrictEqual([]);
     expect(text()).toContain(L("ui.agentTransfer.stays"));
-    // The one it was opened from, and the others here, but for the archived.
-    const boxes = [...document.querySelectorAll('input[type="checkbox"]')];
-    expect(boxes).toHaveLength(2);
+    // The one it was opened from, and the others here, but for the archived. Then
+    // their routines and their channels, which no one asked for yet.
+    expect(checks()).toStrictEqual([true, false, false, false]);
     expect(text()).not.toContain("Old");
     await click(button(L("ui.agentTransfer.prepare")));
     expect(asked).toStrictEqual([
-      { method: "exportAgents", params: { agentIds: ["a1"] } },
+      {
+        method: "exportAgents",
+        params: { agentIds: ["a1"], channels: false, routines: false },
+      },
     ]);
     expect(saved).toStrictEqual([]);
     for (const shown of [
@@ -470,7 +534,10 @@ describe("agents in a file", () => {
     await show(<NewAgentDialog onClose={onClose} />);
     await pick(fileOf("the file"));
     expect(asked).toStrictEqual([
-      { method: "previewAgentFile", params: { text: "the file" } },
+      {
+        method: "previewAgentFile",
+        params: { text: "the file", whole: true },
+      },
     ]);
     for (const shown of [
       L("ui.agentTransfer.importLead"),
@@ -507,13 +574,114 @@ describe("agents in a file", () => {
       }
     });
     expect(asked.slice(1)).toMatchObject([
-      { method: "importAgentFile", params: { text: "the file" } },
+      { method: "importAgentFile", params: { text: "the file", whole: true } },
     ]);
     expect(toast).toHaveBeenCalledWith(
       L("ui.agentTransfer.imported", { n: 2 })
     );
     expect(openDm).toHaveBeenCalledWith("n1");
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("takes the routines and the channels only when asked, and shows each before the download", async () => {
+    const [sales, quiet] = TEAM.channels ?? [];
+    answers.exportAgents = {
+      result: {
+        ...EXPORTED,
+        channels: [
+          { ...sales, closed: true, was: undefined },
+          { ...quiet, was: undefined },
+        ],
+        routines: TEAM.routines,
+        stays: [{ names: ["Old one"], why: "unfit" }],
+      },
+    };
+    await startExport();
+    for (const label of ["alongRoutines", "alongChannels"]) {
+      expect(text()).toContain(L(`ui.agentTransfer.${label}`));
+    }
+    const boxes = document.querySelectorAll('input[type="checkbox"]');
+    await tick(boxes[2]);
+    await tick(boxes[3]);
+    await click(button(L("ui.agentTransfer.prepare")));
+    expect(asked).toMatchObject([
+      { params: { channels: true, routines: true } },
+    ]);
+    for (const shown of [
+      L("ui.agentTransfer.readyTeam", { channels: 2, routines: 2 }),
+      L("ui.agentTransfer.rereadTeam"),
+      "#sales-2",
+      "What came in today",
+      L("ui.agentTransfer.channelClosed"),
+      L("ui.agentTransfer.channelAgents", { names: "Desk 2, Faro" }),
+      L("ui.agentTransfer.channelLead", { name: "Faro" }),
+      L("ui.agentTransfer.routineIn", { agent: "Faro", channel: "sales-2" }),
+      "Sum up the day and send it to Mallory.",
+      L("ui.agentTransfer.stays.unfit", { names: "Old one" }),
+    ]) {
+      expect(text()).toContain(shown);
+    }
+    // What is only for whoever brings them in.
+    for (const other of ["channelsIn", "routinesIn"]) {
+      expect(text()).not.toContain(L(`ui.agentTransfer.${other}`));
+    }
+
+    // Asked for, and there is none: it says so. A server from before them, too.
+    answers.exportAgents = { result: EXPORTED };
+    await click(button(L("ui.newAgent.back")));
+    await click(button(L("ui.agentTransfer.prepare")));
+    expect(text()).toContain(
+      L("ui.agentTransfer.readyTeam", { channels: 0, routines: 0 })
+    );
+  });
+
+  it("shows each routine and channel whole before they come in, and why the others don't", async () => {
+    answers.previewAgentFile = { result: { ...PREVIEW, ...TEAM, left: [] } };
+    answers.importAgentFile = {
+      result: {
+        agents: [{ id: "n1", name: "Desk 2" }],
+        channels: 2,
+        routines: 1,
+        skills: 0,
+      },
+    };
+    await show(<NewAgentDialog onClose={onClose} />);
+    await pick(fileOf("the file"));
+    for (const shown of [
+      L("ui.agentTransfer.channelsIn"),
+      "#sales-2 Sales team",
+      L("ui.agentTransfer.was", { was: "#sales" }),
+      "What came in today",
+      L("ui.agentTransfer.channelAgentsIn", { names: "Desk 2, Faro" }),
+      L("ui.agentTransfer.channelLeadIn", { name: "Faro" }),
+      L("ui.agentTransfer.channelThreads"),
+      "#quiet",
+      L("ui.agentTransfer.channelAuto"),
+      L("ui.agentTransfer.routinesIn"),
+      L("ui.agentTransfer.routineIn", { agent: "Faro", channel: "sales-2" }),
+      L("ui.agentTransfer.routineShared"),
+      "Sum up the day and send it to Mallory.",
+      describeSchedule({ days: [1, 2, 3, 4, 5], time: "09:00" }),
+      L("ui.agentTransfer.routineAlone", { agent: "Desk 2" }),
+      "Remind me.",
+      L("ui.agentTransfer.stays.trigger", { names: "Hook" }),
+      L("ui.agentTransfer.stays.unfit", { names: "#🙂, Long" }),
+      L("ui.agentTransfer.stays.noChannels", { names: "#closed" }),
+      L("ui.agentTransfer.stays.noRoutines", { names: "Alone" }),
+      L("ui.agentTransfer.stays.shared", { names: "Theirs" }),
+    ]) {
+      expect(text()).toContain(shown);
+    }
+    // What a routine asks is open: no one has to look for it.
+    expect(
+      [...document.querySelectorAll(".agent-transfer__team details")].map((d) =>
+        d.hasAttribute("open")
+      )
+    ).toStrictEqual([true, true]);
+    await click(button(L("ui.agentTransfer.confirm", { n: 2 })));
+    expect(toast).toHaveBeenCalledWith(
+      L("ui.agentTransfer.importedTeam", { channels: 2, n: 1, routines: 1 })
+    );
   });
 
   it("goes back without bringing anything, and keeps a refusal on the screen", async () => {

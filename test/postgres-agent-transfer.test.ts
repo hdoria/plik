@@ -15,11 +15,15 @@ import path from "node:path";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { isRecord } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
+import { CHANNEL_NAMES_LOCK } from "../src/core/postgres/channels";
 import { pruneMade } from "../src/core/postgres/made-once";
 import { RECEIPT_RETENTION_MS } from "../src/core/postgres/message-receipts";
 import { NAME_LOCK } from "../src/core/postgres/person-names";
 import { PostgresTeams } from "../src/core/postgres/teams";
+import { serveChannelAnswers } from "../src/server/postgres-channel-answers";
+import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { accessSummary, EVERYTHING, withTeams } from "../src/shared/access";
 import type {
@@ -31,7 +35,14 @@ import { AGENT_LIMITS } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
 import { FAILED } from "../src/shared/rpc";
 import type { Snapshot } from "../src/shared/rpc";
-import type { Agent, Person, PersonAccess, Skill } from "../src/shared/types";
+import type {
+  Agent,
+  Person,
+  PersonAccess,
+  Routine,
+  RoutineInput,
+  Skill,
+} from "../src/shared/types";
 import { phoneApp } from "./helpers/phone-app";
 import type { PhoneTeam } from "./helpers/phone-app";
 import { openPage, waitFor } from "./helpers/postgres-page";
@@ -136,6 +147,69 @@ const recipe = (name: string, agents: string[]) => ({
   name,
 });
 
+const parsedFile = (text: string): Record<string, unknown> => {
+  const value: unknown = JSON.parse(text);
+  if (!isRecord(value)) {
+    throw new Error("The file holds an object");
+  }
+  return value;
+};
+
+// The parts of a file of the second version, and one with them.
+const roomIn = (name: string, agents: string[], over: object = {}) => ({
+  agents,
+  label: "",
+  name,
+  threads: false,
+  topic: "",
+  ...over,
+});
+const workIn = (name: string, agent: string, over: object = {}) => ({
+  agent,
+  name,
+  prompt: `Do ${name}.`,
+  schedule: { days: [1, 2, 3, 4, 5], time: "09:00" },
+  shared: false,
+  ...over,
+});
+const teamFile = (
+  names: string[],
+  channels: ReturnType<typeof roomIn>[],
+  routines: ReturnType<typeof workIn>[]
+): string =>
+  JSON.stringify({
+    agents: names.map((name) => agentIn(name)),
+    channels,
+    format: "popos-agents",
+    routines,
+    skills: [],
+    version: 2,
+  });
+
+const room = async (
+  page: Page,
+  name: string,
+  agentIds: string[],
+  people?: string[]
+): Promise<string> =>
+  await page.call<string>("createChannel", {
+    agentIds,
+    name,
+    ...(people && { people }),
+  });
+const routineOf = async (
+  page: Page,
+  input: Partial<RoutineInput>
+): Promise<Routine> =>
+  await page.call<Routine>("saveRoutine", {
+    routine: {
+      enabled: true,
+      prompt: `Do ${input.name}.`,
+      schedule: { days: [1, 2, 3, 4, 5], time: "09:00" },
+      ...input,
+    },
+  });
+
 const make = async (boss: Page, name: string): Promise<Agent> =>
   await boss.call<Agent>("createAgent", {
     instructions: `Be ${name}.`,
@@ -217,6 +291,43 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       return rows[0]?.kept ?? "";
     };
+    const table = async <T extends object>(
+      text: string,
+      values: unknown[] = []
+    ): Promise<T[]> => {
+      const found = await sql.query<T>(text, values);
+      return found.rows;
+    };
+    const teamHere = async (): Promise<unknown[]> =>
+      await table(
+        "SELECT name FROM routines UNION ALL SELECT '#' || name FROM conversations WHERE kind = 'channel' AND created_at > 1000000000000 ORDER BY name"
+      );
+    // How much there is of all that an import makes.
+    const tally = async (): Promise<string> => {
+      const [count] = await table<{ n: string }>(
+        "SELECT concat_ws(' ', (SELECT count(*) FROM agents), (SELECT count(*) FROM conversations), (SELECT count(*) FROM routines), (SELECT count(*) FROM messages), (SELECT count(*) FROM activity)) AS n"
+      );
+      return count?.n ?? "";
+    };
+    // While members may, or may not, do one thing.
+    const may = async (
+      permission: string,
+      on: boolean,
+      what: () => Promise<void>
+    ): Promise<void> => {
+      const change = async (add: boolean): Promise<void> => {
+        await sql.query(
+          `UPDATE member_permissions SET permissions = ${add ? "array_append" : "array_remove"}(permissions, $1)`,
+          [permission]
+        );
+      };
+      await change(on);
+      try {
+        await what();
+      } finally {
+        await change(!on);
+      }
+    };
     // Until so many are held back by a lock.
     const heldBack = async (what: string, n: number): Promise<void> => {
       await waitFor(what, async () => {
@@ -256,6 +367,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         installation: { name: "Pomar" },
         log: () => {},
       });
+      serveChannelAnswers(pages, serveChannels(pages, pool));
       await pages.start();
       http = createServer((req, res) => {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -1316,6 +1428,645 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           hangUp();
         }
       }, 90_000);
+    });
+
+    describe("with their routines and channels", () => {
+      const whole = true;
+      beforeEach(async () => {
+        await sql.query("DELETE FROM routines");
+        await sql.query(
+          "DELETE FROM conversations WHERE created_at > 1000000000000"
+        );
+      });
+
+      it("takes out only those the person sees, and says nothing of the rest", async () => {
+        const boss = await pageOf(owner);
+        const other = await pageOf(member);
+        const helper = await pageOf(keeper);
+        const faro = await make(boss, "Faro");
+        const lia = await make(boss, "Lia");
+        const sales = await room(boss, "sales", [faro.id, lia.id]);
+        await boss.call("renameChannel", {
+          id: sales,
+          label: "Sales of Bia",
+          threads: true,
+          topic: "Doubts to sales@example.com",
+        });
+        await boss.call("setChannelAnswers", {
+          agentId: lia.id,
+          answers: "lead",
+          id: sales,
+        });
+        const inner = await room(boss, "partners", [faro.id], [keeper.id]);
+        const hidden = await room(other, "layoffs", [faro.id], []);
+        await room(boss, "of-lia", [lia.id]);
+        const place = { agentId: faro.id, conversationId: sales };
+        await routineOf(boss, {
+          ...place,
+          name: "Team report",
+          scope: "channel",
+        });
+        await routineOf(boss, {
+          ...place,
+          name: "Mine",
+          prompt: "Call Duda. password: tr0ub4dor",
+        });
+        await routineOf(helper, { ...place, name: "Diary of the keeper" });
+        await routineOf(other, {
+          ...place,
+          conversationId: hidden,
+          name: "Severance",
+        });
+        await routineOf(helper, {
+          agentId: faro.id,
+          conversationId: await helper.call<string>("openDm", {
+            agentId: faro.id,
+          }),
+          name: "Private of the keeper",
+        });
+        const dm = await boss.call<string>("openDm", { agentId: faro.id });
+        await routineOf(boss, {
+          agentId: faro.id,
+          conversationId: dm,
+          name: "Alone",
+        });
+        const old =
+          "INSERT INTO routines (id, name, agent_id, conversation_id, owner, prompt, days, time, enabled, created_at) VALUES ('old-one', 'From before', $1, $2, $3, 'Go.', '', '', false, 1)";
+        await sql.query(old, [faro.id, dm, owner.id]);
+        await boss.call("sendMessage", {
+          conversationId: sales,
+          text: "Said in the channel",
+        });
+
+        const out = await boss.call<AgentFileExport>("exportAgents", {
+          agentIds: [faro.id],
+          channels: true,
+          routines: true,
+        });
+        const written = parsedFile(out.text);
+        expect(written.version).toBe(2);
+        expect(written.channels).toStrictEqual([
+          // Its lead stays, and so nothing is said of who answers.
+          roomIn("sales", ["faro"], {
+            label: "Sales of Bia",
+            threads: true,
+            topic: "Doubts to sales@example.com",
+          }),
+          roomIn("partners", ["faro"]),
+        ]);
+        const inSales = { channel: "sales" };
+        expect(written.routines).toStrictEqual([
+          workIn("Team report", "faro", { ...inSales, shared: true }),
+          workIn("Mine", "faro", {
+            ...inSales,
+            prompt: "Call Duda. password: tr0ub4dor",
+          }),
+          workIn("Alone", "faro"),
+        ]);
+        expect(out.stays).toStrictEqual([
+          { names: ["From before"], why: "unfit" },
+        ]);
+        expect(
+          out.channels?.map(({ closed, name }) => [name, closed])
+        ).toStrictEqual([
+          ["sales", undefined],
+          ["partners", true],
+        ]);
+        expect(out.routines).toMatchObject([
+          { agent: "Faro", channel: "sales", name: "Team report" },
+          { agent: "Faro", channel: "sales", name: "Mine" },
+          { agent: "Faro", name: "Alone" },
+        ]);
+        // What to look at is of these too, and the password doesn't show.
+        expect(out.findings).toStrictEqual(
+          expect.arrayContaining([
+            { kind: "email", text: "sales@example.com", where: "#sales" },
+            { kind: "person", text: "Bia", where: "#sales" },
+            { kind: "person", text: "Duda", where: "Mine" },
+          ])
+        );
+        expect(
+          out.findings.map(({ kind, where }) => `${kind} ${where}`)
+        ).toContain("secret Mine");
+        expect(JSON.stringify(out.findings)).not.toContain("tr0ub4dor");
+        const said = JSON.stringify(out);
+        for (const never of [
+          /layoffs|severance|keeper|of-lia|lia\b/iu,
+          /Said in the channel|Pomar/u,
+          ...[owner, keeper, member].map(({ id }) => new RegExp(id, "u")),
+          ...[sales, inner, hidden, dm, faro.id].map(
+            (id) => new RegExp(id, "u")
+          ),
+        ]) {
+          expect(said).not.toMatch(never);
+        }
+
+        // Whoever else asks takes theirs: not the boss's own, nor their DM.
+        const theirs = await helper.call<AgentFileExport>("exportAgents", {
+          agentIds: [faro.id],
+          routines: true,
+        });
+        expect(theirs.routines?.map(({ name }) => name)).toStrictEqual([
+          "Team report",
+          "Diary of the keeper",
+          "Private of the keeper",
+        ]);
+        // Only the channels where they answer, since only the routines were asked for.
+        expect(theirs.channels?.map(({ name }) => name)).toStrictEqual([
+          "sales",
+        ]);
+
+        // Whoever sees some channels takes out only those.
+        await store(narrow, {
+          ...only([faro.id]),
+          channels: [],
+        });
+        const some = await pageOf(narrow);
+        const none = await some.call<AgentFileExport>("exportAgents", {
+          agentIds: [faro.id],
+          channels: true,
+          routines: true,
+        });
+        expect([none.channels, none.routines, none.stays]).toStrictEqual([
+          [],
+          [],
+          [],
+        ]);
+        expect(JSON.parse(none.text)).toMatchObject({ version: 1 });
+
+        // Not asked for, as by an app from before: the file it always was.
+        const plain = await boss.call<AgentFileExport>("exportAgents", {
+          agentIds: [faro.id],
+        });
+        expect(Object.keys(plain).toSorted()).toStrictEqual([
+          "agents",
+          "findings",
+          "more",
+          "skills",
+          "text",
+        ]);
+        expect(Object.keys(parsedFile(plain.text))).toStrictEqual([
+          "agents",
+          "format",
+          "skills",
+          "version",
+        ]);
+      }, 60_000);
+
+      it("shows each one with the name it will have, and brings it closed, off and only theirs", async () => {
+        const boss = await pageOf(owner);
+        const other = await pageOf(member);
+        const mine = await room(boss, "sales", []);
+        const text = teamFile(
+          ["Faro", "Lia"],
+          [
+            roomIn("sales", ["faro", "lia"], {
+              answers: "lead",
+              label: "Sales",
+              lead: "faro",
+              threads: true,
+              topic: "All of it",
+            }),
+            roomIn("open", ["lia"], { answers: "auto" }),
+          ],
+          [
+            workIn("Report", "faro", { channel: "sales", shared: true }),
+            workIn("Mine", "lia", { channel: "open" }),
+            workIn("Alone", "faro", {
+              schedule: {
+                date: "2020-01-02",
+                days: [4],
+                once: true,
+                time: "08:00",
+              },
+            }),
+            workIn("Alone too", "faro"),
+          ]
+        );
+        const before = await tally();
+        const preview = await boss.call<AgentFilePreview>("previewAgentFile", {
+          text,
+          whole,
+        });
+        await expect(tally()).resolves.toBe(before);
+        expect(preview.left).toStrictEqual([]);
+        expect(preview.stays).toStrictEqual([]);
+        expect(preview.channels).toStrictEqual([
+          {
+            agents: ["Faro", "Lia"],
+            answers: "lead",
+            label: "Sales",
+            lead: "Faro",
+            name: "sales-2",
+            threads: true,
+            topic: "All of it",
+            was: "sales",
+          },
+          {
+            agents: ["Lia"],
+            answers: "auto",
+            label: "",
+            name: "open",
+            threads: false,
+            topic: "",
+          },
+        ]);
+        expect(preview.routines).toMatchObject([
+          { agent: "Faro", channel: "sales-2", prompt: "Do Report." },
+          { agent: "Lia", channel: "open", name: "Mine" },
+          { agent: "Faro", name: "Alone", schedule: { date: "2020-01-02" } },
+          { agent: "Faro", name: "Alone too" },
+        ]);
+
+        const made = await boss.call<AgentFileImport>("importAgentFile", {
+          text,
+          whole,
+        });
+        expect(made).toMatchObject({ channels: 2, routines: 4, skills: 0 });
+        const [faroId = "", liaId = ""] = made.agents.map(({ id }) => id);
+        const channels = await table<{ id: string; name: string }>(
+          "SELECT id, name, closed, label, topic, threads, answers, lead_agent_id, agent_ids, created_by, ARRAY(SELECT person_id FROM conversation_people WHERE conversation_id = c.id) AS people FROM conversations c WHERE kind = 'channel' AND created_at > 1000000000000 AND id <> $1 ORDER BY name",
+          [mine]
+        );
+        const fresh = {
+          agent_ids: [],
+          closed: true,
+          created_by: owner.id,
+          lead_agent_id: null,
+          people: [owner.id],
+        };
+        expect(channels).toMatchObject([
+          { ...fresh, answers: "auto", label: null, name: "open", topic: null },
+          {
+            ...fresh,
+            answers: null,
+            label: "Sales",
+            name: "sales-2",
+            threads: true,
+            topic: "All of it",
+          },
+        ]);
+        const [plain, sales] = channels;
+        const stored = await table(
+          "SELECT r.name, r.agent_id, r.owner, r.scope, r.enabled, r.next_at, c.kind, c.name AS at, c.owner AS whose FROM routines r JOIN conversations c ON c.id = r.conversation_id ORDER BY r.name"
+        );
+        const off = { enabled: false, next_at: null, owner: owner.id };
+        const dm = { at: faroId, kind: "dm", whose: owner.id };
+        expect(stored).toStrictEqual([
+          { ...off, ...dm, agent_id: faroId, name: "Alone", scope: "me" },
+          { ...off, ...dm, agent_id: faroId, name: "Alone too", scope: "me" },
+          {
+            ...off,
+            agent_id: liaId,
+            at: "open",
+            kind: "channel",
+            name: "Mine",
+            scope: "me",
+            whose: null,
+          },
+          {
+            ...off,
+            agent_id: faroId,
+            at: "sales-2",
+            kind: "channel",
+            name: "Report",
+            scope: "channel",
+            whose: null,
+          },
+        ]);
+        // Each channel says who to put there, and the page already open hears of all.
+        await waitFor("the channels", () =>
+          boss.events().some(({ type }) => type === "routines_changed")
+        );
+        const heard = JSON.stringify(boss.events());
+        for (const { id } of channels) {
+          expect(heard).toContain(id);
+        }
+        await expect(
+          table(
+            "SELECT text FROM messages WHERE author_kind = 'system' AND conversation_id = $1",
+            [sales?.id]
+          )
+        ).resolves.toStrictEqual([
+          {
+            text: L("core.agentTransfer.channelCameIn", { names: "Faro, Lia" }),
+          },
+        ]);
+        // Nobody else hears a word of any.
+        const told = JSON.stringify([
+          other.events(),
+          await other.call("snapshot"),
+          await other.call("listRoutines"),
+        ]);
+        expect(told).not.toMatch(/sales-2|Do Report|Do Mine/u);
+
+        // The ones in a channel wait for its agent, which waits for the release.
+        const seen = async (): Promise<string[]> => {
+          const list = await boss.call<Routine[]>("listRoutines");
+          return list.map(({ enabled, name }) => `${name} ${enabled}`);
+        };
+        await expect(seen()).resolves.toStrictEqual([
+          "Alone false",
+          "Alone too false",
+        ]);
+        await boss.call("releaseAgent", { id: liaId });
+        await boss.call("setChannelMembers", {
+          agentIds: [liaId],
+          id: plain?.id,
+        });
+        await expect(seen()).resolves.toStrictEqual([
+          "Mine false",
+          "Alone false",
+          "Alone too false",
+        ]);
+
+        // Turning one on is today's rule: a date that passed is refused.
+        const list = await boss.call<Routine[]>("listRoutines");
+        const turnOn = async (name: string): Promise<string> =>
+          await refusal(
+            boss.call("saveRoutine", {
+              routine: { ...list.find((r) => r.name === name), enabled: true },
+            })
+          );
+        await expect(turnOn("Alone")).resolves.not.toBe("ok");
+        await expect(turnOn("Alone too")).resolves.toBe("ok");
+        await expect(turnOn("Mine")).resolves.toBe("ok");
+        await expect(seen()).resolves.toStrictEqual([
+          "Mine true",
+          "Alone false",
+          "Alone too true",
+        ]);
+      }, 60_000);
+
+      it("leaves them out for whoever doesn't show them, and says so", async () => {
+        const boss = await pageOf(owner);
+        const text = teamFile(
+          ["Faro"],
+          [roomIn("sales", ["faro"])],
+          [workIn("Report", "faro", { channel: "sales" })]
+        );
+        const preview = await boss.call<AgentFilePreview>("previewAgentFile", {
+          text,
+        });
+        expect(preview.left).toStrictEqual(["routines", "channels"]);
+        expect(Object.keys(preview).toSorted()).toStrictEqual([
+          "agents",
+          "left",
+          "once",
+          "skills",
+        ]);
+        await expect(
+          boss.call("importAgentFile", { text })
+        ).resolves.toMatchObject({ channels: 0, routines: 0 });
+        await expect(
+          table(
+            "SELECT 1 AS n FROM routines UNION ALL SELECT 2 FROM conversations WHERE created_at > 1000000000000"
+          )
+        ).resolves.toStrictEqual([]);
+        // The phone's own line reads what it is told, and doesn't bring them.
+        const { ImportDesk, Link, fetchHttp } = await phoneApp();
+        const link = new Link(base, owner.id, null, undefined, fetchHttp);
+        const hangUp = link.incoming(() => {});
+        try {
+          const desk = new ImportDesk({
+            agents: [],
+            reload: async () => {
+              await Promise.resolve();
+            },
+            request: link.call.bind(link),
+          });
+          await desk.pick(picked(new TextEncoder().encode(text)));
+          expect(desk.preview?.left).toStrictEqual(["routines", "channels"]);
+          await desk.confirm();
+          expect(desk.done).toHaveLength(1);
+        } finally {
+          hangUp();
+        }
+        await expect(table("SELECT 1 FROM routines")).resolves.toStrictEqual(
+          []
+        );
+      }, 60_000);
+
+      it("brings none that the person can't have here, and asks again at the import", async () => {
+        const helper = await pageOf(keeper);
+        const text = teamFile(
+          ["Faro"],
+          [roomIn("sales", ["faro"])],
+          [
+            workIn("In it", "faro", { channel: "sales" }),
+            workIn("Of it", "faro", { channel: "sales", shared: true }),
+            workIn("Alone", "faro"),
+          ]
+        );
+        const look = async (): Promise<
+          Pick<AgentFilePreview, "channels" | "routines" | "stays">
+        > => await helper.call("previewAgentFile", { text, whole });
+        const bringAll = async (): Promise<AgentFileImport> =>
+          await helper.call("importAgentFile", { text, whole });
+
+        // The channel's own routine is for an administrator.
+        await expect(look()).resolves.toMatchObject({
+          channels: [{ name: "sales" }],
+          routines: [{ name: "In it" }, { name: "Alone" }],
+          stays: [{ names: ["Of it"], why: "shared" }],
+        });
+
+        // Who saw them all may have lost the permission since.
+        await may("create_channels", false, async () => {
+          await expect(look()).resolves.toMatchObject({
+            channels: [],
+            routines: [{ name: "Alone" }],
+            stays: [
+              { names: ["#sales", "In it", "Of it"], why: "no-channels" },
+            ],
+          });
+          await expect(bringAll()).resolves.toMatchObject({
+            agents: [{ name: "Faro" }],
+            channels: 0,
+            routines: 1,
+          });
+          await expect(teamHere()).resolves.toStrictEqual([{ name: "Alone" }]);
+        });
+        await sql.query("DELETE FROM routines");
+        await may("talk_to_agents", false, async () => {
+          await expect(look()).resolves.toMatchObject({
+            channels: [{ name: "sales" }],
+            routines: [],
+            stays: [{ names: ["In it", "Of it", "Alone"], why: "no-routines" }],
+          });
+          await expect(bringAll()).resolves.toMatchObject({
+            channels: 1,
+            routines: 0,
+          });
+          await expect(teamHere()).resolves.toStrictEqual([{ name: "#sales" }]);
+        });
+        // In a channel, but not alone with an agent.
+        await may("dm_agents", false, async () => {
+          await expect(look()).resolves.toMatchObject({
+            routines: [{ name: "In it" }],
+            stays: [
+              { names: ["Alone"], why: "no-routines" },
+              { names: ["Of it"], why: "shared" },
+            ],
+          });
+        });
+      }, 60_000);
+
+      it("tells nobody of a closed channel by its name, before there is one to number", async () => {
+        const other = await pageOf(member);
+        await room(other, "layoffs", [], []);
+        const helper = await pageOf(keeper);
+        const text = teamFile(["Faro"], [roomIn("layoffs", ["faro"])], []);
+        const preview = await helper.call<AgentFilePreview>(
+          "previewAgentFile",
+          {
+            text,
+            whole,
+          }
+        );
+        expect(preview.channels).toMatchObject([{ name: "layoffs" }]);
+        expect(preview.channels?.[0]).not.toHaveProperty("was");
+        await helper.call("importAgentFile", { text, whole });
+        await expect(
+          table(
+            "SELECT name FROM conversations WHERE kind = 'channel' AND created_by = $1",
+            [keeper.id]
+          )
+        ).resolves.toStrictEqual([{ name: "layoffs-2" }]);
+      });
+
+      it("gives whoever sees some channels the ones they bring", async () => {
+        await select(narrow, []);
+        const some = await pageOf(narrow);
+        await some.call("importAgentFile", {
+          text: teamFile(
+            ["Faro"],
+            [roomIn("sales", ["faro"])],
+            [workIn("Alone", "faro")]
+          ),
+          whole,
+        });
+        const [channel] = await table<{ id: string }>(
+          "SELECT id FROM conversations WHERE kind = 'channel' AND created_by = $1",
+          [narrow.id]
+        );
+        await expect(selection(narrow)).resolves.toMatchObject({
+          channels: [channel?.id],
+        });
+        const { conversations } = await some.call<Snapshot>("snapshot");
+        expect(conversations.map(({ id }) => id)).toContain(channel?.id);
+        await expect(some.call("listRoutines")).resolves.toMatchObject([
+          { enabled: false, name: "Alone" },
+        ]);
+      });
+
+      it("is all or nothing, and once for the same request", async () => {
+        const boss = await pageOf(owner);
+        const text = teamFile(
+          ["Faro"],
+          [roomIn("sales", ["faro"])],
+          [
+            workIn("In it", "faro", { channel: "sales" }),
+            workIn("Alone", "faro"),
+          ]
+        );
+        const before = await tally();
+        // The last thing an import writes fails.
+        await sql.query(
+          "ALTER TABLE routines ADD CONSTRAINT no_alone CHECK (name <> 'Alone')"
+        );
+        const params = { clientId: "team", text, whole };
+        await expect(
+          refusal(boss.call("importAgentFile", params))
+        ).resolves.not.toBe("ok");
+        await sql.query("ALTER TABLE routines DROP CONSTRAINT no_alone");
+        await expect(tally()).resolves.toBe(before);
+
+        const first = await boss.call<AgentFileImport>(
+          "importAgentFile",
+          params
+        );
+        expect(first).toMatchObject({ channels: 1, routines: 2 });
+        const after = await tally();
+        await expect(
+          boss.call("importAgentFile", params)
+        ).resolves.toStrictEqual(first);
+        await expect(tally()).resolves.toBe(after);
+        // Without them it is another request, and that id is taken.
+        await expect(
+          refusal(boss.call("importAgentFile", { clientId: "team", text }))
+        ).resolves.toBe(L("core.madeOnce.conflict"));
+        // It counts what is still here.
+        await sql.query("DELETE FROM routines WHERE name = 'Alone'");
+        await expect(
+          boss.call("importAgentFile", params)
+        ).resolves.toStrictEqual({ ...first, routines: 1 });
+      });
+
+      it("never waits with the person's own row in hand for the names of channels", async () => {
+        await select(narrow, []);
+        const some = await pageOf(narrow);
+        const holder = await sql.connect();
+        try {
+          // As someone who makes a channel: the names first, then their own row.
+          await holder.query("BEGIN");
+          await holder.query("SELECT pg_advisory_xact_lock($1)", [
+            CHANNEL_NAMES_LOCK,
+          ]);
+          const coming = some.call("importAgentFile", {
+            text: teamFile(["Faro"], [roomIn("sales", ["faro"])], []),
+            whole,
+          });
+          await heldBack("the import to be waiting", 1);
+          await holder.query("SET LOCAL lock_timeout = '3s'");
+          await holder.query(
+            "UPDATE people SET access = access WHERE id = $1",
+            [narrow.id]
+          );
+          await holder.query("COMMIT");
+          await expect(coming).resolves.toMatchObject({ channels: 1 });
+        } finally {
+          holder.release();
+        }
+      });
+
+      it("comes back as it went, from what the export wrote", async () => {
+        const boss = await pageOf(owner);
+        const faro = await make(boss, "Faro");
+        const sales = await room(boss, "sales", [faro.id]);
+        await boss.call("setChannelAnswers", {
+          agentId: faro.id,
+          answers: "lead",
+          id: sales,
+        });
+        await routineOf(boss, {
+          agentId: faro.id,
+          conversationId: sales,
+          name: "Report",
+          schedule: { days: [1], time: "18:00", times: ["18:00", "09:00"] },
+          scope: "channel",
+        });
+        const out = await boss.call<AgentFileExport>("exportAgents", {
+          agentIds: [faro.id],
+          channels: true,
+          routines: true,
+        });
+        const back = await boss.call<AgentFilePreview>("previewAgentFile", {
+          text: out.text,
+          whole,
+        });
+        expect(back.channels).toMatchObject([
+          { answers: "lead", lead: "Faro 2", name: "sales-2", was: "sales" },
+        ]);
+        expect(back.routines).toMatchObject([
+          {
+            agent: "Faro 2",
+            channel: "sales-2",
+            schedule: { days: [1], time: "09:00", times: ["09:00", "18:00"] },
+            shared: true,
+          },
+        ]);
+      });
     });
 
     it("takes back what it gave, as long as a file may be", async () => {

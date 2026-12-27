@@ -20,6 +20,8 @@ import { call } from "../rpc";
 import { serves } from "../served";
 import { toast, useStore } from "../store";
 import { effortName } from "./AgentEffort";
+import { TakeAlong, Team } from "./AgentTransferTeam";
+import type { Along } from "./AgentTransferTeam";
 import { message } from "./Invite";
 import { Modal } from "./Modal";
 import { AgentAvatar } from "./ui";
@@ -61,11 +63,15 @@ const save = (text: string, handles: string[]): void => {
 
 const Choice = ({
   agents,
+  along,
   chosen,
+  onAlong,
   onChange,
 }: {
   agents: Agent[];
+  along: Along;
   chosen: ReadonlySet<string>;
+  onAlong: (along: Along) => void;
   onChange: (chosen: ReadonlySet<string>) => void;
 }): ReactNode => (
   <>
@@ -92,6 +98,7 @@ const Choice = ({
         </label>
       ))}
     </fieldset>
+    <TakeAlong along={along} onChange={onAlong} />
     <p className="hint">{L("ui.agentTransfer.goes")}</p>
     <p className="hint">{L("ui.agentTransfer.stays")}</p>
   </>
@@ -126,16 +133,30 @@ const Findings = ({
     </section>
   );
 
-const Ready = ({ file }: { file: AgentFileExport }): ReactNode => (
+// `team`: the routines or the channels were asked for, so it says how many go,
+// also when none does.
+const Ready = ({
+  file,
+  team,
+}: {
+  file: AgentFileExport;
+  team: boolean;
+}): ReactNode => (
   <>
     <p role="status">
       {L("ui.agentTransfer.ready", {
         agents: file.agents.length,
         skills: file.skills.length,
       })}
+      {team &&
+        ` ${L("ui.agentTransfer.readyTeam", {
+          channels: file.channels?.length ?? 0,
+          routines: file.routines?.length ?? 0,
+        })}`}
     </p>
-    <p>{L("ui.agentTransfer.reread")}</p>
+    <p>{L(team ? "ui.agentTransfer.rereadTeam" : "ui.agentTransfer.reread")}</p>
     <Findings file={file} />
+    <Team team={file} way="out" />
     <details className="agent-transfer__text">
       <summary>{L("ui.agentTransfer.seeFile")}</summary>
       <pre>{file.text}</pre>
@@ -154,6 +175,10 @@ export const ExportDialog = ({
   const [chosen, setChosen] = useState<ReadonlySet<string>>(
     () => new Set([agent.id])
   );
+  const [along, setAlong] = useState<Along>({
+    channels: false,
+    routines: false,
+  });
   const [file, setFile] = useState<AgentFileExport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -167,6 +192,7 @@ export const ExportDialog = ({
     try {
       const made = await call("exportAgents", {
         agentIds: going.map(({ id }) => id),
+        ...along,
       });
       if (shown.current) {
         setFile(made);
@@ -185,9 +211,15 @@ export const ExportDialog = ({
     >
       <div className="agent-transfer__body">
         {file === null ? (
-          <Choice agents={there} chosen={chosen} onChange={setChosen} />
+          <Choice
+            agents={there}
+            along={along}
+            chosen={chosen}
+            onAlong={setAlong}
+            onChange={setChosen}
+          />
         ) : (
-          <Ready file={file} />
+          <Ready file={file} team={along.channels || along.routines} />
         )}
       </div>
       <Failure error={error} />
@@ -281,7 +313,8 @@ export const PickAgentFile = ({
       if (text === null || text.length > AGENT_FILE.text) {
         setError(L("shared.agentTransfer.tooLong"));
       } else {
-        const preview = await call("previewAgentFile", { text });
+        // This page shows all of it, so the routines and the channels may come.
+        const preview = await call("previewAgentFile", { text, whole: true });
         if (shown.current) {
           onPicked({ preview, text });
         }
@@ -388,6 +421,7 @@ const Entering = ({ preview }: { preview: AgentFilePreview }): ReactNode => (
         ))}
       </section>
     )}
+    <Team team={preview} way="in" />
     {preview.left.length > 0 && (
       <section className="note">
         <strong>{L("ui.agentTransfer.left")}</strong>
@@ -400,6 +434,19 @@ const Entering = ({ preview }: { preview: AgentFilePreview }): ReactNode => (
     )}
   </>
 );
+
+const imported = ({
+  agents,
+  channels = 0,
+  routines = 0,
+}: AgentFileImport): string =>
+  channels + routines === 0
+    ? L("ui.agentTransfer.imported", { n: agents.length })
+    : L("ui.agentTransfer.importedTeam", {
+        channels,
+        n: agents.length,
+        routines,
+      });
 
 export const ImportAgentsDialog = ({
   onBack,
@@ -435,12 +482,9 @@ export const ImportAgentsDialog = ({
       const made = await call("importAgentFile", {
         clientId: clientId.current,
         text,
+        whole: true,
       });
-      toast(
-        L("ui.agentTransfer.imported", { n: made.agents.length }),
-        undefined,
-        "ok"
-      );
+      toast(imported(made), undefined, "ok");
       if (shown.current) {
         onMade(made.agents);
       }

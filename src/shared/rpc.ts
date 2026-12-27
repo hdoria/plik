@@ -191,12 +191,15 @@ export interface Api {
   // Instructions, a role and the access it may need, from what the person says of the agent's job. It saves nothing.
   draftAgent: (p: { job: string; ai?: AiChoice | null }) => Promise<AgentDraft>
   // Agents and their skills in a file for another installation (docs/agent-transfer.md), what a file would bring, which
-  // saves nothing, and bringing it: every agent in test, with no access.
-  exportAgents: (p: { agentIds: string[] }) => Promise<AgentFileExport>
-  previewAgentFile: (p: { text: string }) => Promise<AgentFilePreview>
+  // saves nothing, and bringing it: every agent in test, with no access. `routines`, `channels`: theirs go too, of those
+  // the person sees.
+  exportAgents: (p: { agentIds: string[]; routines?: boolean; channels?: boolean }) => Promise<AgentFileExport>
+  // whole: the page shows the routines and the channels of a file. For one that doesn't say it, as an app from before
+  // them, they stay out, and what it is told says so.
+  previewAgentFile: (p: { text: string; whole?: boolean }) => Promise<AgentFilePreview>
   // clientId: the page's own id for this import, as in sendMessage. Asked again with the same id and the same text, it
   // answers with what the first one made and makes nothing (src/core/postgres/made-once.ts).
-  importAgentFile: (p: { text: string; clientId?: string }) => Promise<AgentFileImport>
+  importAgentFile: (p: { text: string; clientId?: string; whole?: boolean }) => Promise<AgentFileImport>
   updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; web?: boolean; webSearch?: boolean; ai?: AiChoice | null }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   // PostgreSQL: stop every agent at once, or let them work again.

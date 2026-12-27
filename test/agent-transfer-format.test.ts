@@ -216,7 +216,9 @@ describe("what goes in the file", () => {
           role: "Sales",
         },
       ],
+      channels: [],
       left: [],
+      routines: [],
       skills: [
         {
           agents: ["faro"],
@@ -225,6 +227,7 @@ describe("what goes in the file", () => {
           name: "weekly-report",
         },
       ],
+      stays: [],
     });
   });
 
@@ -259,7 +262,7 @@ describe("a file of ours", () => {
   });
 
   it("says a newer version is newer, before anything it can't know", () => {
-    expect(refusedFile(file({ skills: "else", version: 2, vault: {} }))).toBe(
+    expect(refusedFile(file({ skills: "else", vault: {}, version: 3 }))).toBe(
       L("core.agentTransfer.newer")
     );
     for (const version of [0, "1", null, 1.5 - 1]) {
