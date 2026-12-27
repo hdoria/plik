@@ -40,11 +40,12 @@ import { endUnfinished } from './unfinished-choice'
 import { hasSearchKey } from './web-search-key'
 import { WhatsAppStore } from './whatsapp-store'
 
-// Someone here now, with what they see; undefined for someone removed, suspended or never here. `askedAt`: when they asked
-// for something that takes a while (an answer of the AI service, a file being read), to check them again at its end.
-export async function presentPerson(c: Pool | PoolClient, id: unknown, askedAt?: number): Promise<Person | undefined> {
+// Someone here now, with what they see; undefined for someone removed, suspended or never here. `reopenings`: how many
+// there were when they asked for something that takes a while (an answer of the AI service, a file being read), to check
+// them again at its end (reopeningsNow).
+export async function presentPerson(c: Pool | PoolClient, id: unknown, reopenings?: number): Promise<Person | undefined> {
   if (typeof id !== 'string' || !id) return undefined
-  const r = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1 AND active AND ($2::bigint IS NULL OR ' + openSince('$2') + ')', [id, askedAt ?? null])).rows[0]
+  const r = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1 AND active AND ($2::bigint IS NULL OR ' + openSince('$2') + ')', [id, reopenings ?? null])).rows[0]
   return r && { id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) }
 }
 

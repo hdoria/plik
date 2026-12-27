@@ -108,6 +108,8 @@ export class PostgresMyEmail {
         lang: p.lang,
         now,
         personId: actor.id,
+        // A suspension deletes it: nothing asks when it was made.
+        reopenings: 0,
       });
     });
     this.kick();

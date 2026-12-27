@@ -976,6 +976,8 @@ export const emailCodes = pgTable(
     personId: text('person_id').references(() => people.id),
     provenAt: int8('proven_at'),
     purpose: text('purpose', { enum: EMAIL_CODE_PURPOSES }).notNull(),
+    // 0106
+    reopenings: int8('reopenings').notNull().default(0),
     // 0103
     sharedInvite: text('shared_invite').references(() => sharedInvites.hash, {
       onDelete: 'cascade',
@@ -994,6 +996,7 @@ export const emailCodes = pgTable(
       sql.raw("((purpose = 'confirm'::text) = (person_id IS NOT NULL))")
     ),
     check('email_codes_check1', sql.raw('(expires_at > created_at)')),
+    check('email_codes_reopenings_check', sql.raw('(reopenings >= 0)')),
     index('email_codes_by_expiry').on(t.expiresAt),
     index('email_codes_by_person')
       .on(t.personId)

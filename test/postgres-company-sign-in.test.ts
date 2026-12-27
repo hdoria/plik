@@ -31,6 +31,7 @@ import { reconcile } from "../src/core/postgres/restore";
 import { sealer } from "../src/core/postgres/sealing";
 import { PostgresTeamHistory } from "../src/core/postgres/team-history";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
+import { clockBack } from "./helpers/clock-back";
 import { FakeOidc } from "./helpers/fake-oidc";
 import {
   cleanProof,
@@ -699,6 +700,60 @@ describe.skipIf(!PROOF)("signing in with the company's account", () => {
         ).resolves.toStrictEqual({ status: "stranger" });
         await expect(signIn(person.sub)).resolves.toMatchObject({
           status: "in",
+        });
+      },
+      LATE
+    );
+
+    it(
+      "takes no visit from before a suspension when the clock was set back meanwhile, and a new one",
+      async () => {
+        const person = await linked();
+        as(person.sub);
+        const { url, visit } = gone(await company.leave(undefined));
+        const said = await visiting(url);
+        await clockBack(async () => {
+          await admin.suspendPerson(FIXTURE.owner, person.id);
+          await admin.reactivatePerson(FIXTURE.owner, person.id);
+        });
+        await expect(
+          company.back({ label: LABEL, me: undefined, said, visit })
+        ).resolves.toStrictEqual({ status: "stranger" });
+        await admin.suspendPerson(FIXTURE.owner, person.id);
+        await admin.reactivatePerson(FIXTURE.owner, person.id);
+        const start = Date.now() - 1000;
+        await expect(signIn(person.sub, start)).resolves.toMatchObject({
+          status: "in",
+        });
+      },
+      LATE
+    );
+
+    it(
+      "takes a visit from an older version only for an account that was never suspended",
+      async () => {
+        const [never, once] = [await linked(), await linked()];
+        await admin.suspendPerson(FIXTURE.owner, once.id);
+        await admin.reactivatePerson(FIXTURE.owner, once.id);
+        const box = sealer(serverKey, alpha.identity.id, "company sign-in v1");
+        const place = ["visit"];
+        const older = async (sub: string): Promise<CameBack> => {
+          as(sub);
+          const { url, visit } = gone(await company.leave(undefined));
+          const said = await visiting(url);
+          const now = box.open(place, visit) ?? "";
+          const then = now.replace(/,"reopenings":\d+/u, "");
+          expect(then).not.toBe(now);
+          return await company.back({
+            label: LABEL,
+            me: undefined,
+            said,
+            visit: box.seal(place, then),
+          });
+        };
+        await expect(older(never.sub)).resolves.toMatchObject({ status: "in" });
+        await expect(older(once.sub)).resolves.toStrictEqual({
+          status: "stranger",
         });
       },
       LATE
