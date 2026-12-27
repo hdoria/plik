@@ -134,6 +134,7 @@ const { InboxPage } = await import("../src/renderer/src/components/Pages");
 const { ConversationView } =
   await import("../src/renderer/src/components/Conversation");
 const { Rail } = await import("../src/renderer/src/components/Rail");
+const { setServed } = await import("../src/renderer/src/served");
 const store = await import("../src/renderer/src/store");
 
 let root: Root;
@@ -385,6 +386,18 @@ describe("the page", () => {
 
   it("speaks only of decisions to a server without it", async () => {
     await show([], { served: ["inbox"] });
+    expect(text()).toContain(L("ui.pages.approvalsQuestionsDocuments"));
+    expect(text()).toContain(L("ui.pages.whenAnAgentNeedsYourApproval"));
+    expect(text()).not.toContain(L("ui.notices.nothingHere"));
+  });
+
+  it("speaks only of decisions on SQLite, which lists nothing to read", async () => {
+    await show([]);
+    expect(text()).toContain(L("ui.notices.nothingHere"));
+    await act(async () => {
+      setServed({});
+      root.render(<InboxPage key="sqlite" />);
+    });
     expect(text()).toContain(L("ui.pages.approvalsQuestionsDocuments"));
     expect(text()).toContain(L("ui.pages.whenAnAgentNeedsYourApproval"));
     expect(text()).not.toContain(L("ui.notices.nothingHere"));

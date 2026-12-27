@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import type { UsageWindow } from '../../../shared/usage-actions'
+import { followEnter } from '../held-enter'
 import { openedWindow } from '../usage'
 import { Icon } from './ui'
 
@@ -57,6 +58,9 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
     return () => closed(touched.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  // As the window gets to the page, with the focus: when it opens once the server answers, the browser may draw it before
+  // the effect below runs, and an Enter still held down would act meanwhile.
+  useLayoutEffect(followEnter, [])
   useEffect(() => {
     const me = {}
     open.current = true
