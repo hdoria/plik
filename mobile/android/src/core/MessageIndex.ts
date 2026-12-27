@@ -75,4 +75,13 @@ export class MessageIndex {
 
   timeline(id: string, flat: boolean): Message[] { return this.ordered(this.conversations.get(id), flat) }
   thread(root: string): Message[] { return this.ordered(this.threads.get(root), true) }
+  /**
+   * What the screen of a conversation shows, or of one of its threads: the first message and its replies. Without that
+   * message there is nothing to show, and the conversation never takes the thread's place.
+   */
+  rows(id: string, rootId: string | null, flat: boolean): Message[] {
+    if (rootId === null) return this.timeline(id, flat)
+    const root = this.messages.get(rootId)
+    return root === undefined || root.conversationId !== id ? [] : [root, ...this.thread(rootId)]
+  }
 }

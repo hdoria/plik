@@ -776,7 +776,7 @@ const LOST: Record<string, [string, RegExp][]> = {
   ],
   'a message taken back leaves the copy on the phone soon, or as the app goes': [
     ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \{ copying\.soon\(\) \}\s+\}/],
-    ['Store.swift', /case \.messagesRemoved\(let ids\):\s+history\.removed\(ids\)\s+bump\(\)\s+copying\.soon\(\)/],
+    ['Store.swift', /case \.messagesRemoved\(let ids\):\s+history\.removed\(ids\)\s+threadRoots\.removed\(ids\)\s+bump\(\)\s+copying\.soon\(\)/],
     ['Store.swift', /lazy var copying = OneWrite \{ \[weak self\] in\s+guard let self, offline\.hasCopy else \{ return \}\s+keepCopy\(\)\s+\}/],
     ['Store.swift', /func keepCopy\(\) \{\s+copying\.drop\(\)\s+offline\.cache\(/],
     ['Store.swift', /if phase == \.signedOut \{(?:(?!\n {12}\}\n)[\s\S])*\n {16}copying\.drop\(\)\n/],
@@ -816,5 +816,55 @@ const LOST: Record<string, [string, RegExp][]> = {
 }
 
 describe.each(Object.entries(LOST))('a conversation lost, on the iPhone: %s', (_, reads) => {
+  it.each(reads)('%s', (file, code) => expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code))
+})
+
+// On the iPhone, what the Store and the screens do with a thread whose first message isn't there. What it means is the
+// Core's (ThreadRootsTests.swift), and the Android app's Store and screens have tests of their own.
+const THREADS: Record<string, [string, RegExp][]> = {
+  'the screen shows the thread or nothing, never the channel': [
+    ['Store.swift', /func rows\(_ conversationId: String, thread rootId: String\?\) -> \[Message\] \{\s+_ = revision\s+return index\.rows\(conversationId, thread: rootId, flat: conversation\(conversationId\)\?\.isChannel == false\)\s+\}/],
+    ['Chat.swift', /private var standing: ThreadStanding \{ threadRootId\.map \{ store\.threadStanding\(conversationId, \$0\) \} \?\? \.here \}/],
+    ['Chat.swift', /let standing = standing, here = standing == \.here\n/],
+    ['Chat.swift', /\n {8}let all = store\.rows\(conversationId, thread: threadRootId\)\n {8}ZStack \{\s+if let threadRootId, !here \{\s+NoThread\(standing: standing, live: store\.phase == \.live\) \{ Task \{ await store\.lookForThread\(conversationId, threadRootId\) \} \}\s+\} else \{\s+MessageList\(/],
+    ['Chat.swift', /^(?:(?!store\.timeline\()[\s\S])*$/],
+  ],
+  'it says that the message is gone only when the server did': [
+    ['Chat.swift', /Text\(standing == \.gone \? "Essa mensagem não está mais aqui\." : "Não consegui abrir esta thread\."\)/],
+    ['Chat.swift', /if standing == \.looking \{\s+ProgressView\(\)/],
+    ['Chat.swift', /if standing == \.unsure, live \{\s+Button\("Tentar novamente", action: retry\)/],
+    ['Store.swift', /threadRoots\.standing\(rootId, in: conversationId, root: messageById\(rootId\), online: phase != \.offline\)/],
+  ],
+  'the server is asked for it, and again with each whole state': [
+    ['Chat.swift', /let looks = standing == \.looking && store\.phase == \.live \? store\.threadRound : nil\n/],
+    ['Chat.swift', /\.task\(id: looks\) \{ if looks != nil, let threadRootId \{ await store\.lookForThread\(conversationId, threadRootId\) \} \}/],
+    ['Store.swift', /var threadRound: Int \{ threadRoots\.round \}\n/],
+    ['Store.swift', /await threadRoots\.look\(rootId\) \{ \[self\] in\s+let asked = history\.asking\(\)\s+var counts: Bool \{ history\.counts\(conversationId, asked: asked\) \}\s+do \{\s+let thread = try await link\.call\(\.threadMessages\(rootId\), as: \[Message\]\.self\)\s+if counts \{ return history\.joinThread\(conversationId, rootId, asked: asked, thread\) \? \.here : \.gone \}\s+\} catch \{\s+if counts \{ throw error \}\s+\}\s+return stopped \|\| phase == \.signedOut \|\| history\.gone\(conversationId\) \? \.unsure : \.stale\s+\}\s+revision \+= 1\s+return threadStanding\(conversationId, rootId\)/],
+    ['Store.swift', /history\.open\(snap, asked: asked, keep: loaded, openInTabs: openInTabs\)\s+threadRoots\.opened\(\)\n/],
+    ['Store.swift', /history\.clear\(\)\s+threadRoots\.opened\(\)\n/],
+  ],
+  'nothing of the channel stands for the thread’s': [
+    ['Chat.swift', /if here \{\s+ChatProposal\([^\n]*\)\s+PausedOver\([^\n]*\)\s+ReplyAttempts\([^\n]*\)\s+\}\s+Composer\([^\n]*, standing: standing\)\n/],
+    ['Chat.swift', /if let threadRootId, here, !store\.hidesSummary\(threadRootId\) \{/],
+    ['Chat.swift', /if threadRootId == nil \|\| root != nil \{ SummarySheet\(conversationId: conversationId, threadRoot: root\) \}/],
+    ['Chat.swift', /\.onChange\(of: here\) \{ if !here \{ summary = false \} \}/],
+  ],
+  'what was being written stays in view, and is not sent': [
+    ['Chat.swift', /if !open, draft\.hasContent \{ unsent \}\n/],
+    ['Chat.swift', /\n {12}if open \{ field \}\n/],
+    ['Chat.swift', /OutboxRows\(conversation: conversationId, thread: thread, draft: draft, standing: standing\)\s+if open, let q = mentionQuery/],
+    ['Chat.swift', /\.onChange\(of: open\) \{ if !open \{ dictation\.stop\(\); focused = false; draft\.leave = nil \} \}/],
+    ['Chat.swift', /guard standing == \.here else \{ return \}\s+guard draft\.beginSend\(\) else \{ return \}/],
+    ['Chat.swift', /isPresented: \$discarding, titleVisibility: \.visible\) \{\s+Button\("Descartar", role: \.destructive\) \{ draft\.clear\(\) \}/],
+    ['Offline.swift', /if standing != \.gone \{ Button\("Tentar novamente"\)/],
+    ['Offline.swift', /if standing != \.here \{\s+if !item\.text\.isEmpty \{ Button\("Copiar"\) \{ UIPasteboard\.general\.string = item\.text \} \}\s+\} else if !draft\.hasContent/],
+  ],
+  'a reply that waited goes only once the first message is there for sure': [
+    ['Store.swift', /func threadForReply\(_ item: PendingSend\) async -> ThreadStanding \{\s+guard let thread = item\.thread else \{ return \.here \}\s+return await ThreadRoots\.forReply\(sure: \{ history\.sure\(thread\) \}, look: \{ await lookForThread\(item\.conversation, thread\) \}\)\n/],
+    ['Offline.swift', /let standing = await threadForReply\(item\)\s+guard !stopped else \{ return \}\s+guard phase == \.live, offline\.pending\.contains\(where: \{ \$0\.id == item\.id && \$0\.state == \.queued \}\) else \{ continue \}\s+guard standing == \.here else \{\s+item\.state = \.failed\s+try offline\.put\(item\)\s+problem = standing == \.gone \? String\(localized: "A thread não está mais aqui, e a resposta não foi enviada\."\) : String\(localized: "Não consegui enviar a mensagem\."\)\s+continue\s+\}\s+item\.state = \.sending\n/],
+  ],
+}
+
+describe.each(Object.entries(THREADS))('a thread without its first message, on the iPhone: %s', (_, reads) => {
   it.each(reads)('%s', (file, code) => expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code))
 })
