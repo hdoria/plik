@@ -279,6 +279,9 @@ describe('the board on PostgreSQL', () => {
     await click(startButtons()[0]!)
     expect(of('startTask')).toEqual([{ id: 't1' }])
     expect(startButtons()[0]!.disabled).toBe(true)
+    // Off by now, the button doesn't hold in every browser a click on its letter, which the card hears.
+    await click(startButtons()[0]!.querySelector('kbd')!)
+    expect(panel()).toBeNull()
     await act(async () => answer({ conversationId: 'dm-desk' }))
     await flush()
     expect(state().view).toEqual({ kind: 'conversation', id: 'dm-desk' })
@@ -301,6 +304,7 @@ describe('the board on PostgreSQL', () => {
     await click(startButtons()[0]!)
     const pick = [...document.querySelectorAll('.bd-pop button')].find((b) => b.textContent?.includes('Desk'))
     expect(pick).toBeDefined()
+    expect(panel()).toBeNull()
     await click(pick!)
     await flush()
     expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', agentId: 'a1' } }])
@@ -319,6 +323,7 @@ describe('the board on PostgreSQL', () => {
     expect(toasts).toEqual(['Os agentes não respondem neste servidor agora.'])
     expect(state().view).toEqual({ kind: 'board' })
     expect(card('t1')).not.toBeNull()
+    expect(panel()).toBeNull()
     expect(startButtons()[0]!.disabled).toBe(false)
   })
 

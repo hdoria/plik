@@ -583,11 +583,11 @@ export function BoardPage(): ReactNode {
     const a = t.agentId ? agents.get(t.agentId) : undefined
     const conv = t.conversationId ? convs.get(t.conversationId) : undefined
     return (
-      <div key={t.id} data-card={`t:${t.id}`} tabIndex={0} className={`bd-card task ${marked === `t:${t.id}` ? 'focus' : ''}`} onPointerDown={(e) => onTaskDown(e, t)} onClick={() => !justDragged.current && openCard(`t:${t.id}`)} aria-label={t.title}>
+      <div key={t.id} data-card={`t:${t.id}`} tabIndex={0} className={`bd-card task ${marked === `t:${t.id}` ? 'focus' : ''}`} onPointerDown={(e) => onTaskDown(e, t)} onClick={(e) => !justDragged.current && !isOnStart(e.target) && openCard(`t:${t.id}`)} aria-label={t.title}>
         <div className="bd-c-top"><Face agent={a} /><span className="nm">{a?.name ?? L('ui.board.noAgent')}</span><span className="time">{ago(t.createdAt)}</span></div>
         <div className="bd-c-title">{t.title}</div>
         <div className="bd-c-foot">{t.dueAt ? <span>{L('ui.board.by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('ui.board.you')}</span>}{takesTask(conv, t.agentId) ? <Where conv={conv} /> : t.conversationId && <span className="where">{L('ui.board.channelUnavailable')}</span>}</div>
-        {canStart && <button className="bd-go" disabled={starting.has(t.id)} onClick={(e) => { if (isRepeat(e)) { e.stopPropagation() } else { void start(t, e.currentTarget) } }}>{L('ui.board.start')} <kbd>S</kbd></button>}
+        {canStart && <button className="bd-go" disabled={starting.has(t.id)} onClick={(e) => { if (!isRepeat(e)) { void start(t, e.currentTarget) } }}>{L('ui.board.start')} <kbd>S</kbd></button>}
       </div>
     )
   }
@@ -754,7 +754,7 @@ export function BoardPage(): ReactNode {
       } : undefined} />}
 
       {pop && (
-        <Pop x={pop.x} y={pop.y} onClose={() => setPop(null)}>
+        <Pop x={pop.x} y={pop.y} from={pop.task === undefined ? undefined : `[data-card="t:${pop.task}"] .bd-go`} onClose={() => setPop(null)}>
           {pop.kind === 'help' ? (
             <div className="bd-help">
               <h4>{L('ui.board.shortcuts')}</h4>
@@ -783,7 +783,11 @@ export function BoardPage(): ReactNode {
   )
 }
 
-function Pop({ x, y, onClose, children }: { x: number; y: number; onClose: () => void; children: ReactNode }): ReactNode {
+// The start button of a to-do's card, or its letter. A click on it is the button's, also while it is off, and doesn't open the card.
+const isOnStart = (place: EventTarget): boolean => place instanceof HTMLElement && place.closest('.bd-go') !== null
+
+// `from` is the button it came from, which stays on the page: a press on it again, as in a double click, isn't one away from here.
+function Pop({ x, y, from, onClose, children }: { x: number; y: number; from: string | undefined; onClose: () => void; children: ReactNode }): ReactNode {
   const ref = useRef<HTMLDivElement>(null)
   const [at, setAt] = useState({ left: x, top: y })
   useLayoutEffect(() => {
@@ -795,14 +799,14 @@ function Pop({ x, y, onClose, children }: { x: number; y: number; onClose: () =>
   }, [x, y])
   useEffect(() => {
     const away = (e: PointerEvent): void => {
-      if (!ref.current?.contains(e.target as Node)) onClose()
+      if (!ref.current?.contains(e.target as Node) && !(from !== undefined && e.target instanceof HTMLElement && e.target.closest(from))) onClose()
     }
     const t = setTimeout(() => addEventListener('pointerdown', away))
     return () => {
       clearTimeout(t)
       removeEventListener('pointerdown', away)
     }
-  }, [onClose])
+  }, [from, onClose])
   return <div className="bd-pop" ref={ref} style={at}>{children}</div>
 }
 
