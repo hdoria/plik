@@ -12,6 +12,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from "vitest";
 
@@ -20,6 +21,7 @@ import type { ChatDelivery } from "../src/core/postgres/chat";
 import { OPENING_PAGE } from "../src/core/postgres/opening";
 import { PostgresAgentPages } from "../src/server/postgres-agents";
 import type { AgentReplyView } from "../src/shared/agents";
+import { Gate } from "./helpers/gate";
 import { seedOpening } from "./helpers/postgres-opening-fixture";
 import type { Who } from "./helpers/postgres-opening-fixture";
 import {
@@ -36,6 +38,8 @@ import {
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+// For what a busy machine takes long to read from the database.
+const PATIENT = { timeout: 10_000 };
 // One an hour: the ones that don't come ended days ago.
 const MORE = OPENING_PAGE + 30;
 
@@ -192,6 +196,92 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ]);
       });
     });
+
+    // The next read by `pages` says when it found something, and waits with it until it is let go.
+    const holding = () => {
+      const pages = new PostgresAgentPages(app, {
+        ...server,
+        log: vi.fn<() => void>(),
+      });
+      const real = server.replies.replies.bind(server.replies);
+      const end = new Gate();
+      const found = new Gate();
+      const read = vi
+        .spyOn(server.replies, "replies")
+        .mockImplementationOnce(async (who, where) => {
+          const replies = await real(who, where);
+          found.open();
+          await end.passed();
+          return replies;
+        });
+      onTestFinished(() => {
+        read.mockRestore();
+      });
+      return { end, found, pages, read };
+    };
+
+    it("reads once more for all that changed during a read, with how it ended", async () => {
+      await replied({ at: now, ended: null, id: "asked", status: "pending" });
+      const { end, found, pages, read } = holding();
+      pages.changed("owner", "general");
+      await found.passed();
+      for (const status of ["running", "pending", "running", "done"]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one change after the other
+        await admin.query(
+          "UPDATE agent_replies SET status = $1, finished_at = $2 WHERE id = 'asked'",
+          [status, status === "done" ? now : null]
+        );
+        pages.changed("owner", "general");
+      }
+      end.open();
+      await vi.waitFor(() => {
+        expect(heard).toHaveLength(1);
+      }, PATIENT);
+      await server.chat.idle();
+      expect(read).toHaveBeenCalledTimes(2);
+      const replies = await shown();
+      expect(replies).toMatchObject([{ id: "asked", status: "done" }]);
+      expect(heard).toStrictEqual([
+        {
+          event: { conversationId: "general", replies, type: "agent_replies" },
+          to: "owner",
+        },
+      ]);
+    }, 30_000);
+
+    it("checks who reads the conversation at each read, so whoever lost it meanwhile hears nothing", async () => {
+      await replied({ at: now, id: "before", who: "member" });
+      const { end, found, pages, read } = holding();
+      pages.changed("member", "general");
+      await found.passed();
+      await admin.query(
+        `UPDATE people SET access = '{"mode": "picked", "sectors": [], "agents": ["scribe"], "channels": ["ops"]}' WHERE id = 'member'`
+      );
+      pages.changed("member", "general");
+      pages.changed("member", "general");
+      end.open();
+      await vi.waitFor(() => {
+        expect(read).toHaveBeenCalledTimes(2);
+      }, PATIENT);
+      await expect(read.mock.results[1]?.value).rejects.toMatchObject({
+        code: "not-found",
+      });
+      // Back in, they hear what is there now, and nothing from before.
+      await admin.query("UPDATE people SET access = NULL WHERE id = 'member'");
+      await replied({ at: now + 1, id: "after", who: "member" });
+      pages.changed("member", "general");
+      await vi.waitFor(() => {
+        expect(heard).not.toHaveLength(0);
+      }, PATIENT);
+      await server.chat.idle();
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(heard).toMatchObject([
+        {
+          event: { replies: [{ id: "after" }, { id: "before" }] },
+          to: "member",
+        },
+      ]);
+    }, 30_000);
 
     it("brings one that goes on, however old, and how it ended once it does", async () => {
       await ran(MORE);

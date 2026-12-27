@@ -221,10 +221,14 @@ export class PostgresAgentPages {
   }
 
   // A reply of this person's changed there: their pages hear their replies in that conversation, after what was
-  // queued before for it. Someone who no longer reads it hears nothing.
+  // queued before for it. However many change during a read, one more brings them all: the last asked for begins
+  // after the last change. Someone who no longer reads it hears nothing.
   changed(personId: string, conversationId: string): void {
     const key = `${personId} ${conversationId}`
     const next: Promise<void> = (this.reading.get(key) ?? Promise.resolve()).then(async () => {
+      if (this.reading.get(key) !== next) {
+        return
+      }
       try {
         const replies = await this.o.replies.replies(personId, conversationId)
         if (this.reading.get(key) !== next) return
