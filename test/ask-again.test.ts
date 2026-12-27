@@ -63,6 +63,20 @@ describe("asking again for what got no answer", () => {
     expect(times()).toBe(7);
   });
 
+  it("asks at once for another movement of the hand, and once for all of it", () => {
+    const { again, times } = unanswered();
+    again.want();
+    expect(times()).toBe(0);
+    again.moves();
+    for (let told = 0; told < 10; told += 1) {
+      again.want();
+    }
+    expect(times()).toBe(1);
+    again.moves();
+    again.want();
+    expect(times()).toBe(2);
+  });
+
   it("asks for nothing that came, was never lost or is on its way", () => {
     const ask = vi.fn<() => void>();
     const again = askAgain();
@@ -70,6 +84,7 @@ describe("asking again for what got no answer", () => {
     const press = (): void => {
       again.back();
       vi.advanceTimersByTime(60_000);
+      again.moves();
       again.want();
     };
     press();

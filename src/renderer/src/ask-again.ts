@@ -3,7 +3,7 @@
 // over once it answers (src/server's bridge). The browser tells of the network on this computer, and nothing tells of a
 // single request that was lost.
 const WAITS_MS = [1000, 2000, 4000, 8000, 16_000];
-// A hand on a list says so many times a second.
+// One movement of a hand on a list says so many times a second.
 const APART_MS = 1000;
 
 export interface AskAgain {
@@ -13,6 +13,9 @@ export interface AskAgain {
   asked: () => void;
   // The network came back.
   back: () => void;
+  // The person's hand begins another movement: it may ask at once, however little ago the last one did. The rest of one that
+  // already asked may not, for a while.
+  moves: () => void;
   // The person wants it now.
   want: () => void;
   // How to ask, until what this returns is called: nothing is asked for a screen that is gone. What is asked for from here
@@ -22,16 +25,20 @@ export interface AskAgain {
 
 export const askAgain = (): AskAgain => {
   let ask: (() => void) | undefined;
-  let lostAt: number | undefined;
+  let answeredAt = Number.NEGATIVE_INFINITY;
+  let lost = false;
+  let moved = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let refused = false;
   let tries = 0;
   const asked = (): void => {
     clearTimeout(timer);
-    lostAt = undefined;
+    lost = false;
   };
+  const ready = (): boolean =>
+    moved || performance.now() - answeredAt >= APART_MS;
   const again = (): void => {
-    if (lostAt !== undefined) {
+    if (lost) {
       asked();
       ask?.();
     }
@@ -39,6 +46,8 @@ export const askAgain = (): AskAgain => {
   return {
     answered: (came) => {
       asked();
+      answeredAt = performance.now();
+      moved = false;
       refused = came === "refused";
       if (came !== false) {
         tries = 0;
@@ -46,7 +55,7 @@ export const askAgain = (): AskAgain => {
       if (came === true || !ask) {
         return;
       }
-      lostAt = performance.now();
+      lost = true;
       if (refused) {
         return;
       }
@@ -64,8 +73,11 @@ export const askAgain = (): AskAgain => {
         again();
       }
     },
+    moves: () => {
+      moved = true;
+    },
     want: () => {
-      if (lostAt !== undefined && performance.now() - lostAt >= APART_MS) {
+      if (ready()) {
         again();
       }
     },

@@ -123,6 +123,12 @@ const middle = async (page: Page): Promise<{ x: number; y: number }> => {
   }
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 };
+const focusList = async (page: Page): Promise<void> => {
+  await page.locator(".messages").evaluate((list: HTMLElement) => {
+    list.tabIndex = -1;
+    list.focus();
+  });
+};
 // The ways there are to scroll, whether the list has something to scroll or not.
 const HANDS = {
   finger: async (page: Page, up: boolean): Promise<void> => {
@@ -148,14 +154,21 @@ const HANDS = {
     });
   },
   key: async (page: Page, up: boolean): Promise<void> => {
-    await page.locator(".messages").evaluate((list: HTMLElement) => {
-      list.tabIndex = -1;
-      list.focus();
-    });
+    await focusList(page);
     await page.keyboard.press(up ? "PageUp" : "PageDown");
   },
   wheel: async (page: Page, up: boolean): Promise<void> => {
     await wheel(page, up ? -300 : 300);
+  },
+};
+// The same hand, told of again and again: a key already down repeats.
+const HELD = {
+  key: async (page: Page): Promise<void> => {
+    await focusList(page);
+    await page.keyboard.down("PageUp");
+  },
+  wheel: async (page: Page): Promise<void> => {
+    await wheel(page, -300);
   },
 };
 const refuse = async (page: Page, on: boolean): Promise<void> => {
@@ -269,6 +282,14 @@ const stayDenied = async (page: Page, asks: string[]): Promise<void> => {
   await reconnect(page);
   await page.waitForTimeout(500);
   await expect(asked(page)).resolves.toStrictEqual(asks);
+};
+// The server said no to the page before, and from here on time only goes by when told.
+const deniedAndStill = async (page: Page): Promise<void> => {
+  await openLost(page);
+  await deny(page);
+  await page.clock.fastForward(16_000);
+  await stayDenied(page, ["refused", "denied", "denied"]);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000));
 };
 // What the simple screen writes where the conversation goes.
 const says = async (page: Page): Promise<string | null> =>
@@ -1546,6 +1567,58 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
             "denied",
             "page",
           ]);
+        });
+      },
+      180_000
+    );
+
+    it.each(["finger", "key", "wheel"] as const)(
+      "asks again at once for whoever tries again with a %s right after, once each time",
+      async (hand) => {
+        await visit(short, async (page) => {
+          await deniedAndStill(page);
+          for (const times of [3, 4]) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
+            await HANDS[hand](page, true);
+            // oxlint-disable-next-line eslint/no-await-in-loop -- as above
+            await page.waitForTimeout(500);
+            // oxlint-disable-next-line eslint/no-await-in-loop -- as above
+            await expect(messagesOf(page)).resolves.toHaveLength(times);
+            // oxlint-disable-next-line eslint/no-await-in-loop -- as above
+            await page.clock.runFor(300);
+          }
+          await allow(page);
+          await HANDS[hand](page, true);
+          await found(page, "long-159");
+          await expect(messagesOf(page)).resolves.toStrictEqual([
+            "denied",
+            "denied",
+            "denied",
+            "denied",
+            "page",
+          ]);
+        });
+      },
+      180_000
+    );
+
+    it.each([
+      ["a key held down", HELD.key],
+      ["a wheel that goes on turning", HELD.wheel],
+    ])(
+      "asks once for %s, however many times it is told of",
+      async (_, hold) => {
+        await visit(short, async (page) => {
+          await deniedAndStill(page);
+          for (const __ of [1, 2, 3, 4, 5]) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+            await hold(page);
+            // oxlint-disable-next-line eslint/no-await-in-loop -- as above
+            await page.waitForTimeout(100);
+            // oxlint-disable-next-line eslint/no-await-in-loop -- as above
+            await page.clock.runFor(100);
+          }
+          await expect(messagesOf(page)).resolves.toHaveLength(3);
         });
       },
       180_000
