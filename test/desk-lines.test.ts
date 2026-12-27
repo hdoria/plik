@@ -28,7 +28,10 @@ async function box() {
     ends.push(one);
     open.push(one);
     one.on("error", () => {});
-    createInterface({ input: one }).on("line", (line) => {
+    const said = createInterface({ input: one });
+    // It says its input's error again, as its own.
+    said.on("error", () => {});
+    said.on("line", (line) => {
       asked.push(JSON.parse(line));
     });
   });
