@@ -101,19 +101,24 @@ function StatusTag({ status }: Pick<SharedInvite, "status">): ReactNode {
   return <span className="tag tag--warn">{words[status]}</span>;
 }
 
+// `sends`: whether the server sends email. Without it nobody comes in by a link that
+// would still work.
 function LinkRow({
   canCreate,
   link,
   names,
   onAnother,
   reread,
+  sends,
 }: {
   canCreate: boolean;
   link: SharedInvite;
   names: ReadonlyMap<string, string>;
   onAnother: () => void;
   reread: () => void;
+  sends: boolean;
 }): ReactNode {
+  const waits = link.status === "open" && !sends;
   const [busy, setBusy] = useState(false);
   const by = names.get(link.createdBy);
   const turnOff = async (): Promise<void> => {
@@ -162,9 +167,12 @@ function LinkRow({
           {link.status === "stale" && (
             <span className="small">{L("ui.sharedInvite.staleHow")}</span>
           )}
+          {waits && (
+            <span className="small">{L("ui.sharedInvite.waitsHow")}</span>
+          )}
         </div>
         <div className="people-roles__actions">
-          <StatusTag status={link.status} />
+          <StatusTag status={waits ? "stale" : link.status} />
           {canCreate && (
             <RowAction
               disabled={busy}
@@ -223,6 +231,7 @@ export function SharedInviteStatus({
           names={names}
           onAnother={onAnother}
           reread={reread}
+          sends={state.available}
         />
       )}
       {why && (

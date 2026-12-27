@@ -64,6 +64,7 @@ import { serveTasks } from './postgres-tasks'
 import { serveTeamBoards } from './postgres-team-board'
 import { serveTyping } from './postgres-typing'
 import { loadMigrations } from '../core/postgres/migrations'
+import { settleOlderInvites } from '../core/postgres/invite-birth'
 import { PostgresPeople } from '../core/postgres/people'
 import { PostgresCompanySignIn } from '../core/postgres/company-sign-in'
 import { OidcProviders, PROVIDER_MAX_BYTES } from '../core/oidc/provider'
@@ -101,6 +102,7 @@ import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
 import { invitePage, joinFields, joinRequest, noAccessPage, roleLine, signinOf, unauthorizedText } from './people'
 import { brandAt, brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
 import type { InviteInfo, Person } from '../shared/types'
+import { noCodeWords } from '../shared/invite-words'
 import { inLang, isLang, L, lang, langOf, setLang, setProductName, type Lang } from '../shared/lang'
 
 function refuseToStart(error: unknown): never {
@@ -562,7 +564,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
 // the team for a code that lets no one in now (counted as a guess: opening the page never spends a code).
 // An app asks for JSON (accept: application/json): whose Tucano it is, whom the invite is for, and what the page shows,
 // with what they come in as in the language it asked for. `codeTo`: a code goes to that address, said in part, and
-// comes before the name (POST /sign-in, docs/adr/0013). `shared`: it goes to the one they type.
+// comes before the name (POST /sign-in, docs/adr/0013). `shared`: it goes to the one they type. `noCode`: it asks for a code,
+// and none can go now.
 async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL, ip: string): Promise<void> {
   const code = (url.searchParams.get('invite') ?? '').slice(0, 200)
   await seePeople()
@@ -574,7 +577,7 @@ async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL
     if (wantsJson(req)) {
       json(res, 200, { owner: ownerName, ...shared, shared: true, ...joinsAs(shared, picked) })
     } else {
-      await linkPage({ door: await signInDoor(), ip, link: { code, own: false }, req, res }, picked)
+      await linkPage({ door: await signInDoor(), ip, link: { code, own: false }, req, res }, picked, shared.role !== undefined)
     }
     return
   }
@@ -583,7 +586,7 @@ async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL
   // One made for an address asks for the code sent there first, and only then for the name. Where people sign in by
   // email, the page of one that stopped has the way to it.
   if ((info.codeTo !== undefined || (!info.role && emails)) && !wantsJson(req)) {
-    await linkPage({ door: await signInDoor(), ip, link: { code, own: true }, req, res }, picked)
+    await linkPage({ door: await signInDoor(), ip, link: { code, own: true }, req, res }, picked, info.role !== undefined)
     return
   }
   if (wantsJson(req)) {
@@ -625,10 +628,11 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
   }
   // An app from before these links asked for a code by email sends a name with the link's own. Nothing is spent, and it
   // is no guess.
-  const { codeTo } = await inviteInfo(fields.code)
-  if (codeTo !== undefined || (await sharedInvite(fields.code))) {
+  const own = await inviteInfo(fields.code)
+  const asksCode = own.codeTo === undefined ? await sharedInvite(fields.code) : own
+  if (asksCode) {
     if (app) {
-      json(res, 400, { error: inLang(pick, () => L('core.people.linkInOlderApp')) })
+      json(res, 400, { error: inLang(pick, () => (asksCode.noCode ? noCodeWords() : L('core.people.linkInOlderApp'))) })
       return
     }
     res.writeHead(303, { ...BASE_HEADERS, 'cache-control': 'no-store', location: `./?invite=${encodeURIComponent(fields.code)}&lang=${pick}` })
@@ -1124,6 +1128,8 @@ try {
   checkDatabase = () => pool.query('SELECT 1')
   // Before anyone can be taken out of a channel: no registry, no chat.
   const registry = await claimRevocations(database, key, revocations)
+  // Before anyone can come in by one.
+  await settleOlderInvites(pool, mail !== undefined)
   // Someone who joins is news to every open page: its people list says their name.
   postgresPeople = new PostgresPeople(pool, { emailCodes: mail !== undefined, notify: () => postgresChat?.peopleChanged() })
   await postgresPeople.ensureFirstChannel()

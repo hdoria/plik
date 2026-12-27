@@ -596,3 +596,16 @@ test("cancelling one that is no longer open says so, and the one that took its p
   await cancel();
   expect(calls).toContainEqual(["revokeInvite", { id: "two" }]);
 });
+
+test("an invite whose code can't go says that it needs another link", async () => {
+  await show(pending({ mail: "failed", needsAnother: true }));
+  // One tag, and not the one of a message that wouldn't help.
+  expect(tags()).toStrictEqual([L("ui.invite.needsAnother")]);
+  expect(row()).toContain(L("ui.invite.needsAnotherHow"));
+  await news(pending({ canRenew: false, needsAnother: true }));
+  expect(row()).toContain(L("ui.invite.needsAnotherWhy"));
+  expect(row()).not.toContain(L("ui.invite.needsAnotherHow"));
+  await news(pending());
+  expect(tags()).toStrictEqual([]);
+  expect(row()).not.toContain(L("ui.invite.needsAnotherWhy"));
+});

@@ -517,7 +517,7 @@ export class PostgresAdministration {
       async (c) => {
         const actor = await actorOf(c, actorId)
         need(actor, 'invite_members')
-        const pending = await pendingInvites(c, now, { emails: this.emails !== undefined, mayScope: isAdmin(actor) })
+        const pending = await pendingInvites(c, now, { emails: this.emails !== undefined, mayScope: isAdmin(actor), sends: this.needsEmail })
         const teamed = await teamsOnInvites(c, actor)
         return pending.map((i) => {
           const teams = teamed.get(i.id)
@@ -958,9 +958,9 @@ export class PostgresAdministration {
       const id = hashSecret(code)
       const expiresAt = now + INVITE_DAYS * 86_400_000
       const invite = await c.query<{ first: boolean }>(
-        `INSERT INTO invites (hash, role, name, about, created_by, created_at, expires_at, access, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        `INSERT INTO invites (hash, role, name, about, created_by, created_at, expires_at, access, email, needs_code) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING NOT EXISTS (SELECT 1 FROM invites WHERE hash <> $1) AND NOT EXISTS (SELECT 1 FROM shared_invites) AS first`,
-        [id, p.role, name || null, about, actor.id, now, expiresAt, access, email]
+        [id, p.role, name || null, about, actor.id, now, expiresAt, access, email, this.asksCode(email)]
       )
       await keepTeams(c, id, teams)
       await audit(c, { actor: actor.id, kind: 'invite.created', target: id, detail: { role: p.role, ...(teams.length > 0 ? { teams } : {}) }, at: now })
@@ -990,7 +990,8 @@ export class PostgresAdministration {
 
   // Another code for an invite no one used yet (lost, or past its week): the old code stops, the new one says the
   // same for another week, made by whoever renewed it, who must be able to put someone in each of its teams. One made
-  // without an email takes the one said now. One that has its email keeps it: another person gets another invite.
+  // without an email takes the one said now. One that has its email keeps it: another person gets another invite. It
+  // asks for a code or not as this server is now, whatever the old one did.
   renewInvite(actorId: string, inviteId: string, now = Date.now(), said?: string): Promise<NewInvite & Effects> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
@@ -1014,11 +1015,16 @@ export class PostgresAdministration {
       const expiresAt = now + INVITE_DAYS * 86_400_000
       await c.query('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = $1', [inviteId, now])
       await dropInviteEmails(c, [inviteId])
-      await c.query('INSERT INTO invites (hash, role, name, about, access, created_by, created_at, expires_at, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', [id, old.role, old.name, old.about, access, actor.id, now, expiresAt, email])
+      await c.query('INSERT INTO invites (hash, role, name, about, access, created_by, created_at, expires_at, email, needs_code) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)', [id, old.role, old.name, old.about, access, actor.id, now, expiresAt, email, this.asksCode(email)])
       await keepTeams(c, id, teams)
       await audit(c, { actor: actor.id, kind: 'invite.renewed', target: id, detail: { from: inviteId, role: old.role, ...(teams.length > 0 ? { teams } : {}) }, at: now })
       return { id, code, expiresAt, ...(await this.emailInvite(c, { code, email, id, maker: actor.id, now })), notices: [], invitesRevoked: [inviteId, ...replaced] }
     })
+  }
+
+  // Whether an invite made now asks for the code sent to its address, for as long as it is open (invite-birth.ts).
+  private asksCode(email: string | null): boolean {
+    return this.needsEmail && email !== null
   }
 
   // The address an invite for one person is made for: one people can sign in with, and nobody's here.

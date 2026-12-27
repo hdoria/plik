@@ -129,7 +129,8 @@ An invite's link works too: `https://<host>/?invite=<code>` pasted, or `popos://
 the invite's page offers as **Open in the app**. After the same dialog, the app asks for the name on its own page. Only
 then is the invite spent. When the invite was made for an address and the server sends email, the app first says where the
 code goes, in part (`codeTo` in the invite's JSON), and asks for that code
-([ADR 0013](adr/0013-entrada-por-e-mail.md#o-link-de-um-convite)). There is no address to type. With the link for several
+([ADR 0013](adr/0013-entrada-por-e-mail.md#o-link-de-um-convite)). There is no address to type. If the server sends no email
+by then (`noCode`), the app says that the invite can't be accepted right now, and to ask for another. With the link for several
 people ([ADR 0020](adr/0020-link-de-convite-geral.md)) the app asks for the email and its code before the name. An app
 from before either of them shows the server's answer: open the link in the browser.
 

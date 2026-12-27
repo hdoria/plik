@@ -257,14 +257,26 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
   });
 
   it(
-    "asks only for the name on a server that stopped sending email",
+    "says that no code can go on a server that stopped sending email, and goes on once it does",
     async () => {
       const made = await invited("Duda Reis");
       await server.stop();
       await server.start({ TUCANO_URL: "https://popos.example.com/" });
       const desk = await opened(made);
-      expect([desk.step, desk.codeTo]).toStrictEqual(["one", null]);
-      const came = await desk.joinOne("Duda Reis");
+      expect(desk).toMatchObject({
+        codeTo: "p•••@example.com",
+        step: "confirm",
+      });
+      await desk.confirm();
+      expect([desk.step, desk.problem]).toStrictEqual([
+        "confirm",
+        { kind: "no-email" },
+      ]);
+      await server.stop();
+      await server.start(settings());
+      const code = await confirmed(desk, made);
+      await expect(desk.enter(code)).resolves.toBeNull();
+      const came = await desk.join("Duda Reis");
       expect(came?.joined).toBeTruthy();
     },
     LATE
