@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import { Pressable, ScrollView, Share, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import QRCodeSvg from 'react-native-qrcode-svg'
+import { copyInviteLink } from '../app/CopiedLinks'
 import { Refusal, type Store, useStore } from '../app/Store'
 import { InviteAccess } from '../core/InviteAccess'
 import { aboutEmail, InviteDesk, MadeInvite } from '../core/InviteDesk'
@@ -13,7 +14,6 @@ import { L10n, t } from '../ui/L10n'
 import { Confirm, Sheet } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
 import { FormColumn, FormError, FormField, FormSection, FormSheet, FormToggle, rememberHaptics } from './TeamKit'
-import { youCopy } from './YouForms'
 
 // Inviting someone, and the invites no one used yet, as the page does it
 // (src/renderer/src/components/PeopleRoles.tsx). The rules are in core/Invites.ts. (Invites.swift)
@@ -71,6 +71,9 @@ function useClosedOut(close: () => void): void {
 
 /** The server's no in its words; anything else, an answer that can't be read. */
 const words = (e: unknown, unread = t('O servidor não devolveu o convite.')): string => (e instanceof Refusal ? e.why : unread)
+
+/** Cancelled or turned off, with no way to know if it went. */
+const doubt = (): string => t('Não deu para saber se deu certo. Confira a lista antes de tentar de novo.')
 
 const roleName = (r: InviteRole): string => (r === 'admin' ? t('Admin') : t('Membro'))
 
@@ -383,6 +386,8 @@ function InviteReady({ ready, several = false, onDismiss }: { ready: MadeInvite;
   const insets = useSafeAreaInsets()
   const haptics = rememberHaptics()
   const [copied, setCopied] = useState(false)
+  // Copied at least once, and it won't stay there: it says so until the sheet closes.
+  const [leaves, setLeaves] = useState(false)
   useEffect(() => {
     if (!copied) return
     const timer = setTimeout(() => setCopied(false), 2000)
@@ -419,11 +424,16 @@ function InviteReady({ ready, several = false, onDismiss }: { ready: MadeInvite;
           title={copied ? t('Link copiado') : t('Copiar o link')}
           color={T.text}
           onClick={() => {
-            youCopy(ready.link)
+            setLeaves(copyInviteLink(ready.link))
             haptics.success()
             setCopied(true)
           }}
         />
+        {leaves ? (
+          <Text accessibilityLiveRegion="polite" style={[body(13), { color: T.text2, textAlign: 'center' }]}>
+            {t('Depois de %@ minutos, o app tira o link copiado da área de transferência. Se o app estiver fechado, isso acontece quando você voltar a ele.', String(INVITE_LIMITS.copiedMinutes))}
+          </Text>
+        ) : null}
         <Text style={[body(13), { color: T.text3, textAlign: 'center' }]}>{several ? t('Quem tiver este link entra no servidor. Mande só para quem deve estar aqui.') : t('Vale por 7 dias, pra uma pessoa.')}</Text>
       </View>
     </Sheet>
@@ -454,9 +464,14 @@ export function SharedInviteCard({ rights }: { rights: InviteRights }) {
   const status = { open: t('Valendo'), full: t('Completo'), expired: t('Vencido'), stale: t('Parado') }
   const stopped = state?.ended ?? null
   const turnOff = (l: SharedInvite) =>
-    void desk.turnOff(l).catch((e) => {
-      store.problem = words(e, t('Não deu pra carregar agora.'))
-    })
+    void desk.turnOff(l).then(
+      (end) => {
+        if (end === 'unsure') store.problem = doubt()
+      },
+      (e) => {
+        store.problem = words(e, t('Não deu pra carregar agora.'))
+      },
+    )
 
   if (!rights.shares || (state === null ? !lost : state.available && link === null && stopped === null && !lost)) return null
   return (
@@ -466,7 +481,9 @@ export function SharedInviteCard({ rights }: { rights: InviteRights }) {
         {state?.available === false ? <Text style={[body(14), { color: T.text2 }]}>{needsMail()}</Text> : null}
         {link !== null ? (
           <>
-            <Pill text={status[link.status]} color={link.status === 'open' ? T.text2 : T.warn} />
+            <View style={{ alignSelf: 'flex-start' }}>
+              <Pill text={status[link.status]} color={link.status === 'open' ? T.text2 : T.warn} />
+            </View>
             <Text style={[body(13), { color: T.text3 }]}>{sharedLine(store, link)}</Text>
             {link.status === 'stale' ? <Text style={[body(13), { color: T.text2 }]}>{t('Algo que este link liberava não existe mais, então ninguém entra por ele. Gere outro.')}</Text> : null}
             {rights.issues && state?.available === true && store.serves('createSharedInvite') ? <SoftButton title={t('Gerar outro link')} label={`${t('Gerar outro link')}: ${t('Link para várias pessoas')}`} enabled={!closing} onClick={() => setMaking(true)} /> : null}
@@ -515,6 +532,7 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
       (end) => {
         if (end === 'gone') store.problem = t('Nada foi cancelado: este convite já não está aberto. Se alguém gerou outro link pra ele, cancele o novo na lista.')
         if (end === 'closed') store.problem = t('Este convite já não está aberto. Se alguém gerou outro link pra ele, o novo está na lista.')
+        if (end === 'unsure') store.problem = doubt()
       },
       (e) => {
         store.problem = words(e, t('Não deu pra carregar agora.'))

@@ -13,6 +13,7 @@ import type {
   AgentMemoryView,
 } from "../../../shared/agent-memories";
 import { L, locale } from "../../../shared/lang";
+import { deletedAfter } from "../deleted-memories";
 import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
 import { onPostgres, serves } from "../served";
@@ -458,10 +459,16 @@ const useRows = (
   const [open, setOpen] = useState<{ at: number; memory: AgentMemoryView }[]>(
     []
   );
-  // The server had these no more after `list` came, and a newer list knows better.
-  const [gone, setGone] = useState<{ ids: string[]; list: typeof list }>();
-  const dropped = gone !== undefined && gone.list === list ? gone.ids : [];
-  const there = list?.memories.filter((m) => !dropped.includes(m.id)) ?? [];
+  // The server has these no more, by what it said up to `list` and since.
+  const [gone, setGone] = useState<{ ids: string[]; list: typeof list }>({
+    ids: [],
+    list: undefined,
+  });
+  if (list !== undefined && list !== gone.list) {
+    const opened = open.map((o) => o.memory.id);
+    setGone({ ids: deletedAfter(list, gone.ids, opened), list });
+  }
+  const there = list?.memories.filter((m) => !gone.ids.includes(m.id)) ?? [];
   const rows = there
     .filter((m) => (hit?.(m) ?? true) || open.some((o) => o.memory.id === m.id))
     .map((memory): Row => ({ gone: false, memory }));
@@ -477,19 +484,17 @@ const useRows = (
   );
   for (const [i, { at, memory }] of left.entries()) {
     if (seen[i] === true) {
-      // Past the end of a list cut short, it may still be there.
-      const known = dropped.includes(memory.id) || list?.more !== true;
-      rows.splice(at, 0, { gone: known, memory });
+      rows.splice(at, 0, { gone: gone.ids.includes(memory.id), memory });
     }
   }
   // As they are when an answer comes, not when its question went.
-  const now = useRef({ dropped, list, rows });
+  const now = useRef(rows);
   useEffect(() => {
-    now.current = { dropped, list, rows };
+    now.current = rows;
   });
   const onEditing = useCallback((id: string, editing: boolean): void => {
-    const at = now.current.rows.findIndex((r) => r.memory.id === id);
-    const memory = now.current.rows[at]?.memory;
+    const at = now.current.findIndex((r) => r.memory.id === id);
+    const memory = now.current[at]?.memory;
     setOpen((all) => {
       const others = all.filter((o) => o.memory.id !== id);
       return editing && memory !== undefined
@@ -498,10 +503,7 @@ const useRows = (
     });
   }, []);
   const onGone = useCallback((id: string): void => {
-    setGone({
-      ids: [...now.current.dropped, id],
-      list: now.current.list,
-    });
+    setGone((was) => ({ ...was, ids: [...was.ids, id] }));
   }, []);
   return { onEditing, onGone, rows };
 };

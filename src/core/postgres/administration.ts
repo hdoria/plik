@@ -964,7 +964,7 @@ export class PostgresAdministration {
       )
       await keepTeams(c, id, teams)
       await audit(c, { actor: actor.id, kind: 'invite.created', target: id, detail: { role: p.role, ...(teams.length > 0 ? { teams } : {}) }, at: now })
-      const invited = { id, code, expiresAt, ...(await this.emailInvite(c, { email, id, maker: actor.id, now })) }
+      const invited = { id, code, expiresAt, ...(await this.emailInvite(c, { code, email, id, maker: actor.id, now })) }
       if (email !== null) {
         this.justMade.keep(asked, invited, now)
       }
@@ -1017,7 +1017,7 @@ export class PostgresAdministration {
       await c.query('INSERT INTO invites (hash, role, name, about, access, created_by, created_at, expires_at, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', [id, old.role, old.name, old.about, access, actor.id, now, expiresAt, email])
       await keepTeams(c, id, teams)
       await audit(c, { actor: actor.id, kind: 'invite.renewed', target: id, detail: { from: inviteId, role: old.role, ...(teams.length > 0 ? { teams } : {}) }, at: now })
-      return { id, code, expiresAt, ...(await this.emailInvite(c, { email, id, maker: actor.id, now })), notices: [], invitesRevoked: [inviteId, ...replaced] }
+      return { id, code, expiresAt, ...(await this.emailInvite(c, { code, email, id, maker: actor.id, now })), notices: [], invitesRevoked: [inviteId, ...replaced] }
     })
   }
 
@@ -1034,7 +1034,7 @@ export class PostgresAdministration {
   }
 
   // The message that takes this invite to whoever it is for, in the installation's language: theirs isn't known yet.
-  private async emailInvite(c: PoolClient, { email, ...invite }: { email: string | null; id: string; maker: string; now: number }): Promise<Pick<NewInvite, 'mail'>> {
+  private async emailInvite(c: PoolClient, { email, ...invite }: { code: string; email: string | null; id: string; maker: string; now: number }): Promise<Pick<NewInvite, 'mail'>> {
     if (email === null || !this.emails) {
       return {}
     }
