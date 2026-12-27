@@ -35,7 +35,7 @@ Pedir trabalho exige também o que o computador que roda código já exige: a es
 Consequências, que a tela precisa dizer a quem vai entrar numa conta:
 
 - **Quem pede trabalho ao agente faz ele agir com as contas abertas ali**, mesmo sem poder assumir. Uma conta pessoal não deve ser aberta num agente que outras pessoas usam.
-- **Dono e administradores veem a tela** enquanto o agente trabalha para outra pessoa. Isso é mais do que veem hoje, porque não entram em conversas privadas alheias. A pessoa é avisada antes do primeiro uso. **A própria tela mostra quem está assistindo naquele momento**, e cada vez que alguém assiste ou assume entra no histórico da equipe.
+- **Dono, administradores e quem criou o agente veem a tela** enquanto ele trabalha para outra pessoa, mesmo que o pedido tenha vindo de uma conversa privada. Isso é mais do que veem hoje, porque não entram em conversas privadas alheias. Quem criou o agente pode ser um membro comum. O aviso antes do primeiro uso diz isso e dá o nome de quem criou o agente. **A própria tela mostra quem está assistindo naquele momento**, e cada vez que alguém assiste ou assume entra no histórico da equipe.
 
 **Quem perde o acesso** (removido, suspenso, sem a permissão ou sem ver o agente) para de ver e de controlar na hora. As contas que essa pessoa abriu **continuam na área**, porque são do agente. O PopOS não consegue sair delas no site. A tela de remoção lembra disso e oferece apagar a área.
 
@@ -51,8 +51,12 @@ Entre uma resposta e outra, nesta ordem:
 
 1. A internet fecha. A seguinte só começa depois que o elo confirma o fim da saída, como no ADR 0016. Uma aprovação nunca passa adiante.
 2. Quem pediu a anterior deixa de ver a tela.
-3. **Se a seguinte é de outra pessoa, todos os programas são fechados** e a área de transferência é esvaziada. Eles têm até 15 segundos para isso, e o que não foi salvo se perde. A tela começa vazia.
-4. Se é da mesma pessoa, na mesma conversa, as janelas continuam abertas, para que ela possa seguir o trabalho. Em outra conversa, vale o item 3. Vale também quando a tela está escondida porque alguém saiu sem devolver.
+3. **Se quem usou a tela por último não é quem pede agora, todos os programas são fechados** e a área de transferência é esvaziada. Eles têm até 15 segundos para isso, e o que não foi salvo se perde. A tela começa vazia.
+4. Se é a mesma pessoa, na mesma conversa, as janelas continuam abertas, para que ela possa seguir o trabalho.
+
+**Assumir o controle conta como usar.** Se a Ana pede algo, um administrador assume, abre uma conta e devolve, o próximo pedido da Ana começa com a tela vazia. Senão ela veria o que o administrador deixou aberto. Se foi durante uma resposta que alguém assumiu e devolveu, ela continua com a tela como está, e quem devolve é avisado de que quem pediu o trabalho vai ver.
+
+Também vale o item 3 quando o pedido vem de outra conversa ou quando a tela está escondida porque alguém saiu sem devolver.
 
 O que passa de uma pessoa à outra são os arquivos e os logins, que são do agente. A tela avisa isso no primeiro uso.
 
@@ -79,7 +83,7 @@ Se nenhuma está parada, a resposta entra na espera descrita acima, e ouve a mes
 
 ## A caixa
 
-A área roda num tipo próprio de caixa, `desk`, com as regras da caixa de código: sem rede, sistema só de leitura, sem privilégios, com limite de memória, processador e processos, e conferida pela sonda antes de cada uso. As provas de que a caixa de código volta vazia continuam valendo para ela. A `desk` tem provas próprias: a pasta de um agente nunca aparece na caixa de outro, e, quando duas pessoas pedem ao mesmo agente, a segunda não começa antes de a internet da primeira fechar nem vê o que a primeira tinha na tela. Três diferenças:
+A área roda num tipo próprio de caixa, `desk`, com as regras da caixa de código: sem rede, sistema só de leitura, sem privilégios, com limite de memória, processador e processos, e conferida pela sonda antes de cada uso. As provas de que a caixa de código volta vazia continuam valendo para ela. A `desk` tem provas próprias: a pasta de um agente nunca aparece na caixa de outro, e, quando duas pessoas pedem ao mesmo agente, a segunda não começa antes de a internet da primeira fechar nem vê o que a primeira tinha na tela. O mesmo vale para quem pede de novo depois que outra pessoa esteve no controle. Três diferenças:
 
 - **Dura mais que uma resposta.** A pessoa entra numa conta entre uma resposta e outra. A área fecha depois de 15 minutos sem ninguém ver nem o agente agir, e em 12 horas de qualquer modo. Um reinício do servidor também a fecha.
 - **Guarda uma parte da pasta.** A caixa continua sem volume, porque uma pasta montada passaria de um agente ao outro por engano de configuração, e a sonda a recusa. O elo entrega o pacote guardado daquele agente ao abrir e recebe outro depois. A seção [A pasta guardada](#a-pasta-guardada) diz o que entra e como é gravado.
