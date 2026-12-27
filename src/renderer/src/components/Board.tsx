@@ -118,6 +118,18 @@ const useInbox = (): { approvals: Map<string, Approval>; questions: Map<string, 
   return useMemo(() => ({ approvals: new Map([...all, ...inbox.approvals].map((a) => [a.id, a])), questions: new Map(inbox.questions.map((q) => [q.id, q])) }), [inbox, all])
 }
 
+// What a task asks of me is one thing for the keys, its card and the card open beside the board, and it stays until I
+// answer it: another part may ask at any moment, and what I was about to answer would be something I haven't read.
+const useTasks = (cards: BoardCard[]): BoardTask[] => {
+  const [page, setPage] = useState(() => ({ cards, tasks: tasksOf(cards) }))
+  if (page.cards === cards) {
+    return page.tasks
+  }
+  const tasks = tasksOf(cards, page.tasks)
+  setPage({ cards, tasks })
+  return tasks
+}
+
 export function BoardPage(): ReactNode {
   const agentsAll = useStore((s) => s.agents)
   const messages = useStore((s) => s.messages)
@@ -152,7 +164,7 @@ export function BoardPage(): ReactNode {
   )
   const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards])
   // One task, one card: a request split among agents shows once, in every view.
-  const tasksAll = useMemo(() => tasksOf(cards), [cards])
+  const tasksAll = useTasks(cards)
   const taskById = useMemo(() => new Map(tasksAll.map((t) => [t.id, t])), [tasksAll])
   const ctx: Ctx = { agents, convs, cards: byId, tasks: taskById, inbox, can }
   // A to-do starts where the server takes it, with an agent to give it to and, on PostgreSQL, agents that answer.
