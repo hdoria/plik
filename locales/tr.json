@@ -7548,6 +7548,7 @@
   "server.connectors.nobodyHere": "Bu tarayıcıda kimse oturum açmamış. Bağlantıyı uygulamada yeniden başlat ya da sunucunun adresini bu tarayıcıda aç, oturum aç ve oradan başlat.",
   "server.connectors.oneStepLeft": "Hizmeti bağlamak için bir adım kaldı",
   "server.connectors.turnedDown": "Hizmet oturum açmayı reddetti ve hiçbir şey bağlanmadı. Uygulamada ya da tarayıcıda başladığın yere dön ve istersen yeniden bağlan.",
+  "server.postgresPeople.thatEmailIsInvited": "Bu e-posta için zaten açık bir davet var. Davetler listesinde onun için yeni bir bağlantı oluştur ya da daveti iptal et.",
   "server.postgresPush.notThisBrowser": "Bu tarayıcı bildirimler için geçerli bir adres vermedi. Yeniden deneyin veya başka bir tarayıcı kullanın.",
   "ui.teamHistory.suspended": "{who} adlı kişinin hesabını askıya aldı",
   "ui.teamHistory.reactivated": "{who} adlı kişinin hesabını yeniden etkinleştirdi",
