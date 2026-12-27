@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 
 import { Pool } from "pg";
 import {
@@ -571,6 +572,32 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(seen(owner, await take(owner, agentId))).resolves.toBe(
         "a draft"
       );
+    }, 60_000);
+
+    it("stays with whoever has it while what they asked is being done", async () => {
+      const { agentId, box, maker } = await opened({
+        checkMs: 50,
+        signalMs: 300,
+        watchMs: 100,
+      });
+      const mine = await take(maker, agentId);
+      const { open, until } = gate();
+      box.typing = until;
+      const typing = outcome(
+        desks.act(maker, { ...mine, all: [typed("a long text")] })
+      );
+      await setTimeout(1500);
+      await expect(state(owner, agentId)).resolves.toMatchObject({
+        personId: maker,
+        state: "held",
+      });
+      open();
+      await expect(typing).resolves.toBe("ok");
+      await vi.waitFor(async () => {
+        await expect(state(owner, agentId)).resolves.toMatchObject({
+          state: "hidden",
+        });
+      }, SOON);
     }, 60_000);
 
     it("closes when nobody uses it or watches, and only then", async () => {

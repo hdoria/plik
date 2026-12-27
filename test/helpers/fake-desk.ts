@@ -43,6 +43,8 @@ export class FakeDesk extends FakeBox {
   readonly done: string[] = [];
   // Set, a handover waits for it.
   holds: Promise<void> | undefined;
+  // Set, what the hands do waits for it.
+  typing: Promise<void> | undefined;
   // Requests for a picture that wait for it to change.
   waiting = 0;
   private turn = 0;
@@ -76,7 +78,7 @@ export class FakeDesk extends FakeBox {
     const lines = linesOf(
       {
         do: async (words, goes) => {
-          await setTimeout(1);
+          await (this.typing ?? setTimeout(1));
           if (goes()) {
             this.done.push(...words);
           }

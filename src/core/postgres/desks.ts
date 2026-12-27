@@ -274,8 +274,9 @@ export class PostgresDesks {
     };
     hold();
     const here = desk.here.get(personId);
+    // Under way, it is a sign of them too, however long it takes.
     if (here !== undefined) {
-      here.at = Date.now();
+      here.asking += 1;
     }
     try {
       await desk.hands.do(wanted, async () => {
@@ -284,6 +285,11 @@ export class PostgresDesks {
       });
     } catch (error) {
       throw because(error, hold);
+    } finally {
+      if (here !== undefined) {
+        here.asking -= 1;
+        here.at = Date.now();
+      }
     }
   }
 
