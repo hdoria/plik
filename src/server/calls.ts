@@ -91,6 +91,9 @@ export function startCalls(
     token === undefined
       ? undefined
       : new AgentVoice(pool, pages.chat, pages.replies, {
+          end: async (...call) => {
+            await calls.endCall(...call);
+          },
           failed,
           installation: o.installation,
           ...(o.listening === undefined ? {} : { listening: o.listening }),

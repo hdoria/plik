@@ -8,6 +8,8 @@ public final class SharedInviteDesk {
     /// Why a link can't be made now: what the person may do changed, what they picked is gone, this server sends no email,
     /// or no one knows yet what link is there.
     public enum Block: Sendable { case choices, mail, rights, unread }
+    /// How turning it off ended. `unsure`: the answer never came, and what is there now doesn't show it off, or can't be read.
+    public enum TurnedOff: Sendable { case done, unsure }
 
     /// As the server last said it; nil until it does, and when it says no.
     public private(set) var state: SharedInviteState?
@@ -101,19 +103,23 @@ public final class SharedInviteDesk {
     }
 
     /// Turns off the link on screen, and reads what became of it. A no, or an answer that never came, says nothing by itself:
-    /// with no link there any more it is off. Throws it otherwise.
-    public func turnOff(_ link: SharedInvite) async throws {
-        guard !closing else { return }
+    /// with no link there any more it is off. Otherwise it throws the no, and a lost answer leaves it in doubt. nil when one
+    /// is on its way.
+    @discardableResult
+    public func turnOff(_ link: SharedInvite) async throws -> TurnedOff? {
+        guard !closing else { return nil }
         let asked = session
         var failure: (any Error)?
         closing = true
         do { _ = try await line.request("closeSharedInvite", ["id": .string(link.id)]) } catch { failure = error }
-        guard asked == session else { return }
+        guard asked == session else { return nil }
         if failure == nil, state?.link?.id == link.id { state = state?.off }
         await read()
-        guard asked == session else { return }
+        guard asked == session else { return nil }
         closing = false
-        if let failure, lost || state == nil || state?.link != nil { throw failure }
+        guard let failure, state == nil || state?.link != nil else { return .done }
+        if refused(failure) { throw failure }
+        return .unsure
     }
 
     /// What became of the link, one reading at a time: an answer from before the latest news is not shown.

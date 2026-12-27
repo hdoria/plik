@@ -304,7 +304,7 @@ export class Routines {
     if (!tool || !tool.enabled || tool.cls !== 'read') throw new Error(L('core.routines.toolToolIsntEnabledForReading', { tool: t.tool }))
     const r = await this.deps.connectors.call(t.connectorId, t.tool, t.args)
     const text = r.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n')
-    if (r.isError) throw new Error(errorReason(r).slice(0, 200))
+    if (r.isError) throw new Error(cut(errorReason(r), 200).text)
     return { items: eventItems(text), source: `${connector.name} · ${t.tool}` }
   }
 

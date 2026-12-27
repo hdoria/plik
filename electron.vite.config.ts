@@ -2,8 +2,9 @@ import { isBuiltin } from 'node:module'
 import { defineConfig } from 'electron-vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import { desktopApp } from './config/desktop-app'
 import { pageLanguages } from './scripts/standard/page-languages'
-import { parseProduct, PRODUCT } from './src/shared/product'
+import { PRODUCT } from './src/shared/product'
 
 // Each bundle carries the catalog messages of its own code (locales/, ids grouped by where they
 // are used): the window doesn't carry the agents' prompts, the core doesn't carry the window's
@@ -28,17 +29,17 @@ const productTitle = (): Plugin => ({
   transformIndexHtml: (html) => html.replace('%PRODUCT_NAME%', PRODUCT.displayName.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`))
 })
 
-// The desktop app of one company opens on its server: POPOS_SERVER=https://popos.example.com npm run build
-// (docs/desktop-client.md). An address the app wouldn't connect to stops the build.
-const productServer = (server: string | undefined): Plugin => ({
-  name: 'popos-product-server',
+// The desktop app of one company opens on its server: POPOS_SERVER=https://popos.example.com npm run build. With
+// POPOS_APP it is the company's own, with its name and identity (docs/desktop-client.md). An address the app
+// wouldn't connect to stops the build.
+const desktopManifests = (): Plugin => ({
+  name: 'popos-desktop-manifests',
   enforce: 'pre',
-  transform(code, id) {
-    if (server === undefined || server === '' || !/[\\/]config[\\/]product\.json$/u.test(id)) {
-      return null
+  transform(_code, id) {
+    if (/[\\/]config[\\/]identity\.json$/u.test(id)) {
+      return { code: JSON.stringify(desktopApp().identity), map: null }
     }
-    const manifest: unknown = JSON.parse(code)
-    return { code: JSON.stringify(parseProduct(typeof manifest === 'object' ? { ...manifest, server } : manifest)), map: null }
+    return /[\\/]config[\\/]product\.json$/u.test(id) ? { code: JSON.stringify(desktopApp().product), map: null } : null
   }
 })
 
@@ -63,7 +64,7 @@ const serverStandsAlone = (): Plugin => ({
 
 export default defineConfig({
   main: {
-    plugins: [catalogPart(['core', 'main', 'server', 'shared']), productServer(process.env.POPOS_SERVER), serverStandsAlone()],
+    plugins: [catalogPart(['core', 'main', 'server', 'shared']), desktopManifests(), serverStandsAlone()],
     build: {
       // The server's image has no node_modules (Dockerfile): what the server uses goes into its bundle.
       externalizeDeps: { exclude: ['@modelcontextprotocol/sdk', 'jose', 'smol-toml'] },

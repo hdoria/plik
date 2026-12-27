@@ -13,6 +13,9 @@ import type { PushAddress } from "../web-push/send";
 import { ownerIdIn, presentPerson } from "./agents";
 import { conversationAt } from "./chat";
 import { deviceIdFromHash } from "./devices";
+import { loadWorld, seen } from "./document-access";
+import { waitingWhere } from "./document-approvals";
+import type { Waiting } from "./document-approvals";
 import { drizzleOn } from "./drizzle";
 import { sees } from "./opening";
 import { pushDevices } from "./schema";
@@ -103,19 +106,54 @@ SELECT d.key_hash, d.endpoint, d.p256dh, d.auth, d.lang, k.person_id, told.why
  WHERE (d.level = 'all' OR told.why <> 'message') AND ($2::text IS NULL OR d.key_hash = $2)
  ORDER BY d.key_hash`;
 
+const targetOf = ({
+  auth,
+  endpoint,
+  p256dh,
+  ...row
+}: TargetRow): PushTarget => ({
+  keyHash: row.key_hash,
+  lang: isLang(row.lang) ? row.lang : SOURCE_LANG,
+  personId: row.person_id,
+  to: { auth, endpoint, p256dh },
+  why: row.why,
+});
+
 async function targetsOf(
   c: Pool | PoolClient,
   messageId: string,
   keyHash: string | null
 ): Promise<PushTarget[]> {
   const { rows } = await c.query<TargetRow>(TARGETS, [messageId, keyHash]);
-  return rows.map(({ auth, endpoint, p256dh, ...row }) => ({
-    keyHash: row.key_hash,
-    lang: isLang(row.lang) ? row.lang : SOURCE_LANG,
-    personId: row.person_id,
-    to: { auth, endpoint, p256dh },
-    why: row.why,
-  }));
+  return rows.map(targetOf);
+}
+
+// The devices of these people, while that version of the file waits in that
+// folder. It is for whoever decides it, so what else each device is told of
+// changes nothing. On all their devices, or on the one named.
+const DECIDING = `SELECT d.key_hash, d.endpoint, d.p256dh, d.auth, d.lang, k.person_id, 'document' AS why
+  FROM documents f
+  JOIN people p ON p.active AND p.id = ANY($4)
+  JOIN person_keys k ON k.person_id = p.id
+  JOIN push_devices d ON d.key_hash = k.hash
+ WHERE f.id = $1 AND f.folder_id = $2 AND f.version = $3
+   AND f.status = 'review' AND f.trashed_at IS NULL
+   AND ($5::text IS NULL OR d.key_hash = $5)
+ ORDER BY d.key_hash`;
+
+async function decidingOf(
+  c: Pool | PoolClient,
+  { folderId, id, to, version }: Waiting,
+  keyHash: string | null
+): Promise<PushTarget[]> {
+  const { rows } = await c.query<TargetRow>(DECIDING, [
+    id,
+    folderId,
+    version,
+    to,
+    keyHash,
+  ]);
+  return rows.map(targetOf);
 }
 
 export class PostgresPushDevices {
@@ -202,6 +240,38 @@ export class PostgresPushDevices {
         return person !== undefined &&
           conversation !== undefined &&
           sees(person, conversation, await ownerIdIn(c))
+          ? now
+          : undefined;
+      },
+      READ
+    );
+  }
+
+  // Of who decides a file that began to wait, the devices to tell.
+  async deciding(file: Waiting): Promise<PushTarget[]> {
+    return await decidingOf(this.#pool, file, null);
+  }
+
+  // The same device, if it is still to be told of that file, asked right before
+  // each notice leaves. While it waited, the file may have been decided, moved,
+  // thrown away or given another version, which is told by itself, and its
+  // person may no longer decide in that folder: read again as their inbox does.
+  async stillDecides(
+    file: Waiting,
+    { keyHash, personId, to }: PushTarget
+  ): Promise<PushTarget | undefined> {
+    return await transaction(
+      this.#pool,
+      async (c): Promise<PushTarget | undefined> => {
+        const targets = await decidingOf(c, file, keyHash);
+        const now = targets.find((o) => o.to.endpoint === to.endpoint);
+        const person =
+          now === undefined ? undefined : await presentPerson(c, personId);
+        if (person === undefined) {
+          return undefined;
+        }
+        const world = await loadWorld(c, person);
+        return waitingWhere(world, seen(world)).includes(file.folderId)
           ? now
           : undefined;
       },
