@@ -270,7 +270,8 @@ const notMade = (told: readonly string[], some: boolean): string[] => {
 };
 
 // What a routine's run says instead of the note below: whatever kept it from being made, a run is offered nothing that
-// someone would approve, and nobody is there to ask for it again. `some` as below.
+// someone would approve, and nobody is there to ask for it again. A file needs no approval: the next run may make it.
+// `some` as below.
 export const routineRunNote = (
   { called }: ProposalRefusal,
   some = false
@@ -280,9 +281,11 @@ export const routineRunNote = (
     told.length > 0
       ? notMade(told, some)
       : ["shared.toolApprovals.nothingKept"];
-  return [...new Set(said), "shared.toolApprovals.notMadeInRoutine"]
-    .map((key) => L(key))
-    .join(" ");
+  const onlyFile = told.length > 0 && told.every((name) => name === FILE_TOOL);
+  const next = onlyFile
+    ? "core.agentNotes.routineRunsAgain"
+    : "shared.toolApprovals.notMadeInRoutine";
+  return [...new Set(said), next].map((key) => L(key)).join(" ");
 };
 
 // In the installation's language, as every fixed note of an agent: what wasn't made, and why. Next to any of them, a

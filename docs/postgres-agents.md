@@ -36,7 +36,7 @@ Because no one asked for it by name, it never gets in the way:
 - When an edit makes the message too long for it, or puts an `@` in it, the lead stops, even once it began.
 - The board shows nothing of it until it answers. What it read in silence is counted in [Behind the scenes](postgres-reports.md#behind-the-scenes), without a name.
 - When its answer fails, no notice goes to the channel. Only whoever wrote sees the reason, with **Try again**. That attempt always answers.
-- When trying again wouldn't help, whoever wrote sees nothing. That covers a subscription that serves only some people or is signed out, a limit that was reached, and an AI provider that isn't connected (`LASTING_FAILURES` in `src/shared/agents.ts`). Instead, whoever may choose the lead sees the reason over the field when they open the channel. It goes once the lead answers there again or, for a subscription that serves only some people, once the last person it left out is served or no longer reads the channel.
+- When trying again wouldn't help, whoever wrote sees nothing. That covers a subscription that serves only some people or is signed out, a limit that was reached, and an AI provider that isn't connected (`LASTING_FAILURES` in `src/shared/agents.ts`). Instead, whoever may choose the lead sees the reason over the field when they open the channel. It goes once the lead answers there again or, for a subscription that serves only some people, once the last person it left out is served or no longer reads the channel. The limit of whoever wrote is the other way around: only they see it.
 - What ends without a word, or is stopped (by an edit, a removal, a pause or the person), leaves their last request as it was, with its **Try again** or **Continue**.
 
 The answer says why that agent spoke, next to the time and to everyone who reads it: "answered as the channel's lead". It comes from `messages.picked`, saved with the answer, so it stays right after the choice changes.
@@ -231,11 +231,11 @@ The owner and administrators connect providers in **People and roles**, under **
 - **An agent's model** is picked on its page by whoever has `manage_agents`. Members don't see which model an agent uses. The picker says nothing about keys.
 - **An agent's reasoning effort** (low, medium or high) is picked under its model, by whoever has `manage_agents`. A new agent has low. The page offers only the efforts the provider documents for the model in use. Kimi, Z.ai and, behind OpenRouter, Kimi, GLM and DeepSeek have no medium. DeepSeek with its own key, Mistral, GPT-5.4 mini and GLM-5.3 FlashX have nothing to pick. An agent keeps its choice when the model changes. If the new model doesn't take it, the agent uses the closest one below, and the page says so. Medium gives an answer twice the time and up to 10,240 tokens to think with, high four times and 24,576. Low has 4,096. Summaries, the wiki, questions about documents and drafts of agents always use low. Members don't see the effort. The code is in `src/shared/effort.ts`, and migration `0064_agent_effort.sql` adds the column.
 - **A provider that is removed**, waits for a check after a restore, or has a key the server can't read stops its agents with `provider-unavailable`. They keep their choice and never move to another provider by themselves.
-- **The month's limit**, set in Usage, covers keys and subscriptions alike. A call that doesn't fit in it isn't sent: a reply ends as `spending-limit`, with a note from the agent. [What counts toward it](postgres-reports.md#monthly-limit).
+- **The month's limits** cover keys and subscriptions alike: the installation's, set in Usage, each agent's, set on its page, and each person's, set in People and roles. A call that doesn't fit in one of them isn't sent: a reply ends as `spending-limit`, with a note from the agent. [What counts toward it](postgres-reports.md#monthly-limit).
 - **The server's own settings**, `TUCANO_OPENAI_API_KEY` and `TUCANO_OPENAI_MODEL` (`gpt-5.4-mini` when unset), work as before and appear in the list as the server's key. A key for OpenAI saved in the page takes the place of the server's key until it is removed. With no default chosen, the model is still the server's. While the saved key waits for a check or can't be read, the server's key doesn't answer in its place.
 - **A change in the middle of a reply.** A call already sent ends with the key it left with. One still waiting to go when its key is removed or replaced isn't sent. The next round of the same reply uses the new key. If the model changed, the reply ends as `interrupted`.
 
-Every provider follows the rules on this page: [several lookups](#several-lookups-at-once) or one other tool call per answer, the same limits, one attempt with no automatic resend but [for one case](#an-answer-while-it-is-written), and the same reasons when there is no answer. An answer longer than 4 MB is dropped as `unavailable`, and so is one that comes in parts once they pass 32 MB in all, or 4 MB in one part. The note an agent leaves in place of an answer is in the installation's language (`TUCANO_LOCALE`). Each round's receipt (`reply_receipts`) records the provider, the model and the tokens, when the provider reports them. The audit records `ai.connected`, `ai.replaced`, `ai.checked`, `ai.removed` and `ai.default` with the provider and the model, never the key. `ai.limit` records the month's limit before and after a change.
+Every provider follows the rules on this page: [several lookups](#several-lookups-at-once) or one other tool call per answer, the same limits, one attempt with no automatic resend but [for one case](#an-answer-while-it-is-written), and the same reasons when there is no answer. An answer longer than 4 MB is dropped as `unavailable`, and so is one that comes in parts once they pass 32 MB in all, or 4 MB in one part. The note an agent leaves in place of an answer is in the installation's language (`TUCANO_LOCALE`). Each round's receipt (`reply_receipts`) records the provider, the model and the tokens, when the provider reports them. The audit records `ai.connected`, `ai.replaced`, `ai.checked`, `ai.removed` and `ai.default` with the provider and the model, never the key. `ai.limit`, `ai.agent_limit` and `person.ai_limit` record a limit of the month before and after a change.
 
 ## Subscriptions
 
@@ -356,7 +356,8 @@ An agent with a computer can also [attach what its scripts made](agent-computers
 - **When it can't be made,** the answer goes out with the text written for it, and the server's log has the reason under `made-file`.
 - **When there is no room for it.** It counts in [the team's room for files](server.md#sending-files-and-retrying-a-message) and, in a DM, in its owner's too. With no room left, the answer goes out with the text written for the file, as far as a message holds, and says that the file didn't fit.
 - **A PDF writes only Western European letters** (Windows-1252), the ones its built-in fonts have. Text with others, such as Turkish, Polish, Russian or Chinese, or a small number such as ⁶ or ⅓, comes as Word instead, and the message says so.
-- **Later on,** the agent knows it attached files to earlier answers and that it can't open them. Asked for a change, it makes the file again from the conversation. A new attempt at an answer and a routine make no file.
+- **Later on,** the agent knows it attached files to earlier answers and that it can't open them. Asked for a change, it makes the file again from the conversation. A new attempt at an answer makes no file.
+- **In a routine** too, when its request asks for one: see [A file from a run](postgres-routines.md#a-file-from-a-run).
 
 To keep the file in a folder of [Documents](postgres-documents.md#saving-a-chat-attachment), use **Keep in Documents** on it, as with a person's attachment: the folder's permissions and approval apply. An agent saving a file there by itself, and versions of the same file, are not here yet.
 
@@ -472,7 +473,7 @@ The person who asked can edit a proposal's text on its card and approve what the
 - The proposal keeps the name, the request and the times as the server would, cleaned and cut to its limits, without hidden text. The card shows all of it, with the server's time zone.
 - Approving saves the routine through `saveRoutine`, the rule behind the editor, and turns it on. An agent that already has 10 routines on, or a date that passed while the proposal waited, ends it as `failed`. The person's pages read the routines again, and the card opens them.
 - The team's history gets the entry any personal routine gets, without the agent, the name or the times.
-- A run of a routine is offered only [what it may look up](postgres-routines.md#what-a-run-looks-up), so a routine never proposes another one.
+- A run of a routine is offered only [what it may look up](postgres-routines.md#what-a-run-looks-up) and [a file to make](postgres-routines.md#a-file-from-a-run), so a routine never proposes another one.
 
 ### A page of the wiki
 
@@ -524,7 +525,7 @@ Migration 0026 adds the decisions and their draft answers. The reply message and
 
 The server returns the caller's open DM questions and tool proposals, plus documents awaiting an administrator's review. Each read checks the caller and current access. The question id in the inbox is the agent message id used by the answer methods. The page refreshes on changes to the documents, agents, replies and membership, and when a decision expires. The server sends the time remaining until the first deadline so a fast client clock cannot trigger repeated inbox requests. Decisions still go through the same handlers as in the conversation.
 
-The inbox also returns the channel messages the caller has only to read, in a list of their own: [mentions and answers in threads](postgres-notices.md).
+The inbox also returns the channel messages the caller has only to read, in a list of their own: [mentions and answers in threads](postgres-notices.md). The owner and administrators also get the [monthly AI limits that are near](postgres-reports.md#when-a-limit-is-near), until each of them dismisses them.
 
 ## Stopping a reply
 

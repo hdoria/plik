@@ -1,8 +1,8 @@
 // The month's limit on AI use, on the page (docs/postgres-reports.md#monthly-limit):
 // what Usage says of it, what its field accepts and asks of the server, and
-// what the team's history says of a change. Nothing changes on the page before
-// the server's news. The real store and components over a server of the test's
-// own.
+// what the team's history says of a change, and the same of the limit of one
+// agent and of one person. Nothing changes on the page before the server's
+// news. The real store and components over a server of the test's own.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { ReactNode } from "react";
@@ -10,15 +10,18 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { postgresSnapshot } from "../src/server/postgres-chat";
+import { toAgent } from "../src/shared/agents";
 import { LEAST_ROOM, MAX_AI_LIMIT } from "../src/shared/ai-limit";
 import { L } from "../src/shared/lang";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
 import type { UsageReport } from "../src/shared/types";
+import { keepFocus } from "./helpers/keep-focus";
 
 const noop = (): void => {};
 const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
+keepFocus(window);
 Object.assign(document, { oninput: null });
 Object.assign(window, { tucano: { onNavigate() {}, viewing() {} } });
 Object.assign(globalThis, {
@@ -66,6 +69,10 @@ const { createRoot } = await import("react-dom/client");
 const { UsagePage } = await import("../src/renderer/src/components/Usage");
 const { TeamHistory } =
   await import("../src/renderer/src/components/TeamHistory");
+const { AgentAiLimit } =
+  await import("../src/renderer/src/components/AiLimitOf");
+const { PeopleRolesPage } =
+  await import("../src/renderer/src/components/PeopleRoles");
 const { setServed } = await import("../src/renderer/src/served");
 const store = await import("../src/renderer/src/store");
 
@@ -97,7 +104,14 @@ afterEach(async () => {
   setServed({});
 });
 
-async function show(page: ReactNode, more: Answers = {}): Promise<void> {
+async function show(
+  page: ReactNode,
+  more: Answers = {},
+  {
+    methods = [],
+    role = "admin",
+  }: { methods?: Method[]; role?: "admin" | "member" } = {}
+): Promise<void> {
   const snapshot = postgresSnapshot(
     {
       agents: [],
@@ -107,13 +121,16 @@ async function show(page: ReactNode, more: Answers = {}): Promise<void> {
       managesAgents: false,
       messages: [],
       pendingDms: [],
-      people: [{ about: "", id: "me", name: "Ana", role: "admin" }],
+      people: [
+        { about: "", id: "me", name: "Ana", role },
+        { about: "", id: "bia", name: "Bia", role: "member" },
+      ],
       you: "me",
     },
     {
       agents: { manage: false, service: "available" },
       installation: "Team",
-      methods: ["activity", "setAiLimit", "usage"],
+      methods: ["activity", "setAiLimit", "usage", ...methods],
       name: "Ana",
       prefs: { language: "en" },
     }
@@ -178,6 +195,20 @@ const submit = async (): Promise<void> => {
 const alarm = (): string | undefined =>
   document.querySelector("[role=alert]")?.textContent;
 const asked = () => calls.filter(([m]) => m === "setAiLimit");
+
+test("the button that leaves with the limit gives the keyboard's place to the numbers", async () => {
+  limit = { held: 0, limit: 5_000_000, used: 1234 };
+  await show(<UsagePage />);
+  const remove = button("ui.aiLimit.remove");
+  remove?.focus();
+  await send("click", remove);
+  await news({ held: 0, limit: null, used: 1234 });
+  expect(button("ui.aiLimit.remove")).toBeUndefined();
+  expect(document.activeElement?.getAttribute("aria-label")).toBe(
+    L("ui.aiLimit.title")
+  );
+  expect(card()?.contains(document.activeElement)).toBeTruthy();
+});
 
 test("without a limit it shows what was used and offers one", async () => {
   limit = { held: 0, limit: null, used: 1234 };
@@ -294,6 +325,202 @@ test("numbers that can't be read again stay, with what was typed", async () => {
   expect(alarm()).toBeUndefined();
   expect(field().value).toBe("900000");
   expect(said()).toContain(L("ui.aiLimit.reached"));
+});
+
+// The limit of one agent or one person, in the place the page gives it.
+const OWN: Method[] = ["aiLimitOf", "setAiLimitOf"];
+const desk = toAgent(
+  {
+    createdAt: 1,
+    handle: "desk",
+    id: "a1",
+    instructions: "",
+    look: { color: "rose" },
+    name: "Desk",
+    role: "",
+    updatedAt: 1,
+    wiki: "read",
+  },
+  true
+);
+const place = (): HTMLElement | null =>
+  document.querySelector<HTMLElement>(".answer-place");
+const byLabel = (label: string): Element | null =>
+  document.querySelector(`button[aria-label="${label}"]`);
+const pressed = (key: string): HTMLButtonElement | undefined =>
+  [
+    ...document.querySelectorAll<HTMLButtonElement>(".answer-place button"),
+  ].find((b) => b.textContent.trim() === L(key));
+const people = () => ({
+  access: { id: "me", permissions: [], role: "admin" as const, roles: [] },
+  members: [],
+  people: [
+    { id: "me", name: "Ana", role: "admin" as const },
+    { id: "bia", name: "Bia", role: "member" as const },
+  ],
+  roles: [],
+});
+
+test.each([
+  {
+    id: "a1",
+    of: "agent",
+    open: async (more: Answers): Promise<void> => {
+      await show(<AgentAiLimit agent={desk} />, more, { methods: OWN });
+    },
+    reached: "ui.aiLimit.agentReached",
+  },
+  {
+    id: "bia",
+    of: "person",
+    open: async (more: Answers): Promise<void> => {
+      await show(
+        <PeopleRolesPage />,
+        { peopleAndRoles: people, ...more },
+        { methods: ["peopleAndRoles", ...OWN] }
+      );
+      await send("click", byLabel(L("ui.aiLimit.personOf", { name: "Bia" })));
+      // Its own window: what the page says of the reader isn't in it.
+      document.querySelector("[data-testid=my-access]")?.remove();
+    },
+    reached: "ui.aiLimit.personReached",
+  },
+])(
+  "the limit of one $of is read, set and taken away for it alone",
+  async ({ id, of, open, reached }) => {
+    let now = { held: 0, limit: 700_000 as number | null, used: 7000 };
+    await open({ aiLimitOf: () => now, setAiLimitOf: noop });
+    expect(calls).toContainEqual(["aiLimitOf", { id, of }]);
+    expect(place()?.textContent).toContain(
+      L("ui.aiLimit.left", { left: "693k", percent: 1 })
+    );
+    const input = place()?.querySelector("input");
+    expect(input?.getAttribute("value")).toBe("700000");
+    const set = () => calls.filter(([m]) => m.startsWith("setAiLimit"));
+
+    const remove = pressed("ui.aiLimit.remove");
+    remove?.focus();
+    await send("click", remove);
+    expect(set()).toStrictEqual([["setAiLimitOf", { id, of, tokens: null }]]);
+    // The server's word, not the page's.
+    expect(pressed("ui.aiLimit.remove")).toBeDefined();
+    now = { held: 0, limit: null, used: 7000 };
+    await news(limit);
+    expect(place()?.textContent).toContain(L("ui.aiLimit.usedNoLimit"));
+    expect(pressed("ui.aiLimit.remove")).toBeUndefined();
+    // The button left with the focus: the place has it, by its name.
+    expect(document.activeElement).toBe(place());
+
+    now = { held: 0, limit: 0, used: 7000 };
+    await news(limit);
+    expect(place()?.textContent).toContain(L(reached));
+  }
+);
+
+test("a limit of one that can't be read says so, and asks again", async () => {
+  let broken = true;
+  await show(
+    <AgentAiLimit agent={desk} />,
+    {
+      aiLimitOf: () => {
+        if (broken) {
+          throw new Error("Not now");
+        }
+        return { held: 0, limit: null, used: 0 };
+      },
+    },
+    { methods: OWN }
+  );
+  expect(alarm()).toContain(L("ui.agentPage.couldntLoad"));
+  expect(place()?.querySelector("form")).toBeNull();
+  broken = false;
+  await send("click", pressed("ui.peopleRoles.tryAgain"));
+  expect(alarm()).toBeUndefined();
+  expect(place()?.querySelector("form")).not.toBeNull();
+});
+
+test("a member reads their own use, and sees no limit of anyone else", async () => {
+  await show(
+    <PeopleRolesPage />,
+    {
+      aiLimitOf: () => ({ held: 0, limit: 500_000, used: 500_000 }),
+      peopleAndRoles: () => ({
+        ...people(),
+        access: { id: "me", permissions: [], role: "member", roles: [] },
+      }),
+    },
+    { methods: ["peopleAndRoles", ...OWN], role: "member" }
+  );
+  expect(calls.filter(([m]) => m === "aiLimitOf")).toStrictEqual([
+    ["aiLimitOf", { id: "me", of: "person" }],
+  ]);
+  const mine = document.querySelector("[data-testid=my-access]");
+  expect(mine?.textContent).toContain(L("ui.aiLimit.mine"));
+  expect(mine?.textContent).toContain(L("ui.aiLimit.mineReached"));
+  expect(mine?.querySelector("form")).toBeNull();
+  for (const name of ["Ana", "Bia"]) {
+    expect(byLabel(L("ui.aiLimit.personOf", { name }))).toBeNull();
+  }
+});
+
+test("a server without these limits is asked for none, and shows none", async () => {
+  await show(
+    <PeopleRolesPage />,
+    { peopleAndRoles: people },
+    { methods: ["peopleAndRoles"] }
+  );
+  expect(calls.some(([m]) => m === "aiLimitOf")).toBeFalsy();
+  expect(byLabel(L("ui.aiLimit.personOf", { name: "Bia" }))).toBeNull();
+  expect(document.body.textContent).not.toContain(L("ui.aiLimit.mine"));
+});
+
+const about = (
+  id: string,
+  kind: string,
+  detail: Record<string, number | string>
+) => ({
+  at: 1,
+  detail,
+  id,
+  kind,
+  personId: "me",
+  ...(kind === "person.ai_limit" ? { target: "bia" } : {}),
+});
+
+test("the team's history says whose limit changed", async () => {
+  await show(
+    <TeamHistory
+      owner
+      people={[{ id: "bia", name: "Bia", role: "member" }]}
+      suspended={[]}
+    />,
+    {
+      activity: () => [
+        about("f", "person.ai_limit", { was: 500 }),
+        about("e", "person.ai_limit", { tokens: 500, was: 0 }),
+        about("d", "person.ai_limit", { tokens: 700 }),
+        about("c", "ai.agent_limit", { agent: "Desk", was: 500 }),
+        about("b", "ai.agent_limit", { agent: "Desk", tokens: 0, was: 700 }),
+        about("a", "ai.agent_limit", { agent: "Desk", tokens: 700 }),
+      ],
+    }
+  );
+  const rows = [...document.querySelectorAll("[role=listitem]")].map(
+    (r) => r.textContent
+  );
+  const [agent, who] = ["Desk", "Bia"];
+  const expected = [
+    L("ui.teamHistory.removedPersonAiLimit", { who }),
+    L("ui.teamHistory.changedPersonAiLimit", { limit: "500", was: "0", who }),
+    L("ui.teamHistory.setPersonAiLimit", { limit: "700", who }),
+    L("ui.teamHistory.removedAgentAiLimit", { agent }),
+    L("ui.teamHistory.changedAgentAiLimit", { agent, limit: "0", was: "700" }),
+    L("ui.teamHistory.setAgentAiLimit", { agent, limit: "700" }),
+  ];
+  expect(rows).toHaveLength(expected.length);
+  for (const [i, words] of expected.entries()) {
+    expect(rows[i]).toContain(words);
+  }
 });
 
 const entry = (id: string, detail: Record<string, number>) => ({

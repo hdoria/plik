@@ -4,7 +4,9 @@
 // open, and the links end what they still had. It knows nothing of who may use
 // a computer (../postgres/computers.ts) or of HTTP (../../server/runner-door.ts).
 import { randomUUID } from "node:crypto";
+import type { Duplex } from "node:stream";
 
+import { LIVE } from "../../runner/live.ts";
 import { boxRequest, ranOf } from "../../runner/protocol.ts";
 import type { BoxKind, Ran } from "../../runner/protocol.ts";
 import { JobError, refusedOf, WIRE } from "../../runner/wire.ts";
@@ -22,6 +24,9 @@ import type {
 // How a job went, as its link said and checked against what was asked.
 export interface Done {
   file?: Uint8Array;
+  // A line to something in the box. Whoever asked ends it, and it is cut with
+  // the environment. It closes without an error.
+  live?: Duplex;
   ran?: Ran;
   // What the code was kept from, when it has a network.
   refused?: Refused[];
@@ -41,6 +46,8 @@ interface Asked {
 
 interface Held {
   kind: BoxKind;
+  // The lines open to it.
+  lives: Set<Duplex>;
   // Unset: it has no network.
   reach: Reach | undefined;
   timer: NodeJS.Timeout;
@@ -52,6 +59,13 @@ const ENDED: ReadonlySet<JobProblem> = new Set<JobProblem>([
   "broken",
   "not-open",
   "timeout",
+]);
+
+// A line that couldn't be had changes nothing in the environment, unless it is
+// because there is none.
+const NONE_LEFT: ReadonlySet<JobProblem> = new Set<JobProblem>([
+  "away",
+  "not-open",
 ]);
 
 // Lost its line for less than this, a link is still the one a key opens for.
@@ -182,10 +196,15 @@ export class RunnerLine {
   }
 
   // These went out and did not arrive. Nobody knows whether they were done, so
-  // they are never sent again and their environments end.
+  // they are never sent again and their environments end. One that asked for a
+  // line did nothing there, whether it came or not.
   undelivered(jobs: readonly Job[]): void {
-    for (const { env } of jobs) {
-      this.close(env);
+    for (const { env, id, op } of jobs) {
+      if (op === "attach") {
+        this.failed(id, "broken");
+      } else {
+        this.close(env);
+      }
     }
   }
 
@@ -198,6 +217,27 @@ export class RunnerLine {
     }
     asked.answering = true;
     return asked.job;
+  }
+
+  // Whether the link that calls was asked for a line, and nobody took it yet.
+  expects(link: string, id: string): boolean {
+    return this.is(link) && this.asked.get(id)?.job.op === "attach";
+  }
+
+  // That line, once. False: nobody waits for it any more.
+  joined(link: string, id: string, live: Duplex): boolean {
+    const asked = this.expects(link, id) ? this.asked.get(id) : undefined;
+    const held = asked && this.held.get(asked.job.env);
+    if (asked === undefined || held === undefined) {
+      return false;
+    }
+    this.forget(id);
+    held.lives.add(live);
+    live.once("close", () => {
+      held.lives.delete(live);
+    });
+    asked.resolve({ live });
+    return true;
   }
 
   // The answer did not arrive whole. It may come again.
@@ -247,6 +287,10 @@ export class RunnerLine {
       }
       const refused = "refused" in answer ? refusedOf(answer.refused) : [];
       asked.resolve({ ran, refused });
+    } else if (job.op === "attach") {
+      // The line is the only yes to that.
+      this.failed(id, "broken");
+      return;
     } else {
       asked.resolve({});
     }
@@ -261,7 +305,9 @@ export class RunnerLine {
     }
     this.forget(id);
     asked.reject(new JobError(code));
-    if (asked.job.op === "open" || ENDED.has(code)) {
+    const { op } = asked.job;
+    const ended = op === "attach" ? NONE_LEFT : ENDED;
+    if (op === "open" || ended.has(code)) {
       this.close(asked.job.env);
     }
   }
@@ -286,9 +332,11 @@ export class RunnerLine {
       const timer = setTimeout(() => {
         this.close(env);
       }, request.lifeMs);
-      this.held.set(env, { kind, reach: o.reach, timer });
+      this.held.set(env, { kind, lives: new Set(), reach: o.reach, timer });
     } else if (!this.held.has(env)) {
       throw new JobError("not-open");
+    } else if (request.op === "attach" && this.linesOf(env) >= LIVE.lines) {
+      throw new JobError("crowded");
     }
     const job: Job = { ...request, id: randomUUID(), kind };
     // oxlint-disable-next-line promise/avoid-new -- answered by another request
@@ -317,6 +365,9 @@ export class RunnerLine {
     }
     clearTimeout(held.timer);
     this.held.delete(env);
+    for (const live of held.lives) {
+      live.destroy();
+    }
     this.queue = this.queue.filter((job) => job.env !== env);
     for (const [id, { job }] of this.asked) {
       if (job.env === env) {
@@ -334,8 +385,11 @@ export class RunnerLine {
     this.given = [];
     this.nth = 0;
     this.queue = [];
-    for (const { timer } of this.held.values()) {
+    for (const { lives, timer } of this.held.values()) {
       clearTimeout(timer);
+      for (const live of lives) {
+        live.destroy();
+      }
     }
     this.held.clear();
     for (const id of this.asked.keys()) {
@@ -392,6 +446,14 @@ export class RunnerLine {
     );
     this.given = [];
     this.undelivered(lost);
+  }
+
+  // Open and asked for.
+  private linesOf(env: string): number {
+    const asked = [...this.asked.values()].filter(
+      ({ job }) => job.env === env && job.op === "attach"
+    );
+    return asked.length + (this.held.get(env)?.lives.size ?? 0);
   }
 
   private forget(id: string): void {

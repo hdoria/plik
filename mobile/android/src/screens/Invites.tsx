@@ -6,10 +6,10 @@ import { copyInviteLink } from '../app/CopiedLinks'
 import { Refusal, type Store, useStore } from '../app/Store'
 import { InviteAccess } from '../core/InviteAccess'
 import { aboutEmail, InviteDesk, MadeInvite } from '../core/InviteDesk'
-import { INVITE_LIMITS, InviteDraft, InviteRights, type InviteRole, type InviteSummary, InviteTeam, type OpenInvite, pickable } from '../core/Invites'
+import { INVITE_LIMITS, InviteDraft, InviteRights, type InviteMark, type InviteNote, type InviteRole, type InviteSummary, InviteTeam, type OpenInvite, pickable } from '../core/Invites'
 import { SharedInviteDesk } from '../core/SharedInviteDesk'
 import { SHARED_INVITE_MOST, type SharedInvite, type SharedInviteStop } from '../core/SharedInvites'
-import { BigButton, GroupLabel, Icon, Icons, Pill, QuietButton, SoftButton, card } from '../ui/Design'
+import { BigButton, Flow, GroupLabel, Icon, Icons, Pill, QuietButton, SoftButton, card } from '../ui/Design'
 import { L10n, t } from '../ui/L10n'
 import { Confirm, Sheet } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
@@ -509,6 +509,20 @@ export function SharedInviteCard({ rights }: { rights: InviteRights }) {
   )
 }
 
+const MARKS: Record<InviteMark, () => string> = {
+  expired: () => t('Vencido'),
+  'needs-another': () => t('Precisa de outro link'),
+  'mail-failed': () => t('Envio não confirmado'),
+}
+
+const NOTES: Record<InviteNote, () => string> = {
+  'make-another': () => t('Este link pede um código por e-mail, e este servidor não está enviando e-mail. Gere outro link'),
+  'needs-another': () => t('Este link pede um código por e-mail, e este servidor não está enviando e-mail'),
+  failed: () => t('Não conseguimos confirmar o envio do e-mail'),
+  sent: () => t('E-mail enviado'),
+  waiting: () => t('Enviando o e-mail'),
+}
+
 /** The invites no one used yet: another link for one, or taking it back. Never their codes. (InvitesCard) */
 export function InvitesCard({ rights }: { rights: InviteRights }) {
   const store = useStore()
@@ -523,6 +537,7 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
   }, [desk, invitesRevision])
   useClosedOut(() => setCanceling(null))
 
+  const renews = (i: OpenInvite) => rights.renews(i) && store.serves('renewInvite')
   const renew = (i: OpenInvite) =>
     void desk.renew(i).catch((e) => {
       store.problem = words(e)
@@ -542,6 +557,7 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
   const day = (ms: number) => new Date(ms).toLocaleDateString(L10n.locale, { day: 'numeric', month: 'short' })
   const line = (i: OpenInvite): string => {
     const by = store.people.find((p) => p.id === i.createdBy)?.name
+    const note = i.note(renews(i))
     return [
       roleName(i.role),
       i.email,
@@ -549,7 +565,7 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
       i.expired ? null : t('vale até %@', day(i.expiresAt)),
       by !== undefined ? t('por %@', by) : null,
       i.teams.length > 0 ? t('Equipes: %@', i.teams.join(', ')) : null,
-      i.expired || i.mail === null ? null : i.mail === 'failed' ? t('Não conseguimos confirmar o envio do e-mail') : i.mail === 'sent' ? t('E-mail enviado') : t('Enviando o e-mail'),
+      note !== null ? NOTES[note]() : null,
     ].filter(Boolean).join(' · ')
   }
 
@@ -561,14 +577,21 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
         {list?.length === 0 ? <Text style={[body(15), { color: T.text3 }]}>{t('Nenhum convite pendente.')}</Text> : null}
         {list?.map((i) => (
           <View key={i.id} style={{ gap: 8 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text style={[body(15, 'semibold'), { color: T.text, flex: 1 }]}>{[title(i), i.about.trim()].filter(Boolean).join(' · ')}</Text>
-              {i.expired ? <Pill text={t('Vencido')} color={T.warn} /> : i.mail === 'failed' ? <Pill text={t('Envio não confirmado')} color={T.warn} /> : null}
-            </View>
+            {/* The marks go together below a title that leaves no room for them. */}
+            <Flow style={{ alignItems: 'center' }}>
+              <Text style={[body(15, 'semibold'), { color: T.text, flexGrow: 1 }]}>{[title(i), i.about.trim()].filter(Boolean).join(' · ')}</Text>
+              {i.marks.length > 0 ? (
+                <Flow>
+                  {i.marks.map((mark) => (
+                    <Pill key={mark} text={MARKS[mark]()} color={T.warn} />
+                  ))}
+                </Flow>
+              ) : null}
+            </Flow>
             <Text style={[body(13), { color: T.text3 }]}>{line(i)}</Text>
             {rights.handles(i) ? (
               <View style={{ gap: 8 }}>
-                {rights.renews(i) && store.serves('renewInvite') ? (
+                {renews(i) ? (
                   <SoftButton
                     title={t('Gerar outro link')}
                     label={spoken(t('Gerar outro link'), i)}

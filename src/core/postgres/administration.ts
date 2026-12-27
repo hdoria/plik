@@ -20,7 +20,7 @@ import {
   AdministrationRefusal,
   AUDIT_KINDS,
   type AuditEntry,
-  type AuditKind,
+  type AuditedKind,
   grantRefusal,
   type Holder,
   isPermission,
@@ -246,7 +246,7 @@ function changedBetween(before: Map<string, Named>, after: Map<string, Named>, a
   return ids.map((id) => ({ type: after.has(id) ? 'person-changed' : 'person-removed', id }))
 }
 
-export async function audit(c: PoolClient, e: { actor: string; kind: AuditKind; target: string; detail?: Record<string, unknown>; at: number }): Promise<void> {
+export async function audit(c: PoolClient, e: { actor: string; kind: AuditedKind; target: string; detail?: Record<string, unknown>; at: number }): Promise<void> {
   await c.query('INSERT INTO activity (id, at, person_id, kind, target, detail) VALUES ($1, $2, $3, $4, $5, $6)', [randomUUID(), e.at, e.actor, e.kind, e.target, e.detail ? JSON.stringify(e.detail) : null])
 }
 
@@ -534,7 +534,7 @@ export class PostgresAdministration {
     const { before } = page
     if (before !== undefined && (!before || !Number.isSafeInteger(before.at) || typeof before.id !== 'string' || !before.id)) refuse('invalid')
     const limit = Math.min(Math.max(Math.trunc(page.limit ?? AUDIT_PAGE), 1), AUDIT_MAX)
-    const { rows } = await this.pool.query<{ id: string; at: string; person_id: string | null; kind: AuditKind; target: string; detail: string | null }>(
+    const { rows } = await this.pool.query<{ id: string; at: string; person_id: string | null; kind: AuditEntry['kind']; target: string; detail: string | null }>(
       `SELECT id, at, person_id, kind, target, detail FROM activity
        WHERE kind = ANY($1) AND ($2::bigint IS NULL OR (at, id) < ($2, $3::text))
        ORDER BY at DESC, id DESC LIMIT $4`,

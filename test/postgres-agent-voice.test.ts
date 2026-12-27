@@ -38,6 +38,8 @@ import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { answerVoice, isBridgePath } from "../src/server/voice-bridge";
 import { failureNote } from "../src/shared/agents";
+import { LIMITS_OF } from "../src/shared/ai-limit";
+import type { LimitOf } from "../src/shared/ai-limit";
 import type { EnteredCall } from "../src/shared/calls";
 import { L, setLang } from "../src/shared/lang";
 import type { Result } from "../src/shared/rpc";
@@ -105,8 +107,11 @@ const question = (which: string): ReplyOutcome => ({
 });
 
 // What the person hears in place of an answer that never started.
-const note = (reason: Parameters<typeof failureNote>[0]): string =>
-  `${JSON.stringify({ delta: failureNote(reason) })}\n{"done":true}\n`;
+const note = (
+  reason: Parameters<typeof failureNote>[0],
+  limitOf?: LimitOf
+): string =>
+  `${JSON.stringify({ delta: failureNote(reason, undefined, limitOf) })}\n{"done":true}\n`;
 
 const stalls: AgentService["reply"] = async (_request, signal) => {
   await once(signal, "abort");
@@ -165,7 +170,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         installation: { id: "installation-1", name: "Pomar" },
         listening: LISTENING,
         services: {
-          ...aiServices(noService ? undefined : limited(service, pool)),
+          ...aiServices(noService ? undefined : service),
+          ...(noService
+            ? {}
+            : {
+                resolve: async (_db, _choice, [person], agentId) =>
+                  await Promise.resolve(
+                    limited(service, pool, undefined, undefined, {
+                      agent: agentId,
+                      person,
+                    })
+                  ),
+              }),
           spent: async ({ personId, purpose }) => {
             spent.push({ personId, purpose });
             await Promise.resolve();
@@ -320,7 +336,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     afterEach(async () => {
       noService = false;
       await stop();
-      await sql.query("DELETE FROM ai_limit");
+      await sql.query(
+        "DELETE FROM ai_limit; DELETE FROM ai_agent_limits; DELETE FROM ai_agent_months; DELETE FROM ai_person_limits; DELETE FROM ai_person_months"
+      );
       await sql.query("DELETE FROM calls");
       await sql.query("DELETE FROM agent_pause");
     }, 60_000);
@@ -585,6 +603,35 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(failed.text()).resolves.toBe(note("network"));
       expect(asked).toHaveLength(3);
     });
+
+    it.each(LIMITS_OF)(
+      "counts for the %s in the call, and says when that limit has no room",
+      async (of) => {
+        const call = await start();
+        const id = of === "agent" ? agent.id : owner.id;
+        await sql.query(
+          `INSERT INTO ai_${of}_limits (${of}_id, tokens) VALUES ($1, 0)`,
+          [id]
+        );
+        const stopped = await reply(call.id);
+        await expect(stopped.text()).resolves.toBe(note("spending-limit", of));
+        expect(asked).toStrictEqual([]);
+        await sql.query(`DELETE FROM ai_${of}_limits`);
+        model = async () =>
+          await Promise.resolve({
+            cut: false,
+            ok: true,
+            text: "Oi",
+            tokens: 8,
+          });
+        const went = await reply(call.id);
+        await went.text();
+        const { rows } = await sql.query(
+          `SELECT ${of}_id AS id, tokens::int AS tokens FROM ai_${of}_months`
+        );
+        expect(rows).toStrictEqual([{ id, tokens: 8 }]);
+      }
+    );
 
     it("says why the agent can't answer at all, and asks nothing", async () => {
       const call = await start();

@@ -3477,6 +3477,11 @@ p.group-start__title {
 .to-read .btn {
   flex-shrink: 0;
 }
+/* Whole, whatever the name in it: it is all there is to read. */
+.limits-near__what {
+  display: block;
+  overflow-wrap: anywhere;
+}
 .table {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -9126,6 +9131,11 @@ kbd {
 }
 .usage-limit__state.is-danger p {
   color: var(--danger);
+}
+.usage-limit__one {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 .usage-limit__form {
   display: flex;

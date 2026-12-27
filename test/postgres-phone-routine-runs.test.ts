@@ -1,7 +1,6 @@
 // A routine's run on the phone (docs/postgres-routines.md, "A run with nothing new" and "Changed while it runs"): the
 // Android app's own Store and Link, against a real server. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1. On a
 // Mac, also the iPhone app's core, by a test of its own (LiveTests.swift).
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
@@ -18,6 +17,7 @@ import type { AgentService, ReplyOutcome } from "../src/core/ai/service";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import type { Agent, Person, Routine, RoutineInput } from "../src/shared/types";
+import { iphone, isMac } from "./helpers/iphone-core";
 import { latch } from "./helpers/latch";
 import { phoneApp } from "./helpers/phone-app";
 import type { PhoneApp, PhoneStore } from "./helpers/phone-app";
@@ -60,30 +60,6 @@ const findsNews = says(NEWS);
 const findsNothing = says("Nothing new.");
 // What the AI service does with the next request.
 let answer = fails;
-
-const IPHONE = path.join(import.meta.dirname, "../mobile/ios/Core");
-
-// Everything that a test of the iPhone app's core printed, also when it failed.
-const iphone = async (
-  suite: string,
-  settings: Record<string, string>
-): Promise<string> =>
-  // oxlint-disable-next-line promise/avoid-new -- execFile takes a callback, and promisified it hides the output of a failure
-  await new Promise((resolve) => {
-    execFile(
-      "swift",
-      ["test", "--filter", suite],
-      {
-        cwd: IPHONE,
-        env: { ...process.env, ...settings },
-        maxBuffer: 2 ** 24,
-        timeout: 300_000,
-      },
-      (error, stdout, stderr) => {
-        resolve(`${stdout}\n${stderr}\n${error?.message ?? ""}`);
-      }
-    );
-  });
 
 // Whether each request of a routine here is marked, the oldest first.
 const marks = (store: PhoneStore, conversationId: string): boolean[] =>
@@ -330,7 +306,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(marks(d.open(), d.dm)).toStrictEqual([false, true]);
     }, 90_000);
 
-    it.skipIf(process.platform !== "darwin")(
+    it.skipIf(!isMac)(
       "marks the same requests in the iPhone app's core",
       async () => {
         const d = await setup();

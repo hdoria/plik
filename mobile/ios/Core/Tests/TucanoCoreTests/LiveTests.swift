@@ -131,3 +131,64 @@ struct LiveQuietRunTests {
             .map(\.noNews)
     }
 }
+
+/// Invites that ask for a code, on a server that stops sending email while they are open. Only with TUCANO_TEST_NO_CODE, a
+/// folder where this test and test/postgres-phone-own-invites.test.ts, which has the server for it, take turns by files.
+@Suite("Invites on a real server that stopped sending email", .enabled(if: ProcessInfo.processInfo.environment["TUCANO_TEST_NO_CODE"] != nil))
+@MainActor struct LiveNoCodeTests {
+    private let turns = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TUCANO_TEST_NO_CODE"] ?? "")
+
+    /// What the other side wrote, once it is whole.
+    private func told(_ name: String) async throws -> [String: String] {
+        while true {
+            if let data = try? Data(contentsOf: turns.appendingPathComponent(name)) {
+                if data.isEmpty, name == "quiet" { return [:] }
+                if let said = try? JSONDecoder().decode([String: String].self, from: data) { return said }
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    private func reached(_ name: String) throws { try Data().write(to: turns.appendingPathComponent(name)) }
+
+    private func opened(_ link: String?) async throws -> JoinDesk {
+        let pairing = try #require(Pairing.parse(link ?? ""))
+        let desk = JoinDesk(pairing, device: "iPhone", lang: { "pt" })
+        await desk.open()
+        return desk
+    }
+
+    @Test("an invite whose code can't go says so on opening, midway and in the list", .timeLimit(.minutes(2)))
+    func noCode() async throws {
+        let links = try await told("links")
+        let asking = try await opened(links["asking"]), typing = try await opened(links["typing"]), naming = try await opened(links["naming"])
+        #expect([asking.step, typing.step, naming.step] == [.confirm, .confirm, .confirm])
+        await typing.confirm()
+        await naming.confirm()
+        try reached("asked")
+        let codes = try await told("codes")
+        _ = await naming.enter(codes["naming"] ?? "")
+        #expect([asking.step, typing.step, naming.step] == [.confirm, .code, .name])
+        try reached("midway")
+        _ = try await told("quiet")
+
+        await asking.confirm()
+        let typed = await typing.enter(codes["typing"] ?? "")
+        let named = await naming.join("Cora Luz")
+        #expect(typed == nil && named == nil)
+        for desk in [asking, typing, naming] { #expect(desk.step == .noCode && desk.problem == nil) }
+
+        let one = try await opened(links["asking"]), several = try await opened(links["shared"])
+        #expect(one.step == .noCode && !one.several && one.codeTo == nil && one.invited == nil)
+        #expect(several.step == .noCode && several.several && several.invited == nil)
+
+        let owner = try #require(Pairing.parse(links["owner"] ?? ""))
+        let link = Link(origin: owner.origin, token: try #require(owner.token))
+        var events = await link.incoming().makeAsyncIterator()
+        guard case .hello = await events.next() else { Issue.record("no hello"); return }
+        let list = try await link.call("openInvites", as: [OpenInvite].self)
+        let waiting = try #require(list.first { $0.id == links["id"] })
+        #expect(waiting.needsAnother && waiting.marks == [.needsAnother] && waiting.note(renews: true) == .makeAnother)
+        await link.stop()
+    }
+}

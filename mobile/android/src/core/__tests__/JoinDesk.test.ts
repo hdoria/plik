@@ -164,7 +164,6 @@ describe("coming in by a link for several people", () => {
 
   it.each<[Asked, unknown]>([
     [{ status: "bad-email" }, { kind: "bad-email" }],
-    [{ status: "no-email" }, { kind: "no-email" }],
     [{ status: "too-many" }, { kind: "too-many" }],
     [{ status: "unreachable" }, { kind: "no-answer" }],
     [{ status: "moved" }, { kind: "moved" }],
@@ -709,7 +708,6 @@ describe("an invite for one person that asks for the code sent to them", () => {
   });
 
   it.each<[Asked, JoinDesk["problem"]]>([
-    [{ status: "no-email" }, { kind: "no-email" }],
     [{ status: "too-many" }, { kind: "too-many" }],
     [{ status: "unreachable" }, { kind: "no-answer" }],
     [{ status: "moved" }, { kind: "moved" }],
@@ -845,6 +843,192 @@ describe("an invite for one person that asks for the code sent to them", () => {
     desk.close();
     await desk.confirm();
     expect(door.asked).toHaveLength(1);
+  });
+});
+
+describe("an invite that asks for a code no one can send now", () => {
+  const waiting = [
+    ["for several people", new Pairing.InviteInfo("Ana", null, "no-code")],
+    ["for one", new Pairing.InviteInfo("Ana", "Júlia", null, "no-code")],
+  ] as const;
+
+  it.each(waiting)(
+    "says so on opening, and asks for nothing: %s",
+    async (_, info) => {
+      const { after, desk, door } = start();
+      await after(desk.open(), info);
+      expect([
+        desk.step,
+        desk.over,
+        desk.owner,
+        desk.invited,
+        desk.codeTo,
+        desk.problem,
+        desk.busy,
+      ]).toStrictEqual(["no-code", true, "Ana", null, null, null, false]);
+      await desk.confirm();
+      await desk.sendCode("rui@example.com");
+      await desk.resend();
+      await desk.enter("123456");
+      await desk.join("Rui");
+      await desk.joinOne("Rui");
+      desk.change();
+      // Read once: the link opened again is another desk.
+      await desk.open();
+      expect([desk.step, door.asked]).toStrictEqual(["no-code", [["read"]]]);
+    }
+  );
+
+  const midway: [
+    string,
+    Pairing.InviteInfo,
+    JoinDesk["step"],
+    Used | null,
+    (desk: JoinDesk) => Promise<unknown>,
+  ][] = (
+    [
+      ["for several people", several],
+      ["for one", toAddress],
+    ] as const
+  ).flatMap(([whose, info]) => {
+    const ask = (desk: JoinDesk) =>
+      info === several ? desk.sendCode("rui@example.com") : desk.confirm();
+    const before = info === several ? "email" : "confirm";
+    return [
+      [`${whose}, asking for the code`, info, before, null, ask],
+      [
+        `${whose}, with the code`,
+        info,
+        "code",
+        null,
+        (desk: JoinDesk) => desk.enter("123456"),
+      ],
+      [
+        `${whose}, with the name`,
+        info,
+        "name",
+        proved,
+        (desk: JoinDesk) => desk.join("Rui"),
+      ],
+    ];
+  });
+
+  /** Opened, and taken as far as this step. */
+  const upTo = async (
+    info: Pairing.InviteInfo,
+    step: JoinDesk["step"],
+    used: Used | null
+  ) => {
+    const here = start();
+    const { after, desk } = here;
+    await after(desk.open(), info);
+    if (step === "code" || step === "name") {
+      await after(
+        info === several ? desk.sendCode("rui@example.com") : desk.confirm(),
+        sent()
+      );
+    }
+    if (used !== null) {
+      await after(desk.enter("123456"), used);
+    }
+    expect(desk.step).toBe(step);
+    return here;
+  };
+
+  it.each(midway)(
+    "says the same when it is found out midway: %s",
+    async (_, info, step, used, go) => {
+      const { after, desk, door } = await upTo(info, step, used);
+      await after(go(desk), { status: "no-email" });
+      expect([
+        desk.step,
+        desk.over,
+        desk.problem,
+        desk.invited,
+        desk.busy,
+      ]).toStrictEqual(["no-code", true, null, null, false]);
+      const asked = door.asked.length;
+      await go(desk);
+      desk.change();
+      expect([desk.step, door.asked.length]).toStrictEqual(["no-code", asked]);
+    }
+  );
+
+  it.each(midway)(
+    "is not what a lost answer says: %s",
+    async (_, info, step, used, go) => {
+      const { after, desk } = await upTo(info, step, used);
+      await after(go(desk), { status: "unreachable" });
+      expect([desk.step, desk.problem]).toStrictEqual([
+        step,
+        { kind: "no-answer" },
+      ]);
+    }
+  );
+
+  it("says it for another code too", async () => {
+    const { after, clock, desk } = await atCode();
+    clock.now += 30_000;
+    await after(desk.resend(), { status: "no-email" });
+    expect([desk.step, desk.problem]).toStrictEqual(["no-code", null]);
+  });
+
+  // They may have joined: another invite isn't what they need.
+  it("doesn't send away someone whose yes was lost", async () => {
+    const { after, desk } = await atName();
+    await after(desk.join("Rui"), { status: "unreachable" });
+    await after(desk.join("Rui"), { status: "no-email" });
+    expect([desk.step, desk.problem]).toStrictEqual([
+      "name",
+      { kind: "no-email" },
+    ]);
+    // The doubt is still there: a no may be of the yes that went through.
+    await after(desk.join("Rui"), { status: "refused", why: "It is over." });
+    expect([desk.step, desk.problem]).toStrictEqual([
+      "email",
+      { kind: "maybe-in" },
+    ]);
+    await after(desk.sendCode("rui@example.com"), { status: "no-email" });
+    expect([desk.step, desk.problem]).toStrictEqual([
+      "email",
+      { kind: "no-email" },
+    ]);
+    await after(desk.sendCode("rui@example.com"), sent(OTHER));
+    await after(desk.enter("123456"), { status: "no-email" });
+    expect([desk.step, desk.problem]).toStrictEqual([
+      "code",
+      { kind: "no-email" },
+    ]);
+  });
+
+  it("is not one that is over, nor one that goes on", async () => {
+    const steps: unknown[] = [];
+    for (const info of [
+      several,
+      toAddress,
+      forOne,
+      new Pairing.InviteInfo("Ana", null, "stopped"),
+      new Pairing.InviteInfo("Ana", null, null, "stopped"),
+    ]) {
+      const { after, desk } = start();
+      steps.push([desk.step, desk.over]);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one desk at a time
+      await after(desk.open(), info);
+      steps.push([desk.step, desk.over]);
+    }
+    const reading = ["reading", false];
+    expect(steps).toStrictEqual([
+      reading,
+      ["email", false],
+      reading,
+      ["confirm", false],
+      reading,
+      ["one", false],
+      reading,
+      ["stopped", true],
+      reading,
+      ["stopped", true],
+    ]);
   });
 });
 

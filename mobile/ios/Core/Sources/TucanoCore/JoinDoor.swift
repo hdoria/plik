@@ -15,7 +15,7 @@ enum Used: Equatable, Sendable {
     case inside(key: String)
     case join(flow: String, Pairing.Invited)
     case wrong(left: Int)
-    case closed, gone, moved, tooMany, unreachable
+    case closed, gone, moved, noEmail, tooMany, unreachable
 }
 
 enum Joined: Equatable, Sendable {
@@ -23,7 +23,7 @@ enum Joined: Equatable, Sendable {
     case changed(flow: String, Pairing.Invited)
     /// In the server's words: a name it doesn't take, or an invite that is gone.
     case refused(String)
-    case moved, tooMany, unreachable
+    case moved, noEmail, tooMany, unreachable
 }
 
 /// The server, as the desk of an invite asks it.
@@ -87,6 +87,7 @@ enum Joined: Equatable, Sendable {
         case "code": return .wrong(left: Int(Self.number("left", in: answer) ?? 0))
         case "invite": return .closed
         case "gone": return .gone
+        case "no-email": return .noEmail
         default: return Pairing.moved(answer) ? .moved : .unreachable
         }
     }
@@ -98,6 +99,7 @@ enum Joined: Equatable, Sendable {
         let error = Self.text("error", in: answer)
         if error == "changed", let next = Self.flow(in: answer), let invited = Self.invited(in: answer) { return .changed(flow: next, invited) }
         if error == "join", let why = Self.text("message", in: answer) { return .refused(why) }
+        if error == "no-email" { return .noEmail }
         return Pairing.moved(answer) ? .moved : .unreachable
     }
 

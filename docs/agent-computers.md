@@ -77,7 +77,7 @@ A person also needs the permission to use the agents' computer (`use_computers`)
 
 The link calls the server, so nothing has to reach the runner's machine. It uses `https`. It accepts `http` only for a name inside your network, such as `http://server:7337`, and it never follows a redirect. One link uses a key at a time: a second one with the same key waits. A server takes up to five runners.
 
-If the server is behind a proxy, let requests to `/runner/` take 60 seconds and carry 33 MB. Caddy already does. In nginx, set `proxy_read_timeout` and `client_max_body_size`.
+If the server is behind a proxy, let requests to `/runner/` take 60 seconds and carry 33 MB. Caddy already does. In nginx, set `proxy_read_timeout` and `client_max_body_size`. [Live lines](#live-lines), which nothing uses yet, are WebSockets at `/runner/live`: Caddy lets them through, and nginx needs `proxy_http_version 1.1` and the `Upgrade` and `Connection` headers there.
 
 To see what the link says, run `docker compose --file deploy/runner.yaml logs link`. It never writes the key, a command or a file there.
 
@@ -274,6 +274,35 @@ A link from an earlier version doesn't say it. It works as it did, but a step lo
 
 A [restored copy](postgres-restore.md#connecting-the-agents-computer-again) has no runner, and no agent has access.
 
+## Live lines
+
+A step is a question with one answer. What goes on by itself, as the screen of [an agent's desktop](adr/0021-area-de-trabalho-dos-agentes.md) will, needs a line that stays open, with bytes both ways. The server asks for one with the step `attach`, and gets a stream.
+
+> Nothing uses one yet. No box of today has anything to have a line to, and each says so (`missing`).
+
+1. The server gives the link the step, with the environment and the name of what it wants a line to: lowercase letters, digits and hyphens, up to 32.
+2. The link asks the box. When the box says yes, its connection is the line from then on. When it says no, the link answers the step as it does any other.
+3. The link calls `GET /runner/live?job=<step>` at the server, as a WebSocket, with its key in the `Authorization` header. The server checks the key, and that it gave that very step to that very link and nobody took it yet. Only then does the connection become one. It has 30 seconds, and works once.
+
+What the two sides may count on:
+
+- **Bytes, in order, and nothing else.** Neither the link nor the server reads them, and no log has them. Where one image ends and the next begins is for who writes them to say.
+- **Whoever doesn't read holds back whoever writes.** About 1 MB may wait to be read in each direction, besides what the machines' own sockets hold. A line that is full doesn't hold back another, so what must arrive at once has a line of its own.
+- **An end and a cut are different.** When a side ends the line, all it wrote before arrives, however slow the line or whoever reads, and the other sees an end. The line is then over for both: what the other was still sending is lost. When the line breaks, it closes with no end. It never fails with an error, and says nothing of why.
+- **It ends with the server.** When the server stops, or dies, the line closes at once on both sides. The environment ends when the link hears from a server that knows nothing of it, or after 60 seconds with none. A machine that disappears without closing its connections is noticed in up to a minute.
+- **A cut takes nothing back.** What had already left may still reach the box, even once another line is open there. So whatever must not act late has to say so itself: each click and key of the box `desk` will carry the number of the turn it belongs to, and the box refuses one of a turn that is over.
+- **It never comes back by itself.** Whoever still wants it asks for another. That goes through the checks again.
+- **It is cut with the environment:** when the computer closes, when its time is over, when the runner's key is taken away, and when [someone may no longer use it](#who-may-use-it), which is checked every 5 seconds also with no step under way.
+- **A line that can't be had leaves the environment as it was,** unless the runner is away or the environment is gone.
+
+| Limit | Value |
+| --- | --- |
+| Lines to one environment | 8. The next is refused as `crowded` |
+| Bytes in one message of the WebSocket | 64 KB. A longer one closes the line. Nothing is compressed |
+| Time with nothing heard from the other side | 45 seconds. Each says every 15 that it is there |
+
+A link from an earlier version doesn't know the step. Build the images again from the server's version before anything uses it.
+
 ## Remove it
 
 **Remove** on the page ends the key and what is running there. Then stop the program on its machine:
@@ -312,7 +341,7 @@ Don't change `security_opt` to a seccomp profile that allows more than Docker's 
 
 ## The proof
 
-`test/runner-docker.test.ts` builds the images, starts the published Compose file and tries, from inside a box, to reach another container, the internet and the metadata address, with and without a way out, to become another user, to stop the box, and to use up its memory, processes and disk. It does the same from inside a way out, ends one in the middle of a download, swaps what is in its folder, and fills one with programs that refuse to end before the next environment. It also clones with git, from a place it may not reach, past the disk and past the limit of bytes. It runs in CI on two kernels. To run it here:
+`test/runner-docker.test.ts` builds the images, starts the published Compose file and tries, from inside a box, to reach another container, the internet and the metadata address, with and without a way out, to become another user, to stop the box, and to use up its memory, processes and disk. It does the same from inside a way out, ends one in the middle of a download, swaps what is in its folder, and fills one with programs that refuse to end before the next environment. It also fills live lines that nobody reads, from a box made for it, and kills the link in the middle. It clones with git too, from a place it may not reach, past the disk and past the limit of bytes. It runs in CI on two kernels. To run it here:
 
 ```sh
 RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
@@ -323,8 +352,9 @@ RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 | File | What it does |
 | --- | --- |
 | `src/runner/box.ts` | Holds a box and runs what the link asks, as another user |
-| `src/runner/boxes.ts` | The link's side: `open`, `run`, `put`, `get`, `out`, `close` |
+| `src/runner/boxes.ts` | The link's side: `open`, `run`, `put`, `get`, `out`, `attach`, `close` |
 | `src/runner/serve.ts` | The link's side with the server |
+| `src/runner/live.ts`, `live-dial.ts` | A live line, and how the link calls the server with one |
 | `src/runner/way-out.ts` | The link's side of the network: asks the server, counts and sets the pace |
 | `src/runner/kept.ts` | The addresses refused besides the private ones |
 | `src/runner/outs.ts`, `out-protocol.ts` | How the link calls a way out, and what the two may say |
@@ -342,10 +372,11 @@ On the server:
 | File | What it does |
 | --- | --- |
 | `src/server/runner-door.ts` | Answers the link, at `/runner/` |
+| `src/server/runner-live.ts` | Takes the link's calls with a live line, at `/runner/live` |
 | `src/core/runners/` | What each runner is doing, in memory |
 | `src/core/postgres/computers.ts`, `open-computer.ts` | Who may do what, and a computer open for an agent |
 | `src/shared/agent-computer-tools.ts` | The tool the model calls, and where the files go |
 | `src/shared/tool-approvals.ts`, `src/core/postgres/tool-approvals.ts` | The request for the internet, and what the person decides |
 | `src/core/postgres/computer-use.ts` | The computer of one answer: when it opens, what the model is told, when it closes |
 
-`test/runner-way-out.test.ts` has the two sides of the network with sites of the machine itself, and `test/runner-outs.test.ts` a way out that keeps to no rule, and what ends it. `test/runner-ending.test.ts` has how it tells what is left. `test/runner-line.test.ts` has the real link and the server's door talk to each other. `test/postgres-computers.test.ts` adds the database, and `test/postgres-computer-use.test.ts` an agent that answers.
+`test/runner-way-out.test.ts` has the two sides of the network with sites of the machine itself, and `test/runner-outs.test.ts` a way out that keeps to no rule, and what ends it. `test/runner-ending.test.ts` has how it tells what is left. `test/runner-line.test.ts` has the real link and the server's door talk to each other, and `test/runner-live.test.ts` the live lines. `test/postgres-computers.test.ts` adds the database, and `test/postgres-computer-use.test.ts` an agent that answers.

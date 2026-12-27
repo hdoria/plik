@@ -4,6 +4,7 @@ import type { PoolClient } from 'pg'
 import { AdministrationRefusal } from '../../shared/administration'
 import { L } from '../../shared/lang'
 import { freeHolds } from './browser-holds'
+import { forgetLimitOf } from './ai-limit'
 import { forgetCompanyAccount } from './company-accounts'
 import { drizzleOn } from './drizzle'
 import { forgetEmailOf } from './person-emails'
@@ -95,4 +96,6 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await db.delete(documentFolderAccess).where(eq(documentFolderAccess.personId, id))
   await db.delete(documentVersions).where(eq(documentVersions.privateTo, id))
   await db.delete(documentEvents).where(eq(documentEvents.privateTo, id))
+  // Last: every call to an AI service waits for the installation's month.
+  await forgetLimitOf(db, id)
 }

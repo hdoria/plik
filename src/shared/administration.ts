@@ -252,15 +252,21 @@ export interface RoutineActivity {
   kind: 'routine.created' | 'routine.updated' | 'routine.removed'
   detail: { scope: 'me' | 'channel' }
 }
+// The month's AI limit of an agent or a person, kept out of AUDIT_KINDS too: how much someone may use is for whoever runs
+// the installation, and not for everyone who manages members.
+export const LIMIT_KINDS = ['ai.agent_limit', 'person.ai_limit'] as const
+// What the audit writes, whoever may read it.
+export type AuditedKind = AuditKind | (typeof LIMIT_KINDS)[number]
 export const ACTIVITY_KINDS = [
   ...AUDIT_KINDS,
+  ...LIMIT_KINDS,
   'document.folder_access',
   'document.to_personal',
   'document.deleted',
   'routine.created',
   'routine.updated',
   'routine.removed'
-] as const satisfies readonly (AuditKind | DocumentActivity['kind'] | RoutineActivity['kind'])[]
+] as const satisfies readonly (AuditKind | DocumentActivity['kind'] | RoutineActivity['kind'] | (typeof LIMIT_KINDS)[number])[]
 
 // Who did what to whom, and when: ids, roles and permissions, never names, codes or what anyone wrote.
 export interface AuditEntry {

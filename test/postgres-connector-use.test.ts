@@ -2329,6 +2329,72 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent.join("\n")).not.toContain(UNSEEN);
     }, 60_000);
 
+    it("writes a run's file from what the service said, and says there only of one that is out of reach", async () => {
+      const [tracker, vault] = [await service(), await service()];
+      tracker.answers[READ.name] = () => text("Two pears are open");
+      const s = await server();
+      const connected = {
+        Tracker: await connects(s, tracker),
+        Vault: await connects(s, vault, "Vault"),
+      };
+      const d = await desk(s, { connected });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      const file = calling("make_file", {
+        format: "xlsx",
+        message: "The open ones",
+        name: "Issues",
+      });
+      const files = async (): Promise<number> => {
+        const { rows } = await sql.query(
+          "SELECT a.id FROM message_attachments a JOIN messages m ON m.id = a.message_id WHERE m.conversation_id = $1",
+          [d.dm.id]
+        );
+        return rows.length;
+      };
+      const steps = [read(), file, say("issue\npear")];
+      await expect(run(steps)).resolves.toMatchObject({
+        reason: null,
+        status: "done",
+        text: "The open ones",
+      });
+      await expect(files()).resolves.toBe(1);
+      // Writing it, the agent is offered no service. None of them is out of its reach for that.
+      expect(s.sent).toHaveLength(3);
+      expect(s.sent[2]).toContain("Two pears are open");
+      expect(s.sent.join("\n")).not.toContain(UNSEEN);
+
+      await mark(connected.Vault, "signin");
+      await expect(run(steps)).resolves.toMatchObject({ status: "done" });
+      for (const sent of s.sent) {
+        expect(sent).toContain(UNSEEN);
+      }
+      await expect(files()).resolves.toBe(2);
+
+      // The one it read is taken from the agent while it writes: neither the message nor the file.
+      await expect(
+        run([
+          read(),
+          file,
+          async () => {
+            await s.connectors.setAccess(owner, {
+              agentId: d.agent.id,
+              id: connected.Tracker,
+              level: "none",
+            });
+            return { text: "issue\npear" };
+          },
+        ])
+      ).resolves.toMatchObject({
+        reason: "revoked",
+        status: "refused",
+        text: null,
+      });
+      await expect(files()).resolves.toBe(2);
+    }, 60_000);
+
     it("says so in every run after the one that found the sign-in gone", async () => {
       const fake = await service({ auth: { token: TOKEN } });
       const s = await server();

@@ -8,6 +8,7 @@ import type { Inbox } from '../../shared/types'
 import { NOTICE_MS, nextDeadline } from '../../shared/inbox-expiry'
 import { permissionsIn, shareAdministration } from './administration'
 import { ownerIdIn, presentPerson } from './agents'
+import { limitsForYou } from './ai-limit-warnings'
 import type { PostgresDocuments } from './documents'
 import { drizzleOn } from './drizzle'
 import { noticesFor } from './notices-to-read'
@@ -54,6 +55,7 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
       inbox.joined = joined.map(({ personId, at }) => ({ personId, at: at! }))
     }
     Object.assign(inbox, await noticesFor(c, me))
+    Object.assign(inbox, await limitsForYou(c, { admin, id }, now))
     const ids = [...questions, ...proposals].map((q) => q.replyId)
     if (!ids.length) return { inbox, admin }
 

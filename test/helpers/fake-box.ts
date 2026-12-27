@@ -54,6 +54,34 @@ const said = (stdout: string): Ran => ({
   timedOut: false,
 });
 
+// The two ends of a connection, the first one not read yet.
+const pair = async (): Promise<[Socket, Socket]> => {
+  let line: Socket | undefined;
+  const server = createServer(
+    { allowHalfOpen: true, pauseOnConnect: true },
+    (one) => {
+      line = one;
+    }
+  );
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const at = server.address();
+  if (at === null || typeof at === "string") {
+    throw new Error("No port");
+  }
+  const other = connect({
+    allowHalfOpen: true,
+    host: "127.0.0.1",
+    port: at.port,
+  });
+  await once(server, "connection");
+  server.close();
+  if (line === undefined) {
+    throw new Error("Nobody called");
+  }
+  return [line, other];
+};
+
 export class FakeBox implements AnyBox {
   readonly kind = "code";
   readonly name: string;
@@ -163,36 +191,31 @@ export class FakeBox implements AnyBox {
     });
   }
 
+  // The other end of each line to it, by what it goes to.
+  readonly attached = new Map<string, Socket>();
+
+  async attach(env: string, to: string): Promise<Socket> {
+    this.mine(env);
+    if (to === "nothing") {
+      throw new BoxError("missing");
+    }
+    const [link, here] = await pair();
+    this.mine(env);
+    here.on("error", () => {
+      // It closes, and a test sees that.
+    });
+    this.attached.set(to, here);
+    return link;
+  }
+
   // A call of the code's: what it says reaches the link as from a real box.
   async calls(): Promise<Socket> {
-    let line: Socket | undefined;
-    const server = createServer(
-      { allowHalfOpen: true, pauseOnConnect: true },
-      (one) => {
-        line = one;
-      }
-    );
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const at = server.address();
-    if (at === null || typeof at === "string") {
-      throw new Error("No port");
-    }
-    const code = connect({
-      allowHalfOpen: true,
-      host: "127.0.0.1",
-      port: at.port,
-    });
-    await once(server, "connection");
-    server.close();
+    const [line, code] = await pair();
     let taken = this.lines.shift();
     while (taken === undefined) {
       // oxlint-disable-next-line no-await-in-loop -- until the link asks again
       await setTimeout(20);
       taken = this.lines.shift();
-    }
-    if (line === undefined) {
-      throw new Error("Nobody called");
     }
     taken(line);
     return code;

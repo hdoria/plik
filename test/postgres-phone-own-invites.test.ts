@@ -1,10 +1,14 @@
 // One person's invite where the server sends email (docs/adr/0013), as the
 // Android app does it: the owner makes it with the app's own Store, and the
 // person comes in by its link with the desk of an invite, against the built
-// server and a real PostgreSQL. The iPhone's desk asks for the same. An SMTP
+// server and a real PostgreSQL. The iPhone's desk asks for the same: on a Mac, a
+// test of its own (LiveTests.swift) opens invites whose code can't go. An SMTP
 // server on 127.0.0.1 takes the codes. Needs `npm run build` and Docker: runs
 // only with POSTGRES_PROOF=1.
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -14,9 +18,11 @@ import type { BuiltServer } from "./helpers/built-server";
 import { fakeSmtp } from "./helpers/fake-smtp";
 import type { FakeSmtp } from "./helpers/fake-smtp";
 import { withoutFirstSetup } from "./helpers/first-setup";
+import { iphone, isMac } from "./helpers/iphone-core";
 import { phoneApp } from "./helpers/phone-app";
 import type {
   PhoneApp,
+  PhoneInvite,
   PhoneJoinDesk,
   PhoneJoinDoor,
   PhoneStore,
@@ -44,6 +50,7 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
   let server: BuiltServer;
   let smtp: FakeSmtp;
   let ana: PhoneStore;
+  let anasKey = "";
   let count = 0;
   // What must never be in the log: the invites' codes, and who they were for.
   const secrets: string[] = [];
@@ -85,6 +92,20 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
     return { code: made.code, email, id: made.id };
   };
 
+  /** The link for several people: there is one at a time. */
+  let several: Made | undefined;
+  const forSeveral = async (): Promise<Made> => {
+    if (several === undefined) {
+      const made = await ana.request("createSharedInvite", {});
+      if (!isMade(made)) {
+        throw new Error("the server gave no link");
+      }
+      secrets.push(made.code);
+      several = { ...made, email: "" };
+    }
+    return several;
+  };
+
   const opened = async (
     { code }: Made,
     through: (door: PhoneJoinDoor) => PhoneJoinDoor = (door) => door
@@ -123,6 +144,18 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
       await desk.confirm();
     });
 
+  /** What happens while the server sends no email. */
+  const withoutEmail = async (what: () => Promise<void>): Promise<void> => {
+    await server.stop();
+    await server.start({ TUCANO_URL: "https://popos.example.com/" });
+    try {
+      await what();
+    } finally {
+      await server.stop();
+      await server.start(settings());
+    }
+  };
+
   const members = async (): Promise<{ email: string; name: string }[]> => {
     const { rows } = await server.admin.query<{ email: string; name: string }>(
       `SELECT p.name, e.email FROM people p JOIN person_emails e ON e.person_id = p.id
@@ -145,7 +178,8 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
       rows[0]?.id ?? "",
       "phone"
     );
-    ana = await phone(key?.key ?? "");
+    anasKey = key?.key ?? "";
+    ana = await phone(anasKey);
   }, 300_000);
 
   afterAll(async () => {
@@ -260,6 +294,195 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
     LATE
   );
 
+  it(
+    "says on opening that no code can go once the server stops sending email, and asks for it once it sends again",
+    async () => {
+      const made = await invited("Duda Reis");
+      const many = await forSeveral();
+      await withoutEmail(async () => {
+        for (const [one, isLink] of [
+          [made, false],
+          [many, true],
+        ] as const) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after another
+          const desk = await opened(one);
+          expect(desk).toMatchObject({
+            codeTo: null,
+            invited: null,
+            problem: null,
+            several: isLink,
+            step: "no-code",
+          });
+        }
+      });
+      const desk = await opened(made);
+      const code = await confirmed(desk, made);
+      await expect(desk.enter(code)).resolves.toBeNull();
+      const came = await desk.join("Duda Reis");
+      expect(came?.joined).toBeTruthy();
+      // Opened again once it was used, it says so before any name.
+      const again = await opened(made);
+      expect([again.step, again.several]).toStrictEqual(["stopped", false]);
+      const link = await opened(many);
+      expect(link.step).toBe("email");
+    },
+    LATE
+  );
+
+  it(
+    "says the same when the server stops midway, at the code's request, at the code and at the name",
+    async () => {
+      const [asking, typing, naming] = [
+        await invited("Ivo Sá"),
+        await invited("Lia Sá"),
+        await invited("Noa Sá"),
+      ];
+      const atRequest = await opened(asking);
+      const atCode = await opened(typing);
+      const code = await confirmed(atCode, typing);
+      const atName = await opened(naming);
+      await atName.enter(await confirmed(atName, naming));
+      expect([atRequest.step, atCode.step, atName.step]).toStrictEqual([
+        "confirm",
+        "code",
+        "name",
+      ]);
+      const before = await members();
+      await withoutEmail(async () => {
+        await atRequest.confirm();
+        await expect(atCode.enter(code)).resolves.toBeNull();
+        await expect(atName.join("Noa Sá")).resolves.toBeNull();
+      });
+      for (const desk of [atRequest, atCode, atName]) {
+        expect([desk.step, desk.problem]).toStrictEqual(["no-code", null]);
+      }
+      await expect(members()).resolves.toStrictEqual(before);
+      // It spent nothing: the link opened again goes on.
+      const again = await opened(naming);
+      await again.enter(await confirmed(again, naming));
+      const came = await again.join("Noa Sá");
+      expect(came?.joined).toBeTruthy();
+    },
+    LATE
+  );
+
+  it(
+    "is marked in the list while its code can't go, and another link takes its place",
+    async () => {
+      const made = await invited("Tom Vaz");
+      const desk = new app.InviteDesk(ana, server.url);
+      const listed = async (id: string): Promise<PhoneInvite | undefined> => {
+        await vi.waitFor(async () => {
+          await desk.read();
+          expect(desk.lost).toBeFalsy();
+        }, SOON);
+        return desk.list?.find((one) => one.id === id);
+      };
+      const before = await listed(made.id);
+      expect([before?.needsAnother, before?.marks]).toStrictEqual([false, []]);
+      await withoutEmail(async () => {
+        const waiting = await listed(made.id);
+        expect(waiting?.marks).toStrictEqual(["needs-another"]);
+        expect([waiting?.note(true), waiting?.note(false)]).toStrictEqual([
+          "make-another",
+          "needs-another",
+        ]);
+        if (waiting) {
+          await desk.renew(waiting);
+        }
+        const code =
+          new URL(desk.link?.link ?? "").searchParams.get("invite") ?? "";
+        expect(code !== "" && code !== made.code).toBeTruthy();
+        secrets.push(code);
+        await expect(listed(made.id)).resolves.toBeUndefined();
+        const another = desk.list?.find(({ name }) => name === "Tom Vaz");
+        expect(another?.marks).toStrictEqual([]);
+        // The new one asks for no code, so it goes on without email.
+        const theirs = await opened({ ...made, code });
+        expect(theirs.step).toBe("one");
+        const came = await theirs.joinOne("Tom Vaz");
+        expect(came?.joined).toBeTruthy();
+      });
+    },
+    LATE
+  );
+
+  // The two take turns by files: the phone says how far it is, and the server
+  // stops sending email in between.
+  it.skipIf(!isMac)(
+    "says the same in the iPhone app's core: on opening, midway and in the list",
+    async () => {
+      const [asking, typing, naming] = [
+        await invited("Ada Luz"),
+        await invited("Bento Luz"),
+        await invited("Cora Luz"),
+      ];
+      const shared = await forSeveral();
+      const turns = mkdtempSync(path.join(tmpdir(), "iphone-no-code-"));
+      const tell = (name: string, text: string): void => {
+        writeFileSync(path.join(turns, name), text, { flush: true });
+      };
+      const reached = async (name: string): Promise<void> => {
+        await vi.waitFor(
+          () => {
+            expect(existsSync(path.join(turns, name))).toBeTruthy();
+          },
+          { interval: 50, timeout: 240_000 }
+        );
+      };
+      const before = await members();
+      try {
+        tell(
+          "links",
+          JSON.stringify({
+            asking: `${server.url}/?invite=${asking.code}`,
+            id: asking.id,
+            naming: `${server.url}/?invite=${naming.code}`,
+            owner: `${server.url}/?token=${anasKey}`,
+            shared: `${server.url}/?invite=${shared.code}`,
+            typing: `${server.url}/?invite=${typing.code}`,
+          })
+        );
+        const running = iphone("LiveNoCodeTests", {
+          TUCANO_TEST_NO_CODE: turns,
+        });
+        const turn = async (): Promise<void> => {
+          await reached("asked");
+          await vi.waitFor(() => {
+            expect(codesTo(typing.email)).toHaveLength(1);
+            expect(codesTo(naming.email)).toHaveLength(1);
+          }, SOON);
+          tell(
+            "codes",
+            JSON.stringify({
+              naming: codesTo(naming.email)[0],
+              typing: codesTo(typing.email)[0],
+            })
+          );
+          await reached("midway");
+          await withoutEmail(async () => {
+            tell("quiet", "");
+            await running;
+          });
+        };
+        // A test that ended before its turn says why below.
+        await Promise.race([turn(), running]);
+        let said = await running;
+        for (const secret of [...secrets, anasKey]) {
+          said = said.replaceAll(secret, "[secret]");
+        }
+        // A filter that finds no test, or one that is skipped, ends well too.
+        expect(said).toContain(
+          'Test "an invite whose code can\'t go says so on opening, midway and in the list" passed'
+        );
+      } finally {
+        rmSync(turns, { force: true, recursive: true });
+      }
+      await expect(members()).resolves.toStrictEqual(before);
+    },
+    330_000
+  );
+
   it("left no invite, address or code in what the server printed", () => {
     const printed = server.log();
     expect(secrets.length).toBeGreaterThan(0);
@@ -272,33 +495,4 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
       expect(printed).not.toMatch(new RegExp(`\\b${code}\\b`, "u"));
     }
   });
-
-  it(
-    "says that no code can go on a server that stopped sending email, and goes on once it does",
-    async () => {
-      const made = await invited("Duda Reis");
-      await server.stop();
-      await server.start({ TUCANO_URL: "https://popos.example.com/" });
-      const desk = await opened(made);
-      expect(desk).toMatchObject({
-        codeTo: "p•••@example.com",
-        step: "confirm",
-      });
-      await desk.confirm();
-      expect([desk.step, desk.problem]).toStrictEqual([
-        "confirm",
-        { kind: "no-email" },
-      ]);
-      await server.stop();
-      await server.start(settings());
-      const code = await confirmed(desk, made);
-      await expect(desk.enter(code)).resolves.toBeNull();
-      const came = await desk.join("Duda Reis");
-      expect(came?.joined).toBeTruthy();
-      // Opened again once it was used, it says so before any name.
-      const again = await opened(made);
-      expect([again.step, again.several]).toStrictEqual(["stopped", false]);
-    },
-    LATE
-  );
 });
