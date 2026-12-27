@@ -310,8 +310,9 @@ export class PostgresChannels {
 
 // createChannel's whole rule, in the caller's transaction (`c`, from `transaction`): what it locks and checks, the
 // channel and its people written, and the events to announce once that transaction committed. An approved proposal
-// (tool-approvals.ts) makes its channel through this, in the decision's own transaction.
-export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { name: string; label?: string; topic?: string; threads?: boolean; people?: string[]; agentIds?: string[] }, now: number): Promise<{ id: string; events: ChatDelivery[] }> {
+// (tool-approvals.ts) makes its channel through this, in the decision's own transaction, and an import (agent-transfer-team.ts)
+// makes each of its own. `answers`: who answers a message that mentions no one, but for a lead, which needs an agent there.
+export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { name: string; label?: string; topic?: string; threads?: boolean; people?: string[]; agentIds?: string[]; answers?: 'mention' | 'auto' }, now: number): Promise<{ id: string; events: ChatDelivery[] }> {
   const typed = p.label?.trim()
   const explicit = channelName(p.name)
   const asked = explicit || channelName(typed ?? '')
@@ -331,7 +332,7 @@ export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { n
     const active = new Set((await releasedAgents(c)).map((a) => a.id))
     agentIds = [...new Set(p.agentIds)].filter((a) => active.has(a) && seesAgent(at.person, [], a))
   }
-  await drizzleOn(c).insert(conversations).values({ id, kind: 'channel', name, agentIds, label: typed || null, topic: p.topic?.trim() || null, threads: !!p.threads, closed: !!people, createdBy: at.person.id, createdAt: now })
+  await drizzleOn(c).insert(conversations).values({ id, kind: 'channel', name, agentIds, label: typed || null, topic: p.topic?.trim() || null, threads: !!p.threads, answers: p.answers ?? null, closed: !!people, createdBy: at.person.id, createdAt: now })
   if (people) await join(c, id, people, now)
   // As grantOwnChannel on SQLite, open or closed: someone who sees only the channels picked for them keeps the one
   // they made if it opens later. An administrator's selection waits, with no effect, for the day they are a member

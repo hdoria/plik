@@ -1,8 +1,9 @@
 // Agents and their skills, out of an installation in a file and into another
 // (docs/agent-transfer.md). Both take managing agents. What comes in is as if
 // someone had typed it here: the agents in test, answering through this
-// installation's default AI, with no wiki, folder, connection, channel or
-// routine, and their skills for them alone.
+// installation's default AI, with no wiki, folder, connection or channel, and
+// their skills for them alone. Their routines and channels go and come only for
+// whoever asks for them (agent-transfer-team.ts).
 import { randomUUID } from "node:crypto";
 
 import { and, arrayOverlaps, eq, inArray, isNull, or, sql } from "drizzle-orm";
@@ -28,8 +29,18 @@ import {
   writeAgentFile,
 } from "./agent-transfer-format";
 import type { AgentsRead, FileAgent, FileSkill } from "./agent-transfer-format";
+import {
+  bringTeam,
+  NO_TEAM,
+  plannedTeam,
+  shownTeam,
+  teamLeftOf,
+  teamOf,
+} from "./agent-transfer-team";
+import type { AgentTeam } from "./agent-transfer-team";
 import { presentPerson } from "./agents";
 import type { PostgresAgents } from "./agents";
+import { CHANNEL_NAMES_LOCK } from "./channels";
 import type { ChatDelivery } from "./chat";
 import { drizzleOn } from "./drizzle";
 import { madeBefore, recordMade } from "./made-once";
@@ -49,6 +60,29 @@ interface Plan {
   agents: Entering<FileAgent>[];
   left: AgentFileLeft[];
   skills: Entering<FileSkill>[];
+  team: AgentTeam;
+}
+
+// `whole`: whoever asks shows the routines and the channels, so they may come.
+// `settled`: this is the import, which holds the locks, and not a preview.
+interface Asking {
+  settled: boolean;
+  whole: boolean;
+}
+
+// Whether the file takes the channels and the routines.
+interface Along {
+  channels: boolean;
+  routines: boolean;
+}
+const NEITHER: Along = { channels: false, routines: false };
+
+// What is told once an import committed: the conversations it made, each through
+// its own queue, that this person has other routines, and that skills changed.
+interface AgentTransferNews {
+  announce: (out: ChatDelivery[], conversationId: string) => void;
+  routinesChanged: (personId: string) => void;
+  skillsChanged: () => void;
 }
 
 async function manager(c: PoolClient, actorId: string): Promise<Person> {
@@ -92,12 +126,14 @@ const firstFree = <T>(
   return made;
 };
 
-// The file as it would come in now. Under the name and skills locks what it says
-// holds until the commit; without them it is what a preview can tell.
+// The file as it would come in now. Under the locks on the names of agents,
+// skills and channels what it says holds until the commit; without them it is what
+// a preview can tell.
 async function planned(
   c: PoolClient,
   actor: Person,
-  file: AgentsRead
+  file: AgentsRead,
+  { settled, whole }: Asking
 ): Promise<Plan> {
   const db = drizzleOn(c);
   const names = await peopleNames(c);
@@ -134,14 +170,19 @@ async function planned(
       ...(made.name === agent.name ? {} : { was: agent.name }),
     };
   });
+  const team = whole ? await plannedTeam(c, actor, file, settled) : NO_TEAM;
+  const left = file.left.filter(
+    (what) => !whole || (what !== "routines" && what !== "channels")
+  );
   // Only an owner or an admin adds to the library (skills.ts).
   if (!isAdmin(actor) && file.skills.length > 0) {
     return {
       agents: entering,
       left: AGENT_FILE_LEFT.filter(
-        (what) => what === "skills" || file.left.includes(what)
+        (what) => what === "skills" || left.includes(what)
       ),
       skills: [],
+      team,
     };
   }
   const library = await db
@@ -161,7 +202,7 @@ async function planned(
       ...(name === skill.name ? {} : { was: skill.name }),
     };
   });
-  return { agents: entering, left: file.left, skills: recipes };
+  return { agents: entering, left, skills: recipes, team };
 }
 
 // Someone who sees only the agents picked for them has these too. An
@@ -183,7 +224,7 @@ async function grant(
 }
 
 // What an earlier import made, as it is now: the agents that are still here, by
-// their names of today, and how many of its skills are.
+// their names of today, and how many of its skills, channels and routines are.
 async function importedBefore(
   c: PoolClient,
   made: readonly string[]
@@ -199,31 +240,34 @@ async function importedBefore(
     return name === undefined ? [] : [{ id, name }];
   });
   const recipes = await db.$count(skills, inArray(skills.id, [...made]));
-  return { agents: found, skills: recipes };
+  return { agents: found, skills: recipes, ...(await teamLeftOf(c, made)) };
 }
 
 export class AgentTransfer {
   private readonly agents: Pick<PostgresAgents, "add" | "announce">;
+  private readonly news: AgentTransferNews;
   private readonly pool: Pool;
-  private readonly skillsChanged: () => void;
 
   constructor(
     pool: Pool,
     store: Pick<PostgresAgents, "add" | "announce">,
-    skillsChanged: () => void
+    news: AgentTransferNews
   ) {
     this.pool = pool;
     this.agents = store;
-    this.skillsChanged = skillsChanged;
+    this.news = news;
   }
 
   // The file, and what to look at in it before it goes anywhere. An agent this
-  // person doesn't see is not one they can name.
+  // person doesn't see is not one they can name. `also`: the routines and the
+  // channels of these agents that this person sees.
   async export(
     actorId: string,
-    ids: readonly string[]
+    ids: readonly string[],
+    also: Along = NEITHER
   ): Promise<AgentFileExport> {
     const asked = new Set(ids);
+    const asksTeam = also.channels || also.routines;
     return await transaction(
       this.pool,
       async (c) => {
@@ -255,7 +299,8 @@ export class AgentTransfer {
         ) {
           tooMany();
         }
-        const text = writeAgentFile(going, theirs);
+        const team = asksTeam ? await teamOf(c, actor, going, also) : NO_TEAM;
+        const text = writeAgentFile(going, theirs, team);
         const { findings, more } = findingsIn(
           [
             ...going.map((agent) => ({
@@ -266,6 +311,15 @@ export class AgentTransfer {
               text: `${skill.description}\n${skill.body}`,
               where: skill.name,
             })),
+            ...team.channels.map((channel) => ({
+              // A #name has hyphens where a person's name has spaces.
+              text: `${channel.key.replaceAll(/[-_]/gu, " ")}\n${channel.label}\n${channel.topic}`,
+              where: `#${channel.key}`,
+            })),
+            ...team.routines.map((routine) => ({
+              text: `${routine.name}\n${routine.prompt}`,
+              where: routine.name,
+            })),
           ],
           await peopleNames(c)
         );
@@ -275,6 +329,12 @@ export class AgentTransfer {
           more,
           skills: theirs.map(({ name }) => name),
           text,
+          ...(asksTeam
+            ? shownTeam(
+                team,
+                new Map(going.map(({ handle, name }) => [handle, name]))
+              )
+            : {}),
         };
       },
       READ
@@ -283,12 +343,19 @@ export class AgentTransfer {
 
   // What an import would make, all of it, and what it would leave. It keeps
   // nothing.
-  async preview(actorId: string, text: string): Promise<AgentFilePreview> {
+  async preview(
+    actorId: string,
+    text: string,
+    whole = false
+  ): Promise<AgentFilePreview> {
     return await transaction(
       this.pool,
       async (c) => {
         const actor = await manager(c, actorId);
-        const plan = await planned(c, actor, readAgentFile(text));
+        const plan = await planned(c, actor, readAgentFile(text), {
+          settled: false,
+          whole,
+        });
         return {
           agents: plan.agents.map((agent) => ({
             effort: agent.effort,
@@ -310,6 +377,12 @@ export class AgentTransfer {
             name: skill.name,
             ...(skill.was === undefined ? {} : { was: skill.was }),
           })),
+          ...(whole
+            ? shownTeam(
+                plan.team,
+                new Map(plan.agents.map(({ key, name }) => [key, name]))
+              )
+            : {}),
         };
       },
       READ
@@ -319,10 +392,11 @@ export class AgentTransfer {
   // All of it or nothing. The page showed a preview, and the file comes again: it
   // is read and checked as if no one had seen it. With a `clientId`, one asked
   // again answers with what the first made (made-once.ts), and tells no one.
+  // `whole`: the page showed the routines and the channels, so they come too.
   async import(
     actorId: string,
     text: string,
-    clientId?: string,
+    { clientId, whole = false }: { clientId?: string; whole?: boolean } = {},
     now = Date.now()
   ): Promise<AgentFileImport> {
     const made = await transaction(this.pool, async (c) => {
@@ -332,14 +406,20 @@ export class AgentTransfer {
         clientId === undefined
           ? undefined
           : { clientId, method: "importAgentFile", personId: actor.id };
-      const before = request && (await madeBefore(c, request, text, now));
+      // The same file without its routines is another request.
+      const asked = whole ? `whole\n${text}` : text;
+      const before = request && (await madeBefore(c, request, asked, now));
       if (before !== undefined) {
-        return { ...(await importedBefore(c, before)), news: false, out: [] };
+        const found = await importedBefore(c, before);
+        return { ...found, news: false, out: [], places: [] };
       }
       const file = readAgentFile(text);
       await c.query("SELECT pg_advisory_xact_lock($1)", [NAME_LOCK]);
       await c.query("SELECT pg_advisory_xact_lock($1)", [SKILLS_LOCK]);
-      const plan = await planned(c, actor, file);
+      // Before anything writes the person's own row, as whoever makes a channel
+      // takes it: the two in another order would wait for each other.
+      await c.query("SELECT pg_advisory_xact_lock($1)", [CHANNEL_NAMES_LOCK]);
+      const plan = await planned(c, actor, file, { settled: true, whole });
       const ids = new Map(plan.agents.map(({ key }) => [key, randomUUID()]));
       // Before the news of each, which goes to whoever sees it then.
       await grant(c, actor.id, [...ids.values()]);
@@ -384,26 +464,47 @@ export class AgentTransfer {
       if (recipes.length > 0) {
         await drizzleOn(c).insert(skills).values(recipes);
       }
+      const added = plan.agents.map(({ key, name }) => ({
+        id: ids.get(key) ?? "",
+        key,
+        name,
+      }));
+      const team = await bringTeam(
+        c,
+        actor.id,
+        plan.team,
+        new Map(added.map(({ id, key, name }) => [key, { id, name }])),
+        now
+      );
       if (request !== undefined) {
         await recordMade(c, request, [
           ...ids.values(),
           ...recipes.map(({ id }) => id),
+          ...team.channels,
+          ...team.routines,
         ]);
       }
       return {
-        agents: plan.agents.map(({ key, name }) => ({
-          id: ids.get(key) ?? "",
-          name,
-        })),
+        agents: added.map(({ id, name }) => ({ id, name })),
+        channels: team.channels.length,
         news: recipes.length > 0,
         out,
+        places: team.out,
+        routines: team.routines.length,
         skills: recipes.length,
       };
     });
+    const { agents: brought, channels, routines, skills: recipes } = made;
     this.agents.announce(made.out);
-    if (made.news) {
-      this.skillsChanged();
+    for (const { events, id } of made.places) {
+      this.news.announce(events, id);
     }
-    return { agents: made.agents, skills: made.skills };
+    if (made.news) {
+      this.news.skillsChanged();
+    }
+    if (made.places.length > 0) {
+      this.news.routinesChanged(actorId);
+    }
+    return { agents: brought, channels, routines, skills: recipes };
   }
 }
