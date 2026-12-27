@@ -106,7 +106,7 @@ import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { forgetConversation, openForNotice, openPlaces } from './reading-places'
 import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
 
-import type { InboxLimit, InboxNotice, MiniApp } from '../../shared/types'
+import type { InboxFileRoom, InboxLimit, InboxNotice, MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
 import { FELT_LOOK } from '../../shared/felt'
 import type { Arrival } from '../../shared/arrival'
@@ -1820,7 +1820,9 @@ export const canDecide = (s: Pick<State, 'people' | 'you' | 'agents'>, a: Pick<A
 export const docsWaitingCount = (s: Pick<State, 'inbox'>): number => (s.inbox.documents?.length ?? 0) + (s.inbox.docDates?.length ?? 0)
 // The month's limits on AI use that are near, for whoever runs the installation, until each dismisses them.
 export const limitsNearCount = (s: Pick<State, 'inbox'>): number => s.inbox.limits?.length ?? 0
-export const inboxCount = (s: Pick<State, 'inbox'>): number => s.inbox.approvals.length + (s.inbox.toolProposals?.length ?? 0) + s.inbox.questions.length + (s.inbox.proposals?.length ?? 0) + (s.inbox.documents?.length ?? 0) + (s.inbox.docDates?.length ?? 0) + limitsNearCount(s)
+// Their room for files, nearly full, in the same way.
+export const roomNearCount = (s: Pick<State, 'inbox'>): number => (s.inbox.fileRoom === undefined ? 0 : 1)
+export const inboxCount = (s: Pick<State, 'inbox'>): number => s.inbox.approvals.length + (s.inbox.toolProposals?.length ?? 0) + s.inbox.questions.length + (s.inbox.proposals?.length ?? 0) + (s.inbox.documents?.length ?? 0) + (s.inbox.docDates?.length ?? 0) + limitsNearCount(s) + roomNearCount(s)
 // The messages "For you" with nothing to decide: apart from the count above, which only what waits on me raises. One in
 // the thread open beside its conversation is being read.
 export const noticesToRead = (s: Pick<State, 'inbox' | 'conversations' | 'view' | 'panel'>): InboxNotice[] =>
@@ -2864,6 +2866,15 @@ export async function dismissAiLimit({ id, limit, of }: InboxLimit): Promise<voi
     return
   }
   set((s) => (s.inbox.limits === undefined ? s : { ...s, inbox: { ...s.inbox, limits: s.inbox.limits.filter((l) => l.of !== of || l.id !== id || l.limit !== limit) } }))
+}
+// The same of the room for files that is nearly full.
+export async function dismissRoomNear({ since }: InboxFileRoom): Promise<void> {
+  const opening = historyOpening
+  await call('dismissAttachmentRoom', { since })
+  if (opening !== historyOpening) {
+    return
+  }
+  set((s) => (s.inbox.fileRoom?.since === since ? { ...s, inbox: { ...s.inbox, fileRoom: undefined } } : s))
 }
 // Who may invite here: an admin, on a server (a desktop alone has no one to invite in).
 export const canInvite = (s: Pick<State, 'people' | 'you'>): boolean => windowless() && amAdmin(s) && serves('createInvite', 'listInvites')

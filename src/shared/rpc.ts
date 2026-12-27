@@ -596,6 +596,8 @@ export interface Api {
   // The room the files of messages take (src/shared/attachment-room.ts), PostgreSQL's. For the owner and administrators:
   // how much there is and whose.
   attachmentRoom: () => AttachmentRoomReport
+  // That it is nearly full leaves what is "For you" (Inbox.fileRoom), for this administrator alone. `since`: the one it shows.
+  dismissAttachmentRoom: (p: { since: number }) => void
   // Theirs too, and never undone: the files of a person where the caller doesn't read or, without one, what only the team
   // has. `until` and `mark`: of what they confirmed, from the report above.
   releaseAttachmentRoom: (p: { personId?: string; until: number; mark: string }) => ReleasedRoom

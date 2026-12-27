@@ -25,6 +25,7 @@ export interface Push {
   idle: () => Promise<void>;
   limits: PostgresPush["limits"];
   publicKey: string;
+  room: PostgresPush["room"];
   stop: () => Promise<void>;
   waits: PostgresPush["waits"];
 }
@@ -66,6 +67,9 @@ export function startPush(
       push.limits(warnings);
     },
     publicKey: identity.publicKey,
+    room: () => {
+      push.room();
+    },
     stop: async () => {
       await push.stop();
     },

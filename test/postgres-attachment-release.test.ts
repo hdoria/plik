@@ -477,6 +477,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             register: (name, answer) => {
               routes.set(name, answer);
             },
+            tell: () => {},
+            tellAdministrators: async () => {
+              await Promise.resolve();
+            },
           },
           from
         );
