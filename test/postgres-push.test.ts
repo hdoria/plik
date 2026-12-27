@@ -336,6 +336,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         id: doc.id,
         name: doc.name,
       });
+    const move = async (
+      from: Device,
+      { id, version }: Kept,
+      folderId: string
+    ): Promise<void> => {
+      const { folders } = await from.page.call<{ folders: DocFolder[] }>(
+        "docs",
+        {}
+      );
+      await from.page.call("docMove", {
+        audience: folders.find((one) => one.id === folderId)?.audience,
+        folderId,
+        id,
+        version,
+      });
+    };
     const on = async (personId: string, level: PushLevel): Promise<Device> => {
       const device = await enter(personId);
       await device.subscribe(level);
@@ -776,17 +792,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await add(boss, asks.id);
         const loose = await add(editor, free.id);
         await expect(heard()).resolves.toStrictEqual([[], [], [], []]);
-        const tree = await editor.page.call<{ folders: DocFolder[] }>(
-          "docs",
-          {}
-        );
-        const into = tree.folders.find(({ id }) => id === asks.id);
-        await editor.page.call("docMove", {
-          audience: into?.audience,
-          folderId: asks.id,
-          id: loose.id,
-          version: loose.version,
-        });
+        await move(editor, loose, asks.id);
         await expect(heard()).resolves.toStrictEqual([
           [DOCUMENT],
           [DOCUMENT],
@@ -931,6 +937,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           1,
           async ({ doc }) => await again(boss, doc),
         ],
+        // Whoever moves it is told of nothing there: only where it was says no.
+        [
+          "they moved it to another that asks",
+          1,
+          async ({ doc, phone }) => {
+            const { id } = await folder(true);
+            await move(phone, doc, id);
+          },
+        ],
         [
           "its folder stopped asking",
           1,
@@ -988,17 +1003,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const phone = await on(id, "mine");
         const [asks, too] = [await folder(true, bia), await folder(true, bia)];
         const went = meanwhile(phone, async () => {
-          const { id: moved, version } = await lastIn(asks.id);
-          const tree = await boss.page.call<{ folders: DocFolder[] }>(
-            "docs",
-            {}
-          );
-          await boss.page.call("docMove", {
-            audience: tree.folders.find((one) => one.id === too.id)?.audience,
-            folderId: too.id,
-            id: moved,
-            version,
-          });
+          await move(boss, await lastIn(asks.id), too.id);
         });
         await add(editor, asks.id);
         await settle();
@@ -1010,6 +1015,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
         expect(folders[0]).toBe(asks.id);
         expect(new Set(folders.slice(1))).toStrictEqual(new Set([too.id]));
+      });
+
+      it("is told of only as it is: that version, in that folder", async () => {
+        const bia = await newcomer();
+        const editor = await on(bia, "off");
+        await boss.subscribe("mine");
+        const asks = await folder(true, bia);
+        const { id } = await again(editor, await add(editor, asks.id));
+        const devices = async (
+          version: number,
+          folderId = asks.id
+        ): Promise<number> => {
+          const to = [FIXTURE.owner];
+          const file = { folderId, id, to, version };
+          const targets = await push.devices.deciding(file);
+          return targets.length;
+        };
+        await expect(devices(1)).resolves.toBe(0);
+        await expect(devices(2)).resolves.toBe(1);
+        const other = await folder(true, bia);
+        await expect(devices(2, other.id)).resolves.toBe(0);
       });
 
       it("is kept whatever becomes of the notice, and says so without a name", async () => {

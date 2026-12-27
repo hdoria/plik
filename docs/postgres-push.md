@@ -47,10 +47,10 @@ Vários avisos do mesmo tipo e da mesma conversa ocupam um lugar só na tela, co
 
 Numa pasta da equipe que [pede aprovação](postgres-documents.md#approval), o arquivo que passa a esperar avisa quem decide ali: o dono e os administradores com acesso naquela hora, nas duas opções. Quem mandou o arquivo não é avisado dele, nem quem o mudou de pasta ou o tirou da lixeira.
 
-- Avisa o arquivo novo, a versão nova ou restaurada, o que muda para uma pasta que pede, o que volta da lixeira ainda à espera e o que um agente propôs e a pessoa mandou guardar. Mudar o nome não avisa.
+- Avisa o arquivo novo, a versão nova ou restaurada, o que muda para uma pasta que pede, o que volta da lixeira ainda à espera e o que um agente propôs e a pessoa mandou guardar. Mudar o nome não avisa. Uma pasta que passa a pedir aprovação também não: o que já estava nela só espera quando um editor grava outra versão.
 - O que já esperava não avisa quem vira administrador depois. Aparece em **Pra você**, como sempre.
 - Todos os documentos ocupam um lugar só na tela, com o mais novo, e a troca não toca de novo: vinte arquivos mandados de uma vez não viram vinte toques. O toque abre o mais novo, e os outros estão em **Pra você**.
-- Se o documento já não estiver mais lá quando a pessoa tocar, a tela de Documentos diz isso.
+- Se o documento já não estiver lá quando a pessoa tocar, abre a pasta em que ele estava ou, sem ela, a tela de Documentos, que diz que ele não está mais ali.
 
 ## Quando para
 
