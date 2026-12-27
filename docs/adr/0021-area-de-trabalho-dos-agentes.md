@@ -94,7 +94,7 @@ Se nenhuma está parada, a resposta entra na espera descrita acima, e ouve a mes
 | O executor voltou sem a pasta, por uma reinstalação, por exemplo | O servidor sabe que havia uma. A área não abre até quem pode apagá-la confirmar que ela começa vazia, que é a única escolha |
 | O executor voltou com uma pasta mais antiga, por uma cópia da máquina, por exemplo | O servidor sabe o número da última cópia e vê a diferença. A área não abre até quem pode apagá-la escolher, numa tela que diz de quando a pasta é: usar essa, sem o que mudou depois dela e com os logins daquele dia, ou começar vazia, o que a apaga |
 | A pasta do executor é mais nova que o número do servidor, na mesma série | Acontece quando o servidor para antes de anotar a última cópia. Só o elo grava ali, então ela vale, e o servidor anota o número. A exceção é a linha seguinte |
-| O banco foi restaurado de um backup | Nenhuma área abre até o executor ser conectado de novo e quem pode apagá-la confirmar, qualquer que seja o número. A tela diz se o executor ainda tem a pasta, de quando ela é e se é mais nova que o backup. A pessoa escolhe entre usar essa pasta, com os logins que estão nela, e começar vazia, o que a apaga |
+| O banco foi restaurado de um backup | Nenhuma área abre até o executor ser conectado de novo e quem pode apagá-la confirmar. A tela diz se o executor ainda tem a pasta, de quando ela é e se é mais nova que o backup. A pessoa escolhe entre usar essa pasta, com os logins que estão nela, e começar vazia, o que a apaga |
 | Alguém decide seguir em outro executor, ou sem a pasta | Quem pode apagar a área confirma, numa tela que diz que ela começa vazia. Apagar a antiga fica na fila até aquele executor voltar |
 | Um administrador remove o executor do PopOS | A tela lista os agentes que perdem a área. Com ele conectado, as pastas são apagadas antes. Sem ele, a tela diz que elas continuam naquela máquina e como apagá-las lá |
 
@@ -102,9 +102,9 @@ Se nenhuma está parada, a resposta entra na espera descrita acima, e ouve a mes
 
 - Se a pessoa usa a pasta que está lá, ela passa a ser a primeira cópia da série nova.
 - Se começa vazia, o servidor anota que a série ainda não tem cópia. Abrir de novo antes da primeira não pergunta nada.
-- Uma pasta de outra série que apareça depois, mesmo com número maior, nunca é aberta. Ela já foi recusada por alguém, e é apagada.
+- Uma pasta de outra série que apareça depois, mesmo com número maior, conta como mais antiga: não se abre sozinha, não é apagada sozinha, e a tela pergunta. Só a que alguém já mandou apagar sai sem perguntar, quando a fila chega nela.
 
-As comparações de mais antiga e mais nova só valem dentro da mesma série. Depois de restaurar o banco, a série dele também pode ser antiga, e por isso aquela linha pergunta sempre.
+Depois de restaurar o banco, a série guardada nele também pode ser antiga. Por isso aquela linha pergunta sempre, seja qual for a série ou o número da pasta.
 
 Uma pasta só é oferecida à instalação e ao agente que a gravaram.
 
