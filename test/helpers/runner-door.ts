@@ -5,7 +5,9 @@ import { createServer } from "node:http";
 
 import type { PostgresComputers } from "../../src/core/postgres/computers";
 import type { Runners } from "../../src/core/runners/runners.ts";
+import type { Out } from "../../src/runner/outs.ts";
 import { serve } from "../../src/runner/serve.ts";
+import type { ServeOptions } from "../../src/runner/serve.ts";
 import { answerRunner } from "../../src/server/runner-door.ts";
 import { RunnerLive } from "../../src/server/runner-live.ts";
 import type { FakeBox } from "./fake-box";
@@ -13,12 +15,32 @@ import { wayOutFor } from "./runner-way-out.ts";
 
 const quiet = (): void => undefined;
 
+export interface Linked {
+  // Whether its ways out answer. Set, all of them stop, or come back.
+  isOut: boolean;
+  stop: () => Promise<void>;
+}
+
 export interface RunnerDoor {
   close: () => Promise<void>;
   // The program on the other machine, with this key. network: whether its boxes
-  // have a way out.
-  link: (key: string, boxes: FakeBox[], network?: boolean) => void;
+  // have a way out. times: shorter waits.
+  link: (
+    key: string,
+    boxes: FakeBox[],
+    network?: boolean,
+    times?: ServeOptions["times"]
+  ) => Linked;
 }
+
+// One that answers nobody while this says so.
+const stoppable = (out: Out, linked: Pick<Linked, "isOut">): Out => {
+  const isThere = out.isThere.bind(out);
+  const isReady = out.isReady.bind(out);
+  out.isThere = async () => !linked.isOut && (await isThere());
+  out.isReady = async () => !linked.isOut && (await isReady());
+  return out;
+};
 
 export async function runnerDoor(
   computers: PostgresComputers,
@@ -51,14 +73,26 @@ export async function runnerDoor(
   const linked = async (
     key: string,
     boxes: FakeBox[],
-    network: boolean,
-    signal: AbortSignal
+    o: Pick<ServeOptions, "signal" | "times"> & {
+      own: Pick<Linked, "isOut">;
+      network: boolean;
+    }
   ): Promise<void> => {
+    const { network, own, signal, times } = o;
     const ways = await Promise.all(
       boxes.map(async ({ name }) => await wayOutFor(name))
     );
-    const outs = network ? ways.map(({ out }) => out) : [];
-    await serve({ boxes, key, outs, refused: [], say: quiet, signal, url });
+    const outs = network ? ways.map(({ out }) => stoppable(out, own)) : [];
+    await serve({
+      boxes,
+      key,
+      outs,
+      refused: [],
+      say: quiet,
+      signal,
+      url,
+      ...(times === undefined ? {} : { times }),
+    });
     for (const { close } of ways) {
       close();
     }
@@ -77,10 +111,23 @@ export async function runnerDoor(
       door.closeAllConnections();
       door.close();
     },
-    link: (key, boxes, network = true) => {
+    link: (key, boxes, network = true, times?) => {
       const stop = new AbortController();
-      const done = linked(key, boxes, network, stop.signal);
+      const own: Linked = {
+        isOut: false,
+        stop: async () => {
+          stop.abort();
+          await done;
+        },
+      };
+      const done = linked(key, boxes, {
+        network,
+        own,
+        signal: stop.signal,
+        times,
+      });
       links.push({ done, stop });
+      return own;
     },
   };
 }
