@@ -5,7 +5,7 @@
 import { useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import type { Agent, Approval } from '../../../../shared/types'
-import { ownClick } from '../../repeat-click'
+import { ownClick, ownSubmit } from '../../repeat-click'
 import { decideApproval, navigate, personName, useStore } from '../../store'
 import { useMyAccount, usesToken } from '../ConnectorStore'
 import { Icon } from '../ui'
@@ -73,13 +73,13 @@ export function LeveConnect({ approval, agent }: { approval: Approval; agent?: A
       </div>
       <div className="lvq__actions">
         {/* A token is pasted on the page; a sign-in opens the browser from here. */}
-        <button className="lv-btn lv-btn--go" disabled={busy} onClick={() => (byToken ? see() : void connect().then((ok) => setStarted(ok)))}>
+        <button className="lv-btn lv-btn--go" disabled={busy} onClick={ownClick(() => (byToken ? see() : void connect().then((ok) => setStarted(ok))))}>
           {busy ? L('ui.leve.connect.connecting') : L('ui.leve.connect.connectOwnservice', { ownService: ownService(name, 'my') })}
         </button>
         <button className="lv-btn" onClick={see}>
           {L('ui.leve.connect.see')}
         </button>
-        <button className="lv-btn" disabled={busy} onClick={() => void decideApproval(approval.id, 'refused')}>
+        <button className="lv-btn" disabled={busy} onClick={ownClick(() => void decideApproval(approval.id, 'refused'))}>
           {L('ui.leve.connect.notNow')}
         </button>
       </div>
@@ -190,7 +190,7 @@ export function ConnectPage({ approval }: { approval: Approval }): ReactNode {
         {byToken && <input className="lv-mine__token" type="password" autoComplete="new-password" spellCheck={false} aria-label={L('ui.leve.connect.yourNameToken', { name })} value={token} placeholder={L('ui.leve.connect.pasteYourToken')} onChange={(e) => setToken(e.target.value)} />}
         {error && <p className="lv-draft__error">{error}</p>}
         <div className="lv-decide__actions">
-          <button type="submit" className="lv-btn lv-btn--go lv-btn--tall lv-btn--yes" disabled={busy || (byToken && !token.trim())}>
+          <button type="submit" className="lv-btn lv-btn--go lv-btn--tall lv-btn--yes" disabled={busy || (byToken && !token.trim())} onClick={ownSubmit}>
             {busy ? L('ui.leve.connect.connecting') : L('ui.leve.connect.connectOwnservice', { ownService: ownService(name, 'my') })}
           </button>
           <button

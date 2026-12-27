@@ -183,7 +183,7 @@ import { firstSentence, plainText } from '../plain'
 import { toolName } from '../../../shared/tool-aliases'
 import type { ChannelSummaryView } from '../../../shared/rpc'
 import { call } from '../rpc'
-import { ownClick } from '../repeat-click'
+import { ownClick, ownSubmit } from '../repeat-click'
 import { channelHandle } from '../channel-handle'
 import { onPostgres, serves } from '../served'
 import { openAgentSettings } from './AgentArchive'
@@ -1246,7 +1246,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           )}
           {working && !handedTo.length && (agent?.kind === 'tuca' || !shownSteps(run) ? !text && <LeveThinking /> : <LeveWork message={message} agent={agent} own />)}
           {/* Decided, the line goes first: the reply after it is what came of the yes (or the no). */}
-          {approval && approval.state !== 'pending' && <LeveApproval approval={approval} agent={agent} />}
+          {approval && approval.state !== 'pending' && <LeveApproval key={approval.id} approval={approval} agent={agent} />}
           <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
             {words}
           </MessageWords>
@@ -1256,7 +1256,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           {run?.result && <ResultCard message={message} />}
           {run?.appId && <MiniAppCard appId={run.appId} />}
           {questionsOf(run).length > 0 && (hasOpenSteps(run) ? <NextStepsCard message={message} agentName={agent?.name} /> : run?.stepsReplaced ? null : run?.status === 'waiting_input' ? <AnswersSummary message={message} /> : <LeveAnswered message={message} />)}
-          {approval?.state === 'pending' && <LeveApproval approval={approval} agent={agent} />}
+          {approval?.state === 'pending' && <LeveApproval key={approval.id} approval={approval} agent={agent} />}
           {(run?.agentDraft || proposalsOf(run).some((p) => p.state !== 'applied')) && <Proposals message={message} />}
           {run?.feedbackDraft && <FeedbackDraftCard message={message} />}
           {run && <LeveArranged message={message} />}
@@ -3343,7 +3343,7 @@ function TextQuestion({ id, agentName, askedTo, question, answered, answeredBy, 
       ) : mayAnswer ? (
         <form className="row question__answer" onSubmit={(e) => (e.preventDefault(), send())}>
           <input className="grow" value={text} placeholder={toMe ? L('ui.conversation.yourAnswer') : L('ui.conversation.answerForName', { name: target.name })} onChange={(e) => (setText(e.target.value), setError(''))} />
-          <button className="btn btn--primary btn--sm" disabled={sending || !text.trim()}>
+          <button className="btn btn--primary btn--sm" disabled={sending || !text.trim()} onClick={ownSubmit}>
             {L('ui.conversation.answer')}
           </button>
         </form>
