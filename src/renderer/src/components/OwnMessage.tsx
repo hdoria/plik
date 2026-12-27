@@ -2,13 +2,26 @@
 // changing and deleting it, and what everyone reads of a message that was
 // changed or deleted. PostgreSQL only.
 import { useEffect, useId, useRef, useState } from "react";
-import type { KeyboardEvent, ReactNode, RefCallback, SubmitEvent } from "react";
+import type {
+  KeyboardEvent,
+  ReactNode,
+  RefCallback,
+  RefObject,
+  SubmitEvent,
+} from "react";
 import { createPortal } from "react-dom";
 
 import { L, locale } from "../../../shared/lang";
 import type { Message } from "../../../shared/types";
 import { stopHeldKey } from "../held-key";
-import { deleteMessage, editMessage, editOf, keepEdit } from "../own-messages";
+import {
+  closeEdit,
+  deleteMessage,
+  saveEdit,
+  typeEdit,
+  useEdit,
+} from "../own-messages";
+import type { Edit } from "../own-messages";
 import { onPostgres, serves } from "../served";
 import { isMine, useStore } from "../store";
 import type { State } from "../store";
@@ -148,21 +161,24 @@ export function OwnMessageTools({
 // Who has the focus in the field and its buttons, for "Edit" to take it as they go.
 type EditFocus = Pick<ReturnType<typeof useRequestFocus>, "onBlur" | "onFocus">;
 
+// Its row takes the field away as it closes, before this is ever drawn.
+const CLOSED: Edit = { text: "" };
+
 // The message's words, open to change where they are. Enter saves, Shift+Enter
 // goes to a new line and Esc leaves them as they were.
 function EditOwnMessage({
   focus: { onBlur, onFocus },
   hasFiles,
+  askedRef,
   message,
-  onDone,
 }: {
   focus: EditFocus;
   hasFiles: boolean;
+  askedRef: RefObject<boolean>;
   message: Message;
-  onDone: () => void;
 }): ReactNode {
-  const [text, setText] = useState(() => editOf(message.id) ?? message.text);
-  const [saving, setSaving] = useState(false);
+  const { save: sent, text } = useEdit(message.id) ?? CLOSED;
+  const saving = sent !== undefined;
   const field = useRef<HTMLTextAreaElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   // "Save" is off while the server is to answer, and then the focus goes from it.
@@ -170,18 +186,17 @@ function EditOwnMessage({
   // The Enter that opened the field, or that the server refused, may still be down.
   const pressedOn = useRef(new Map<string, EventTarget>());
   const hint = useId();
-  const typed = text.trim();
-  const ready = !saving && (typed !== "" || hasFiles);
+  const ready = !saving && (text.trim() !== "" || hasFiles);
   useEffect(() => {
     // Back with its row, it takes nobody from what they went on to.
-    if (editOf(message.id) !== undefined) {
+    if (!askedRef.current) {
       return;
     }
-    keepEdit(message.id, message.text);
+    askedRef.current = false;
     const { current } = field;
     current?.focus();
     current?.setSelectionRange?.(current.value.length, current.value.length);
-  }, [message.id, message.text]);
+  }, [askedRef]);
   useEffect(() => {
     if (
       !saving &&
@@ -191,26 +206,18 @@ function EditOwnMessage({
       saveButton.current?.focus({ preventScroll: true });
     }
   }, [saving]);
-  const save = async (): Promise<void> => {
-    if (!ready) {
-      return;
-    }
-    if (typed === message.text.trim()) {
-      onDone();
-      return;
-    }
-    wasOnSave.current = document.activeElement === saveButton.current;
-    setSaving(true);
-    // What was typed stays when it could not be saved.
-    if (await editMessage(message.id, typed)) {
-      onDone();
-    } else {
-      setSaving(false);
+  const leave = (): void => {
+    closeEdit(message.id);
+  };
+  const save = (): void => {
+    if (ready) {
+      wasOnSave.current = document.activeElement === saveButton.current;
+      void saveEdit(message);
     }
   };
   const submit = (e: SubmitEvent): void => {
     e.preventDefault();
-    void save();
+    save();
   };
   const hold = (e: KeyboardEvent): void => {
     stopHeldKey(e, pressedOn.current);
@@ -222,11 +229,11 @@ function EditOwnMessage({
     }
     if (e.key === "Escape") {
       e.stopPropagation();
-      onDone();
+      leave();
     } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (!e.repeat) {
-        void save();
+        save();
       }
     }
   };
@@ -245,8 +252,7 @@ function EditOwnMessage({
         rows={Math.min(10, text.split("\n").length + 1)}
         value={text}
         onChange={(e) => {
-          setText(e.target.value);
-          keepEdit(message.id, e.target.value);
+          typeEdit(message.id, e.target.value);
         }}
         onKeyDown={press}
       />
@@ -254,7 +260,7 @@ function EditOwnMessage({
         <span id={hint} className="muted small">
           {L("ui.ownMessage.hint")}
         </span>
-        <button type="button" className="link" onClick={onDone}>
+        <button type="button" className="link" onClick={leave}>
           {L("ui.conversation.cancel")}
         </button>
         <button
@@ -294,15 +300,16 @@ export function MessageWords({
   editing,
   focus,
   hasFiles,
+  askedRef,
   message,
-  onDone,
 }: {
   children: ReactNode;
   editing: boolean;
   focus: EditFocus;
   hasFiles: boolean;
+  // "Edit" was pressed in this row, and its field hasn't taken the focus yet.
+  askedRef: RefObject<boolean>;
   message: Message;
-  onDone: () => void;
 }): ReactNode {
   if (message.deletedAt !== undefined) {
     return <p className="msg__gone">{L("ui.ownMessage.deleted")}</p>;
@@ -313,7 +320,7 @@ export function MessageWords({
         focus={focus}
         message={message}
         hasFiles={hasFiles}
-        onDone={onDone}
+        askedRef={askedRef}
       />
     );
   }

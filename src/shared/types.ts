@@ -49,6 +49,8 @@ export interface UpdateState {
   errorKind?: 'offline' | 'other' // 'other': with `next`, a newer version is there and didn't go in; without, the app only failed to look
   // Whether this app is on PopOS's releases page: a company's own (docs/desktop-client.md) isn't. One from before this doesn't say.
   onReleases?: boolean
+  // The name this app goes by, for people: a company's own has its own. One from before this doesn't say.
+  appName?: string
 }
 
 export interface EngineStatus {

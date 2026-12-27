@@ -61,6 +61,8 @@ export type AgentRefusalCode =
   | 'not-allowed' // the person lacks a permission, or is no longer here
   | 'not-found' // no such agent, or not one this person sees
   | 'archive-first' // an active agent cannot be deleted
+  // Someone else changed what this person had read of it, and is changing now.
+  | 'changed'
   // It may not open pages, or there is no key to search with.
   | 'no-search'
   | 'invalid' // a name, handle or instructions that make no sense
@@ -83,6 +85,7 @@ export const REFUSALS: Record<AgentRefusalCode, string> = {
   'not-allowed': 'You may not do that.',
   'not-found': 'That agent is not available.',
   'archive-first': 'Archive the agent before deleting it.',
+  changed: 'That agent changed after you opened it.',
   'no-search': 'Searching takes reading web pages and a search key.',
   invalid: 'That request is not valid.',
   'name-taken': 'That name or handle is already in use.',
@@ -281,6 +284,20 @@ export const isAgentWiki = (v: unknown): v is AgentWiki => (AGENT_WIKI as readon
 // How an agent looks, once whoever manages agents chose it: a color, and over the plain face a drawn character with its
 // finish. Unset on an agent: the color made from its id and the plain face.
 export type AgentLook = Pick<Agent, 'color'> & Partial<Pick<Agent, 'customColor' | 'avatar' | 'avatarFinish'>>
+
+// What a page had read of the fields it changes (updateAgent), as the agent came to it.
+export interface AgentWas {
+  ai?: AiChoice | null
+  effort?: AgentEffort
+  handle?: string
+  instructions?: string
+  look?: AgentLook | null
+  name?: string
+  role?: string
+  web?: boolean
+  webSearch?: boolean
+  wiki?: AgentWiki
+}
 
 // An agent as the store keeps it.
 export interface AgentRecord {

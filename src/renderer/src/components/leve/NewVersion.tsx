@@ -2,8 +2,7 @@
 // with the version. The same state and actions as Completo's (../Update.tsx).
 import type { ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
-import { PRODUCT } from '../../../../shared/product'
-import { links, status, useUpdate, useWorking, workingNote } from '../Update'
+import { appName, links, status, useUpdate, useWorking, workingNote } from '../Update'
 import { Icon } from '../ui'
 import { productName } from '../../brand'
 
@@ -21,7 +20,7 @@ export function NewVersionCard(): ReactNode {
           <Icon name="spark" size={15} />
         </span>
         <span className="lv-update__text">
-          <b>{L('ui.leve.newVersion.tucanoNextIsReady', { app: PRODUCT.displayName, next: update.next })}</b>
+          <b>{L('ui.leve.newVersion.tucanoNextIsReady', { app: appName(update), next: update.next })}</b>
           <small>
             {working > 0 ? (
               workingNote(working)

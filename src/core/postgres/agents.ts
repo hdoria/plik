@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
-import { AGENT_LIMITS, type AgentRecord, type AgentWiki, HANDLE, handleFrom, isAgentWiki, missingFor, refuseAgent, toAgent } from '../../shared/agents'
+import { AGENT_LIMITS, type AgentRecord, type AgentWiki, colorOf, HANDLE, handleFrom, isAgentWiki, missingFor, refuseAgent, toAgent } from '../../shared/agents'
 import type { Agent, Conversation, Person, PersonAccess, Role } from '../../shared/types'
 import type { AiChoice } from '../../shared/ai-providers'
 import { aiChoice, sameChoice } from '../../shared/ai-providers'
@@ -24,6 +24,8 @@ import { Refusal } from './refusal'
 import { retireAgent } from './agent-deletion'
 import type { AskedIdentity, Identity } from './agent-identity'
 import { identityChanges, identityOf } from './agent-identity'
+import type { AgentState } from './agent-read'
+import { agentRead, goesOverUnread } from './agent-read'
 import { cleanName } from '../people-rules'
 import { lockAdministration, permissionsIn, permissionsOfEveryone, shareAdministration } from './administration'
 import { freeLost } from './browser-holds'
@@ -154,6 +156,9 @@ async function webAsked(c: PoolClient, p: { web?: unknown; webSearch?: unknown }
   return { web, webSearch: web && (p.webSearch ?? old.webSearch) === true }
 }
 
+// An agent as pages are told it: one without a look of its own shows the one made from its id.
+const shownState = (id: string, p: Omit<AgentState, 'ai'> & { ai: AiChoice | undefined }): AgentState => ({ ...p, look: p.look ?? { color: colorOf(id) }, ai: p.ai ?? null })
+
 export class PostgresAgents {
   private changes = 0
 
@@ -248,8 +253,11 @@ export class PostgresAgents {
   // owner or an administrator, who decide what else leaves the server. Searching takes the installation's key and goes
   // when `web` does. Everyone who sees it hears of it. A call that says `wiki`, `web`, `webSearch` or `ai` holds the administration lock alone: a reply being dispatched (which shares
   // it) ends before, and the next reads the new value. Who may manage agents is read under that same lock.
-  async update(actorId: string, agentId: string, p: { name?: unknown; handle?: unknown; wiki?: unknown; web?: unknown; webSearch?: unknown; ai?: unknown } & AskedIdentity, now = Date.now()): Promise<Agent> {
+  // `was`: what whoever asks had read of the fields they change. When someone else changed one of those, nothing is
+  // written (agent-read.ts).
+  async update(actorId: string, agentId: string, p: { name?: unknown; handle?: unknown; wiki?: unknown; web?: unknown; webSearch?: unknown; ai?: unknown; was?: unknown } & AskedIdentity, now = Date.now()): Promise<Agent> {
     agentWiki(p.wiki, 'none') // refused before any lock
+    const read = agentRead(p.was)
     if (p.web !== undefined && typeof p.web !== 'boolean') {
       refuseAgent('invalid')
     }
@@ -273,6 +281,9 @@ export class PostgresAgents {
       const wiki = agentWiki(p.wiki, old.wiki)
       const { web, webSearch } = await webAsked(c, p, old)
       const ai = agentAi(p.ai, old.ai)
+      if (goesOverUnread(read, shownState(agentId, { ...identityOf({}, old), name: old.name, handle: old.handle, wiki: old.wiki, web: old.web === true, webSearch: old.webSearch === true, ai: old.ai }), shownState(agentId, { ...next, name, handle, wiki, web, webSearch, ai }))) {
+        refuseAgent('changed')
+      }
       const newAi = await this.mayUse(c, ai, old.ai)
       if (name !== old.name || handle !== old.handle) await checkIdentity(c, name, handle, 'edit', agentId)
       const row = (

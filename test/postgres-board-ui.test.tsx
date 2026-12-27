@@ -279,6 +279,9 @@ describe('the board on PostgreSQL', () => {
     await click(startButtons()[0]!)
     expect(of('startTask')).toEqual([{ id: 't1' }])
     expect(startButtons()[0]!.disabled).toBe(true)
+    // Off by now, the button doesn't hold in every browser a click on its letter, which the card hears.
+    await click(startButtons()[0]!.querySelector('kbd')!)
+    expect(panel()).toBeNull()
     await act(async () => answer({ conversationId: 'dm-desk' }))
     await flush()
     expect(state().view).toEqual({ kind: 'conversation', id: 'dm-desk' })
@@ -301,6 +304,7 @@ describe('the board on PostgreSQL', () => {
     await click(startButtons()[0]!)
     const pick = [...document.querySelectorAll('.bd-pop button')].find((b) => b.textContent?.includes('Desk'))
     expect(pick).toBeDefined()
+    expect(panel()).toBeNull()
     await click(pick!)
     await flush()
     expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', agentId: 'a1' } }])
@@ -319,6 +323,7 @@ describe('the board on PostgreSQL', () => {
     expect(toasts).toEqual(['Os agentes não respondem neste servidor agora.'])
     expect(state().view).toEqual({ kind: 'board' })
     expect(card('t1')).not.toBeNull()
+    expect(panel()).toBeNull()
     expect(startButtons()[0]!.disabled).toBe(false)
   })
 
@@ -442,6 +447,23 @@ describe('the board on PostgreSQL', () => {
     expect(picks).toHaveLength(1)
     expect(picks[0]?.textContent).toContain('Desk')
     expect(of('startTask')).toEqual([])
+  })
+
+  it('opens a to-do that no agent in its channel can take, and gives the keyboard back to its card', async () => {
+    await open({ conversations: rooms, tasks: [task('t1', { agentId: 'a1' }), task('t2', { conversationId: 'c-sumiu' })] })
+    await focus(card('t1'))
+    await click(card('t1'))
+    expect(panel()!.getAttribute('aria-label')).toBe('Tarefa t1')
+    const begin = card('t2').querySelector('.bd-go')!
+    await focus(begin)
+    await click(begin)
+    expect(panel()!.getAttribute('aria-label')).toBe('Tarefa t2')
+    await focus(panel()!.querySelector('.title-in')!)
+    await press('Escape')
+    await flush()
+    expect(panel()).toBeNull()
+    expect(document.activeElement).toBe(card('t2'))
+    expect(of('startTask')).toStrictEqual([])
   })
 
   it('takes a to-do out of a channel when it goes to an agent who is not there', async () => {

@@ -76,7 +76,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   exportAgents: { agentIds: 'S', routines: 'b?', channels: 'b?' },
   previewAgentFile: { text: 's', whole: 'b?' },
   importAgentFile: { text: 's', clientId: 's?', first: 'b?', whole: 'b?' },
-  updateAgent: { id: 's', name: 's?', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', web: 'b?', webSearch: 'b?', ai: 'o|null?' },
+  updateAgent: { id: 's', name: 's?', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', web: 'b?', webSearch: 'b?', ai: 'o|null?', was: 'o?' },
   cancelAgentReply: { id: 's' },
   pauseAgents: { paused: 'b' },
   retryAgentReply: { id: 's', note: 's?' },
