@@ -297,6 +297,10 @@ export function BoardPage(): ReactNode {
     if (!canStart || startingRef.current.has(t.id)) return
     if (!t.agentId || !agents.has(t.agentId)) {
       if (!candidates(t).length) {
+        // Its card has the keyboard again once it closes, whatever was open before. Already open, it stays as it is.
+        if (open !== `t:${t.id}`) {
+          mark(`t:${t.id}`)
+        }
         setOpen('t:' + t.id)
         return
       }
@@ -783,10 +787,10 @@ export function BoardPage(): ReactNode {
   )
 }
 
-// The start button of a to-do's card, or its letter. A click on it is the button's, also while it is off, and doesn't open the card.
+// Whether a click fell on the start button of a to-do's card, or on its letter. It is the button's, also while that is off, and not the card's.
 const isOnStart = (place: EventTarget): boolean => place instanceof HTMLElement && place.closest('.bd-go') !== null
 
-// `from` is the button it came from, which stays on the page: a press on it again, as in a double click, isn't one away from here.
+// `from` is the start button of the to-do it asks about: a press there, as the second of a double click, isn't one away from the question.
 function Pop({ x, y, from, onClose, children }: { x: number; y: number; from: string | undefined; onClose: () => void; children: ReactNode }): ReactNode {
   const ref = useRef<HTMLDivElement>(null)
   const [at, setAt] = useState({ left: x, top: y })
