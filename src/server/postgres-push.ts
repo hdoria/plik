@@ -23,6 +23,7 @@ export interface Push {
   devices: PostgresPushDevices;
   // Everything that arrived until now has left, or waits to be tried again.
   idle: () => Promise<void>;
+  limits: PostgresPush["limits"];
   publicKey: string;
   stop: () => Promise<void>;
   waits: PostgresPush["waits"];
@@ -60,6 +61,9 @@ export function startPush(
     devices,
     idle: async () => {
       await push.idle();
+    },
+    limits: (warnings) => {
+      push.limits(warnings);
     },
     publicKey: identity.publicKey,
     stop: async () => {

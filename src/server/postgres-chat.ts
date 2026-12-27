@@ -37,6 +37,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
 import { paramsError, withoutNulls } from '../shared/rpc-shapes'
 import { expireQuestions } from '../core/postgres/agent-questions'
+import { administratorIds } from '../core/postgres/ai-limit-warnings'
 import { dismissJoinedNotice, inboxFor } from '../core/postgres/inbox'
 import { readNotices } from '../core/postgres/notices-to-read'
 import { agentChat } from '../core/postgres/agent-chat'
@@ -464,6 +465,18 @@ export class PostgresChatPages {
   // What a call outside an agent's answer spent could not be kept. The answer went on.
   aiUsageFailed(error: unknown): void {
     this.log('ai-usage', error)
+  }
+
+  // A month's limit on AI use is near: what is "For you" has one more, for whoever runs the installation. A page not
+  // told reads it when it opens.
+  async limitNear(): Promise<void> {
+    try {
+      for (const id of await administratorIds(this.pool)) {
+        this.tell({ type: 'inbox' }, id)
+      }
+    } catch (error) {
+      this.log('ai-limit', error)
+    }
   }
 
   // A service agents may use was connected, changed or removed, or its sign-in ended.

@@ -41,7 +41,13 @@ import {
 } from "../src/core/postgres/administration";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
 import { aiKeys } from "../src/core/postgres/ai-keys";
-import { limited, monthOf, roomFor } from "../src/core/postgres/ai-limit";
+import {
+  limited,
+  monthOf,
+  nothingGoing,
+  roomFor,
+} from "../src/core/postgres/ai-limit";
+import { limitsNear } from "../src/core/postgres/ai-limit-warnings";
 import { measured } from "../src/core/postgres/ai-usage";
 import type { AiUse } from "../src/core/postgres/ai-usage";
 import { drizzleOn } from "../src/core/postgres/drizzle";
@@ -61,13 +67,19 @@ import {
   LIMITS_OF,
   MAX_AI_LIMIT,
 } from "../src/shared/ai-limit";
-import type { LimitOf, MonthlyLimit } from "../src/shared/ai-limit";
+import type {
+  LimitOf,
+  LimitWarning,
+  MonthlyLimit,
+} from "../src/shared/ai-limit";
 import { AI_CATALOG } from "../src/shared/ai-providers";
 import type { AiChoice } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
 import type {
   ActivityEntry,
   Agent,
+  Inbox,
+  InboxLimit,
   Person,
   UsageReport,
 } from "../src/shared/types";
@@ -149,6 +161,12 @@ const limitOf = async (page: Page): Promise<MonthlyLimit | undefined> => {
   const { limit } = await page.call<UsageReport>("usage");
   return limit;
 };
+const limitsOf = async (page: Page): Promise<InboxLimit[] | undefined> => {
+  const { limits } = await page.call<Inbox>("inbox");
+  return limits;
+};
+const news = (page: Page): number =>
+  page.events().filter((e) => e.type === "inbox").length;
 
 // The month as a sum, without a database: each statement adds or takes away
 // what it was given. `taking` runs while a call waits for its room.
@@ -167,7 +185,7 @@ const sumOf = (taking = (): void => {}) => {
       month.tokens -= tokens;
       month.held -= held;
     }
-    return { rowCount: 1 };
+    return { rowCount: 1, rows: [] };
   };
   const pool = {
     connect: async () => await Promise.resolve({ query, release: () => {} }),
@@ -416,17 +434,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await (of === "installation" ? limitTo(tokens) : ownLimit(of, tokens));
     };
     const failed = vi.fn<(error: unknown) => void>();
+    const near = vi.fn<(warnings: LimitWarning[]) => void>();
     const callingFor = async (
       counts: Partial<typeof WHO>,
-      reply: AgentService["reply"]
+      reply: AgentService["reply"],
+      more: Partial<ReplyRequest> = {}
     ): Promise<ReplyOutcome> =>
       await limited(
         { model: "small", reply },
         pool,
         failed,
         undefined,
-        counts
-      ).reply(request, AbortSignal.timeout(20_000));
+        counts,
+        near
+      ).reply({ ...request, ...more }, AbortSignal.timeout(20_000));
     // One call of a service that answers `reply`.
     const calling = async (
       reply: AgentService["reply"],
@@ -454,6 +475,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     beforeEach(async () => {
       failed.mockReset();
+      near.mockReset();
       await sql.query(
         "DELETE FROM ai_limit; DELETE FROM ai_months; DELETE FROM ai_agent_limits; DELETE FROM ai_agent_months; DELETE FROM ai_person_limits; DELETE FROM ai_person_months; DELETE FROM ai_usage; DELETE FROM activity WHERE kind IN ('ai.limit', 'ai.agent_limit', 'person.ai_limit')"
       );
@@ -803,6 +825,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query("UPDATE people SET removed_at = 1 WHERE id = $1", [
         bia.id,
       ]);
+      // They were an administrator once, and dismissed what everyone was told.
+      for (const months of ["ai_agent_months", "ai_months"]) {
+        await sql.query(`UPDATE ${months} SET seen_by = $1`, [
+          [owner.id, bia.id],
+        ]);
+      }
       await new PostgresAdministration(pool).purgePerson(owner.id, bia.id);
       go();
       await expect(out).resolves.toMatchObject({ ok: true });
@@ -819,6 +847,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [bia.id]
       );
       expect(left.rows).toStrictEqual([]);
+      const seen = await sql.query(
+        "SELECT seen_by FROM ai_agent_months UNION ALL SELECT seen_by FROM ai_months"
+      );
+      expect(seen.rows).toStrictEqual([
+        { seen_by: [owner.id] },
+        { seen_by: [owner.id] },
+      ]);
       const same = { held: 0, used: 9 };
       await expect(everywhere()).resolves.toStrictEqual([
         same,
@@ -827,11 +862,277 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     });
 
+    // Whose limit it is, as a warning says it.
+    const warningOf = (
+      of: (typeof LIMITS)[number],
+      limit: number
+    ): LimitWarning => ({
+      limit,
+      of,
+      ...(of === "installation" ? {} : { id: WHO[of] }),
+    });
+    const toldOf = (): LimitWarning[] =>
+      near.mock.calls.flatMap(([warnings]) => warnings);
+    const nearNow = async (now = Date.now()): Promise<InboxLimit[]> =>
+      await transaction(pool, async (c) => await limitsNear(c, owner.id, now));
+    const names = async (): Promise<string[]> => {
+      const all = await nearNow();
+      return all.map((l) => l.name ?? "").toSorted();
+    };
+
+    describe("a limit that is near", () => {
+      it.each(LIMITS)(
+        "is told of once, at four fifths of the one of the %s",
+        async (of) => {
+          await setLimit(of, 100_000);
+          await callingFor(WHO, giving(answered(79_999)));
+          expect(near).not.toHaveBeenCalled();
+          await expect(nearNow()).resolves.toStrictEqual([]);
+          await callingFor(WHO, giving(answered(1)));
+          expect(near.mock.calls).toStrictEqual([[[warningOf(of, 100_000)]]]);
+          await callingFor(WHO, giving(answered(9000)));
+          // Nor is it once nothing fits any more.
+          await expect(
+            callingFor(WHO, giving(answered(1)), { maxOutputTokens: 20_000 })
+          ).resolves.toMatchObject({ reason: "spending-limit" });
+          expect(near).toHaveBeenCalledOnce();
+          // Nor does the room of one in progress show as used.
+          const { go, reply } = holding(answered(0));
+          const out = callingFor(WHO, reply);
+          await waitFor("the call", () => reply.mock.calls.length === 1);
+          await expect(nearNow()).resolves.toMatchObject([
+            { limit: 100_000, of, used: 89_000 },
+          ]);
+          go();
+          await out;
+          expect(near).toHaveBeenCalledOnce();
+          expect(failed).not.toHaveBeenCalled();
+        }
+      );
+
+      it("is told of with the others the same call left near", async () => {
+        for (const of of LIMITS) {
+          await setLimit(of, 10_000);
+        }
+        await callingFor(WHO, giving(answered(8000)));
+        expect(near).toHaveBeenCalledOnce();
+        expect(toldOf()).toStrictEqual([
+          warningOf("person", 10_000),
+          warningOf("agent", 10_000),
+          warningOf("installation", 10_000),
+        ]);
+      });
+
+      it.each(LIMITS)(
+        "is told of once by two calls that end together, for the %s",
+        async (of) => {
+          await setLimit(of, 100_000);
+          const table = of === "installation" ? "ai_months" : `ai_${of}_months`;
+          const { go, reply } = holding(answered(80_000));
+          const both = [callingFor(WHO, reply), callingFor(WHO, reply)];
+          await waitFor("the calls", () => reply.mock.calls.length === 2);
+          const lock = await sql.connect();
+          try {
+            await lock.query(`BEGIN; LOCK TABLE ${table}`);
+            go();
+            await waitFor("both at the same row", async () => {
+              const { rows } = await sql.query(
+                "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE ai_%'"
+              );
+              return rows.length === 2;
+            });
+            await lock.query("COMMIT");
+          } finally {
+            lock.release(true);
+          }
+          await Promise.all(both);
+          expect(toldOf()).toStrictEqual([warningOf(of, 100_000)]);
+        },
+        30_000
+      );
+
+      it.each(LIMITS)(
+        "isn't told of for the room of a call in progress, for the %s",
+        async (of) => {
+          await setLimit(of, 100_000);
+          const { go, reply } = holding(answered(3));
+          const long = callingFor(WHO, reply, { maxOutputTokens: 85_000 });
+          await waitFor("the call", () => reply.mock.calls.length === 1);
+          await callingFor(WHO, giving(answered(1)));
+          // No room beside that one, which will give it back.
+          await expect(
+            callingFor(WHO, giving(answered(1)), { maxOutputTokens: 9000 })
+          ).resolves.toMatchObject({ reason: "spending-limit" });
+          go();
+          await long;
+          expect(near).not.toHaveBeenCalled();
+          await expect(nearNow()).resolves.toStrictEqual([]);
+        }
+      );
+
+      it("counts what may have been billed for a call that was cut, and for those of a server that went down", async () => {
+        const cut = giving({ ok: false, reason: "timeout" });
+        await limitTo(5 * ROOM);
+        for (let i = 0; i < 3; i += 1) {
+          await callingFor(WHO, cut);
+        }
+        expect(near).not.toHaveBeenCalled();
+        await callingFor(WHO, cut);
+        expect(toldOf()).toStrictEqual([warningOf("installation", 5 * ROOM)]);
+
+        near.mockReset();
+        await limitTo(10 * ROOM);
+        const { go, reply } = holding(answered(0));
+        const lost = [1, 2, 3].map(async () => await callingFor(WHO, reply));
+        await waitFor("the calls", () => reply.mock.calls.length === 3);
+        await callingFor(WHO, giving(answered(0)));
+        expect(near).not.toHaveBeenCalled();
+        await nothingGoing(pool);
+        await callingFor(WHO, giving(answered(ROOM)));
+        expect(toldOf()).toStrictEqual([warningOf("installation", 10 * ROOM)]);
+        // One of them that still ended, on a server that hadn't gone yet.
+        go();
+        await Promise.all(lost);
+        expect(failed).not.toHaveBeenCalled();
+        await expect(everywhere()).resolves.toStrictEqual(
+          LIMITS.map(() => ({ held: 4 * ROOM, used: 5 * ROOM }))
+        );
+      });
+
+      it.each(LIMITS)(
+        "is told of once a call doesn't fit in the one of the %s, and again at four fifths",
+        async (of) => {
+          const big = { maxOutputTokens: 60_000 };
+          const reply = giving(answered(1));
+          // Smaller than any call, before anything was used.
+          await setLimit(of, 9);
+          for (let i = 0; i < 2; i += 1) {
+            await expect(callingFor(WHO, reply)).resolves.toMatchObject({
+              reason: "spending-limit",
+            });
+          }
+          expect(toldOf()).toStrictEqual([warningOf(of, 9)]);
+          await expect(nearNow()).resolves.toMatchObject([
+            { limit: 9, short: true, used: 0 },
+          ]);
+
+          await setLimit(of, 100_000);
+          await callingFor(WHO, giving(answered(50_000)));
+          await callingFor(WHO, reply, big);
+          await callingFor(WHO, reply, big);
+          expect(reply).not.toHaveBeenCalled();
+          expect(toldOf().slice(1)).toStrictEqual([warningOf(of, 100_000)]);
+          await expect(nearNow()).resolves.toMatchObject([
+            { limit: 100_000, short: true, used: 50_000 },
+          ]);
+          await callingFor(WHO, giving(answered(30_000)));
+          expect(toldOf().slice(2)).toStrictEqual([warningOf(of, 100_000)]);
+          const [now] = await nearNow();
+          expect(now).toMatchObject({ limit: 100_000, used: 80_000 });
+          expect(now).not.toHaveProperty("short");
+        }
+      );
+
+      it.each(LIMITS)(
+        "is told of once when a call doesn't fit past four fifths of a new one of the %s",
+        async (of) => {
+          await callingFor(WHO, giving(answered(85_000)));
+          await setLimit(of, 100_000);
+          await callingFor(WHO, giving(answered(1)), {
+            maxOutputTokens: 50_000,
+          });
+          expect(toldOf()).toStrictEqual([warningOf(of, 100_000)]);
+          const [now] = await nearNow();
+          expect(now).not.toHaveProperty("short");
+          await callingFor(WHO, giving(answered(1)));
+          expect(near).toHaveBeenCalledOnce();
+        }
+      );
+
+      it.each(LIMITS)(
+        "is none when the %s has zero, or no limit",
+        async (of) => {
+          await callingFor(WHO, giving(answered(90_000)));
+          await setLimit(of, 0);
+          await expect(
+            callingFor(WHO, giving(answered(1)))
+          ).resolves.toMatchObject({ reason: "spending-limit" });
+          expect(near).not.toHaveBeenCalled();
+          await expect(nearNow()).resolves.toStrictEqual([]);
+        }
+      );
+
+      it("is another one once the limit changes, and none in another month", async () => {
+        await ownLimit("agent", 10_000);
+        await callingFor(WHO, giving(answered(8000)));
+        const nextMonth = new Date();
+        nextMonth.setMonth(nextMonth.getMonth() + 1, 1);
+        await expect(nearNow(nextMonth.getTime())).resolves.toStrictEqual([]);
+        await expect(nearNow()).resolves.toHaveLength(1);
+
+        await ownLimit("agent", 20_000);
+        await expect(nearNow()).resolves.toStrictEqual([]);
+        await callingFor(WHO, giving(answered(7999)));
+        expect(near).toHaveBeenCalledOnce();
+        await callingFor(WHO, giving(answered(1)));
+        expect(toldOf().slice(1)).toStrictEqual([warningOf("agent", 20_000)]);
+        // Lowered under what was used, it is told of at the next call.
+        await ownLimit("agent", 15_000);
+        await callingFor(WHO, giving(answered(1)));
+        expect(toldOf().slice(2)).toStrictEqual([warningOf("agent", 15_000)]);
+        await sql.query("DELETE FROM ai_agent_limits");
+        await expect(nearNow()).resolves.toStrictEqual([]);
+      });
+
+      it("never costs anyone their answer", async () => {
+        await limitTo(10_000);
+        near.mockImplementation(() => {
+          throw new Error("nobody hears");
+        });
+        await expect(
+          callingFor(WHO, giving(answered(8000)))
+        ).resolves.toMatchObject({ ok: true, text: "Hi" });
+        await limitTo(9);
+        await expect(
+          callingFor(WHO, giving(answered(1)))
+        ).resolves.toStrictEqual({
+          ok: false,
+          reason: "spending-limit",
+          unsent: true,
+        });
+        expect(failed).toHaveBeenCalledTimes(2);
+      });
+
+      it("isn't of an agent set aside, nor of someone suspended or gone", async () => {
+        await ownLimit("agent", 10_000);
+        await ownLimit("person", 10_000);
+        await callingFor(WHO, giving(answered(8000)));
+        await expect(names()).resolves.toStrictEqual(
+          [bia.name, WHO.agent].toSorted()
+        );
+        await sql.query("UPDATE people SET suspended_at = 1 WHERE id = $1", [
+          bia.id,
+        ]);
+        await expect(names()).resolves.toStrictEqual([WHO.agent]);
+        await sql.query(
+          "UPDATE people SET suspended_at = NULL, removed_at = 1 WHERE id = $1",
+          [bia.id]
+        );
+        await sql.query("UPDATE agents SET archived_at = 1 WHERE id = $1", [
+          WHO.agent,
+        ]);
+        await expect(names()).resolves.toStrictEqual([]);
+        await sql.query("UPDATE agents SET archived_at = NULL WHERE id = $1", [
+          WHO.agent,
+        ]);
+      });
+    });
+
     // A server with its pages, whose AI service answers from `outputs`, each
     // held until the test lets it go when `hold` says so.
     const server = async (outputs: Output[] = [], tokens = 30) => {
       const calls: { go: () => void; sent: string }[] = [];
-      const o = { hold: false };
+      const o: { hold: boolean; near?: () => Promise<void> } = { hold: false };
       const transport: Transport = async (_url, { body, signal }) => {
         const gate = new EventTarget();
         const output = outputs.shift() ?? words("Noted.");
@@ -861,6 +1162,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           Buffer.from(alpha.secrets.serverKey, "base64"),
           alpha.identity.id
         ),
+        limitNear: () => {
+          void o.near?.();
+        },
         probe: async () =>
           await Promise.resolve({
             json: async () => await Promise.resolve({}),
@@ -875,6 +1179,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         installation: { name: "Pomar" },
         log: () => {},
       });
+      o.near = async () => {
+        await pages.limitNear();
+      };
       serveAi(pages, ai);
       serveTeamHistory(pages, pool);
       serveChannels(pages, pool);
@@ -1277,6 +1584,95 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(boss.call("aiLimitOf", its)).resolves.toStrictEqual(free);
       // Nor is the installation's touched by any of it.
       await expect(limitOf(boss)).resolves.toMatchObject({ limit: null });
+    }, 60_000);
+
+    it("says For you that a limit is near, only to the owner and administrators, until each dismisses it", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const manager = await s.page(admin);
+      const other = await s.page(bia);
+      const agent = await agentOf(boss);
+      const dm = await other.call<string>("openDm", { agentId: agent.id });
+      const denied = L("server.postgresPeople.youDontHavePermission");
+      // The service counts 30 for each answer: the call takes far more room.
+      await sql.query(
+        "INSERT INTO ai_agent_months (month, agent_id, tokens) VALUES ($1, $2, 799970)",
+        [monthOf(Date.now()), agent.id]
+      );
+      const its = { id: agent.id, limit: 1_000_000, of: "agent" };
+      await boss.call("setAiLimitOf", {
+        id: agent.id,
+        of: "agent",
+        tokens: its.limit,
+      });
+      await expect(limitsOf(boss)).resolves.toBeUndefined();
+      await other.call("sendMessage", { conversationId: dm, text: "Hi" });
+      await s.settle();
+      const warning = { ...its, name: agent.name, used: 800_000 };
+      for (const page of [boss, manager]) {
+        await waitFor("the news", () => news(page) === 1);
+        await expect(limitsOf(page)).resolves.toStrictEqual([warning]);
+        const snapshot = await page.call<{ inbox: Inbox }>("snapshot", {});
+        expect(snapshot.inbox.limits).toStrictEqual([warning]);
+      }
+      await expect(limitsOf(other)).resolves.toBeUndefined();
+      expect(news(other)).toBe(0);
+
+      // Theirs alone, and only the one on their page.
+      await expect(refused(other.call("dismissAiLimit", its))).resolves.toBe(
+        denied
+      );
+      for (const wrong of [
+        { ...its, limit: 1 },
+        { ...its, id: "nobody" },
+        { limit: its.limit, of: "installation" },
+        { ...its, of: "person" },
+      ]) {
+        await manager.call("dismissAiLimit", wrong);
+      }
+      for (const wrong of [
+        { limit: its.limit, of: "agent" },
+        { ...its, of: "installation" },
+        { ...its, of: "team" },
+        { ...its, limit: 1.5 },
+      ]) {
+        await expect(
+          refused(manager.call("dismissAiLimit", wrong))
+        ).resolves.not.toBe("ok");
+      }
+      await expect(limitsOf(manager)).resolves.toStrictEqual([warning]);
+      await manager.call("dismissAiLimit", its);
+      await manager.call("dismissAiLimit", its);
+      await expect(limitsOf(manager)).resolves.toBeUndefined();
+      await expect(limitsOf(boss)).resolves.toStrictEqual([warning]);
+      expect([news(manager), news(boss)]).toStrictEqual([2, 1]);
+
+      // Another limit is another warning, for whoever dismissed that one too.
+      await boss.call("setAiLimitOf", {
+        id: agent.id,
+        of: "agent",
+        tokens: 900_000,
+      });
+      await expect(limitsOf(boss)).resolves.toBeUndefined();
+      await other.call("sendMessage", { conversationId: dm, text: "Hi" });
+      await s.settle();
+      await expect(limitsOf(manager)).resolves.toStrictEqual([
+        { ...warning, limit: 900_000, used: 800_030 },
+      ]);
+      // Nor does an administrator who lost the role read it, or dismiss it.
+      await sql.query("UPDATE people SET role = 'member' WHERE id = $1", [
+        admin.id,
+      ]);
+      await expect(limitsOf(manager)).resolves.toBeUndefined();
+      await expect(
+        refused(manager.call("dismissAiLimit", { ...its, limit: 900_000 }))
+      ).resolves.toBe(denied);
+      await boss.call("setAiLimitOf", {
+        id: agent.id,
+        of: "agent",
+        tokens: null,
+      });
+      await expect(limitsOf(boss)).resolves.toBeUndefined();
     }, 60_000);
 
     it("refuses an administrator who lost the role while the change waited, or before a read", async () => {

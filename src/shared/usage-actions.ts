@@ -404,6 +404,7 @@ export const COUNTED: Record<Method, boolean> = {
   setAiLimit: false,
   aiLimitOf: false,
   setAiLimitOf: false,
+  dismissAiLimit: false,
   connectAiAccount: false,
   signInAiAccount: false,
   myAiAccounts: false,

@@ -10188,6 +10188,7 @@
   "core.push.reply": "Takip ettiğiniz bir dizide yeni yanıt var.",
   "core.push.direct": "Yeni bir doğrudan mesajınız var.",
   "core.push.document": "Bir belge onayınızı bekliyor.",
+  "core.push.limit": "Aylık bir yapay zekâ sınırı dolmak üzere.",
   "core.push.message": "Yeni mesajlarınız var.",
   "ui.pages.felt": "Peluş",
   "ui.pushCard.title": "Uygulama kapalıyken bildirimler",
@@ -10296,5 +10297,15 @@
   "ui.aiLimit.personAbout": "Her ay bu kişi için yapay zekâdan istenenleri sayar: yanıtlar, aramalar, rutinler, özetler, wiki, belgeler, ajan taslakları ve bir kanalda kimin yanıtlayacağının seçimi. Kullanım’daki tüm kurulumun sınırı yine geçerlidir.",
   "ui.aiLimit.personReached": "Başka bir çağrıya yer kalmadı: ay dönene ya da sınır yükselene kadar yapay zekâ bu kişiye ve rutinlerine yanıt vermez.",
   "ui.aiLimit.mine": "Bu ayki yapay zekâ kullanımın",
-  "ui.aiLimit.mineReached": "Başka bir çağrıya yer kalmadı: ay dönene ya da bir yönetici sınırı yükseltene kadar yapay zekâ sana ve rutinlerine yanıt vermez."
+  "ui.aiLimit.mineReached": "Başka bir çağrıya yer kalmadı: ay dönene ya da bir yönetici sınırı yükseltene kadar yapay zekâ sana ve rutinlerine yanıt vermez.",
+  "ui.limitsNear.place": "Yapay zekâ sınırları",
+  "ui.limitsNear.title": "Yapay zekâ sınırları ({count})",
+  "ui.limitsNear.usedHere": "Kurulumun bu ayki yapay zekâ sınırının %{percent} kadarı kullanıldı.",
+  "ui.limitsNear.used": "{name} için bu ayki yapay zekâ sınırının %{percent} kadarı kullanıldı.",
+  "ui.limitsNear.shortHere": "Bir çağrı, kurulumun bu ayki yapay zekâ sınırına sığmadı.",
+  "ui.limitsNear.short": "Bir çağrı, {name} için bu ayki yapay zekâ sınırına sığmadı.",
+  "ui.limitsNear.amount": "{limit} tokenin {used} kadarı. Yer kalmayınca, ay dönene ya da sınır yükselene kadar yapay zekâ durur.",
+  "ui.limitsNear.dismiss": "Kapat",
+  "ui.limitsNear.dismissOne": "Kapat: {what}",
+  "ui.limitsNear.failed": "Kapatılamadı. Tekrar dene."
 }

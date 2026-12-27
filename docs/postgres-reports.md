@@ -101,6 +101,31 @@ The count belongs to the month in which the call left, by the server's clock. De
 
 On an installation already in use, the count starts from the tokens recorded so far.
 
+#### When a limit is near
+
+The owner and administrators are told while there is still time to raise a limit, **For you** and, on the devices that ask for notices, [with the app closed](postgres-push.md#limite-de-ia-perto-do-fim). Everyone else is told nothing: whoever asks for `inbox` without the role gets no `limits`.
+
+They are told of a limit once in a month, and not at each call:
+
+| What happened | Told |
+| --- | --- |
+| A call ended and left 80% of the limit used, or more | Yes |
+| A call didn't fit before 80% was used, and wouldn't have fit with no other call in progress either | Yes. At 80% they are told a second time |
+| Another call ended or didn't fit after that | No |
+| The limit became another number, and a call then left 80% of the new one used, or didn't fit | Yes. This goes for a lower limit too |
+| The limit is zero, or there is none | Never. Zero stops every call because someone chose it |
+| The month turned | The count starts again, and so does this |
+
+Used is what was used: the room of calls in progress doesn't count here, because most of it comes back. The room of a call that ended without a count stays, since it may have been billed. Changing a limit tells nobody by itself, even when the month is already past 80% of the new one: the next call to end does.
+
+Each item says whose limit it is, how much of it is used and what happens without room, and opens the page where that limit is changed. It leaves the list when the limit changes or is taken away, when the month turns, when the agent is archived or deleted, and when the person is suspended or removed. If a limit goes back to the last number they were told of, in the same month, the item is back in the list and no notice is sent. A page left open when the month turns shows the old item until the list is read again, which any news of it does. `dismissAiLimit({ of, id, limit })` takes an item out for whoever dismissed it, on all their devices, and for nobody else. `limit` is the one on the screen, so a page left open can't dismiss the warning of another limit.
+
+Migration [`0109`](../db/migrations/0109_ai_limit_warning.sql) keeps this in the month's own rows. `going` is the part of `held` that belongs to calls in progress. `near_of` and `short_of` are the limits that were told of, at 80% and when a call didn't fit. `seen_by` has who dismissed, and a purge takes the person out of it. The call that ends marks the row in the transaction that corrects its count, so two calls that end together tell once. A server that starts has no call in progress and sets `going` to zero, so what a stopped server left held counts as used. If this fails, whoever asked gets their answer all the same, and the server log says so.
+
+Right after the update to `0109`, a limit already past 80% is told of when the next call ends.
+
+The phone apps don't show these items yet.
+
 ## Executions
 
 `executions({ days, agentId, status, beforeAt, beforeId })` accepts 1 to 35 rolling days. The optional status filter groups successful attempts under `ok`, failures under `failed` and other completed attempts under `stopped`. The list includes visible archived authors. Attempts without receipts use elapsed time since start or, if unavailable, creation.

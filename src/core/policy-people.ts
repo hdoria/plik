@@ -476,6 +476,7 @@ export const NEEDS: Record<Method, Need> = {
   setAiLimit: 'anyone',
   aiLimitOf: 'anyone',
   setAiLimitOf: 'anyone',
+  dismissAiLimit: 'anyone',
   connectAiAccount: 'anyone',
   signInAiAccount: 'anyone',
   myAiAccounts: 'anyone',

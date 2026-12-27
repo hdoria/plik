@@ -23,7 +23,7 @@ Segue uma thread quem escreveu a primeira mensagem, quem escreveu nela e quem fo
 
 As 100 mensagens mais novas ainda não lidas, com quem escreveu, o canal, a hora e até 200 caracteres do texto. Se houver outras, a tela diz. Abrir uma leva à mensagem ou à thread em que ela está.
 
-O número no botão "Pra você" continua a contar só o que espera uma decisão. O que há para ler acende um ponto, sem número, quando não há decisão pendente.
+O número no botão "Pra você" continua a contar só o que espera uma decisão, com os [limites de IA perto do fim](postgres-reports.md#when-a-limit-is-near) que quem administra ainda não dispensou. O que há para ler acende um ponto, sem número, quando não há decisão pendente.
 
 ## Quando fica lida
 
