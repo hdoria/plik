@@ -20,6 +20,7 @@ beforeEach(() => {
   });
   // The app's own, which comes after it.
   page.addEventListener("keydown", heard);
+  page.addEventListener("keyup", heard);
 });
 
 // Whether the browser would go on with the key, and press the button.
@@ -32,10 +33,12 @@ describe("Enter in the page of a mini app", () => {
   it("does nothing when it was down before the page had the focus, until it is let go", () => {
     expect(key("keydown", "Enter", true)).toBeFalsy();
     expect(key("keydown", "Enter", true)).toBeFalsy();
-    expect(heard).not.toHaveBeenCalled();
+    // Nor does the app hear it let go: a field may send with that.
     key("keyup", "Enter");
+    expect(heard).not.toHaveBeenCalled();
     expect(key("keydown", "Enter")).toBeTruthy();
-    expect(heard).toHaveBeenCalledOnce();
+    key("keyup", "Enter");
+    expect(heard).toHaveBeenCalledTimes(2);
   });
 
   it("does nothing after a question took the focus and gave it back", () => {
