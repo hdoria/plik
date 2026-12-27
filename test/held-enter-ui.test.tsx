@@ -890,7 +890,7 @@ describe("a search that was picked from", () => {
 });
 
 // A page with a menu, which stays there while it is closed. With `from`, the
-// focus goes into it, and back as it closes.
+// focus goes into it, and back as it closes. Its button closes it too.
 function MenuPage({
   keepsFocus = false,
   onPick,
@@ -910,6 +910,10 @@ function MenuPage({
       <button
         type="button"
         onClick={(event) => {
+          if (menu) {
+            setMenu(null);
+            return;
+          }
           setMenu({
             items: ["Conversar", "Arquivar", "Excluir"].map((label) => ({
               label,
@@ -979,6 +983,17 @@ describe("a menu", () => {
     await letGo();
     await enter();
     expect(picks).toHaveBeenCalledExactlyOnceWith("Excluir");
+  });
+
+  it("that leaves the focus on its button stays open meanwhile", async () => {
+    await show(<MenuPage keepsFocus onPick={picks} />);
+    await pressOn("mais");
+    await holdOn();
+    expect(active()).toBe(button("mais"));
+    expect(isMenuOpen()).toBeTruthy();
+    await letGo();
+    await enter();
+    expect(isMenuOpen()).toBeFalsy();
   });
 
   it("opened with the mouse, picks with the first Enter", async () => {

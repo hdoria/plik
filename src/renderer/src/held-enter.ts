@@ -16,13 +16,13 @@ const goesOn = (pressed: Pressed): boolean => {
   );
 };
 
-// Follows Enter from when what takes the focus opens, and returns what to call
-// as it closes: a window (Modal), a sheet (useSheetFocus), a menu or the search
-// ("Go to"). One still held down at either moment would act on what has the focus
-// by now: as it opens, a field, which would send it before anything is typed, or
-// a button, which may answer for the person; as it closes, as a rule what opened
-// it, which would open it again. Until it is let go, it does nothing. Nor does it
-// go from one step of a window to the next.
+// Follows Enter from when a window (Modal), a sheet (useSheetFocus), a menu or
+// the search ("Go to") opens, and returns what to call as it closes. One still
+// held down at either moment would act on what has the focus by now: as it opens,
+// a field, which would send it before anything is typed, or a button, which may
+// answer for the person; as it closes, as a rule what opened it, which would open
+// it again. Until it is let go, it does nothing. Nor does it go from one step of a
+// window to the next.
 // Space needs none of this: it presses a button only as it is let go.
 export const followEnter = (): (() => void) => {
   let pressed: Pressed;
