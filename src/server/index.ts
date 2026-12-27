@@ -48,7 +48,7 @@ import type { SignInDoor, Visit } from './sign-in-http'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
 import { servePush, startPush } from './postgres-push'
-import { OPEN_PUSH, servePushWorker } from './push-worker'
+import { servePushWorker } from './push-worker'
 import { SIGN_OUT } from '../shared/sign-out'
 import { keyEndedBefore, SignOut } from './sign-out'
 import { serveWiki } from './postgres-wiki'
@@ -944,10 +944,11 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   let toDocument = () => {}
   const desktop = window.tucanoDesktop
   // A notice that came with the app closed, touched with this page open (push-worker.ts).
-  ${OPEN_PUSH}
-  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => {
-    openPush(e.data && e.data.openPush, toConversation, toDocument)
-  })
+  const openPush = (to) => {
+    if (to && to.documentId) toDocument(to.folderId, to.documentId)
+    else if (to && to.conversationId) toConversation(to.conversationId, to.threadId || undefined)
+  }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => openPush(e.data && e.data.openPush))
   if (desktop) desktop.onOpen((n) => (n.conversationId ? toConversation(n.conversationId, n.threadId) : (n.page === 'skills' || n.page === 'connectors') && toPage(n.page)))
   const notifyState = () =>
     desktop ? 'on' : !('Notification' in window) ? 'unsupported' : !window.isSecureContext ? 'insecure' : Notification.permission === 'granted' ? 'on' : Notification.permission === 'denied' ? 'blocked' : 'ask'

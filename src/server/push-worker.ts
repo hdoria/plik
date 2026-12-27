@@ -48,14 +48,6 @@ self.addEventListener('notificationclick', (event) => {
 })
 `;
 
-// The page's half, in its own script (index.ts): where a notice touched while the
-// page is open leads.
-export const OPEN_PUSH = `const openPush = (to, toConversation, toDocument) => {
-    if (!to) return
-    if (to.documentId) toDocument(to.folderId, to.documentId)
-    else if (to.conversationId) toConversation(to.conversationId, to.threadId || undefined)
-  }`;
-
 // Asked by the browser itself, now and then, to see whether it changed: it says
 // nothing of the installation, so it needs no sign-in.
 export function servePushWorker(

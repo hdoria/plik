@@ -1,18 +1,16 @@
 // The worker a browser wakes for a notice (src/server/push-worker.ts), run as
 // a browser runs it: what it shows, where a touch leads, and how it is served.
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import path from "node:path";
 import { createContext, runInContext } from "node:vm";
 
 import { describe, expect, it } from "vitest";
 
 import { hashToView } from "../src/renderer/src/address";
-import {
-  OPEN_PUSH,
-  PUSH_WORKER,
-  servePushWorker,
-} from "../src/server/push-worker";
+import { PUSH_WORKER, servePushWorker } from "../src/server/push-worker";
 
 type Heard = (event: Record<string, unknown>) => void;
 interface Shown {
@@ -208,11 +206,19 @@ describe("a touch", () => {
     await one.touch({ conversationId: "c-2", threadId: "" });
     await one.touch({});
     expect(one.opened).toStrictEqual([]);
-    // What the page does with each, as its script has it.
+    // What the page does with each, as its script has it (index.ts).
+    const page = readFileSync(
+      path.join(import.meta.dirname, "../src/server/index.ts"),
+      "utf-8"
+    );
+    const start = page.indexOf("  const openPush = ");
+    const openPush = page.slice(start, page.indexOf("\n  }\n", start) + 4);
     const went = createContext({ told: tab.told, went: [] });
-    const script = `${OPEN_PUSH}
-      const goes = (kind) => (...ids) => { went.push([kind, ...ids]) }
-      for (const said of [...told, { openPush: undefined }]) openPush(said.openPush, goes("conversation"), goes("document"))
+    const script = `const goes = (kind) => (...ids) => { went.push([kind, ...ids]) }
+      const toConversation = goes("conversation")
+      const toDocument = goes("document")
+    ${openPush}
+      for (const said of [...told, { openPush: undefined }]) openPush(said.openPush)
       went`;
     expect(plain(runInContext(script, went))).toStrictEqual([
       ["document", "f-1", "d-1"],
