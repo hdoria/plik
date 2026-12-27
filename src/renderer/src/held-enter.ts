@@ -24,23 +24,13 @@ const goesOn = (pressed: Pressed): boolean => {
 // it again. Until it is let go, it does nothing. Nor does it go from one step of a
 // window to the next.
 // Space needs none of this: it presses a button only as it is let go.
-// What it returns takes what to do once Enter is let go, at once when it isn't
-// held down: a page of its own, such as a mini app, hears its keys and this
-// doesn't, so it can't have the focus before that.
-export const followEnter = (): ((onceLetGo?: () => void) => void) => {
+export const followEnter = (): (() => void) => {
   let pressed: Pressed;
   let isDown = false;
   let isClosed = false;
-  let whenLetGo: (() => void) | undefined;
-  const goOn = (): void => {
-    window.removeEventListener("focus", goOn);
-    whenLetGo?.();
-    whenLetGo = undefined;
-  };
   const stop = (): void => {
     window.removeEventListener("keydown", onEnter, true);
     window.removeEventListener("keyup", onEnter, true);
-    goOn();
   };
   const onEnter = (event: KeyboardEvent): void => {
     if (event.isComposing) {
@@ -66,14 +56,9 @@ export const followEnter = (): ((onceLetGo?: () => void) => void) => {
   };
   window.addEventListener("keydown", onEnter, true);
   window.addEventListener("keyup", onEnter, true);
-  return (onceLetGo) => {
+  return () => {
     isClosed = true;
-    whenLetGo = onceLetGo;
-    if (isDown) {
-      // Let go in another program, such as the browser a link opened in, it is
-      // never heard. Back here, nothing else would do it.
-      window.addEventListener("focus", goOn);
-    } else {
+    if (!isDown) {
       stop();
     }
   };

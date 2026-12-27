@@ -23,17 +23,21 @@ const app: MiniApp = {
   versionId: "11111111-1111-1111-1111-111111111111",
 };
 
+interface Asked {
+  id: number;
+  params: { confirmed?: boolean };
+}
 Object.assign(window.tucano, {
   connect: () => {
     const { port1: core, port2: port } = new MessageChannel();
-    core.addEventListener(
-      "message",
-      ({ data }: MessageEvent<{ id: number }>) => {
-        const result = { confirm: true, error: "", ok: false };
-        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A port has no origin: that is for a window.
-        core.postMessage({ id: data.id, result });
-      }
-    );
+    core.addEventListener("message", ({ data }: MessageEvent<Asked>) => {
+      const result =
+        data.params.confirmed === true
+          ? { ok: true, result: "sent" }
+          : { confirm: true, error: "", ok: false };
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A port has no origin: that is for a window.
+      core.postMessage({ id: data.id, result });
+    });
     core.start();
     window.postMessage("core:port", "*", [port]);
   },

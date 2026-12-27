@@ -73,6 +73,20 @@ export const MINI_APP_BRIDGE = `(() => {
   }
   const theme = new URLSearchParams(location.search).get('theme') === 'dark' ? 'dark' : 'light'
   document.documentElement.dataset.theme = theme
+  // An Enter already down as the page gets the focus is the one that answered Tucano's question, whose window can't
+  // hear the keys here (renderer/held-enter.ts). It would press the button that asked, and the question would open
+  // again: until it is let go, it does nothing. One pressed here repeats as in any page.
+  let pressed = false
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return
+    if (!e.repeat) pressed = true
+    else if (!pressed) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+  }, true)
+  addEventListener('keyup', (e) => { if (e.key === 'Enter') pressed = false }, true)
+  addEventListener('blur', () => { pressed = false })
   let seq = 0
   const waits = new Map()
   const changes = new Set()

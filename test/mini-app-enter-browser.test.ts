@@ -1,8 +1,6 @@
-// Enter held down as a question of a mini app closes, in a real browser: only
-// there does the page of the app, a document of its own, get the keys once it has
-// the focus. The rest of the rule is in test/mini-app-enter-ui.test.tsx.
-// Playwright's Chromium when this machine has it, otherwise the Chrome installed;
-// with neither, skipped.
+// Enter held down as a question of a mini app closes, in a real browser: only there does the page of the app, a document
+// of its own, get the keys once it has the focus. What the page does with them: test/mini-app-enter.test.ts.
+// Playwright's Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -69,9 +67,11 @@ const WINDOW = `<!doctype html><div id="root"></div><script>
     if (data.kind === "call" || data.kind === "open") asked += 1;
   });
 </script>`;
+// Chrome forgets which button had the focus in the page as the question takes it. An app that minds the keyboard goes
+// back to it after the answer, as these do. Firefox goes back by itself.
 const APP = wrapMiniApp(`
-  <button onclick="tucano.call('send', {}).catch(() => {})">Cobrar</button>
-  <button onclick="tucano.open('https://a.example/')">Ver</button>`);
+  <button onclick="tucano.call('send', {}).catch(() => {}).finally(() => this.focus())">Cobrar</button>
+  <button onclick="tucano.open('https://a.example/').finally(() => this.focus())">Ver</button>`);
 
 describe.skipIf(!browser)("a question of a mini app", () => {
   let code: string;
@@ -109,23 +109,30 @@ describe.skipIf(!browser)("a question of a mini app", () => {
     await wait(100);
   };
 
-  it.each(["Cobrar", "Ver"])(
-    "from %s, refused with Enter, isn't asked again until it is let go and pressed again",
-    async (label) => {
+  it.each([
+    { answer: "Cancelar", from: "Cobrar" },
+    { answer: "Confirmar", from: "Cobrar" },
+    { answer: "Cancelar", from: "Ver" },
+  ])(
+    "from $from, answered $answer with Enter, isn't asked again until it is let go",
+    async ({ answer, from }) => {
       const question = page.getByRole("dialog");
-      await inApp(`text=${label}`).focus();
+      await inApp(`text=${from}`).focus();
       await pressDown();
       await question.waitFor();
       await page.keyboard.up("Enter");
-      await question.getByText("Cancelar").focus();
+      // The yes waits a little before it can be pressed.
+      await question
+        .locator("button:enabled", { hasText: new RegExp(`^${answer}$`, "u") })
+        .focus();
       await pressDown();
       await pressDown();
       await pressDown();
       await pressDown();
-      await expect(question.count()).resolves.toBe(0);
       await expect(asked()).resolves.toBe(1);
+      await expect(question.count()).resolves.toBe(0);
       await page.keyboard.up("Enter");
-      await expect(inApp(":focus").textContent()).resolves.toBe(label);
+      await expect(inApp(":focus").textContent()).resolves.toBe(from);
       await pressDown();
       await question.waitFor();
       await expect(asked()).resolves.toBe(2);
