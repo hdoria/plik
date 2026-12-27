@@ -117,7 +117,7 @@ export function BarAction({
   if (busy) {
     return <ActivityIndicator size="small" color={c} style={{ marginHorizontal: 14, width: 20, height: 20 }} />;
   }
-  // Material's TextButton: 58 × 40 at least, 12 to the sides, a ripple.
+  // Material's TextButton, with 44 of height for the finger: 12 to the sides, a ripple.
   return (
     <Pressable
       onPress={onClick}
@@ -126,7 +126,7 @@ export function BarAction({
       accessibilityState={{ disabled: !enabled }}
       testID={testID}
       android_ripple={{ color: alpha(c, 0.12) }}
-      style={{ minWidth: 58, minHeight: 40, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}
+      style={{ minWidth: 58, minHeight: 44, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 22, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}
     >
       <Text style={[body(16, 'semibold'), { color: enabled ? c : T.text3 }]}>{title}</Text>
     </Pressable>
@@ -154,6 +154,8 @@ export function useKeyboardHeight(): number {
 }
 
 const SCRIM = 'rgba(0,0,0,0.32)';
+/** The least a sheet's title takes beside two actions: a few letters, in the largest size too. */
+const TITLE_ROOM = 64;
 
 /**
  * A sheet, as the iPhone's: it rises over the screen, the whole height, with its own bar
@@ -197,13 +199,17 @@ export function Sheet({
   const T = useTheme();
   const Overlay = useContext(SheetOverlay);
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { height, width } = useWindowDimensions();
   const keyboard = useKeyboardHeight();
   const cancelWord = cancel === undefined ? t('Cancelar') : cancel;
   const cancelNow = onCancel ?? onDismiss;
   const y = useRef(new Animated.Value(height)).current;
   const scrim = useRef(new Animated.Value(0)).current;
   const closing = useRef(false);
+  // The room each action takes, as laid out.
+  const [cancelWidth, setCancelWidth] = useState(0);
+  const [confirmRoom, setConfirmRoom] = useState({ width: 0, height: 0 });
+  const twoLines = cancelWidth + TITLE_ROOM + confirmRoom.width > width - 8;
 
   // The latest callbacks, for the gesture made once.
   const latest = useRef({ dismissable, onDismiss, onClosing, cancelNow, height });
@@ -276,14 +282,27 @@ export function Sheet({
           <View style={{ alignSelf: 'stretch', paddingTop: 8, alignItems: 'center' }}>
             <View style={{ width: 36, height: 5, borderRadius: 2.5, backgroundColor: T.track }} />
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingHorizontal: 4 }}>
-            <View style={{ flex: 1, alignItems: 'flex-start' }}>
+          {/*
+            The actions keep their words whole and the title takes what is left. When that is less than TITLE_ROOM, the
+            second goes to a line of its own. Where there is no action, the title stops 12 before the end, as their words do.
+          */}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', alignContent: 'center', minHeight: 52, paddingHorizontal: 4 }}>
+            <View onLayout={(e) => setCancelWidth(e.nativeEvent.layout.width)} style={{ minWidth: 12 }}>
               {cancelWord != null ? <BarAction title={cancelWord} enabled={!busy} color={T.actionText} onClick={cancelNow} /> : null}
             </View>
-            <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" style={[body(17, 'bold'), { color: T.text, flex: 2, textAlign: 'center' }]}>
-              {title}
-            </Text>
-            <View style={{ flex: 1, alignItems: 'flex-end' }}>
+            {/* What the shorter action lacks goes on its side, for the title to be in the middle of the bar, and gives way first. */}
+            <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: TITLE_ROOM, flexDirection: 'row', justifyContent: 'center', paddingRight: twoLines ? 12 : 0 }}>
+              <View style={{ flexShrink: 1, width: Math.max(0, confirmRoom.width - cancelWidth) }} />
+              <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" style={[body(17, 'bold'), { color: T.text }]}>
+                {title}
+              </Text>
+              <View style={{ flexShrink: 1, width: Math.max(0, cancelWidth - confirmRoom.width) }} />
+            </View>
+            {/* The spinner keeps the room of the word it replaces: nothing moves while it runs. */}
+            <View
+              onLayout={(e) => setConfirmRoom(e.nativeEvent.layout)}
+              style={{ marginLeft: 'auto', alignItems: 'flex-end', justifyContent: 'center', minWidth: busy ? confirmRoom.width : 12, minHeight: busy ? confirmRoom.height : 0 }}
+            >
               {confirm != null ? <BarAction title={confirm} enabled={confirmEnabled} busy={busy} onClick={onConfirm} /> : null}
             </View>
           </View>
