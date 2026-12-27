@@ -165,7 +165,7 @@ it.each(['  Comissão de vendas  ', '  '])('creates a channel with an optional l
 
 it.each([
   { field: 'name', value: 'sul', expected: ['renameChannel', { id: 'ch', name: 'sul' }] },
-  { field: 'label', value: '', expected: ['renameChannel', { id: 'ch', name: 'vendas', label: '' }] },
+  { field: 'label', value: '', expected: ['renameChannel', { id: 'ch', label: '' }] },
   { field: 'topic', value: 'Novas metas', expected: ['setTopic', { id: 'ch', topic: 'Novas metas' }] }
 ])('edits just the $field without overwriting other fields', async ({ field, value, expected }) => {
   emit({ type: 'conversation', conversation: labeled })

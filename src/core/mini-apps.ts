@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { cut } from '../shared/cut'
 import { L } from '../shared/lang'
 import { gate, policyOf, toolActions, COMPUTADOR } from '../shared/actions'
 import { forReaders } from '../shared/composio'
@@ -193,7 +194,7 @@ function keep(c: MakeContext, app: MiniApp, page: string): void {
 export function makeMiniApp(c: MakeContext, name: string, args: Record<string, unknown>): { app: MiniApp; made: boolean } | { error: string } {
   const now = c.now ?? Date.now()
   if (name === CREATE_APP.name) {
-    const title = str(args['title']).slice(0, TITLE_MAX)
+    const title = cut(str(args['title']), TITLE_MAX).text
     if (!title) return { error: L('core.miniApps.sayTheTitle') }
     const page = pageOf(args['html'])
     if (typeof page !== 'string') return page
@@ -207,7 +208,7 @@ export function makeMiniApp(c: MakeContext, name: string, args: Record<string, u
   const was = id ? c.db.miniApp(id) : undefined
   // Only its own app, from where it was made: another conversation's people never asked for it.
   if (!was || was.agentId !== c.agent.id || was.conversationId !== c.conversationId) return { error: L('core.miniApps.noSuchApp', { id }) }
-  const title = str(args['title']).slice(0, TITLE_MAX) || was.title
+  const title = cut(str(args['title']), TITLE_MAX).text || was.title
   const versionId = randomUUID()
   let page: string
   if (args['html'] === undefined) {
@@ -265,7 +266,7 @@ function applyData(c: Pick<CallContext, 'db' | 'emit' | 'now'>, app: MiniApp, op
   const now = c.now?.() ?? Date.now()
   if (op.op === 'list') return { ok: true, result: db.miniAppRecords(app.id).map((r) => shownRecord(db, r)) }
   if (op.op === 'summary') {
-    const text = op.text.replace(/\s+/g, ' ').trim().slice(0, SUMMARY_MAX)
+    const { text } = cut(op.text.replace(/\s+/g, ' ').trim(), SUMMARY_MAX)
     if ((app.summary ?? '') !== text) {
       db.setMiniAppSummary(app.id, text || undefined)
       const now = db.miniApp(app.id)

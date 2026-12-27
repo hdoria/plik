@@ -126,6 +126,11 @@ describe('B. names, titles and wordings over the API', () => {
     expect(saved.map((a) => a?.sectorDoes)).toStrictEqual(keptAt(200))
   })
 
+  it('a note with no title is called by its first words, with no half of an emoji where they are cut', async () => {
+    const notes = await Promise.all(longAt(60).map(async (text) => await ana.call<{ title: string }>('wikiAddNote', { text })))
+    expect(notes.map((n) => n.title)).toStrictEqual(keptAt(60))
+  })
+
   it('a title of invisible characters is refused; one with them inside is the plain title', async () => {
     expect(await err(ana.call('wikiSave', { title: '​‎', body: 'x' }))).toMatch(/título/)
     expect((await ana.call<WikiPage>('wikiSave', { title: 'Pla​no\u0007 X', body: 'x' })).title).toBe('Plano X')

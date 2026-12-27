@@ -32,7 +32,7 @@ const STATUS: Record<VoiceRefusalCode, number> = {
 
 export interface VoiceBridge {
   token: string;
-  voice: Pick<AgentVoice, "ask" | "context" | "reply" | "said">;
+  voice: Pick<AgentVoice, "ask" | "context" | "end" | "reply" | "said">;
   // How long a body may take. Less, for a test.
   bodyMs?: number;
 }
@@ -177,6 +177,7 @@ async function speak(
   const asked = {
     agentId: id(body, "agentId"),
     callId: id(body, "callId"),
+    canEnd: body.canEnd === true,
     input: list(body, "messages", 40, 1).map(turnOf),
     instructions: notes === "" ? system : `${system}\n\n${notes}`,
     maxOutputTokens: whole(body, "maxTokens", 1, 300),
@@ -234,7 +235,10 @@ async function route(
   const what = url.pathname.slice(ROOT.length + 1);
   if (
     req.method !== "POST" ||
-    (what !== "events" && what !== "handoff" && what !== "reply")
+    (what !== "end" &&
+      what !== "events" &&
+      what !== "handoff" &&
+      what !== "reply")
   ) {
     refuse(res, 404, "not_found");
     return;
@@ -253,6 +257,9 @@ async function route(
       text: text(body, "text", 4000),
     });
     answer(res, 200, { messageId });
+  } else if (what === "end") {
+    await bridge.voice.end(id(body, "callId"), id(body, "agentId"));
+    answer(res, 200, { ok: true });
   } else {
     for (const [call, lines] of linesOf(body)) {
       // oxlint-disable-next-line no-await-in-loop -- in the order they were told

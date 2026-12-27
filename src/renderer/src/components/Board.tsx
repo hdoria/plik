@@ -14,6 +14,7 @@ import { canContinue } from '../../../shared/run-progress'
 import { boardCards, costOf, dayStart, liveStep, stepsOf, storyOf, tasksOf, type BoardCard, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
 import { isRepeat, ownClick } from '../repeat-click'
+import { useRequestFocus } from '../use-request-focus'
 import { answerDecision, cancelQuestion, continueRun, getState, isTeam, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation } from '../store'
 import { onPostgres, serves } from '../served'
 import { useAgentsOff } from '../agents-off'
@@ -1032,6 +1033,9 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
   const approval = q.state === 'approval' ? ctx.inbox.approvals.get(q.last?.run?.approvalId ?? '') : undefined
   const question = q.state === 'question' && q.last ? ctx.inbox.questions.get(q.last.id) : undefined
   const qAgent = ctx.agents.get(q.agentId)
+  // Answered, one part's request gives its place to the next one's: a card of its own (`key`), so nothing open or
+  // written on the first goes to the second, and Enter still held down on its button doesn't answer the other unread.
+  const asks = { ...useRequestFocus(), role: 'group', className: 'bd-box answer-place', 'aria-label': L('ui.board.nameAsks', { name: qAgent?.name ?? '' }) }
   const steps = stepsOf(c)
   const briefIds = c.replies.filter((r) => r.run?.brief).map((r) => r.id)
   const whole = useWholeSteps(briefIds, showSteps && briefIds.length > 0)
@@ -1089,9 +1093,9 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
           {working && c.replies[0] && <> · {L('ui.board.workingFor')} <Since at={c.replies[0].at} /></>}
         </div>
 
-        {approval && <div className="bd-box">{q !== c && <div className="bd-box-who">{L('ui.board.nameAsks', { name: qAgent?.name ?? '' })}</div>}<ApprovalCard approval={approval} /></div>}
+        {approval && <div key={approval.id} {...asks}>{q !== c && <div className="bd-box-who">{L('ui.board.nameAsks', { name: qAgent?.name ?? '' })}</div>}<ApprovalCard approval={approval} /></div>}
         {question && q.last && (
-          <div className="bd-box">
+          <div key={q.last.id} {...asks}>
             <QuestionCard id={q.last.id} agentName={qAgent?.name} askedTo={question.askedTo} question={question.text} {...(question.decisions ? { decisions: question.decisions, ...(question.answers ? { answers: question.answers } : {}) } : {})} answered={false} inbox />
           </div>
         )}

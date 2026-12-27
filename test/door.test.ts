@@ -343,6 +343,11 @@ describe("an invite's link", () => {
   });
 });
 
+// The server's answer to a yes whose invite stopped, and the one from before it
+// said so.
+const STOPPED = "Your invite isn’t valid anymore";
+const stoppedJoin = { error: "join", message: STOPPED, stopped: true };
+
 const asks = (): Sent[] => sent.filter(({ body }) => body.do === "email");
 
 describe("the link for several people", () => {
@@ -421,6 +426,41 @@ describe("the link for several people", () => {
       expect(door.view()).toMatchObject({ go: { do: "code" } });
     }
   );
+
+  it("that had already stopped says so as it opens, and not as one person's invite", async () => {
+    const door = await opened({
+      invite: [200, { owner: "Pomar", shared: true }],
+    });
+    expect(door.view().error).toMatch(/link.+turned off/u);
+    expect(JSON.stringify(door.view())).not.toContain(CODE);
+  });
+
+  it("that stopped at the name says so, and leaves the name behind", async () => {
+    const door = await opened({
+      code: [200, { flow: PROVEN, join: { by: "Bia", role: "member" } }],
+      join: [400, stoppedJoin],
+    });
+    await door.act({ do: "email", email: "ana@example.com" });
+    await door.act({ code: "123456", do: "code" });
+    await door.act({ do: "join", person: "Ana Prado" });
+    expect(door.view()).toMatchObject({ go: { do: "email" } });
+    expect(door.view().error).toMatch(/link.+turned off/u);
+    expect(kept).toStrictEqual([]);
+    reply = server();
+    await door.act({ do: "email", email: "ana@example.com" });
+    expect(asks().at(-1)?.body.invite).toBeUndefined();
+  });
+
+  it("goes by the words of a server that doesn't say the link stopped", async () => {
+    const door = await opened({
+      code: [200, { flow: PROVEN, join: { by: "Bia", role: "member" } }],
+      join: [400, { error: "join", message: STOPPED }],
+    });
+    await door.act({ do: "email", email: "ana@example.com" });
+    await door.act({ code: "123456", do: "code" });
+    await door.act({ do: "join", person: "Ana Prado" });
+    expect(door.view()).toMatchObject({ go: { do: "join" }, error: STOPPED });
+  });
 });
 
 describe("one person's invite that asks for the code", () => {
@@ -502,6 +542,19 @@ describe("one person's invite that asks for the code", () => {
       expect(JSON.stringify(view)).not.toContain(FOR);
     }
   );
+
+  it("that stopped at the name says so with its own words", async () => {
+    const door = await opened({
+      code: [200, { flow: PROVEN, join: { by: "Bia", role: "member" } }],
+      join: [400, stoppedJoin],
+    });
+    await door.act({ do: "email" });
+    await door.act({ code: "123456", do: "code" });
+    await door.act({ do: "join", person: "Duda Reis" });
+    expect(door.view()).toMatchObject({ go: { do: "email" } });
+    expect(door.view().error).toMatch(/already used.+cancelled/u);
+    expect(JSON.stringify(door.view())).not.toContain(FOR);
+  });
 
   it("stays where it was when the server doesn't answer, and tries again", async () => {
     const door = await opened();
