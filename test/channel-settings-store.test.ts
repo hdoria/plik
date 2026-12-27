@@ -67,9 +67,9 @@ it('sends the threads alone with setThreads and the topic alone with setTopic', 
   expect(await sent({ label: 'Vendas', topic: 'Novas metas', threads: false })).toEqual([{ method: 'setTopic', params: { id: 'ch', topic: 'Novas metas' } }])
 })
 
-it('commits topic and threads together in one renameChannel under the current name', async () => {
-  expect(await sent({ name: 'vendas', topic: 'Novas metas', threads: true })).toEqual([{ method: 'renameChannel', params: { id: 'ch', name: 'vendas', topic: 'Novas metas', threads: true } }])
-  expect(await sent({ label: 'Vendas', topic: '', threads: true })).toEqual([{ method: 'renameChannel', params: { id: 'ch', name: 'vendas', topic: '', threads: true } }])
+it('commits topic and threads together in one renameChannel, and says nothing of the name', async () => {
+  expect(await sent({ name: 'vendas', topic: 'Novas metas', threads: true })).toEqual([{ method: 'renameChannel', params: { id: 'ch', topic: 'Novas metas', threads: true } }])
+  expect(await sent({ label: 'Vendas', topic: '', threads: true })).toEqual([{ method: 'renameChannel', params: { id: 'ch', topic: '', threads: true } }])
 })
 
 it('commits a new name or label with only what else changed', async () => {

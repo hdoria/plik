@@ -39,6 +39,7 @@ import { PostgresTeams } from "../src/core/postgres/teams";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { FakeOidc } from "./helpers/fake-oidc";
 import type { FakeAccount } from "./helpers/fake-oidc";
+import { inviteBeside } from "./helpers/older-invites";
 import { waitFor } from "./helpers/postgres-page";
 import {
   cleanProof,
@@ -110,6 +111,21 @@ const inviteFor = async (
     now
   );
 };
+
+// One more for an address that has an open one, as from before it had only one.
+const besideFor = async (
+  email: string,
+  {
+    now,
+    ...more
+  }: { name?: string; now?: number; role?: "admin"; teams?: string[] } = {}
+) =>
+  await inviteBeside(
+    { admin, pool },
+    FIXTURE.owner,
+    { role: "member", ...more, email },
+    now
+  );
 
 const codeFor = async (email?: string): Promise<string> => {
   const { code } = await inviteFor(email);
@@ -303,7 +319,7 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
         );
         const account = someone();
         const older = await inviteFor(account.email);
-        const { code, id } = await inviteFor(account.email, {
+        const { code, id } = await besideFor(account.email, {
           teams: [team.id],
         });
         const person = await comeIn(code, account);
@@ -639,7 +655,7 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
         });
         const page = await welcomed();
         expect(page.info).toMatchObject({ name: "Bia do Pomar" });
-        const newer = await inviteFor(account.email, {
+        const newer = await besideFor(account.email, {
           name: "Bia Prado",
           role: "admin",
         });
@@ -689,7 +705,7 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
           name: "Caio Reis",
           now: Date.now() - MINUTE,
         });
-        const newer = await inviteFor(account.email, { role: "admin" });
+        const newer = await besideFor(account.email, { role: "admin" });
         const page = await welcomed();
         await admin.revokeInvite(FIXTURE.owner, newer.id);
         const before = await written();
@@ -713,7 +729,7 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
         const account = someone();
         const { code } = await inviteFor(account.email);
         const page = await welcomed(code);
-        await inviteFor(account.email, { role: "admin" });
+        await besideFor(account.email, { role: "admin" });
         const person = await personOf(await join(page, account.name));
         await expect(roleOf(person)).resolves.toStrictEqual([
           { role: "member" },
@@ -729,7 +745,7 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
         const account = someone();
         await inviteFor(account.email, { now: start - MINUTE });
         const page = await welcomed(undefined, start);
-        await inviteFor(account.email, { now: start });
+        await besideFor(account.email, { now: start });
         const at = start + 29 * MINUTE;
         const answer = await join(page, account.name, at);
         if (answer.status !== "changed") {

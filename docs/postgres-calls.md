@@ -31,7 +31,7 @@ Ninguém é chamado. Quem lê o canal entra quando quiser, e a reunião dura enq
 
 Num servidor com `TUCANO_VOICE_BRIDGE_TOKEN`, a pessoa liga para o agente na conversa privada com ele. O [ADR 0019](adr/0019-voz-dos-agentes.md) explica o desenho, o que cada empresa recebe e o custo.
 
-- **Quem pode.** A dona da conversa, enquanto uma mensagem dela ali chamaria o agente. Pausar os agentes, arquivar ou apagar aquele, ou perder o acesso a ele encerra a chamada, pelas mesmas regras de [quem perde o acesso](#quem-perde-o-acesso). Ela acaba também quando a pessoa sai.
+- **Quem pode.** A dona da conversa, enquanto uma mensagem dela ali chamaria o agente. Pausar os agentes, arquivar ou apagar aquele, ou perder o acesso a ele encerra a chamada, pelas mesmas regras de [quem perde o acesso](#quem-perde-o-acesso). Ela acaba também quando a pessoa sai ou pede ao agente para encerrar.
 - **O que o agente responde na hora.** Uma fala curta, com o modelo e as instruções dele e o texto recente daquela conversa. Sem ferramenta, memória, documento nem serviço conectado.
 - **O que dá trabalho.** Vira uma mensagem da pessoa, respondida como qualquer outra, com os mesmos limites e aprovações. O agente diz na chamada como terminou. A aprovação é só no cartão da conversa: dizer "aprovo" não aprova nada.
 - **O que fica.** Cada fala, da pessoa e do agente, é uma mensagem da conversa, marcada com `spoken`. Ela não conta como não lida nem avisa ninguém. O áudio não é gravado.
@@ -44,6 +44,7 @@ Quem pede em nome da chamada é o serviço de voz, em `/voice-bridge`, com a cre
 | `POST /voice-bridge/events` | Recebe o que foi dito. A mesma fala duas vezes é uma mensagem só |
 | `POST /voice-bridge/reply` | Devolve a resposta falada, aos pedaços. Fechar a conexão encerra a chamada ao modelo |
 | `POST /voice-bridge/handoff` | Transforma o que a pessoa disse num pedido de trabalho |
+| `POST /voice-bridge/end` | Encerra a chamada, depois de a pessoa pedir isso ao agente e ele se despedir |
 
 ## Na tela
 

@@ -43,7 +43,7 @@ export type Used =
 export type Joined =
   | { key: string; status: "in" }
   | { message?: string; status: "refused" }
-  | { status: "unreachable" };
+  | { status: "closed" | "unreachable" };
 // Another invite waits for them now, to be read before the next yes.
 export interface Changed {
   flow: string;
@@ -253,21 +253,27 @@ export class ServerDoor {
     ) {
       return { flow: next, invite, status: "changed" };
     }
+    if (answer?.body.stopped === true) {
+      return { status: "closed" };
+    }
     return ServerDoor.#joined(answer, message);
   }
 
-  // An invite's own code (its link). Reading it spends nothing.
+  // An invite's own code (its link). Reading it spends nothing. "closed": it is
+  // the link for several people, and lets nobody in anymore.
   async invite(
     code: string,
     lang: string
-  ): Promise<InviteWords | false | undefined> {
+  ): Promise<InviteWords | "closed" | false | undefined> {
     const answer = await this.#call(
       `/?${String(new URLSearchParams({ invite: code, lang }))}`
     );
     // Too many guesses from this network: it may work in a while.
-    return answer && answer.status !== 429
-      ? (inviteOf(answer.body) ?? false)
-      : undefined;
+    if (!answer || answer.status === 429) {
+      return undefined;
+    }
+    const invite = inviteOf(answer.body);
+    return invite ?? (answer.body.shared === true ? "closed" : false);
   }
 
   async joinInvite(
