@@ -17,6 +17,7 @@ import type { Browser, Page } from "playwright";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { ACCESS_SHIM, RELOAD_SHIM } from "../src/server/web-shim";
+import { firstNavigation } from "./helpers/first-navigation";
 
 const SOURCE = readFileSync(
   path.join(import.meta.dirname, "../src/server/index.ts"),
@@ -36,9 +37,20 @@ const BRIDGE = String(
   )("", ACCESS_SHIM, RELOAD_SHIM, "0.0.0", 8000)
 );
 
-// As src/renderer/src/rpc.ts does: it asks for the line once all its files are
-// here, and for the opening once the line is up.
+// What brings the page back when the network loses the bridge or the app, as the
+// real page has it. Here it comes in the page itself, as to a browser that kept
+// it from before, so that the network can't lose it too.
+const LOST_APP = readFileSync(
+  path.join(import.meta.dirname, "../src/renderer/public/lost-app.js"),
+  "utf-8"
+);
+
+// As src/renderer/src/rpc.ts does: once all its files are here it asks the
+// bridge for its port, and gets it once the line is up, to ask for the opening.
+// The bridge asks for the line by itself, so only the words on the page say that
+// the app is here.
 const appOf = (version: string): string => `
+  document.querySelector("#root").textContent = "page ${version}";
   window.addEventListener("message", ({ data, ports }) => {
     if (data !== "core:port") return;
     const [port] = ports;
@@ -55,6 +67,10 @@ let server: Server | undefined;
 let port = 0;
 let lines = 0;
 let loads = 0;
+// Which of these loads the network left without the bridge or the app: the page
+// makes up for each with one more, which says nothing about the update.
+const cut = new Set<number>();
+const wholeLoads = (): number => loads - cut.size;
 
 const listen = async (
   answer: (at: string, res: ServerResponse, req: IncomingMessage) => void
@@ -99,7 +115,7 @@ const serve = async (version: string, stopping = false): Promise<void> => {
   const files = new Map([
     [
       "/",
-      `<!doctype html><script src="./tucano-web.js"></script><script type="module" src="./assets/index-${version}.js"></script><div id="root"></div>`,
+      `<!doctype html><script>${LOST_APP}</script><script src="./tucano-web.js"></script><script type="module" src="./assets/index-${version}.js"></script><div id="root"></div>`,
     ],
     ["/tucano-web.js", BRIDGE],
     [`/assets/index-${version}.js`, appOf(version)],
@@ -202,16 +218,43 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await stop();
       port = 0;
       loads = 0;
+      cut.clear();
     });
 
     afterAll(async () => {
       await browser.close();
     });
 
-    const open = async (): Promise<Page> => {
+    // `losing`: what the network loses the first time that the page asks for it.
+    const open = async (losing: string[] = []): Promise<Page> => {
       const page = await browser.newPage();
       page.setDefaultTimeout(30_000);
-      await page.goto(`http://127.0.0.1:${port}`);
+      page.on("requestfailed", (request) => {
+        // Aborted is by the page, as it goes: that load counts.
+        if (
+          request.resourceType() === "script" &&
+          request.failure()?.errorText !== "net::ERR_ABORTED"
+        ) {
+          cut.add(loads);
+        }
+      });
+      await Promise.all(
+        losing.map(async (file) => {
+          await page.route(
+            `**${file}`,
+            async (route) => {
+              await route.abort("connectionreset");
+            },
+            { times: 1 }
+          );
+        })
+      );
+      const goto: Page["goto"] = async (url) => {
+        // A first try that the network lost isn't a load.
+        loads = 0;
+        return await page.goto(url);
+      };
+      await firstNavigation({ goto }, `http://127.0.0.1:${port}`);
       return page;
     };
 
@@ -225,20 +268,39 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         await says(page, "page old, opening old");
         await update(page, "new", behindProxy);
         await says(page, "page new, opening new");
-        expect(loads).toBe(2);
+        expect(wholeLoads()).toBe(2);
       });
 
       // Its first line is the new server's, and to the page nothing dropped.
       it("stays as it came when it had its files and not its line, until the line drops", async () => {
         await serve("old", true);
         const page = await open();
+        await says(page, "page old");
         await isAsked();
         await update(page, "new", behindProxy);
         await says(page, "page old, opening new");
-        expect(loads).toBe(1);
+        expect(wholeLoads()).toBe(1);
         await update(page, "new", behindProxy);
         await says(page, "page new, opening new");
-        expect(loads).toBe(2);
+        expect(wholeLoads()).toBe(2);
+      });
+
+      it("does the same when the network loses the app once in each version", async () => {
+        await serve("old", true);
+        const page = await open([
+          "/assets/index-old.js",
+          "/assets/index-new.js",
+        ]);
+        await says(page, "page old");
+        await isAsked();
+        await update(page, "new", behindProxy);
+        await says(page, "page old, opening new");
+        expect(wholeLoads()).toBe(1);
+        await update(page, "new", behindProxy);
+        await says(page, "page new, opening new");
+        expect(wholeLoads()).toBe(2);
+        // With the one that made up for each loss.
+        expect(loads).toBe(4);
       });
     });
 
@@ -253,10 +315,10 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await serve("new");
       await page.goBack();
       await says(page, "page old, opening new");
-      expect(loads).toBe(1);
+      expect(wholeLoads()).toBe(1);
       await page.reload();
       await says(page, "page new, opening new");
-      expect(loads).toBe(2);
+      expect(wholeLoads()).toBe(2);
     });
   }
 );
