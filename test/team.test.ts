@@ -77,7 +77,7 @@ describe('the team as a file', () => {
 
   it('keeps what a file says of a sector with no half of an emoji where it is cut', () => {
     const does = longAt(200)
-    const agents = longAt(40).map((sectorName, i) => ({ handle: `setor-${i}`, name: `Setor ${i}`, sectorName, sectorDoes: does[i] }))
+    const agents = longAt(40).map((sectorName, i) => ({ handle: `setor-${i}`, name: `Setor ${i}`, model: 'opus', sectorName, sectorDoes: does[i] }))
     const db = fresh()
     importTeam(db, ['```json tucano-team', JSON.stringify({ version: 1, agents }), '```'].join('\n'), 1_000_000)
     const saved = agents.map((a) => db.agents().find((x) => x.handle === a.handle))

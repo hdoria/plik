@@ -608,6 +608,15 @@ describe('work handed down the tree', () => {
     expect(back?.run?.continues).toBe(asked!.id)
   })
 
+  it('keeps a long reason it could not be done with no half of an emoji where it is cut', async () => {
+    const r = runner()
+    await r.send('dm', `delegue a clara: não consiga: ${longAt(160)[1]}`)
+    await r.idle()
+    const [, blocked] = keptAt(160)
+    expect(by('clara', dmOf('clara'))[0]?.run?.blocked).toBe(blocked)
+    expect(db.delegationAt(by('orion', dmOf('clara'))[0]?.id ?? '')).toMatchObject({ state: 'failed', blocked })
+  })
+
   it('tells whoever asked right away when the one asked cannot even start', async () => {
     settings.engines.claude = { installed: true, loggedIn: false }
     const r = runner()

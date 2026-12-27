@@ -1614,7 +1614,7 @@ const wakeAgent = (agentId: string, inbound: Inbound): void => {
   if (!agent || agent.archived || !inbound.messages.length) return
   const conv = db.conversation(dmWith(agentId, db.ownerId()))
   if (!conv) return
-  const clip = (t: string, n: number): string => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
+  const clip = (t: string, n: number): string => (t.length > n ? `${cut(t, n - 1).text}…` : t)
   const hm = (at: number): string => new Date(at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
   const { chat, messages } = inbound
   const last = messages[messages.length - 1]!

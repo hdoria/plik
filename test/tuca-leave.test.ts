@@ -76,7 +76,7 @@ describe('what he asks leave for', () => {
     const [kinds, kept] = [longAt(60), keptAt(60)]
     const asks = longAt(140).map((what, i) => leaveFrom({ what, kind: kinds[i] }, { connectors: [], admin: true }).ask)
     expect(asks).toStrictEqual(keptAt(140).map((what, i) => ({ kind: kept[i], what })))
-    // The card's question, its opening included, and what it says each answer holds for.
+    // The card's question, its opening included, and what the answer for good holds for.
     const [opening] = cardSays('', '')
     const room = 200 - opening.length
     expect(longAt(room).map((what) => cardSays(what, '')[0])).toStrictEqual(keptAt(room).map((what) => `${opening}${what}`))

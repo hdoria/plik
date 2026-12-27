@@ -2830,7 +2830,7 @@ ${note}`,
         }
 
         if (name === CANT_DO.name) {
-          const why = typeof args['reason'] === 'string' ? args['reason'].replace(/\s+/g, ' ').trim().slice(0, 160) : ''
+          const why = typeof args['reason'] === 'string' ? cutAt(args['reason'].replace(/\s+/g, ' ').trim(), 160).text : ''
           if (!why) return textResult(L('core.runs.sayWhyInAFewWords'), true)
           blocked = why
           addSteps({ id: randomUUID(), label: L('core.runs.couldntDoIt'), detail: why, status: 'error' })
