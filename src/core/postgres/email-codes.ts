@@ -33,6 +33,14 @@ export interface CodeRow {
 
 export type EmailKind = "changed" | "confirm" | "invite" | "sign-in";
 
+// What a message says besides its address, sealed while it waits. `invite`: the
+// code of an invite's link.
+export interface EmailWords {
+  code?: string;
+  device?: string;
+  invite?: string;
+}
+
 export interface Wrong {
   left: number;
   status: "wrong";
@@ -125,7 +133,7 @@ export async function queueEmail(
     lang: string;
     now: number;
     personId?: string | undefined;
-    says: { code?: string; device?: string };
+    says: EmailWords;
   }
 ): Promise<void> {
   const id = randomUUID();
