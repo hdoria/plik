@@ -60,7 +60,7 @@ A segunda resposta espera a vez, por ordem de chegada e por até 10 minutos. A c
 
 Isso vale para [assumir](#assumir-e-devolver), devolver, [a tela escondida](#quando-o-controle-termina) e a resposta seguinte. Quando não havia internet aberta, não há o que esperar.
 
-**Uma troca em andamento conta como uso.** A área já está reservada para quem vai receber a tela: não cede lugar, não fecha por estar parada, e ninguém mais assume nem começa uma resposta.
+**Uma troca em andamento conta como uso**, desde o pedido de assumir até o controle começar ou o pedido falhar. A área já está reservada para quem vai receber a tela: não cede lugar, a contagem para fechar por estar parada não corre, e ninguém mais assume nem começa uma resposta. O mesmo vale para uma tela escondida enquanto uma resposta espera por alguém.
 
 ### De uma resposta para a outra
 
@@ -80,7 +80,7 @@ O que passa de uma pessoa à outra são os arquivos e os logins, que são do age
 
 As caixas são serviços fixos do Compose, então **a quantidade de caixas `desk` é a de áreas abertas ao mesmo tempo**. A instalação traz uma, num perfil desligado. Quem tem memória para mais acrescenta outras. A medida de custo pode mudar esse número.
 
-**Uma área parada cede lugar.** Parada é a que não tem resposta em andamento, alguém no controle nem [uma troca](#a-troca-de-quem-usa-a-tela) entre os dois. Só assistir não a segura. Cede a que está parada há mais tempo: ela guarda a pasta, fecha e a caixa volta vazia para o outro agente. Quem assistia é avisado do motivo. Se a pasta não pôde ser guardada, ela não cede.
+**Uma área parada cede lugar.** Parada é a que não tem resposta em andamento ou esperando com a tela escondida, alguém no controle nem [uma troca](#a-troca-de-quem-usa-a-tela) em andamento. Só assistir não a segura. Cede a que está parada há mais tempo: ela guarda a pasta, fecha e a caixa volta vazia para o outro agente. Quem assistia é avisado do motivo. Se a pasta não pôde ser guardada, ela não cede.
 
 Se nenhuma está parada, a resposta entra na espera descrita acima, e ouve a mesma coisa se o tempo acabar.
 
@@ -93,18 +93,18 @@ Se nenhuma está parada, a resposta entra na espera descrita acima, e ouve a mes
 | O executor está desconectado | O agente responde que a área está fora do ar. Nada se abre em outro |
 | O executor voltou sem a pasta, por uma reinstalação, por exemplo | O servidor sabe que havia uma. A área não abre até quem pode apagá-la confirmar que ela começa vazia, que é a única escolha |
 | O executor voltou com uma pasta mais antiga, por uma cópia da máquina, por exemplo | O servidor sabe o número da última cópia e vê a diferença. A área não abre até quem pode apagá-la escolher, numa tela que diz de quando a pasta é: usar essa, sem o que mudou depois dela e com os logins daquele dia, ou começar vazia, o que a apaga |
-| A pasta do executor é mais nova que o número do servidor, na mesma série | Acontece quando o servidor para antes de anotar a última cópia. Só o elo grava ali, então ela vale, e o servidor anota o número. A exceção é a linha seguinte |
+| A pasta do executor é mais nova que a cópia que vale no servidor | Acontece quando o servidor para antes de anotar que a última cópia terminou. Só o elo grava ali, então ela vale, e o servidor a anota. A exceção é a linha seguinte |
 | O banco foi restaurado de um backup | Nenhuma área abre até o executor ser conectado de novo e quem pode apagá-la confirmar. A tela diz se o executor ainda tem a pasta, de quando ela é e se é mais nova que o backup. A pessoa escolhe entre usar essa pasta, com os logins que estão nela, e começar vazia, o que a apaga |
 | Alguém decide seguir em outro executor, ou sem a pasta | Quem pode apagar a área confirma, numa tela que diz que ela começa vazia. Apagar a antiga fica na fila até aquele executor voltar |
 | Um administrador remove o executor do PopOS | A tela lista os agentes que perdem a área. Com ele conectado, as pastas são apagadas antes. Sem ele, a tela diz que elas continuam naquela máquina e como apagá-las lá |
 
-**A escolha vale daí em diante, e a pergunta não volta na abertura seguinte.** Cada cópia leva, além do número, a série a que pertence, e o servidor guarda a série atual e o último número dela. Toda escolha desta tabela, usar uma pasta ou começar vazia, abre uma série nova, com a contagem do início:
+**O servidor escolhe o número de cada cópia, sempre maior que qualquer um que ele já anotou ou viu no executor, e nunca repete um número.** Toda escolha desta tabela grava qual cópia passa a valer, ou que nenhuma vale ainda, e as seguintes recebem números novos. Por isso:
 
-- Se a pessoa usa a pasta que está lá, ela passa a ser a primeira cópia da série nova.
-- Se começa vazia, o servidor anota que a série ainda não tem cópia. Abrir de novo antes da primeira não pergunta nada.
-- Uma pasta de outra série que apareça depois, mesmo com número maior, conta como mais antiga: não se abre sozinha, não é apagada sozinha, e a tela pergunta. Só a que alguém já mandou apagar sai sem perguntar, quando a fila chega nela.
+- A próxima cópia nunca parece mais antiga, e a pergunta não volta na abertura seguinte, mesmo antes da primeira cópia de uma área que começou vazia.
+- Uma pasta só vale como mais nova quando o número dela foi dado depois da última escolha.
+- Uma pasta deixada para trás que apareça depois conta como mais antiga: não se abre nem é apagada sozinha, e a tela pergunta. Só a que alguém já mandou apagar sai sem perguntar, quando a fila chega nela.
 
-Depois de restaurar o banco, a série guardada nele também pode ser antiga. Por isso aquela linha pergunta sempre, seja qual for a série ou o número da pasta.
+Depois de restaurar o banco, o que ele diz também pode ser antigo. Por isso aquela linha pergunta sempre, seja qual for o número da pasta.
 
 Uma pasta só é oferecida à instalação e ao agente que a gravaram.
 
@@ -114,7 +114,7 @@ Uma pasta só é oferecida à instalação e ao agente que a gravaram.
 
 A área roda num tipo próprio de caixa, `desk`, com as regras da caixa de código: sem rede, sistema só de leitura, sem privilégios, com limite de memória, processador e processos, e conferida pela sonda antes de cada uso. As provas de que a caixa de código volta vazia continuam valendo para ela. A `desk` tem provas próprias: a pasta de um agente nunca aparece na caixa de outro, e, quando duas pessoas pedem ao mesmo agente, a segunda não começa antes de a internet da primeira fechar nem vê o que a primeira tinha na tela. O mesmo vale para quem pede de novo depois que outra pessoa esteve no controle. Também são provados os fins do controle: por falta de sinal, por perda de acesso, por área fechada e por reinício, a internet da pessoa fecha, e nem a resposta em andamento nem quem assistia vê a tela que ela deixou. E o começo: quem assume com a internet da resposta aberta não recebe a tela nem as mãos antes de ela acabar. Três diferenças:
 
-- **Dura mais que uma resposta.** A pessoa entra numa conta entre uma resposta e outra. A área fecha depois de 15 minutos sem ninguém ver nem o agente agir, fora de uma troca, e em 12 horas de qualquer modo, mesmo com alguém no controle. Quando o servidor reinicia ou o elo perde o contato com ele, o elo guarda a pasta e fecha a área. Fechar encerra a internet, o controle e a resposta em andamento.
+- **Dura mais que uma resposta.** A pessoa entra numa conta entre uma resposta e outra. A área fecha depois de 15 minutos parada e sem ninguém ver, e em 12 horas de qualquer modo, mesmo com alguém no controle. Quando o servidor reinicia ou o elo perde o contato com ele, o elo guarda a pasta e fecha a área. Fechar encerra a internet, o controle e a resposta em andamento.
 - **Guarda uma parte da pasta.** A caixa continua sem volume, porque uma pasta montada passaria de um agente ao outro por engano de configuração, e a sonda a recusa. O elo entrega o pacote guardado daquele agente ao abrir e recebe outro depois. A seção [A pasta guardada](#a-pasta-guardada) diz o que entra e como é gravado.
 - **Só executa o que está numa lista.** É a seção seguinte.
 
@@ -147,7 +147,7 @@ Um documento malicioso guardado ali continua sendo malicioso quando alguém o ab
 **Como é gravada:**
 
 - **Quando:** ao fechar, ao fim de cada resposta, quando o controle termina e a cada 10 minutos de uso. Ao fechar, os programas têm até 15 segundos para terminar antes. Nas outras vezes eles ficam parados enquanto a cópia é feita, para que ela seja de um momento só. Ainda assim, um arquivo que estava sendo salvo pode ficar pela metade, como numa queda de luz.
-- **A nova só substitui a anterior quando está completa.** O elo grava ao lado, confere o tamanho e o resumo que a caixa disse, garante que está no disco e só então troca de uma vez. Se algo falha no meio, vale a anterior. Cada cópia tem uma série e um número, que o servidor guarda ([em qual executor ela mora](#em-qual-executor-ela-mora)).
+- **A nova só substitui a anterior quando está completa.** O elo grava ao lado, confere o tamanho e o resumo que a caixa disse, garante que está no disco e só então troca de uma vez. Se algo falha no meio, vale a anterior. Cada cópia tem um número, que o servidor escolhe ([em qual executor ela mora](#em-qual-executor-ela-mora)).
 - **Tamanho:** a pasta da área tem o mesmo limite do pacote. Quando ela enche, o programa diz que não há espaço, como num disco cheio, e a tela avisa antes disso. Se mesmo assim chega um pacote maior, o elo o recusa, a cópia anterior fica, e a tela diz que as últimas mudanças não foram guardadas.
 - **Caminho:** o pacote tem um próprio entre a caixa e o elo, porque os arquivos de hoje têm no máximo 32 MB. O elo o trata como bytes e não o abre.
 - **Sem cifra.** O pacote fica legível num volume que só o elo monta. Quem é administrador daquela máquina consegue ler os arquivos e usar os logins. Cifrar com uma chave guardada ao lado não mudaria isso. Quem quer essa proteção cifra o disco da máquina.
