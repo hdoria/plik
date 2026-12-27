@@ -844,11 +844,12 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     void loadOlder(conversationId).finally(() => setLoading(false))
   }
   // Too little to scroll: the page before comes without waiting for a scroll (once per page, so a
-  // failure doesn't ask again and again).
+  // failure doesn't ask again and again). Not while it looks for the place to go back to: that asks for its own, and
+  // when it is too far back nothing comes of it.
   const tried = useRef<{ first?: string; oldest?: string } | null>(null)
   useEffect(() => {
     const el = ref.current
-    if (!el || loading || (tried.current?.first === first && tried.current?.oldest === oldest)) return
+    if (!el || loading || (looking && !over) || (tried.current?.first === first && tried.current?.oldest === oldest)) return
     tried.current = { first, oldest }
     more(el)
   })

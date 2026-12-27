@@ -326,6 +326,43 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     });
   });
 
+  it("brings the page before when the place is too far back and the last one doesn't fill the screen", async () => {
+    // The last hundred are runs with nothing new, all in one line: there is nothing to scroll that would ask for more.
+    const runs = Array.from({ length: 100 }, (_, n) => 160 + n).join(",");
+    await visit(`web&most=150&quiet=${runs}`, async (page) => {
+      const place = { [RAVEN]: { "chat/long": { id: "long-5" } } };
+      await readUpTo(page, "long-5");
+      await open(page, "other");
+      await expect(kept(page)).resolves.toMatchObject(place);
+      await restart(page);
+      await open(page, "long");
+      await expect
+        .poll(async () => await asked(page))
+        .toStrictEqual(["long-5", "page"]);
+      await page.waitForSelector('.messages > [data-id="long-159"]');
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: 0 });
+      await open(page, "other");
+      await expect(kept(page)).resolves.toMatchObject(place);
+      // With that page here, the place is no longer too far.
+      await open(page, "long");
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ offset: -10, row: "long-5" });
+      await open(page, "other");
+      await restart(page);
+      await open(page, "long");
+      await page.waitForSelector('.messages > [data-id="long-159"]');
+      // Further up, still page by page.
+      await readUpTo(page, "long-30");
+      await open(page, "other");
+      await expect(kept(page)).resolves.toMatchObject({
+        [RAVEN]: { "chat/long": { id: "long-30" } },
+      });
+    });
+  });
+
   it("passes over a note the conversation leaves out", async () => {
     await visit("note=236", async (page) => {
       await readUpTo(page, "long-235");
