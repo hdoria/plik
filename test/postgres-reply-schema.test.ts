@@ -71,11 +71,12 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('PostgreSQL reply attempt
       const none = await client.query<string[]>(query)
       expect(none.rows[0]?.slice(1)).toStrictEqual(['0', '0', '0'])
       expect(Number(none.rows[0]?.[0])).toBeGreaterThan(0)
-      const now = Date.now()
       const ids = ['old', 'new', 'runs', 'ended']
       await client.query("INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) SELECT id, 'c', 'person', 'p', 'Question', 1 FROM unnest($1::text[]) id", [ids])
+      // Use the same clock as COUNTS: Docker's can lag behind the host's.
       await client.query(`INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, status, created_at)
-        SELECT id, 'a', 'c', id, 'p', status, at FROM unnest($1::text[], $2::text[], $3::bigint[]) AS r (id, status, at)`, [ids, ['pending', 'pending', 'running', 'done'], [now - 700_000, now, now - 900_000, 1]])
+        SELECT id, 'a', 'c', id, 'p', status, (extract(epoch FROM now()) * 1000)::bigint - age_ms
+        FROM unnest($1::text[], $2::text[], $3::bigint[]) AS r (id, status, age_ms)`, [ids, ['pending', 'pending', 'running', 'done'], [700_000, 0, 900_000, 1_000_000]])
       await client.query('SET default_transaction_read_only = on')
       const some = await client.query<string[]>(query)
       expect(some.rows[0]?.slice(1, 3)).toStrictEqual(['2', '1'])
