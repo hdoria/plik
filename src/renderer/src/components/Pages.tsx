@@ -557,11 +557,11 @@ export function AgentPage({ id, draft: proposed, fromMessage }: { id?: string; d
 
   const archive = (): void => {
     // The menu keeps this function from when it opened, and the name may have been saved since.
-    const current = agentById(getState(), draft.id)?.name ?? savedName
+    const nameNow = agentById(getState(), draft.id)?.name ?? savedName
     void confirmDialog({
-      title: L('ui.pages.archiveName', { name: current }),
+      title: L('ui.pages.archiveName', { name: nameNow }),
       body: L('ui.pages.itLeavesTheSidebarAndStops'),
-      confirm: L('ui.pages.archiveName2', { name: current })
+      confirm: L('ui.pages.archiveName2', { name: nameNow })
     }).then((ok) => {
       if (ok) void archiveAgent(draft.id, true)
     })
