@@ -1,7 +1,8 @@
 // Esc in an open thread. It closes what is over the thread, or in it, and only a
 // new press closes the thread, however long the first one is held: the browser
-// repeats it once what it closed is gone. The conversation with its real store,
-// and the server replaced at the RPC boundary.
+// repeats it once what it closed is gone. One that only gives up on a character
+// being composed closes nothing. The conversation with its real store, and the
+// server replaced at the RPC boundary.
 import { setImmediate as settled } from "node:timers/promises";
 
 import { parseHTML } from "linkedom";
@@ -66,12 +67,19 @@ const CEDAR: Agent = {
   role: "",
   used: 0,
 };
+// Not in the conversation with Cedar.
+const DALIA: Agent = { ...CEDAR, handle: "dalia", id: "dalia", name: "Dalia" };
 const ASKED: Message = {
   at: 1,
   author: { id: "ana", kind: "person" },
   conversationId: "seeds",
   id: "asked",
   text: "Which seeds came in?",
+};
+const ASKED_CEDAR: Message = {
+  ...ASKED,
+  conversationId: "cedar-dm",
+  id: "asked-cedar",
 };
 const REPLY: Message = { ...ASKED, at: 2, id: "reply", threadId: ASKED.id };
 const FAILED: Message = {
@@ -102,15 +110,20 @@ const METHODS: Method[] = [
 type Answers = {
   [M in Method]?: (params: Params<M>) => Promise<Result<M>>;
 };
+const sent = vi.fn<(text: string) => void>();
 const answers: Answers = {
   markRead: async () => {
+    await Promise.resolve();
+  },
+  sendMessage: async ({ text }) => {
+    sent(text);
     await Promise.resolve();
   },
   snapshot: async () =>
     await Promise.resolve(
       postgresSnapshot(
         {
-          agents: [CEDAR],
+          agents: [CEDAR, DALIA],
           boardReplies: [],
           conversations: [
             {
@@ -120,11 +133,19 @@ const answers: Answers = {
               name: "seeds",
               threads: true,
             },
+            {
+              id: "cedar-dm",
+              kind: "dm",
+              members: ["cedar"],
+              name: "cedar",
+              owner: "ana",
+              threads: true,
+            },
           ],
           former: [],
           managesAgents: false,
           memories: [],
-          messages: [ASKED, REPLY, FAILED, WORKING],
+          messages: [ASKED, REPLY, FAILED, WORKING, ASKED_CEDAR],
           pendingDms: [],
           people: [{ about: "", id: "ana", name: "Ana", role: "member" }],
           you: "ana",
@@ -164,11 +185,11 @@ const { ConversationView } =
 const { ContextMenu } = await import("../src/renderer/src/components/Dialogs");
 const { Lightbox } = await import("../src/renderer/src/components/Lightbox");
 
-function Page(): ReactNode {
+function Page({ id = "seeds" }: { id?: string }): ReactNode {
   const [isOpen, setIsOpen] = useState(false);
   return (
     <>
-      <ConversationView id="seeds" />
+      <ConversationView id={id} />
       <button
         type="button"
         id="opens-menu"
@@ -211,6 +232,17 @@ const composer = (): HTMLTextAreaElement =>
   document.querySelector<HTMLTextAreaElement>(
     ".side-panel--thread .composer textarea"
   )!;
+// Who is in the list of who to mention: someone it can pick, or only agents from
+// outside.
+const listed = (): "outsiders" | "someone" | undefined => {
+  const list = document.querySelector(".mention-menu");
+  if (list === null) {
+    return undefined;
+  }
+  return list.querySelector(".mention-menu__item") === null
+    ? "outsiders"
+    : "someone";
+};
 // How the thread is.
 const thread = (): "closed" | "open" | "whole page" => {
   if (find("*") === null) {
@@ -227,10 +259,13 @@ const holdOn = async (): Promise<void> => {
   await esc(true);
   await esc(true);
 };
-const write = async (
-  field: HTMLTextAreaElement,
-  text: string
-): Promise<void> => {
+// Esc on a character being composed. The page doesn't take it: the keyboard needs
+// it, to undo the character.
+const giveUp = async (): Promise<void> => {
+  await expect(press("Escape", { isComposing: true })).resolves.toBeFalsy();
+  await doing(noop);
+};
+const write = async (field: Element, text: string): Promise<void> => {
   await focus(field);
   await doing(() => {
     Object.getOwnPropertyDescriptor(
@@ -246,6 +281,7 @@ const write = async (
 };
 
 beforeEach(async () => {
+  sent.mockClear();
   setLang("en");
   root = createRoot(document.querySelector("#root")!);
   await act(async () => {
@@ -271,6 +307,8 @@ afterEach(async () => {
 });
 
 const OVER: {
+  // Someone writes in it.
+  isWritten?: true;
   open: () => Promise<void>;
   shown: string;
   // It hears the key before the thread does, and is gone by then.
@@ -278,6 +316,7 @@ const OVER: {
   what: string;
 }[] = [
   {
+    isWritten: true,
     open: async () => {
       await doing(() => {
         button(REPLY.id, L("ui.ownMessage.edit")).click();
@@ -287,6 +326,7 @@ const OVER: {
     what: "a message open to be changed",
   },
   {
+    isWritten: true,
     open: async () => {
       // Not what another test left written there.
       await write(composer(), "");
@@ -297,6 +337,7 @@ const OVER: {
     what: "the list of who to mention",
   },
   {
+    isWritten: true,
     open: async () => {
       await doing(() => {
         button(FAILED.id, L("ui.conversation.tryWithInstructions")).click();
@@ -308,6 +349,7 @@ const OVER: {
     what: "instructions for another try",
   },
   {
+    isWritten: true,
     open: async () => {
       await doing(() => {
         find(".steps__steer-pill")!.click();
@@ -406,5 +448,109 @@ describe("esc with nothing over the thread", () => {
     expect(thread()).toBe("open");
     await esc();
     expect(thread()).toBe("closed");
+  });
+});
+
+describe("a character being composed", () => {
+  it("leaves the thread open as it is given up on, held too, from its message field", async () => {
+    await doing(() => {
+      store.widenPanel(true);
+    });
+    await focus(composer());
+    await giveUp();
+    await holdOn();
+    expect(thread()).toBe("whole page");
+    await esc();
+    expect(thread()).toBe("open");
+    await giveUp();
+    await holdOn();
+    expect(thread()).toBe("open");
+    await esc();
+    expect(thread()).toBe("closed");
+  });
+
+  it.each(OVER.filter((over) => over.isWritten))(
+    "leaves the field and the thread as they are, given up on: $what",
+    async ({ open, shown }) => {
+      await doing(() => {
+        store.widenPanel(true);
+      });
+      await open();
+      await giveUp();
+      expect(document.querySelector(shown)).not.toBeNull();
+      expect(thread()).toBe("whole page");
+      await esc();
+      expect(document.querySelector(shown)).toBeNull();
+      expect(thread()).toBe("whole page");
+    }
+  );
+
+  it.each(OVER.filter((over) => over.takesKey))(
+    "closes nothing given up on with Esc held down: $what",
+    async ({ open, shown }) => {
+      await open();
+      await giveUp();
+      await holdOn();
+      expect(document.querySelector(shown)).not.toBeNull();
+      expect(thread()).toBe("open");
+      await esc();
+      expect(document.querySelector(shown)).toBeNull();
+      expect(thread()).toBe("open");
+    }
+  );
+
+  it.each(OVER.filter((over) => over.what.startsWith("instructions")))(
+    "is not sent halfway: $what",
+    async ({ open, shown }) => {
+      await open();
+      await write(find(`${shown} textarea`)!, "Only the tomatoes");
+      await press("Enter", { ctrlKey: true, isComposing: true });
+      expect(document.querySelector(shown)).not.toBeNull();
+      await press("Enter", { ctrlKey: true });
+      expect(document.querySelector(shown)).toBeNull();
+    }
+  );
+});
+
+describe("a list of who to mention with only agents from outside", () => {
+  beforeEach(async () => {
+    await doing(() => {
+      root.render(<Page id="cedar-dm" />);
+      store.openThread(ASKED_CEDAR.id);
+    });
+    // Not what another test left written there.
+    await write(composer(), "");
+    await write(composer(), "@da");
+  });
+
+  it.each(["open", "whole page"] as const)(
+    "closes with Esc, and nothing else does, held too: thread %s",
+    async (how) => {
+      await doing(() => {
+        store.widenPanel(how === "whole page");
+      });
+      expect(listed()).toBe("outsiders");
+      await expect(press("Escape")).resolves.toBeTruthy();
+      expect(listed()).toBeUndefined();
+      await holdOn();
+      expect(thread()).toBe(how);
+      expect(composer().value).toBe("@da");
+    }
+  );
+
+  it("stays as a character is given up on, held too", async () => {
+    await giveUp();
+    await holdOn();
+    expect(listed()).toBe("outsiders");
+    expect(thread()).toBe("open");
+  });
+
+  it("leaves the other keys to the field: Enter sends", async () => {
+    expect(listed()).toBe("outsiders");
+    await expect(press("ArrowDown")).resolves.toBeFalsy();
+    await expect(press("ArrowUp")).resolves.toBeFalsy();
+    await expect(press("Enter")).resolves.toBeTruthy();
+    await doing(noop);
+    expect(sent).toHaveBeenCalledExactlyOnceWith("@da");
   });
 });
