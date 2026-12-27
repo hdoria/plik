@@ -623,6 +623,24 @@ describe("deleting", () => {
     await expect(open(photo, edited)).resolves.toStrictEqual([true, true]);
   });
 
+  it("keeps its words when its files were taken away to make room, and says so", async () => {
+    await show([{ ...mine, attachments: [photo] }]);
+    await act(async () => {
+      store.openPanel({ kind: "artifact", id: photo.id });
+    });
+    await changed({ filesRemoved: 1 });
+    expect(store.getState().artifacts).toStrictEqual([]);
+    expect(store.getState().panel).toBeNull();
+    const line = L("ui.ownMessage.filesRemoved", { count: 1 });
+    expect(row(mine.id)?.textContent).toContain(mine.text);
+    expect(row(mine.id)?.textContent).toContain(line);
+    // One that was only a file is not left with nothing.
+    await changed({ filesRemoved: 1, text: "" });
+    expect(row(mine.id)?.textContent).toContain(line);
+    await changed({ deletedAt: 20, text: "" });
+    expect(row(mine.id)?.textContent).not.toContain(line);
+  });
+
   it("is said where its first words were, under what it answered", async () => {
     const reply = { ...mine, threadId: theirs.id };
     await show([theirs, reply], {

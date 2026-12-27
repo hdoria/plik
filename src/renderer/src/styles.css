@@ -9148,6 +9148,39 @@ kbd {
   flex-wrap: wrap;
   gap: 8px;
 }
+.file-room__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.file-room__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.file-room__about {
+  margin: 2px 0 6px;
+}
+.file-room__row {
+  flex-wrap: wrap;
+}
+.file-room__who {
+  display: flex;
+  flex-direction: column;
+  flex-basis: 10rem;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.file-room__open {
+  width: 100%;
+  text-align: left;
+}
+li:first-child > .file-room__open {
+  border-top: 0;
+}
+.file-room__open:hover {
+  background: var(--hover);
+}
 @keyframes usage-fill {
   from {
     transform: scaleX(0);

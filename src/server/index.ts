@@ -61,6 +61,7 @@ import { serveWikiChanges } from './postgres-wiki-changes'
 import { serveTeamHistory } from './postgres-team-history'
 import { serveKnowledge } from './postgres-knowledge'
 import { serveMessageReactions } from './postgres-message-reactions'
+import { serveAttachmentRoom } from './postgres-attachment-room'
 import { serveMessageEdits } from './postgres-message-edits'
 import { serveTasks } from './postgres-tasks'
 import { serveTeamBoards } from './postgres-team-board'
@@ -1202,6 +1203,7 @@ try {
   serveChannels(postgresChat, pool)
   serveMessageReactions(postgresChat, pool)
   serveMessageEdits(postgresChat, pool)
+  serveAttachmentRoom(postgresChat, pool)
   serveTyping(postgresChat, pool)
   servePush(postgresChat, push)
   const pages = postgresChat

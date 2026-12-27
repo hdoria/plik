@@ -795,6 +795,8 @@ export interface Message {
   webPages?: string[]
   // PostgreSQL, on an agent's answer: what it searched the web for, word for word as the server sent it out.
   webSearches?: string[]
+  // PostgreSQL: how many of its files whoever runs the installation took away to make room (docs/server.md).
+  filesRemoved?: number
   // PostgreSQL, on an agent's message: it is the note left in place of an answer it couldn't finish.
   failed?: true
   // PostgreSQL, on an agent's message: it is a question it asked, open or not.

@@ -132,8 +132,10 @@ export type ReplyFailure =
   | 'page-edited'
   // The internet was approved for it, and it only came to start when that yes was too old.
   | 'approval-late'
+  // Whoever runs the installation took away the files it was to read, to make room.
+  | 'files-removed'
 
-export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited', 'approval-late']
+export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited', 'approval-late', 'files-removed']
 
 // Those that stay until someone sees to them: the same message sent again would end the same way.
 export const LASTING_FAILURES = ['not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit'] as const satisfies readonly ReplyFailure[]
@@ -160,7 +162,8 @@ const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'account-private': 'core.agentNotes.accountPrivate',
   'spending-limit': 'core.agentNotes.spendingLimit',
   'page-edited': 'core.agentNotes.pageEdited',
-  'approval-late': 'core.agentNotes.approvalLate'
+  'approval-late': 'core.agentNotes.approvalLate',
+  'files-removed': 'core.agentNotes.filesRemoved'
 }
 // Which limit it was, and never how much: everyone in the conversation reads the note.
 const LIMIT_NOTES: Record<LimitOf, string> = {

@@ -9,7 +9,8 @@
 // channel they no longer read.
 //
 // The files are added up each time, never kept as a running total, so what a deleted message, channel or conversation
-// held is free with nothing else to do. Only a message with files waits for it: about 25 ms with 20,000 files kept, and
+// held is free with nothing else to do. The page that shows how much there is reads the same sums (attachment-release.ts).
+// Only a message with files waits for it: about 25 ms with 20,000 files kept, and
 // 65 ms with 100,000.
 import { eq, sql } from "drizzle-orm";
 import type { PoolClient } from "pg";
@@ -17,6 +18,7 @@ import type { PoolClient } from "pg";
 import { L } from "../../shared/lang";
 import type { NewAttachment } from "./attachments";
 import { drizzleOn } from "./drizzle";
+import type { Tx } from "./drizzle";
 import { Refusal } from "./refusal";
 import { conversations, messageAttachments, messages, people } from "./schema";
 
@@ -38,6 +40,47 @@ export const ATTACHMENT_ROOM: AttachmentRoom = {
 
 const ROOM_LOCK = 731_804_347;
 
+// The files one author has in one conversation.
+export interface KeptFiles {
+  authorId: string | null;
+  authorKind: string;
+  bytes: number;
+  conversationId: string;
+  kind: string;
+  // Whose it is, a private one. None: the owner's of the installation.
+  owner: string | null;
+}
+
+// All there are. What refuses a message and what a page shows both start here.
+export const keptFiles = async (db: Tx): Promise<KeptFiles[]> =>
+  await db
+    .select({
+      authorId: messages.authorId,
+      authorKind: messages.authorKind,
+      bytes: sql`sum(${messageAttachments.size})`.mapWith(Number),
+      conversationId: conversations.id,
+      kind: conversations.kind,
+      owner: conversations.owner,
+    })
+    .from(messageAttachments)
+    .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
+    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+    .groupBy(conversations.id, messages.authorKind, messages.authorId);
+
+// Who could delete these themselves, while they read the conversation. Nobody: an agent made them in a channel.
+export const deletedBy = (
+  { authorId, authorKind, kind, owner }: KeptFiles,
+  ownerId: string
+): string | undefined => {
+  if (authorKind === "person") {
+    return authorId ?? undefined;
+  }
+  return kind === "dm" ? (owner ?? ownerId) : undefined;
+};
+
+export const bytesOf = (kept: readonly KeptFiles[]): number =>
+  kept.reduce((all, { bytes }) => all + bytes, 0);
+
 export interface AskedFor {
   // The owner of the installation, whose own conversations with agents may name nobody.
   ownerId: string;
@@ -57,43 +100,20 @@ async function fullFor(
 ): Promise<keyof AttachmentRoom | undefined> {
   const db = drizzleOn(c);
   await db.execute(sql`SELECT pg_advisory_xact_lock(${ROOM_LOCK})`);
-  const { authorId, authorKind, conversationId } = messages;
-  const { kind, owner } = conversations;
-  const { size } = messageAttachments;
-  const id = personId ?? null;
-  const kept = await db
-    .select({
-      conversationId,
-      theirs:
-        sql`coalesce(sum(${size}) FILTER (WHERE (${authorKind} = 'person' AND ${authorId} = ${id}) OR (${authorKind} = 'agent' AND ${kind} = 'dm' AND coalesce(${owner}, ${ownerId}) = ${id})), 0)`.mapWith(
-          Number
-        ),
-      total: sql`sum(${size})`.mapWith(Number),
-    })
-    .from(messageAttachments)
-    .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
-    .innerJoin(conversations, eq(conversations.id, conversationId))
-    .groupBy(conversationId);
-  let more = 0;
-  for (const { data } of files) {
-    more += data.length;
-  }
-  let [theirs, team] = [more, more];
-  for (const one of kept) {
-    theirs += one.theirs;
-    team += one.total;
-  }
-  if (personId !== undefined && theirs > room.person) {
-    const holding = kept.filter((one) => one.theirs > 0);
-    const read = new Set(await reads(holding.map((one) => one.conversationId)));
-    for (const one of holding) {
-      theirs -= read.has(one.conversationId) ? 0 : one.theirs;
-    }
-    if (theirs > room.person) {
-      return "person";
+  const kept = await keptFiles(db);
+  const more = files.reduce((all, { data }) => all + data.length, 0);
+  if (personId !== undefined) {
+    const theirs = kept.filter((one) => deletedBy(one, ownerId) === personId);
+    if (more + bytesOf(theirs) > room.person) {
+      const held = theirs.map((one) => one.conversationId);
+      const read = new Set(await reads([...new Set(held)]));
+      const still = theirs.filter((one) => read.has(one.conversationId));
+      if (more + bytesOf(still) > room.person) {
+        return "person";
+      }
     }
   }
-  return team > room.team ? "team" : undefined;
+  return more + bytesOf(kept) > room.team ? "team" : undefined;
 }
 
 // Refuses a person's message whose files don't fit, in words the page shows over the field.

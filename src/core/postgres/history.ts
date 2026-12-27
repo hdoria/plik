@@ -42,7 +42,7 @@ const SEARCH_SHOW = 8
 const SEARCH_WINDOW_DAYS = 180
 const SEARCH_SCAN_ROWS = 20_000
 
-export const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run, edited_at, deleted_at, picked, picked_why, web_pages, web_searches'
+export const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run, edited_at, deleted_at, picked, picked_why, web_pages, web_searches, files_removed'
 
 // Who reads, as the database has them now.
 export interface Reader {
