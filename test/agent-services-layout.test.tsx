@@ -94,8 +94,8 @@ const ROWS = [
   service("c", "Spreadsheets of the Finance and Commercial teams"),
 ];
 
-// The list's own width in a window that wide.
-const ROOM = { 320: 244, 360: 284, 390: 314, 1280: 700 };
+// The list's own width in a window that wide, with its border.
+const ROOM = { 320: 246, 360: 286, 390: 316, 1280: 718 };
 type Screen = keyof typeof ROOM;
 const PHONES = [320, 360, 390] as const;
 const SCREENS = [...PHONES, 1280] as const;
@@ -130,7 +130,7 @@ const drawn = async (screen: Screen): Promise<Line[]> => {
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>${fonts}${css} * { animation: none !important }</style>
     ${renderToStaticMarkup(
-      <div className="card" style={{ padding: 0, width: ROOM[screen] }}>
+      <div style={{ width: ROOM[screen] }}>
         <ServiceList
           agent={AGENT}
           edits={{ "service:c": "read" }}
