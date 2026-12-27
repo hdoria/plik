@@ -163,8 +163,8 @@ export class Link {
 
   /** `pause`: how long to wait first, in seconds. */
   private openAgain(pause: number): void {
-    if (this.channel === null) return
-    this.stream?.abort()
+    if (this.stream === null) return // stopped: what comes late opens no line
+    this.stream.abort()
     if (pause > 0) this.send(this.generation, { kind: 'down' })
     this.doing = pause > 0 ? 'waiting' : 'opening'
     this.client = null

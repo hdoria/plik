@@ -426,6 +426,16 @@ describe('the line on the clock', () => {
     })
   })
 
+  test('stopped in a wait, a line opens no other, whatever is said to it late', async () => {
+    const { server, link } = opened(() => ({ lasts: 0, hello: false }))
+    await pass(9)
+    link.stop()
+    expect(link.comeBack(6)).toBe(false)
+    link.reconnect()
+    await pass(60)
+    expect(server.tries).toHaveLength(4)
+  })
+
   test('a computer at home that does not answer is said after ten seconds, while the attempt goes on', async () => {
     const home = opened(() => ({ lasts: 0, answers: false }), 'A'.repeat(43))
     const away = opened(() => ({ lasts: 0, answers: false }))

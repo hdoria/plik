@@ -524,6 +524,20 @@ struct ComesBackTests {
         await phone.leave()
     }
 
+    @Test("stopped in a wait, a line opens no other, whatever is said to it late")
+    func stopped() async throws {
+        let waited = Asked(enough: 3)
+        let phone = try await Phone(waited: waited) { _ in Self.down }
+        try await until { await waited.waits.count == 3 }
+        try await pass(1.1)
+        await phone.link.stop()
+        #expect(await !phone.link.comeBack(away: 6))
+        await phone.link.reconnect()
+        try await pass(0.5)
+        #expect(phone.server.tries.count == 3)
+        await phone.leave()
+    }
+
     @Test("an answer about a line that was changed for another meanwhile is no sign to open one more")
     func lateLook() async throws {
         let phone = try await Phone { _ in Self.good }

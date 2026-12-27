@@ -100,8 +100,8 @@ public actor Link {
     }
 
     private func openAgain(after pause: TimeInterval) {
-        guard continuation != nil else { return }
-        stream?.cancel()
+        guard let stream else { return } // stopped: what comes late opens no line
+        stream.cancel()
         if pause > 0 { continuation?.yield(.down) }
         doing = pause > 0 ? .waiting : .opening
         client = nil
@@ -111,7 +111,7 @@ public actor Link {
         failAll(.offline)
         generation += 1
         let g = generation
-        stream = Task { await self.run(g, after: pause) }
+        self.stream = Task { await self.run(g, after: pause) }
     }
 
     /// How long since the server last said anything on the line.
