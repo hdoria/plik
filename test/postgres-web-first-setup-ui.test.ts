@@ -63,8 +63,8 @@ const notice = (page: Page, text: string): Locator =>
 // returned function brings the file back. The route stays on: taking it off makes
 // Playwright let go of a request on its way, which then gets to the context's
 // route as well and fails there with "Route is already handled!".
-// It fails as no network does (net::ERR_FAILED): what a page throws without the
-// file is what these cases look at, and pageErrors would leave it out.
+// Aborted as net::ERR_FAILED, which isn't how a network loses a file: otherwise
+// pageErrors would leave out the very errors that these cases look at.
 const lose = async (
   page: Page,
   file: RegExp,

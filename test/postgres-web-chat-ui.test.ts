@@ -145,7 +145,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     try {
       let attempts = 0
       let loads = 0
-      // Of the app's page, not of Chromium's own for one that didn't come.
+      // Loads of the app's page only: Chromium shows one of its own when a page doesn't come.
       first.on('load', () => first.url().startsWith(url()) && loads++)
       await first.route('**/events', (route) => ++attempts === 1 ? route.fulfill({ status: 403 }) : route.continue())
       await firstNavigation(first, url())
