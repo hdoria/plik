@@ -273,6 +273,17 @@ it("the button on an invite's page opens both apps, as the system is told at bui
   expect(said('ios/project.yml')).toMatch(/CFBundleURLSchemes: \[tucano, popos\]/)
 })
 
+// Whoever is invited has the phone they have.
+it('both apps ask for the camera of any phone, in every language', () => {
+  const said = (path: string): string => readFileSync(join(mobile, path), 'utf8')
+  const ask = 'Do lado? Peça pra pessoa apontar a câmera do celular aqui.'
+  expect(said('ios/Tucano/Invites.swift')).toContain(`Text("${ask}")`)
+  expect(said('android/src/screens/Invites.tsx')).toContain(`t('${ask}')`)
+  const catalog = said('ios/Tucano/Localizable.xcstrings')
+  expect(Object.keys(JSON.parse(catalog).strings[ask].localizations).sort()).toEqual(['en', 'pt-BR'])
+  expect(catalog).not.toMatch(/câmera do iPhone|iPhone camera/)
+})
+
 // The system asks before what was copied is read, and the person may say no.
 it('on the iPhone, a link the app may not read goes in a field', () => {
   const home = readFileSync(join(mobile, 'ios/Tucano/Home.swift'), 'utf8')

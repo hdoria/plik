@@ -6268,18 +6268,18 @@
         }
       }
     },
-    "Do lado? Peça pra pessoa apontar a câmera do iPhone aqui.": {
+    "Do lado? Peça pra pessoa apontar a câmera do celular aqui.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Right next to you? Have them point their iPhone camera here."
+            "value": "Right next to you? Have them point their phone camera here."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Do lado? Peça pra pessoa apontar a câmera do iPhone aqui."
+            "value": "Do lado? Peça pra pessoa apontar a câmera do celular aqui."
           }
         }
       }

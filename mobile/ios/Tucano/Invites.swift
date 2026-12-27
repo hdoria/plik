@@ -464,7 +464,7 @@ private struct InviteReady: View {
                             .accessibilityLabel("QR code do convite")
                             .frame(width: 112, height: 112)
                     }
-                    Text("Do lado? Peça pra pessoa apontar a câmera do iPhone aqui.")
+                    Text("Do lado? Peça pra pessoa apontar a câmera do celular aqui.")
                         .font(.system(size: 14)).foregroundStyle(Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
