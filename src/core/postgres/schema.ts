@@ -156,7 +156,9 @@ export const invites = pgTable(
     // 0060: whom it is for, when whoever made it said so.
     email: text('email'),
     // 0073: whether the message with it left. null: none was asked for.
-    emailed: boolean('emailed')
+    emailed: boolean('emailed'),
+    // 0107: whether it was made asking for the code sent to its address.
+    needsCode: boolean('needs_code')
   },
   (t) => [
     check('invites_email_check', sql.raw('(((length(email) >= 3) AND (length(email) <= 254)) AND (email = lower(email)))')),

@@ -12,6 +12,8 @@ export interface InviteRow {
   hash: string;
   // Whom it was made for, when whoever made it said so.
   email: string | null;
+  // Whether it was made asking for the code sent there (invite-birth.ts).
+  needs_code: boolean | null;
   role: Exclude<Role, "owner">;
   name: string | null;
   about: string;
@@ -40,7 +42,7 @@ export interface Newcomer {
 }
 
 const INVITE_COLUMNS =
-  "hash, email, role, name, about, access, access IS NOT NULL AS scoped, created_by, created_at, expires_at";
+  "hash, email, needs_code, role, name, about, access, access IS NOT NULL AS scoped, created_by, created_at, expires_at";
 
 async function firstValid(
   c: PoolClient,
@@ -119,6 +121,7 @@ export async function openSharedInvite(
     about: "",
     email: null,
     name: null,
+    needs_code: null,
     role: "member",
     shared: true,
   };

@@ -739,6 +739,8 @@ export interface InviteInfo {
   leve?: boolean // whoever invited uses the Leve: the page speaks of colleagues and groups
   // It asks for the code sent to the address it was made for, which this says in part (maskedEmail).
   codeTo?: string
+  // It asks for a code, and this server sends no email now: nobody comes in by it until it does.
+  noCode?: true
 }
 
 // A person's own memories ("about me") live in this scope.
