@@ -28,8 +28,9 @@ export interface Asking {
 const LAST_PART = 8;
 
 // Read once for each run, before it looks anything up. `stands`: whether a
-// request can still be approved as it is. One that can't, because the tool or the
-// agent's access changed, holds nothing back: nobody could say yes to it.
+// request can be approved now, as it is. One that can't, because the tool or the
+// agent's access changed, the service has to be signed in to again or the team
+// blocks its address, holds nothing back: nobody could say yes to it.
 export async function askingOf(
   c: PoolClient,
   { conversation, person, routine }: Asked,

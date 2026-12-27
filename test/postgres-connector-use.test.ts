@@ -2560,6 +2560,32 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(history("connector.used")).resolves.toStrictEqual([]);
     }, 60_000);
 
+    it("sends nothing a routine asked for once its service was left out, and says so of whoever approved it", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      await run([propose()]);
+      const asked = await askedOf(d);
+      await allow(s, []);
+      await expect(d.approve(asked?.id ?? "")).resolves.toBe("blocked");
+      const about = { agent: d.agent.name, name: "Tracker" };
+      // The routine asked; a person sent it out, and that is what was kept in.
+      await expect(history("destination.refused")).resolves.toStrictEqual([
+        {
+          actor: d.actor,
+          detail: { ...about, destination: new URL(fake.origin).host },
+        },
+      ]);
+      await expect(history("connector.action")).resolves.toMatchObject([
+        { detail: { ...about, outcome: "blocked", routine: "yes" } },
+      ]);
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
     it("changes nothing and leaves no request when a routine someone else saved asks for a change", async () => {
       const fake = await service();
       const s = await server();
