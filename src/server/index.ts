@@ -578,9 +578,11 @@ async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL
     }
     return
   }
-  if (!info.role) doors.fail('join', ip)
-  // One made for an address asks for the code sent there first, and only then for the name.
-  if (info.codeTo !== undefined && !wantsJson(req)) {
+  // Nor is one that was used, cancelled or late: people open its email again, and an office shares one address.
+  if (!info.role && (await postgresPeople?.madeInvite(code)) !== true) doors.fail('join', ip)
+  // One made for an address asks for the code sent there first, and only then for the name. Where people sign in by
+  // email, the page of one that stopped has the way to it.
+  if ((info.codeTo !== undefined || (!info.role && emails)) && !wantsJson(req)) {
     await linkPage({ door: await signInDoor(), ip, link: { code, own: true }, req, res }, picked)
     return
   }

@@ -1,6 +1,8 @@
 // The email that takes an invite to whoever it is for (docs/adr/0013). It is
-// queued in the transaction that makes the invite and carries no secret:
-// whoever reads that inbox comes in with a code of their own.
+// queued in the transaction that makes the invite and carries its link, which
+// alone lets nobody in: whoever opens it still needs the code sent to that inbox.
+// The database has only the hash of the link's code, so it waits here sealed, and
+// leaves with the message.
 import type { PoolClient } from "pg";
 
 import type { InviteMail } from "../../shared/administration";
@@ -29,6 +31,8 @@ export interface NewInvite {
 }
 
 export interface InviteEmail {
+  // The one its link carries.
+  code: string;
   email: string;
   id: string;
   lang: string;
@@ -63,7 +67,7 @@ export async function queueInviteEmail(
   secrets: EmailSecrets,
   invite: InviteEmail
 ): Promise<InviteMail> {
-  const { email, id, lang, now } = invite;
+  const { code, email, id, lang, now } = invite;
   await c.query("UPDATE invites SET emailed = false WHERE hash = $1", [id]);
   if ((await limited(c, secrets, inviteLanes(invite), now)) !== undefined) {
     return "failed";
@@ -75,7 +79,7 @@ export async function queueInviteEmail(
     kind: "invite",
     lang,
     now,
-    says: {},
+    says: { invite: code },
   });
   return "waiting";
 }
