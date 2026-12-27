@@ -1,5 +1,5 @@
-// The composer's choice to send a message's pictures and PDFs to an agent on PostgreSQL (src/shared/agent-files.ts):
-// offered only where the message calls an agent that answers, once a picture or PDF is attached; off until the person
+// The composer's choice to send a message's files to an agent on PostgreSQL (src/shared/agent-files.ts): offered only
+// where the message calls an agent that answers, once a picture, a PDF or a document is attached; off until the person
 // ticks it, for that message and those agents alone. The server decides what goes; this checks only what the page offers and sends.
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
@@ -11,6 +11,7 @@ import { setServed } from '../src/renderer/src/served'
 import { setAgentAccess } from '../src/renderer/src/postgres-agents'
 import { draftFor } from '../src/renderer/src/composer-drafts'
 import { FILES_OTHER_AGENTS } from '../src/shared/agent-files'
+import type { FilesOffer } from '../src/renderer/src/files-choice'
 import { L } from '../src/shared/lang'
 
 const { window, document } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>')
@@ -64,7 +65,7 @@ const { createRoot } = await import('react-dom/client')
 const { connect } = await import('../src/renderer/src/rpc')
 await connect(() => {})
 const { Composer } = await import('../src/renderer/src/components/Conversation')
-const { stands } = await import('../src/renderer/src/files-choice')
+const { filesReach, stands } = await import('../src/renderer/src/files-choice')
 const { getState: stateNow } = await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')
 const base = (await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')).getState()
 
@@ -77,7 +78,9 @@ const pair: Conversation = { ...channel, id: 'par', name: '', pair: true, people
 const ana: Person = { id: 'ana', name: 'Ana', role: 'member', about: '' }
 const bia: Person = { id: 'bia', name: 'Bia', role: 'member', about: '' }
 const picture = { name: 'foto.png', mime: 'image/png', data: 'iVBORw0KGgo=', url: 'blob:foto' }
-const notes = { name: 'notas.txt', mime: '', data: 'eA==', url: '' }
+// Only an agent with a computer opens it.
+const bundle = { name: 'notas.zip', mime: '', data: 'eA==', url: '' }
+const sheet = { name: 'vendas.xlsx', mime: '', data: 'eA==', url: '' }
 const pdf = { name: 'nota.pdf', mime: '', data: 'JVBERi0=', url: '' }
 
 let root: Root
@@ -183,13 +186,15 @@ const agentsNow = async (agents: Agent[]): Promise<void> => {
   await render('ch1', [])
 }
 
+const attachedAs = (...names: string[]) => names.map((name) => ({ name, picture: name.endsWith('.png') }))
+
 describe('sending pictures and PDFs to an agent', () => {
   it('is offered in an agent DM once a picture or PDF is attached, and starts off', async () => {
     await render('dm1', [lia])
     expect(choice()).toBeNull()
-    await act(async () => draftFor('dm1').setItems([notes]))
+    await act(async () => draftFor('dm1').setItems([bundle]))
     expect(choice()).toBeNull()
-    await act(async () => draftFor('dm1').setItems([notes, pdf]))
+    await act(async () => draftFor('dm1').setItems([bundle, pdf]))
     expect(choice()?.checked).toBe(false)
     expect(document.querySelector('.composer__bar')?.textContent).toContain('Lia')
   })
@@ -386,7 +391,7 @@ describe('sending pictures and PDFs to an agent', () => {
     expect(computers.asked).toBe(0)
     await act(async () => {
       draftFor('dm1').setText('soma a coluna')
-      draftFor('dm1').setItems([notes])
+      draftFor('dm1').setItems([bundle])
     })
     expect(computers.asked).toBe(1)
     expect(choice()?.checked).toBeFalsy()
@@ -405,7 +410,7 @@ describe('sending pictures and PDFs to an agent', () => {
     computers.ids = []
     await render('dm1', [lia])
     await act(async () => {
-      draftFor('dm1').setItems([notes, pdf])
+      draftFor('dm1').setItems([bundle, pdf])
       draftFor('dm1').setText('look')
     })
     await tick()
@@ -423,7 +428,7 @@ describe('sending pictures and PDFs to an agent', () => {
     computers.ids = ['a1']
     await render('dm1', [lia])
     await act(async () => {
-      draftFor('dm1').setItems([notes, pdf])
+      draftFor('dm1').setItems([bundle, pdf])
     })
     await tick()
     expect(choice()?.checked).toBeTruthy()
@@ -439,7 +444,7 @@ describe('sending pictures and PDFs to an agent', () => {
     withComputers(['a1'])
     await render('dm1', [lia])
     await act(async () => {
-      draftFor('dm1').setItems([notes])
+      draftFor('dm1').setItems([bundle])
     })
     const words = [L('ui.postgresAgents.shareAllFiles', { name: 'Lia' }), L('ui.postgresAgents.shareAllFilesHint')]
     expect([named(), described()?.textContent]).toStrictEqual(words)
@@ -452,7 +457,7 @@ describe('sending pictures and PDFs to an agent', () => {
   it('says that one agent at a time runs code only when it calls more than one with a computer', async () => {
     withComputers(['a1', 'a2'])
     await act(async () => {
-      draftFor('ch1').setItems([notes, pdf])
+      draftFor('ch1').setItems([bundle, pdf])
     })
     await render('ch1', [lia])
     await type('@lia look')
@@ -472,7 +477,7 @@ describe('sending pictures and PDFs to an agent', () => {
     withComputers(['a1'])
     await showDm()
     await act(async () => {
-      draftFor('dm1').setItems([notes, pdf])
+      draftFor('dm1').setItems([bundle, pdf])
     })
     // There from before it speaks, or it would say nothing.
     const region = spoken()
@@ -503,7 +508,7 @@ describe('sending pictures and PDFs to an agent', () => {
     withComputers(['a1'])
     await showDm()
     await act(async () => {
-      draftFor('dm1').setItems([notes])
+      draftFor('dm1').setItems([bundle])
     })
     await tick()
     await nowOn([], showDm)
@@ -519,7 +524,7 @@ describe('sending pictures and PDFs to an agent', () => {
     withComputers(['a1'])
     await showDm()
     await act(async () => {
-      draftFor('dm1').setItems([notes, pdf])
+      draftFor('dm1').setItems([bundle, pdf])
     })
     await tick()
     computers.fails = true
@@ -688,7 +693,7 @@ describe('sending pictures and PDFs to an agent', () => {
     await render('dm1', [lia])
     await act(async () => {
       draftFor('dm1').setText('look')
-      draftFor('dm1').setItems([notes, pdf])
+      draftFor('dm1').setItems([bundle, pdf])
     })
     await tick()
     const field = await onField()
@@ -715,19 +720,92 @@ describe('sending pictures and PDFs to an agent', () => {
 
   it('holds for those files, those agents and what the option said, and for nothing else', () => {
     const items = [pdf]
-    const chosen = { any: true, items, to: 'a1 a2' }
-    expect(stands(chosen, { any: true, items, to: 'a1 a2' })).toBeTruthy()
-    expect(stands(chosen, { ...chosen, any: false })).toBeFalsy()
-    expect(stands({ ...chosen, any: false }, chosen)).toBeFalsy()
+    const chosen: FilesOffer = { items, reach: 'computers', to: 'a1 a2' }
+    expect(stands(chosen, { items, reach: 'computers', to: 'a1 a2' })).toBeTruthy()
+    expect(stands(chosen, { ...chosen, reach: 'seen' })).toBeFalsy()
+    expect(stands({ ...chosen, reach: 'seen' }, chosen)).toBeFalsy()
+    expect(stands(chosen, { ...chosen, reach: 'read' })).toBeFalsy()
     expect(stands(chosen, { ...chosen, items: [pdf] })).toBeFalsy()
     expect(stands(chosen, { ...chosen, to: 'a1' })).toBeFalsy()
+  })
+
+  it('is offered for a document the server reads, says what goes, and sends it as any file', async () => {
+    await render('dm1', [lia])
+    await act(async () => {
+      draftFor('dm1').setText('soma a coluna')
+      draftFor('dm1').setItems([sheet, bundle])
+    })
+    expect(choice()?.checked).toBeFalsy()
+    const words = [L('ui.postgresAgents.shareAllFiles', { name: 'Lia' }), L('ui.postgresAgents.shareReadFilesHint')]
+    expect([named(), described()?.textContent]).toStrictEqual(words)
+    await tick()
+    await submit()
+    expect(shareOf()).toMatchObject({ any: true, to: ['a1'] })
+  })
+
+  it('asks again when a document joins pictures and PDFs, or the agent gets a computer', async () => {
+    withComputers([])
+    await render('dm1', [lia])
+    await act(async () => {
+      draftFor('dm1').setItems([pdf])
+    })
+    expect(named()).toBe(L('ui.postgresAgents.shareFiles', { name: 'Lia' }))
+    await tick()
+    await act(async () => {
+      draftFor('dm1').setItems([pdf, sheet])
+    })
+    expect(choice()?.checked).toBeFalsy()
+    await tick()
+    expect(choice()?.checked).toBeTruthy()
+    await nowOn(['a1'], async () => {
+      await render('dm1', [lia])
+    })
+    expect(choice()?.checked).toBeFalsy()
+    expect(described()?.textContent).toBe(L('ui.postgresAgents.shareAllFilesHint'))
+  })
+
+  it('says that only some of those it calls get every file on a computer', async () => {
+    withComputers(['a1'])
+    await act(async () => {
+      draftFor('ch1').setItems([sheet, bundle])
+    })
+    await render('ch1', [lia])
+    await type('@rex look')
+    const hints = ['shareReadFilesHint', 'shareMixedFilesHint', 'shareAllFilesHint'].map((key) => L(`ui.postgresAgents.${key}`))
+    expect(described()?.textContent).toBe(hints[0])
+    await tick()
+    await type('@lia @rex look')
+    expect([choice()?.checked, described()?.textContent]).toStrictEqual([false, hints[1]])
+    await tick()
+    await nowOn(['a1', 'a2'], async () => {
+      await render('ch1', [lia])
+    })
+    expect(choice()?.checked).toBeFalsy()
+    await type('@lia look')
+    expect(described()?.textContent).toBe(hints[2])
+  })
+
+  it('knows how far what is attached would go', () => {
+    expect(filesReach(attachedAs('a.zip'), 0, 1)).toBeUndefined()
+    expect(filesReach(attachedAs('a.zip'), 1, 2)).toBeUndefined()
+    expect(filesReach([], 1, 1)).toBeUndefined()
+    expect(filesReach(attachedAs('a.zip', 'b.PDF'), 0, 1)).toBe('seen')
+    expect(filesReach(attachedAs('a.zip', 'b.PDF'), 1, 2)).toBe('seen')
+    expect(filesReach(attachedAs('a.png'), 0, 1)).toBe('seen')
+    // A picture stays one, whatever it is called.
+    expect(filesReach([{ name: 'a.txt', picture: true }], 0, 1)).toBe('seen')
+    for (const name of ['a.docx', 'a.XLSX', 'a.csv', 'a.txt', 'a.md', 'a.tsv']) {
+      expect(filesReach(attachedAs('b.pdf', name), 0, 1)).toBe('read')
+      expect(filesReach(attachedAs('b.pdf', name), 1, 2)).toBe('mixed')
+    }
+    expect(filesReach(attachedAs('a.docx'), 2, 2)).toBe('computers')
   })
 
   it('is offered for any file in a channel only when all of those it calls have one', async () => {
     setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'agentsWithComputer'] } })
     computers.ids = ['a1']
     await act(async () => {
-      draftFor('ch1').setItems([notes])
+      draftFor('ch1').setItems([bundle])
     })
     await render('ch1', [lia])
     await type('@lia look')

@@ -192,7 +192,7 @@ import { ReplyRows } from './ReplyRows'
 import { WebPages, WebSearches } from './WebPages'
 import { useAgentsOff } from '../agents-off'
 import { useAgentsWithComputer } from '../agents-with-computer'
-import { filesWords, stands, useFilesChoice } from '../files-choice'
+import { filesReach, filesWords, stands, useFilesChoice } from '../files-choice'
 import { agentIds, searchesWeb, useSearchChoice } from '../search-choice'
 import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
@@ -4706,9 +4706,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const options: { key: string; handle: string; agent?: Agent; person?: Person }[] = [...agentOptions.map((a) => ({ key: a.id, handle: a.handle, agent: a })), ...personOptions.map((x) => ({ key: x.person.id, handle: x.handle, person: x.person }))]
   const outsiders = mention && !pgChannel ? allAgents.filter((a) => !members.includes(a) && a.handle.startsWith(mention.query.toLowerCase())) : []
   const agentsOff = useAgentsOff()
-  // On PostgreSQL, with an agent that answers: the person may send this message's pictures and PDFs to the agents it
-  // calls, only by choosing so, each message (src/shared/agent-files.ts), and any file when all of them have a computer
-  // to open it on. The server decides what goes; this only offers it.
+  // On PostgreSQL, with an agent that answers: the person may send this message's pictures, PDFs and documents to the
+  // agents it calls, only by choosing so, each message (src/shared/agent-files.ts), and any file when all of them have a
+  // computer to open it on. The server decides what goes; this only offers it.
   const callsWith = (typed: string): Agent[] => {
     if (isDm || plainPair || pair) {
       return isDm ? members.slice(0, 1) : []
@@ -4725,12 +4725,13 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const callees = onPostgres() ? callsWith(text) : []
   const calleeIds = callees.map((a) => a.id).join(' ')
   const [computing, computingNow] = useAgentsWithComputer(callees.length > 0 && images.length > 0)
-  const allOn = (ids: readonly string[]): boolean => callees.length > 0 && callees.every((a) => ids.includes(a.id))
-  const onComputers = allOn(computing)
-  const shareable = agentsOff === undefined && callees.length > 0 && images.some((a) => onComputers || !isFile(a) || /\.pdf$/i.test(a.name))
-  const offered = { any: onComputers, items: images, to: calleeIds }
+  const withOne = (ids: readonly string[]): number => callees.filter((a) => ids.includes(a.id)).length
+  const reachOf = (items: typeof images, ids: readonly string[]) => filesReach(items.map((a) => ({ name: a.name, picture: !isFile(a) })), withOne(ids), callees.length)
+  const reach = reachOf(images, computing)
+  const shareable = agentsOff === undefined && callees.length > 0 && reach !== undefined
+  const offered = { items: images, reach: reach ?? 'seen' as const, to: calleeIds }
   const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared, refused: filesRefused } = useFilesChoice({ draft, text }, shareable, offered)
-  const words = filesWords(onComputers, callees.length)
+  const words = filesWords(offered.reach, withOne(computing))
   // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts).
   const searchers = callees.filter(searchesWeb)
   const { choose: chooseSearch, chosen: searches, sent: searchSent } = useSearchChoice({ draft, files: shareFiles, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
@@ -4789,8 +4790,8 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     if (uploading || leaving) return
     const now = draft.read()
     // What was chosen on the screen, if what would go now is still the same.
-    const agreed = shareFiles && stands(offered, { any: allOn(computingNow()), items: now.items, to: callsWith(now.text).map((a) => a.id).join(' ') })
-    const leave = agreed ? { any: offered.any, refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
+    const agreed = shareFiles && stands(offered, { items: now.items, reach: reachOf(now.items, computingNow()) ?? 'seen', to: callsWith(now.text).map((a) => a.id).join(' ') })
+    const leave = agreed ? { any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
     // Agreed for who gets it now, and never beside files.
     const searchWeb = searches && leave === undefined && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)

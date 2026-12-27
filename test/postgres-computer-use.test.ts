@@ -32,6 +32,7 @@ import { ComputerUse } from "../src/core/postgres/computer-use";
 import { PostgresComputers } from "../src/core/postgres/computers";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
 import { PostgresDocuments } from "../src/core/postgres/documents";
+import type { Extract } from "../src/core/postgres/documents-rules";
 import { PersonalMemories } from "../src/core/postgres/memories";
 import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
 import { Computer } from "../src/core/postgres/open-computer";
@@ -85,6 +86,12 @@ const b64 = (data: Buffer | string): string =>
 const csv = { data: b64(SHEET), name: "sales.csv" };
 const plan = { data: b64(PNG), mime: "image/png", name: "plan.png" };
 const bill = { data: b64("%PDF-1.4 fictional"), name: "bill.pdf" };
+// Only a computer opens it.
+const bundle = { data: b64("PK made up"), name: "notes.zip" };
+
+// What reads a document for an agent with no computer, as a server always has.
+const asText: Extract = async (_, bytes) =>
+  await Promise.resolve(bytes.toString());
 
 type Step = (sent: string) => Said | Promise<Said>;
 let calls = 0;
@@ -177,6 +184,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     const server = async (
       o: {
+        extract?: Extract;
         limits?: Partial<AgentLimits>;
         search?: PostgresWebSearch;
         with?: PostgresComputers;
@@ -209,6 +217,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         computers: o.with ?? computers,
         connectors,
         deliver: () => {},
+        extract: o.extract ?? asText,
         limits: { timeoutMs: 5000, ...o.limits },
         readPage: async (url) =>
           await Promise.resolve({
@@ -478,7 +487,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(box?.ran).toHaveLength(1);
       await ended(box);
 
-      // Ticked for any, with one of those it calls without a computer.
+      // Sent for any, with one of those it calls without a computer and nothing
+      // the server reads for that one.
       const none = await agent(s, false);
       const channels = new PostgresChannels(pool, s.chat);
       const conversationId = await channels.createChannel(
@@ -487,16 +497,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       s.sent.length = 0;
       await d.send({
-        ...withSheet,
+        ...agreed,
         conversationId,
+        files: [bundle],
         images: [plan],
         text: `@${d.agent.handle} @${none.handle} look`,
       });
       await s.settle();
       expect(s.sent).toHaveLength(2);
       for (const body of s.sent) {
-        expect(body).toContain("can't open: 1 CSV file");
-        expect(body).not.toContain("sales.csv");
+        expect(body).toContain("can't open: 1 file");
+        expect(body).not.toContain("notes.zip");
       }
     }, 60_000);
 
@@ -619,7 +630,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const s = await server();
       const nothing = L("core.postgresAgentFiles.nothing");
       const without = async (d: Awaited<ReturnType<typeof desk>>) => {
-        await expect(refusal(d.send(withSheet))).resolves.toBe(nothing);
+        await expect(
+          refusal(d.send({ ...agreed, files: [bundle] }))
+        ).resolves.toBe(nothing);
         const before = s.sent.length;
         // One that asks for it anyway runs nothing.
         const reply = await d.ask([runs("ls")]);
@@ -666,8 +679,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const send = async (words: string) =>
         await refusal(
           answerRpc(s.chat, { id: person.id }, "sendMessage", {
-            ...withSheet,
+            ...agreed,
             conversationId,
+            files: [bundle],
             text: words,
           })
         );
@@ -682,7 +696,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const views = await s.replies.replies(person.id, conversationId);
       expect(views.map((v) => v.status)).toStrictEqual(["done", "done"]);
       expect(
-        s.sent.filter((body) => body.includes("/work/sales.csv"))
+        s.sent.filter((body) => body.includes("/work/notes.zip"))
       ).toHaveLength(2);
       expect(boxes.flatMap((b) => b.ran)).toStrictEqual([]);
     }, 60_000);
@@ -1304,6 +1318,54 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     }, 90_000);
 
+    it("says so when this answer or an earlier one had a document the server read", async () => {
+      const s = await server({ limits: { contextMessages: 1 } });
+      const d = await asking(s);
+      expect(cameBefore(await d.ask([d.propose]))).toStrictEqual(NOTHING);
+      const own = await d.ask([d.propose], withSheet);
+      expect(s.sent.at(-1)).toContain("Fictional;1234");
+      expect(cameBefore(own)).toStrictEqual(READ_ONE);
+      const next = await d.ask([d.propose], { text: "Again" });
+      expect(s.sent.at(-1)).not.toContain("Fictional;1234");
+      expect(cameBefore(next)).toStrictEqual(READ_ONE);
+    }, 60_000);
+
+    it("reads a document here only for the agent that has no computer", async () => {
+      await connected();
+      const read: string[] = [];
+      const s = await server({
+        extract: async (_, bytes) => {
+          read.push(bytes.toString());
+          return await Promise.resolve(bytes.toString());
+        },
+      });
+      const d = await desk(s);
+      await d.ask([runs("cat /work/sales.csv")], withSheet);
+      expect(s.sent[0]).not.toContain("Fictional;1234");
+      expect(read).toStrictEqual([]);
+
+      const none = await agent(s, false);
+      const channels = new PostgresChannels(pool, s.chat);
+      const conversationId = await channels.createChannel(
+        { id: owner },
+        { name: `mixed-${(serial += 1)}`, people: [d.person.id] }
+      );
+      s.sent.length = 0;
+      await d.send({
+        ...withSheet,
+        conversationId,
+        text: `@${d.agent.handle} @${none.handle} look`,
+      });
+      await s.settle();
+      expect(read).toHaveLength(1);
+      expect(s.sent).toHaveLength(2);
+      const has = (words: string): number =>
+        s.sent.filter((body) => body.includes(words)).length;
+      expect([has("Fictional;1234"), has("/work/sales.csv")]).toStrictEqual([
+        1, 1,
+      ]);
+    }, 60_000);
+
     it("tells what only its computer got from what went to the model", async () => {
       await connected();
       const s = await server();
@@ -1369,11 +1431,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       other.close();
     }, 60_000);
 
-    it("tells the agent what it can't open when the computer went away before the answer", async () => {
+    it("reads the documents itself when the computer went away before the answer, and tells of the rest", async () => {
       await connected();
       const queue = await server({ limits: { running: 0 } });
       const d = await desk(queue);
-      await d.send(withSheet);
+      await d.send({ ...agreed, files: [csv, bundle] });
       await queue.replies.stop();
       const away = new PostgresComputers(pool, {
         runners: new Runners(),
@@ -1382,7 +1444,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const s = await server({ with: away });
       await s.settle();
       expect(s.sent).toHaveLength(1);
-      expect(s.sent[0]).toContain("can't open: 1 CSV file");
+      expect(s.sent[0]).toContain("Fictional;1234");
+      expect(s.sent[0]).toContain("can't open: 1 file]");
       expect(offers(s.sent[0], RUN_SPEC)).toBeFalsy();
       const [view] = await s.replies.replies(d.person.id, d.dm.id);
       expect(view).toMatchObject({ status: "done" });
