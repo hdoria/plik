@@ -24,6 +24,7 @@ import { onPostgres, serves } from '../served'
 import { useChoice, useNextKeeper, usePeopleChoice, useSwitch, useText } from '../channel-choice'
 import { call } from '../rpc'
 import { radioKeys } from '../radio-keys'
+import { ownClick } from '../repeat-click'
 import { answerQuestion, confirmDialog, onQuestion, questionNow } from '../confirm'
 import type { Ask } from '../confirm'
 import type { MessageHit, Person } from '../../../shared/types'
@@ -80,7 +81,7 @@ function ConfirmBody({ ask }: { ask: Ask }): ReactNode {
         <button className="btn btn--ghost btn--sm" autoFocus={ask.danger && !ask.typeToConfirm} onClick={() => answer(false)}>
           {L('ui.dialogs.cancel')}
         </button>
-        <button className={`btn btn--sm ${ask.danger ? 'btn--danger' : 'btn--primary'}`} autoFocus={!ask.danger} disabled={blocked} onClick={() => answer(true)}>
+        <button className={`btn btn--sm ${ask.danger ? 'btn--danger' : 'btn--primary'}`} autoFocus={!ask.danger} disabled={blocked} onClick={ownClick(() => answer(true))}>
           {ask.confirm}
         </button>
       </footer>
