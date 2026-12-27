@@ -578,9 +578,11 @@ async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL
     }
     return
   }
-  if (!info.role) doors.fail('join', ip)
-  // One made for an address asks for the code sent there first, and only then for the name.
-  if (info.codeTo !== undefined && !wantsJson(req)) {
+  // Nor is one that was used, cancelled or late: people open its email again, and an office shares one address.
+  if (!info.role && (await postgresPeople?.madeInvite(code)) !== true) doors.fail('join', ip)
+  // One made for an address asks for the code sent there first, and only then for the name. Where people sign in by
+  // email, the page of one that stopped has the way to it.
+  if ((info.codeTo !== undefined || (!info.role && emails)) && !wantsJson(req)) {
     await linkPage({ door: await signInDoor(), ip, link: { code, own: true }, req, res }, picked)
     return
   }
@@ -941,12 +943,14 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // one, and shows none over plain HTTP outside this machine (Tailscale, a home network): it only does on HTTPS.
   let toConversation = () => {}
   let toPage = () => {}
+  let toDocument = () => {}
   const desktop = window.tucanoDesktop
   // A notice that came with the app closed, touched with this page open (push-worker.ts).
-  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => {
-    const to = e.data && e.data.openPush
-    if (to && to.conversationId) toConversation(to.conversationId, to.threadId || undefined)
-  })
+  const openPush = (to) => {
+    if (to && to.documentId) toDocument(to.folderId, to.documentId)
+    else if (to && to.conversationId) toConversation(to.conversationId, to.threadId || undefined)
+  }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => openPush(e.data && e.data.openPush))
   if (desktop) desktop.onOpen((n) => (n.conversationId ? toConversation(n.conversationId, n.threadId) : (n.page === 'skills' || n.page === 'connectors') && toPage(n.page)))
   const notifyState = () =>
     desktop ? 'on' : !('Notification' in window) ? 'unsupported' : !window.isSecureContext ? 'insecure' : Notification.permission === 'granted' ? 'on' : Notification.permission === 'denied' ? 'blocked' : 'ask'
@@ -1065,6 +1069,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       ),
     onNavigate: (cb) => (toConversation = cb),
     onNavigatePage: (cb) => (toPage = cb),
+    onNavigateDocument: (cb) => (toDocument = cb),
     viewing: (id) => {
       looking = typeof id === 'string' ? id : null
       tellViewing()
@@ -1143,7 +1148,7 @@ try {
   const search = new PostgresWebSearch(pool, { fetch: remoteFetch(), sealer: sealer(key, database.installation.id, 'web search v1') })
   const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
   computers = new PostgresComputers(pool, { network: reachesInternet(process.env), runners, server: publicUrl })
-  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, agents: { service, connectors, computers, search } })
+  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, waits: push.waits, agents: { service, connectors, computers, search } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
   serveWebSearch(postgresChat, search)
