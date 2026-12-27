@@ -500,6 +500,8 @@ export interface PhoneJoinDesk {
   open: () => Promise<void>;
   problem: { kind: string } | null;
   sendCode: (email: string) => Promise<void>;
+  /** It is a link for several people, and not an invite for one. */
+  several: boolean;
   step: string;
   suggested: string | null;
 }

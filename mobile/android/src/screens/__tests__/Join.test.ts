@@ -453,8 +453,22 @@ describe("coming in by a link for several people", () => {
     expect(left).toBe(2);
   });
 
+  it("says that an invite for one is over on opening, and asks for no name", async () => {
+    answers = [[200, { owner: "Bia" }]];
+    const over = await texts();
+    expect(over).toContain("Este convite não vale mais");
+    expect(over).toContain(
+      "Ele já foi usado, passou de 7 dias ou foi cancelado. Peça um link novo a quem te chamou."
+    );
+    await expect(piece("BigField")).resolves.toBeUndefined();
+    await expect(piece("BigButton")).resolves.toMatchObject({
+      title: "Fechar",
+    });
+  });
+
   it.each<[string, [number, object | null]]>([
     ["several people", [200, link]],
+    ["one person whose invite is over", [200, { owner: "Bia" }]],
     ["one person", [200, { owner: "Bia", role: "member" }]],
     ["someone the server didn't tell of", [200, null]],
     ["someone a page that isn't its own answers for", [200, {}]],

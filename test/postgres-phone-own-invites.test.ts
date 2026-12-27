@@ -207,6 +207,23 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
   );
 
   it(
+    "cancelled before it is opened, it says so instead of asking for anything",
+    async () => {
+      const made = await invited("Nara Dias");
+      await ana.request("revokeInvite", { id: made.id });
+      const desk = await opened(made);
+      expect(desk).toMatchObject({
+        codeTo: null,
+        problem: null,
+        several: false,
+        step: "stopped",
+      });
+      await expect(members()).resolves.toHaveLength(1);
+    },
+    LATE
+  );
+
+  it(
     "after a lost answer of someone who did join, their email opens the account",
     async () => {
       const made = await invited("Elis Nunes");
@@ -266,6 +283,9 @@ describe.skipIf(!builtServerReady)("an invite for one, on a phone", () => {
       expect([desk.step, desk.codeTo]).toStrictEqual(["one", null]);
       const came = await desk.joinOne("Duda Reis");
       expect(came?.joined).toBeTruthy();
+      // Opened again once it was used, it says so before any name.
+      const again = await opened(made);
+      expect([again.step, again.several]).toStrictEqual(["stopped", false]);
     },
     LATE
   );

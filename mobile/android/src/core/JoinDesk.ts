@@ -75,6 +75,8 @@ export class JoinDesk {
   invited: Pairing.Invited | null = null;
   /** The address an invite for one was made for, in part: the code goes only there. */
   codeTo: string | null = null;
+  /** It is a link for several people, and not an invite for one: each ends in its own way. */
+  several = false;
   /** The name already filled in (someone invited back). */
   suggested: string | null = null;
   /** The address the code went to. */
@@ -273,7 +275,8 @@ export class JoinDesk {
   #told({ name, own, owner, shared }: Pairing.InviteInfo): void {
     this.owner = owner;
     this.suggested = name;
-    if (shared === "stopped") {
+    this.several = shared !== null;
+    if (shared === "stopped" || own === "stopped") {
       this.#stop();
       return;
     }

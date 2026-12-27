@@ -132,7 +132,7 @@ struct InviteSheet: View {
         case .email: String(localized: "Digite seu e-mail para receber um código e confirmar que é você.")
         case .code: desk.codeTo == nil ? sent : "\(sent) \(Self.notYours)"
         case .stopped:
-            desk.codeTo == nil ? String(localized: "O link venceu, foi desligado ou já trouxe todas as pessoas que podia. Peça outro a quem te chamou.")
+            desk.several ? String(localized: "O link venceu, foi desligado ou já trouxe todas as pessoas que podia. Peça outro a quem te chamou.")
                 : String(localized: "Ele já foi usado, passou de 7 dias ou foi cancelado. Peça um link novo a quem te chamou.")
         }
     }

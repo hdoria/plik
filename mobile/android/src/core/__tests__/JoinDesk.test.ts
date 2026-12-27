@@ -306,6 +306,46 @@ describe("coming in by a link for several people", () => {
     ]);
   });
 
+  it("says on opening that an invite for one is over, before any name", async () => {
+    const { after, desk, door } = start();
+    await after(
+      desk.open(),
+      new Pairing.InviteInfo("Ana", null, null, "stopped")
+    );
+    expect([desk.step, desk.owner, desk.several]).toStrictEqual([
+      "stopped",
+      "Ana",
+      false,
+    ]);
+    await expect(desk.joinOne("Rui")).resolves.toBeNull();
+    expect(door.asked).toHaveLength(1);
+  });
+
+  it("never takes an answer that didn't come for an invite that is over", async () => {
+    const { after, desk } = start();
+    for (const lost of [null, "moved", "too-many"] as const) {
+      await after(desk.open(), lost);
+      expect(desk.step).toBe("reading");
+    }
+    await after(desk.open(), forOne);
+    expect([desk.step, desk.problem]).toStrictEqual(["one", null]);
+  });
+
+  it("knows a link for several people from an invite for one, whatever ends it", async () => {
+    const link = await atEmail();
+    await link.after(link.desk.sendCode("a@b.co"), { status: "closed" });
+    expect([link.desk.step, link.desk.several]).toStrictEqual([
+      "stopped",
+      true,
+    ]);
+    const over = start();
+    await over.after(
+      over.desk.open(),
+      new Pairing.InviteInfo("Ana", null, "stopped")
+    );
+    expect(over.desk.several).toBe(true);
+  });
+
   it("shows an invite that changed, and waits for another yes", async () => {
     const { after, desk, door } = await atName();
     await expect(
@@ -734,6 +774,19 @@ describe("an invite for one person that asks for the code sent to them", () => {
     expect([desk.changed, desk.invited]).toStrictEqual([true, rui]);
     await after(desk.join("Júlia"), { key: KEY, status: "in" });
     expect(door.asked.at(-1)).toStrictEqual(["join", OTHER, "Júlia"]);
+  });
+
+  it("stays an invite for one after the whole email was typed", async () => {
+    const { after, desk } = await atTheirName();
+    await after(desk.join("Júlia"), { status: "unreachable" });
+    await after(desk.join("Júlia"), { status: "refused", why: "It is over." });
+    await after(desk.confirm(), { status: "closed" });
+    await after(desk.sendCode("a@b.co"), { status: "closed" });
+    expect([desk.step, desk.codeTo, desk.several]).toStrictEqual([
+      "stopped",
+      null,
+      false,
+    ]);
   });
 
   // The invite is spent by then, and only the whole address opens the account.
