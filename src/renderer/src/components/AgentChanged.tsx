@@ -79,15 +79,15 @@ export const ChangedMeanwhile = ({
   at,
   changed,
   onKeep,
-  refused,
+  heldRef,
   wanted,
 }: {
   agent: Agent;
   at: RefObject<HTMLSpanElement | null>;
   changed: readonly ChangedField[];
   onKeep: (field: AgentField) => void;
-  // It takes the place of the reason of a refusal, which had the keyboard.
-  refused: boolean;
+  // Whether what it takes the place of had the keyboard.
+  heldRef: RefObject<boolean>;
   // They came back for it, from the note on another screen.
   wanted: boolean;
 }): ReactNode => {
@@ -98,13 +98,11 @@ export const ChangedMeanwhile = ({
     }
   }, [at, wanted]);
   useEffect(() => {
-    if (
-      refused &&
-      (document.activeElement ?? document.body).contains(at.current)
-    ) {
+    if (heldRef.current) {
+      heldRef.current = false;
       at.current?.focus();
     }
-  }, [at, refused]);
+  }, [at, heldRef]);
   const fields = changed.map(({ field }) => L(FIELD_NAMES[field])).join(", ");
   return (
     <div className="agent-page__changed">

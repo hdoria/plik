@@ -66,7 +66,7 @@ setLang("en");
 // What the server has, and what happens to the next answers of a save: it
 // `loses` one it wrote, `drops` one that never got there.
 let desk = DESK;
-let fate: ("drops" | "loses" | "waits")[] = [];
+let fate: ("drops" | "loses" | "refuses" | "waits")[] = [];
 let waiting: (() => void)[] = [];
 let sent: Record<string, unknown>[] = [];
 
@@ -77,6 +77,10 @@ interface Asked {
 }
 const update = ({ was, ...params }: Record<string, unknown>): object => {
   const next = { ...desk, ...params };
+  // As the server does it.
+  if (params.web === false) {
+    Reflect.deleteProperty(next, "webSearch");
+  }
   if (goesOverUnread(agentRead(was), fieldsOf(desk), fieldsOf(next))) {
     return { code: "changed", error: L("server.postgresAgents.changed") };
   }
@@ -118,7 +122,12 @@ const port = {
     if (saves) {
       sent.push(asked.params);
     }
-    const said = how === "drops" ? {} : answerTo(asked);
+    let said: object = {};
+    if (how === "refuses") {
+      said = { code: "taken", error: "Taken" };
+    } else if (how !== "drops") {
+      said = answerTo(asked);
+    }
     const answer = how === "drops" || how === "loses" ? { transport: 0 } : said;
     const reply = (): void => {
       port.onmessage({ data: { id: asked.id, ...answer } });
@@ -483,6 +492,87 @@ describe("two people changing the same agent, on the page of one", () => {
     await hear({ agent: { ...desk, instructions: "" }, type: "agent" });
     expect(button(OVER)).toBeUndefined();
     expect(sent).toStrictEqual([]);
+  });
+
+  it("stops saying that it changed once it hears that it was this person's own save", async () => {
+    await edit({ role: "Sells" });
+    fate = ["loses"];
+    await click(SAVE);
+    await edit({ role: "Sells more" });
+    await click(SAVE);
+    expect(alert()).toBe(L("server.postgresAgents.changed"));
+    // Nothing heard of it yet.
+    await hear({ agent: { ...DESK, instructions: "Be brief" }, type: "agent" });
+    expect(alert()).toBe(L("server.postgresAgents.changed"));
+    expect(document.activeElement?.textContent).toBe(alert());
+    await tellPage();
+    expect(alert()).toBeUndefined();
+    expect(document.activeElement?.textContent).toBe(L("ui.agentPage.unsaved"));
+    expect(role()).toBe("Sells more");
+    await click(SAVE);
+    expect(desk.role).toBe("Sells more");
+  });
+
+  it("sends it again when it heard of its own save before the refusal", async () => {
+    await edit({ role: "Sells" });
+    fate = ["loses", "waits"];
+    await click(SAVE);
+    await edit({ role: "Sells more" });
+    await click(SAVE);
+    await tellPage();
+    await settle(() => {
+      for (const answer of waiting) {
+        answer();
+      }
+    });
+    expect(sent.map(({ was }) => was)).toStrictEqual([
+      { role: "Greets" },
+      { role: "Greets" },
+      { role: "Sells" },
+    ]);
+    expect(desk.role).toBe("Sells more");
+    expect(alert()).toBeUndefined();
+  });
+
+  it("sends nothing again over someone else's change heard before the refusal", async () => {
+    await edit({ role: "Sells" });
+    await otherSaves({ role: "Buys" }, false);
+    fate = ["waits"];
+    await click(SAVE);
+    await tellPage();
+    await settle(() => {
+      for (const answer of waiting) {
+        answer();
+      }
+    });
+    expect(sent).toHaveLength(1);
+    expect(desk.role).toBe("Buys");
+    expect(alert()).toBe(ROLE);
+  });
+
+  it("keeps the reason of a refusal over the search, which it lists nowhere", async () => {
+    await otherSaves({ web: true });
+    await edit({ web: false });
+    await otherSaves({ webSearch: true }, false);
+    await click(SAVE);
+    expect(alert()).toBe(L("server.postgresAgents.changed"));
+    await tellPage();
+    expect(alert()).toBe(L("server.postgresAgents.changed"));
+    expect(desk.web).toBeTruthy();
+    await click(SAVE);
+    expect(desk).toMatchObject({ web: false });
+    expect(alert()).toBeUndefined();
+  });
+
+  it("keeps the reason of any other refusal, whatever it hears", async () => {
+    await edit({ role: "Sells" });
+    fate = ["loses", "refuses"];
+    await click(SAVE);
+    await edit({ role: "Sells more" });
+    await click(SAVE);
+    expect(alert()).toBe("Taken");
+    await tellPage();
+    expect(alert()).toBe("Taken");
   });
 
   it("calls a model that left the list by the name it came with", async () => {

@@ -1,7 +1,7 @@
 // What an agent's page changes (components/PostgresAgentPage.tsx): who it is,
 // at the top, what it does and the model it answers through. Nothing reaches
 // the server before the save, which sends only what changed here.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 
 import { AGENT_LIMITS } from "../../../shared/agents";
@@ -22,6 +22,7 @@ import {
   editsWhere,
   fieldsOf,
   goOver,
+  heardOwn,
   keepRefusal,
   refusalFound,
   savingEdits,
@@ -32,7 +33,12 @@ import {
   useSavingEdits,
   wasOf,
 } from "../agent-edits";
-import type { AgentEdits, AgentField, AgentFields } from "../agent-edits";
+import type {
+  AgentEdits,
+  AgentField,
+  AgentFields,
+  Refusal,
+} from "../agent-edits";
 import { isPick, picksOf, sendPicks } from "../agent-picks";
 import type { AnyRow, PickKey } from "../agent-picks";
 import { usePlaceBack } from "../place-back";
@@ -302,7 +308,10 @@ const closes = (error: unknown, sent: AgentEdits): boolean =>
 const refuse = (
   id: string,
   why?: string,
-  { changed = false, closed = false } = {}
+  {
+    changed,
+    closed = false,
+  }: { changed?: Refusal["changed"]; closed?: boolean } = {}
 ): void => {
   const agent = agentById(getState(), id);
   const opens = opensAgent(readAccess(), agent);
@@ -330,11 +339,14 @@ const refuse = (
 // by this page: it isn't said again, and gets the focus only from the note.
 const Reason = ({
   at,
+  heldRef,
   known,
   wanted,
   why,
 }: {
   at: RefObject<HTMLSpanElement | null>;
+  // Whether this had the keyboard as it went, for what takes its place.
+  heldRef: RefObject<boolean>;
   known: boolean;
   wanted: boolean;
   why: string;
@@ -345,6 +357,12 @@ const Reason = ({
       refusalFound();
     }
   }, [at, wanted]);
+  useLayoutEffect(() => {
+    const shown = at.current;
+    return () => {
+      heldRef.current = shown !== null && document.activeElement === shown;
+    };
+  }, [at, heldRef]);
   return (
     <span
       className="field__error grow"
@@ -371,6 +389,46 @@ const Kept = ({ kept }: { kept: { field: AgentField } }): ReactNode => {
   );
 };
 
+const isChanged = (error: unknown): boolean =>
+  error instanceof Refused && error.code === "changed";
+
+// Again, once, when the page heard meanwhile that what it went over was this
+// person's own save, whose answer was lost. `asking` is left as it was last sent.
+const sendFields = async (
+  id: string,
+  asking: NonNullable<Refusal["changed"]>
+): Promise<Agent> => {
+  const send = async (): Promise<Agent> =>
+    await call("updateAgent", { id, ...asking.sent, was: asking.was });
+  try {
+    return await send();
+  } catch (error) {
+    const own = isChanged(error) ? heardOwn(id, asking) : undefined;
+    if (own === undefined) {
+      throw error;
+    }
+    asking.was = own;
+    return await send();
+  }
+};
+
+// What the bar says with no reason to give. It takes the keyboard from a reason
+// that had it and went by itself.
+const Unsaved = ({ heldRef }: { heldRef: RefObject<boolean> }): ReactNode => {
+  const at = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (heldRef.current) {
+      heldRef.current = false;
+      at.current?.focus();
+    }
+  }, [heldRef]);
+  return (
+    <span className="grow" ref={at} role="status" tabIndex={-1}>
+      {L("ui.agentPage.unsaved")}
+    </span>
+  );
+};
+
 const saveWords = (saving: boolean, over: boolean): string => {
   if (saving) {
     return L("ui.pages.saving");
@@ -390,6 +448,11 @@ export const SaveEdits = ({
   const changed = useChangedFields(agent, edits);
   const seen = useSeen(changed);
   const place = usePlaceBack<HTMLSpanElement>(saving);
+  const heldRef = useRef(false);
+  // Only for what came in its place, which took it by now.
+  useEffect(() => {
+    heldRef.current = false;
+  });
   const [kept, setKept] = useState<{ field: AgentField }>();
   // The one that was already here when the page opened.
   const [found, setFound] = useState(refusal);
@@ -412,16 +475,13 @@ export const SaveEdits = ({
       goOver(agent.id, changed);
     }
     const fields = editsWhere(edits, (field) => !isPick(field));
-    const was = wasOf(agent, asked(fields));
+    const sent = asked(fields);
+    const asking = { sent, was: wasOf(agent, sent) };
     savingEdits(agent.id, edits);
     let saved: Agent | undefined;
     try {
       if (Object.keys(fields).length > 0) {
-        saved = await call("updateAgent", {
-          id: agent.id,
-          ...asked(fields),
-          was,
-        });
+        saved = await sendFields(agent.id, asking);
       }
     } catch (error) {
       const ours =
@@ -430,7 +490,7 @@ export const SaveEdits = ({
           : editsRefused(agent, edits, error instanceof FailedError);
       if (ours) {
         refuse(agent.id, message(error), {
-          changed: error instanceof Refused && error.code === "changed",
+          changed: isChanged(error) ? asking : undefined,
           closed: closes(error, edits),
         });
       }
@@ -483,17 +543,17 @@ export const SaveEdits = ({
                 dropEdit(agent.id, field);
                 setKept({ field });
               }}
-              refused={refusal?.changed === true}
+              heldRef={heldRef}
               wanted={wanted}
             />
           )}
-          {refusal === undefined || (refusal.changed && changed.length > 0) ? (
-            <span className="grow" role="status">
-              {L("ui.agentPage.unsaved")}
-            </span>
+          {refusal === undefined ||
+          (refusal.changed !== undefined && changed.length > 0) ? (
+            <Unsaved heldRef={heldRef} />
           ) : (
             <Reason
               at={place}
+              heldRef={heldRef}
               known={refusal === found}
               wanted={wanted}
               why={refusal.why}

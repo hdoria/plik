@@ -188,9 +188,13 @@ const unanswered = new Map<string, Picks>();
 // Why the last save was refused, by agent, in the words shown: until something
 // changes there, or is saved or discarded. Only while this page is open.
 export interface Refusal {
-  // Someone else changed what was sent: what is there now says more than `why`.
-  changed: boolean;
+  // The save that went over something this page hadn't heard of.
+  changed?: Sent;
   why: string;
+}
+interface Sent {
+  sent: AgentEdits;
+  was: AgentWas;
 }
 const refusals = new Map<string, Refusal>();
 // The agent this page had as it sent the last save, by id, and what the server
@@ -451,6 +455,33 @@ export const wasOf = (agent: Agent, sent: AgentEdits): AgentWas => {
   return Object.fromEntries(was);
 };
 
+// For a save refused as going over a change: what the page shows now of what was
+// said then, if all it has heard since is this person's own, or what they want
+// too. Not the search, which goes with the web and which they didn't choose.
+export const heardOwn = (
+  id: string,
+  { sent, was }: Sent
+): AgentWas | undefined => {
+  const agent = agentById(getState(), id);
+  if (agent === undefined) {
+    return undefined;
+  }
+  const now = fieldsOf(agent);
+  const knows = knownOf(id);
+  const said = FIELDS.filter((field) => Object.hasOwn(was, field));
+  const moved = said.filter(
+    (field) => !isAmong(field, now[field], [Reflect.get(was, field)])
+  );
+  return moved.length > 0 &&
+    moved.every(
+      (field) =>
+        Object.hasOwn(sent, field) &&
+        isAmong(field, now[field], [...(knows[field] ?? []), sent[field]])
+    )
+    ? Object.fromEntries(said.map((field) => [field, now[field]]))
+    : undefined;
+};
+
 // Without the picks that change nothing any more, by the `rows` on the page: a
 // channel, a skill or a service that went away, or that someone else settled. One
 // on its way stays, whatever its row says before the answer, and so does every
@@ -633,7 +664,7 @@ export const editsUnanswered = (
 export const keepRefusal = (
   id: string,
   why?: string,
-  changed = false
+  changed?: Sent
 ): boolean => {
   if (why !== undefined) {
     mine();
@@ -645,11 +676,16 @@ export const keepRefusal = (
 
 onStore(forgetPassed);
 
-// An agent that left this person takes its reason, which may name it.
+// An agent that left this person takes its reason, which may name it. So does a
+// change that turns out to be their own.
 onStore(() => {
-  for (const id of refusals.keys()) {
+  for (const [id, { changed }] of refusals) {
     const agent = agentById(getState(), id);
-    if (agent === undefined || agent.deleted === true) {
+    if (
+      agent === undefined ||
+      agent.deleted === true ||
+      (changed !== undefined && heardOwn(id, changed) !== undefined)
+    ) {
       refusals.delete(id);
       tell();
     }
