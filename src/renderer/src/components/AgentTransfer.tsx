@@ -29,7 +29,7 @@ import { AgentAvatar } from "./ui";
 import "../postgres-agents.css";
 
 // Whether the window is still open when an answer comes.
-const useShown = (): { current: boolean } => {
+export const useShown = (): { current: boolean } => {
   const shown = useRef(true);
   useEffect(() => {
     shown.current = true;
@@ -363,7 +363,12 @@ const LEFT: Record<AgentFileLeft, string> = {
   structure: "ui.agentTransfer.left.structure",
 };
 
-const Entering = ({ preview }: { preview: AgentFilePreview }): ReactNode => (
+// All that a file would bring in.
+export const Entering = ({
+  preview,
+}: {
+  preview: AgentFilePreview;
+}): ReactNode => (
   <>
     <p>{L("ui.agentTransfer.importLead")}</p>
     <p className="hint">{L("ui.agentTransfer.inTest")}</p>
@@ -435,7 +440,7 @@ const Entering = ({ preview }: { preview: AgentFilePreview }): ReactNode => (
   </>
 );
 
-const imported = ({
+export const imported = ({
   agents,
   channels = 0,
   routines = 0,

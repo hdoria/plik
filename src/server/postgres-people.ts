@@ -278,7 +278,7 @@ export function servePeople(
   })
 
   // What a new installation still lacks, for its owner (src/shared/first-setup.ts).
-  on('firstSetup', async (person) => await firstSetup(pool, person.id, pages.replies.service() === 'available'))
+  on('firstSetup', async (person) => await firstSetup(pool, person.id, pages.replies.service() === 'available', await pages.readyTeams.waits(person.id)))
   on('putOffFirstSetup', async (person, { later }) => {
     await putOffFirstSetup(pool, person.id, later)
   })

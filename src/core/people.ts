@@ -400,6 +400,7 @@ export class People {
       case 'connections':
       case 'agent_computers':
       case 'my_email':
+      case 'ready_team':
       case 'team_board':
       case 'company_sign_in':
         return undefined

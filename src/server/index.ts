@@ -7,6 +7,7 @@
 //   node out/main/server.js                  (TUCANO_DATABASE_URL, TUCANO_INSTALLATION_ID, TUCANO_DATA, TUCANO_HOST, TUCANO_PORT, TUCANO_URL, TUCANO_TRUST_PROXY, TUCANO_PROXY_ELSEWHERE, TUCANO_REVOCATIONS)
 //   node out/main/server.js owner <name>     the first owner of an empty installation, their key in owner.key
 //   node out/main/server.js pair [minutes] [person]   a one-time link for the owner, or for another person by name or id
+//   node out/main/server.js agents < agents.json      leaves an agents file for the owner to see and confirm (ready-team-file.ts)
 //   node out/main/server.js reconcile        takes back what a restored copy must not give (reconcile.ts)
 import { randomBytes, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
@@ -45,6 +46,7 @@ import { serveMyEmail } from './postgres-my-email'
 import { forgettingPage } from './forget-texts'
 import { linkPage, signInDoorPage, signInHello, signInPost } from './sign-in-http'
 import type { SignInDoor, Visit } from './sign-in-http'
+import { givenTeam, leaveTeam, readyTeamFile, teamText } from './ready-team-file'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
 import { servePush, startPush } from './postgres-push'
@@ -197,7 +199,7 @@ const voice = (() => {
 mkdirSync(dataDir, { recursive: true, mode: 0o700 })
 // Before the server reads anything in them. The commands below run beside a server that may be answering, whose
 // files are its own to open.
-if (!['pair', 'owner', 'reconcile'].includes(process.argv[2] ?? '')) {
+if (!['pair', 'owner', 'agents', 'reconcile'].includes(process.argv[2] ?? '')) {
   ownAgain(realpathSync(dataDir))
   ownAgain(revocations)
 }
@@ -248,6 +250,23 @@ if (process.argv[2] === 'owner') {
     process.exit(0)
   } catch (error) {
     refuseToStart(error)
+  }
+}
+
+// `server.js agents`: an agents file, on the standard input, waits here for the owner (docs/server.md).
+if (process.argv[2] === 'agents') {
+  try {
+    // An operator reads this, as they read the rest of what this program says.
+    const given = await givenTeam(process.argv.slice(3))
+    const text = inLang('en', () => teamText(given))
+    const said = await leaveTeam(await startPostgres(database, { dataDir, key, migrations }), dataDir, text)
+    // oxlint-disable-next-line no-console -- what the command says
+    console.log(said)
+    process.exit(0)
+  } catch (error) {
+    // oxlint-disable-next-line no-console -- what the command says
+    console.error(`The agents file was not kept: ${error instanceof Error ? error.message : String(error)}`)
+    process.exit(1)
   }
 }
 
@@ -1173,7 +1192,7 @@ try {
   // The key agents search the web with never goes to an origin of the company's own network: `internal` is for connectors.
   const search = new PostgresWebSearch(pool, { fetch: remoteFetch(), sealer: sealer(key, database.installation.id, 'web search v1') })
   computers = new PostgresComputers(pool, { network: reachesInternet(process.env), runners, server: publicUrl })
-  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, waits: push.waits, agents: { service, connectors, computers, search } })
+  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, waits: push.waits, readyTeam: readyTeamFile(dataDir), agents: { service, connectors, computers, search } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
   serveWebSearch(postgresChat, search)

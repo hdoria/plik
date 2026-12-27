@@ -43,6 +43,7 @@ import type { PostgresAgents } from "./agents";
 import { CHANNEL_NAMES_LOCK } from "./channels";
 import type { ChatDelivery } from "./chat";
 import { drizzleOn } from "./drizzle";
+import { beginFirstSetup } from "./first-setup";
 import { madeBefore, recordMade } from "./made-once";
 import type { MadeRequest } from "./made-once";
 import { agentNameKey, looksLikePerson, NAME_LOCK } from "./person-names";
@@ -84,6 +85,24 @@ interface AgentTransferNews {
   routinesChanged: (personId: string) => void;
   skillsChanged: () => void;
 }
+
+// What came in, told only after the commit. `brought`: for whoever asked.
+export interface Entered {
+  brought: AgentFileImport;
+  // The conversations it made, by theirs.
+  places: Awaited<ReturnType<typeof bringTeam>>["out"];
+  made: string[];
+  out: ChatDelivery[];
+}
+
+// Before anything writes the person's own row, as whoever makes a channel takes
+// it: the two in another order would wait for each other.
+const lockNames = async (c: PoolClient): Promise<void> => {
+  for (const lock of [NAME_LOCK, SKILLS_LOCK, CHANNEL_NAMES_LOCK]) {
+    // oxlint-disable-next-line no-await-in-loop -- a transaction runs one query at a time
+    await c.query("SELECT pg_advisory_xact_lock($1)", [lock]);
+  }
+};
 
 async function manager(c: PoolClient, actorId: string): Promise<Person> {
   const actor = (await presentPerson(c, actorId)) ?? refuseAgent("not-allowed");
@@ -240,7 +259,7 @@ async function importedBefore(
     return name === undefined ? [] : [{ id, name }];
   });
   const recipes = await db.$count(skills, inArray(skills.id, [...made]));
-  return { agents: found, skills: recipes, ...(await teamLeftOf(c, made)) };
+  return { agents: found, ...(await teamLeftOf(c, made)), skills: recipes };
 }
 
 export class AgentTransfer {
@@ -393,13 +412,19 @@ export class AgentTransfer {
   // is read and checked as if no one had seen it. With a `clientId`, one asked
   // again answers with what the first made (made-once.ts), and tells no one.
   // `whole`: the page showed the routines and the channels, so they come too.
+  // `first`: the owner's first agents, on their first setup (first-setup.ts). With
+  // one already here, from another page of theirs, it answers with that one.
   async import(
     actorId: string,
     text: string,
-    { clientId, whole = false }: { clientId?: string; whole?: boolean } = {},
+    {
+      clientId,
+      first = false,
+      whole = false,
+    }: { clientId?: string; first?: boolean; whole?: boolean } = {},
     now = Date.now()
   ): Promise<AgentFileImport> {
-    const made = await transaction(this.pool, async (c) => {
+    const { brought, entered } = await transaction(this.pool, async (c) => {
       await shareAdministration(c);
       const actor = await manager(c, actorId);
       const request: MadeRequest | undefined =
@@ -409,102 +434,135 @@ export class AgentTransfer {
       // The same file without its routines is another request.
       const asked = whole ? `whole\n${text}` : text;
       const before = request && (await madeBefore(c, request, asked, now));
-      if (before !== undefined) {
-        const found = await importedBefore(c, before);
-        return { ...found, news: false, out: [], places: [] };
+      // One that made nothing found an agent here (`first`, below), and looks again.
+      if (before !== undefined && !(first && before.length === 0)) {
+        return { brought: await importedBefore(c, before) };
       }
-      const file = readAgentFile(text);
-      await c.query("SELECT pg_advisory_xact_lock($1)", [NAME_LOCK]);
-      await c.query("SELECT pg_advisory_xact_lock($1)", [SKILLS_LOCK]);
-      // Before anything writes the person's own row, as whoever makes a channel
-      // takes it: the two in another order would wait for each other.
-      await c.query("SELECT pg_advisory_xact_lock($1)", [CHANNEL_NAMES_LOCK]);
-      const plan = await planned(c, actor, file, { settled: true, whole });
-      const ids = new Map(plan.agents.map(({ key }) => [key, randomUUID()]));
-      // Before the news of each, which goes to whoever sees it then.
-      await grant(c, actor.id, [...ids.values()]);
-      const out: ChatDelivery[] = [];
-      for (const { handle, key, name, ...agent } of plan.agents) {
-        const { effort, instructions, look, role } = agent;
-        // oxlint-disable-next-line no-await-in-loop -- a transaction runs one query at a time
-        const added = await this.agents.add(
-          c,
-          actor.id,
-          {
-            effort,
-            handle,
-            id: ids.get(key) ?? refuseAgent("invalid"),
-            instructions,
-            look,
-            name,
-            role,
-            testing: true,
-            wiki: "none",
-          },
-          now
-        );
-        out.push(...added.out);
+      if (first) {
+        await lockNames(c);
+        const { agentId } =
+          (await beginFirstSetup(c, actor.id)) ?? refuseAgent("not-allowed");
+        if (agentId !== undefined) {
+          return {
+            brought: {
+              ...(await importedBefore(c, [agentId])),
+              before: true as const,
+            },
+          };
+        }
       }
-      const recipes = plan.skills.map(
-        ({ body, description, name, ...skill }) => ({
-          // Never none, which would be every agent here: the file has one at least
-          // for each, and each came in.
-          agents: skill.agents.map(
-            (key) => ids.get(key) ?? refuseAgent("invalid")
-          ),
-          body,
-          createdAt: now,
-          description,
-          id: randomUUID(),
-          name,
-          state: "active" as const,
-          updatedAt: now,
-        })
-      );
-      if (recipes.length > 0) {
-        await drizzleOn(c).insert(skills).values(recipes);
+      const came = await this.enter(c, actor.id, text, { whole }, now);
+      if (request !== undefined) {
+        await recordMade(c, request, came.made);
       }
-      const added = plan.agents.map(({ key, name }) => ({
-        id: ids.get(key) ?? "",
-        key,
-        name,
-      }));
-      const team = await bringTeam(
+      return { brought: came.brought, entered: came };
+    });
+    if (entered !== undefined) {
+      this.told(actorId, entered);
+    }
+    return brought;
+  }
+
+  // The file comes in, in the transaction of whoever calls, which holds
+  // shareAdministration and says what came (told) once it commits.
+  async enter(
+    c: PoolClient,
+    actorId: string,
+    text: string,
+    { whole }: { whole: boolean },
+    now: number
+  ): Promise<Entered> {
+    const actor = await manager(c, actorId);
+    const file = readAgentFile(text);
+    await lockNames(c);
+    const plan = await planned(c, actor, file, { settled: true, whole });
+    const ids = new Map(plan.agents.map(({ key }) => [key, randomUUID()]));
+    // Before the news of each, which goes to whoever sees it then.
+    await grant(c, actor.id, [...ids.values()]);
+    const out: ChatDelivery[] = [];
+    for (const [i, agent] of plan.agents.entries()) {
+      const { effort, handle, instructions, key, look, name, role } = agent;
+      // oxlint-disable-next-line no-await-in-loop -- a transaction runs one query at a time
+      const added = await this.agents.add(
         c,
         actor.id,
-        plan.team,
-        new Map(added.map(({ id, key, name }) => [key, { id, name }])),
-        now
+        {
+          effort,
+          handle,
+          id: ids.get(key) ?? refuseAgent("invalid"),
+          instructions,
+          look,
+          name,
+          role,
+          testing: true,
+          wiki: "none",
+        },
+        // One after the other: agents are listed by age, and these in the order
+        // of the file.
+        now + i
       );
-      if (request !== undefined) {
-        await recordMade(c, request, [
-          ...ids.values(),
-          ...recipes.map(({ id }) => id),
-          ...team.channels,
-          ...team.routines,
-        ]);
-      }
-      return {
+      out.push(...added.out);
+    }
+    const recipes = plan.skills.map(
+      ({ body, description, name, ...skill }) => ({
+        // Never none, which would be every agent here: the file has one at least
+        // for each, and each came in.
+        agents: skill.agents.map(
+          (key) => ids.get(key) ?? refuseAgent("invalid")
+        ),
+        body,
+        createdAt: now,
+        description,
+        id: randomUUID(),
+        name,
+        state: "active" as const,
+        updatedAt: now,
+      })
+    );
+    if (recipes.length > 0) {
+      await drizzleOn(c).insert(skills).values(recipes);
+    }
+    const added = plan.agents.map(({ key, name }) => ({
+      id: ids.get(key) ?? "",
+      key,
+      name,
+    }));
+    const team = await bringTeam(
+      c,
+      actor.id,
+      plan.team,
+      new Map(added.map(({ id, key, name }) => [key, { id, name }])),
+      now
+    );
+    return {
+      brought: {
         agents: added.map(({ id, name }) => ({ id, name })),
         channels: team.channels.length,
-        news: recipes.length > 0,
-        out,
-        places: team.out,
         routines: team.routines.length,
         skills: recipes.length,
-      };
-    });
-    const { agents: brought, channels, routines, skills: recipes } = made;
-    this.agents.announce(made.out);
-    for (const { events, id } of made.places) {
+      },
+      made: [
+        ...ids.values(),
+        ...recipes.map(({ id }) => id),
+        ...team.channels,
+        ...team.routines,
+      ],
+      out,
+      places: team.out,
+    };
+  }
+
+  // What came in, to every page it is news to.
+  told(actorId: string, { brought, out, places }: Entered): void {
+    this.agents.announce(out);
+    for (const { events, id } of places) {
       this.news.announce(events, id);
     }
-    if (made.news) {
+    if (brought.skills > 0) {
       this.news.skillsChanged();
     }
-    if (made.places.length > 0) {
+    if (places.length > 0) {
       this.news.routinesChanged(actorId);
     }
-    return { agents: brought, channels, routines, skills: recipes };
   }
 }
