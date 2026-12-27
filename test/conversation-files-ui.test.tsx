@@ -231,7 +231,7 @@ const boxes = (): HTMLInputElement[] => [
   ...document.querySelectorAll<HTMLInputElement>('[name="chosenFiles"]'),
 ];
 const lines = (): (string | null)[] =>
-  [...document.querySelectorAll(".composer__file")].map(
+  [...document.querySelectorAll(".composer__pick")].map(
     (line) => line.textContent
   );
 // What it says while it is closed.

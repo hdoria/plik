@@ -3016,6 +3016,7 @@ p.group-start__title {
 .composer__files:has(fieldset) {
   order: -1;
   flex-basis: 100%;
+  min-width: 0;
 }
 .composer__files fieldset {
   min-width: 0;
@@ -3026,36 +3027,44 @@ p.group-start__title {
 .composer__files fieldset > p {
   margin: 6px 0 0;
 }
-.composer__file-list {
+.composer__picks {
   max-height: 180px;
   margin-top: 4px;
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
-.composer__file {
+.composer__pick {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
+  align-items: flex-start;
+  gap: 8px;
   padding: 6px 10px;
   font-size: 13px;
 }
-.composer__file:hover {
+.composer__pick:hover {
   background: var(--hover);
 }
-.composer__file + .composer__file {
+.composer__pick + .composer__pick {
   border-top: 1px solid var(--border);
 }
-.composer__file input {
-  align-self: center;
+.composer__pick input {
+  flex: none;
+  margin: 3px 0 0;
 }
-.composer__file-name {
+/* Who sent it and when is beside a name that leaves the room, and under any other. */
+.composer__pick-text {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
   min-width: 0;
-  max-width: calc(100% - 28px);
   overflow-wrap: anywhere;
 }
-.composer__file .composer__hint {
+.composer__pick-text > span {
+  min-width: 0;
+}
+.composer__pick .composer__hint {
   flex: 0 1 auto;
 }
 .composer__refusal {
@@ -3079,6 +3088,9 @@ p.group-start__title {
   .composer__consent {
     order: -1;
     flex-basis: 100%;
+  }
+  .composer__pick {
+    padding-block: 10px;
   }
 }
 .mention-menu {

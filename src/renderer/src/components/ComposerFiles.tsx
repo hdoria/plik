@@ -33,7 +33,7 @@ function FileChoice({
     return author.kind === "person" ? personName(s, author.id ?? "") : "";
   });
   return (
-    <label className="composer__file">
+    <label className="composer__pick">
       <input
         checked={checked}
         name="chosenFiles"
@@ -43,11 +43,13 @@ function FileChoice({
         onKeyDown={onKeyDown}
         type="checkbox"
       />
-      <span className="composer__file-name">{name}</span>
-      <span className="composer__hint">
-        {mine
-          ? L("ui.conversationFiles.mine", { time: time(at) })
-          : L("ui.conversationFiles.from", { name: from, time: time(at) })}
+      <span className="composer__pick-text">
+        <span>{name}</span>
+        <span className="composer__hint">
+          {mine
+            ? L("ui.conversationFiles.mine", { time: time(at) })
+            : L("ui.conversationFiles.from", { name: from, time: time(at) })}
+        </span>
       </span>
     </label>
   );
@@ -104,7 +106,7 @@ export function ComposerFiles({
           <legend className="composer__hint">
             {L("ui.conversationFiles.legend", { name: who })}
           </legend>
-          <div className="composer__file-list">
+          <div className="composer__picks">
             {files.map((file) => (
               <FileChoice
                 checked={chosen.includes(file.id)}
