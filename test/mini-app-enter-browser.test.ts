@@ -1,0 +1,134 @@
+// Enter held down as a question of a mini app closes, in a real browser: only
+// there does the page of the app, a document of its own, get the keys once it has
+// the focus. The rest of the rule is in test/mini-app-enter-ui.test.tsx.
+// Playwright's Chromium when this machine has it, otherwise the Chrome installed;
+// with neither, skipped.
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+
+import { chromium } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
+import { build } from "vite";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import { wrapMiniApp } from "../src/shared/mini-app-kit";
+
+const launch = async (): Promise<Browser | undefined> => {
+  try {
+    return await chromium.launch(
+      existsSync(chromium.executablePath()) ? {} : { channel: "chrome" }
+    );
+  } catch {
+    return undefined;
+  }
+};
+const browser = await launch();
+vi.setConfig({ hookTimeout: 60_000, testTimeout: 30_000 });
+
+// The page's code, in one piece.
+const bundled = async (): Promise<string> => {
+  const made = await build({
+    build: {
+      minify: false,
+      modulePreload: false,
+      rolldownOptions: {
+        input: path.join(import.meta.dirname, "fixtures/mini-app-enter.tsx"),
+        output: { codeSplitting: false },
+      },
+      target: "esnext",
+      write: false,
+    },
+    configFile: false,
+    logLevel: "error",
+    oxc: { jsx: { runtime: "automatic" } },
+  });
+  const code = (Array.isArray(made) ? made : [made])
+    .flatMap((o) => ("output" in o ? o.output : []))
+    .find((o) => o.type === "chunk")?.code;
+  if (code === undefined) {
+    throw new Error("nothing was built");
+  }
+  return code;
+};
+
+const HOME = "http://mini-app.test/";
+const WINDOW = `<!doctype html><div id="root"></div><script>
+  window.__TUCANO_WEB__ = true;
+  window.tucano = {};
+  window.asked = 0;
+  addEventListener("message", ({ data }) => {
+    if (data.kind === "call" || data.kind === "open") asked += 1;
+  });
+</script>`;
+const APP = wrapMiniApp(`
+  <button onclick="tucano.call('send', {}).catch(() => {})">Cobrar</button>
+  <button onclick="tucano.open('https://a.example/')">Ver</button>`);
+
+describe.skipIf(!browser)("a question of a mini app", () => {
+  let code: string;
+  let page: Page;
+  beforeAll(async () => {
+    code = await bundled();
+  });
+  beforeEach(async () => {
+    page = await browser!.newPage();
+    page.setDefaultTimeout(5000);
+    await page.route(`${HOME}**`, async (route) => {
+      await route.fulfill({
+        body: route.request().url() === HOME ? WINDOW : APP,
+        contentType: "text/html",
+      });
+    });
+    await page.goto(HOME);
+    await page.addScriptTag({ content: code, type: "module" });
+    return async () => {
+      await page.close();
+    };
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+  });
+
+  const asked = async (): Promise<unknown> =>
+    await page.evaluate("window.asked");
+  const inApp = (selector: string): Locator =>
+    page.frameLocator("iframe").locator(selector);
+  const pressDown = async (): Promise<void> => {
+    await page.keyboard.down("Enter");
+    // The page asks the window, and the window the core, before it opens.
+    await wait(100);
+  };
+
+  it.each(["Cobrar", "Ver"])(
+    "from %s, refused with Enter, isn't asked again until it is let go and pressed again",
+    async (label) => {
+      const question = page.getByRole("dialog");
+      await inApp(`text=${label}`).focus();
+      await pressDown();
+      await question.waitFor();
+      await page.keyboard.up("Enter");
+      await question.getByText("Cancelar").focus();
+      await pressDown();
+      await pressDown();
+      await pressDown();
+      await pressDown();
+      await expect(question.count()).resolves.toBe(0);
+      await expect(asked()).resolves.toBe(1);
+      await page.keyboard.up("Enter");
+      await expect(inApp(":focus").textContent()).resolves.toBe(label);
+      await pressDown();
+      await question.waitFor();
+      await expect(asked()).resolves.toBe(2);
+    }
+  );
+});

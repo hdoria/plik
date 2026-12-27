@@ -11,6 +11,14 @@ const openModals: object[] = []
 const DOES = '.btn--primary, .btn--danger, [type="submit"], [role="switch"], [role="radio"], [role="checkbox"], [aria-pressed], [data-use]'
 const FOCUSABLE = 'button:not([disabled], [tabindex="-1"]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
+// The page inside the app, such as a mini app's, that gets the focus back once Enter is let go. Its keys go to it and not
+// to this window (held-enter.ts): one still held down would press the button there that asked, and it would ask again.
+let owed: HTMLElement | null = null
+const nothingHasFocus = (): boolean => !document.activeElement || document.activeElement === document.body
+// What has the focus, or is about to get it back from the window before: a page may ask for something else on hearing a no,
+// with Enter not let go yet.
+const whatHasFocus = (): HTMLElement | null => (owed && nothingHasFocus() ? owed : (document.activeElement as HTMLElement | null))
+
 // Closing plays the opening back, quicker (transitions.dev modal: open --duration-fast, close
 // --duration-quick, both from --scale-large): the card shrinks a little as the shade fades, and the
 // window goes once it has. Where nothing can animate (reduced motion, a DOM without animate) it
@@ -51,7 +59,7 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
     closeAnimated(shade.current, () => open.current && onClose())
   }
   // What had the focus before a field inside took it (autoFocus runs before the effect below).
-  const [opener] = useState(() => (typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null))
+  const [opener] = useState(() => (typeof document === 'undefined' ? null : whatHasFocus()))
   useEffect(() => {
     if (!usage) return
     const closed = openedWindow(usage)
@@ -60,12 +68,14 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
   }, [])
   // As the window gets to the page, with the focus: when it opens once the server answers, the browser may draw it before
   // the effect below runs, and an Enter still held down would act meanwhile.
-  useLayoutEffect(followEnter, [])
+  const letEnterGo = useRef<ReturnType<typeof followEnter>>(undefined)
+  useLayoutEffect(() => (letEnterGo.current = followEnter()), [])
   useEffect(() => {
     const me = {}
     open.current = true
     openModals.push(me)
-    const before = document.activeElement as HTMLElement | null
+    const before = whatHasFocus()
+    owed = null
     const taken = !!card.current?.contains(before)
     if (!taken) card.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus()
     // Captured before the page's own keys, so an Esc here doesn't also close what's behind.
@@ -100,8 +110,26 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
       window.removeEventListener('keydown', keys, true)
       open.current = false
       openModals.splice(openModals.indexOf(me), 1)
-      if (!taken) return void (before?.isConnected && before.focus())
-      if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body)) opener.focus()
+      const back = taken ? opener : before
+      const free = nothingHasFocus()
+      if (!back?.isConnected || (taken && !free)) {
+        return
+      }
+      // With the focus in the next window already, that one takes it from here at once, and gives it back as it closes.
+      if (back.tagName !== 'IFRAME' || !free) {
+        back.focus()
+        return
+      }
+      owed = back
+      letEnterGo.current?.(() => {
+        if (owed !== back) {
+          return
+        }
+        owed = null
+        if (back.isConnected && nothingHasFocus()) {
+          back.focus()
+        }
+      })
     }
   }, [])
   // The second press of a double click closes nothing: the first may have shrunk the card and left the shade there.

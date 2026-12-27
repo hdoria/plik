@@ -19031,15 +19031,12 @@
   },
   "src/renderer/src/components/Modal.tsx": {
     "curly": {
-      "count": 10
+      "count": 8
     },
     "import/consistent-type-specifier-style": {
       "count": 1
     },
     "jsx-a11y/no-static-element-interactions": {
-      "count": 1
-    },
-    "no-void": {
       "count": 1
     },
     "promise/catch-or-return": {
@@ -19067,19 +19064,16 @@
       "count": 1
     },
     "typescript/consistent-return": {
-      "count": 2
-    },
-    "typescript/no-confusing-void-expression": {
-      "count": 7
-    },
-    "typescript/no-meaningless-void-operator": {
       "count": 1
     },
+    "typescript/no-confusing-void-expression": {
+      "count": 6
+    },
     "typescript/no-unsafe-type-assertion": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-void-return": {
       "count": 4
