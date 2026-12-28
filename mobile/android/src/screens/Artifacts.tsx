@@ -473,7 +473,7 @@ export function ServerPage({ url, onDismiss }: { url: string; onDismiss: () => v
   const opened = openedFor?.url === url ? openedFor.opened : null;
   const title = useMemo(() => pageTitle(url), [url]);
   const page = opened ?? url;
-  // What the page shows, for the button to be of what the person sees. null: nothing yet.
+  // What the page shows, for the button to be of what the person sees. null: nothing yet, or the system ended the page.
   const [shown, setShown] = useState<{ page: string; url: string } | null>(null);
   const file = shown?.page === page ? openFile(shown.url, store.server.origin) : null;
   const [saving, setSaving] = useState(false);
@@ -522,7 +522,7 @@ export function ServerPage({ url, onDismiss }: { url: string; onDismiss: () => v
           token={token}
           start={page}
           onOpenWindow={(u) => setOpenedFor({ url, opened: u })}
-          onShown={(u) => setShown({ page, url: u })}
+          onShown={(u) => setShown(u === null ? null : { page, url: u })}
           // What it downloaded, to keep or send on: the system's share sheet.
           onDownloaded={(downloaded) => left.current || store.launch(() => shareFile(downloaded))}
           style={{ flex: 1 }}

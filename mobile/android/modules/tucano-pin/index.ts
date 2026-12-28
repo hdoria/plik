@@ -1,6 +1,6 @@
 import { requireOptionalNativeModule } from 'expo';
-import { findNodeHandle, Platform } from 'react-native';
-import type { Component } from 'react';
+import type { ComponentRef } from 'react';
+import { findNodeHandle, Platform, type View } from 'react-native';
 
 /**
  * Certificate pinning for a Tucano on a computer at home (android/core Pin.kt), done natively: the
@@ -37,12 +37,12 @@ export function setPins(pins: Record<string, string>): void {
 }
 
 /**
- * A react-native-webview (its ref, or its native tag) told to take the pinned certificate of the
+ * A react-native-webview (the ref of the View it is in, or a native tag) told to take the pinned certificate of the
  * place it loads, as the Kotlin WebView's onReceivedSslError did (Pin.answer). Call it once the
  * WebView is mounted and before it loads a pinned server's page (a page that already failed has to
  * be loaded again). Resolves whether it was done.
  */
-export async function pinWebView(view: number | Component | null | undefined): Promise<boolean> {
+export async function pinWebView(view: number | ComponentRef<typeof View> | null | undefined): Promise<boolean> {
   if (!native || view == null) return false;
   const tag = typeof view === 'number' ? view : findNodeHandle(view);
   if (tag == null) return false;
@@ -54,13 +54,13 @@ export async function pinWebView(view: number | Component | null | undefined): P
 }
 
 /**
- * A react-native-webview (its ref) whose downloads come to `onDownload` instead of going to the
+ * A react-native-webview (the ref of the View it is in) whose downloads come to `onDownload` instead of going to the
  * phone's Downloads folder by themselves (Android), as the Kotlin's WebView's download listener.
  * Call it once the WebView is mounted. Returns what stops listening, or null where it wasn't done
  * (iOS, or no WebView there yet): there react-native-webview's onFileDownload stays.
  */
 export async function takeDownloads(
-  view: number | Component | null | undefined,
+  view: number | ComponentRef<typeof View> | null | undefined,
   onDownload: (url: string, disposition: string | null, mime: string | null) => void,
 ): Promise<(() => void) | null> {
   if (!native || view == null) return null;
