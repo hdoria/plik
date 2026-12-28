@@ -71,6 +71,12 @@ const fill = async () => {
   await type(document.querySelector('.routine-form textarea')!, 'Summarize the last week.')
 }
 const save = () => click(button('createRoutine')!)
+const ids = (): unknown[] => call.mock.calls.map(([, params]) => isRecord(params) ? params.clientId : undefined)
+const fails = async (error: Error): Promise<void> => {
+  call.mockRejectedValueOnce(error)
+  await save()
+  expect(document.querySelector('.routine-form')!.textContent).toContain(error.message)
+}
 const off = () => act(async () => agentNews({ type: 'agent_access', access: { service: 'unavailable', manage: false } }))
 // It ran on the 9th and turned itself off. By now it is the 10th, at 08:00.
 const ranOn = (date: string | undefined, patch: Partial<Routine> = {}): Routine => ({
@@ -132,12 +138,6 @@ describe('routines on PostgreSQL', () => {
   })
 
   it('sends the same new routine again with the same id, another one with another, and a change with none', async () => {
-    const ids = (): unknown[] => call.mock.calls.map(([, params]) => isRecord(params) ? params.clientId : undefined)
-    const fails = async (error: Error): Promise<void> => {
-      call.mockRejectedValueOnce(error)
-      await save()
-      expect(document.querySelector('.routine-form')!.textContent).toContain(error.message)
-    }
     await render({ conversations: [dm], routines: [personal] })
     await fill()
     const prompt = document.querySelector<HTMLTextAreaElement>('.routine-form textarea')!
@@ -174,6 +174,25 @@ describe('routines on PostgreSQL', () => {
     await click(find('.cal-pop [role=switch]'))
     expect(call.mock.calls.slice(8)).toMatchObject([['saveRoutine', { routine: { id: personal.id } }], ['saveRoutine', { routine: { id: personal.id } }]])
     expect(ids().slice(8)).toStrictEqual([undefined, undefined])
+  })
+
+  it('forgets only the id of the one that was deleted: another sent and never answered keeps its own', async () => {
+    await render({ conversations: [dm] })
+    await fill()
+    const prompt = document.querySelector<HTMLTextAreaElement>('.routine-form textarea')!
+    await fails(new NoAnswer('No answer'))
+    await type(prompt, 'Summarize the month.')
+    await fails(new NoAnswer('No answer'))
+    await fails(new Refused('Deleted', 'not-found'))
+    // The first one comes late, and what this person is told stays, with the form open.
+    await render({ routines: [personal] })
+    expect(document.querySelector('.routine-form')!.textContent).toContain('Deleted')
+    expect(call).toHaveBeenCalledTimes(3)
+    await type(prompt, 'Summarize the last week.')
+    await save()
+    const [first, second, refused, back] = ids()
+    expect(second).not.toBe(first)
+    expect([refused, back]).toStrictEqual([second, first])
   })
 
   it.each(['once', 'onADate', 'monthly'])('saves %s with the existing DM', async (mode) => {

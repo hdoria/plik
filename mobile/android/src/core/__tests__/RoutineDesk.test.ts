@@ -187,6 +187,22 @@ describe('a new routine asked for again', () => {
     expect(server.calls[2]!.clientId).not.toBe(server.calls[0]!.clientId)
     expect(only().schedule).toEqual(there('12:00'))
   })
+
+  test('deleted since, takes with it only its own id: other words sent and never answered keep theirs', async () => {
+    const other = fields({ prompt: 'Another' })
+    await lose()
+    await lose(undefined, other)
+    server.kept.delete('made-2')
+    await expect(save(other)).rejects.toMatchObject({ code: 'not-found' })
+    // It stops there: the first one, which is in the list by now, doesn't take the place of what this person is told.
+    expect(server.calls).toHaveLength(3)
+    expect(desk.saved).toBe(false)
+    await save()
+    expect(server.calls[1]!.clientId).not.toBe(server.calls[0]!.clientId)
+    expect(server.calls[2]).toStrictEqual(server.calls[1])
+    expect(server.calls[3]).toStrictEqual(server.calls[0])
+    expect(only()).toMatchObject({ id: 'made-1', prompt: 'Sum up', schedule: there('12:00') })
+  })
 })
 
 test('one refused at once is another request the next time, by the clock the list tells then', async () => {

@@ -22,6 +22,7 @@ private final class Server: InviteLine {
     var ids: [JSON?] { calls.map { $0["clientId"] } }
     func routine(_ n: Int) -> Kept { if case .object(let r)? = calls[n]["routine"] { r } else { [:] } }
     func empty() { kept = [:] }
+    func delete(_ id: String) { kept[id] = nil }
 
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
         #expect(method == "saveRoutine")
@@ -192,6 +193,26 @@ struct RoutineDeskTests {
         #expect(server.kept.isEmpty)
         try await save()
         #expect(server.ids[2] != nil && server.ids[2] != server.ids[0])
+        #expect(try only()["schedule"] == .object(there("12:00")))
+    }
+
+    @Test func deletedSinceItTakesOnlyItsOwnIdWithItAndOtherWordsNeverAnsweredKeepTheirs() async throws {
+        let other = fields { $0.prompt = "Another" }
+        await lose()
+        await lose(No(offline: true), other)
+        server.delete("made-2")
+        do {
+            try await save(other)
+            Issue.record("it was made again, and no one was told")
+        } catch let no as No { #expect(no.code == "not-found") }
+        // It stops there: the first one, which is in the list by now, doesn't take the place of what this person is told.
+        try #require(server.calls.count == 3)
+        #expect(!desk.saved)
+        try await save()
+        #expect(server.ids[1] != server.ids[0])
+        #expect(server.calls[2] == server.calls[1])
+        #expect(server.calls[3] == server.calls[0])
+        #expect(try only()["prompt"] == .string("Sum up"))
         #expect(try only()["schedule"] == .object(there("12:00")))
     }
 
