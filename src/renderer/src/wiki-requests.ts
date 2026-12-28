@@ -1,6 +1,7 @@
 // What a person gives the wiki from one screen: on PostgreSQL, each note, file
 // or link once (unconfirmed-requests.ts).
 import type { Params } from "../../shared/rpc";
+import { digestOf } from "./digest";
 import { call } from "./rpc";
 import { onPostgres } from "./served";
 import { UnconfirmedRequests } from "./unconfirmed-requests";
@@ -8,17 +9,6 @@ import { UnconfirmedRequests } from "./unconfirmed-requests";
 type Adding = {
   [M in "wikiAddLink" | "wikiAddNote"]: [M, Params<M>];
 }["wikiAddLink" | "wikiAddNote"];
-
-// A file has megabytes: only its digest is held.
-const digestOf = async (text: string): Promise<string> => {
-  const bytes = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(text)
-  );
-  return Array.from(new Uint8Array(bytes), (n) =>
-    n.toString(16).padStart(2, "0")
-  ).join("");
-};
 
 export class WikiRequests {
   private readonly unconfirmed = new UnconfirmedRequests();
