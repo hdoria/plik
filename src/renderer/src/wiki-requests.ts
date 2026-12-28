@@ -1,16 +1,13 @@
-// What a person gives the wiki from one screen. On PostgreSQL each note, file or
-// link goes with an id of its own, and the same one sent again before it was
-// confirmed goes with the same id: the server saves it once
-// (src/core/postgres/made-once.ts). With other content it is another one, and so
-// is the same content once the first is known to be saved.
+// What a person gives the wiki from one screen: on PostgreSQL, each note, file
+// or link once (unconfirmed-requests.ts).
 import type { Params } from "../../shared/rpc";
 import { call } from "./rpc";
-import { Refused } from "./rpc-errors";
 import { onPostgres } from "./served";
+import { UnconfirmedRequests } from "./unconfirmed-requests";
 
 type Adding = {
-  [M in "wikiAddFile" | "wikiAddLink" | "wikiAddNote"]: [M, Params<M>];
-}["wikiAddFile" | "wikiAddLink" | "wikiAddNote"];
+  [M in "wikiAddLink" | "wikiAddNote"]: [M, Params<M>];
+}["wikiAddLink" | "wikiAddNote"];
 
 // A file has megabytes: only its digest is held.
 const digestOf = async (text: string): Promise<string> => {
@@ -24,28 +21,30 @@ const digestOf = async (text: string): Promise<string> => {
 };
 
 export class WikiRequests {
-  private readonly unconfirmed = new Map<string, string>();
+  private readonly unconfirmed = new UnconfirmedRequests();
 
-  // Rejects as the call does.
+  // These reject as the call does.
   async add(...[method, params]: Adding): Promise<void> {
     if (!onPostgres()) {
       await call(method, params);
       return;
     }
-    const content = JSON.stringify([method, params]);
-    const sent = method === "wikiAddFile" ? await digestOf(content) : content;
-    const clientId = this.unconfirmed.get(sent) ?? crypto.randomUUID();
-    this.unconfirmed.set(sent, clientId);
-    try {
-      await call(method, { ...params, clientId });
-    } catch (error) {
-      // Saved then, and removed since: the person reads it now, and the next one they send is another. After any other
-      // no, an earlier try whose answer was lost may still be there.
-      if (error instanceof Refused && error.code === "not-found") {
-        this.unconfirmed.delete(sent);
-      }
-      throw error;
+    await this.unconfirmed.send(
+      JSON.stringify([method, params]),
+      async (clientId) => await call(method, { ...params, clientId })
+    );
+  }
+
+  // `reading`: what is in it, in base64, handed over as it is read. The same file may be answered for meanwhile.
+  async addFile(name: string, reading: Promise<string>): Promise<void> {
+    if (!onPostgres()) {
+      await call("wikiAddFile", { data: await reading, name });
+      return;
     }
-    this.unconfirmed.delete(sent);
+    const digest = async (): Promise<string> =>
+      await digestOf(JSON.stringify([name, await reading]));
+    await this.unconfirmed.send(digest(), async (clientId) => {
+      await call("wikiAddFile", { clientId, data: await reading, name });
+    });
   }
 }

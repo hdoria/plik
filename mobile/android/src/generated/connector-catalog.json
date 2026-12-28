@@ -107,7 +107,9 @@
     "category": "google",
     "fields": [],
     "id": "gmail",
-    "name": "Gmail"
+    "name": "Gmail",
+    "reads": "Emails, drafts and labels",
+    "writes": "Send, reply to and forward emails, write drafts, label and move to trash"
    },
    {
     "about": "Events, invites and free time",
@@ -116,7 +118,9 @@
     "category": "google",
     "fields": [],
     "id": "google-calendar",
-    "name": "Google Calendar"
+    "name": "Google Calendar",
+    "reads": "Calendars, events and free times",
+    "writes": "Create, change and delete events and answer invitations"
    },
    {
     "about": "Find, read and create files",
@@ -125,7 +129,9 @@
     "category": "google",
     "fields": [],
     "id": "google-drive",
-    "name": "Google Drive"
+    "name": "Google Drive",
+    "reads": "Files, their versions and who they are shared with",
+    "writes": "Create and copy files, and change, share or trash the ones the connector created or opened"
    },
    {
     "about": "Read, create and edit documents",
@@ -134,7 +140,9 @@
     "category": "google",
     "fields": [],
     "id": "google-docs",
-    "name": "Google Docs"
+    "name": "Google Docs",
+    "reads": "The text and structure of documents",
+    "writes": "Edit and delete the content of documents that already exist: text, tables, images and comments"
    },
    {
     "about": "Read, create and edit spreadsheets",
@@ -143,7 +151,9 @@
     "category": "google",
     "fields": [],
     "id": "google-sheets",
-    "name": "Google Sheets"
+    "name": "Google Sheets",
+    "reads": "The cells and structure of spreadsheets",
+    "writes": "Edit and delete the content of spreadsheets that already exist: cells, formulas, rows, columns and tabs"
    },
    {
     "about": "Issues, projects and cycles",
@@ -151,7 +161,9 @@
     "category": "dev",
     "fields": [],
     "id": "linear",
-    "name": "Linear"
+    "name": "Linear",
+    "reads": "Issues, projects, initiatives, documents and comments",
+    "writes": "Create and edit issues, projects, initiatives and comments"
    },
    {
     "about": "Errors and crashes in production",
@@ -159,7 +171,9 @@
     "category": "dev",
     "fields": [],
     "id": "sentry",
-    "name": "Sentry"
+    "name": "Sentry",
+    "reads": "Errors, logs, traces, releases and dashboards",
+    "writes": "Resolve, assign and comment on issues and manage projects and alerts, if you allow it on Sentry's page"
    },
    {
     "about": "Errors, logs, traces and product analytics",
@@ -167,7 +181,9 @@
     "category": "dev",
     "fields": [],
     "id": "logbrew",
-    "name": "LogBrew"
+    "name": "LogBrew",
+    "reads": "Issues, logs, traces, metrics, releases and analytics",
+    "writes": "Triage and archive issues, create projects and create or revoke keys"
    },
    {
     "about": "Deploys, logs and projects",
@@ -175,7 +191,9 @@
     "category": "dev",
     "fields": [],
     "id": "vercel",
-    "name": "Vercel"
+    "name": "Vercel",
+    "reads": "Projects, deployments, logs, errors, domains and charges",
+    "writes": "Change or pause projects, change deployments, domains, DNS, variables and the firewall, and buy domains"
    },
    {
     "about": "Workers, DNS and storage",
@@ -183,7 +201,9 @@
     "category": "dev",
     "fields": [],
     "id": "cloudflare",
-    "name": "Cloudflare"
+    "name": "Cloudflare",
+    "reads": "The documentation and what the API offers",
+    "writes": "Look up and change Workers, DNS, storage and whatever else you allow on Cloudflare's page"
    },
    {
     "about": "Postgres databases, branches and migrations",
@@ -191,7 +211,9 @@
     "category": "dev",
     "fields": [],
     "id": "neon",
-    "name": "Neon"
+    "name": "Neon",
+    "reads": "Projects, branches, tables, logs and spending",
+    "writes": "Run SQL and create or delete projects and branches"
    },
    {
     "about": "Postgres databases, tables, migrations and Edge Functions",
@@ -199,7 +221,9 @@
     "category": "dev",
     "fields": [],
     "id": "supabase",
-    "name": "Supabase"
+    "name": "Supabase",
+    "reads": "Projects, tables, logs, advisories and Edge Functions",
+    "writes": "Run SQL, apply migrations, deploy Edge Functions, pause projects and create projects and branches, which may be charged"
    },
    {
     "about": "Prisma Postgres databases",
@@ -207,7 +231,9 @@
     "category": "dev",
     "fields": [],
     "id": "prisma",
-    "name": "Prisma"
+    "name": "Prisma",
+    "reads": "Databases, table structure, backups, apps and logs",
+    "writes": "Run SQL, change tables and create or delete databases and apps"
    },
    {
     "about": "Sites, deploys and logs",
@@ -215,7 +241,9 @@
     "category": "dev",
     "fields": [],
     "id": "netlify",
-    "name": "Netlify"
+    "name": "Netlify",
+    "reads": "Projects, deploys, forms, variables and logs",
+    "writes": "Create and deploy projects and change variables, forms and who can open the site"
    },
    {
     "about": "Services, deploys and logs",
@@ -223,7 +251,9 @@
     "category": "dev",
     "fields": [],
     "id": "railway",
-    "name": "Railway"
+    "name": "Railway",
+    "reads": "Projects, services, metrics, databases and backups",
+    "writes": "Create projects, redeploy and change databases, passwords and backups"
    },
    {
     "about": "Bug reports with video and logs",
@@ -231,7 +261,9 @@
     "category": "dev",
     "fields": [],
     "id": "jam",
-    "name": "Jam"
+    "name": "Jam",
+    "reads": "Recordings, logs, requests, transcripts and comments",
+    "writes": "Comment on, rename, move and delete recordings and folders"
    },
    {
     "about": "Known security vulnerabilities, by package and by CVE",
@@ -239,7 +271,8 @@
     "category": "dev",
     "fields": [],
     "id": "cve-now",
-    "name": "cve.now"
+    "name": "cve.now",
+    "reads": "Vulnerabilities, advisories, breaches and affected packages"
    },
    {
     "about": "Repositories, issues and pull requests",
@@ -255,7 +288,9 @@
      }
     ],
     "id": "github",
-    "name": "GitHub"
+    "name": "GitHub",
+    "reads": "Code, commits, issues, pull requests and releases",
+    "writes": "Edit and delete files, create branches, issues and pull requests, merge, and create or delete repositories, if the token allows it"
    },
    {
     "about": "Repositories, issues and merge requests",
@@ -263,7 +298,9 @@
     "category": "dev",
     "fields": [],
     "id": "gitlab",
-    "name": "GitLab"
+    "name": "GitLab",
+    "reads": "Code, merge requests, issues, pipelines and deployments",
+    "writes": "Create projects, branches, commits and issues, merge and run pipelines"
    },
    {
     "about": "Problems, logs and metrics in production",
@@ -286,7 +323,9 @@
      }
     ],
     "id": "dynatrace",
-    "name": "Dynatrace"
+    "name": "Dynatrace",
+    "reads": "Problems, vulnerabilities, events and dashboards",
+    "writes": "Query logs and metrics, which counts toward your account's usage, and talk to Dynatrace's AI"
    },
    {
     "about": "Messages, channels, canvases and lists",
@@ -295,7 +334,9 @@
     "category": "work",
     "fields": [],
     "id": "slack",
-    "name": "Slack"
+    "name": "Slack",
+    "reads": "The messages, private conversations, files, canvases and lists you can see",
+    "writes": "Send messages as you, create channels, canvases and lists, and upload files"
    },
    {
     "about": "Pages, databases and docs",
@@ -303,7 +344,9 @@
     "category": "work",
     "fields": [],
     "id": "notion",
-    "name": "Notion"
+    "name": "Notion",
+    "reads": "Pages, databases, comments, meeting notes and calendars",
+    "writes": "Create, edit, move and trash pages and databases, and comment"
    },
    {
     "about": "Jira issues and Confluence pages",
@@ -311,7 +354,9 @@
     "category": "work",
     "fields": [],
     "id": "atlassian",
-    "name": "Jira e Confluence"
+    "name": "Jira e Confluence",
+    "reads": "Jira issues, boards and sprints, and Confluence pages",
+    "writes": "Create and edit issues, sprints, pages and comments, and change who can open a page"
    },
    {
     "about": "Boards, lists and cards",
@@ -319,7 +364,9 @@
     "category": "work",
     "fields": [],
     "id": "trello",
-    "name": "Trello"
+    "name": "Trello",
+    "reads": "Boards, lists, cards, checklists and labels",
+    "writes": "Create boards, cards and checklists, and edit, move or archive cards"
    },
    {
     "about": "Boards, items and updates",
@@ -327,7 +374,9 @@
     "category": "work",
     "fields": [],
     "id": "monday",
-    "name": "monday.com"
+    "name": "monday.com",
+    "reads": "Boards, items, docs, comments and dashboards",
+    "writes": "Create and edit boards, items, docs, automations and notifications"
    },
    {
     "about": "Tasks, docs and goals",
@@ -335,7 +384,9 @@
     "category": "work",
     "fields": [],
     "id": "clickup",
-    "name": "ClickUp"
+    "name": "ClickUp",
+    "reads": "Tasks, comments, docs, chat and time entries",
+    "writes": "Create, edit and delete tasks, comment, write docs and send messages as you"
    },
    {
     "about": "Personal tasks and projects",
@@ -343,7 +394,9 @@
     "category": "work",
     "fields": [],
     "id": "todoist",
-    "name": "Todoist"
+    "name": "Todoist",
+    "reads": "Tasks, projects, comments, reminders and productivity",
+    "writes": "Create, edit, complete and delete tasks, projects and comments"
    },
    {
     "about": "Tasks, lists and habits",
@@ -351,7 +404,9 @@
     "category": "work",
     "fields": [],
     "id": "ticktick",
-    "name": "TickTick"
+    "name": "TickTick",
+    "reads": "Tasks, lists, habits, focus and calendars linked to the account",
+    "writes": "Create, edit and delete tasks, lists, comments and habits"
    },
    {
     "about": "Notes from your meetings",
@@ -359,7 +414,9 @@
     "category": "work",
     "fields": [],
     "id": "granola",
-    "name": "Granola"
+    "name": "Granola",
+    "reads": "Notes, summaries, attendees and transcripts of your meetings",
+    "writes": "Edit titles, notes and summaries, organize in folders and share"
    },
    {
     "about": "Product analytics, flags and errors",
@@ -367,7 +424,9 @@
     "category": "business",
     "fields": [],
     "id": "posthog",
-    "name": "PostHog"
+    "name": "PostHog",
+    "reads": "Analytics, people, session replays, errors, flags and experiments",
+    "writes": "Query with SQL and change flags, experiments, dashboards, people and access rules"
    },
    {
     "about": "Payments, customers and subscriptions",
@@ -375,7 +434,9 @@
     "category": "business",
     "fields": [],
     "id": "stripe",
-    "name": "Stripe"
+    "name": "Stripe",
+    "reads": "Customers, payments, invoices, subscriptions, balance and disputes",
+    "writes": "Create payment links, invoices and subscriptions, cancel subscriptions, refund and send money to others"
    },
    {
     "about": "App subscriptions",
@@ -383,7 +444,9 @@
     "category": "business",
     "fields": [],
     "id": "revenuecat",
-    "name": "RevenueCat"
+    "name": "RevenueCat",
+    "reads": "Apps, products, customers, subscriptions and revenue",
+    "writes": "Change products, also in the app stores, change offerings, publish paywalls, give customers access and permanently delete customers"
    },
    {
     "about": "Payments and invoices",
@@ -391,7 +454,9 @@
     "category": "business",
     "fields": [],
     "id": "paypal",
-    "name": "PayPal"
+    "name": "PayPal",
+    "reads": "Transactions, invoices, orders, subscriptions and disputes",
+    "writes": "Create, send and delete invoices, create and cancel subscriptions, process payments, refund and accept disputes"
    },
    {
     "about": "Sales, payments and inventory",
@@ -399,7 +464,9 @@
     "category": "business",
     "fields": [],
     "id": "square",
-    "name": "Square"
+    "name": "Square",
+    "reads": "What the API offers, without the store's data",
+    "writes": "Look up and change customers, orders, catalog, inventory and invoices, charge, refund and delete, on real data"
    },
    {
     "about": "Support conversations and customers",
@@ -407,7 +474,9 @@
     "category": "business",
     "fields": [],
     "id": "intercom",
-    "name": "Intercom"
+    "name": "Intercom",
+    "reads": "Conversations, tickets, contacts, companies and help articles",
+    "writes": "Leave internal notes, assign and close conversations, publish help articles and change Fin's configuration"
    },
    {
     "about": "Bases and tables",
@@ -415,7 +484,9 @@
     "category": "business",
     "fields": [],
     "id": "airtable",
-    "name": "Airtable"
+    "name": "Airtable",
+    "reads": "Bases, tables, records, interfaces and automations",
+    "writes": "Create, edit and delete records, tables, fields and interfaces"
    },
    {
     "about": "Queries and Cortex agents",
@@ -457,7 +528,9 @@
      }
     ],
     "id": "snowflake",
-    "name": "Snowflake"
+    "name": "Snowflake",
+    "reads": "The Cortex searches your server offers",
+    "writes": "Run SQL and whatever else the Snowflake administrator allows on that server"
    },
    {
     "about": "Questions, dashboards and queries",
@@ -473,7 +546,9 @@
      }
     ],
     "id": "metabase",
-    "name": "Metabase"
+    "name": "Metabase",
+    "reads": "Databases, tables, questions, dashboards and collections",
+    "writes": "Run SQL and saved questions, create and edit questions and dashboards, and schedule sends by email or Slack"
    },
    {
     "about": "Actions across thousands of apps",
@@ -481,7 +556,9 @@
     "category": "business",
     "fields": [],
     "id": "zapier",
-    "name": "Zapier"
+    "name": "Zapier",
+    "reads": "The apps and actions turned on in your Zapier",
+    "writes": "Run those actions: search, send messages and create or change records in the apps"
    },
    {
     "about": "Your data goes through Composio · hundreds of apps with nothing to set up",
@@ -490,7 +567,9 @@
     "fields": [],
     "id": "composio",
     "name": "Composio",
-    "warning": "Through Composio, your data goes through its servers: emails, spreadsheets and whatever else the agents reach. The access to your accounts (Google, Notion…) is kept by Composio, not on your computer. PopOS doesn't control what it keeps or for how long. If you'd rather nothing go through a third party, use the direct connectors."
+    "reads": "The available apps and what each one offers",
+    "warning": "Through Composio, your data goes through its servers: emails, spreadsheets and whatever else the agents reach. The access to your accounts (Google, Notion…) is kept by Composio, not on your computer. PopOS doesn't control what it keeps or for how long. If you'd rather nothing go through a third party, use the direct connectors.",
+    "writes": "Look up, send, change and delete in the apps you link, and run code on their server"
    },
    {
     "about": "Designs, templates and exports",
@@ -498,7 +577,9 @@
     "category": "design",
     "fields": [],
     "id": "canva",
-    "name": "Canva"
+    "name": "Canva",
+    "reads": "Designs, pages, comments, folders and brand kits",
+    "writes": "Create, edit and resize designs, upload files and comment"
    },
    {
     "about": "Sites, pages and CMS",
@@ -506,7 +587,9 @@
     "category": "design",
     "fields": [],
     "id": "webflow",
-    "name": "Webflow"
+    "name": "Webflow",
+    "reads": "Pages, styles, CMS, forms and their submissions",
+    "writes": "Edit pages, CMS, code and SEO, publish and delete content"
    },
    {
     "about": "Files, frames, components and variables",
@@ -515,7 +598,9 @@
     "fields": [],
     "id": "figma",
     "name": "Figma",
-    "note": "Figma signs in only the apps it approved. If it turns this one away, use the Client ID and Client Secret of an app of yours that Figma approved."
+    "note": "Figma signs in only the apps it approved. If it turns this one away, use the Client ID and Client Secret of an app of yours that Figma approved.",
+    "reads": "Designs, components, variables, libraries and comments",
+    "writes": "Create files, edit or delete what is on the canvas and resolve comments"
    },
    {
     "about": "Sites and stores",
@@ -523,7 +608,9 @@
     "category": "design",
     "fields": [],
     "id": "wix",
-    "name": "Wix"
+    "name": "Wix",
+    "reads": "The list of your sites and Wix's documentation",
+    "writes": "Look up business data, create and publish sites, and change products, bookings, posts and contacts"
    },
    {
     "about": "Up-to-date library docs",
@@ -531,7 +618,8 @@
     "category": "research",
     "fields": [],
     "id": "context7",
-    "name": "Context7"
+    "name": "Context7",
+    "reads": "Public documentation and code examples"
    },
    {
     "about": "Models, datasets and Spaces",
@@ -539,7 +627,8 @@
     "category": "research",
     "fields": [],
     "id": "huggingface",
-    "name": "Hugging Face"
+    "name": "Hugging Face",
+    "reads": "Public models, datasets, Spaces and documentation"
    },
    {
     "about": "Web search",
@@ -547,7 +636,8 @@
     "category": "research",
     "fields": [],
     "id": "exa",
-    "name": "Exa"
+    "name": "Exa",
+    "reads": "Search results and the content of public pages"
    },
    {
     "about": "TikTok, YouTube and Reddit data and research endpoints",
@@ -556,7 +646,9 @@
     "fields": [],
     "id": "monid",
     "name": "Monid",
-    "warning": "Monid is a paid gateway: queries go through its servers and some cost money from your prepaid Monid wallet. Prices appear before each run."
+    "reads": "The data endpoints it offers and what each one costs",
+    "warning": "Monid is a paid gateway: queries go through its servers and some cost money from your prepaid Monid wallet. Prices appear before each run.",
+    "writes": "Run queries on public data, some charged to your Monid wallet"
    },
    {
     "about": "Web search and pages as Markdown",
@@ -564,7 +656,8 @@
     "category": "research",
     "fields": [],
     "id": "keenable",
-    "name": "Keenable"
+    "name": "Keenable",
+    "reads": "Search results and the content of public pages"
    },
    {
     "about": "Wallet and crypto",
@@ -572,7 +665,9 @@
     "category": "finance",
     "fields": [],
     "id": "coinbase",
-    "name": "Coinbase"
+    "name": "Coinbase",
+    "reads": "Balances, positions, orders, fees and prices",
+    "writes": "Buy and sell, futures included, cancel orders, convert and pay, with real money"
    },
    {
     "about": "Stocks and investments",
@@ -580,7 +675,9 @@
     "category": "finance",
     "fields": [],
     "id": "robinhood",
-    "name": "Robinhood"
+    "name": "Robinhood",
+    "reads": "Accounts, balances, positions, orders and market data",
+    "writes": "Place and cancel buy and sell orders, with real money"
    },
    {
     "about": "Aave protocol data",
@@ -588,7 +685,9 @@
     "category": "finance",
     "fields": [],
     "id": "aave",
-    "name": "Aave"
+    "name": "Aave",
+    "reads": "Markets, rates, votes and any wallet's positions, and prepare transactions for you to sign",
+    "writes": "Submit and cancel orders you already signed in your wallet"
    },
    {
     "about": "Accounts, cards and spending from your Brazilian banks, through Open Finance",
@@ -596,7 +695,9 @@
     "category": "finance",
     "fields": [],
     "id": "mofi",
-    "name": "Mofi"
+    "name": "Mofi",
+    "reads": "Accounts, cards, transactions, statements and spending",
+    "writes": "Change a transaction's category and ask the banks for an update"
    }
   ]
  },
@@ -708,7 +809,9 @@
     "category": "google",
     "fields": [],
     "id": "gmail",
-    "name": "Gmail"
+    "name": "Gmail",
+    "reads": "E-mails, rascunhos e marcadores",
+    "writes": "Enviar, responder e encaminhar e-mails, criar rascunhos, aplicar marcadores e mandar para a lixeira"
    },
    {
     "about": "Eventos, convites e horários livres",
@@ -717,7 +820,9 @@
     "category": "google",
     "fields": [],
     "id": "google-calendar",
-    "name": "Google Calendar"
+    "name": "Google Calendar",
+    "reads": "Agendas, eventos e horários livres",
+    "writes": "Criar, mudar e apagar eventos e responder a convites"
    },
    {
     "about": "Buscar, ler e criar arquivos",
@@ -726,7 +831,9 @@
     "category": "google",
     "fields": [],
     "id": "google-drive",
-    "name": "Google Drive"
+    "name": "Google Drive",
+    "reads": "Arquivos, versões e com quem estão compartilhados",
+    "writes": "Criar e copiar arquivos, e mudar, compartilhar ou mandar para a lixeira os que o conector criou ou abriu"
    },
    {
     "about": "Ler, criar e editar documentos",
@@ -735,7 +842,9 @@
     "category": "google",
     "fields": [],
     "id": "google-docs",
-    "name": "Google Docs"
+    "name": "Google Docs",
+    "reads": "O texto e a estrutura dos documentos",
+    "writes": "Editar e apagar o conteúdo de documentos que já existem: texto, tabelas, imagens e comentários"
    },
    {
     "about": "Ler, criar e editar planilhas",
@@ -744,7 +853,9 @@
     "category": "google",
     "fields": [],
     "id": "google-sheets",
-    "name": "Google Sheets"
+    "name": "Google Sheets",
+    "reads": "As células e a estrutura das planilhas",
+    "writes": "Editar e apagar o conteúdo de planilhas que já existem: células, fórmulas, linhas, colunas e abas"
    },
    {
     "about": "Issues, projetos e ciclos",
@@ -752,7 +863,9 @@
     "category": "dev",
     "fields": [],
     "id": "linear",
-    "name": "Linear"
+    "name": "Linear",
+    "reads": "Issues, projetos, iniciativas, documentos e comentários",
+    "writes": "Criar e editar issues, projetos, iniciativas e comentários"
    },
    {
     "about": "Erros e falhas em produção",
@@ -760,7 +873,9 @@
     "category": "dev",
     "fields": [],
     "id": "sentry",
-    "name": "Sentry"
+    "name": "Sentry",
+    "reads": "Erros, logs, traces, versões e painéis",
+    "writes": "Resolver, atribuir e comentar issues e cuidar de projetos e alertas, se você liberar isso na página do Sentry"
    },
    {
     "about": "Erros, logs, traces e analytics de produto",
@@ -768,7 +883,9 @@
     "category": "dev",
     "fields": [],
     "id": "logbrew",
-    "name": "LogBrew"
+    "name": "LogBrew",
+    "reads": "Issues, logs, traces, métricas, versões e analytics",
+    "writes": "Triar e arquivar issues, criar projetos e criar ou revogar chaves"
    },
    {
     "about": "Deploys, logs e projetos",
@@ -776,7 +893,9 @@
     "category": "dev",
     "fields": [],
     "id": "vercel",
-    "name": "Vercel"
+    "name": "Vercel",
+    "reads": "Projetos, deploys, logs, erros, domínios e cobranças",
+    "writes": "Mudar ou pausar projetos, mudar deploys, domínios, DNS, variáveis e firewall, e comprar domínios"
    },
    {
     "about": "Workers, DNS e armazenamento",
@@ -784,7 +903,9 @@
     "category": "dev",
     "fields": [],
     "id": "cloudflare",
-    "name": "Cloudflare"
+    "name": "Cloudflare",
+    "reads": "A documentação e o que a API oferece",
+    "writes": "Consultar e mudar Workers, DNS, armazenamento e o que mais você liberar na página da Cloudflare"
    },
    {
     "about": "Bancos Postgres, branches e migrações",
@@ -792,7 +913,9 @@
     "category": "dev",
     "fields": [],
     "id": "neon",
-    "name": "Neon"
+    "name": "Neon",
+    "reads": "Projetos, branches, tabelas, logs e gastos",
+    "writes": "Rodar SQL e criar ou apagar projetos e branches"
    },
    {
     "about": "Bancos Postgres, tabelas, migrações e Edge Functions",
@@ -800,7 +923,9 @@
     "category": "dev",
     "fields": [],
     "id": "supabase",
-    "name": "Supabase"
+    "name": "Supabase",
+    "reads": "Projetos, tabelas, logs, alertas e Edge Functions",
+    "writes": "Rodar SQL, aplicar migrações, publicar Edge Functions, pausar projetos e criar projetos e branches, que podem ser cobrados"
    },
    {
     "about": "Bancos Prisma Postgres",
@@ -808,7 +933,9 @@
     "category": "dev",
     "fields": [],
     "id": "prisma",
-    "name": "Prisma"
+    "name": "Prisma",
+    "reads": "Bancos, estrutura das tabelas, backups, aplicativos e logs",
+    "writes": "Rodar SQL, mudar tabelas e criar ou apagar bancos e aplicativos"
    },
    {
     "about": "Sites, deploys e logs",
@@ -816,7 +943,9 @@
     "category": "dev",
     "fields": [],
     "id": "netlify",
-    "name": "Netlify"
+    "name": "Netlify",
+    "reads": "Projetos, deploys, formulários, variáveis e logs",
+    "writes": "Criar e publicar projetos e mudar variáveis, formulários e quem acessa o site"
    },
    {
     "about": "Serviços, deploys e logs",
@@ -824,7 +953,9 @@
     "category": "dev",
     "fields": [],
     "id": "railway",
-    "name": "Railway"
+    "name": "Railway",
+    "reads": "Projetos, serviços, métricas, bancos e backups",
+    "writes": "Criar projetos, refazer deploys e mudar bancos, senhas e backups"
    },
    {
     "about": "Relatos de bug com vídeo e logs",
@@ -832,7 +963,9 @@
     "category": "dev",
     "fields": [],
     "id": "jam",
-    "name": "Jam"
+    "name": "Jam",
+    "reads": "Gravações, logs, requisições, transcrições e comentários",
+    "writes": "Comentar, renomear, mover e apagar gravações e pastas"
    },
    {
     "about": "Falhas de segurança conhecidas, por pacote e por CVE",
@@ -840,7 +973,8 @@
     "category": "dev",
     "fields": [],
     "id": "cve-now",
-    "name": "cve.now"
+    "name": "cve.now",
+    "reads": "Falhas de segurança, alertas, vazamentos e pacotes afetados"
    },
    {
     "about": "Repositórios, issues e pull requests",
@@ -856,7 +990,9 @@
      }
     ],
     "id": "github",
-    "name": "GitHub"
+    "name": "GitHub",
+    "reads": "Código, commits, issues, pull requests e versões",
+    "writes": "Editar e apagar arquivos, criar branches, issues e pull requests, fazer merge e criar ou apagar repositórios, se o token permitir"
    },
    {
     "about": "Repositórios, issues e merge requests",
@@ -864,7 +1000,9 @@
     "category": "dev",
     "fields": [],
     "id": "gitlab",
-    "name": "GitLab"
+    "name": "GitLab",
+    "reads": "Código, merge requests, issues, pipelines e deploys",
+    "writes": "Criar projetos, branches, commits e issues, fazer merge e rodar pipelines"
    },
    {
     "about": "Problemas, logs e métricas em produção",
@@ -887,7 +1025,9 @@
      }
     ],
     "id": "dynatrace",
-    "name": "Dynatrace"
+    "name": "Dynatrace",
+    "reads": "Problemas, vulnerabilidades, eventos e painéis",
+    "writes": "Consultar logs e métricas, o que conta no uso da sua conta, e conversar com a IA do Dynatrace"
    },
    {
     "about": "Mensagens, canais, canvases e listas",
@@ -896,7 +1036,9 @@
     "category": "work",
     "fields": [],
     "id": "slack",
-    "name": "Slack"
+    "name": "Slack",
+    "reads": "Mensagens, conversas privadas, arquivos, canvases e listas que você vê",
+    "writes": "Enviar mensagens em seu nome, criar canais, canvases e listas e subir arquivos"
    },
    {
     "about": "Páginas, bancos e documentos",
@@ -904,7 +1046,9 @@
     "category": "work",
     "fields": [],
     "id": "notion",
-    "name": "Notion"
+    "name": "Notion",
+    "reads": "Páginas, bancos, comentários, notas de reunião e agendas",
+    "writes": "Criar, editar, mover e mandar para a lixeira páginas e bancos, e comentar"
    },
    {
     "about": "Issues do Jira e páginas do Confluence",
@@ -912,7 +1056,9 @@
     "category": "work",
     "fields": [],
     "id": "atlassian",
-    "name": "Jira e Confluence"
+    "name": "Jira e Confluence",
+    "reads": "Issues, quadros e sprints do Jira e páginas do Confluence",
+    "writes": "Criar e editar issues, sprints, páginas e comentários e mudar quem acessa uma página"
    },
    {
     "about": "Quadros, listas e cartões",
@@ -920,7 +1066,9 @@
     "category": "work",
     "fields": [],
     "id": "trello",
-    "name": "Trello"
+    "name": "Trello",
+    "reads": "Quadros, listas, cartões, checklists e etiquetas",
+    "writes": "Criar quadros, cartões e checklists e editar, mover ou arquivar cartões"
    },
    {
     "about": "Quadros, itens e atualizações",
@@ -928,7 +1076,9 @@
     "category": "work",
     "fields": [],
     "id": "monday",
-    "name": "monday.com"
+    "name": "monday.com",
+    "reads": "Quadros, itens, documentos, comentários e painéis",
+    "writes": "Criar e editar quadros, itens, documentos, automações e avisos"
    },
    {
     "about": "Tarefas, docs e metas",
@@ -936,7 +1086,9 @@
     "category": "work",
     "fields": [],
     "id": "clickup",
-    "name": "ClickUp"
+    "name": "ClickUp",
+    "reads": "Tarefas, comentários, docs, chat e tempo registrado",
+    "writes": "Criar, editar e apagar tarefas, comentar, escrever docs e enviar mensagens em seu nome"
    },
    {
     "about": "Tarefas e projetos pessoais",
@@ -944,7 +1096,9 @@
     "category": "work",
     "fields": [],
     "id": "todoist",
-    "name": "Todoist"
+    "name": "Todoist",
+    "reads": "Tarefas, projetos, comentários, lembretes e produtividade",
+    "writes": "Criar, editar, concluir e apagar tarefas, projetos e comentários"
    },
    {
     "about": "Tarefas, listas e hábitos",
@@ -952,7 +1106,9 @@
     "category": "work",
     "fields": [],
     "id": "ticktick",
-    "name": "TickTick"
+    "name": "TickTick",
+    "reads": "Tarefas, listas, hábitos, foco e agendas ligadas à conta",
+    "writes": "Criar, editar e apagar tarefas, listas, comentários e hábitos"
    },
    {
     "about": "Notas das suas reuniões",
@@ -960,7 +1116,9 @@
     "category": "work",
     "fields": [],
     "id": "granola",
-    "name": "Granola"
+    "name": "Granola",
+    "reads": "Notas, resumos, participantes e transcrições das suas reuniões",
+    "writes": "Editar títulos, notas e resumos, organizar em pastas e compartilhar"
    },
    {
     "about": "Análise de produto, flags e erros",
@@ -968,7 +1126,9 @@
     "category": "business",
     "fields": [],
     "id": "posthog",
-    "name": "PostHog"
+    "name": "PostHog",
+    "reads": "Análises, pessoas, gravações de sessão, erros, flags e experimentos",
+    "writes": "Consultar com SQL e mudar flags, experimentos, painéis, pessoas e regras de acesso"
    },
    {
     "about": "Pagamentos, clientes e assinaturas",
@@ -976,7 +1136,9 @@
     "category": "business",
     "fields": [],
     "id": "stripe",
-    "name": "Stripe"
+    "name": "Stripe",
+    "reads": "Clientes, pagamentos, faturas, assinaturas, saldo e disputas",
+    "writes": "Criar links de pagamento, faturas e assinaturas, cancelar assinaturas, reembolsar e enviar dinheiro a terceiros"
    },
    {
     "about": "Assinaturas de apps",
@@ -984,7 +1146,9 @@
     "category": "business",
     "fields": [],
     "id": "revenuecat",
-    "name": "RevenueCat"
+    "name": "RevenueCat",
+    "reads": "Aplicativos, produtos, clientes, assinaturas e receita",
+    "writes": "Mudar produtos, também nas lojas, mudar ofertas, publicar paywalls, dar acesso a clientes e apagar clientes de vez"
    },
    {
     "about": "Pagamentos e faturas",
@@ -992,7 +1156,9 @@
     "category": "business",
     "fields": [],
     "id": "paypal",
-    "name": "PayPal"
+    "name": "PayPal",
+    "reads": "Transações, faturas, pedidos, assinaturas e disputas",
+    "writes": "Criar, enviar e apagar faturas, criar e cancelar assinaturas, processar pagamentos, reembolsar e aceitar disputas"
    },
    {
     "about": "Vendas, pagamentos e estoque",
@@ -1000,7 +1166,9 @@
     "category": "business",
     "fields": [],
     "id": "square",
-    "name": "Square"
+    "name": "Square",
+    "reads": "O que a API oferece, sem os dados da loja",
+    "writes": "Consultar e mudar clientes, pedidos, catálogo, estoque e faturas, cobrar, reembolsar e apagar, em dados reais"
    },
    {
     "about": "Conversas de suporte e clientes",
@@ -1008,7 +1176,9 @@
     "category": "business",
     "fields": [],
     "id": "intercom",
-    "name": "Intercom"
+    "name": "Intercom",
+    "reads": "Conversas, tickets, contatos, empresas e artigos de ajuda",
+    "writes": "Deixar notas internas, atribuir e fechar conversas, publicar artigos de ajuda e mudar a configuração do Fin"
    },
    {
     "about": "Bases e tabelas",
@@ -1016,7 +1186,9 @@
     "category": "business",
     "fields": [],
     "id": "airtable",
-    "name": "Airtable"
+    "name": "Airtable",
+    "reads": "Bases, tabelas, registros, interfaces e automações",
+    "writes": "Criar, editar e apagar registros, tabelas, campos e interfaces"
    },
    {
     "about": "Consultas e agentes do Cortex",
@@ -1058,7 +1230,9 @@
      }
     ],
     "id": "snowflake",
-    "name": "Snowflake"
+    "name": "Snowflake",
+    "reads": "As buscas do Cortex que o seu servidor oferece",
+    "writes": "Rodar SQL e o que mais o administrador do Snowflake liberar nesse servidor"
    },
    {
     "about": "Perguntas, dashboards e consultas",
@@ -1074,7 +1248,9 @@
      }
     ],
     "id": "metabase",
-    "name": "Metabase"
+    "name": "Metabase",
+    "reads": "Bancos, tabelas, perguntas, dashboards e coleções",
+    "writes": "Rodar SQL e perguntas salvas, criar e editar perguntas e dashboards e programar envios por e-mail ou Slack"
    },
    {
     "about": "Ações em milhares de apps",
@@ -1082,7 +1258,9 @@
     "category": "business",
     "fields": [],
     "id": "zapier",
-    "name": "Zapier"
+    "name": "Zapier",
+    "reads": "Os aplicativos e as ações ligados no seu Zapier",
+    "writes": "Rodar essas ações: buscar, enviar mensagens e criar ou mudar registros nos aplicativos"
    },
    {
     "about": "Seus dados passam pela Composio · centenas de apps sem configurar nada",
@@ -1091,7 +1269,9 @@
     "fields": [],
     "id": "composio",
     "name": "Composio",
-    "warning": "Pela Composio, seus dados passam pelos servidores dela: e-mails, planilhas e o que mais os agentes acessarem. O acesso às suas contas (Google, Notion…) fica guardado com a Composio, não no seu computador. O PopOS não controla o que ela guarda nem por quanto tempo. Se preferir que nada passe por terceiros, use os conectores diretos."
+    "reads": "Os aplicativos disponíveis e o que cada um oferece",
+    "warning": "Pela Composio, seus dados passam pelos servidores dela: e-mails, planilhas e o que mais os agentes acessarem. O acesso às suas contas (Google, Notion…) fica guardado com a Composio, não no seu computador. O PopOS não controla o que ela guarda nem por quanto tempo. Se preferir que nada passe por terceiros, use os conectores diretos.",
+    "writes": "Consultar, enviar, mudar e apagar nos aplicativos que você ligar, e rodar código no servidor deles"
    },
    {
     "about": "Designs, modelos e exportações",
@@ -1099,7 +1279,9 @@
     "category": "design",
     "fields": [],
     "id": "canva",
-    "name": "Canva"
+    "name": "Canva",
+    "reads": "Designs, páginas, comentários, pastas e kits de marca",
+    "writes": "Criar, editar e redimensionar designs, subir arquivos e comentar"
    },
    {
     "about": "Sites, páginas e CMS",
@@ -1107,7 +1289,9 @@
     "category": "design",
     "fields": [],
     "id": "webflow",
-    "name": "Webflow"
+    "name": "Webflow",
+    "reads": "Páginas, estilos, CMS, formulários e as respostas deles",
+    "writes": "Editar páginas, CMS, código e SEO, publicar e apagar conteúdo"
    },
    {
     "about": "Arquivos, telas, componentes e variáveis",
@@ -1116,7 +1300,9 @@
     "fields": [],
     "id": "figma",
     "name": "Figma",
-    "note": "O Figma só aceita aplicativos aprovados por ele. Se ele recusar este, use o Client ID e o Client Secret de um aplicativo seu que o Figma aprovou."
+    "note": "O Figma só aceita aplicativos aprovados por ele. Se ele recusar este, use o Client ID e o Client Secret de um aplicativo seu que o Figma aprovou.",
+    "reads": "Telas, componentes, variáveis, bibliotecas e comentários",
+    "writes": "Criar arquivos, editar ou apagar o que está nas telas e resolver comentários"
    },
    {
     "about": "Sites e lojas",
@@ -1124,7 +1310,9 @@
     "category": "design",
     "fields": [],
     "id": "wix",
-    "name": "Wix"
+    "name": "Wix",
+    "reads": "A lista dos seus sites e a documentação do Wix",
+    "writes": "Consultar os dados do negócio, criar e publicar sites e mudar produtos, reservas, posts e contatos"
    },
    {
     "about": "Documentação atual de bibliotecas",
@@ -1132,7 +1320,8 @@
     "category": "research",
     "fields": [],
     "id": "context7",
-    "name": "Context7"
+    "name": "Context7",
+    "reads": "Documentação e exemplos de código públicos"
    },
    {
     "about": "Modelos, datasets e Spaces",
@@ -1140,7 +1329,8 @@
     "category": "research",
     "fields": [],
     "id": "huggingface",
-    "name": "Hugging Face"
+    "name": "Hugging Face",
+    "reads": "Modelos, datasets, Spaces e documentação públicos"
    },
    {
     "about": "Busca na web",
@@ -1148,7 +1338,8 @@
     "category": "research",
     "fields": [],
     "id": "exa",
-    "name": "Exa"
+    "name": "Exa",
+    "reads": "Resultados de busca e o conteúdo de páginas públicas"
    },
    {
     "about": "Dados e endpoints de pesquisa do TikTok, YouTube e Reddit",
@@ -1157,7 +1348,9 @@
     "fields": [],
     "id": "monid",
     "name": "Monid",
-    "warning": "O Monid é um gateway pago: as consultas passam pelos servidores dele e algumas custam dinheiro da sua carteira pré-paga no Monid. Os preços aparecem antes de cada execução."
+    "reads": "Os endpoints de dados que ele oferece e quanto custa cada um",
+    "warning": "O Monid é um gateway pago: as consultas passam pelos servidores dele e algumas custam dinheiro da sua carteira pré-paga no Monid. Os preços aparecem antes de cada execução.",
+    "writes": "Rodar consultas em dados públicos, algumas cobradas da sua carteira no Monid"
    },
    {
     "about": "Busca na web e páginas em Markdown",
@@ -1165,7 +1358,8 @@
     "category": "research",
     "fields": [],
     "id": "keenable",
-    "name": "Keenable"
+    "name": "Keenable",
+    "reads": "Resultados de busca e o conteúdo de páginas públicas"
    },
    {
     "about": "Carteira e cripto",
@@ -1173,7 +1367,9 @@
     "category": "finance",
     "fields": [],
     "id": "coinbase",
-    "name": "Coinbase"
+    "name": "Coinbase",
+    "reads": "Saldos, posições, ordens, taxas e preços",
+    "writes": "Comprar e vender, inclusive futuros, cancelar ordens, converter e pagar, com dinheiro de verdade"
    },
    {
     "about": "Ações e investimentos",
@@ -1181,7 +1377,9 @@
     "category": "finance",
     "fields": [],
     "id": "robinhood",
-    "name": "Robinhood"
+    "name": "Robinhood",
+    "reads": "Contas, saldos, posições, ordens e dados do mercado",
+    "writes": "Enviar e cancelar ordens de compra e venda, com dinheiro de verdade"
    },
    {
     "about": "Dados do protocolo Aave",
@@ -1189,7 +1387,9 @@
     "category": "finance",
     "fields": [],
     "id": "aave",
-    "name": "Aave"
+    "name": "Aave",
+    "reads": "Mercados, taxas, votações e as posições de qualquer carteira, e preparar transações para você assinar",
+    "writes": "Enviar e cancelar ordens que você já assinou na sua carteira"
    },
    {
     "about": "Contas, cartões e gastos dos seus bancos, pelo Open Finance",
@@ -1197,7 +1397,9 @@
     "category": "finance",
     "fields": [],
     "id": "mofi",
-    "name": "Mofi"
+    "name": "Mofi",
+    "reads": "Contas, cartões, lançamentos, faturas e gastos",
+    "writes": "Mudar a categoria de um lançamento e pedir a atualização dos bancos"
    }
   ]
  }

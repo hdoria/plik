@@ -307,7 +307,9 @@ export interface Api {
   miniAppCall(p: { appId: string; name: string; args: Record<string, unknown>; confirmed?: boolean }): Promise<MiniAppCallResult> // a mini-app's call; one that writes only once confirmed in the window
   miniAppData(p: { appId: string; op: MiniAppDataOp }): Promise<MiniAppCallResult> // what a mini-app keeps of its own: its records and its summary line
   pinMiniApp(p: { id: string; pinned: boolean }): void // in my sidebar, or out of it
-  addMemory(p: { scope: MemoryScope; text: string }): void
+  // clientId: on PostgreSQL, the page's own id for this one, as in wikiAddNote. Asked again with the same id and the same
+  // words, it makes no other memory, and the page has the first one again, as it is now.
+  addMemory(p: { scope: MemoryScope; text: string; clientId?: string }): void
   editMemory(p: { id: string; text: string }): void
   confirmMemory(p: { id: string }): void // "still valid"
   decideMemory(p: { id: string; accept: boolean }): void // a pending one
@@ -448,7 +450,8 @@ export interface Api {
   wikiSources(): WikiSource[]
   wikiSource(p: { id: string }): (WikiSource & { text: string }) | null
   wikiRemoveSource(p: { id: string }): void // admins: a source gone for good (its text and file; the pages stay)
-  wikiKeepMessage(p: { messageId: string }): Promise<number> // how many changes it made; throws when no model is ready
+  // How many changes it made; throws when no model is ready. clientId: as in wikiAddNote, on PostgreSQL.
+  wikiKeepMessage(p: { messageId: string; clientId?: string }): Promise<number>
   wikiRedoChange(p: { id: string }): Promise<number> // a conflict, made again on the newer page
   // Sources brought on purpose: the text is taken now, the curator reads it next (status on the source).
   // clientId: on PostgreSQL, the page's own id for this one, as in sendMessage. Asked again with the same id and the same

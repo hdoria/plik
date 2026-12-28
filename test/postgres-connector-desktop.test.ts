@@ -118,7 +118,12 @@ describe.skipIf(!ready)("a service connected from the desktop app", () => {
         const asks = Number(Reflect.get(globalThis, "asks") ?? 0) + 1;
         const asked = JSON.stringify(args.at(-1));
         Object.assign(globalThis, { asked, asks });
-        return await Promise.resolve({ checkboxChecked: false, response: 0 });
+        // Too soon after the question came up, no yes counts.
+        // oxlint-disable-next-line promise/avoid-new -- a short wait
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1000);
+        });
+        return { checkboxChecked: false, response: 0 };
       };
       shell.openExternal = async (url: string) => {
         await Promise.resolve();

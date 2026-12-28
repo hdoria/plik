@@ -119,7 +119,14 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
         Object.assign(dialog, {
           showMessageBox: async (...args: { message: string }[]) => {
             asked.push(args.at(-1)?.message ?? "");
-            return await Promise.resolve({ response: says.person ? 0 : 1 });
+            if (says.person) {
+              // Too soon after the question came up, no yes counts.
+              // oxlint-disable-next-line promise/avoid-new -- a short wait
+              await new Promise((resolve) => {
+                globalThis.setTimeout(resolve, 1000);
+              });
+            }
+            return { response: says.person ? 0 : 1 };
           },
         });
         Object.assign(systemPreferences, {

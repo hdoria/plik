@@ -106,7 +106,7 @@ struct MemoryEditor: View {
         error = nil
         do {
             if let m = memory { try await store.request("editMemory", ["id": .string(m.id), "text": .string(text)]) }
-            else { try await store.request("addMemory", ["scope": .string("me"), "text": .string(text)]) }
+            else { try await store.memoryDesk.add(text) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
         } catch { self.error = error.localizedDescription }

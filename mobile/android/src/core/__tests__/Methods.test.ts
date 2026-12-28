@@ -41,7 +41,7 @@ const PASSED_ON: Record<string, string[]> = {
     'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)', 'Store.swift: act(method)',
     'Store.swift: call(message)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: perform(call.method)',
     'Store.swift: request(call.method)', 'Store.swift: request(call.method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
-    'Store.swift: request(method)', 'WikiDesk.swift: request(call)', 'WikiSourceDesk.swift: request(call)',
+    'Store.swift: request(method)', 'Unconfirmed.swift: request(call)', 'WikiDesk.swift: request(call)',
   ],
   Android: [
     'Store.ts: act(method)', 'Store.ts: call(method)', 'Store.ts: call(method)', 'Store.ts: request(method)', 'Store.ts: request(method)',
@@ -396,6 +396,22 @@ it("on the iPhone a service's page opens from the tap's answer and from its butt
   const sheet = readFileSync(join(mobile, 'ios/Tucano/ServiceSheet.swift'), 'utf8')
   const times = (what: RegExp): number => sheet.match(what)?.length ?? 0
   expect([times(/\bshow\(/g), times(/\.shared\.open\(/g), times(/\bopenURL\(/g), times(/\bdismiss\(\)/g)]).toEqual([3, 1, 1, 1])
+})
+
+/** How the iPhone says what agents can do in a service. Android's is run (ServiceSheet.test.ts). */
+const ABILITIES: Record<string, RegExp> = {
+  'the core says when, and it comes before what is asked': /\n {12}if let can = target\.abilities \{ Abilities\(can: can\) \}\n {12}Group \{\n/,
+  'and before where one signs in': /Abilities\(can: can\)[\s\S]*if target\.atItsPage\(service\.typed\)/,
+  'a line for reading, and one for changes only where there are any':
+    /\n {12}level\(Text\("Leitura"\), can\.reads\)\n {12}if let writes = can\.writes \{ level\(Text\("Escrita"\), writes, Text\("Cada mudança espera a aprovação de quem fez o pedido\."\)\) \}\n/,
+  'its title, and that no agent has access yet':
+    /header: \{ Text\("O que os agentes poderão fazer"\) \} footer: \{ Text\("Nenhum agente tem acesso até você escolher quais, depois de conectar\. A lista exata de ferramentas também aparece ali\."\) \}/,
+  'VoiceOver reads each line as a whole, and none is cut nor held to a height':
+    /func level\((?:(?!\n {4}\}\n|lineLimit|\.lines\(|\.frame\()[\s\S])*\n {8}\}\n {8}\.accessibilityElement\(children: \.combine\)\n {4}\}\n/,
+}
+
+it.each(Object.entries(ABILITIES))('what agents can do in a service, on the iPhone: %s', (_, how) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano/ServiceSheet.swift'), 'utf8')).toMatch(how)
 })
 
 // The address of the page has a code that works once.
@@ -771,13 +787,21 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['RoutineEditor.swift', /self\.error = desk\?\.saved != true \? error\.localizedDescription : String\(localized: "Rotina salva\. Falta ajustar o horário\./],
   ],
   // How each is sent again with its id is the Core's (WikiSourceDeskTests.swift); on Android the Store has these in Leaving.test.ts.
-  'a note, a link or a file for the wiki, sent again after a lost answer, goes through the same desk, emptied as the person leaves': [
+  'a note, a link, a file or a message for the wiki, sent again after a lost answer, goes through the same desk, emptied as the person leaves': [
     ['Store.swift', /lazy var wikiSourceDesk = WikiSourceDesk\(self\)\n/],
     ['Store.swift', /if phase == \.signedOut \{(?:(?!\n {12}\}\n)[\s\S])*\n {16}wikiSourceDesk\.left\(\)\n/],
     ['WikiMore.swift', /try await store\.wikiSourceDesk\.add\(kind == \.note \? \.wikiAddNote\(text, title: title\) : \.wikiAddLink\(text\)\)\n/],
     ['WikiScreens.swift', /try await store\.wikiSourceDesk\.add\(\.wikiAddFile\(url\.lastPathComponent, data\)\)\n/],
+    ['Store.swift', /try await keeping\.run\(m\.id\) \{\n[^\n]*\n {12}try await wikiSourceDesk\.keep\(m\.id, text: m\.text\)\n/],
     ['WikiMore.swift', /^(?:(?!request\(\.wikiAdd)[\s\S])*$/],
     ['WikiScreens.swift', /^(?:(?!request\(\.wikiAdd)[\s\S])*$/],
+  ],
+  // How it is sent again with its id is the Core's (OwnMemoryDeskTests.swift); on Android the Store has it in Leaving.test.ts.
+  'a memory written by hand, sent again after a lost answer, goes through the same desk, emptied as the person leaves': [
+    ['Store.swift', /lazy var memoryDesk = OwnMemoryDesk\(self\)\n/],
+    ['Store.swift', /if phase == \.signedOut \{(?:(?!\n {12}\}\n)[\s\S])*\n {16}memoryDesk\.left\(\)\n/],
+    // What was typed stays: the form closes only after the answer.
+    ['MemoryUsage.swift', /else \{ try await store\.memoryDesk\.add\(text\) \}\n[^\n]*\n {12}dismiss\(\)\n {8}\} catch \{ self\.error = error\.localizedDescription \}\n/],
   ],
   // Android's is drawn in Store.test.ts.
   'how the routines are by now is asked of a server that only says they changed, and is here already with one that sends each change': [
@@ -988,6 +1012,18 @@ const THREADS: Record<string, [string, RegExp][]> = {
 
 describe.each(Object.entries(THREADS))('a thread without its first message, on the iPhone: %s', (_, reads) => {
   it.each(reads)('%s', (file, code) => expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code))
+})
+
+// Whether a tap came as the card moved is the Core's (StandingTests.swift). Android's is run (OverTheField.test.ts).
+it.each([
+  ['where it is, out of what scrolls in it', 'Proposals.swift', /struct ChatProposal: View \{(?:(?!\n\}\n)[^])*\n {12}ViewThatFits\(in: \.vertical\) \{ card; ScrollView \{ card \} \}\n(?: {16}\.[^\n]*\n)*? {16}\.ends\(\$place\)\n/],
+  ['is its end on screen, heard as it is laid out', 'Standing.swift', /func ends\(_ place: Binding<Standing>\) -> some View \{\n {8}onGeometryChange\(for: CGFloat\.self\) \{ \$0\.frame\(in: \.global\)\.maxY\.rounded\(\) \} action: \{ place\.wrappedValue\.seen\("\\\(\$0\)", at: ProcessInfo\.processInfo\.systemUptime\) \}\n/],
+  ['and the card has it', 'Proposals.swift', /struct ChatProposal: View \{(?:(?!\n\}\n)[^])*\n {16}ProposalView\(reply: reply, among: "", place: \$place, /],
+  ['with what is around it', 'Proposals.swift', /struct ProposalView: View \{(?:(?!\n\}\n)[^])*\n {12}\.stands\(\$standing, among: among\)\n/],
+  ['to ask both of a tap that throws away the words of the person', 'Proposals.swift', /Button\("Desfazer minhas mudanças"\) \{ if standing\.takes\(store, place: place\?\.wrappedValue\) \{ store\.ownWords\[p\.id\] = nil \} \}/],
+  ['and of one that decides', 'Proposals.swift', /\n {4}private func decide\([^\n]*\{\n {8}guard standing\.takes\(store, place: place\?\.wrappedValue\) else \{ return \}\n/],
+])('the request over the field, on the iPhone: %s', (_, file, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })
 
 // What a tap on ✕ does is the Core's (PutAwayTests.swift). Android's is run (Replies.test.ts).

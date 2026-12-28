@@ -108,7 +108,9 @@ Bring the folders from your storage as they were, `acme/backups/…` and `acme/r
 npm run restore -- acme --from /srv/fetched --key ~/popos-backup.key --dry-run
 ```
 
-This decrypts and checks every byte. It says which copies it would use, how old they are, and the ports and certificates of this host's proxy. Without `--dry-run` it does it. To keep the key off the new host's disk, pass it on standard input with `--key -`. A key on the command line is refused.
+This decrypts and checks every byte, and the [brand](branding.md) in the copy as the server will read it. It says which copies it would use, how old they are, and the ports and certificates of this host's proxy. Without `--dry-run` it does it. To keep the key off the new host's disk, pass it on standard input with `--key -`. A key on the command line is refused.
+
+A version can refuse a brand that an earlier one took. The dry run and the restore then say what is wrong with it, and nothing is written. The brand inside a copy can't be corrected: restore with a checkout of the version that made the copy, and correct the installation's brand before you update it.
 
 On a host [behind Cloudflare's tunnel](new-client.md#behind-cloudflares-tunnel), write `<root>/_proxy/settings.env` before the restore. The dry run names the tunnel when it found it there. The restore ends by saying what to publish in it.
 

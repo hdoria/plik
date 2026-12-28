@@ -1,0 +1,76 @@
+# The published link behind each of the two proxies a company may have in front of its server
+# (test/runner-proxies-docker.test.ts), and a box for each with something going on in it (live-box.ts). The proxies
+# find the server on the machine they run on.
+x-link: &link
+  image: ${POPOS_RUNNER_LINK_IMAGE:?}
+  command: ["node", "link.ts", "serve"]
+  init: true
+  read_only: true
+x-box: &box
+  image: ${POPOS_RUNNER_LINK_IMAGE:?}
+  command: ["node", "/opt/repo/test/fixtures/live-box.ts"]
+  init: true
+  network_mode: none
+x-proxy: &proxy
+  extra_hosts: ["popos-proof:host-gateway"]
+  # What deploy/proxy.yaml gives it.
+  mem_limit: 256m
+
+services:
+  caddy:
+    <<: *proxy
+    image: ${CADDY_IMAGE:?}
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile"]
+    volumes:
+      - "${PROOF_FILES:?}:/certificates:ro"
+      - "${PROOF_FILES:?}/Caddyfile:/etc/caddy/Caddyfile:ro"
+    networks:
+      default:
+        aliases: ["caddy.example"]
+  nginx:
+    <<: *proxy
+    image: nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    volumes:
+      - "${PROOF_FILES:?}:/certificates:ro"
+      - "${PROOF_FILES:?}/nginx.conf:/etc/nginx/conf.d/default.conf:ro"
+    networks:
+      default:
+        aliases: ["nginx.example"]
+
+  link-caddy:
+    <<: *link
+    environment: &there
+      NODE_EXTRA_CA_CERTS: /certificates/ca.pem
+      POPOS_RUNNER_KEY: ${CADDY_KEY:?}
+      POPOS_SERVER_URL: https://caddy.example
+    volumes: ["caddy:/boxes/code/1", "${PROOF_FILES:?}:/certificates:ro"]
+  link-nginx:
+    <<: *link
+    environment:
+      <<: *there
+      POPOS_RUNNER_KEY: ${NGINX_KEY:?}
+      POPOS_SERVER_URL: https://nginx.example
+    volumes: ["nginx:/boxes/code/1", "${PROOF_FILES:?}:/certificates:ro"]
+
+  box-caddy:
+    <<: *box
+    volumes:
+      - "caddy:/link"
+      - "../../src/runner:/opt/repo/src/runner:ro"
+      - "../../test:/opt/repo/test:ro"
+  box-nginx:
+    <<: *box
+    volumes:
+      - "nginx:/link"
+      - "../../src/runner:/opt/repo/src/runner:ro"
+      - "../../test:/opt/repo/test:ro"
+
+volumes:
+  caddy: &door
+    driver_opts:
+      {
+        type: tmpfs,
+        device: tmpfs,
+        o: "size=64k,uid=10001,gid=10001,mode=0750",
+      }
+  nginx: *door

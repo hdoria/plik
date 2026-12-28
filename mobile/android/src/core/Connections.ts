@@ -249,6 +249,15 @@ export function atItsPage(target: ServiceTarget, typed: Typed): boolean {
   return (target.kind === 'again' ? target.connection : target.entry).auth === 'oauth'
 }
 
+/**
+ * What to say that agents will be able to do there. Only of a service of the catalog that is new here: of one by its
+ * address nothing is known, and one connected before shows its own tools.
+ */
+export function serviceAbilities(target: ServiceTarget): ServiceAbilities | null {
+  if (target.kind !== 'service' || target.entry.reads === null) return null
+  return { reads: target.entry.reads, writes: target.entry.writes }
+}
+
 /** What the company's own app has to be known by, in the words of its provider's guide. */
 export function ownAppFields(guide: OwnAppGuide | null): readonly (ServiceField & { readonly label: string })[] {
   const notes = guide === null || guide.notes.length === 0 ? null : guide.notes.join('\n\n')
@@ -535,7 +544,13 @@ export type CatalogService = {
   /** Said before connecting: its data goes through someone else's servers; or how its first use goes. */
   readonly warning: string | null
   readonly note: string | null
+  /** What agents can look up there, null when nothing is known of it; and what they can change, null when nothing. */
+  readonly reads: string | null
+  readonly writes: string | null
 }
+
+/** What a service lets agents do, said before connecting it. */
+export type ServiceAbilities = { readonly reads: string; readonly writes: string | null }
 
 export type OwnAppGuide = {
   readonly title: string
@@ -570,7 +585,7 @@ export class ServiceCatalog {
         id: text(f, 'id'), label: text(f, 'label'), placeholder: text(f, 'placeholder'), hint: str(at(obj(f), 'hint')) ?? null, secret: at(obj(f), 'secret') === true,
       }))
       const auth = AUTHS.find((a) => a === maybe('auth')) ?? 'oauth'
-      return { id: text(s, 'id'), name: text(s, 'name'), category: text(s, 'category'), about: text(s, 'about'), auth, fields: fields(at(o, 'fields') ?? null), app: maybe('app'), warning: maybe('warning'), note: maybe('note') }
+      return { id: text(s, 'id'), name: text(s, 'name'), category: text(s, 'category'), about: text(s, 'about'), auth, fields: fields(at(o, 'fields') ?? null), app: maybe('app'), warning: maybe('warning'), note: maybe('note'), reads: maybe('reads'), writes: maybe('writes') }
     })(at(obj(words), 'services') ?? null)
     const categories = listOf((c: JSON) => ({ id: text(c, 'id'), name: text(c, 'name') }))(at(obj(words), 'categories') ?? null)
     const guides = Object.fromEntries(

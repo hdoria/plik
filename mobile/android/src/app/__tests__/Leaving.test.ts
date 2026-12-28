@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, type MockInstance, test, vi } from 'vitest'
-import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
+import { type DecodableLike, type JSON as Json, Message, decodeWith } from '../../core/Models'
 import { type Place, placeName } from '../../core/ReadingPlaces'
 import { Incoming } from '../../core/Wire'
 import { Notifications } from '../Notifications'
@@ -1308,18 +1308,22 @@ describe('a reply in a thread whose first message went', () => {
   })
 })
 
-test('a note for the wiki whose answer was lost goes again with its id, which leaves with the person', async () => {
+test.each<[string, string, () => Promise<unknown>]>([
+  ['a note for the wiki', 'wikiAddNote', () => store.addWikiNote('Closed on Mondays', '')],
+  ['a message kept in the wiki', 'wikiKeepMessage', () => store.keepInWiki(Message.decode(message('c1', 'c', 1)))],
+  ['a memory', 'addMemory', () => store.addMemory('Closed on Mondays')],
+])('%s whose answer was lost goes again with its id, which leaves with the person', async (_, method, ask) => {
   const others = line.call
   line.call = (name, params) => {
     const answer = others(name, params)
-    if (name === 'wikiAddNote') throw new Error('no answer')
+    if (name === method) throw new Error('no answer')
     return answer
   }
-  const send = () => expect(store.addWikiNote('Closed on Mondays', '')).rejects.toThrow()
+  const send = () => expect(ask()).rejects.toThrow()
   await send()
   await send()
   store.phase = 'signedOut'
   await send()
-  const [first, second, third] = asked('wikiAddNote').map(({ clientId }) => clientId)
+  const [first, second, third] = asked(method).map(({ clientId }) => clientId)
   expect([typeof first, second === first, third === first]).toEqual(['string', true, false])
 })

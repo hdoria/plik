@@ -71,6 +71,7 @@ final class Store: PreferenceKeeper {
                 threadRoots.opened()
                 replyBook.left()
                 wikiSourceDesk.left()
+                memoryDesk.left()
                 toldWell = Told()
                 toldBadly = Told()
                 for shelf in shelves.allObjects { shelf.forget() }
@@ -1360,7 +1361,7 @@ final class Store: PreferenceKeeper {
         let visit = visit
         return try await keeping.run(m.id) {
             // The answer counts the pages it changed: always none, for the text alone is kept.
-            try await request("wikiKeepMessage", ["messageId": .string(m.id)])
+            try await wikiSourceDesk.keep(m.id, text: m.text)
             if visit == self.visit { notice = String(localized: "Mensagem guardada na wiki") }
             return true
         } ?? false
@@ -1461,8 +1462,10 @@ final class Store: PreferenceKeeper {
 
     /// Deletes pages and brings versions back, over what the person saw.
     @ObservationIgnored private(set) lazy var wikiDesk = WikiDesk(self)
-    /// Gives the wiki a note, a link or a file, once each.
+    /// Gives the wiki a note, a link, a file or a message, once each.
     @ObservationIgnored private(set) lazy var wikiSourceDesk = WikiSourceDesk(self)
+    /// Writes the person's own memories, once each.
+    @ObservationIgnored private(set) lazy var memoryDesk = OwnMemoryDesk(self)
 
     // the wiki's pending changes
     func wikiChanges(state: String = "pending") async throws -> [WikiChange] { try await request(.wikiChanges(state), as: [WikiChange].self) }
