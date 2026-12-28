@@ -8,13 +8,15 @@ public enum Brand {
     static let longest = 40
     /// The whole answer of a server is about 1 KB. More than this isn't one.
     static let most = 64 * 1024
-    /// Letters, digits, spaces and plain punctuation: nothing that turns a line around or hides itself.
-    private static let readable = #"\A[\p{L}\p{N}][\p{L}\p{M}\p{N} .,&'’()+!·_-]*\z"#
+    /// Letters, digits, spaces and plain punctuation: nothing that turns a line around or hides itself. Unicode counts some
+    /// of what is drawn as nothing as a letter or an accent (U+3164, U+034F), and an older server still takes it.
+    private static let readable = #"\A(?!.*[\u2D7F\x{1107F}\x{16FE4}\p{Default_Ignorable_Code_Point}\x{13441}\x{13442}])[\p{L}\p{N}][\p{L}\p{M}\p{N} .,&'’()+!·_-]*\z"#
 
     /// This value as a name, or nil when the page wouldn't take it either.
     public static func name(_ value: Any?) -> String? {
         guard let text = value as? String, text.last != " ", text.unicodeScalars.count <= longest,
-              text.range(of: readable, options: .regularExpression) != nil else { return nil }
+              // As NSString, sign by sign: a String goes letter by letter, and misses an accent that isn't drawn on one.
+              (text as NSString).range(of: readable, options: .regularExpression).location != NSNotFound else { return nil }
         return text
     }
 

@@ -13,11 +13,14 @@ import Testing
     }
 
     /// The same as in Android's Brand.test.ts, which asks the page's own rule too.
-    @Test("one the page takes is taken", arguments: ["Acme Works", "Ação & Cia.", "42", "D'Ávila (Sul) + 1", "株式会社", String(repeating: "a", count: 40)])
+    @Test("one the page takes is taken", arguments: [
+        "Acme Works", "Ação & Cia.", "42", "D'Ávila (Sul) + 1", "株式会社", "ガラス工房", "شَرِكَة النُّور", "हिंदी प्रकाशन", String(repeating: "a", count: 40),
+    ])
     func taken(_ name: String) { #expect(Brand.name(name) == name) }
 
     @Test("one the page refuses is refused", arguments: [
         "", " ", " Acme", "Acme ", "Acme\n", "Acme\nWorks", "<b>Acme</b>", "%@", "-Acme", "Acme\u{202E}skroW", "Acme\u{200B}", String(repeating: "a", count: 41),
+        "\u{3164}", "Acme\u{3164}", "Ac\u{34F}me", "\u{13441}", "Acme\u{13442}", "Acme\u{2D7F}Works", "Acme\u{1107F}", "Acme\u{16FE4}", "葛\u{E0100}飾",
     ])
     func refused(_ name: String) { #expect(Brand.name(name) == nil) }
 

@@ -9,8 +9,12 @@ const LONGEST = 40;
 /** The whole answer of a server is about 1 KB. More than this isn't one. */
 const MOST = 64 * 1024;
 const PATIENCE = 10_000;
-/** Letters, digits, spaces and plain punctuation: nothing that turns a line around or hides itself. */
-const READABLE = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .,&'’()+!·_-]*$/u;
+/**
+ * Letters, digits, spaces and plain punctuation: nothing that turns a line around or hides itself. Unicode counts some of
+ * what is drawn as nothing as a letter or an accent (U+3164, U+034F), and an older server still takes it.
+ */
+const READABLE =
+  /^(?!.*[\u2D7F\u{1107F}\u{16FE4}\p{Default_Ignorable_Code_Point}\u{13441}\u{13442}])[\p{L}\p{N}][\p{L}\p{M}\p{N} .,&'’()+!·_-]*$/u;
 
 /** This value as a name, or null when the page wouldn't take it either. */
 export const brandName = (value: unknown): string | null =>
