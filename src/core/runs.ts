@@ -6265,8 +6265,7 @@ ${note}`,
       const agent = db.agent(agentId)
       if (!agent) return
       const at = { agentId, conversationId: reply.conversationId }
-      // From here on somebody else may write over what it changed: finding the place is part of the look, and may take long.
-      const asked = Date.now()
+      const began = Date.now()
       const copies = workedInCopies(reply.run, db.workCopies())
       const repos = await this.reposOf(reply, agent, this.following.get(reply.id))
       if (!copies.length && !repos.length && !edits?.paths.length) return
@@ -6298,7 +6297,7 @@ ${note}`,
           if (read === undefined || read.files.length === 0) return []
           const before = db.workCopies().find((x) => x.id === c.id)?.shownBy
           const told = toldBefore(before && before !== reply.id ? db.message(before) : undefined, c.id, read.patches)
-          const mine = touchedBy(now(reply), read, whole!.at, asked, others(c.path), told)
+          const mine = touchedBy(now(reply), read, whole!.at, whole!.asked, others(c.path), told, began)
           if (!mine.length) return []
           return [{ copy: c, set: setOf(c, read, mine, whole!.at), patches: read.patches }]
         })
@@ -6314,7 +6313,7 @@ ${note}`,
           const rest = team()
           const told = rest.flatMap((m) => toldBefore(m, r.id, read.patches))
           // What an earlier look said is its own stays so: the file may have been written again by a colleague since.
-          const own = new Set([...claimed(now(reply)), ...touchedBy(now(reply), read, whole!.at, asked, others(r.path), told)])
+          const own = new Set([...claimed(now(reply)), ...touchedBy(now(reply), read, whole!.at, whole!.asked, others(r.path), told, began)])
           const mine = read.files.map((f) => f.path).filter((p) => own.has(p))
           return mine.length ? [repoSet(r, read, mine, new Set(rest.flatMap(claimed)), whole!.at)] : []
         })

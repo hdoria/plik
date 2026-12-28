@@ -192,13 +192,15 @@ export interface Read {
 
 const HEAD = new RegExp(`^${MARK} (\\d+) (\\d+) (\\d+)\\r?\\n([A-Za-z0-9+/=]*)`, 'm')
 // Asks for all of it, piece by piece. Something written between two of them changes what is told: it starts over, once.
-// `at`: when the first came, which is what the ages in it go by.
+// `asked` and `at`: when the first was asked for and when it came, which is what the ages in it go by.
 export interface Whole {
   text: string
+  asked: number
   at: number
 }
 export async function readWhole(ask: (next?: Piece) => Promise<string>, pieces = MAX_PIECES): Promise<Whole | undefined> {
   for (let attempt = 0; ; attempt++) {
+    const asked = Date.now()
     const first = HEAD.exec(await ask())
     if (!first) return undefined
     const at = Date.now()
@@ -209,8 +211,8 @@ export async function readWhole(ask: (next?: Piece) => Promise<string>, pieces =
       same = !!next?.[4] && next[1] === first[1] && next[3] === first[3]
       if (same) text += next![4]!
     }
-    if (same) return { text, at }
-    if (attempt) return { text: first[4]!, at }
+    if (same) return { text, asked, at }
+    if (attempt) return { text: first[4]!, asked, at }
   }
 }
 
@@ -266,6 +268,9 @@ export function repoSet(r: RepoFound & { id: string }, read: Read, mine: string[
 // and `now`: a place slow to tell leaves room for whoever came right after, so `others` has those too, over or not.
 // `told`: what others already showed as theirs and reads the same now, by when that was written. It isn't this reply's,
 // unless a step of its own that names the file came after theirs and could have written it by then.
+// `began`: when the look was due. Finding the place comes first and may take long, and what is written over meanwhile
+// bears the later date: a file that a step of its own names goes by this one. Any other doesn't, or what the person
+// saved right after would be taken for the reply's.
 const SLACK_MS = 1_000
 type Worked = Pick<Message, 'run'>
 type Ran = Step & { tool: string; at: number }
@@ -286,7 +291,7 @@ export interface Told {
   by: Worked
   at: ReadonlyMap<string, number>
 }
-export function touchedBy(m: Worked, read: Read, now: number, asked = now, others: readonly Worked[] = [], told: readonly Told[] = []): string[] {
+export function touchedBy(m: Worked, read: Read, now: number, asked = now, others: readonly Worked[] = [], told: readonly Told[] = [], began = asked): string[] {
   // One cut off halfway keeps no time of its own: it was over when its reply was.
   const endOf = (s: Ran, w: Worked): number => {
     if (s.status === 'running' || (s.ms === undefined && w.run?.status === 'working')) {
@@ -294,7 +299,7 @@ export function touchedBy(m: Worked, read: Read, now: number, asked = now, other
     }
     return s.ms === undefined ? (w.run?.endedAt ?? s.at) : s.at + s.ms
   }
-  const teller = (w: Worked): { names: (f: FileChange) => boolean; during: (f: FileChange) => Ran[]; took: (f: FileChange) => boolean } => {
+  const teller = (w: Worked): { names: (f: FileChange) => boolean; during: (f: FileChange, first?: number) => Ran[]; took: (f: FileChange) => boolean } => {
     const ran = ranIn(w)
     const wrote = ran.filter(mayWrite)
     const said = ran.map(textOf).join('\n')
@@ -302,10 +307,10 @@ export function touchedBy(m: Worked, read: Read, now: number, asked = now, other
     return {
       names,
       took: (f) => names(f) && /\b(rm|del|unlink|mv)\b/.test(said),
-      during: (f) =>
+      during: (f, first = asked) =>
         wrote.filter((s) =>
           (read.ages?.[f.path] ?? []).some((age) => {
-            const [from, to] = [asked - age * 1000 - SLACK_MS, now - age * 1000 + SLACK_MS]
+            const [from, to] = [first - age * 1000 - SLACK_MS, now - age * 1000 + SLACK_MS]
             return to >= s.at && from <= endOf(s, w)
           })
         )
@@ -319,7 +324,7 @@ export function touchedBy(m: Worked, read: Read, now: number, asked = now, other
     if ((read.ages?.[f.path] ?? []).length === 0) {
       return f.state === 'gone' && me.took(f) && shown.length === 0
     }
-    const then = me.during(f)
+    const then = [...new Set([...me.during(f), ...me.during(f, began).filter((s) => unsaved(s).includes(name))])]
     // Theirs, when they were at it at the same time: a test run while its file was being written names it too.
     const atOnce = (s: Ran, w: Worked): boolean => ranIn(w).some((o) => mayWrite(o) && textOf(o).includes(name) && o.at <= endOf(s, m) && s.at <= endOf(o, w))
     return (

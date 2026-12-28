@@ -133,8 +133,8 @@ type Worked = Pick<Message, 'run'>
 type Told = NonNullable<Parameters<typeof touchedBy>[5]>
 const ranStep = (tool: string, input: string, at: number, more: Partial<Step> = {}): Worked => ({ run: { status: 'done', steps: [{ id: `${tool}-${at}`, label: 'Ran', tool, input, status: 'done', at, ms: 50, ...more }] } })
 // Asked at 100 s and answered at 103, with src/b.txt written 2 s before: from 97 to 102, by the server's clock.
-const toldLate = (m: Worked, others: Worked[] = [], shown: Told = []): string[] =>
-  touchedBy(m, { files: [{ path: 'src/b.txt', adds: 1, dels: 0, state: 'changed' }], ages: { 'src/b.txt': [2] }, more: 0, patches: {} }, 103_000, 100_000, others, shown)
+const toldLate = (m: Worked, others: Worked[] = [], shown: Told = [], began?: number): string[] =>
+  touchedBy(m, { files: [{ path: 'src/b.txt', adds: 1, dels: 0, state: 'changed' }], ages: { 'src/b.txt': [2] }, more: 0, patches: {} }, 103_000, 100_000, others, shown, began)
 const shownAt = (at: number, by = ranStep('bash', 'echo y > src/b.txt', 97_000)): Told => [{ by, at: new Map([['src/b.txt', at]]) }]
 
 describe('whose a file is when the place is slow to tell', () => {
@@ -146,6 +146,19 @@ describe('whose a file is when the place is slow to tell', () => {
     expect(toldLate(ranStep('bash', 'make', 99_900))).toStrictEqual(FILE)
     expect(toldLate(ranStep('bash', 'make', 99_900), [ranStep('bash', 'cat src/b.txt', 99_900)])).toStrictEqual(FILE)
     expect(toldLate(ranStep('bash', 'make', 99_900), [ranStep('bash', 'echo x > src/b.txt', 101_000)])).toStrictEqual([])
+  })
+
+  it('one a step of its own names may have been written over since the look was due, and no other', () => {
+    // Over by 93 s, with the look due at 95: without that, only what ran from 97 on counts.
+    const wrote = ranStep('bash', 'echo x >> src/b.txt', 93_000)
+    expect(toldLate(wrote)).toStrictEqual([])
+    expect(toldLate(wrote, [ranStep('bash', 'echo y > src/b.txt', 101_000)], [], 95_000)).toStrictEqual(FILE)
+    // Saved meanwhile by the person, or only read or saved in Git by the reply.
+    expect(toldLate(ranStep('bash', 'make', 93_000), [], [], 95_000)).toStrictEqual([])
+    expect(toldLate(ranStep('bash', 'cat src/b.txt', 93_000), [], [], 95_000)).toStrictEqual([])
+    expect(toldLate(ranStep('bash', 'git add src/b.txt', 93_000), [], [], 95_000)).toStrictEqual([])
+    // Nor does a colleague who was over by then take it from this one.
+    expect(toldLate(ranStep('bash', 'make', 98_000), [wrote], [], 95_000)).toStrictEqual(FILE)
   })
 
   it('one stopped halfway may have written, though it is kept as a look', () => {
