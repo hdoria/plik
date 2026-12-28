@@ -145,6 +145,31 @@ test.each([
   expect(done).toHaveBeenCalledTimes(1)
 })
 
+test('one with an advanced schedule says its next run only while it is on, saved and in the form', () => {
+  const at = Date.UTC(2027, 0, 5, 12)
+  const monthly = (enabled: boolean): Routine => Routine.decode({ id: 'r', name: 'Close', agentId: 'a', conversationId: 'c', prompt: 'Sum up', enabled, schedule: { days: [], time: '12:00', monthDay: 5 }, nextAt: at })
+  const opened = (existing: Routine) => {
+    clearScreen()
+    const screen = () => onScreen(h(RoutineEditor, { existing, onDismiss: done }))
+    screen()
+    return {
+      says: () => screen().some((p) => p.type === 'Text' && p.props.children === new Date(at).toLocaleString('en')),
+      turn: (on: boolean): void => (screen().find((p) => p.type === 'FormToggle' && p.props.title === 'Ligada')!.props as unknown as { onChange: (on: boolean) => void }).onChange(on),
+    }
+  }
+  const on = opened(monthly(true))
+  expect(on.says()).toBe(true)
+  on.turn(false)
+  expect(on.says()).toBe(false)
+  on.turn(true)
+  expect(on.says()).toBe(true)
+  // Turned on in the form, it has no next run until it is saved.
+  const off = opened(monthly(false))
+  expect(off.says()).toBe(false)
+  off.turn(true)
+  expect(off.says()).toBe(false)
+})
+
 test('what it can look up goes by the agent and the place picked', () => {
   const existing = Routine.decode({ id: 'r', name: 'Morning', agentId: 'a', conversationId: 'c', prompt: 'Sum up' })
   phone.store.team = [{ id: 'a', name: 'Ana' }, { id: 'b', name: 'Bia' }]

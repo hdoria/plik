@@ -85,6 +85,16 @@ struct RoutineSentTests {
         #expect(form.moved(try json(#"{"id":"r","schedule":{"time":"08:00"},"nextAt":60000}"#), by: form.clock([])) == nil)
     }
 
+    @Test func itsNextRunIsSaidOnlyWhileItIsOnSavedAndInTheForm() throws {
+        let monthly = #""schedule":{"days":[],"time":"12:00","monthDay":5}"#
+        let on = form(try routine("{\(monthly)}")), off = form(try routine("{\(monthly),\"enabled\":false}"))
+        #expect(on.nextRun(fields()) == Double(noon))
+        #expect(on.nextRun(fields { $0.enabled = false }) == nil)
+        // Turned on in the form, it has none until it is saved, whatever it had before.
+        #expect(off.nextRun(fields()) == nil)
+        #expect(form().nextRun(fields()) == nil)
+    }
+
     @Test func turnedOnOrOffItGoesWholeAndWithoutWhatItLacks() throws {
         #expect(try JSON.object(routine().turned(false))
             == json(#"{"id":"r","name":"Morning","agentId":"a","conversationId":"c","prompt":"Sum up","enabled":false,"schedule":{"days":[1,2],"time":"12:00"}}"#))

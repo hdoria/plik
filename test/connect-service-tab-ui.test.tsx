@@ -21,10 +21,12 @@ Object.assign(globalThis, {
 });
 
 const PAGE = "https://tasks.example.com/authorize?state=1";
+const sent: unknown[] = [];
 let reply = (_answer: object): void => {};
 const port = {
   onmessage: (_message: { data: object }): void => undefined,
-  postMessage: ({ id }: { id: number }): void => {
+  postMessage: ({ id, params }: { id: number; params?: object }): void => {
+    sent.push(params);
     reply = (answer) => {
       port.onmessage({ data: { id, ...answer } });
     };
@@ -94,6 +96,56 @@ const show = async (auth: ConnectionView["auth"]): Promise<void> => {
     await Promise.resolve();
   });
 };
+// Reached by the service's address, from the catalog.
+const showByAddress = async (): Promise<void> => {
+  await act(async () => {
+    root.render(
+      <ConnectServiceDialog
+        callback=""
+        onClose={vi.fn<() => void>()}
+        signedIn={[]}
+      />
+    );
+    await Promise.resolve();
+  });
+  await act(async () => {
+    document
+      .querySelector(".catalog__top > button")
+      ?.dispatchEvent(new window.Event("click", { bubbles: true }));
+    await Promise.resolve();
+  });
+};
+// linkedom's fields don't reach React's onChange: their own, as typing calls it.
+interface Typing {
+  onChange: (e: { target: { value: string } }) => void;
+}
+const isTyping = (v: unknown): v is Typing =>
+  typeof v === "object" &&
+  v !== null &&
+  "onChange" in v &&
+  typeof v.onChange === "function";
+const type = async (field: Element | null, value: string): Promise<void> => {
+  const props: unknown = Object.entries(field ?? {}).find(([key]) =>
+    key.startsWith("__reactProps$")
+  )?.[1];
+  if (!isTyping(props)) {
+    throw new Error("Nothing to type in");
+  }
+  await act(async () => {
+    props.onChange({ target: { value } });
+    await Promise.resolve();
+  });
+};
+const pick = async (auth: ConnectionView["auth"]): Promise<void> => {
+  await type(document.querySelector("form select"), auth);
+};
+const ownApp = (): Element[] =>
+  [
+    // After the address to come back to, which is only read.
+    ...document.querySelectorAll(".connect-service__app input"),
+  ].slice(1);
+const alert = (): string | null | undefined =>
+  document.querySelector("[role=alert]")?.textContent;
 const press = async (): Promise<void> => {
   await act(async () => {
     document
@@ -115,6 +167,7 @@ const linked = (): string | null | undefined =>
 
 beforeEach(async () => {
   tab = newTab();
+  sent.length = 0;
   opens.mockReset().mockReturnValue(tab);
   Object.assign(window, { open: opens });
   await connect(vi.fn<() => void>());
@@ -126,6 +179,16 @@ afterEach(async () => {
     await Promise.resolve();
   });
 });
+
+// The service asks for the app, and it goes up without one.
+const askedForApp = async (): Promise<void> => {
+  await showByAddress();
+  await type(document.querySelector("form input"), "https://a.example/mcp");
+  await press();
+  await answered({ result: { needsApp: true } });
+  await press();
+  await answered({ result: { needsApp: true } });
+};
 
 describe("the service's sign-in page", () => {
   it("has its tab at the click, and is shown there once known", async () => {
@@ -223,5 +286,58 @@ describe("the service's sign-in page", () => {
     await press();
     await answered({ result: { id: "tasks" } });
     expect(opens).not.toHaveBeenCalled();
+  });
+});
+
+describe("the company's own app, of a service by its address", () => {
+  it.each(["token", "none"] as const)(
+    "is asked for only with the service's page, and comes back as it was after %s",
+    async (auth) => {
+      await askedForApp();
+      expect(alert()).toBe(L("ui.connections.appMissing"));
+      await type(ownApp()[0] ?? null, "app-1");
+      await type(ownApp()[1] ?? null, "app-secret");
+      await pick(auth);
+      expect(ownApp()).toHaveLength(0);
+      expect(alert()).toBeUndefined();
+      await pick("oauth");
+      expect(ownApp().map((f) => f.getAttribute("value"))).toStrictEqual([
+        "app-1",
+        "app-secret",
+      ]);
+      await press();
+      expect(sent.at(-1)).toStrictEqual({
+        app: { clientId: "app-1", clientSecret: "app-secret" },
+        auth: "oauth",
+        name: "",
+        url: "https://a.example/mcp",
+      });
+    }
+  );
+
+  it("isn't sent with a token, which connects", async () => {
+    await askedForApp();
+    await type(ownApp()[0] ?? null, "app-1");
+    await type(ownApp()[1] ?? null, "app-secret");
+    await pick("token");
+    await type(document.querySelector("form input[type=password]"), "a-key");
+    await press();
+    expect(sent.at(-1)).toStrictEqual({
+      auth: "token",
+      name: "",
+      token: "a-key",
+      url: "https://a.example/mcp",
+    });
+  });
+
+  it("isn't missed when the answer comes after another way to sign in was picked", async () => {
+    await showByAddress();
+    await press();
+    await answered({ result: { needsApp: true } });
+    await press();
+    await pick("none");
+    await answered({ result: { needsApp: true } });
+    expect(ownApp()).toHaveLength(0);
+    expect(alert()).toBeUndefined();
   });
 });
