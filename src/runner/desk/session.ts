@@ -10,6 +10,7 @@ import { END_LINE, LET_GO, rareWord } from "./acts.ts";
 import type { Step } from "./acts.ts";
 import { did } from "./did.ts";
 import { Hands } from "./hands.ts";
+import { LineEnds } from "./line-ends.ts";
 import { PASSING } from "./passing.ts";
 import type { Steps } from "./passing.ts";
 import { Pictures, SIZE } from "./picture.ts";
@@ -27,7 +28,6 @@ const XVFB =
 // What is seen behind the windows.
 const BEHIND = "#3d4a5c";
 const LOOK_MS = 150;
-const REST_LOOK_MS = 10;
 
 const SCREEN_ENV = { DISPLAY: ":0", LANG: "C.UTF-8", PATH: "/usr/bin" };
 // Everything the programs get from here.
@@ -84,6 +84,8 @@ const workOf = (pid: string): { runs: boolean; worked: number } => {
   }
 };
 
+// Whether a program still has something to do: its first thread, which is the one
+// that takes the keys, doesn't sleep.
 const isAwake = (pid: string): boolean => {
   try {
     return /^\d+$/u.test(pid) && statOf(pid)[0] !== "S";
@@ -157,26 +159,22 @@ const lend = async (key: number, code: string): Promise<void> => {
 };
 
 // The program whose window is typed in, or nothing when it doesn't say.
-const inFront = async (): Promise<string> => {
+const inFront = async (withinMs: number): Promise<string> => {
   try {
     const said = await did(
       "/usr/bin/xdotool",
       ["getwindowfocus", "getwindowpid"],
-      { env: SCREEN_ENV, gid: SCREEN, timeout: PASSING.toolMs, uid: SCREEN }
+      {
+        env: SCREEN_ENV,
+        gid: SCREEN,
+        timeout: Math.max(1, Math.ceil(withinMs)),
+        uid: SCREEN,
+      }
     );
     return said.trim();
   } catch {
     return "";
   }
-};
-
-// Until a program did all it had to: its first thread, which is the one that
-// takes the keys, sleeps.
-const rests = async (pid: string, end: number): Promise<void> => {
-  do {
-    // oxlint-disable-next-line no-await-in-loop -- one look after the other
-    await wait(REST_LOOK_MS);
-  } while (now() < end && isAwake(pid));
 };
 
 const forget = async (): Promise<void> => {
@@ -235,8 +233,7 @@ export class Session implements Steps {
     const before = this.act;
     const own = (async (): Promise<boolean> => {
       await before;
-      let front: string | undefined;
-      let left: number = PASSING.linesMs;
+      const ends = new LineEnds({ inFront, isAwake, now, wait });
       for (const step of steps) {
         if (!goes() || this.hands === undefined) {
           return false;
@@ -244,12 +241,8 @@ export class Session implements Steps {
         // oxlint-disable-next-line no-await-in-loop -- one part after the other
         await this.byHand(this.hands, step);
         if (typeof step !== "string" && "ends" in step) {
-          // oxlint-disable-next-line no-await-in-loop -- once, at the first one
-          front ??= await inFront();
-          const from = now();
           // oxlint-disable-next-line no-await-in-loop -- as above
-          await rests(front, from + Math.min(PASSING.lineMs, left));
-          left -= now() - from;
+          await ends.rest();
         }
       }
       return true;

@@ -28,6 +28,7 @@ import {
 import type { Step } from "../src/runner/desk/acts.ts";
 import { empty, keepFiles, remove } from "../src/runner/desk/files.ts";
 import { isQuick, keyboard, LETTERS } from "../src/runner/desk/letters.ts";
+import { LineEnds } from "../src/runner/desk/line-ends.ts";
 import { linesOf } from "../src/runner/desk/lines.ts";
 import { PASS_MS, PASSING, Turns } from "../src/runner/desk/passing.ts";
 import type { Steps } from "../src/runner/desk/passing.ts";
@@ -439,6 +440,85 @@ describe("the keys lent to what has none", () => {
     await expect(spare.of("U1")).rejects.toThrow("no");
     fails = false;
     await expect(spare.of("U1")).resolves.toBe(SPARE_KEYS[0]);
+  });
+});
+
+// Programs that take a while over each, on a clock that only goes when somebody
+// waits.
+const typing = (
+  says: (withinMs: number) => { pid: string; tookMs: number },
+  worksMs: number
+) => {
+  let clock = 0;
+  let idleAt = 0;
+  const asked: number[] = [];
+  const ends = new LineEnds({
+    inFront: async (withinMs) => {
+      asked.push(withinMs);
+      const { pid, tookMs } = says(withinMs);
+      clock += tookMs;
+      return await Promise.resolve(pid);
+    },
+    isAwake: (pid) => pid === "7" && clock < idleAt,
+    now: () => clock,
+    wait: async (ms) => {
+      clock += ms;
+      await Promise.resolve();
+    },
+  });
+  const line = async (): Promise<number> => {
+    const from = clock;
+    idleAt = clock + worksMs;
+    await ends.rest();
+    return clock - from;
+  };
+  return { asked, line };
+};
+
+describe("the ends of a text's lines", () => {
+  it("wait for the program, which is asked for once", async () => {
+    const { asked, line } = typing(() => ({ pid: "7", tookMs: 5 }), 300);
+    await expect(line()).resolves.toBeGreaterThanOrEqual(300);
+    await expect(line()).resolves.toBeGreaterThanOrEqual(300);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("wait again after a time it couldn't be told which program it is", async () => {
+    const answers = ["", "7"];
+    const { asked, line } = typing(
+      () => ({ pid: answers.shift() ?? "", tookMs: 5 }),
+      300
+    );
+    await expect(line()).resolves.toBeLessThan(300);
+    await expect(line()).resolves.toBeGreaterThanOrEqual(300);
+    await expect(line()).resolves.toBeGreaterThanOrEqual(300);
+    expect(asked).toHaveLength(2);
+  });
+
+  it.each([
+    ["never says which it is", ""],
+    ["never rests", "7"],
+  ])("take no longer than they may with one that %s", async (_name, pid) => {
+    const { asked, line } = typing(
+      (withinMs) => ({ pid, tookMs: pid === "" ? withinMs : 5 }),
+      Number.POSITIVE_INFINITY
+    );
+    let all = 0;
+    let longest = 0;
+    for (let n = 0; n < ACT_LIMITS.slow; n += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const took = await line();
+      all += took;
+      longest = Math.max(longest, took);
+    }
+    // One look of ten milliseconds more each, when there is no time left.
+    const looks = ACT_LIMITS.slow * 10;
+    expect(all).toBeGreaterThanOrEqual(PASSING.linesMs);
+    expect(all).toBeLessThanOrEqual(PASSING.linesMs + looks);
+    expect(longest).toBeLessThanOrEqual(2 * PASSING.lineMs + 10);
+    expect(asked.length).toBeLessThanOrEqual(
+      PASSING.linesMs / PASSING.lineMs + 1
+    );
   });
 });
 
