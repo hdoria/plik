@@ -443,7 +443,7 @@ it('creates one team however many times Enter is pressed', async () => {
   await type('Financeiro')
   const enter = () => act(async () => {
     const props = Object.entries(dialog()!.querySelector('input')!).find(([k]) => k.startsWith('__reactProps'))![1] as { onKeyDown: (e: unknown) => void }
-    props.onKeyDown({ key: 'Enter' })
+    props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: false } })
   })
   await enter()
   await enter()

@@ -2110,7 +2110,7 @@ function AddSources({ errors: dropped }: { errors: string[] }): ReactNode {
               value={link}
               disabled={!!busy}
               onChange={(e) => setLink(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && addLink()}
+              onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && addLink()}
             />
             <button className="btn btn--sm" disabled={!!busy || !link.trim()} onClick={addLink}>
               {L('ui.wiki.import3')}
@@ -2127,7 +2127,7 @@ function AddSources({ errors: dropped }: { errors: string[] }): ReactNode {
           </span>
           <b>{L('ui.wiki.note3')}</b>
           <div className="wk-add__line">
-            <input placeholder={L('ui.wiki.helenPrefersTexting')} value={note} disabled={!!busy} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addNote()} />
+            <input placeholder={L('ui.wiki.helenPrefersTexting')} value={note} disabled={!!busy} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && addNote()} />
             <button className="btn btn--sm" disabled={!!busy || !note.trim()} onClick={addNote}>
               {L('ui.wiki.save')}
             </button>

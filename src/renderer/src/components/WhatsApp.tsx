@@ -506,7 +506,7 @@ function ConnectionCard({ n, busy, onConnect, onDisconnect }: { n: WhatsAppNumbe
       <label className="field">
         <span className="field__label">{L('ui.whatsApp.phoneNumberWithCountryAnd')}</span>
         <div className="row">
-          <input className="grow" inputMode="tel" autoComplete="off" value={phone} placeholder="5511999990000" onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 15))} onKeyDown={(e) => e.key === 'Enter' && digits && requestCode(digits)} />
+          <input className="grow" inputMode="tel" autoComplete="off" value={phone} placeholder="5511999990000" onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 15))} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && digits && requestCode(digits)} />
           <button className="btn" disabled={!digits || working} onClick={() => digits && requestCode(digits)}>
             {working ? L('ui.whatsApp.makingIt') : L('ui.whatsApp.getCode')}
           </button>

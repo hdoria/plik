@@ -121,7 +121,7 @@ function TeamNameStep({ onNext, onClose }: { onNext: () => void; onClose: () => 
         <WorkspaceMark key={pic.picture ?? ''} className="workspace__logo invite-team__mark" name={name.trim() || '?'} picture={pic.picture} />
         <label className="field grow">
           <span className="field__label">{L('ui.invite.companyOrTeamName')}</span>
-          <input autoFocus value={name} maxLength={60} placeholder={L('ui.invite.eGCostaLima')} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && next()} />
+          <input autoFocus value={name} maxLength={60} placeholder={L('ui.invite.eGCostaLima')} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && next()} />
         </label>
       </div>
       <div>
@@ -184,7 +184,7 @@ function InviteForm({ onClose }: { onClose: () => void }): ReactNode {
         </label>
         <label className="field">
           <span className="field__label">{L('ui.invite.whatTheyDo')}</span>
-          <input value={about} maxLength={200} placeholder={L('ui.invite.eGHandlesFinance')} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && make()} />
+          <input value={about} maxLength={200} placeholder={L('ui.invite.eGHandlesFinance')} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && make()} />
           <span className="hint">{L('ui.invite.theAgentsReadItToKnow')}</span>
         </label>
       </div>

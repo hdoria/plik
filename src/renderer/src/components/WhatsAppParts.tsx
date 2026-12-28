@@ -109,7 +109,7 @@ export function DraftText({ value, onCommit, label, multiline, maxLength, placeh
   const field = multiline ? (
     <textarea {...shared} rows={2} />
   ) : (
-    <input {...shared} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+    <input {...shared} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.currentTarget.blur()} />
   )
   return empty ? (
     <>
@@ -147,7 +147,7 @@ export function DigitsField({ value, onCommit, label }: { value: number; onCommi
       onFocus={() => { focused.current = true }}
       onChange={(e) => setText(e.target.value.replace(/\D/g, '').slice(0, 7))}
       onBlur={finish}
-      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+      onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.currentTarget.blur()}
     />
   )
 }

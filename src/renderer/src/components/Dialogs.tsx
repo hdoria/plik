@@ -59,7 +59,7 @@ function ConfirmBody({ ask }: { ask: Ask }): ReactNode {
   // The window closes on this very key and gives the focus back: without preventDefault the same Enter would press the
   // button that opened it, and ask again.
   const enter = (e: KeyEvent): void => {
-    if (e.key !== 'Enter' || blocked) return
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing || blocked) return
     e.preventDefault()
     answer(true)
   }
@@ -183,7 +183,8 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
         }).then(taken))
     done.then(onClose, (e: unknown) => setError(message(e)))
   }
-  const enter = (e: KeyEvent): void => void (e.key === 'Enter' && save())
+  // The Enter that ends a character being composed is the keyboard's.
+  const enter = (e: KeyEvent): void => void (e.key === 'Enter' && !e.nativeEvent.isComposing && save())
   const choices = [
     { on: false, label: L('ui.dialogs.inTheConversationLikeAChat'), about: L('ui.dialogs.answersComeRightBelowThe') },
     { on: true, label: L('ui.dialogs.inThreadsOnePerMessage'), about: L('ui.dialogs.eachMessageOpensAThreadOn') }
