@@ -252,6 +252,13 @@ public enum ServiceTarget: Equatable, Sendable {
         }
     }
 
+    /// What to say that agents will be able to do there. Only of a service of the catalog that is new here: of one by its
+    /// address nothing is known, and one connected before shows its own tools.
+    public var abilities: ServiceAbilities? {
+        guard case .service(let s) = self, let reads = s.reads else { return nil }
+        return ServiceAbilities(reads: reads, writes: s.writes)
+    }
+
     /// The parameters of `connectService`, or of `reconnectService` for one that is there. The company's own app goes only with the service's page.
     public func params(_ typed: [String: String]) -> [String: JSON] {
         func value(_ id: String) -> JSON { .string(typed[id] ?? "") }
@@ -584,6 +591,14 @@ public struct CatalogService: Decodable, Identifiable, Equatable, Sendable {
     public let app: String? // signs in with an app the company makes there: whose guide says how
     public let warning: String? // said before connecting: its data goes through someone else's servers
     public let note: String? // or how its first use goes
+    public let reads: String? // what agents can look up there; nil: nothing is known of it
+    public let writes: String? // and what they can change; nil: nothing
+}
+
+/// What a service lets agents do, said before connecting it.
+public struct ServiceAbilities: Equatable, Sendable {
+    public let reads: String
+    public let writes: String?
 }
 
 /// How to make the company's own app at a service that signs in no app it hasn't met.
