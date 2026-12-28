@@ -15,7 +15,7 @@ struct PersonFace: View {
             if let picture = UIImage(dataURL: person?.picture) {
                 Image(uiImage: picture).resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
             } else {
-                Text(initials).font(.system(size: size * 0.4, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                Text(initials).fixedSymbol(size * 0.4, .bold, design: .rounded).foregroundStyle(.white)
                     .frame(width: size, height: size)
                     .background(LinearGradient(colors: [tint, tint.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
             }
@@ -48,11 +48,11 @@ struct AskedRow: View {
         HStack(spacing: 12) {
             AgentFace(agent: agent, size: 40)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
+                SideOrStack(spacing: 4, stacked: 2) {
                     Text(agent?.name ?? String(localized: "Um agente")).font(.subheadline.weight(.bold))
-                    Text(headline).font(.subheadline).foregroundStyle(Theme.text2).lineLimit(1)
+                    Text(headline).font(.subheadline).foregroundStyle(Theme.text2).lines(1)
                 }
-                Text(question.headline.replacingOccurrences(of: "\n", with: " ")).font(.subheadline).foregroundStyle(Theme.text3).lineLimit(1)
+                Text(question.headline.replacingOccurrences(of: "\n", with: " ")).font(.subheadline).foregroundStyle(Theme.text3).lines(1, large: 3)
             }
             Spacer(minLength: 4)
             if late { Image(systemName: "clock.badge.exclamationmark").foregroundStyle(Theme.warn) }
@@ -209,13 +209,13 @@ struct PeopleContent: View {
                         HStack(spacing: 12) {
                             PersonFace(person: me, size: 44)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(me.name.ifEmpty(String(localized: "Você"))).font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text)
-                                Text([role(me.role), me.about.isEmpty ? nil : me.about].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 13)).foregroundStyle(Theme.text3).lineLimit(2)
+                                Text(me.name.ifEmpty(String(localized: "Você"))).textStyle(.name, .bold).foregroundStyle(Theme.text)
+                                Text([role(me.role), me.about.isEmpty ? nil : me.about].compactMap { $0 }.joined(separator: " · ")).textStyle(.note).foregroundStyle(Theme.text3).lines(2)
                             }
                             Spacer(minLength: 4)
-                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text3)
+                            Image(systemName: "chevron.right").symbol(13, .bold).foregroundStyle(Theme.text3)
                         }
-                        .frame(minHeight: 56).contentShape(Rectangle())
+                        .rowMargin().frame(minHeight: 56).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Mudar seu nome")
@@ -230,9 +230,9 @@ struct PeopleContent: View {
                     HStack(spacing: 12) {
                         PersonFace(person: p, size: 40)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(p.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                            Text(p.name).textStyle(.body, .semibold).foregroundStyle(Theme.text)
                             Text([role(p.role), p.about.isEmpty ? nil : p.about, store.person(p.covering()).map { String(localized: "coberto por \($0.firstName)") }, p.covering() == nil ? nil : p.delegateUntil.map { Date(timeIntervalSince1970: $0 / 1000).formatted(date: .abbreviated, time: .shortened) }].compactMap { $0 }.joined(separator: " · "))
-                                .font(.system(size: 13)).foregroundStyle(Theme.text3).lineLimit(2)
+                                .textStyle(.note).foregroundStyle(Theme.text3).lines(2)
                         }
                         Spacer(minLength: 4)
                         // An admin takes someone out of the Tucano (abuse, or they left the company).
@@ -240,13 +240,13 @@ struct PeopleContent: View {
                             Menu {
                                 Button("Remover do Tucano", systemImage: "person.badge.minus", role: .destructive) { removing = p }
                             } label: {
-                                Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text2)
+                                Image(systemName: "ellipsis").fixedSymbol(15, .bold).foregroundStyle(Theme.text2)
                                     .frame(width: 44, height: 44).contentShape(Rectangle())
                             }
                             .accessibilityLabel(String(localized: "Mais sobre \(p.name)"))
                         }
                     }
-                    .frame(minHeight: 56)
+                    .rowMargin().frame(minHeight: 56)
                     .contentShape(Rectangle())
                     .contextMenu {
                         if store.isAdmin && p.role != "owner" {
@@ -255,17 +255,17 @@ struct PeopleContent: View {
                     }
                 }
                 if others.isEmpty {
-                    Text("Só você por enquanto.").font(.system(size: 15)).foregroundStyle(Theme.text3)
+                    Text("Só você por enquanto.").textStyle(.body).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
                 if store.serves("invitePerson"), access.rights(store.me)?.issues ?? store.startsInvites {
                     Button { inviting = true } label: {
                         HStack(spacing: 12) {
                             IconTile(systemImage: "person.badge.plus", size: 40)
-                            Text("Chamar alguém do time").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.actionText)
+                            Text("Chamar alguém do time").textStyle(.body, .bold).foregroundStyle(Theme.actionText)
                             Spacer(minLength: 4)
                         }
-                        .frame(minHeight: 52).contentShape(Rectangle())
+                        .rowMargin().frame(minHeight: 52).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .padding(.top, others.isEmpty ? 2 : 6)
@@ -279,12 +279,12 @@ struct PeopleContent: View {
             VStack(alignment: .leading, spacing: 8) {
                 if store.isOwner {
                     Text("Este Tucano é seu: ele não tem como sair de você. Pra apagar tudo, desligue o servidor e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o servidor em Você › Trocar de servidor.")
-                        .font(.system(size: 13)).foregroundStyle(Theme.text3).padding(.horizontal, 4)
+                        .textStyle(.note).foregroundStyle(Theme.text3).padding(.horizontal, 4)
                 } else {
                     Button("Sair deste Tucano", role: .destructive) { leaving = true }
                         .buttonStyle(SoftButtonStyle(color: Theme.chip, text: Theme.danger))
                     Text("Seu acesso acaba na hora, em todos os aparelhos. Suas conversas diretas, memórias e rotinas são apagadas. O que você disse nos canais fica com o time.")
-                        .font(.system(size: 13)).foregroundStyle(Theme.text3).padding(.horizontal, 4)
+                        .textStyle(.note).foregroundStyle(Theme.text3).padding(.horizontal, 4)
                 }
                 if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.danger).padding(.horizontal, 4) }
             }
