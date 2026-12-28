@@ -23,6 +23,7 @@ public actor Link {
     private var helloAt: ContinuousClock.Instant? // since when this line is good; nil: it said no hello yet
     private var doing = Doing.opening
     private var triedAt = ContinuousClock.now // when the last try began
+    private var onNetwork: String? // which network the phone was last said to be on; nil: none
     private var movedAt = Date.distantPast // a piece of a large answer came down: whatever else is asked comes behind it
     private var waitedAt = Date.distantPast // the server said that this line's snapshot waits its turn there
     private var continuation: AsyncStream<Incoming>.Continuation?
@@ -84,14 +85,28 @@ public actor Link {
             return false
         }
         guard let away else { return false }
-        let tried = triedAt.duration(to: .now) / .seconds(1)
         switch doing {
-        case .waiting: openAgain(after: wait.cutShort(tried: tried))
-        case .opening: if Self.stale(away: min(away, tried), quiet: 0) { openAgain(after: 0) }
+        case .waiting: hurry()
+        case .opening: if Self.stale(away: min(away, tried()), quiet: 0) { openAgain(after: 0) }
         case .refused: break
         }
         return false
     }
+
+    /// Which network the phone is on now, as the system says it; nil: none. One that came back, or another one, cuts a wait
+    /// short, as the person coming back to the app does. Nothing else is touched. A try on its way may be going by this very
+    /// network, and an open line that lost its own falls by itself. The server that refused the key did answer.
+    public func network(_ now: String?) {
+        let back = now != nil && now != onNetwork
+        onNetwork = now
+        if back, doing == .waiting { hurry() }
+    }
+
+    /// Cuts the wait there is short.
+    private func hurry() { openAgain(after: wait.cutShort(tried: tried())) }
+
+    /// How long ago the last try began, in seconds.
+    private func tried() -> TimeInterval { triedAt.duration(to: .now) / .seconds(1) }
 
     /// The server no longer has the line that a request named (410): a new one, after the wait of any line that ended. The
     /// answer may come late, when that line has ended already and another is on its way.
@@ -100,8 +115,8 @@ public actor Link {
     }
 
     private func openAgain(after pause: TimeInterval) {
-        guard continuation != nil else { return }
-        stream?.cancel()
+        guard let stream else { return } // stopped: what comes late opens no line
+        stream.cancel()
         if pause > 0 { continuation?.yield(.down) }
         doing = pause > 0 ? .waiting : .opening
         client = nil
@@ -111,7 +126,7 @@ public actor Link {
         failAll(.offline)
         generation += 1
         let g = generation
-        stream = Task { await self.run(g, after: pause) }
+        self.stream = Task { await self.run(g, after: pause) }
     }
 
     /// How long since the server last said anything on the line.
