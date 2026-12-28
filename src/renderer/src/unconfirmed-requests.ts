@@ -24,28 +24,32 @@ const isThat = async (content: Content, asked: string): Promise<boolean> => {
 };
 
 export class UnconfirmedRequests<Answer = unknown> {
-  private readonly ids = new Map<string, string>();
-  private readonly underWay = new Set<UnderWay<Answer>>();
+  private ids = new Map<string, string>();
+  private underWay = new Set<UnderWay<Answer>>();
 
   // Resolves and rejects as `ask` does.
   async send(content: Content, ask: Ask<Answer>): Promise<Answer> {
+    const { ids, underWay } = this;
     // The ones on their way as this one is asked for, even when they are answered before its content is known.
-    const before = [...this.underWay];
-    const going = { content, ended: this.follow(before, content, ask) };
-    this.underWay.add(going);
+    const before = [...underWay];
+    const going = { content, ended: this.follow(ids, before, content, ask) };
+    underWay.add(going);
     try {
       return await going.ended;
     } finally {
-      this.underWay.delete(going);
+      underWay.delete(going);
     }
   }
 
+  // Signed out: nothing of what was sent stays, and what is on its way, or a file still being read, leaves nothing.
   clear(): void {
-    this.ids.clear();
-    this.underWay.clear();
+    this.ids = new Map();
+    this.underWay = new Set();
   }
 
+  // oxlint-disable-next-line class-methods-use-this -- it works with what `send` found, and not with what a sign-out left
   private async follow(
+    ids: Map<string, string>,
     before: UnderWay<Answer>[],
     content: Content,
     ask: Ask<Answer>
@@ -58,8 +62,8 @@ export class UnconfirmedRequests<Answer = unknown> {
         return await other.ended;
       }
     }
-    const clientId = this.ids.get(asked) ?? crypto.randomUUID();
-    this.ids.set(asked, clientId);
+    const clientId = ids.get(asked) ?? crypto.randomUUID();
+    ids.set(asked, clientId);
     let answer: Answer;
     try {
       answer = await ask(clientId);
@@ -67,11 +71,11 @@ export class UnconfirmedRequests<Answer = unknown> {
       // Made then, and removed since: the person reads it now, and the next one they send is another. After any other
       // no, an earlier try whose answer was lost may still be there.
       if (error instanceof Refused && error.code === "not-found") {
-        this.ids.delete(asked);
+        ids.delete(asked);
       }
       throw error;
     }
-    this.ids.delete(asked);
+    ids.delete(asked);
     return answer;
   }
 }

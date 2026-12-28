@@ -4,6 +4,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { approvalNeeded, effectiveAccess } from '../../../../shared/doc-access'
 import type { DocFolder, DocsTree } from '../../../../shared/docs'
+import { createFolderOnce } from '../../made-once'
 import { call } from '../../rpc'
 import { onPostgres, serves } from '../../served'
 import { amAdmin, getState, navigate, toast, useStore } from '../../store'
@@ -132,7 +133,7 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
   }
   const open = (id: string): void => navigate({ kind: 'documents', folder: folder.id, doc: id })
   const newFolder = async (name: string): Promise<void> => {
-    const f = await call('docFolderSave', { parentId: folder.id, name, rule: '' })
+    const f = await createFolderOnce(folder.id, name)
     toast(L('ui.docs.docFolder.folderCreated'))
     navigate({ kind: 'documents', folder: f.id })
   }

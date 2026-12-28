@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'r
 import { L } from '../../../../shared/lang'
 import type { Doc, DocFolder, DocKind, DocsTree } from '../../../../shared/docs'
 import { sectorOf } from '../../../../shared/org'
-import { call } from '../../rpc'
+import { createFolderOnce } from '../../made-once'
 import { initials, type State } from '../../store'
 import { radioKeys } from '../../radio-keys'
 import { ownClick } from '../../repeat-click'
@@ -225,7 +225,7 @@ export function FolderPicker({ title, confirm, suggest, current, onPick, onClose
     const name = fresh.trim()
     if (!name || !chosen || busy) return
     setBusy(true)
-    call('docFolderSave', { parentId: chosen, name, rule: '' }).then(
+    createFolderOnce(chosen, name).then(
       (f) => (setMade((m) => new Set(m).add(f.id)), setChosen(f.id), setNaming(false), setFresh(''), setBusy(false)),
       (e: unknown) => (setProblem(message(e)), setBusy(false))
     )

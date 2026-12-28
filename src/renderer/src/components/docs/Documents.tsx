@@ -4,8 +4,8 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import type { DocFolder, DocsTree } from '../../../../shared/docs'
+import { createFolderOnce } from '../../made-once'
 import { useAgentAccess } from '../../postgres-agents'
-import { call } from '../../rpc'
 import { onPostgres, serves } from '../../served'
 import { amAdmin, navigate, toast, useStore, type View } from '../../store'
 import type { MenuState } from '../Dialogs'
@@ -59,7 +59,7 @@ function Home({ tree, words, upload, q, lost }: { tree: DocsTree; words: AccessW
 
   const choose = (): void => input.current?.click()
   const newFolder = async (name: string): Promise<void> => {
-    const f = await call('docFolderSave', { parentId: null, name, rule: '' })
+    const f = await createFolderOnce(null, name)
     toast(L('ui.docs.documents.folderCreated'))
     navigate({ kind: 'documents', folder: f.id })
   }
