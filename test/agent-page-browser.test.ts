@@ -1,7 +1,7 @@
 // An agent's page longer than the window, in a real browser and in the app itself (test/fixtures/agent-page.ts), with
 // something to save. When someone else saved the same agent meanwhile, letting theirs stay leaves the page where it was,
 // with the keyboard on the note that says so. The keyboard goes along the bar without moving the page, and the line being
-// typed stays above the bar. Playwright's Chromium when this machine has it, otherwise the Chrome installed; with
+// typed stays above the bar. Once the bar goes, saved or discarded, who was in it is on the open tab. Playwright's Chromium when this machine has it, otherwise the Chrome installed; with
 // neither, skipped.
 import { existsSync } from "node:fs";
 
@@ -11,11 +11,18 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { L, setLang } from "../src/shared/lang";
 import type { Agent } from "../src/shared/types";
-import type { OtherSaves, RefuseSaves } from "./fixtures/agent-page";
+import type {
+  AnswerSaves,
+  HoldSaves,
+  OtherSaves,
+  RefuseSaves,
+} from "./fixtures/agent-page";
 import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
 
 declare global {
   interface Window {
+    answerSaves: AnswerSaves;
+    holdSaves: HoldSaves;
     otherSaves: OtherSaves;
     refuseSaves: RefuseSaves;
   }
@@ -224,6 +231,47 @@ const roomUnder = async (
     },
     { bar: BAR, rows: row + 1 }
   );
+
+// What has the keyboard, whether that shows, and how far the page is scrolled.
+const keyboardAt = async (
+  page: Page
+): Promise<{ at: number; on: string | null; ring: boolean }> =>
+  await page.evaluate(() => {
+    const on = document.activeElement!;
+    const { boxShadow, outlineStyle } = getComputedStyle(on);
+    return {
+      at: document.querySelector(".page__scroll")!.scrollTop,
+      on: on === document.body ? null : on.textContent,
+      ring: boxShadow !== "none" || outlineStyle !== "none",
+    };
+  });
+// Something to save, further down the page, with the keyboard in the last field.
+const typeRole = async (page: Page): Promise<void> => {
+  await page.getByLabel(L("ui.pages.role"), { exact: true }).fill("Sells");
+  await page.locator(BAR).waitFor();
+  await page
+    .getByLabel(L("ui.postgresAgents.instructions"), { exact: true })
+    .evaluate((text: HTMLTextAreaElement) => {
+      text.setSelectionRange(0, 0);
+      text.focus({ preventScroll: true });
+    });
+  await scrollTo(page, 300);
+};
+const barGoes = async (page: Page): Promise<void> => {
+  await page.locator(BAR).waitFor({ state: "detached" });
+  await page.evaluate(
+    async () =>
+      await new Promise((resolve) => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(resolve);
+        });
+      })
+  );
+};
+const ENDS = [
+  { ends: "saved", tabs: 2, with: "ui.dialogs.save" },
+  { ends: "discarded", tabs: 1, with: "ui.teams.discard" },
+];
 
 describe.skipIf(!browser)("an agent's page longer than the window", () => {
   beforeAll(async () => {
@@ -447,4 +495,107 @@ describe.skipIf(!browser)("an agent's page longer than the window", () => {
       await visit(width, check, height);
     }
   );
+
+  describe.each([1280, 390])("once the bar goes, at %i", (width) => {
+    it.each(ENDS)(
+      "has who uses the keyboard on the open tab when it is $ends, where the page was",
+      async ({ ends, tabs }) => {
+        await visit(width, async (page) => {
+          await typeRole(page);
+          for (let went = 0; went < tabs; went += 1) {
+            // oxlint-disable-next-line no-await-in-loop -- one key after the other
+            await key(page, "Tab");
+          }
+          await key(page, "Enter");
+          await barGoes(page);
+          await expect(keyboardAt(page)).resolves.toStrictEqual({
+            at: 300,
+            on: L("ui.pages.profile"),
+            ring: true,
+          });
+          // Nothing is over it: the tabs stay at the top as the page scrolls.
+          const tab = page.getByRole("tab", { selected: true });
+          await expect(
+            tab.evaluate((on) => {
+              const { height, width: wide, x, y } = on.getBoundingClientRect();
+              return document
+                .elementFromPoint(x + wide / 2, y + height / 2)
+                ?.isSameNode(on);
+            })
+          ).resolves.toBeTruthy();
+          await expect(
+            page
+              .getByRole("status")
+              .filter({ hasText: L("ui.pages.saved") })
+              .count()
+          ).resolves.toBe(ends === "saved" ? 1 : 0);
+          await key(page, "Tab");
+          await expect(keyboardAt(page)).resolves.toMatchObject({
+            on: L("ui.pages.channelsAndSkills"),
+          });
+        });
+      }
+    );
+
+    it.each(ENDS)(
+      "shows no ring to who uses the mouse when it is $ends, where the page was",
+      async ({ with: label }) => {
+        await visit(width, async (page) => {
+          await typeRole(page);
+          await press(
+            page,
+            page.locator(BAR).getByRole("button", { name: L(label) })
+          );
+          await barGoes(page);
+          await expect(keyboardAt(page)).resolves.toMatchObject({
+            at: 300,
+            ring: false,
+          });
+        });
+      }
+    );
+
+    it("doesn't move a page too low to show the tabs", async () => {
+      await visit(
+        width,
+        async (page) => {
+          await typeRole(page);
+          await scrollTo(page, 0);
+          await press(page, page.locator(STOPS).first());
+          await barGoes(page);
+          await expect(keyboardAt(page)).resolves.toStrictEqual({
+            at: 0,
+            on: L("ui.pages.profile"),
+            ring: false,
+          });
+        },
+        260
+      );
+    });
+
+    it("leaves the keyboard in the field they went on to while it was saved", async () => {
+      await visit(width, async (page) => {
+        await typeRole(page);
+        await page.evaluate(() => {
+          window.holdSaves();
+        });
+        await key(page, "Tab");
+        await key(page, "Tab");
+        await key(page, "Enter");
+        const field = page.getByLabel(L("ui.postgresAgents.instructions"), {
+          exact: true,
+        });
+        // Past the buttons, which are off meanwhile.
+        await key(page, "Shift+Tab");
+        await field.and(page.locator(":focus")).waitFor();
+        await page.evaluate(() => {
+          window.answerSaves();
+        });
+        await barGoes(page);
+        await expect(
+          field.evaluate((on) => on.isSameNode(document.activeElement))
+        ).resolves.toBeTruthy();
+      });
+    });
+  });
 });
