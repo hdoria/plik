@@ -36,8 +36,8 @@ describe('what the person deciding is told goes', () => {
 
 describe('a command that only looks', () => {
   it('and one that may change something', () => {
-    for (const c of ['cd ~/a && cat x.ts | head -20 2>/dev/null', 'git -C ~/a log --oneline -3; git diff', "sed -n '1,9p' x.ts 2>&1", 'grep -n "() => x" a.ts', 'for f in a b; do echo $f; cat $f; done', 'find . -name x | xargs grep y']) expect(onlyLooks(c), c).toBe(true)
-    for (const c of ['cat > x.ts <<EOF\na\nEOF', 'echo a >> x.ts', "sed -i '' s/a/b/ x.ts", 'python3 x.py', 'git checkout x.ts', 'cat a | tee x.ts', 'npm test', 'find . -delete', '']) expect(onlyLooks(c), c).toBe(false)
+    for (const c of ['cd ~/a && cat x.ts | head -20 2>/dev/null', 'git -C ~/a log --oneline -3; git diff', "sed -n '1,9p' x.ts 2>&1", 'grep -n "() => x" a.ts', 'for f in a b; do echo $f; cat $f; done', 'if [ -f a ]; then cat a; else echo no; fi', 'cat l | while IFS= read -r f; do wc -l "$f"; done', 'if [[ -f a ]]; then cat a; else exit 1; fi', 'while :; do cat a; break; done', 'if command -v rg; then rg x; fi', 'find . -name x | xargs grep y', 'ls | xargs -n 1']) expect(onlyLooks(c), c).toBe(true)
+    for (const c of ['cat > x.ts <<EOF\na\nEOF', 'echo a >> x.ts', "sed -i '' s/a/b/ x.ts", 'python3 x.py', 'git checkout x.ts', 'cat a | tee x.ts', 'npm test', 'find . -delete', 'for f in *.ts; do sed -i s/a/b/ $f; done', 'if [ -f a ]; then rm a; else touch a; fi', 'while read f; do prettier --write $f; done < l', 'until make; do sleep 1; done', '! make', 'grep -rl a . | xargs sed -i s/a/b/', 'sort -uo x.ts x.ts', "awk -i inplace '{print}' x.ts", 'git diff --output=x.ts', 'command make', 'find . -name x -fprint out', '']) expect(onlyLooks(c), c).toBe(false)
   })
 })
 

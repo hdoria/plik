@@ -592,28 +592,22 @@ struct MoreScreen: View {
 /// The server's own page, for what the app doesn't draw (ServerWebView: no bridge of the app's).
 struct FullTucano: View {
     let server: Server
-    @Environment(Servers.self) private var servers
     @State private var preview: URL?
     @State private var shared: URL?
 
     var body: some View {
-        Group {
-            if let token = servers.token(for: server) {
-                ServerWebView(server: server, token: token, onOpenWindow: { preview = $0 }, onDownloaded: { shared = $0 }).ignoresSafeArea(edges: .bottom)
-            }
-        }
-        .navigationTitle(server.name).navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $preview) { url in
-            if let token = servers.token(for: server) {
+        ServerWebView(server: server, onOpenWindow: { preview = $0 }, onDownloaded: { shared = $0 })
+            .ignoresSafeArea(edges: .bottom)
+            .navigationTitle(server.name).navigationBarTitleDisplayMode(.inline)
+            .sheet(item: $preview) { url in
                 NavigationStack {
-                    ServerWebView(server: server, token: token, start: url)
+                    ServerWebView(server: server, start: url)
                         .ignoresSafeArea(edges: .bottom)
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { preview = nil } } }
                 }
                 .presentationDragIndicator(.visible)
             }
-        }
-        .sheet(item: $shared) { file in ShareSheet(items: [file]).presentationDetents([.medium, .large]) }
+            .sheet(item: $shared) { file in ShareSheet(items: [file]).presentationDetents([.medium, .large]) }
     }
 }

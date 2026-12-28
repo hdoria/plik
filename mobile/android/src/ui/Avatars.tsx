@@ -4,6 +4,7 @@ import { Image, type ImageProps } from 'expo-image';
 import { WebView as RNWebView, type WebViewMessageEvent, type WebViewProps } from 'react-native-webview';
 import * as Crypto from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
+import { PAGES, SOON } from '../core/EndedPages';
 import type { Agent, JSON as Json } from '../core/Models';
 import { avatarScript } from '../generated/avatar';
 import { agentHex } from './Components';
@@ -111,12 +112,6 @@ async function keyOf(source: string, color: string): Promise<string> {
   const hex = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, source + color);
   return hex.slice(0, 24); // the first 12 bytes
 }
-
-/**
- * How many pages can end on the same drawing, or one right after the other on the same live character. The system ends
- * them to free memory, and one more is enough then. What ends each page it's in would go on without end.
- */
-const PAGES = 3;
 
 // The off-screen page (AvatarArtHost), by its number. Null: the system ended it, and no drawing has asked for another.
 let pageNow: number | null = 1;
@@ -308,9 +303,6 @@ export function AvatarArtHost() {
 }
 
 const MOODS = ['idle', 'thinking', 'happy'];
-
-/** A screen can stay open for days and lose its page many times: only a page that ends this soon (ms) counts as the character's doing. */
-const SOON = 30_000;
 
 interface LiveProps { definition: Json; color: string; mood?: string; follow?: boolean; style?: StyleProp<ViewStyle> }
 

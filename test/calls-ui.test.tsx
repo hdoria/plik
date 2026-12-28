@@ -429,16 +429,35 @@ const named = (name: string): HTMLButtonElement | undefined =>
 const lastSeat = (): string =>
   [...document.querySelectorAll(".call-seat__name")].at(-1)?.textContent ?? "";
 // The last one with that name: a window over the page has its own.
-const click = async (name: string): Promise<void> => {
+const lastNamed = (name: string): HTMLButtonElement => {
   const button = [...document.querySelectorAll("button")].findLast(
     (b) => (b.getAttribute("aria-label") ?? b.textContent).trim() === name
   );
   if (button === undefined) {
     throw new Error(`no button ${name}`);
   }
+  return button;
+};
+const click = async (name: string): Promise<void> => {
+  const button = lastNamed(name);
   await settle(() => {
     button.dispatchEvent(new window.Event("click", { bubbles: true }));
   });
+};
+// Whether the button leaves it to the browser, which clicks as Enter goes down.
+const enterOn = async (
+  name: string,
+  type: "keydown" | "keyup"
+): Promise<boolean> => {
+  const button = lastNamed(name);
+  const event = Object.assign(
+    new window.Event(type, { bubbles: true, cancelable: true }),
+    { key: "Enter" }
+  );
+  await settle(() => {
+    button.dispatchEvent(event);
+  });
+  return !event.defaultPrevented;
 };
 const heard = async (event: CoreEvent): Promise<void> => {
   await settle(() => {
@@ -856,6 +875,41 @@ describe("the screens of a call", () => {
     } finally {
       Reflect.deleteProperty(window, "tucanoDesktop");
     }
+  });
+
+  // The app's question for the camera opens with the no chosen: an Enter still
+  // down as it opens would answer it.
+  it("asks for the camera as Enter is let go, before the call and in it", async () => {
+    await show(SALES);
+    await click("Meet");
+    // The microphone alone.
+    expect(open).toBe(1);
+    await expect(enterOn("Turn the camera on", "keydown")).resolves.toBeFalsy();
+    expect(open).toBe(1);
+    await enterOn("Turn the camera on", "keyup");
+    expect(open).toBe(2);
+    await click("Turn the camera off");
+    await click("Start");
+    await expect(enterOn("Turn the camera on", "keydown")).resolves.toBeFalsy();
+    expect(media).not.toContain("camera on");
+    await enterOn("Turn the camera on", "keyup");
+    expect(media.at(-1)).toBe("camera on");
+  });
+
+  it("leaves Enter on the microphone to the browser, before the call and in it", async () => {
+    await show(SALES);
+    await click("Meet");
+    const mute = "Mute the microphone";
+    await expect(enterOn(mute, "keydown")).resolves.toBeTruthy();
+    await click("Start");
+    const seat = { muted: false, speaking: false, unheard: false };
+    await settle(() => {
+      hear({ seats: new Map([["me", seat]]) });
+    });
+    await expect(enterOn(mute, "keydown")).resolves.toBeTruthy();
+    // Already clicked by the browser as it went down.
+    await enterOn(mute, "keyup");
+    expect(media).not.toContain("microphone off");
   });
 
   it("offers to share the screen only where that can be done", async () => {

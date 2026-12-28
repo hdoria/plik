@@ -102,7 +102,6 @@ struct ImageViewer: View {
 struct ServerPage: View {
     let url: URL
     @Environment(Store.self) private var store
-    @Environment(Servers.self) private var servers
     @Environment(\.dismiss) private var dismiss
     @State private var shared: URL?
     @State private var opened: URL? // a link the page opened in a new window: here, in its place
@@ -114,12 +113,8 @@ struct ServerPage: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if let token = servers.token(for: store.server) {
-                    ServerWebView(server: store.server, token: token, start: opened ?? url, onOpenWindow: { (opened, shown) = ($0, nil) }, onShown: { shown = $0 }, onDownloaded: { shared = $0 })
-                        .id(opened ?? url)
-                }
-            }
+            ServerWebView(server: store.server, start: opened ?? url, onOpenWindow: { (opened, shown) = ($0, nil) }, onShown: { shown = $0 }, onDownloaded: { shared = $0 })
+            .id(opened ?? url)
             .ignoresSafeArea(edges: .bottom)
             .navigationTitle(url.host?.hasPrefix(String(url.port ?? 0)) == true ? String(localized: "Prévia") : url.lastPathComponent.removingPercentEncoding ?? "")
             .navigationBarTitleDisplayMode(.inline)

@@ -1,8 +1,8 @@
-// The keys on the button that shows the screen in a call, on the screens' own code and in a real browser
-// (test/fixtures/call-switch-enter.tsx). On a Mac that hides the screen from the desktop app, the app answers with a
-// question outside the page, "Open settings" already chosen, so an Enter still down as it opens would answer it: the page
-// asks only as the key is let go. Playwright's Chromium when this machine has it, otherwise the Chrome installed; with
-// neither, skipped.
+// The keys on the buttons that turn the camera on and show the screen in a call, on the screens' own code and in a real
+// browser (test/fixtures/call-switch-enter.tsx). The desktop app may answer them with a question outside the page, one of
+// its buttons already chosen: "Don't allow" for the camera, and "Open settings" on a Mac that hides the screen. An Enter
+// still down as it opens would answer it, so the page asks only as the key is let go. Playwright's Chromium when this
+// machine has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
@@ -66,21 +66,22 @@ const lose = async (page: Page, lost: boolean): Promise<void> => {
   }, lost);
 };
 
-describe.skipIf(!browser)("the button that shows the screen in a call", () => {
-  beforeAll(async () => {
-    serve = await fixturePage(
-      "test/fixtures/call-switch-enter.tsx",
-      (code) =>
-        `<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body><div id="root"></div>${code}</body></html>`
-    );
-  });
+beforeAll(async () => {
+  serve = await fixturePage(
+    "test/fixtures/call-switch-enter.tsx",
+    (code) =>
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body><div id="root"></div>${code}</body></html>`
+  );
+});
 
-  afterAll(async () => {
-    await browser?.close();
-  });
+afterAll(async () => {
+  await browser?.close();
+});
 
+const ASKING = ["camera", "screen"];
+describe.skipIf(!browser).each(ASKING)("the %s button of a call", (kind) => {
   it("asks once for an Enter held down, and only as it is let go", async () => {
-    await visit("screen", async (page, button) => {
+    await visit(kind, async (page, button) => {
       await button.focus();
       // The first is the press, and the others repeat it.
       await page.keyboard.down("Enter");
@@ -93,7 +94,7 @@ describe.skipIf(!browser)("the button that shows the screen in a call", () => {
   });
 
   it("asks once for a short Enter, for Space, for a click and for what reads the page aloud", async () => {
-    await visit("screen", async (page, button) => {
+    await visit(kind, async (page, button) => {
       await button.press("Enter");
       await expect(asked(page)).resolves.toStrictEqual([true]);
       await button.press("Space");
@@ -110,7 +111,7 @@ describe.skipIf(!browser)("the button that shows the screen in a call", () => {
 
   // Without it, the browser refuses to bring up the choice of screen.
   it("still asks as something the person did", async () => {
-    await visit("screen", async (page, button) => {
+    await visit(kind, async (page, button) => {
       await button.press("Enter");
       await expect(
         page.evaluate(() => window.call?.byThePerson)
@@ -119,7 +120,7 @@ describe.skipIf(!browser)("the button that shows the screen in a call", () => {
   });
 
   it("asks for an Enter pressed with the Tab that came to it still down", async () => {
-    await visit("screen", async (page) => {
+    await visit(kind, async (page) => {
       await page.locator("#before").focus();
       await page.keyboard.down("Tab");
       await page.keyboard.down("Enter");
@@ -131,7 +132,7 @@ describe.skipIf(!browser)("the button that shows the screen in a call", () => {
   });
 
   it("asks nothing for the Enter that answered the question, or for one pressed elsewhere", async () => {
-    await visit("screen", async (page, button) => {
+    await visit(kind, async (page, button) => {
       await page.locator("#before").focus();
       await page.keyboard.down("Enter");
       await button.focus();
@@ -142,7 +143,7 @@ describe.skipIf(!browser)("the button that shows the screen in a call", () => {
   });
 
   it("asks nothing for an Enter that the keyboard left before it was let go", async () => {
-    await visit("screen", async (page, button) => {
+    await visit(kind, async (page, button) => {
       await button.focus();
       await page.keyboard.down("Enter");
       await page.locator("#before").focus();
@@ -153,7 +154,7 @@ describe.skipIf(!browser)("the button that shows the screen in a call", () => {
   });
 
   it("asks nothing when the call lost its line with the key down", async () => {
-    await visit("screen", async (page, button) => {
+    await visit(kind, async (page, button) => {
       await button.focus();
       await page.keyboard.down("Enter");
       await lose(page, true);
@@ -165,7 +166,7 @@ describe.skipIf(!browser)("the button that shows the screen in a call", () => {
 
   // A Mac never says that Enter was let go with Cmd down.
   it("leaves an Enter with Cmd down to the browser, once", async () => {
-    await visit("screen", async (page, button) => {
+    await visit(kind, async (page, button) => {
       await button.focus();
       await page.evaluate(() => {
         window.addEventListener("keydown", (event) => {
@@ -182,18 +183,18 @@ describe.skipIf(!browser)("the button that shows the screen in a call", () => {
       await expect(asked(page)).resolves.toStrictEqual([true, false]);
     });
   });
+});
 
-  // No question of the app's opens over these with the yes chosen, and muting doesn't wait.
-  it.each(["microphone", "camera"])(
-    "leaves the %s as it was, on the press",
-    async (kind) => {
-      await visit(kind, async (page, button) => {
-        await button.focus();
-        await page.keyboard.down("Enter");
-        await expect(asked(page)).resolves.toStrictEqual([true]);
-        await page.keyboard.up("Enter");
-        await expect(asked(page)).resolves.toStrictEqual([true]);
-      });
-    }
-  );
+// The app asks nothing for it, and muting doesn't wait.
+describe.skipIf(!browser)("the microphone button of a call", () => {
+  it("mutes on the press, not as the key is let go", async () => {
+    await visit("microphone", async (page, button) => {
+      await button.press("Enter");
+      await expect(asked(page)).resolves.toStrictEqual([true]);
+      await page.keyboard.down("Enter");
+      await expect(asked(page)).resolves.toStrictEqual([true, false]);
+      await page.keyboard.up("Enter");
+      await expect(asked(page)).resolves.toStrictEqual([true, false]);
+    });
+  });
 });
