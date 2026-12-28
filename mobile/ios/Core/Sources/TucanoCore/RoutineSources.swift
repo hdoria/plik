@@ -122,14 +122,13 @@ public final class SourcesShelf {
     }
 
     /// Read from now on, without waiting for a read from before: it opened, the line came back, or someone tries again.
-    /// A read is shared, so a screen that goes away doesn't stop it.
+    /// A failure goes at once: until this one fails too, it is loading. A read is shared, so a screen that goes away
+    /// doesn't stop it.
     public func load() async {
         stop()
+        failed = false
         // They may have lost it while the line was down.
-        if !listed {
-            sources = nil
-            failed = false
-        }
+        if !listed { sources = nil }
         again()
         await reading?.value
     }

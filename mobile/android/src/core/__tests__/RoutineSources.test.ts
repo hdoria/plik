@@ -376,14 +376,21 @@ describe('a read of what a routine can look up that the network loses', () => {
     expect([shown(shelf), server.calls.length]).toEqual([['documents'], 2])
   })
 
-  test('someone tries again after the failure: it has its own tries, and what was said stays until an answer', async () => {
+  test('someone tries again after the failure: it is loading at once, with its own tries before it failed again', async () => {
     const { server, shelf, says } = opened()
     for (const ms of [1000, 3000, 9000, 0]) { await lose(server); await wait(ms) }
+    expect(says()).toBe('failed')
     void shelf.load()
+    expect(says()).toBe('waiting')
+    for (const ms of [1000, 3000, 9000]) {
+      await lose(server)
+      expect(says()).toBe('waiting')
+      await wait(ms)
+    }
     await lose(server)
-    expect([says(), server.calls.length]).toEqual(['failed', 5])
-    await wait(1000)
-    server.calls[5]!.answer(wiki)
+    expect([says(), server.calls.length]).toEqual(['failed', 8])
+    void shelf.load()
+    server.calls[8]!.answer(wiki)
     await settle()
     expect(says()).toBe('sources')
   })

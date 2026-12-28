@@ -431,7 +431,7 @@ struct RoutineSourcesLostTests {
         #expect(shelf.sources?.kinds == ["documents"] && server.calls.count == 2)
     }
 
-    @Test("someone tries again after the failure: it has its own tries, and what was said stays until an answer")
+    @Test("someone tries again after the failure: it is loading at once, with its own tries before it failed again")
     func retried() async throws {
         let (server, shelf, rests) = try await opened()
         for n in 0..<3 {
@@ -439,11 +439,17 @@ struct RoutineSourcesLostTests {
             await rests.over()
         }
         try await server.lose(3)
-        Task { await shelf.load() }
-        try await server.lose(4)
         #expect(shelf.shown(nil) == .failed)
-        await rests.over()
-        try await server.answer(5, wiki)
+        Task { await shelf.load() }
+        for n in 4..<7 {
+            try await server.lose(n)
+            #expect(shelf.shown(nil) == .waiting)
+            await rests.over()
+        }
+        try await server.lose(7)
+        #expect(shelf.shown(nil) == .failed)
+        Task { await shelf.load() }
+        try await server.answer(8, wiki)
         #expect(shelf.sources?.kinds == ["wiki"])
     }
 }

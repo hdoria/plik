@@ -131,11 +131,14 @@ export class SourcesShelf {
     return this.sources !== null ? { kind: 'sources', sources: this.sources } : { kind: 'waiting' }
   }
 
-  /** Read from now on, without waiting for a read from before: it opened, the line came back, or someone tries again. */
+  /**
+   * Read from now on, without waiting for a read from before: it opened, the line came back, or someone tries again. A
+   * failure goes at once: until this one fails too, it is loading.
+   */
   load(): Promise<void> {
     this.stop()
     // They may have lost it while the line was down.
-    if (!this.listed) this.show(null, false)
+    if (this.failed || !this.listed) this.show(null, false)
     return this.again()
   }
 
