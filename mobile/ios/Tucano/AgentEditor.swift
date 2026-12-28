@@ -326,7 +326,7 @@ struct AgentEditor: View {
         }
         .frame(width: 130, height: 130)
         .overlay(alignment: .bottomTrailing) {
-            Image(systemName: "paintbrush.pointed.fill").font(.system(size: 13, weight: .bold)).foregroundStyle(.white).frame(width: 34, height: 34).background(Theme.accent, in: Circle()).overlay(Circle().strokeBorder(Theme.bg, lineWidth: 3))
+            Image(systemName: "paintbrush.pointed.fill").fixedSymbol(13, .bold).foregroundStyle(.white).frame(width: 34, height: 34).background(Theme.accent, in: Circle()).overlay(Circle().strokeBorder(Theme.bg, lineWidth: 3))
         }
     }
 
@@ -431,11 +431,11 @@ struct CharacterPicker: View {
             VStack(spacing: 4) {
                 Group {
                     if let def, let img = art.image(def, color: color) { Image(uiImage: img).resizable().scaledToFit() }
-                    else if def == nil { Image(systemName: "face.smiling").font(.system(size: 34)).foregroundStyle(Theme.text3) }
+                    else if def == nil { Image(systemName: "face.smiling").fixedSymbol(34).foregroundStyle(Theme.text3) }
                     else { ProgressView() }
                 }
                 .frame(width: 64, height: 64)
-                Text(def.map(Characters.name) ?? String(localized: "Rosto simples")).font(.caption2).foregroundStyle(Theme.text2).lineLimit(1)
+                Text(def.map(Characters.name) ?? String(localized: "Rosto simples")).font(.caption2).foregroundStyle(Theme.text2).lines(1)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 10)
             .background(on ? Theme.accentSoft : Theme.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))

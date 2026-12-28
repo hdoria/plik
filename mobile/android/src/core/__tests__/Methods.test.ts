@@ -345,7 +345,7 @@ const COMING_IN: Record<string, RegExp> = {
     /\n {8}\.onChange\(of: desk\.step\) \{(?:(?!\n {8}\}\n)[\s\S])*switch desk\.next \{\s+case \.email: focus = \.email\s+case \.code: focus = \.code\s+case \.name: focus = \.name\s+case nil: break\s+\}\n {8}\}\n(?![\s\S]*focus = \.)/,
   'what went wrong and what changed show, and are said': /if desk\.changed \{\s+Text\(Self\.changed\)[\s\S]*if let words = desk\.problem\?\.words \{\s+Label\(words[\s\S]*\n {8}\.announces\(said, first: true\)\n[\s\S]*return desk\.problem\?\.words \?\? \(desk\.changed \? Self\.changed : /,
   "the server's address always shows, whole: its end says whose it is":
-    /\?\? pairing\.name\)\n[^\n]*\n\s+\.lineLimit\(owner == nil \? nil : 2\)[^\n]*\n\s+if owner != nil \{ Text\(pairing\.name\)(?:(?!lineLimit|truncationMode)[^\n])*\.fixedSize\(horizontal: false, vertical: true\) \}\n/,
+    /\?\? pairing\.name\)\n[^\n]*\n\s+\.lines\(owner == nil \? nil : 2[,)][^\n]*\n\s+if owner != nil \{ Text\(pairing\.name\)(?:(?!lineLimit|\.lines\(|truncationMode)[^\n])*\.fixedSize\(horizontal: false, vertical: true\) \}\n/,
   'what was typed holds while it is on its way': /var emailField: (?:(?!\n {4}\}\n)[\s\S])*\.disabled\(desk\.busy\)[\s\S]*var codeField: (?:(?!VStack)[\s\S])*\.disabled\(desk\.busy\)/,
   'who invited and what one comes in as show': /desk\.invited\.map \{ \$0\.by \?\? "" \} \?\? owner[\s\S]*if let joinsAs = desk\.invited\?\.joinsAs \{\s+Text\(verbatim: joinsAs\)/,
 }

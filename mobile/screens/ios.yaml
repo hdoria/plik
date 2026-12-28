@@ -43,6 +43,7 @@ appId: sh.tucano.ios
     timeout: 2000
     optional: true
 # The card has no element of its own here, so this is the part of the page on screen, below the tabs.
+# The button to leave is at the end of the page, on screen with any size of text; the first invites aren't.
 - runFlow:
     when:
       true: ${MAESTRO_UPDATE == 'yes'}
@@ -52,7 +53,7 @@ appId: sh.tucano.ios
           cropOn:
             containsChild:
               containsChild:
-                text: Bia Lima
+                text: Sair deste Tucano
 - runFlow:
     when:
       true: ${MAESTRO_UPDATE != 'yes'}
@@ -65,4 +66,4 @@ appId: sh.tucano.ios
           cropOn:
             containsChild:
               containsChild:
-                text: Bia Lima
+                text: Sair deste Tucano

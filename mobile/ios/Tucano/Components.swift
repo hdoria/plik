@@ -74,7 +74,7 @@ struct FaceStack: View {
                     .overlay(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).strokeBorder(ring, lineWidth: 2).padding(-1))
             }
             if agents.count > max {
-                Text("+\(agents.count - max)").font(.system(size: size * 0.36, weight: .bold)).foregroundStyle(Theme.text2)
+                Text("+\(agents.count - max)").fixedSymbol(size * 0.36, .bold).foregroundStyle(Theme.text2)
                     .frame(width: size, height: size).background(Theme.border, in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).strokeBorder(ring, lineWidth: 2).padding(-1))
             }
@@ -85,7 +85,7 @@ struct FaceStack: View {
 /// A reply or a page, in blocks: headings, lists, quotes, code, tables. [[Wiki]] links open the wiki.
 struct MarkdownView: View {
     let text: String
-    var size: CGFloat = 16
+    var style = TextStyle.message
     var links: Color = Theme.accent
     @Environment(\.openURL) private var openURL
 
@@ -102,27 +102,27 @@ struct MarkdownView: View {
     @ViewBuilder private func view(for block: Block) -> some View {
         switch block {
         case .heading(let level, let t):
-            inline(t).font(.system(size: size + (level == 1 ? 6 : level == 2 ? 3 : 1), weight: .bold)).padding(.top, 4)
+            inline(t).textStyle(style.plus(level == 1 ? 6 : level == 2 ? 3 : 1), .bold).padding(.top, 4)
         case .paragraph(let t):
-            inline(t).font(.system(size: size)).lineSpacing(3)
+            inline(t).textStyle(style).lineSpacing(3)
         case .bullet(let t, let n):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(n.map { "\($0)." } ?? "•").foregroundStyle(Theme.text3).monospacedDigit()
-                inline(t).font(.system(size: size)).lineSpacing(3)
+                inline(t).textStyle(style).lineSpacing(3)
             }
         case .quote(let t):
-            inline(t).font(.system(size: size)).foregroundStyle(Theme.text2)
+            inline(t).textStyle(style).foregroundStyle(Theme.text2)
                 .padding(.leading, 12).overlay(alignment: .leading) { Capsule().fill(Theme.border).frame(width: 3) }
         case .code(let t, _):
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(t).font(.system(size: size - 3, design: .monospaced)).padding(12)
+                Text(t).textStyle(style.plus(-3), design: .monospaced).padding(12)
             }
             .background(Theme.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         case .table(let rows):
             ScrollView(.horizontal, showsIndicators: false) {
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                     ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
-                        GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in inline(cell).font(.system(size: size - 2, weight: i == 0 ? .semibold : .regular)) } }
+                        GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in inline(cell).textStyle(style.plus(-2), i == 0 ? .semibold : .regular) } }
                         if i == 0 { Divider() }
                     }
                 }

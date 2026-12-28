@@ -62,7 +62,7 @@ struct SkillsScreen: View {
         NavigationLink(value: Route.skill(s.id)) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(s.name).font(.body.weight(.semibold).monospaced())
-                Text(s.description).font(.caption).foregroundStyle(Theme.text2).lineLimit(2)
+                Text(s.description).font(.caption).foregroundStyle(Theme.text2).lines(2)
                 Text(s.agents.isEmpty ? String(localized: "Todo o time") : store.followers(s)).font(.caption2).foregroundStyle(Theme.text3)
             }
             .padding(.vertical, 2)
@@ -118,7 +118,7 @@ struct SkillScreen: View {
                     Text(s.description).font(.body).foregroundStyle(Theme.text2)
                     Text(store.users(s)).font(.caption).foregroundStyle(Theme.text3)
                 }
-                MarkdownView(text: s.body, size: 15).card()
+                MarkdownView(text: s.body, style: .body).card()
                 if failed {
                     Button("Não consegui carregar as versões. Tentar novamente") { retry += 1 }
                 }

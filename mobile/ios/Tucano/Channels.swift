@@ -77,7 +77,7 @@ struct MemberPicker: View {
                 AgentFace(agent: a, size: 34)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(a.name).font(.body.weight(.medium)).foregroundStyle(Theme.text)
-                    Text(a.role).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+                    Text(a.role).font(.caption).foregroundStyle(Theme.text3).lines(1)
                 }
                 Spacer()
                 Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3)
@@ -176,7 +176,7 @@ struct NewConversationSheet: View {
                         AgentFace(agent: a, size: 40, working: store.isWorking(a.id))
                         VStack(alignment: .leading, spacing: 1) {
                             Text(a.name).font(.headline).foregroundStyle(Theme.text)
-                            Text(a.role).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+                            Text(a.role).font(.caption).foregroundStyle(Theme.text3).lines(1)
                         }
                         if opening == a.id { Spacer(); ProgressView() }
                     }

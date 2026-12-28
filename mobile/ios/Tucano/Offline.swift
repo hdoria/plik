@@ -188,13 +188,14 @@ struct OutboxRows: View {
     @State private var removing: PendingSend?
     @State private var repeating: PendingSend? // one that could be there twice, for the person to hear it first
     @State private var editing: PendingSend? // one that may be in the conversation already, for the person to hear it first
+    @ScaledMetric(relativeTo: .footnote) private var one: CGFloat = 80 // as tall as one is, with what can be done with it
     var body: some View {
         let items = store.offline.pending.filter { $0.conversation == conversation && $0.thread == thread }
         if !items.isEmpty {
             ScrollView {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(item.text.isEmpty ? item.media.name ?? "" : item.text).lineLimit(1)
+                        Text(item.text.isEmpty ? item.media.name ?? "" : item.text).lines(1, large: 2)
                         HStack {
                             switch item.state {
                             case .sending: ProgressView(); Text("Enviando…")
@@ -215,7 +216,7 @@ struct OutboxRows: View {
                         }.font(.footnote.weight(.semibold))
                     }.font(.subheadline).padding(8).background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
                 }
-            }.frame(maxHeight: items.count == 1 ? 80 : 150)
+            }.frame(maxHeight: max(items.count == 1 ? 80 : 150, one))
             .confirmationDialog("Descartar envio?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
                 Button("Descartar", role: .destructive) { remove(item) }
             }

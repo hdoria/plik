@@ -128,7 +128,7 @@ struct UsageScreen: View {
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Este mês").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text3)
-                        Text("\(UsageBar.tokens(r.month)) tokens").font(.system(size: 34, weight: .heavy, design: .rounded))
+                        Text("\(UsageBar.tokens(r.month)) tokens").titleStyle(.screen, .heavy)
                         if let cache = r.cacheShare { Text("\(cache)% relido do cache").font(.caption).foregroundStyle(Theme.text3) }
                         HStack(spacing: 14) {
                             Label("\(Int(r.replies ?? 0)) respostas", systemImage: "bubble.left")

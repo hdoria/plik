@@ -14,11 +14,11 @@ struct TabBar: View {
     var body: some View {
         HStack(spacing: 0) {
             item(0, String(localized: "Hoje")) { selected in
-                Image(systemName: selected ? "sun.max.fill" : "sun.max").font(.system(size: 20, weight: .semibold))
+                Image(systemName: selected ? "sun.max.fill" : "sun.max").fixedSymbol(20, .semibold)
             }
             .overlay(alignment: .top) {
                 if store.waitingCount > 0 {
-                    Text(verbatim: "\(store.waitingCount)").font(.system(size: 11, weight: .bold)).foregroundStyle(.white).monospacedDigit()
+                    Text(verbatim: "\(store.waitingCount)").textStyle(.tab, .bold).foregroundStyle(.white).monospacedDigit()
                         .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
                         .background(Theme.action, in: Capsule())
                         .overlay(Capsule().strokeBorder(Theme.ink, lineWidth: 2).padding(-2))
@@ -27,7 +27,7 @@ struct TabBar: View {
                 }
             }
             item(1, String(localized: "Conversas")) { selected in
-                Image(systemName: selected ? "message.fill" : "message").font(.system(size: 20, weight: .semibold))
+                Image(systemName: selected ? "message.fill" : "message").fixedSymbol(20, .semibold)
             }
             .overlay(alignment: .top) {
                 if unread > 0 {
@@ -55,7 +55,7 @@ struct TabBar: View {
         } label: {
             VStack(spacing: 3) {
                 icon(selected).frame(height: 24)
-                Text(title).font(.system(size: 11, weight: selected ? .bold : .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                Text(title).textStyle(.tab, selected ? .bold : .semibold).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(selected ? Theme.ink : Theme.onInk.opacity(0.74))
             .frame(maxWidth: .infinity).frame(height: 54)
@@ -96,11 +96,11 @@ struct YouGlyph: View {
         if let person, person.picture != nil {
             PersonFace(person: person, size: size)
         } else if let person, let initial = person.name.first {
-            Text(String(initial).uppercased()).font(.system(size: size * 0.46, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+            Text(String(initial).uppercased()).fixedSymbol(size * 0.46, .heavy, design: .rounded).foregroundStyle(.white)
                 .frame(width: size, height: size)
                 .background(Self.tint(person), in: Circle())
         } else {
-            Image(systemName: "person.crop.circle.fill").font(.system(size: size))
+            Image(systemName: "person.crop.circle.fill").fixedSymbol(size)
         }
     }
 

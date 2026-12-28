@@ -109,9 +109,9 @@ struct WikiChangeRow: View {
                 Spacer()
                 Text(When.ago(change.at)).font(.caption).foregroundStyle(Theme.text3)
             }
-            Text(change.pages.joined(separator: ", ")).font(.headline).lineLimit(2)
-            if let r = change.reason, !r.isEmpty { Text(r).font(.subheadline).foregroundStyle(Theme.text2).lineLimit(3) }
-            if let s = change.sourceTitle { Label(s, systemImage: "quote.bubble").font(.caption).foregroundStyle(Theme.text3).lineLimit(1) }
+            Text(change.pages.joined(separator: ", ")).font(.headline).lines(2)
+            if let r = change.reason, !r.isEmpty { Text(r).font(.subheadline).foregroundStyle(Theme.text2).lines(3) }
+            if let s = change.sourceTitle { Label(s, systemImage: "quote.bubble").font(.caption).foregroundStyle(Theme.text3).lines(1) }
         }
         .padding(.vertical, 4)
     }
@@ -193,7 +193,7 @@ struct WikiChangeScreen: View {
     }
 
     private func added(_ text: String) -> some View {
-        MarkdownView(text: text, size: 15).padding(10).frame(maxWidth: .infinity, alignment: .leading)
+        MarkdownView(text: text, style: .body).padding(10).frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.good.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
@@ -231,7 +231,7 @@ struct WikiEditor: View {
     var body: some View {
         NavigationStack {
             TextEditor(text: $body_)
-                .font(.system(size: 16, design: .monospaced))
+                .textStyle(.message, design: .monospaced)
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 12)
                 .background(Theme.bg)

@@ -27,7 +27,7 @@ struct TestBadge: View {
 
     var body: some View {
         if agent.shownInTest {
-            Text("Em teste").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text2).lineLimit(1).fixedSize()
+            Text("Em teste").textStyle(.label, .semibold).foregroundStyle(Theme.text2).lineLimit(1).fixedSize()
                 .padding(.horizontal, 8).padding(.vertical, 2)
                 .background(Theme.panel, in: Capsule())
         }
@@ -43,10 +43,10 @@ struct AgentInTest: View {
         if agent.shownInTest {
             VStack(alignment: .leading, spacing: 8) {
                 Text("\(String(localized: "Em teste. Só quem gerencia agentes vê \(agent.name), e só em conversa privada.")) \(String(localized: "Até ser liberado, não lê o que está aberto a todos os agentes."))" as String)
-                    .font(.system(size: 14)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                    .textStyle(.pinned).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                 if store.releases(agent) {
                     Button("Liberar para a equipe") { Task { await release() } }
-                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.actionText)
+                        .textStyle(.detail, .semibold).foregroundStyle(Theme.actionText)
                         .frame(minHeight: 44).contentShape(Rectangle())
                         .buttonStyle(.plain)
                         .disabled(store.releasing(agent.id))

@@ -37,11 +37,11 @@ private struct AskHead<Nav: View>: View {
     @ViewBuilder var nav: Nav
 
     var body: some View {
-        HStack(spacing: 8) {
+        SideOrStack(spacing: 8) {
             Label(badge, systemImage: "questionmark.bubble.fill")
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.actionText)
-                .lineLimit(2)
-            Spacer(minLength: 4)
+                .textStyle(.note, .semibold).foregroundStyle(Theme.actionText)
+                .lines(2)
+            SideOnly { Spacer(minLength: 4) }
             nav
         }
     }
@@ -53,10 +53,10 @@ private struct AskTitle: View {
 
     var body: some View {
         if decision.isLong {
-            MarkdownView(text: decision.question, size: 16).foregroundStyle(Theme.text)
+            MarkdownView(text: decision.question).foregroundStyle(Theme.text)
         } else {
             Text(decision.question)
-                .font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text)
+                .textStyle(.name, .bold).foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -114,14 +114,14 @@ private struct AskAnswering: View {
         HStack(spacing: 2) {
             navButton("chevron.left", String(localized: "Pergunta anterior"), disabled: step == 0) { go(step - 1) }
             Text(reviewing ? String(localized: "Revisão") : String(localized: "\(step + 1) de \(questions.count)"))
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text3).monospacedDigit()
+                .textStyle(.label, .semibold).foregroundStyle(Theme.text3).monospacedDigit()
             navButton("chevron.right", String(localized: "Próxima pergunta"), disabled: reviewing || (step == questions.count - 1 && !allAnswered(answers))) { go(step + 1) }
         }
     }
 
     private func navButton(_ icon: String, _ label: String, disabled: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: 12, weight: .bold)).frame(width: 32, height: 32).contentShape(Rectangle())
+            Image(systemName: icon).fixedSymbol(12, .bold).frame(width: 32, height: 32).contentShape(Rectangle())
         }
         .buttonStyle(.plain).foregroundStyle(disabled ? Theme.track : Theme.text2).disabled(disabled)
         .accessibilityLabel(label)
@@ -138,18 +138,18 @@ private struct AskAnswering: View {
 
     private var review: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Confira antes de enviar").font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text)
+            Text("Confira antes de enviar").textStyle(.name, .bold).foregroundStyle(Theme.text)
             ForEach(Array(questions.enumerated()), id: \.offset) { i, q in
                 Button { withAnimation(.easeInOut(duration: 0.2)) { step = i } } label: {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(q.isLong ? String(localized: "Pergunta") : q.question).font(.footnote).foregroundStyle(Theme.text2).multilineTextAlignment(.leading)
-                            Text(answers[i].map { q.label(of: $0) } ?? "").font(.system(size: 15, weight: .semibold))
+                            Text(answers[i].map { q.label(of: $0) } ?? "").textStyle(.body, .semibold)
                                 .foregroundStyle(answers[i]?.skipped == true ? Theme.text3 : Theme.text).multilineTextAlignment(.leading)
                         }
                         .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
-                        Image(systemName: "pencil").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
+                        Image(systemName: "pencil").symbol(13, .semibold).foregroundStyle(Theme.text3)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -248,12 +248,12 @@ private struct AskStep: View {
                     other
                 }
             }
-            HStack(spacing: 8) {
+            SideOrStack(spacing: 8) {
                 Button("Pular") { onAnswer(.skip) }
-                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text3)
+                    .textStyle(.body, .semibold).foregroundStyle(Theme.text3)
                     .frame(minHeight: 40).padding(.horizontal, 6)
                     .disabled(sending)
-                Spacer(minLength: 4)
+                SideOnly { Spacer(minLength: 4) }
                 if decision.kind != .single || writing {
                     AskPrimary(title: last ? String(localized: "Enviar") : String(localized: "Próxima"), icon: last ? "paperplane.fill" : nil, busy: sending && last, disabled: typed == nil || sending, compact: true) {
                         if let typed { onAnswer(typed) }
@@ -277,14 +277,14 @@ private struct AskStep: View {
         } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(o.label).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text(o.label).textStyle(.body, .semibold).foregroundStyle(Theme.text)
                     if let d = o.description { Text(d).font(.footnote).foregroundStyle(Theme.text2) }
                 }
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Image(systemName: multiple ? (on ? "checkmark.square.fill" : "square") : (on ? "checkmark.circle.fill" : "circle"))
-                    .font(.system(size: 20)).foregroundStyle(on ? Theme.action : Theme.track)
+                    .symbol(20).foregroundStyle(on ? Theme.action : Theme.track)
             }
             .modifier(OptionRow(on: on))
         }
@@ -299,7 +299,7 @@ private struct AskStep: View {
             // Return confirms it, as Enter does on the desktop.
             TextField(String(localized: "Escreva sua resposta…"), text: $draft.other)
                 .focused($focused)
-                .font(.system(size: 15))
+                .textStyle(.body)
                 .submitLabel(last ? .send : .next)
                 .onSubmit { if let typed { onAnswer(typed) } }
                 .modifier(OptionRow(on: !draft.other.trimmingCharacters(in: .whitespaces).isEmpty))
@@ -310,9 +310,9 @@ private struct AskStep: View {
                 withAnimation(.easeInOut(duration: 0.2)) { writing = true }
             } label: {
                 HStack(spacing: 12) {
-                    Text("Outra coisa…").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text2)
+                    Text("Outra coisa…").textStyle(.body, .semibold).foregroundStyle(Theme.text2)
                     Spacer(minLength: 4)
-                    Image(systemName: "pencil").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text3)
+                    Image(systemName: "pencil").symbol(15, .semibold).foregroundStyle(Theme.text3)
                 }
                 .modifier(OptionRow(on: false))
             }
@@ -322,7 +322,7 @@ private struct AskStep: View {
     }
 
     private func field(_ placeholder: String, _ text: Binding<String>, lines: ClosedRange<Int>) -> some View {
-        TextField(placeholder, text: text, axis: .vertical).lineLimit(lines).font(.system(size: 15))
+        TextField(placeholder, text: text, axis: .vertical).lineLimit(lines).textStyle(.body)
             .padding(12).background(Theme.bg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
@@ -352,8 +352,8 @@ private struct AskPrimary: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                if busy { ProgressView().controlSize(.small).tint(Theme.onInk) } else if let icon { Image(systemName: icon).font(.system(size: 13, weight: .bold)) }
-                Text(title).font(.system(size: 15, weight: .semibold))
+                if busy { ProgressView().controlSize(.small).tint(Theme.onInk) } else if let icon { Image(systemName: icon).symbol(13, .bold) }
+                Text(title).textStyle(.body, .semibold).pillLabel()
             }
             .foregroundStyle(Theme.onInk)
             .padding(.horizontal, 18).frame(maxWidth: compact ? nil : .infinity, minHeight: compact ? 40 : 46)

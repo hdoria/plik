@@ -229,7 +229,7 @@ private struct ToolsSection: View {
                         Spacer()
                         Pill(text: t.reads ? String(localized: "Lê") : String(localized: "Altera"), color: t.reads ? Theme.good : Theme.warn)
                     }
-                    if !t.description.isEmpty { Text(t.description).font(.caption).foregroundStyle(Theme.text3).lineLimit(3) }
+                    if !t.description.isEmpty { Text(t.description).font(.caption).foregroundStyle(Theme.text3).lines(3) }
                 }
                 .padding(.vertical, 2)
             }
@@ -274,7 +274,7 @@ struct ServiceMark: View {
     var body: some View {
         let color: Color = ["google": .blue, "dev": .indigo, "work": .orange, "business": .teal, "design": .pink, "research": .purple, "finance": .green][category ?? ""] ?? Theme.accent
         Text(String(name.prefix(1)))
-            .font(.system(size: 17, weight: .bold, design: .rounded)).foregroundStyle(color)
+            .fixedSymbol(17, .bold, design: .rounded).foregroundStyle(color)
             .frame(width: 36, height: 36).background(color.opacity(0.13), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .accessibilityHidden(true)
     }

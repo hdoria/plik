@@ -75,19 +75,19 @@ struct OnboardingBar: View {
             HStack {
                 if let back {
                     Button("Voltar", action: back)
-                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text2)
+                        .textStyle(.bar, .semibold).foregroundStyle(Theme.text2)
                         .frame(minHeight: 44).contentShape(Rectangle())
                 }
                 Spacer()
                 if let skip {
                     Button("Pular", action: skip)
-                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text2)
+                        .textStyle(.bar, .semibold).foregroundStyle(Theme.text2)
                         .frame(minHeight: 44).contentShape(Rectangle())
                 }
             }
             if let step { StepDots(step: step, of: of) }
         }
-        .frame(height: 44)
+        .frame(minHeight: 44)
         .buttonStyle(.plain)
     }
 }
@@ -108,7 +108,7 @@ struct OnboardingWrap: Layout {
         for row in arrange(width: bounds.width, subviews) {
             var x = bounds.minX
             for i in row.items {
-                let size = subviews[i].sizeThatFits(.unspecified)
+                let size = subviews[i].size(within: bounds.width)
                 subviews[i].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
                 x += size.width + spacing
             }
@@ -121,7 +121,7 @@ struct OnboardingWrap: Layout {
     private func arrange(width: CGFloat, _ subviews: Subviews) -> [Row] {
         var rows = [Row()]
         for i in subviews.indices {
-            let size = subviews[i].sizeThatFits(.unspecified)
+            let size = subviews[i].size(within: width)
             if !rows[rows.count - 1].items.isEmpty, rows[rows.count - 1].width + spacing + size.width > width { rows.append(Row()) }
             var row = rows[rows.count - 1]
             row.width += (row.items.isEmpty ? 0 : spacing) + size.width
@@ -130,6 +130,26 @@ struct OnboardingWrap: Layout {
             rows[rows.count - 1] = row
         }
         return rows
+    }
+}
+
+/// A field as wide as what is written in it, up to the width there is: then it scrolls inside. With `.fixedSize()`
+/// a long text takes the field, and the whole screen with it, past the sides.
+struct WideAsText: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.size(within: proposal.width ?? .infinity) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+extension LayoutSubview {
+    /// On one line, or on more when large text makes that line wider than there is room for.
+    func size(within width: CGFloat) -> CGSize {
+        let line = sizeThatFits(.unspecified)
+        return line.width > width ? sizeThatFits(ProposedViewSize(width: width, height: nil)) : line
     }
 }
 

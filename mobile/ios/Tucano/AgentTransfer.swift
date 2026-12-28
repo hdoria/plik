@@ -90,14 +90,14 @@ struct AgentExport: View {
     /// The file as the server wrote it, to be read before it leaves the phone.
     @ViewBuilder private func written(_ file: AgentFile) -> some View {
         Section {
-            Text(verbatim: brings(file)).font(.system(size: 16, weight: .semibold))
+            Text(verbatim: brings(file)).textStyle(.message, .semibold)
             Text("Releia as instruções e as skills antes de compartilhar o arquivo. Elas foram escritas por pessoas e podem ter nomes, preços ou contatos.").font(.footnote).foregroundStyle(Theme.text2)
         }
         if !file.findings.isEmpty {
             Section {
                 ForEach(Array(file.findings.enumerated()), id: \.offset) { _, f in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: [findingName(f.kind), oneLine(f.place)].joined(separator: " · ")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text2)
+                        Text(verbatim: [findingName(f.kind), oneLine(f.place)].joined(separator: " · ")).textStyle(.note, .semibold).foregroundStyle(Theme.text2)
                         Quoted(text: f.text, title: findingName(f.kind))
                     }
                 }
@@ -206,7 +206,7 @@ struct AgentImport: View {
             }
             if desk.unsure && !desk.sending {
                 Section {
-                    Text(verbatim: inDoubt).font(.system(size: 15, weight: .semibold))
+                    Text(verbatim: inDoubt).textStyle(.body, .semibold)
                     Text(verbatim: desk.repeats ? askAgain : lookAgain).font(.footnote).foregroundStyle(Theme.text2)
                     if desk.repeats {
                         Button("Tentar de novo") { run { try await desk.confirm() } }.disabled(desk.reading)
@@ -295,7 +295,7 @@ private struct Labeled<Content: View>: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text2)
+            Text(label).textStyle(.note, .semibold).foregroundStyle(Theme.text2)
             content
         }
     }
@@ -318,7 +318,7 @@ private struct Quoted: View {
     var body: some View {
         let start = excerpt(text)
         VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: start.more ? start.text + "…" : start.text).font(.system(size: 14)).foregroundStyle(Theme.text)
+            Text(verbatim: start.more ? start.text + "…" : start.text).textStyle(.detail).foregroundStyle(Theme.text)
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Theme.bg, in: RoundedRectangle(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).stroke(Theme.track) }
@@ -344,7 +344,7 @@ private struct Whole: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(parts.indices, id: \.self) { i in
-                        Text(verbatim: parts[i].hasSuffix("\n") ? String(parts[i].dropLast()) : parts[i]).font(.system(size: 14)).foregroundStyle(Theme.text).textSelection(.enabled)
+                        Text(verbatim: parts[i].hasSuffix("\n") ? String(parts[i].dropLast()) : parts[i]).textStyle(.detail).foregroundStyle(Theme.text).textSelection(.enabled)
                     }
                 }
                 .padding(20)

@@ -11,8 +11,9 @@ struct BigButtonStyle: ButtonStyle {
     var text: Color = .white
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 18, weight: .bold))
+            .textStyle(.action, .bold)
             .foregroundStyle(text)
+            .pillLabel()
             .frame(maxWidth: .infinity, minHeight: 58)
             .background(color, in: Capsule())
             .opacity(configuration.isPressed ? 0.85 : 1)
@@ -26,8 +27,9 @@ struct QuietButtonStyle: ButtonStyle {
     var color: Color = Theme.text2
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 16, weight: .semibold))
+            .textStyle(.message, .semibold)
             .foregroundStyle(color)
+            .pillLabel()
             .frame(maxWidth: .infinity, minHeight: 48)
             .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.6 : 1)
@@ -40,8 +42,9 @@ struct SoftButtonStyle: ButtonStyle {
     var text: Color = Theme.text
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 16, weight: .semibold))
+            .textStyle(.message, .semibold)
             .foregroundStyle(text)
+            .pillLabel()
             .frame(maxWidth: .infinity, minHeight: 50)
             .background(color, in: Capsule())
             .opacity(configuration.isPressed ? 0.8 : 1)
@@ -60,7 +63,7 @@ struct Chip: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 14, weight: .semibold))
+                .textStyle(.detail, .semibold)
                 .foregroundStyle(selected ? Theme.onInk : Theme.text)
                 .padding(.horizontal, 16).frame(minHeight: 40)
                 .background(selected ? Theme.ink : Theme.chip, in: Capsule())
@@ -89,11 +92,11 @@ struct StepDots: View {
 struct Headline: View {
     let title: String
     var subtitle: String? = nil
-    var size: CGFloat = 34
+    var style = TextStyle.screen
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.display(size, .black)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-            if let subtitle { Text(subtitle).font(.system(size: 16)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true) }
+            Text(title).titleStyle(style).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            if let subtitle { Text(subtitle).textStyle(.message).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -103,7 +106,7 @@ struct Headline: View {
 struct GroupLabel: View {
     let text: String
     var body: some View {
-        Text(text.uppercased()).font(.system(size: 12, weight: .bold)).tracking(0.6).foregroundStyle(Theme.text3)
+        Text(text.uppercased()).textStyle(.label, .bold).tracking(0.6).foregroundStyle(Theme.text3)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -115,7 +118,7 @@ struct BigField: View {
     var focused = false
     var body: some View {
         TextField(placeholder, text: $text)
-            .font(.display(22, .heavy))
+            .titleStyle(.card, .heavy)
             .padding(.horizontal, 18).frame(minHeight: 58)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(focused ? Theme.action : .clear, lineWidth: 2))
@@ -129,7 +132,7 @@ struct IconTile: View {
     var fill: Color = Theme.accentSoft
     var size: CGFloat = 44
     var body: some View {
-        Image(systemName: systemImage).font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(tint)
+        Image(systemName: systemImage).fixedSymbol(size * 0.42, .semibold).foregroundStyle(tint)
             .frame(width: size, height: size)
             .background(fill, in: RoundedRectangle(cornerRadius: size * 0.34, style: .continuous))
     }

@@ -64,7 +64,7 @@ struct WikiSourcesScreen: View {
                         Image(systemName: ["conversation": "bubble.left.and.bubble.right", "message": "text.bubble", "note": "note.text", "file": "doc", "link": "link"][s.kind ?? ""] ?? "doc")
                             .foregroundStyle(Theme.accent).frame(width: 28)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(s.title ?? String(localized: "Fonte")).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text).lineLimit(2)
+                            Text(s.title ?? String(localized: "Fonte")).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text).lines(2)
                             Text(status(s)).font(.caption).foregroundStyle(s.status == "failed" ? Theme.danger : Theme.text3)
                         }
                     }
@@ -80,7 +80,7 @@ struct WikiSourcesScreen: View {
         .task(id: "\(store.wikiRevision)\(store.phase == .live)") { guard store.phase == .live else { return }; sources = ((try? await store.request(.wikiSources, as: [WikiSource].self)) ?? []).sorted { ($0.addedAt ?? 0) > ($1.addedAt ?? 0) } }
         .sheet(isPresented: Binding(get: { reading != nil }, set: { if !$0 { reading = nil } })) {
             NavigationStack {
-                ScrollView { MarkdownView(text: reading?.text ?? "", size: 15).padding(20) }.background(Theme.bg)
+                ScrollView { MarkdownView(text: reading?.text ?? "", style: .body).padding(20) }.background(Theme.bg)
                     .navigationTitle(reading?.title ?? "").navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { reading = nil } } }
             }
@@ -121,7 +121,7 @@ struct WikiReviewScreen: View {
                 ForEach(review?.findings ?? []) { f in
                     VStack(alignment: .leading, spacing: 8) {
                         Pill(text: word(f.kind), color: Theme.warn)
-                        MarkdownView(text: f.text ?? "", size: 15)
+                        MarkdownView(text: f.text ?? "", style: .body)
                         HStack {
                             Button("Ignorar") { Task { await store.perform(.wikiDismissFinding(f.id), failed: String(localized: "Não consegui.")); await load() } }.buttonStyle(.bordered)
                             if let c = f.change {
@@ -163,7 +163,7 @@ struct WikiSchemaScreen: View {
     var body: some View {
         Group {
             if original != nil {
-                TextEditor(text: $text).font(.system(size: 15, design: .monospaced)).scrollContentBackground(.hidden).padding(.horizontal, 12)
+                TextEditor(text: $text).textStyle(.body, design: .monospaced).scrollContentBackground(.hidden).padding(.horizontal, 12)
                     .safeAreaInset(edge: .top) { if let error { Text(error).font(.footnote).foregroundStyle(Theme.danger).padding(8) } }
             } else if let failed {
                 ContentUnavailableView {
@@ -225,7 +225,7 @@ struct WikiHistoryScreen: View {
             Button { open = v } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(["create": String(localized: "Criada"), "edit": String(localized: "Editada"), "delete": String(localized: "Apagada")][v.action ?? ""] ?? String(localized: "Mudou")) \(When.ago(v.at))").font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
-                    Text(by(v.by) + (v.reason.map { " · \($0)" } ?? "")).font(.caption).foregroundStyle(Theme.text3).lineLimit(2)
+                    Text(by(v.by) + (v.reason.map { " · \($0)" } ?? "")).font(.caption).foregroundStyle(Theme.text3).lines(2)
                 }
             }
             .listRowBackground(Theme.panel)
@@ -263,7 +263,7 @@ struct WikiVersionSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView { MarkdownView(text: version.after ?? String(localized: "(apagada)"), size: 15).padding(20) }.background(Theme.bg)
+            ScrollView { MarkdownView(text: version.after ?? String(localized: "(apagada)"), style: .body).padding(20) }.background(Theme.bg)
                 .safeAreaInset(edge: .top) { if let error { Text(error).font(.footnote).foregroundStyle(Theme.danger).padding(8).frame(maxWidth: .infinity).background(Theme.bg) } }
                 .navigationTitle(When.ago(version.at)).navigationBarTitleDisplayMode(.inline)
                 .toolbar {

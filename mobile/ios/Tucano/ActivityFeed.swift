@@ -38,11 +38,11 @@ struct WorkSummary: View {
     var body: some View {
         let start = Calendar.current.startOfDay(for: .now).timeIntervalSince1970 * 1000
         let delivered = store.recentWork.filter { $0.at >= start && store.state(of: $0) == .done }.count
-        HStack(spacing: 0) {
+        SideOrStack(spacing: 0, stacked: 14) {
             metric(store.waitingCount, "Pendências", "tray.fill", Theme.actionText) { store.go(.inbox) }
-            Divider().frame(height: 34)
+            SideOnly { Divider().frame(height: 34) }
             metric(store.working.count, "Em curso", "waveform", Theme.text) { filter = .active }
-            Divider().frame(height: 34)
+            SideOnly { Divider().frame(height: 34) }
             metric(delivered, "Feitas hoje", "checkmark.circle.fill", Theme.good) { filter = .done }
         }
         .padding(.vertical, 14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 22))
@@ -53,7 +53,7 @@ struct WorkSummary: View {
             VStack(spacing: 4) {
                 HStack(spacing: 6) {
                     Image(systemName: icon).font(.subheadline).foregroundStyle(color)
-                    Text(verbatim: String(number)).font(.display(23,.black)).foregroundStyle(Theme.text)
+                    Text(verbatim: String(number)).titleStyle(.count).foregroundStyle(Theme.text)
                 }
                 Text(title).font(.caption.weight(.semibold)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
             }.frame(maxWidth: .infinity).contentShape(Rectangle())
@@ -68,9 +68,9 @@ struct ActivityFeed: View {
         let latest = store.recentWork
         if !latest.isEmpty {
             VStack(spacing: 12) {
-                HStack {
-                    Text("Atividade").font(.display(22,.black))
-                    Spacer()
+                SideOrStack {
+                    Text("Atividade").titleStyle(.card)
+                    SideOnly { Spacer() }
                     Button("Ver tudo") { showing = true }.font(.subheadline.weight(.semibold)).foregroundStyle(Theme.actionText)
                 }
                 VStack(spacing: 0) {
@@ -86,9 +86,11 @@ struct ActivityFeed: View {
             Button { store.go(.routines) } label: {
                 HStack {
                     Image(systemName: "clock.arrow.circlepath").foregroundStyle(Theme.accent)
-                    Text(r.name).lineLimit(1)
-                    Spacer()
-                    Text(Date(timeIntervalSince1970: next/1000), format: .dateTime.day().month().hour().minute()).foregroundStyle(Theme.text2)
+                    SideOrStack {
+                        Text(r.name).lines(1)
+                        SideOnly { Spacer() }
+                        Text(Date(timeIntervalSince1970: next/1000), format: .dateTime.day().month().hour().minute()).foregroundStyle(Theme.text2)
+                    }
                 }.font(.subheadline.weight(.semibold))
             }.buttonStyle(.plain)
         }
@@ -160,16 +162,16 @@ private struct ActivityRow: View {
             HStack(spacing: 11) {
                 AgentFace(agent: agent, size: 36, working: state == .active)
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 5) {
+                    SideOrStack(spacing: 5) {
                         Text(agent?.name ?? "Tucano").font(.subheadline.weight(.bold))
-                        Circle().fill(state.tint).frame(width: 6,height: 6)
+                        SideOnly { Circle().fill(state.tint).frame(width: 6,height: 6) }
                         Text(state.label).font(.caption.weight(.medium)).foregroundStyle(Theme.text2)
-                        Spacer()
+                        SideOnly { Spacer() }
                         if case .message(let m) = entry {
                             Text(Date(timeIntervalSince1970: m.at / 1000), style: .relative).font(.caption2).foregroundStyle(Theme.text3)
                         }
-                    }.lineLimit(1)
-                    Text(line(state)).font(.subheadline).foregroundStyle(Theme.text2).lineLimit(2).multilineTextAlignment(.leading)
+                    }.lines(1)
+                    Text(line(state)).font(.subheadline).foregroundStyle(Theme.text2).lines(2, large: 4).multilineTextAlignment(.leading)
                 }
             }.padding(.vertical,14).contentShape(Rectangle())
         }.buttonStyle(.plain)

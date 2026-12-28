@@ -13,15 +13,17 @@ struct AgentsPaused: View {
     var body: some View {
         if store.paused {
             HStack(spacing: 8) {
-                Image(systemName: "pause.circle.fill").font(.system(size: 16)).foregroundStyle(Theme.warn).accessibilityHidden(true)
-                Text("Agentes pausados").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if store.isAdmin, store.serves("pauseAgents") {
-                    Button { Task { await store.setPaused(false) } } label: {
-                        Text("Retomar").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.actionText)
-                            .frame(minHeight: 44).contentShape(Rectangle())
+                Image(systemName: "pause.circle.fill").symbol(16).foregroundStyle(Theme.warn).accessibilityHidden(true)
+                SideOrStack(spacing: 8, stacked: 0) {
+                    Text("Agentes pausados").textStyle(.detail, .semibold).foregroundStyle(Theme.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if store.isAdmin, store.serves("pauseAgents") {
+                        Button { Task { await store.setPaused(false) } } label: {
+                            Text("Retomar").textStyle(.detail, .bold).foregroundStyle(Theme.actionText)
+                                .frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 14).frame(minHeight: 44)
@@ -40,7 +42,7 @@ struct PausedOver: View {
         let said = store.offOver(conversationId, thread: thread).map(words)
         VStack(spacing: 0) {
             if let said {
-                Text(said).font(.system(size: 14)).foregroundStyle(Theme.text2)
+                Text(said).textStyle(.pinned).foregroundStyle(Theme.text2)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).padding(.vertical, 8)
@@ -66,7 +68,7 @@ struct PausedMention: View {
 
     var body: some View {
         if let off = store.agentsOff, store.offOver(conversationId, thread: thread) == nil {
-            Text(off.words).font(.system(size: 13)).foregroundStyle(Theme.text2)
+            Text(off.words).textStyle(.note).foregroundStyle(Theme.text2)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
         }
     }
@@ -77,7 +79,7 @@ struct PausedNow: View {
     let off: AgentAccess.Off
 
     var body: some View {
-        Text(off.words).font(.system(size: 14)).foregroundStyle(Theme.text2)
+        Text(off.words).textStyle(.detail).foregroundStyle(Theme.text2)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

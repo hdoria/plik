@@ -374,7 +374,7 @@ struct MoreScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                Text("Você").font(.display(34, .black)).foregroundStyle(Theme.text).frame(minHeight: 44).accessibilityAddTraits(.isHeader)
+                Text("Você").titleStyle(.screen).foregroundStyle(Theme.text).frame(minHeight: 44).accessibilityAddTraits(.isHeader)
                 if store.me == nil { header } else {
                     Button { editingMe = true } label: { header }.buttonStyle(.plain).accessibilityHint("Seu perfil")
                 }
@@ -413,8 +413,8 @@ struct MoreScreen: View {
                                     HStack(spacing: 14) {
                                         IconTile(systemImage: "pause.circle.fill", tint: Theme.warn, fill: Theme.accentSoft, size: 34)
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text("Pausar tudo").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.text)
-                                            Text("Nenhum agente começa a trabalhar, nenhuma rotina roda.").font(.system(size: 13)).foregroundStyle(Theme.text3)
+                                            Text("Pausar tudo").textStyle(.message, .medium).foregroundStyle(Theme.text)
+                                            Text("Nenhum agente começa a trabalhar, nenhuma rotina roda.").textStyle(.note).foregroundStyle(Theme.text3)
                                                 .fixedSize(horizontal: false, vertical: true)
                                         }
                                     }
@@ -507,22 +507,22 @@ struct MoreScreen: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(store.me?.name.ifEmpty(String(localized: "Você")) ?? store.settings.workspaceName.ifEmpty("Tucano"))
-                    .font(.display(24, .black)).foregroundStyle(Theme.text).lineLimit(2)
+                    .titleStyle(.person).foregroundStyle(Theme.text).lines(2)
                 if let me = store.me {
                     Text([role(me.role), me.about.isEmpty ? nil : me.about].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 15)).foregroundStyle(Theme.text2).lineLimit(2)
+                        .textStyle(.body).foregroundStyle(Theme.text2).lines(2)
                 }
                 HStack(spacing: 6) {
                     Circle().fill(store.phase == .live ? Theme.good : Theme.warn).frame(width: 8, height: 8)
                     if let company = UIImage(dataURL: store.settings.workspacePicture) {
                         Image(uiImage: company).resizable().scaledToFill().frame(width: 20, height: 20).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)).accessibilityHidden(true)
                     }
-                    Text(tucanoLine).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text3).lineLimit(1)
+                    Text(tucanoLine).textStyle(.detail, .semibold).foregroundStyle(Theme.text3).lines(1)
                 }
                 .accessibilityElement(children: .combine)
             }
             Spacer(minLength: 0)
-            if store.me != nil { Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text3).accessibilityHidden(true) }
+            if store.me != nil { Image(systemName: "chevron.right").symbol(13, .bold).foregroundStyle(Theme.text3).accessibilityHidden(true) }
         }
         .padding(18)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
@@ -557,7 +557,7 @@ struct MoreScreen: View {
     }
 
     private func footnote(_ text: LocalizedStringKey) -> some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(Theme.text3).padding(.horizontal, 8).fixedSize(horizontal: false, vertical: true)
+        Text(text).textStyle(.note).foregroundStyle(Theme.text3).padding(.horizontal, 8).fixedSize(horizontal: false, vertical: true)
     }
 
     private func link(_ r: Route, _ title: String, _ icon: String, _ detail: String) -> some View {
@@ -567,10 +567,12 @@ struct MoreScreen: View {
     private func row(_ title: String, _ icon: String, _ detail: String, trailing: String) -> some View {
         HStack(spacing: 14) {
             IconTile(systemImage: icon, tint: Theme.actionText, fill: Theme.accentSoft, size: 34)
-            Text(title).font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.text)
-            Spacer(minLength: 8)
-            if !detail.isEmpty { Text(detail).font(.system(size: 15)).foregroundStyle(Theme.text3).lineLimit(1) }
-            Image(systemName: trailing).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text3)
+            SideOrStack(spacing: 14, stacked: 0, margin: 8) {
+                Text(title).textStyle(.message, .medium).foregroundStyle(Theme.text)
+                SideOnly { Spacer(minLength: 8) }
+                if !detail.isEmpty { Text(detail).textStyle(.body).foregroundStyle(Theme.text3).lines(1) }
+            }
+            Image(systemName: trailing).symbol(13, .bold).foregroundStyle(Theme.text3)
         }
         .padding(.horizontal, 14).frame(minHeight: 54)
         .contentShape(Rectangle())
