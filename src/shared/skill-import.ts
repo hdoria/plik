@@ -1,4 +1,3 @@
-import { L } from "./lang";
 import type { Params } from "./rpc";
 import { MAX_SERVER_SKILL_BYTES } from "./skills";
 
@@ -27,32 +26,6 @@ interface Recipe {
 export type Inspection =
   | { recipe: Recipe }
   | { error: Exclude<SkillOutcome, "imported"> };
-
-export function importNote(result: SkillOutcome, name: string): string {
-  switch (result) {
-    case "imported": {
-      return L("ui.skills.batch.imported");
-    }
-    case "invalid": {
-      return L("ui.skills.batch.invalid");
-    }
-    case "duplicate": {
-      return L("ui.skills.batch.duplicate", { name });
-    }
-    case "name": {
-      return L("ui.skills.batch.name");
-    }
-    case "description": {
-      return L("ui.skills.batch.description");
-    }
-    case "body": {
-      return L("ui.skills.batch.body");
-    }
-    default: {
-      return L("shared.skills.markdownOnly");
-    }
-  }
-}
 
 export const skillName = (s: string): string =>
   s

@@ -3,7 +3,6 @@ import type { ChangeEvent, ReactNode } from "react";
 
 import { L } from "../../../../shared/lang";
 import {
-  importNote,
   inspectSkill,
   SKILL_BATCH_BYTES,
   SKILL_BATCH_COUNT,
@@ -11,7 +10,7 @@ import {
 import type { SkillUpload } from "../../../../shared/skill-import";
 import { MAX_SERVER_SKILL_BYTES } from "../../../../shared/skills";
 import { onPostgres, serves } from "../../served";
-import { sendBatch } from "../../skill-batch";
+import { importNote, sendBatch } from "../../skill-batch";
 import { getState, reportAdmin, useStore } from "../../store";
 import { Modal } from "../Modal";
 import { AgentPicker } from "./SkillPeople";
