@@ -2,9 +2,16 @@
 // who is in them, kept in memory. What each test needs it to get wrong is a
 // field.
 import { createServer } from "node:http";
-import type { IncomingMessage, Server } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
 
 export const VOICE_TOKEN = "v".repeat(40);
+
+// What it does with a request: what it should, answer with this status, close the
+// connection, stop in the middle of an answer, or say nothing.
+export type Turn = "drop" | "half" | "silence" | "usual" | number;
+
+const JSON_TYPE = { "content-type": "application/json" };
+const REFUSAL = { error: "secret words of the service" };
 
 interface Asked {
   body: unknown;
@@ -35,6 +42,8 @@ export class FakeVoiceService {
   readonly said: { agentId: string; callId: string; text: string }[] = [];
   // Answers every request with this, when set.
   status: number | undefined;
+  // One for each request to come, and the last one for all that follow.
+  readonly turns: Turn[] = [];
   // Brings no agent into a room.
   agentless = false;
   // Says it took someone out, and didn't.
@@ -45,12 +54,27 @@ export class FakeVoiceService {
 
   constructor() {
     this.server = createServer((req, res) => {
-      void (async () => {
-        const [status, body] = await this.answer(req);
-        res.writeHead(status, { "content-type": "application/json" });
-        res.end(body === undefined ? undefined : JSON.stringify(body));
-      })();
+      void this.take(req, res);
     });
+  }
+
+  private async take(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const turn = this.turns.length > 1 ? this.turns.shift() : this.turns[0];
+    if (turn === "silence") {
+      return;
+    }
+    if (turn === "drop") {
+      req.socket.destroy();
+      return;
+    }
+    if (turn === "half") {
+      res.writeHead(200, JSON_TYPE).write("{");
+      return;
+    }
+    const [status, body] =
+      typeof turn === "number" ? [turn, REFUSAL] : await this.answer(req);
+    res.writeHead(status, JSON_TYPE);
+    res.end(body === undefined ? undefined : JSON.stringify(body));
   }
 
   private async answer(req: IncomingMessage): Promise<[number, unknown?]> {
@@ -66,7 +90,7 @@ export class FakeVoiceService {
       return [401];
     }
     if (this.status !== undefined) {
-      return [this.status, { error: "secret words of the service" }];
+      return [this.status, REFUSAL];
     }
     const [callId = "", what, who = "", then] = path.split("/").slice(3);
     if (req.method === "POST" && callId === "") {
