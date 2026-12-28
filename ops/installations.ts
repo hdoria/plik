@@ -274,10 +274,15 @@ function backupProblems(
         ? `${what}: never made`
         : `${what}: the newest good copy is ${hours(o.now - at)} old`;
     });
-  for (const { lacks, what } of rows) {
+  for (const { brandRefused, lacks, what } of rows) {
     if (lacks) {
       problems.push(
         `${what}: the newest one lacks ${lacks.join(", ")}, which its brand.json names`
+      );
+    }
+    if (brandRefused) {
+      problems.push(
+        `${what}: the version that made the newest one refuses the brand in it. This says why and makes another: npm run backup -- run ${slug}${rootFlag(root)}`
       );
     }
   }

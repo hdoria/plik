@@ -12,15 +12,14 @@ import { loadMigrations, pendingMigrations } from '../src/core/postgres/migratio
 import { checkRegistry, type CheckedRegistry, markOf } from '../src/core/postgres/revocations'
 import { parseAccessList } from '../src/core/postgres/standing'
 import type { Lowered } from '../src/core/postgres/restore'
-import { BrandError, loadServerBrand } from '../src/server/brand'
 import type { ReconcileInput, ReconcileReport } from '../src/server/reconcile'
-import type { MissingFile } from '../src/shared/brand'
-import { isBrandFile, withoutMissingFiles } from '../src/shared/brand'
+import { isBrandFile } from '../src/shared/brand'
 import { Age, checkKey, counted, opening, readAll, start, together } from './age'
-import { command, DATABASE_FILE, type Manifest, MANIFEST_FILE, REGISTRY_FILE } from './backup'
+import type { BrandBodies, CopiedBrand, Manifest } from './backup'
+import { bodiesOf, brandFiles, command, DATABASE_FILE, MANIFEST_FILE, readCopied, REGISTRY_FILE } from './backup'
 import { type Copy, copyName, type GoodCopy, type Index, isGood, type Kind, listCopies, PEOPLE_FILE, verify } from './copies'
 import {
-  checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, networkName, otherNetwork, parseEnv, privateDir, proxyAt, proxyLine, published, readEnv, rolesSql, serverEnvFromCopy, setEnv,
+  brandProblems, checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, networkName, otherNetwork, parseEnv, printable, privateDir, proxyAt, proxyLine, published, readEnv, rolesSql, serverEnvFromCopy, setEnv,
   settingsFromCopy, takeTurn, type Tls, VOLUME_LABEL, VOLUMES, volumeName, writeFile
 } from './installation'
 import { buildImage, checkHost, chooseImage, composeIn, defaultRoot, type Docker, dockerEnv, dockerUntil, install, lines, networksOn, REPO, rootFlag, SETTINGS_HEAD, UsageError, volumesOf, WAIT_SECONDS } from './new-client'
@@ -31,6 +30,7 @@ export const USAGE = `Usage: npm run restore -- <slug> --from <folder> --key <fi
   --key <file>         the private key that opens them, or - to read it from standard input
   --registry <folder>  another folder of copies to look in for a newer revocation registry
   --backup <name>      this backup instead of the newest, such as 20260131T030000000Z
+  --brand <folder>     this brand instead of the copy's, such as when the one in it is refused
   --dry-run            open and check every byte and say what would be made; write and start nothing
   --domain <host>      another address than the copy's
   --root <folder>      where installations keep their files (~/.config/popos/installations)
@@ -48,6 +48,7 @@ export interface Options {
   key: string
   registry?: string
   backup?: string
+  brand?: string
   dryRun: boolean
   domain?: string
   root: string
@@ -117,9 +118,6 @@ export function checkExtends(entries: CheckedRegistry['entries'], known: Indexed
 // The same copy fetched into two folders is one, and a whole one stands for a damaged one.
 const oneOfEach = (copies: Copy[]): Copy[] => [...new Map([...copies].sort((a, b) => Number(isGood(a)) - Number(isGood(b))).map((c) => [c.name, c])).values()]
 
-// What comes from the copy, so that nothing in it reaches the terminal as a command to it.
-const printable = (text: string): string => text.replace(/[\p{Cc}\p{Cf}]/gu, '')
-
 const when = (at: number): string => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`
 
 // What backups took before they had the brand's own rule. A few of these no brand.json can name, such as `art/a..b.png`:
@@ -139,17 +137,25 @@ function checkManifest(text: string, copy: GoodCopy, slug: string): Manifest {
 // The brand as the server will read it, from what is already open: a dry run refuses what the restore would, and
 // neither has written anything yet. Backups used to leave out documents in .txt and names that start with _ or -, and
 // still go ahead without a file the folder lacks. The brand then comes back without the fields that name them.
-function brandIn(copy: GoodCopy, brand: Manifest['brand']): { files: Map<string, Buffer>; missing: MissingFile[] } {
-  const files = new Map(Object.entries(brand).map(([name, body]) => [name, Buffer.from(body, 'base64')]))
-  const { json, missing } = withoutMissingFiles(files.get('brand.json')?.toString() ?? '', (path) => files.has(path))
-  if (missing.length) { files.set('brand.json', Buffer.from(json)) }
-  try {
-    loadServerBrand({ files, pageDir: join(REPO, 'src', 'renderer', 'public') })
-  } catch (error) {
-    if (!(error instanceof BrandError)) { throw error }
-    throw new Error(`This checkout refuses the brand inside ${copy.dir}, and nothing inside a copy can be corrected. Restore it with a checkout of the version that made it, and correct the installation's brand before you update it. Nothing was restored. The brand's problems: ${printable(error.problems.join('; '))}`, { cause: error })
+function brandIn(copy: GoodCopy, brand: Manifest['brand']): CopiedBrand {
+  const copied = readCopied(brand)
+  if (copied.problems.length > 0) {
+    // The version that made it says so in the index, and then its checkout is no way out. Older ones never said.
+    const earlier = copy.index.brandRefused ? '' : " If the server that was copied ran with that brand, a checkout of its version restores it as it was: correct the installation's brand before you update it."
+    throw new Error(`This checkout refuses the brand inside ${copy.dir}, and nothing inside a copy can be corrected. Nothing was restored. The data in it can still be restored with another brand: add --brand <folder>. A folder with only a file brand.json that says {"name":"Your company"} is enough.${earlier} The brand's problems: ${copied.problems.join('; ')}`)
   }
-  return { files, missing }
+  return copied
+}
+
+// A brand of this host in place of the copy's. The server's own loader reads the folder, so a link or a file that is
+// really somewhere else is refused here too. Then it reads what will be written, which has only what a brand can have.
+function brandFrom(folder: string): { files: BrandBodies; missing: [] } {
+  const dir = resolve(folder)
+  const files = bodiesOf(brandFiles(dir))
+  const inFolder = brandProblems({ brandDir: dir }, REPO)
+  const problems = inFolder.length > 0 ? inFolder : brandProblems({ files }, REPO)
+  if (problems.length > 0) { throw new Error(`The brand in ${dir}, given with --brand, was refused. Nothing was restored. Its problems: ${problems.join('; ')}`) }
+  return { files, missing: [] }
 }
 
 // What a restore that did not finish made, and only that: its marker's id is on each volume. The network to the proxy
@@ -232,7 +238,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   if (identity.id !== own.id) throw new Error('installation.env in the copy is of another installation')
   const password = manifest.files['postgres-password'] ?? ''
   if (!/^[0-9a-f]{64}$/.test(password)) throw new Error('postgres-password in the copy is not one that new-client makes')
-  const brand = brandIn(backup, manifest.brand)
+  const brand = o.brand === undefined ? brandIn(backup, manifest.brand) : brandFrom(o.brand)
   const unfinished = existsSync(layout.restoring)
   if (!unfinished) {
     const why = await taken(slug, layout, run)
@@ -249,6 +255,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   say(`  registry    ${age_(registry.index.takenAt)}, with ${log.entries.length - manifest.registry.count} newer than the backup`)
   say(`  people      ${people ? `as of ${age_(people.index.takenAt)}` : 'no copy says who may do what after the backup'}`)
   say(`  address     https://${domain}`)
+  if (o.brand !== undefined) { say(`  brand       from ${resolve(o.brand)}, and not the copy's`) }
   say(`  files       ${layout.dir}`)
   say(`  volumes     ${VOLUMES.map((v) => volumeName(slug, v)).join(', ')}`)
   say(`  network     ${networkName(slug)}${kept ? ' (kept)' : ''}, for its server and the proxy only`)
@@ -455,7 +462,7 @@ export async function parseOptions(argv: string[], stdin: () => Promise<string>)
     parsed = parseArgs({
       args: argv, allowPositionals: true,
       options: {
-        from: { type: 'string' }, key: { type: 'string' }, registry: { type: 'string' }, backup: { type: 'string' }, 'dry-run': { type: 'boolean', default: false }, domain: { type: 'string' },
+        from: { type: 'string' }, key: { type: 'string' }, registry: { type: 'string' }, backup: { type: 'string' }, brand: { type: 'string' }, 'dry-run': { type: 'boolean', default: false }, domain: { type: 'string' },
         root: { type: 'string' }, image: { type: 'string' }, tls: { type: 'string' }
       }
     })
@@ -470,7 +477,7 @@ export async function parseOptions(argv: string[], stdin: () => Promise<string>)
   if (v.image !== undefined && !/^[a-zA-Z0-9][\w./:@-]*$/.test(v.image)) throw new UsageError('--image must be an image reference')
   return {
     slug: checkSlug(positionals[0]!), from: v.from, key: v.key === '-' ? await stdin() : readFileSync(v.key, 'utf8'), dryRun: v['dry-run'], root: v.root ?? defaultRoot(),
-    ...(v.registry === undefined ? {} : { registry: v.registry }), ...(v.backup === undefined ? {} : { backup: v.backup }), ...(v.domain === undefined ? {} : { domain: checkDomain(v.domain) }),
+    ...(v.registry === undefined ? {} : { registry: v.registry }), ...(v.backup === undefined ? {} : { backup: v.backup }), ...(v.brand === undefined ? {} : { brand: v.brand }), ...(v.domain === undefined ? {} : { domain: checkDomain(v.domain) }),
     ...(v.image === undefined ? {} : { image: v.image }), ...(v.tls === undefined ? {} : { tls: v.tls })
   }
 }

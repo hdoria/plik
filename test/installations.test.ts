@@ -445,18 +445,21 @@ describe.skipIf(process.platform === "win32")(
       const kinds = path.join(base, "copies", "acme", "backups");
       const [newest = ""] = readdirSync(kinds).toSorted().toReversed();
       const file = path.join(kinds, newest, "index.json");
+      const index = readFileSync(file, "utf-8");
       writeFileSync(
         file,
-        readFileSync(file, "utf-8").replace(
-          "{",
-          '{"lacks": ["art/icon.png", "legal/terms.txt"],'
-        )
+        index.replace("{", '{"lacks": ["art/icon.png", "legal/terms.txt"],')
       );
       const host = await status();
       expect(problemsOf(host, "acme")).toStrictEqual([
         "backup: the newest one lacks art/icon.png, legal/terms.txt, which its brand.json names",
       ]);
       expect(problemsOf(host, "globex")).toStrictEqual([]);
+      // As one whose own version refuses the brand in it.
+      writeFileSync(file, index.replace("{", '{"brandRefused": true,'));
+      expect(problemsOf(await status(), "acme")).toStrictEqual([
+        `backup: the version that made the newest one refuses the brand in it. This says why and makes another: npm run backup -- run acme --root ${root}`,
+      ]);
       // The next whole one puts it right.
       await copy("acme", "backups", NOW - HOUR);
       expect(problemsOf(await status(), "acme")).toStrictEqual([]);

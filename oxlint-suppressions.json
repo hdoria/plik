@@ -151,7 +151,7 @@
   },
   "ops/backup.ts": {
     "curly": {
-      "count": 46
+      "count": 45
     },
     "import/consistent-type-specifier-style": {
       "count": 6
@@ -181,7 +181,7 @@
       "count": 4
     },
     "typescript/dot-notation": {
-      "count": 10
+      "count": 9
     },
     "typescript/no-confusing-void-expression": {
       "count": 2
@@ -202,7 +202,7 @@
       "count": 1
     },
     "typescript/return-await": {
-      "count": 6
+      "count": 5
     },
     "typescript/strict-boolean-expressions": {
       "count": 14
@@ -438,7 +438,7 @@
       "count": 47
     },
     "import/consistent-type-specifier-style": {
-      "count": 10
+      "count": 9
     },
     "no-await-in-loop": {
       "count": 2
@@ -501,9 +501,6 @@
       "count": 2
     },
     "unicorn/prefer-import-meta-properties": {
-      "count": 1
-    },
-    "unicorn/prefer-string-replace-all": {
       "count": 1
     },
     "unicorn/text-encoding-identifier-case": {
@@ -33887,7 +33884,7 @@
       "count": 1
     },
     "prefer-destructuring": {
-      "count": 4
+      "count": 3
     },
     "prefer-named-capture-group": {
       "count": 3
@@ -33905,7 +33902,7 @@
       "count": 1
     },
     "require-unicode-regexp": {
-      "count": 38
+      "count": 37
     },
     "typescript/dot-notation": {
       "count": 33
@@ -33956,7 +33953,7 @@
       "count": 1
     },
     "unicorn/text-encoding-identifier-case": {
-      "count": 17
+      "count": 16
     },
     "vitest/no-standalone-expect": {
       "count": 3
