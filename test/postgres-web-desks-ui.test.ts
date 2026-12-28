@@ -420,16 +420,22 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
       await ana.keyboard.type("de novo");
       await typesThere("de novo");
 
-      // A press that got there, though its answer didn't come back.
+      // A press that got there, though its answer didn't come back. The pointer
+      // is over it already, so that the press goes by itself.
+      const buttons = (): string[] =>
+        box.done.flatMap((one) => /mouse(?:down|up) \d/u.exec(one) ?? []);
+      await ana.locator(".desk-screen__hands").hover();
+      await expect
+        .poll(() => box.done.some((one) => one.startsWith("mousemove")))
+        .toBeTruthy();
       await ana.route("**/desk/*/hands", async (route) => {
         await route.fetch();
         await route.abort("connectionreset");
       });
-      await ana.locator(".desk-screen__hands").click();
+      await ana.mouse.down();
       await alert.filter({ hasText: "Confira a tela" }).waitFor();
+      await ana.mouse.up();
       await ana.unroute("**/desk/*/hands");
-      const buttons = (): string[] =>
-        box.done.flatMap((one) => /mouse(?:down|up) \d/u.exec(one) ?? []);
       expect(buttons()).toStrictEqual(["mousedown 1"]);
       await press(ana, "Continuar");
       await expect.poll(buttons).toStrictEqual(["mousedown 1", "mouseup 1"]);
