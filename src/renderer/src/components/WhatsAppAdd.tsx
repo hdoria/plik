@@ -231,7 +231,8 @@ export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit
   }
 
   const count = picked.size
-  const search = n.kind === 'cloud' ? L('ui.whatsAppAdd.searchAContact') : L('ui.whatsAppAdd.searchAContactOrGroup')
+  // The PostgreSQL server only has individual conversations.
+  const search = readOnly || n.kind === 'cloud' ? L('ui.whatsAppAdd.searchAContact') : L('ui.whatsAppAdd.searchAContactOrGroup')
   const emptyText = (): string => {
     if (query) return L('ui.whatsAppAdd.nothingWithThatNameTryAnother')
     if (chats && chats.length > 0) return L('ui.whatsAppAdd.everyContactHereIsAlreadyAllowed')

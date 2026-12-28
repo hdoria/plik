@@ -44,7 +44,7 @@ function Mark({ subject }: { subject: WorkSubject }): ReactNode {
     )
   return (
     <span className="subject__faces">
-      {agents.map((a, i) => a && <AgentAvatar key={ids[i]} agent={a} size={FACE} busy={on.length > 0} still={!on.length} />)}
+      {agents.map((a, i) => a && <AgentAvatar key={ids[i]} agent={a} size={FACE} busy={on.length > 0} still={!on.length} alone />)}
     </span>
   )
 }

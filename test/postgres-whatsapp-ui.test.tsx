@@ -235,6 +235,7 @@ it('reserves read access for specific contacts, requests history and revokes it'
   expect(dialog()?.textContent).toContain(L('ui.whatsApp.readOnlyNotice'))
   expect(dialog()?.textContent).not.toContain(L('ui.whatsAppAdd.everyConversation'))
   expect(dialog()?.querySelector('[role="radio"]')).toBeNull()
+  expect(dialog()?.querySelector('input[type="search"]')?.getAttribute('aria-label')).toBe(L('ui.whatsAppAdd.searchAContact'))
   await click('.wa-picker .member')
   await click('.wa-picker .btn--primary')
   expect(rpc).toHaveBeenCalledWith('whatsappSetAccess', { id: number.id, revision: 'r1', access: [row, { ...row, chat: contact.id }] })

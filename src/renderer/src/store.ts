@@ -1060,6 +1060,7 @@ function conversationAudienceChanged(next: Conversation): boolean {
 // PostgreSQL sends a hint without recipe text or routine data. Withdraw affected rows
 // before publishing a change of access. Only the latest read since the opening wins.
 let skillRead = 0
+let skillsRead: Promise<void> = Promise.resolve()
 function syncSkills(e: CoreEvent): void {
   if (!onPostgres() || !serves('listSkills')) return
   if (e.type === 'agent') {
@@ -1070,9 +1071,26 @@ function syncSkills(e: CoreEvent): void {
   // Never keep a private history or an archived recipe across a role change.
   if (e.type !== 'skills_changed') set(s => ({ ...s, skills: [] }))
   const accept = (skills: Skill[]): void => {
-    if (read === skillRead) set(s => ({ ...s, skills }))
+    if (read !== skillRead) return
+    // What another admin archived meanwhile is no longer picked, even if it comes back.
+    set(s => ({ ...s, skills, selectedSkills: new Set([...s.selectedSkills].filter((id) => skills.some((k) => k.id === id && k.state === 'active'))) }))
   }
-  void call('listSkills').then(accept, () => accept([]))
+  skillsRead = call('listSkills').then(accept, () => accept([]))
+}
+// While the list is read again there are no skills here, and that is no answer about any of them.
+async function skillsSettled(): Promise<void> {
+  const read = skillsRead
+  await read
+  if (read !== skillsRead) {
+    await skillsSettled()
+  }
+}
+async function thenSettled(sent: Promise<void>): Promise<void> {
+  try {
+    await sent
+  } finally {
+    await skillsSettled()
+  }
 }
 
 let routineRead = 0
@@ -2835,13 +2853,17 @@ export async function archiveSkills(confirm: (count: number) => Promise<boolean>
   try {
     if (!await confirm(ids.size) || !current() || !amAdmin(state)) return
     set((s) => ({ ...s, skillArchive: { ids, phase: 'archiving' } }))
+    if (onPostgres()) {
+      await skillsSettled()
+    }
     const result = await archiveSelectedSkills(
       ids,
       () => current() && amAdmin(state) ? state : { skills: [], selectedSkills: new Set<string>() },
       (id) => {
         // On PostgreSQL the server takes a change only over the version this page has.
         const expectedAt = onPostgres() ? state.skills.find((k) => k.id === id)?.updatedAt : undefined
-        return callWithTimeout(15_000, 'archiveSkill', { id, archived: true, ...(expectedAt === undefined ? {} : { expectedAt }) })
+        const sent = callWithTimeout(15_000, 'archiveSkill', { id, archived: true, ...(expectedAt === undefined ? {} : { expectedAt }) })
+        return onPostgres() ? thenSettled(sent) : sent
       },
       // There the page hears only that skills changed: what was archived is read before it is counted.
       async () => {
