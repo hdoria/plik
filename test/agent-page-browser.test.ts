@@ -307,8 +307,8 @@ describe.skipIf(!browser)("an agent's page longer than the window", () => {
     { bar: "several of theirs", height: 800, width: 390 },
     // A phone on its side.
     { bar: "several of theirs", height: 390, width: 844 },
-    // The narrowest phone, where the refusal takes most of the bar.
-    { bar: "several beside a refusal", height: 568, width: 320 },
+    // Where the refusal and the buttons take all of the bar.
+    { bar: "several beside a refusal", height: 480, width: 320 },
   ])(
     "stays where it was as Tab goes along the bar, at $width by $height, with $bar",
     async ({ bar, height, width }) => {
@@ -342,6 +342,26 @@ describe.skipIf(!browser)("an agent's page longer than the window", () => {
       await visit(width, check, height);
     }
   );
+
+  it("shows a long refusal and Save at once on the narrowest phone, beside what they made of the fields", async () => {
+    await visit(
+      320,
+      async (page) => {
+        await change(page, "several beside a refusal");
+        const bar = (await page.locator(BAR).boundingBox())!;
+        for (const what of [
+          page.locator(BAR).getByText(REFUSAL),
+          page.locator(STOPS).last(),
+        ]) {
+          // oxlint-disable-next-line no-await-in-loop -- one after the other
+          const box = (await what.boundingBox())!;
+          expect(box.y).toBeGreaterThan(bar.y);
+          expect(box.y + box.height).toBeLessThan(bar.y + bar.height);
+        }
+      },
+      568
+    );
+  });
 
   it.each<{ bar: Bar; height: number; width: number }>([
     { bar: "only its buttons", height: 800, width: 1280 },

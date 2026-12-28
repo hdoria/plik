@@ -525,6 +525,7 @@
 .agent-page__save-row {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
 }
@@ -541,6 +542,11 @@
 .agent-page__save:has(.agent-page__changed) {
   max-height: calc(50vh - 20px);
   overflow-y: auto;
+  scroll-padding: 10px;
+}
+/* There a refusal goes over the buttons: beside them, a phone's width makes it several times taller. */
+.agent-page__changed + .agent-page__save-row .field__error {
+  flex-basis: 100%;
 }
 .agent-page__save .field__error {
   margin: 0;
