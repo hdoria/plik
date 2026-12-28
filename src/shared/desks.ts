@@ -8,11 +8,16 @@ export const DESK_LIMITS = {
   checkMs: 5000,
   // Nobody uses it or watches for this long, and it closes.
   idleMs: 15 * 60_000,
+  // Used since the last copy of its files, and this long after it, there is
+  // another.
+  keepMs: 10 * 60_000,
   // The least between two requests for a picture, however many people watch. One
   // that shows what a hand just did may come sooner.
   pictureMs: 100,
   // Without a request from whoever is in control for this long, they are gone.
   signalMs: 2 * 60_000,
+  // How often the copies that were to be erased are asked for again.
+  sweepMs: 60_000,
   // Requests of acts that may wait for the one before.
   waiting: 8,
   // Without a request from whoever watches for this long, they no longer do.
@@ -29,19 +34,42 @@ export interface DeskState {
   state: "changing" | "held" | "hidden" | "shown";
   // What is seen and done is of one turn, and ends with it.
   turn: number;
+  // Its last changes couldn't be kept, and it doesn't close by itself.
+  unkept?: true;
   // Who sees it now, whoever is in control apart.
   watching: string[];
 }
 
-// none: there is none for this agent, or not for whoever asks.
-export type DeskView = DeskState | { state: "closed" | "none" | "opening" };
+// closing: its files are being kept. none: there is none for this agent, or not
+// for whoever asks. files: what is there of it, for whoever may erase it, also
+// when the agent may have no desktop now. gaveWay: it closed for another agent's.
+export interface DeskAway {
+  files?: "erasing" | "kept";
+  gaveWay?: true;
+  state: "closed" | "closing" | "none" | "opening";
+}
+
+// It opens only once somebody chooses, in `openDesk`, since its files aren't the
+// last ones known. kept: the copy there is, when it was made by that machine's
+// clock. Unset, there is none, and it can only begin empty.
+export interface DeskAsking {
+  kept?: { at: number; id: string };
+  state: "asks";
+}
+
+export type DeskView = DeskAsking | DeskAway | DeskState;
+
+// Chosen instead of a copy's id. What there is of it is erased.
+export const BEGIN_EMPTY = "empty";
 
 // take: sees it alone, and acts on it. return: everyone who may sees it again, as
 // it is. return-clean: the same, once every program was closed. clear: that for a
-// hidden one, which nobody looks at first. close: with all that is there.
+// hidden one, which nobody looks at first. close: once its files were kept.
+// close-anyway: also when they can't be.
 export const DESK_STEPS = [
   "clear",
   "close",
+  "close-anyway",
   "return",
   "return-clean",
   "take",

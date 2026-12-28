@@ -16,6 +16,13 @@ export interface Known {
   valid?: Mark | undefined;
 }
 
+// Of a desktop that never kept any.
+export const NONE: Known = { given: [], last: 0, unsure: false };
+
+// Whether there may be a copy that counts, so that it opens nowhere else.
+export const isLivedIn = ({ given, valid }: Known): boolean =>
+  valid !== undefined || given.length > 0;
+
 // opens: with this one, or empty when unset. notes: a copy it hadn't heard of,
 // which counts from now on. asks: whoever may delete the desktop has to choose
 // first. gone: there was a copy, and that runner has none. other: it has one that

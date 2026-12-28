@@ -1,18 +1,27 @@
 // Where each agent's desktop keeps its files, and which copy counts, as written
 // down (docs/adr/0021, "Em qual executor ela mora"). What follows from it is
 // decided in ../desk-files.ts. Every change is made under the home's lock.
-import { and, asc, eq, lte, sql } from "drizzle-orm";
+import { and, asc, eq, notInArray, or, sql } from "drizzle-orm";
 import type { PoolClient } from "pg";
 
-import type { Mark } from "../../runner/wire.ts";
+import type { Copy } from "../../runner/wire.ts";
+import { NONE } from "../desk-files.ts";
 import type { Known } from "../desk-files.ts";
 import { drizzleOn } from "./drizzle";
-import { deskErasures, deskHomes, deskMarks } from "./schema";
+import { deskErasures, deskHomes, deskMarks, runners } from "./schema";
 
 export interface Home {
   known: Known;
   runnerId: string;
 }
+
+// A copy that is on a runner.
+export interface Found {
+  copy: Copy;
+  runnerId: string;
+}
+
+export type Erasure = typeof deskErasures.$inferSelect;
 
 // Undefined: this agent's desktop never opened with files. Nobody else changes it
 // until the transaction ends.
@@ -65,68 +74,94 @@ export async function settleDesk(
   }
 }
 
-// Has the copies of a desktop erased, whenever their runner is there. also: the
-// ones seen on that runner that weren't of here. Its next copy is a new one, and
-// is never taken for these.
+// Copies to be erased once their runner is there. One that was still waiting
+// isn't forgotten.
+async function queue(
+  c: PoolClient,
+  { agentId, askedAt, ids, runnerId }: Erasure
+): Promise<void> {
+  if (ids.length > 0) {
+    await drizzleOn(c)
+      .insert(deskErasures)
+      .values({ agentId, askedAt, ids, runnerId })
+      .onConflictDoUpdate({
+        set: {
+          askedAt,
+          ids: sql`${deskErasures.ids} || excluded.ids`,
+        },
+        target: [deskErasures.runnerId, deskErasures.agentId],
+      });
+  }
+}
+
+// Has the copies of a desktop erased. found: one seen on a runner that isn't of
+// here, too. Its next copy is a new one, and is never taken for these.
 export async function eraseDesk(
   c: PoolClient,
   agentId: string,
-  { also = [], at }: { also?: readonly Mark[]; at: number }
+  { at, found }: { at: number; found?: Found | undefined }
 ): Promise<void> {
   const home = await deskHome(c, agentId);
-  if (home === undefined) {
+  const runnerId = home?.runnerId ?? found?.runnerId;
+  if (runnerId === undefined) {
     return;
   }
-  const { known, runnerId } = home;
-  const gone = [...known.given, ...also];
-  if (known.valid !== undefined) {
-    gone.push(known.valid);
-  }
-  const last = Math.max(known.last, ...also.map(({ n }) => n));
-  const empty = { given: [], last, unsure: false, valid: undefined };
-  await settleDesk(c, agentId, { known: empty, runnerId });
-  if (gone.length === 0) {
-    return;
-  }
-  const ids = gone.map(({ id }) => id);
-  // One that was still waiting isn't forgotten.
-  await drizzleOn(c)
-    .insert(deskErasures)
-    .values({ agentId, askedAt: at, ids, runnerId })
-    .onConflictDoUpdate({
-      set: {
-        askedAt: at,
-        ids: sql`${deskErasures.ids} || excluded.ids`,
-      },
-      target: [deskErasures.runnerId, deskErasures.agentId],
+  const { given, last, valid } = home?.known ?? NONE;
+  await settleDesk(c, agentId, {
+    known: { ...NONE, last: Math.max(last, found?.copy.n ?? 0) },
+    runnerId,
+  });
+  const ids = [...given, ...(valid === undefined ? [] : [valid])].map(
+    ({ id }) => id
+  );
+  await queue(c, { agentId, askedAt: at, ids, runnerId });
+  if (found !== undefined) {
+    const { copy, runnerId: where } = found;
+    await queue(c, {
+      agentId,
+      askedAt: at,
+      ids: [copy.id],
+      runnerId: where,
     });
+  }
 }
 
-export interface Erasure {
-  agentId: string;
-  askedAt: number;
-  ids: string[];
-}
-
+// What to erase on a runner: its own, and what was of one that is no longer
+// here. The same machine may be back with another key, and an id is of one copy
+// alone, wherever that is.
 export const erasuresOn = async (
   c: PoolClient,
   runnerId: string
+): Promise<Erasure[]> => {
+  const db = drizzleOn(c);
+  return await db
+    .select()
+    .from(deskErasures)
+    .where(
+      or(
+        eq(deskErasures.runnerId, runnerId),
+        notInArray(
+          deskErasures.runnerId,
+          db.select({ id: runners.id }).from(runners)
+        )
+      )
+    )
+    .orderBy(asc(deskErasures.askedAt), asc(deskErasures.agentId));
+};
+
+export const erasuresOf = async (
+  c: PoolClient,
+  agentId: string
 ): Promise<Erasure[]> =>
   await drizzleOn(c)
-    .select({
-      agentId: deskErasures.agentId,
-      askedAt: deskErasures.askedAt,
-      ids: deskErasures.ids,
-    })
+    .select()
     .from(deskErasures)
-    .where(eq(deskErasures.runnerId, runnerId))
-    .orderBy(asc(deskErasures.askedAt), asc(deskErasures.agentId));
+    .where(eq(deskErasures.agentId, agentId));
 
-// Its runner did it. One asked for meanwhile stays.
+// Its runner did it. What was asked for meanwhile stays.
 export async function erasedOn(
   c: PoolClient,
-  runnerId: string,
-  { agentId, askedAt, ids }: Erasure
+  { agentId, ids, runnerId }: Erasure
 ): Promise<void> {
   await drizzleOn(c)
     .delete(deskErasures)
@@ -134,8 +169,30 @@ export async function erasedOn(
       and(
         eq(deskErasures.runnerId, runnerId),
         eq(deskErasures.agentId, agentId),
-        lte(deskErasures.askedAt, askedAt),
         eq(deskErasures.ids, ids)
       )
     );
+}
+
+// erasing: somebody had them erased, and their runner hasn't done it yet. kept:
+// there are some, as far as is known here.
+export async function deskFiles(
+  c: PoolClient,
+  agentId: string
+): Promise<"erasing" | "kept" | undefined> {
+  const db = drizzleOn(c);
+  const [home] = await db
+    .select({ countsId: deskHomes.countsId })
+    .from(deskHomes)
+    .where(eq(deskHomes.agentId, agentId));
+  const given = await db
+    .select({ id: deskMarks.id })
+    .from(deskMarks)
+    .where(eq(deskMarks.agentId, agentId))
+    .limit(1);
+  if (given.length > 0 || typeof home?.countsId === "string") {
+    return "kept";
+  }
+  const waits = await erasuresOf(c, agentId);
+  return waits.length > 0 ? "erasing" : undefined;
 }

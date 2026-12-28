@@ -93,6 +93,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     afterEach(async () => {
       await sql.query("DELETE FROM desk_erasures");
+      await sql.query("DELETE FROM runners");
     });
 
     afterAll(async () => {
@@ -136,14 +137,23 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       await inside(async (c) => {
         await settleDesk(c, agentId, { known, runnerId: "one" });
-        await eraseDesk(c, agentId, { also: [mark(9)], at: 5 });
+        const found = { copy: { ...mark(9), at: 1, size: 1 }, runnerId: "one" };
+        await eraseDesk(c, agentId, { at: 5, found });
       });
       const [waits] = await inside(async (c) => await erasuresOn(c, "one"));
       expect(waits).toStrictEqual({
         agentId,
         askedAt: 5,
-        ids: ["copy-4", "copy-9", "copy-3"],
+        ids: ["copy-4", "copy-3", "copy-9"],
+        runnerId: "one",
       });
+      // Its runner isn't here any more, and may be back as any other.
+      await expect(
+        inside(async (c) => await erasuresOn(c, "two"))
+      ).resolves.toStrictEqual([waits]);
+      await sql.query(
+        "INSERT INTO runners (id, name, key_hash, created_at) VALUES ('one', 'One', 'x', 1)"
+      );
       await expect(
         inside(async (c) => await erasuresOn(c, "two"))
       ).resolves.toStrictEqual([]);
@@ -170,13 +180,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const two = { ...NEW, last: 2, valid: mark(2) };
         await settleDesk(c, agentId, { known: two, runnerId: "one" });
         await eraseDesk(c, agentId, { at: 1 });
-        await erasedOn(c, "one", first);
+        await erasedOn(c, first);
       });
       const [both] = await inside(async (c) => await erasuresOn(c, "one"));
       expect(both?.ids).toStrictEqual(["copy-1", "copy-2"]);
       await inside(async (c) => {
         if (both !== undefined) {
-          await erasedOn(c, "one", both);
+          await erasedOn(c, both);
         }
       });
       await expect(
@@ -192,7 +202,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       await expect(
         inside(async (c) => await erasuresOn(c, "one"))
-      ).resolves.toStrictEqual([{ agentId, askedAt: 7, ids: ["copy-1"] }]);
+      ).resolves.toStrictEqual([
+        { agentId, askedAt: 7, ids: ["copy-1"], runnerId: "one" },
+      ]);
     });
 
     it("say nothing to erase when nothing was ever kept", async () => {
