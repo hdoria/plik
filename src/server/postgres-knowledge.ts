@@ -37,7 +37,7 @@ export function serveKnowledge(pages: Pick<PostgresChatPages, 'register' | 'tell
       await apply(person.id, params as Params<M>, now, stopped)
     })
   }
-  on('addMemory', (who, { text, scope }, now) => notes.save(who, { op: 'add', scope, text }, now))
+  on('addMemory', (who, { clientId, text, scope }, now) => notes.save(who, { op: 'add', clientId, scope, text }, now))
   on('editMemory', (who, { id, text }, now) => notes.save(who, { op: 'edit', id, text }, now))
   on('confirmMemory', (who, { id }, now) => notes.save(who, { op: 'confirm', id }, now))
   on('forgetMemory', (who, { id, reason }, now) => notes.save(who, { op: 'forget', id, reason }, now))

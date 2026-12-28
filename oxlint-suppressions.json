@@ -12101,9 +12101,6 @@
     "curly": {
       "count": 8
     },
-    "no-inline-comments": {
-      "count": 1
-    },
     "require-await": {
       "count": 1
     },
@@ -12284,7 +12281,7 @@
       "count": 1
     },
     "no-use-before-define": {
-      "count": 2
+      "count": 1
     },
     "no-useless-escape": {
       "count": 1
@@ -12311,7 +12308,7 @@
       "count": 6
     },
     "typescript/return-await": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-boolean-expressions": {
       "count": 2
@@ -23070,7 +23067,7 @@
       "count": 5
     },
     "curly": {
-      "count": 153
+      "count": 152
     },
     "import/consistent-type-specifier-style": {
       "count": 15
@@ -23085,7 +23082,7 @@
       "count": 3
     },
     "no-await-in-loop": {
-      "count": 2
+      "count": 1
     },
     "no-bitwise": {
       "count": 3
@@ -31481,7 +31478,7 @@
       "count": 3
     },
     "no-inline-comments": {
-      "count": 257
+      "count": 256
     },
     "typescript/consistent-type-definitions": {
       "count": 5
@@ -55501,9 +55498,6 @@
     },
     "vitest/prefer-import-in-mock": {
       "count": 3
-    },
-    "vitest/prefer-strict-equal": {
-      "count": 1
     },
     "vitest/prefer-to-be-falsy": {
       "count": 1

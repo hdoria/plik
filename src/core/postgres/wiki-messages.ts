@@ -9,6 +9,7 @@ import { visibleAt } from '../message-routing'
 import { permissionsIn, shareAdministration } from './administration'
 import { presentPerson } from './agents'
 import { drizzleOn } from './drizzle'
+import { askedBy } from './made-once'
 import { accessNow } from './member-access'
 import { storedMessage } from './message-store'
 import { historyLimit } from './opening'
@@ -36,7 +37,8 @@ export function sharedMessage(channel: Channel, at: number, limit: number, reade
 export class PostgresWikiMessages {
   constructor(private readonly pool: Pool) {}
 
-  async keepMessage(actorId: string, messageId: string, now = Date.now()): Promise<number> {
+  // True: a new note. False: the one the same request (`clientId`, made-once.ts) saved before, with the text it had then.
+  async keepMessage(actorId: string, messageId: string, now = Date.now(), clientId?: string): Promise<boolean> {
     const id = textOf(messageId, 200)
     return transaction(this.pool, async (c) => {
       await shareAdministration(c)
@@ -72,8 +74,8 @@ export class PostgresWikiMessages {
       )).for('share')
       if (!message) return notAllowed()
       if (!message.text.trim()) return refuse(L('core.postgresWiki.emptyMessage'))
-      await addWikiNote(db, actor, { title: `#${channel.name}`, text: message.text }, now)
-      return 0 // The RPC counts change packages. Saving a source alone produces none.
+      // All that is above holds for one asked again too: whoever may not keep this message now hears nothing of the note.
+      return await addWikiNote(c, actor, { title: `#${channel.name}`, text: message.text }, now, askedBy(actorId, 'wikiKeepMessage', clientId, id))
     })
   }
 }

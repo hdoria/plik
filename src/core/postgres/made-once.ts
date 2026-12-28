@@ -23,6 +23,23 @@ export interface MadeRequest {
   personId: string;
 }
 
+// One asked for with an id of its own, and what was sent, to know it again.
+export interface Asked {
+  content: string;
+  request: MadeRequest;
+}
+
+// Undefined: it came with no id, and each one makes something.
+export const askedBy = (
+  personId: string,
+  method: Method,
+  clientId: string | undefined,
+  content: string
+): Asked | undefined =>
+  clientId === undefined
+    ? undefined
+    : { content, request: { clientId, method, personId } };
+
 const receiptOf = ({ clientId, method, personId }: MadeRequest) =>
   and(
     eq(madeReceipts.personId, personId),

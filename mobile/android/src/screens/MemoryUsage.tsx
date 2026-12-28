@@ -239,7 +239,7 @@ export function MemoryEditor({ memory, onDismiss }: { memory: Memory | null; onD
     store.launch(async () => {
       try {
         if (memory != null) await store.request('editMemory', { id: memory.id, text });
-        else await store.request('addMemory', { scope: 'me', text });
+        else await store.addMemory(text);
         haptics.success();
         setBusy(false);
         onDismiss();
