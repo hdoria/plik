@@ -533,17 +533,17 @@ describe.skipIf(!browser)("the bar over an open document", () => {
       }
     );
 
-    it("puts the buttons below the name only where they don't fit beside it", async () => {
+    it("puts the buttons below the name only where they might not fit beside it", async () => {
       await visit({ head: true, width: 1280 }, async (page) => {
         const { who } = await headOf(page);
-        // With the sidebar as it comes, 788 is the widest window where they go below.
-        for (const width of [...WIDTHS, 788, 789]) {
+        // With the sidebar as it comes, 828 is the widest window where they go below.
+        for (const width of [...WIDTHS, 828, 829]) {
           // oxlint-disable-next-line no-await-in-loop -- one width at a time
           await widen(page, width);
           // oxlint-disable-next-line no-await-in-loop -- one width at a time
           const { below, who: now, whole } = await headOf(page);
           expect({ below, who: now, whole, width }).toStrictEqual({
-            below: [320, PHONE, 761, 788].includes(width),
+            below: [320, PHONE, 761, 828].includes(width),
             who,
             whole: true,
             width,

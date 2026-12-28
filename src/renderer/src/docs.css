@@ -73,9 +73,10 @@
 .dc-crumbs__step { display: inline-flex; align-items: center; gap: 6px; }
 .dc-fhead { container: folder-head / inline-size; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0 10px; }
 .dc-fhead h3 { flex: 1; min-width: 0; margin: 0; font-family: var(--i-display); font-weight: 800; font-size: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Too narrow for a short name beside the buttons, as on a phone: the name has the first line, and they go below it. What
-   says who sees the folder takes the room the others leave, and more lines when it needs them. */
-@container folder-head (max-width: 440px) {
+/* Too narrow for a short name beside the buttons, as on a phone: the name has the first line, and they go below it. The
+   letters are the system's, and the wide ones of Linux need the most room. What says who sees the folder takes the room
+   the others leave, and more lines when it needs them. */
+@container folder-head (max-width: 480px) {
   .dc-fhead h3 { flex-basis: calc(100% - 50px); }
   .dc-fhead > .btn--ghost { flex: 1 1 0; max-width: max-content; height: auto; min-height: 28px; margin-right: auto; overflow-wrap: anywhere; text-align: left; white-space: normal; }
 }
