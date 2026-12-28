@@ -112,12 +112,14 @@ function guard(ses: Session, origin: string, page: Page): void {
   ses.setDevicePermissionHandler(() => false)
 }
 
-// The address is always the question; anything else about the server comes after it.
-const saysYes = async (origin: string, detail: string): Promise<boolean> => {
+// The address is always the question; anything else about the server comes after it. A link that the system hands over
+// opens it over whatever the person is typing, in this app or in another, and that may end in Enter: the yes isn't
+// chosen already then.
+const saysYes = async (origin: string, detail: string, from: Brought): Promise<boolean> => {
   const { response } = await dialog.showMessageBox({
     type: 'question',
     buttons: [L('main.servers.connect'), L('main.servers.cancel')],
-    defaultId: 0,
+    defaultId: from === 'system' ? 1 : 0,
     cancelId: 1,
     message: L('main.servers.connectToTheTucanoAtName', { name: serverName(origin) }),
     detail
@@ -307,7 +309,7 @@ export class Servers {
   // one the system hands over nothing goes before the yes: the name comes after it, in a question of its own.
   private async agreed(link: string, origin: string, from: Brought): Promise<boolean> {
     const warning = L('main.servers.thisLinkGivesAccessToATucano')
-    if (from === 'system' && !(await saysYes(origin, warning))) {
+    if (from === 'system' && !(await saysYes(origin, warning, from))) {
       return false
     }
     // The same link again, before the question that the first one brings.
@@ -324,9 +326,9 @@ export class Servers {
     }
     const named = said === undefined ? undefined : L('main.servers.itCallsItself', { name: said })
     if (from === 'system') {
-      return named === undefined || (await saysYes(origin, named))
+      return named === undefined || (await saysYes(origin, named, from))
     }
-    return await saysYes(origin, named === undefined ? warning : `${named}\n\n${warning}`)
+    return await saysYes(origin, named === undefined ? warning : `${named}\n\n${warning}`, from)
   }
 
   // A key of this computer's own at a server (a link's, or signing in by email: door.ts): sealed, and the

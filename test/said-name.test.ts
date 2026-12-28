@@ -16,6 +16,9 @@ import { latch } from "./helpers/latch";
 
 const ELECTRON = "electron";
 type Asks = (options: {
+  buttons: string[];
+  cancelId: number;
+  defaultId: number;
   detail: string;
   message: string;
 }) => Promise<{ response: number }>;
@@ -97,6 +100,12 @@ const questions = (): { detail: string; message: string }[] =>
   showMessageBox.mock.calls.map(([{ detail, message }]) => ({
     detail,
     message,
+  }));
+// The button that Enter takes in each question, and the one that Esc takes.
+const taken = (): { enter?: string; esc?: string }[] =>
+  showMessageBox.mock.calls.map(([{ buttons, cancelId, defaultId }]) => ({
+    enter: buttons[defaultId],
+    esc: buttons[cancelId],
   }));
 const question = (origin: string, detail: string) => ({
   detail,
@@ -432,6 +441,33 @@ describe("what the person did not agree to", () => {
     await expect(pasted(`${origin}/?code=${CODE}`)).resolves.toBe("invalid");
     expect(paths()).toStrictEqual(["POST /pair"]);
     expect(questions()).toStrictEqual([]);
+  });
+});
+
+describe("the button already chosen", () => {
+  const connect = L("main.servers.connect");
+  const cancel = L("main.servers.cancel");
+
+  it("connects by a link the person brought", async () => {
+    const origin = await serverThat(sends(brand("Acme Works")));
+    await pasted(linkTo(origin));
+    const unnamed = await serverThat(sends(brand("PopOS", false)));
+    await pasted(linkTo(unnamed));
+    expect(taken()).toStrictEqual([
+      { enter: connect, esc: cancel },
+      { enter: connect, esc: cancel },
+    ]);
+  });
+
+  // It opens over whatever they are typing, and that may be about to end in Enter.
+  it("refuses a link the system hands over, in both questions", async () => {
+    const origin = await serverThat(sends(brand("Acme Works")));
+    saysYesAnd(NO);
+    await servers().openLink(linkTo(origin));
+    expect(taken()).toStrictEqual([
+      { enter: cancel, esc: cancel },
+      { enter: cancel, esc: cancel },
+    ]);
   });
 });
 

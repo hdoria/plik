@@ -1,0 +1,260 @@
+// The keys on the link of a server, on the app's own page (src/main/connect-page.ts), in a browser, under its own policy
+// and against a stand-in for its bridge. The app answers a link with a question outside the page, "Connect" already
+// chosen, so an Enter still down as it opens would answer it: the page sends the link only as the key is let go.
+import { existsSync } from "node:fs";
+
+import { chromium } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
+import { afterAll, describe, expect, it, vi } from "vitest";
+
+import { CONNECT_CSP, connectPage } from "../src/main/connect-page";
+import { inLang } from "../src/shared/lang";
+
+interface Paired {
+  // The person closes the question: only then the page may send again.
+  answer: () => void;
+  links: string[];
+  refusals: number;
+}
+declare global {
+  interface Window {
+    paired: Paired;
+  }
+}
+
+// Playwright's own Chromium, or the Chrome that a CI runner has.
+const launch = async (): Promise<Browser | undefined> => {
+  const own = existsSync(chromium.executablePath());
+  try {
+    return await chromium.launch(own ? {} : { channel: "chrome" });
+  } catch {
+    return undefined;
+  }
+};
+const browser = await launch();
+vi.setConfig({ hookTimeout: 30_000, testTimeout: 30_000 });
+
+afterAll(async () => {
+  await browser?.close();
+});
+
+const LINK = "popos://connect?url=https://team.example&code=one";
+const bridge = (): void => {
+  const paired: Paired = {
+    answer: () => {
+      throw new Error("No question is open");
+    },
+    links: [],
+    refusals: 0,
+  };
+  // The field is empty, and the browser says so.
+  document.addEventListener(
+    "invalid",
+    () => {
+      paired.refusals += 1;
+    },
+    true
+  );
+  Object.assign(window, {
+    paired,
+    tucanoConnect: {
+      door: () => ({ fields: [], links: [], text: "", title: "Sign in" }),
+      list: () => [],
+      onChanged: () => true,
+      onUpdate: () => true,
+      pair: async (link: string) => {
+        paired.links.push(link);
+        // oxlint-disable-next-line promise/avoid-new -- the person answers later
+        await new Promise<void>((resolve) => {
+          paired.answer = resolve;
+        });
+        return { result: "cancelled" };
+      },
+      update: () => null,
+    },
+  });
+};
+
+interface Shown {
+  button: Locator;
+  field: Locator;
+  page: Page;
+}
+const visit = async (check: (shown: Shown) => Promise<void>): Promise<void> => {
+  const page = await browser?.newPage();
+  if (!page) {
+    throw new Error("There is no browser");
+  }
+  try {
+    const body = inLang("en", () =>
+      connectPage({ lang: "en", localKept: false, mac: true })
+    );
+    await page.route("**/*", async (route) => {
+      await route.fulfill({
+        body,
+        contentType: "text/html; charset=utf-8",
+        headers: { "Content-Security-Policy": CONNECT_CSP },
+      });
+    });
+    await page.addInitScript(bridge);
+    await page.goto("http://app.test/");
+    await page.locator("#with-link summary").click();
+    const field = page.locator("#link");
+    await field.fill(LINK);
+    await check({ button: page.locator("#connect"), field, page });
+  } finally {
+    await page.close();
+  }
+};
+// What the page sent: a key has done all it does by the time the page answers this.
+const sent = async (page: Page): Promise<string[]> =>
+  await page.evaluate(() => window.paired.links);
+const answer = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    window.paired.answer();
+  });
+  await page.locator("#connect:enabled").waitFor();
+};
+// `+` presses a key and `-` lets it go. Pressed again while it is down, it repeats.
+const keys = async (page: Page, strokes: string): Promise<void> => {
+  for (const stroke of strokes.split(" ")) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- keys go down and up in order
+    await page.keyboard[stroke.startsWith("+") ? "down" : "up"](
+      stroke.slice(1)
+    );
+  }
+};
+
+describe.skipIf(!browser)("the link of a server, by the keyboard", () => {
+  describe.each(["field", "button"] as const)("on its %s", (place) => {
+    it("is sent once for an Enter held down, and only as it is let go", async () => {
+      await visit(async ({ page, [place]: on }) => {
+        await on.focus();
+        await keys(page, "+Enter +Enter +Enter");
+        await expect(sent(page)).resolves.toStrictEqual([]);
+        await keys(page, "-Enter");
+        await expect(sent(page)).resolves.toStrictEqual([LINK]);
+      });
+    });
+
+    it("is sent once for each short Enter, and not again before the answer", async () => {
+      await visit(async ({ page, [place]: on }) => {
+        await on.press("Enter");
+        await expect(sent(page)).resolves.toStrictEqual([LINK]);
+        await page.keyboard.press("Enter");
+        await expect(sent(page)).resolves.toStrictEqual([LINK]);
+        await answer(page);
+        await on.press("Enter");
+        await expect(sent(page)).resolves.toStrictEqual([LINK, LINK]);
+      });
+    });
+
+    it("is not sent by the Enter that answered the question", async () => {
+      await visit(async ({ page, [place]: on }) => {
+        await on.press("Enter");
+        await answer(page);
+        await on.focus();
+        // It went down on the question, which closed: what comes to the page is that it goes on, and its end.
+        await page.evaluate(() => {
+          document.activeElement?.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              bubbles: true,
+              cancelable: true,
+              key: "Enter",
+              repeat: true,
+            })
+          );
+        });
+        await keys(page, "-Enter");
+        await expect(sent(page)).resolves.toStrictEqual([LINK]);
+      });
+    });
+
+    it("is not sent by an Enter pressed elsewhere", async () => {
+      await visit(async ({ page, [place]: on }) => {
+        await page.locator("#with-link summary").focus();
+        await page.evaluate(() => {
+          document.addEventListener(
+            "keydown",
+            (event) => {
+              event.preventDefault();
+            },
+            { once: true }
+          );
+        });
+        await keys(page, "+Enter");
+        await on.focus();
+        await keys(page, "+Enter +Enter -Enter");
+        await expect(sent(page)).resolves.toStrictEqual([]);
+      });
+    });
+
+    it("is not sent by an Enter that the keyboard left before it was let go", async () => {
+      await visit(async ({ page, [place]: on }) => {
+        await on.focus();
+        await keys(page, "+Enter");
+        await page.locator("#with-link summary").focus();
+        await on.focus();
+        await keys(page, "-Enter");
+        await expect(sent(page)).resolves.toStrictEqual([]);
+      });
+    });
+
+    it("is asked for when there is none, once, as Enter is let go", async () => {
+      await visit(async ({ field, page, [place]: on }) => {
+        await field.fill("");
+        await on.focus();
+        await keys(page, "+Enter +Enter -Enter");
+        await expect(sent(page)).resolves.toStrictEqual([]);
+        await expect(page.evaluate(() => window.paired.refusals)).resolves.toBe(
+          1
+        );
+      });
+    });
+  });
+
+  it("is sent for an Enter pressed on the button with the Tab that came to it still down", async () => {
+    await visit(async ({ field, page }) => {
+      await field.focus();
+      await keys(page, "+Tab +Enter -Tab");
+      await expect(sent(page)).resolves.toStrictEqual([]);
+      await expect(page.locator("#connect:focus").count()).resolves.toBe(1);
+      await keys(page, "-Enter");
+      await expect(sent(page)).resolves.toStrictEqual([LINK]);
+    });
+  });
+
+  it("is sent with Space and with a click on the button, and Space writes in the field", async () => {
+    await visit(async ({ button, field, page }) => {
+      await field.press("Space");
+      await expect(sent(page)).resolves.toStrictEqual([]);
+      await expect(field.inputValue()).resolves.toBe(`${LINK} `);
+      await field.fill(LINK);
+      await button.press("Space");
+      await expect(sent(page)).resolves.toStrictEqual([LINK]);
+      await answer(page);
+      await button.click();
+      await expect(sent(page)).resolves.toStrictEqual([LINK, LINK]);
+    });
+  });
+
+  it("is not sent by the Enter that ends a character being composed", async () => {
+    await visit(async ({ field, page }) => {
+      await field.focus();
+      const kept = await field.evaluate((input) =>
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            bubbles: true,
+            cancelable: true,
+            isComposing: true,
+            key: "Enter",
+          })
+        )
+      );
+      // It is left to the keyboard that composes.
+      expect(kept).toBeTruthy();
+      await keys(page, "-Enter");
+      await expect(sent(page)).resolves.toStrictEqual([]);
+    });
+  });
+});
