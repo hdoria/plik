@@ -51,7 +51,7 @@ import type { FakeRemote } from "./helpers/fake-remote-mcp";
 import { firstNavigation } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
-import { pageErrors } from "./helpers/page-errors";
+import { onScreenReload, pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
 import {
   cleanProof,
@@ -1046,8 +1046,13 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await page
       .getByRole("heading", { name: "Quem vai falar com Lia?" })
       .waitFor();
-    await setup.getByRole("radio", { name: "Só eu" }).check();
-    await go.click();
+    const choose = async (): Promise<void> => {
+      await setup.getByRole("radio", { name: "Só eu" }).check();
+      await go.click();
+    };
+    // The next dialog loads when it opens. Loaded again, the setup asks this.
+    onScreenReload(page, choose);
+    await choose();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: /^Claude/u }).click();
     await dialog.getByLabel("Código da página").fill(mine);

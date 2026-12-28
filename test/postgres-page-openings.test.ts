@@ -1,5 +1,5 @@
-// What the browser tests forgive when the network loses something as a page
-// opens (test/helpers/first-navigation.ts and page-errors.ts), in Chromium:
+// What the browser tests forgive when the network loses something as a page or
+// one of its screens opens (test/helpers/first-navigation.ts and page-errors.ts), in Chromium:
 // only a real browser says when its error page comes, and what fails without a
 // file. No database: it has this name to run where Chromium is installed
 // (.github/workflows/postgres-proof.yml).
@@ -19,7 +19,7 @@ import {
 } from "vitest";
 
 import { firstNavigation } from "./helpers/first-navigation";
-import { pageErrors } from "./helpers/page-errors";
+import { onScreenReload, pageErrors } from "./helpers/page-errors";
 
 // Chromium's own address for a network that changed: it says the same of it,
 // and goes to the same error page, as when it happens on the way to a server.
@@ -30,11 +30,54 @@ const BRIDGE = "window.bridge = true;";
 let bridge = (_load: number): string => BRIDGE;
 let reloads = (_load: number): boolean => false;
 let loads = 0;
+// A screen that loads when it opens, as the app's do.
+let screen = (): string => "export default () => 'The screen';";
+
+const APP = `
+  const show = async () => {
+    try {
+      const style = document.createElement("link");
+      await new Promise((resolve, reject) => {
+        style.rel = "stylesheet";
+        style.onload = resolve;
+        style.onerror = () => reject(new Error("No style"));
+        style.href = "/screen.css";
+        document.head.append(style);
+      });
+      const { default: words } = await import("/screen.js");
+      document.querySelector("main").textContent = words();
+    } catch (error) {
+      document.querySelector("main").innerHTML =
+        '<div class="screen-failed"><button onclick="location.reload()">Reload</button></div>';
+      reportError(new Error("No screen"));
+    }
+  };
+  document.querySelector("nav button").onclick = () => {
+    location.hash = "#/screen";
+    show();
+  };
+  if (location.hash === "#/screen") show();`;
 
 const server = createServer((req, res) => {
   if (req.url === "/bridge.js") {
     res.writeHead(200, { "content-type": "text/javascript" });
     res.end(bridge(loads));
+    return;
+  }
+  if (req.url === "/screen.js") {
+    res.writeHead(200, {
+      "cache-control": "no-store",
+      "content-type": "text/javascript",
+    });
+    res.end(screen());
+    return;
+  }
+  if (req.url === "/screen.css") {
+    res.writeHead(200, {
+      "cache-control": "no-store",
+      "content-type": "text/css",
+    });
+    res.end("main { color: teal }");
     return;
   }
   if (req.url !== "/") {
@@ -50,7 +93,9 @@ const server = createServer((req, res) => {
     `<h1>Load ${String(loads)}</h1>
     <script>addEventListener("load", () => { if (${String(reloads(loads))}) location.reload(); });</script>
     <script src="/bridge.js"></script>
-    <script>if (!window.bridge) throw new Error("No bridge");</script>`
+    <script>if (!window.bridge) throw new Error("No bridge");</script>
+    <nav><button>Open the screen</button></nav><main></main>
+    <script>${APP}</script>`
   );
 });
 
@@ -78,6 +123,10 @@ const lose = async (
 };
 const loseBridge = async (times: number, reason?: string): Promise<void> => {
   await lose("bridge.js", times, reason);
+};
+const openScreen = async (): Promise<void> => {
+  await firstNavigation(page, origin);
+  await page.getByRole("button", { name: "Open the screen" }).click();
 };
 // A page whose first tries, as many as said, the network loses.
 const losing = (times: number): Parameters<typeof firstNavigation>[0] => {
@@ -112,6 +161,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
     beforeEach(async () => {
       bridge = () => BRIDGE;
       reloads = () => false;
+      screen = () => "export default () => 'The screen';";
       loads = 0;
       page = await browser.newPage();
       page.setDefaultTimeout(20_000);
@@ -201,6 +251,72 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       // Its script comes after its title.
       await page.waitForLoadState();
       expect(errors()).toStrictEqual(["No bridge"]);
+    });
+
+    it.each(["screen.js", "screen.css"])(
+      "loads again for a screen whose %s the network lost, as it asks",
+      async (file) => {
+        const errors = pageErrors(page);
+        await lose(file, 1);
+        await openScreen();
+        await page.getByText("The screen", { exact: true }).waitFor();
+        expect(loads).toBe(2);
+        expect(errors()).toStrictEqual([]);
+      }
+    );
+
+    it("takes again the steps to a screen that the page doesn't go back to", async () => {
+      const steps = async (): Promise<void> => {
+        await page.getByRole("button", { name: "Open the screen" }).click();
+      };
+      let taken = 0;
+      pageErrors(page);
+      onScreenReload(page, async () => {
+        taken += 1;
+        await steps();
+      });
+      await lose("screen.js", 1);
+      await firstNavigation(page, origin);
+      await page.evaluate(() => {
+        // The address of the screen isn't kept.
+        addEventListener("hashchange", () => {
+          history.replaceState(null, "", "/");
+        });
+      });
+      await steps();
+      await page.getByText("The screen", { exact: true }).waitFor();
+      expect({ loads, taken }).toStrictEqual({ loads: 2, taken: 1 });
+    });
+
+    it.each([
+      ["was lost every time", 9, undefined, 3],
+      ["didn't come, and not lost", 1, "failed", 1],
+    ])(
+      "leaves a screen that %s as it is, with its error",
+      async (_what, times, reason, loaded) => {
+        const errors = pageErrors(page);
+        await lose("screen.js", times, reason);
+        await openScreen();
+        await expect(
+          page
+            .getByText("The screen", { exact: true })
+            .waitFor({ timeout: 3000 })
+        ).rejects.toThrow("Timeout 3000ms exceeded");
+        expect(loads).toBe(loaded);
+        expect(errors()).toStrictEqual(["No screen"]);
+      }
+    );
+
+    it("hides no mistake of the screen's own behind a file that was lost", async () => {
+      screen = () => "throw new Error('Ours');";
+      const errors = pageErrors(page);
+      await lose("screen.css", 1);
+      await openScreen();
+      await expect(
+        page.getByText("The screen", { exact: true }).waitFor({ timeout: 3000 })
+      ).rejects.toThrow("Timeout 3000ms exceeded");
+      expect(loads).toBe(2);
+      expect(errors()).toStrictEqual(["No screen"]);
     });
   }
 );
