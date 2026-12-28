@@ -27,4 +27,8 @@ export class UnconfirmedRequests {
     }
     this.ids.delete(content);
   }
+
+  clear(): void {
+    this.ids.clear();
+  }
 }

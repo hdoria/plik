@@ -23,8 +23,10 @@ import { AdminOnly } from './People'
 import { confirmDialog } from './Dialogs'
 import { AgentAvatar, Icon, type IconName } from './ui'
 import { screenOf } from '../../../shared/screens'
+import type { Message } from '../../../shared/types'
 import { onPostgres, serves } from '../served'
 import { hasWindowOver, isPageBehind } from '../window-over'
+import { keepMessageOnce } from '../made-once'
 import { WikiRequests } from '../wiki-requests'
 
 const DEFAULT_KINDS = (): string[] => [L('ui.wiki.person'), L('ui.wiki.project'), L('ui.wiki.topic'), L('ui.wiki.decision')]
@@ -2368,7 +2370,7 @@ export function WikiChip({ id }: { id: string }): ReactNode {
 
 // On PostgreSQL the person explicitly shares a copy of the text. The original curator reports page edits.
 // `icon`: under a reply, among its tools, a glyph with the words in its tooltip.
-export function KeepInWiki({ messageId, icon = false }: { messageId: string; icon?: boolean }): ReactNode {
+export function KeepInWiki({ message: { id: messageId, text }, icon = false }: { message: Pick<Message, 'id' | 'text'>; icon?: boolean }): ReactNode {
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'none'>('idle')
   const [error, setError] = useState('')
   if (state === 'done' || !serves('wikiKeepMessage')) return null
@@ -2380,10 +2382,14 @@ export function KeepInWiki({ messageId, icon = false }: { messageId: string; ico
     setError('')
     try {
       if (copy && !(await confirmDialog({ title: label, body: L('ui.wiki.confirmKeepText'), confirm: label }))) return setState('idle')
+      if (copy) {
+        await keepMessageOnce({ id: messageId, text })
+        toast(L('ui.wiki.textKept'))
+        setState('done')
+        return
+      }
       const edits = await call('wikiKeepMessage', { messageId })
-      // A source saved without making page edits returns zero.
-      if (copy) toast(L('ui.wiki.textKept'))
-      setState(copy || edits ? 'done' : 'none')
+      setState(edits ? 'done' : 'none')
     } catch (e) {
       const message = (e as Error).message
       if (copy) toast(message)

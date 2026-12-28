@@ -76,7 +76,7 @@ describe('the wiki on PostgreSQL', () => {
   })
 
   it('offers no "Save to wiki" on a message', async () => {
-    expect(await render({ kind: 'chat' } as never, <KeepInWiki messageId="m1" />)).toBe('')
+    expect(await render({ kind: 'chat' } as never, <KeepInWiki message={{ id: 'm1', text: 'Hours' }} />)).toBe('')
   })
 })
 
@@ -86,6 +86,6 @@ describe('the wiki on SQLite', () => {
     expect(html).toContain('wk-foot')
     expect(html).toContain('wk-icon-btn')
     expect(asked).toEqual(expect.arrayContaining(['wiki', 'wikiChanges', 'wikiSources']))
-    expect(await render({ kind: 'chat' } as never, <KeepInWiki messageId="m1" />)).toContain('wiki-keep')
+    expect(await render({ kind: 'chat' } as never, <KeepInWiki message={{ id: 'm1', text: 'Hours' }} />)).toContain('wiki-keep')
   })
 })

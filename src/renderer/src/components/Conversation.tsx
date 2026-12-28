@@ -1608,7 +1608,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
               // Copy, the receipt and keeping it in the wiki show when the reply is pointed at (always on the last one).
               <span className="msg__tools">
                 {copyable && <CopyMarkdown text={message.text} />}
-                {(onPostgres() ? keepText : message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && (!message.run.delegation || message.run.receipt)) && <KeepInWiki messageId={message.id} icon />}
+                {(onPostgres() ? keepText : message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && (!message.run.delegation || message.run.receipt)) && <KeepInWiki message={message} icon />}
                 {reacts && <ReactionTools message={message} end={isMe} />}
                 {mine && !editing && <OwnMessageTools message={message} onEdit={edit} editRef={editFocus.ref} />}
                 {message.run?.receipt && <ReceiptLine receipt={message.run.receipt} />}

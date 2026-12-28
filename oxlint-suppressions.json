@@ -23067,7 +23067,7 @@
       "count": 5
     },
     "curly": {
-      "count": 153
+      "count": 152
     },
     "import/consistent-type-specifier-style": {
       "count": 15
@@ -55498,9 +55498,6 @@
     },
     "vitest/prefer-import-in-mock": {
       "count": 3
-    },
-    "vitest/prefer-strict-equal": {
-      "count": 1
     },
     "vitest/prefer-to-be-falsy": {
       "count": 1

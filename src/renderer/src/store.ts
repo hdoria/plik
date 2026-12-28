@@ -97,6 +97,7 @@ import { newsOf } from './reread'
 import { call, callWithTimeout, connect, disconnect } from './rpc'
 import type { PeopleChange } from './channel-choice'
 import { FailedError, NoAnswer, Refused } from './rpc-errors'
+import { addMemoryOnce } from './made-once'
 import { onPostgres, serves, setServed } from './served'
 import { refreshPush } from './push'
 import { heardMessage, heardTyping } from './typists'
@@ -2708,7 +2709,7 @@ async function saveMemory(request: Promise<void>): Promise<boolean> {
     return false
   }
 }
-export const addMemory = (scope: MemoryScope, text: string): Promise<boolean> => saveMemory(call('addMemory', { scope, text }))
+export const addMemory = (scope: MemoryScope, text: string): Promise<boolean> => saveMemory(addMemoryOnce(scope, text))
 export const editMemory = (id: string, text: string): Promise<boolean> => saveMemory(call('editMemory', { id, text }))
 export const confirmMemory = (id: string): void => void fire(memoryFailed(), 'confirmMemory', { id })
 export const decideMemory = (id: string, accept: boolean): void => void fire(memoryFailed(), 'decideMemory', { id, accept })

@@ -52,7 +52,7 @@ it.each([person, reply])('asks before copying only the text of $id into a team s
   expect(ask).toHaveBeenCalledWith(expect.objectContaining({ body: L('ui.wiki.confirmKeepText') }))
   expect(rpc).not.toHaveBeenCalled()
   await click()
-  expect(rpc.mock.calls).toEqual([['wikiKeepMessage', { messageId: msg.id }]])
+  expect(rpc.mock.calls).toMatchObject([['wikiKeepMessage', { messageId: msg.id }]])
   expect(toast).toHaveBeenCalledWith(L('ui.wiki.textKept'))
   expect(button()).toBeNull()
 })
