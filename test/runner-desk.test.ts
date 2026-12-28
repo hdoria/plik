@@ -19,12 +19,8 @@ import { duplexPair } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { openDoors } from "../src/runner/closed.ts";
-import {
-  ACT_LIMITS,
-  askingOf,
-  LET_GO,
-  stepsOf,
-} from "../src/runner/desk/acts.ts";
+import { ACT_LIMITS } from "../src/runner/desk/act-limits.ts";
+import { askingOf, LET_GO, stepsOf } from "../src/runner/desk/acts.ts";
 import type { Step } from "../src/runner/desk/acts.ts";
 import { empty, keepFiles, remove } from "../src/runner/desk/files.ts";
 import { ranBy } from "../src/runner/desk/kernel.ts";

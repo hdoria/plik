@@ -28,7 +28,7 @@ import {
 } from "vitest";
 
 import { isScreen } from "../src/core/runners/desk-screen";
-import { ACT_LIMITS } from "../src/runner/desk/acts.ts";
+import { ACT_LIMITS } from "../src/runner/desk/act-limits.ts";
 import { LETTERS } from "../src/runner/desk/letters.ts";
 import { PASSING } from "../src/runner/desk/passing.ts";
 import {
