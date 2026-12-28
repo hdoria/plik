@@ -10773,7 +10773,7 @@
       "count": 2
     },
     "require-await": {
-      "count": 15
+      "count": 14
     },
     "require-unicode-regexp": {
       "count": 1
@@ -10800,7 +10800,7 @@
       "count": 7
     },
     "typescript/return-await": {
-      "count": 16
+      "count": 14
     },
     "typescript/strict-boolean-expressions": {
       "count": 28
@@ -10812,7 +10812,7 @@
       "count": 1
     },
     "unicorn/no-await-expression-member": {
-      "count": 7
+      "count": 6
     },
     "unicorn/no-negated-condition": {
       "count": 3

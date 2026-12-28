@@ -292,9 +292,9 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   wikiAddNote: { text: 's', title: 's?', clientId: 's?' },
   wikiOpenOriginal: { id: 's' },
   docs: {},
-  docFolderSave: { id: 's?', parentId: 's|null?', name: 's?', rule: 's?', access: 'o|null?', accessChange: 'o?', needsApproval: 'b?' },
+  docFolderSave: { id: 's?', parentId: 's|null?', name: 's?', rule: 's?', access: 'o|null?', accessChange: 'o?', needsApproval: 'b?', clientId: 's?' },
   docFolderRemove: { id: 's' },
-  docAdd: { folderId: 's', name: 's', data: 's', summary: 's?' },
+  docAdd: { folderId: 's', name: 's', data: 's', summary: 's?', clientId: 's?' },
   docSaveArtifact: { artifactId: 's', folderId: 's', consent: 'b?', audience: 's?' },
   docMove: { id: 's', folderId: 's', name: 's?', version: 'n?', audience: 's?' },
   docRename: { id: 's', name: 's' },
@@ -311,7 +311,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   docByArtifact: {},
   docDecide: { id: 's', ok: 'b', note: 's?', version: 'n' },
   docMakeOfficial: { id: 's', version: 'n' },
-  docInboxAdd: { name: 's', data: 's', consent: 'b?' },
+  docInboxAdd: { name: 's', data: 's', consent: 'b?', clientId: 's?' },
   docUnfile: { id: 's', version: 'n?' },
   docDateDismiss: { id: 's' },
   docRemind: { id: 's', conversationId: 's?', consent: 'b?' },
@@ -653,14 +653,14 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   saveRoutine: { clientId: 100 },
   wikiAddLink: { url: 4_000, clientId: 100 },
   docAddVersion: { name: 300, data: Math.ceil(MAX_SERVER_DOC_BYTES / 3) * 4 },
-  docAdd: { name: 300, data: MAX_WIKI_FILE_B64, summary: 2_000 }, // a document is up to the same 20 MB (shared/docs.ts MAX_DOC_BYTES)
-  docFolderSave: { name: 200, rule: 5_000 },
+  docAdd: { name: 300, data: MAX_WIKI_FILE_B64, summary: 2_000, clientId: 100 }, // a document is up to the same 20 MB (shared/docs.ts MAX_DOC_BYTES)
+  docFolderSave: { name: 200, rule: 5_000, clientId: 100 },
   docMove: { name: 300 },
   docRename: { name: 300 },
   docSearch: { q: 1_000 },
   searchMessages: { q: 1_000 },
   docDecide: { note: 2_000 },
-  docInboxAdd: { name: 300, data: MAX_WIKI_FILE_B64 }, // up to the same 20 MB as docAdd
+  docInboxAdd: { name: 300, data: MAX_WIKI_FILE_B64, clientId: 100 }, // up to the same 20 MB as docAdd
   docAsk: { q: 2_000 },
   wikiSaveSchema: { text: MB },
   wikiSearch: { q: 1_000 },
