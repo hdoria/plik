@@ -43,6 +43,12 @@ describe("what is over a page", () => {
       window: false,
     },
     {
+      behind: true,
+      over: '<div class="menu" role="menu"><button role="menuitem"></button></div>',
+      what: "an open menu",
+      window: false,
+    },
+    {
       behind: false,
       over: '<div class="coach__card" role="dialog" aria-modal="false"></div>',
       what: "a tip beside what it is about",

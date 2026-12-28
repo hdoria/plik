@@ -36,3 +36,30 @@ export const stopHeldKey = (
     event.preventDefault();
   }
 };
+
+// For a key of the page that takes the keyboard to a field, such as N, called as
+// it is pressed: still held down, it would go on and write there. It does nothing
+// more until it is let go, or pressed again after it was let go in another program.
+// By its `code`: with Shift on the way, the same key has another `key`.
+export const dropRepeats = ({
+  code,
+}: Pick<globalThis.KeyboardEvent, "code">): void => {
+  const stop = (): void => {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", onKey, true);
+  };
+  const onKey = (event: globalThis.KeyboardEvent): void => {
+    if (event.code !== code) {
+      return;
+    }
+    // Someone who is putting a letter together is typing by now.
+    if (event.repeat && !event.isComposing) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    stop();
+  };
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("keyup", onKey, true);
+};

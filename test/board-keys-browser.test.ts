@@ -325,6 +325,31 @@ describe.skipIf(!browser)("the keys of the board", () => {
     }
   );
 
+  it.each(["", "pg"])(
+    "held down, write nothing in the field they go to (%s)",
+    async (search) => {
+      for (const key of ["n", "/"]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one page after the other
+        await visit(search, async (page) => {
+          const written = async (): Promise<string | undefined> =>
+            await page.evaluate(() =>
+              document.activeElement instanceof HTMLInputElement
+                ? document.activeElement.value
+                : undefined
+            );
+          for (let said = 0; said < 5; said += 1) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+            await page.keyboard.down(key);
+          }
+          await expect.poll(written).toBe("");
+          await page.keyboard.up(key);
+          await press(page, key);
+          await expect.poll(written).toBe(key);
+        });
+      }
+    }
+  );
+
   it("act on the card around the button the keyboard is on, but for Enter", async () => {
     await visit("", async (page) => {
       await press(page, ...TO_ONE);

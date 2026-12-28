@@ -1,6 +1,6 @@
 // The keys of the routines' screen, N, T and the arrows, and the report's, T and the arrows, with something over the page
-// and with nothing, in the app itself and in a real browser: a window, or an open list, takes only some keys for itself,
-// and the others go on to what is behind it. The page is the whole app (test/fixtures/held-esc.ts). Playwright's Chromium when this machine has it, otherwise the Chrome installed;
+// and with nothing, in the app itself and in a real browser: a window, an open list or a menu takes only some keys for
+// itself, and the others go on to what is behind it. The board's too, under a menu. The page is the whole app (test/fixtures/held-esc.ts). Playwright's Chromium when this machine has it, otherwise the Chrome installed;
 // with neither, skipped, and test/window-over.test.ts has the rule.
 import { existsSync } from "node:fs";
 
@@ -44,6 +44,8 @@ const ROUTINE = ".cal-pop";
 // The routines' filter of agents, and its list.
 const AGENTS = ".rt-agent [role=combobox]";
 const CHOICES = ".select__menu";
+const MENU = '[role="menu"]';
+const NAME = `${FORM} .form-title`;
 
 let serve: Awaited<ReturnType<typeof fixturePage>>;
 let page: Page;
@@ -108,6 +110,7 @@ const look = async (): Promise<void> => {
   await page.locator(".cal-watch__chip").first().click();
   await page.locator(ROUTINE).waitFor();
 };
+const name = async (): Promise<string> => await page.locator(NAME).inputValue();
 // Whether the page took the key for itself, once what it does would show.
 const press = async (key: string): Promise<boolean> => {
   await page.keyboard.press(key);
@@ -123,6 +126,16 @@ const search = async (): Promise<void> => {
   await page.locator(`${SEARCH} kbd`).first().click();
 };
 
+// Down as long as it takes to say itself again four times.
+const hold = async (key: string): Promise<void> => {
+  for (let said = 0; said < 5; said += 1) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    await page.keyboard.down(key);
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    await page.waitForTimeout(50);
+  }
+};
+
 const KEYS = [
   { does: THIS_WEEK, key: "ArrowLeft" },
   { does: AFTER_IT, key: "ArrowRight" },
@@ -132,8 +145,41 @@ const KEYS = [
   { does: NEW_ROUTINE, key: "N" },
 ];
 
-// Only the first and the form are `aria-modal`, and the two lists are no windows but have the keyboard.
+const closeMenu = async (): Promise<void> => {
+  await page.keyboard.press("Escape");
+  await gone(MENU);
+};
+// The first two take the keyboard. The third leaves it where it was, on the page.
+const MENUS = [
+  {
+    close: closeMenu,
+    show: async (): Promise<void> => {
+      await page.locator(".rail__me").click();
+      await page.locator(`${MENU} :focus`).waitFor();
+    },
+    what: "the menu of the account",
+  },
+  {
+    close: closeMenu,
+    show: async (): Promise<void> => {
+      await page.locator(".workspace-picker__button").click();
+      await page.locator(`${MENU} :focus`).waitFor();
+    },
+    what: "the menu of the workspace",
+  },
+  {
+    close: closeMenu,
+    show: async (): Promise<void> => {
+      await page.locator(".channel-row").click({ button: "right" });
+      await page.locator(MENU).waitFor();
+      await expect(page.locator(`${MENU} :focus`).count()).resolves.toBe(0);
+    },
+    what: "the menu of a right click",
+  },
+];
+// Only the first and the form are `aria-modal`, and the two lists and the menus are no windows.
 const OVER_ANY_PAGE = [
+  ...MENUS,
   {
     close: async (): Promise<void> => {
       await page.keyboard.press("Escape");
@@ -215,6 +261,12 @@ const openReport = async (): Promise<void> => {
   await expect.poll(reportWeek).toBe(LAST_WEEK);
 };
 
+// Whether the keyboard is on the board, which is where each of its keys takes it.
+const onBoard = async (): Promise<boolean> =>
+  await page.evaluate(
+    () => document.activeElement?.closest(".bd") instanceof HTMLElement
+  );
+
 describe.skipIf(!browser)("the keys of the routines and of the report", () => {
   beforeAll(async () => {
     serve = await fixturePage(
@@ -239,6 +291,105 @@ describe.skipIf(!browser)("the keys of the routines and of the report", () => {
     await open();
     await expect(press(key)).resolves.toBeTruthy();
     await expect.poll(shown).toStrictEqual(does);
+  });
+
+  describe("the menu of the workspace", () => {
+    const [, menu] = MENUS;
+
+    it("closes as Tab leaves it, and the keys are the page's again", async () => {
+      await open();
+      await menu!.show();
+      await page.keyboard.press("Tab");
+      await gone(MENU);
+      await expect(press("ArrowRight")).resolves.toBeTruthy();
+      await expect.poll(shown).toStrictEqual(AFTER_IT);
+    });
+
+    it("closes with Esc before the sidebar that is over the page", async () => {
+      await open();
+      await page.keyboard.press("Control+Shift+F");
+      await page.keyboard.press("Control+Shift+B");
+      await page.locator(".app.is-peeking").waitFor();
+      await menu!.show();
+      await page.keyboard.press("Escape");
+      await gone(MENU);
+      await expect(page.locator(".app.is-peeking").count()).resolves.toBe(1);
+      await page.keyboard.press("Escape");
+      await gone(".app.is-peeking");
+    });
+
+    it("closes with Esc also with the keyboard out of it", async () => {
+      await open();
+      await menu!.show();
+      await page.locator(`${MENU} :focus`).evaluate((item: HTMLElement) => {
+        item.blur();
+      });
+      await press("ArrowRight");
+      await expect(shown()).resolves.toStrictEqual(NEXT_WEEK);
+      await page.keyboard.press("Escape");
+      await gone(MENU);
+      await press("ArrowRight");
+      await expect.poll(shown).toStrictEqual(AFTER_IT);
+    });
+  });
+
+  describe("n held down", () => {
+    it.each(["n", "N"])(
+      "%s opens one form, and writes in it only once pressed again",
+      async (key) => {
+        await open();
+        await hold(key);
+        await expect.poll(shown).toStrictEqual(NEW_ROUTINE);
+        await expect(page.locator(`${NAME}:focus`).count()).resolves.toBe(1);
+        await expect(name()).resolves.toBe("");
+        // Another one writes, with this one still down.
+        await page.keyboard.press("a");
+        await expect(name()).resolves.toBe("a");
+        await page.keyboard.up(key);
+        await hold(key);
+        await expect(name()).resolves.toBe(`a${key.repeat(5)}`);
+        await expect(shown()).resolves.toStrictEqual(NEW_ROUTINE);
+      }
+    );
+
+    it("writes nothing with Shift pressed on the way", async () => {
+      await open();
+      await hold("n");
+      await page.keyboard.down("Shift");
+      await hold("N");
+      await expect.poll(shown).toStrictEqual(NEW_ROUTINE);
+      await expect(name()).resolves.toBe("");
+    });
+
+    it("writes once pressed again after it was let go in another program", async () => {
+      await open();
+      await page.evaluate(() => {
+        addEventListener(
+          "keyup",
+          (event) => {
+            event.stopImmediatePropagation();
+          },
+          true
+        );
+      });
+      await hold("n");
+      await page.keyboard.up("n");
+      await expect(name()).resolves.toBe("");
+      await hold("n");
+      await expect(name()).resolves.toBe("nnnnn");
+    });
+
+    it("leaves alone who is putting a letter together", async () => {
+      await open();
+      await hold("n");
+      const browserItself = await page.context().newCDPSession(page);
+      await browserItself.send("Input.imeSetComposition", {
+        selectionEnd: 1,
+        selectionStart: 1,
+        text: "に",
+      });
+      await expect(press("n")).resolves.toBeFalsy();
+    });
   });
 
   it("the arrows change the week beside a routine that is open", async () => {
@@ -363,6 +514,18 @@ describe.skipIf(!browser)("the keys of the routines and of the report", () => {
       await gone(ROUTINE);
     });
 
+    it("closes it together with a menu over it", async () => {
+      await look();
+      await page.locator(".rail__me").focus();
+      await page.keyboard.press("Enter");
+      await page.locator(`${MENU} :focus`).waitFor();
+      await expect(page.locator(ROUTINE).count()).resolves.toBe(1);
+      await expect(press("Escape")).resolves.toBeTruthy();
+      await expect(page.locator(`${MENU}, ${ROUTINE}`).count()).resolves.toBe(
+        0
+      );
+    });
+
     it("is heard under the search of the app too", async () => {
       await look();
       await search();
@@ -372,6 +535,22 @@ describe.skipIf(!browser)("the keys of the routines and of the report", () => {
         1
       );
     });
+  });
+
+  describe.each(MENUS)("on the board, under $what", ({ close, show }) => {
+    it.each(["n", "/", "ArrowDown"])(
+      "%s does nothing until it closes",
+      async (key) => {
+        await start("?sqlite#/board", ".bd [data-card]");
+        await show();
+        await press(key);
+        await expect(onBoard()).resolves.toBeFalsy();
+        await close();
+        await expect(onBoard()).resolves.toBeFalsy();
+        await press(key);
+        await expect.poll(onBoard).toBeTruthy();
+      }
+    );
   });
 
   describe("in the report", () => {

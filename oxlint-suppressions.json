@@ -20251,7 +20251,7 @@
       "count": 4
     },
     "curly": {
-      "count": 60
+      "count": 59
     },
     "eqeqeq": {
       "count": 7
@@ -22399,7 +22399,7 @@
       "count": 3
     },
     "typescript/no-confusing-void-expression": {
-      "count": 16
+      "count": 15
     },
     "typescript/no-non-null-assertion": {
       "count": 3

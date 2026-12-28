@@ -73,7 +73,7 @@ function WeeklyReport(): ReactNode {
     }
   }, [week, admin, pg, retry])
 
-  // ← → change the week, T comes back to this one. Behind a window, or the bell's list, they do nothing (window-over.ts).
+  // ← → change the week, T comes back to this one. Behind a window, a list or a menu, they do nothing (window-over.ts).
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if ((e.target as HTMLElement | null)?.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return
