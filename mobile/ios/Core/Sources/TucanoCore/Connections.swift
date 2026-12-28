@@ -252,13 +252,13 @@ public enum ServiceTarget: Equatable, Sendable {
         }
     }
 
-    /// The parameters of `connectService`, or of `reconnectService` for one that is there.
+    /// The parameters of `connectService`, or of `reconnectService` for one that is there. The company's own app goes only with the service's page.
     public func params(_ typed: [String: String]) -> [String: JSON] {
         func value(_ id: String) -> JSON { .string(typed[id] ?? "") }
         let clientId = (typed[Typed.appId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let clientSecret = (typed[Typed.appSecret] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var p: [String: JSON] = [:]
-        if !clientId.isEmpty {
+        if !clientId.isEmpty, atItsPage(typed) {
             var app: [String: JSON] = ["clientId": .string(clientId)]
             if !clientSecret.isEmpty { app["clientSecret"] = .string(clientSecret) }
             p["app"] = .object(app)
@@ -413,22 +413,27 @@ public struct RefusedSignIn: Equatable, Sendable {
 public struct ServiceForm: Equatable, Sendable {
     public let target: ServiceTarget?
     public var typed: [String: String] = [:]
-    /// The company's own app is asked for. Kept by the server from the first time, so signing in again asks only if it is refused.
-    public private(set) var asksApp: Bool
-    public private(set) var missingApp = false
+    /// The service's page takes the company's own app. Kept by the server from the first time, so signing in again asks only if it is refused.
+    private var pageNeedsApp: Bool
+    /// It went up without that app after it was asked for.
+    private var wentWithout = false
     public private(set) var waited: WaitedSignIn?
     /// The phone opened no browser for that page.
     public private(set) var unopened = false
 
     public init(_ target: ServiceTarget?) {
         self.target = target
-        if case .service(let s)? = target { asksApp = s.app != nil } else { asksApp = false }
+        if case .service(let s)? = target { pageNeedsApp = s.app != nil } else { pageNeedsApp = false }
     }
 
+    /// With another way to sign in, the company's own app waits in the form as it was typed: whoever comes back to the page has it again.
+    public var asksApp: Bool { pageNeedsApp && target?.atItsPage(typed) == true }
+    public var missingApp: Bool { wentWithout && asksApp }
+
     public mutating func answered(_ out: ConnectOutcome, now: Date) {
-        if out == .needsApp { missingApp = asksApp; asksApp = true; return }
+        if out == .needsApp { wentWithout = pageNeedsApp; pageNeedsApp = true; return }
         typed = [:]
-        missingApp = false
+        wentWithout = false
         unopened = false
         if case .page(let page, let id) = out { waited = WaitedSignIn(page: page, signIn: id, since: now) }
     }

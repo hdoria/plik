@@ -258,11 +258,11 @@ export function ownAppFields(guide: OwnAppGuide | null): readonly (ServiceField 
   ]
 }
 
-/** The parameters of `connectService`, or of `reconnectService` for one that is there. */
+/** The parameters of `connectService`, or of `reconnectService` for one that is there. The company's own app goes only with the service's page. */
 export function connectParams(target: ServiceTarget, typed: Typed): Record<string, JSON> {
   const clientId = (typed[APP_ID] ?? '').trim()
   const clientSecret = (typed[APP_SECRET] ?? '').trim()
-  const app: Record<string, JSON> = clientId === '' ? {} : { app: { clientId, ...(clientSecret !== '' && { clientSecret }) } }
+  const app: Record<string, JSON> = clientId === '' || !atItsPage(target, typed) ? {} : { app: { clientId, ...(clientSecret !== '' && { clientSecret }) } }
   const token = { token: typed.token ?? '' }
   switch (target.kind) {
     case 'service':
@@ -386,23 +386,31 @@ export function signInWait(
 export type ServiceForm = {
   readonly target: ServiceTarget | null
   readonly typed: Typed
-  /** The company's own app is asked for. Kept by the server from the first time, so signing in again asks only if it is refused. */
-  readonly asksApp: boolean
-  readonly missingApp: boolean
+  /** The service's page takes the company's own app. Kept by the server from the first time, so signing in again asks only if it is refused. What to show is `asksApp`. */
+  readonly pageNeedsApp: boolean
+  /** It went up without that app after it was asked for. What to say is `missingApp`. */
+  readonly wentWithout: boolean
   readonly waited: WaitedSignIn | null
   /** The phone opened no browser for that page. */
   readonly unopened: boolean
 }
 export const ServiceForm = {
   open(target: ServiceTarget | null): ServiceForm {
-    return { target, typed: {}, asksApp: target?.kind === 'service' && target.entry.app !== null, missingApp: false, waited: null, unopened: false }
+    return { target, typed: {}, pageNeedsApp: target?.kind === 'service' && target.entry.app !== null, wentWithout: false, waited: null, unopened: false }
+  },
+  /** With another way to sign in, the company's own app waits in the form as it was typed: whoever comes back to the page has it again. */
+  asksApp(form: ServiceForm): boolean {
+    return form.pageNeedsApp && form.target !== null && atItsPage(form.target, form.typed)
+  },
+  missingApp(form: ServiceForm): boolean {
+    return form.wentWithout && ServiceForm.asksApp(form)
   },
   typing(form: ServiceForm, id: string, value: string): ServiceForm {
     return { ...form, typed: { ...form.typed, [id]: value } }
   },
   answered(form: ServiceForm, out: ConnectOutcome, now: number): ServiceForm {
-    if (out.kind === 'needsApp') return { ...form, asksApp: true, missingApp: form.asksApp }
-    return { ...form, typed: {}, missingApp: false, waited: out.kind === 'page' ? { page: out.page, signIn: out.signIn, since: now } : null, unopened: false }
+    if (out.kind === 'needsApp') return { ...form, pageNeedsApp: true, wentWithout: form.pageNeedsApp }
+    return { ...form, typed: {}, wentWithout: false, waited: out.kind === 'page' ? { page: out.page, signIn: out.signIn, since: now } : null, unopened: false }
   },
   /** What the phone did with a page. Of another than the one waited for, it says nothing here. */
   shown(form: ServiceForm, page: string, opened: boolean): ServiceForm {

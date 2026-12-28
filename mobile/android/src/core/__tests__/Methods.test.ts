@@ -371,6 +371,9 @@ it.each([
 /** What the iPhone's sheet asks of the core on the way to a service's page. Android's is run (ServiceSheet.test.ts). */
 const PAGE_OPENED: Record<string, RegExp> = {
   'before the tap, it says where one signs in': /if target\.atItsPage\(service\.typed\) \{ Section \{ Text\("Você entra na página do serviço, que abre no navegador\. Use uma conta que tenha só o que os agentes precisam\."\) \} \}/,
+  "the fields of the company's own app are there only when the core asks for them": /\n {16}if service\.asksApp \{\n[^\n]*\n {20}OwnApp\(/,
+  'and it is missed only when the core says so': /var error: String\? \{ failed \?\? \(service\.missingApp \? String\(localized: "Preencha o Client ID do aplicativo para continuar\."\) : nil\) \}/,
+  'how one signs in is picked in the form itself': /Picker\("Como entrar", selection: Binding\(get: [^\n]*, set: \{ typed\["auth"\] = \$0 \}\)\)/,
   'the tap asks once, before anything waits': /SavingButton\("Conectar", busy: busy\) \{ connect\(target\) \}[\s\S]*func connect\([^{]*\{\s+guard let turn = opening\.ask\(\) else \{ return \}\s+failed = nil\s+Task \{ await go\(target, turn\) \}\s+\}/,
   'the answer opens only what the core says, and a failure is said only there':
     /let out = try await store\.connect\(target, service\.typed\)\s+guard let answer = opening\.answered\(turn, out, manages: store\.managesConnections\) else \{ return \}\s+now = Date\(\)\s+service\.answered\(answer\.out, now: now\)\s+if answer\.out == \.connected \{ close\(\) \}[\s\S]*?guard let page = answer\.opens else \{ return \}\s+SignInsUnderWay\.here\.begin\([^\n]*\s+await show\(page\)\s+\} catch \{ if opening\.failed\(turn\) \{ failed = error\.localizedDescription \} \}/,

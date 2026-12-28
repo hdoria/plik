@@ -67,8 +67,17 @@ const appOf = (values: Values): ConnectionApp | undefined => {
   return { clientId, ...(clientSecret === "" ? {} : { clientSecret }) };
 };
 
+// Whether connecting is expected to go through the service's own page.
+const atItsPage = (target: Target, values: Values): boolean => {
+  if (target === "address") {
+    return (values.auth ?? "oauth") === "oauth";
+  }
+  return ("again" in target ? target.again : target.entry).auth === "oauth";
+};
+
 async function send(target: Target, values: Values): Promise<ConnectOutcome> {
-  const app = appOf(values);
+  // The company's own app goes only with the service's page.
+  const app = atItsPage(target, values) ? appOf(values) : undefined;
   const own = app === undefined ? {} : { app };
   if (target === "address") {
     const auth = values.auth ?? "oauth";
@@ -95,14 +104,6 @@ async function send(target: Target, values: Values): Promise<ConnectOutcome> {
     values: Object.fromEntries(fields.map((f) => [f.id, values[f.id] ?? ""])),
   });
 }
-
-// Whether connecting is expected to go through the service's own page.
-const atItsPage = (target: Target, values: Values): boolean => {
-  if (target === "address") {
-    return (values.auth ?? "oauth") === "oauth";
-  }
-  return ("again" in target ? target.again : target.entry).auth === "oauth";
-};
 
 // A browser takes a tab for a pop-up unless it opens right at the click, and
 // the server needs a moment to learn the page's address. So the tab opens empty
@@ -409,17 +410,26 @@ function ServiceForm({
   const own = entry?.app;
   const [values, setValues] = useState<Values>({});
   // Kept from the first time when signing in again, so asked only if refused.
-  const [asksApp, setAsksApp] = useState(own !== undefined && !again);
-  const [error, setError] = useState<string | null>(null);
+  const [pageNeedsApp, setPageNeedsApp] = useState(own !== undefined && !again);
+  // It went up without the app after it was asked for.
+  const [wentWithout, setWentWithout] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const itsPage = atItsPage(target, values);
+  // With another way to sign in, the app waits in `values` as it was typed:
+  // whoever comes back to the page has it again.
+  const asksApp = pageNeedsApp && itsPage;
+  const missingApp =
+    asksApp && wentWithout ? L("ui.connections.appMissing") : null;
+  const error = failure ?? missingApp;
   const submit = async (e: SyntheticEvent): Promise<void> => {
     e.preventDefault();
     if (busy) {
       return;
     }
     setBusy(true);
-    setError(null);
+    setFailure(null);
+    setWentWithout(false);
     const appMissing = asksApp && appOf(values) === undefined;
     const tab = itsPage && !appMissing ? emptyTab() : null;
     try {
@@ -438,11 +448,11 @@ function ServiceForm({
         onDone();
         return;
       }
-      setError(asksApp ? L("ui.connections.appMissing") : null);
-      setAsksApp(true);
+      setWentWithout(pageNeedsApp);
+      setPageNeedsApp(true);
     } catch (error_) {
       tab?.close();
-      setError(message(error_));
+      setFailure(message(error_));
     }
     setBusy(false);
   };

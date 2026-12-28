@@ -199,6 +199,7 @@ The app also shows a version's section after an update: of each item, what is in
 - **On PostgreSQL, a routine's form on the phone no longer shows one agent's sources beside another.** With another agent picked, **Sources** went on saying what the saved routine can look up. The same went for another place to post. Now it says to save first, and going back to what was saved shows the sources again at once.
 - **On PostgreSQL, a routine's sources on the phone are read again when the network loses the answer.** The first one lost showed **I couldn't load this part.** at once. Now the app asks up to three more times, after 1, 3 and 9 seconds, before it says so, as the page does. **Try again** goes back to **Loading…** at once. If the server refuses, it is said at once.
 - **In the phone apps, a routine you turn off stops saying when it runs next.** With a schedule that the app keeps as it is, such as once a month, the form went on showing the date. Now it goes as soon as you turn the routine off. One you turn on there says when it runs once it is saved.
+- **On PostgreSQL, connecting a service by its address asks for your company's app only when you sign in on the service's page.** Once a service had asked for it, its fields stayed after you picked **With a token** or **It asks for no sign-in**, and what was in them was sent. This goes for the browser and the phone apps. Go back to the service's page and what you typed is still there.
 
 ## [0.9.0] - 2026-12-24
 
