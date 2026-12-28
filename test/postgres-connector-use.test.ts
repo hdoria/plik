@@ -1611,29 +1611,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         description: "Finds people",
         name: "find_people",
       };
-      const fake = await service({ tools: [READ, other, WRITE] });
+      const near = { ...other, name: "find_people_near" };
+      const fake = await service({ tools: [READ, other, near, WRITE] });
       const s = await server();
       const d = await desk(s, { fake });
       const listed = (sent = "") =>
-        [READ, other, WRITE]
+        [READ, other, near, WRITE]
           .map((t) => t.name)
           .filter((name) => sent.includes(`\\"name\\":\\"${name}\\"`));
       await d.ask([
         list("find issues"),
         list("find_people, find_issues"),
         list("find_people pendências"),
+        list("find_people find_people_near"),
         list("pendências por cliente"),
         read(),
         say("Two are open"),
       ]);
-      const [, one = "", two = "", mixed = "", none = ""] = s.sent;
+      const [, one = "", two = "", mixed = "", within = "", none = ""] = s.sent;
       expect(listed(last(one))).toStrictEqual([READ.name]);
       expect(listed(last(two))).toStrictEqual([READ.name, other.name]);
       expect(last(two)).not.toContain("noMatch");
       expect(listed(last(mixed))).toStrictEqual([other.name]);
+      // One's name is within the other's.
+      expect(listed(last(within))).toStrictEqual([other.name, near.name]);
       expect(listed(last(none))).toStrictEqual([
         READ.name,
         other.name,
+        near.name,
         WRITE.name,
       ]);
       expect(last(none)).toContain("noMatch");

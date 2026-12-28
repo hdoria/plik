@@ -169,19 +169,19 @@ const inFull = (
     : say([{ ...rest, argumentsOmitted: "too long to show here" }]);
 };
 
-// The tools whose texts have all of a query's words, or else the ones it names.
+// The tools a query names, and the ones whose texts have all of its words.
 function matching(tools: readonly ToolRow[], query: string): ToolRow[] {
   const words = query
     .toLowerCase()
     .split(/[\s,]+/u)
     .filter(Boolean);
-  const found = tools.filter((t) => {
+  return tools.filter((t) => {
     const text = `${t.name} ${t.description}`.toLowerCase();
-    return words.every((w) => text.includes(w));
+    return (
+      words.includes(t.name.toLowerCase()) ||
+      words.every((w) => text.includes(w))
+    );
   });
-  return found.length > 0
-    ? found
-    : tools.filter((t) => words.includes(t.name.toLowerCase()));
 }
 
 // The tools asked for: whole while they fit, then named, then counted. With
