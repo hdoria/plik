@@ -80,6 +80,10 @@
   box-shadow: var(--shadow-lg);
   font-size: 13px;
 }
+/* It has nothing to press, and what is under it still has. */
+.desk-screen__lost {
+  pointer-events: none;
+}
 /* What stopped leaves the screen in sight, which is where to look. */
 .desk-screen__stop:not([hidden]) {
   border-color: var(--accent);

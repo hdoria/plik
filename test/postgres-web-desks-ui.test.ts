@@ -369,6 +369,24 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
       expect(sizes.length).toBeGreaterThan(2);
       expect(Math.max(...sizes)).toBeLessThan(2400);
       await shoot(ana, "mine");
+      // What is copied there is pasted there, until something is copied here.
+      await ana.keyboard.press("Control+c");
+      await ana.keyboard.press("Control+v");
+      await expect
+        .poll(() => box.done)
+        .toStrictEqual([
+          "key --delay 4 ctrl+U0063",
+          "key --delay 4 ctrl+U0076",
+        ]);
+      box.done.length = 0;
+      const title = desk(ana).getByRole("heading").first();
+      const words = (await title.textContent()) ?? "";
+      await title.click({ clickCount: 3 });
+      await ana.keyboard.press("ControlOrMeta+c");
+      await screen.click();
+      await ana.keyboard.press("ControlOrMeta+v");
+      await expect.poll(typedThere, { timeout: 20_000 }).toContain(words);
+      box.done.length = 0;
 
       // And the keyboard has a way out.
       await screen.click();
@@ -401,6 +419,44 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
       await press(ana, "Continuar");
       await ana.keyboard.type("de novo");
       await typesThere("de novo");
+
+      // A press that got there, though its answer didn't come back.
+      await ana.route("**/desk/*/hands", async (route) => {
+        await route.fetch();
+        await route.abort("connectionreset");
+      });
+      await ana.locator(".desk-screen__hands").click();
+      await alert.filter({ hasText: "Confira a tela" }).waitFor();
+      await ana.unroute("**/desk/*/hands");
+      const buttons = (): string[] =>
+        box.done.flatMap((one) => /mouse(?:down|up) \d/u.exec(one) ?? []);
+      expect(buttons()).toStrictEqual(["mousedown 1"]);
+      await press(ana, "Continuar");
+      await expect.poll(buttons).toStrictEqual(["mousedown 1", "mouseup 1"]);
+    },
+    LATE
+  );
+
+  it(
+    "is still used under the words that no picture comes",
+    async () => {
+      await ana.route("**/desk/*/picture?*", async (route) => {
+        await route.abort("connectionreset");
+      });
+      shows("Nada");
+      const lost = ana.locator(".desk-screen__lost");
+      await lost.filter({ hasText: "Sem imagem" }).waitFor();
+      const at = await lost.boundingBox();
+      if (at === null) {
+        throw new Error("no words");
+      }
+      box.done.length = 0;
+      await ana.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+      await expect
+        .poll(() => box.done.filter((one) => one.includes("mousedown")))
+        .toHaveLength(1);
+      await ana.unroute("**/desk/*/picture?*");
+      await sees(ana, "Nada");
     },
     LATE
   );
