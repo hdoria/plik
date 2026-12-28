@@ -44,6 +44,8 @@ Consequências, que a tela precisa dizer a quem vai entrar numa conta:
 
 **Apagar** é do dono e dos administradores. Apaga tudo: arquivos, logins e programas abertos. Arquivar o agente fecha a área, e excluí-lo apaga. Se o executor está desconectado, o pedido fica na fila, e a tela diz que ainda não foi apagado.
 
+**Tirar só o computador do agente fecha a área e mantém os arquivos guardados** (decidido em 28/12/2026). Ninguém entra nela enquanto isso. Se o computador é devolvido, a área abre com eles. Só apagar a área ou excluir o agente os apaga. Assim, uma mudança de permissão feita por engano não perde os arquivos de todos. Em troca, eles ocupam disco até alguém apagar.
+
 ## Uma resposta por vez
 
 **A área atende uma resposta de cada vez.** Com uma tela só, o sim de internet de uma pessoa valeria para o trabalho da outra, e uma veria o que a outra pediu. Enquanto alguém está no controle, nenhuma resposta começa.
