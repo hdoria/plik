@@ -59,7 +59,7 @@ BRAND_DIR/
 
 | Field | Rule |
 |---|---|
-| `name` | Required. Up to 40 characters: letters, digits, spaces and `. , & ' ( ) + ! · _ -`. |
+| `name` | Required. Up to 40 characters: letters, digits, spaces and `. , & ' ( ) + ! · _ -`. One that reads like an address, such as `acme.com`, isn't shown in [the desktop app's question](desktop-client.md#the-servers-name). |
 | `shortName` | Up to 12 characters, same rule. Used by the web manifest. |
 | `theme.light`, `theme.dark` | Each side takes `accent` with `accentText`, and `button` with `buttonText`, as `#rrggbb`. Text on the accent needs 3:1 contrast, text on a button 4.5:1. A side you leave out keeps the native colors. |
 | `defaultSkin` | Optional initial look for chat. One of `mata`, `praia`, `ipe`, `sertao`, `serra`, `cidade`, `olinda`, `papel`, `delta` or `popcode`. Defaults to `papel`. |
@@ -144,7 +144,7 @@ Stop the server and start it again with another `BRAND_DIR`, or with none, on th
 
 ## What the server serves
 
-These answer before sign-in, since an invite and a pairing page need them:
+These answer before sign-in, since an invite, a pairing page and [the desktop app](desktop-client.md#the-servers-name) need them:
 
 | Address | What |
 |---|---|
