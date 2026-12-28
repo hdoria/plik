@@ -1,12 +1,14 @@
 // The link's calls to a box (src/runner/boxes.ts), with a box that is only a
 // socket. What a real one does is in runner-docker.test.ts.
+import { createHash } from "node:crypto";
 import { getEventListeners, once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import type { Server, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { text } from "node:stream/consumers";
+import { PassThrough } from "node:stream";
+import { buffer, text } from "node:stream/consumers";
 import { setTimeout as after } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -83,6 +85,55 @@ describe.runIf(process.platform === "linux")("a call to a box", () => {
     expect(call.readableLength).toBeLessThan(600);
     await expect(text(call)).resolves.toBe(sent);
   }, 20_000);
+
+  // What a desktop sends, and how many bytes it says that is.
+  const kept = Buffer.concat([
+    Buffer.from("the files"),
+    createHash("sha256").update("the files").digest(),
+  ]);
+  const sends = (what: Buffer): void => {
+    answers = `{"ok":true,"size":${kept.length}}\n`;
+    door.once("connection", (line: Socket) => {
+      line.once("data", () => {
+        line.end(what);
+      });
+    });
+  };
+
+  it("keeps a desktop's files, all of them and nothing else", async () => {
+    sends(kept);
+    const to = new PassThrough();
+    const got = buffer(to);
+    await expect(box.keep("one", to, { ends: false })).resolves.toBe(
+      kept.length
+    );
+    await expect(got).resolves.toStrictEqual(kept);
+  });
+
+  // What a box says may have been written by what ran in it.
+  it.each([
+    ["less than it said", kept.subarray(0, -1)],
+    ["more than it said", Buffer.concat([kept, Buffer.from("X")])],
+    ["something else", Buffer.concat([Buffer.from("X"), kept.subarray(1)])],
+    ["nothing", Buffer.alloc(0)],
+  ])("doesn't take for kept %s", async (_what, what) => {
+    sends(what);
+    const to = new PassThrough().on("error", () => {
+      // Whoever was writing it down is told, and drops it.
+    });
+    to.resume();
+    await expect(box.keep("one", to, { ends: false })).rejects.toMatchObject({
+      code: "broken",
+    });
+    expect(to.destroyed).toBeTruthy();
+  });
+
+  it("takes no more of a desktop's files than it asked for", async () => {
+    answers = '{"ok":true,"size":1001}\n';
+    await expect(
+      box.keep("one", new PassThrough(), { ends: false, most: 1000 })
+    ).rejects.toMatchObject({ code: "broken" });
+  });
 
   it("ends when it is told to, and at its time", async () => {
     answers = undefined;

@@ -6,20 +6,21 @@ on:
   workflow_dispatch:
   pull_request:
     paths: &paths
+      - ".dockerignore"
       - ".github/workflows/proxies-proof.yml"
       - "deploy/proxy.yaml"
       - "docker/runner/**"
       - "docs/agent-computers.md"
       - "ops/installation.ts"
       - "src/core/runners/**"
-      - "src/runner/live*.ts"
-      - "src/runner/link.ts"
-      - "src/runner/serve.ts"
+      - "src/runner/**"
+      - "src/server/guard.ts"
       - "src/server/runner-door.ts"
       - "src/server/runner-live.ts"
       - "test/fixtures/live-box.ts"
       - "test/fixtures/runner-proxies.yaml"
       - "test/helpers/certificates.ts"
+      - "test/helpers/fake-box.ts"
       - "test/runner-proxies-docker.test.ts"
       - "package-lock.json"
   push:

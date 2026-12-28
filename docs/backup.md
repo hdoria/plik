@@ -44,7 +44,7 @@ systemctl enable --now popos-backup@acme.timer popos-registry@acme.timer
 
 The backup runs twice a day, so one failed run still leaves a copy less than 24 hours old. The [registry copy](#the-registry-copy) runs every 5 minutes.
 
-**5. Watch it.** `status` gives the age of the newest backup and registry copy, here and off the host. It exits with 1 when a backup is missing or older than 24 hours (`--max-hours`), when a registry copy is missing or older than 2 hours, when the newest copy of either is damaged, when no destination off the host is set, and when the newest registry copy lacks the list of who may do what. An unchanged registry is copied again every hour, so 2 hours means that its timer stopped. Have your monitoring run it, and alert when it fails or stops answering. To watch every installation of the host at once, with its server, site and disk, run [`npm run installations`](new-client.md#see-how-they-all-are) instead.
+**5. Watch it.** `status` gives the age of the newest backup and registry copy, here and off the host. It exits with 1 when a backup is missing or older than 24 hours (`--max-hours`), when a registry copy is missing or older than 2 hours, when the newest copy of either is damaged, when no destination off the host is set, when the newest registry copy lacks the list of who may do what, and when the newest backup lacks [a file of the brand](#a-file-missing-from-the-brand). An unchanged registry is copied again every hour, so 2 hours means that its timer stopped. Have your monitoring run it, and alert when it fails or stops answering. To watch every installation of the host at once, with its server, site and disk, run [`npm run installations`](new-client.md#see-how-they-all-are) instead.
 
 ## What a copy holds
 
@@ -52,14 +52,14 @@ The backup runs twice a day, so one failed run still leaves a copy less than 24 
 |---|---|
 | `database.dump.age` | The database, from `pg_dump --format=custom`: people, messages, attachments, documents and the wiki. The AI providers' keys and the connectors' sign-ins in it are encrypted under `server.key`, which goes in the other file. The sign-ins of the AI subscriptions are not in it, nor in the other file: someone signs in again after a restore. |
 | `installation.json.age` | `installation.env`, `postgres-password`, `settings.env`, `server.env`, `server.key`, the brand, and what the database should hold after a restore: its identity, migrations, and the number of rows and a digest of each table. |
-| `index.json` | Not encrypted. The slug, the installation id, the time, how far the revocation registry went, and the size and SHA-256 of the other files. |
+| `index.json` | Not encrypted. The slug, the installation id, the time, how far the revocation registry went, the size and SHA-256 of the other files, and which files of the brand the copy lacks, if any. |
 
 The copy leaves out:
 
 - the keys of linked WhatsApp numbers (the `wa_*` schemas), so they are linked again after a restore;
 - `owner.key` and `pair-codes.json`, which would let someone in;
 - the proxy's certificates, which a new host gets for itself;
-- `backup.env` and files in the brand folder that the server doesn't read.
+- `backup.env`, and files in the brand folder that `brand.json` can't name. It can name `.png` files in `art/`, and `.md` and `.txt` files in `legal/`.
 
 The files are in the [age](https://age-encryption.org) format. The commands download age 1.4.0 from its release, check it against a digest fixed in `ops/age.ts`, and keep it in `~/.cache/popos`. You can open a copy without this repository:
 
@@ -86,9 +86,13 @@ A run that fails or is interrupted removes what it was making, leaves earlier co
 
 The host can't open the copy it made, so it can't prove that your key does. Only a dry run of a restore does. Do one after the setup and every few months.
 
+### A file missing from the brand
+
+When `brand.json` names an icon or a document that isn't in the folder, or that is a link or over 256 KB, the backup is made and sent without it. (The server takes a document of [up to 64 KB](branding.md#a-companys-brand).) The database matters more. The run then says which file is missing and exits with 1, and `status` fails until a backup has it. Put the file back: the server doesn't start again without it either.
+
 ### How long they stay
 
-After a new good backup, the ones older than 30 days are deleted (`--keep-days`). The newest 7 always stay, and so does one not yet sent while `--send` is set. A damaged copy is reported and kept.
+After a new good backup, the ones older than 30 days are deleted (`--keep-days`). The newest 7 always stay, and so do one not yet sent while `--send` is set and the newest one that lacks [no file of the brand](#a-file-missing-from-the-brand). A damaged copy is reported and kept.
 
 ## The registry copy
 
@@ -109,6 +113,8 @@ npm run restore -- acme --from /srv/fetched --key ~/popos-backup.key --dry-run
 ```
 
 This decrypts and checks every byte, and the [brand](branding.md) in the copy as the server will read it. It says which copies it would use, how old they are, and the ports and certificates of this host's proxy. Without `--dry-run` it does it. To keep the key off the new host's disk, pass it on standard input with `--key -`. A key on the command line is refused.
+
+A copy can lack a file that its `brand.json` names: [it was missing](#a-file-missing-from-the-brand) from the folder, or an earlier version left it out. Those didn't copy documents in `.txt`, nor files with a name that starts with `_` or `-`, and said nothing. The dry run and the restore name each one, and the brand comes back without the fields that name them: the product's icon in place of the company's, and no link to that document. To have them back, put the files in `<root>/acme/brand`, name them in its `brand.json` again and run `npm run new-client -- acme`.
 
 A version can refuse a brand that an earlier one took. The dry run and the restore then say what is wrong with it, and nothing is written. The brand inside a copy can't be corrected: restore with a checkout of the version that made the copy, and correct the installation's brand before you update it.
 

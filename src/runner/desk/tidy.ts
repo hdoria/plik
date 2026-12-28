@@ -5,16 +5,12 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
+import { become } from "./become.ts";
 import { empty, keepFiles, remove } from "./files.ts";
 import { FILES, USER } from "./programs.ts";
 
 const uid = Number(process.argv[2]);
-process.setgroups?.([]);
-process.setgid?.(uid);
-process.setuid?.(uid);
-if (process.getuid?.() !== uid) {
-  throw new Error("Still another user");
-}
+become(uid);
 
 empty(Buffer.from("/tmp"), uid);
 empty(Buffer.from("/dev/shm"), uid);

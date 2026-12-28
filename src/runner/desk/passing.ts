@@ -108,6 +108,38 @@ export class Turns {
     return this.is(turn);
   }
 
+  // Before the first turn, which waits for it. When it fails there is none, also
+  // for whoever waits.
+  async first(act: () => Promise<void>): Promise<void> {
+    const own = act();
+    this.passing = own;
+    await own;
+  }
+
+  // Between two handovers, and never during one. The next one waits for it.
+  async between(act: () => Promise<void>): Promise<void> {
+    const before = this.passing;
+    const own = (async (): Promise<void> => {
+      await before;
+      await act();
+    })();
+    this.passing = own.catch(() => {
+      // Whoever asked for it hears so, and the screen is as it was.
+    });
+    await own;
+  }
+
+  // The programs close as for an empty screen, and none comes in its place.
+  async end(): Promise<void> {
+    this.now = undefined;
+    this.last = Number.POSITIVE_INFINITY;
+    await this.between(async () => {
+      await this.steps.release();
+      await this.clear();
+      this.steps.blank();
+    });
+  }
+
   private async ready(fresh: boolean): Promise<void> {
     const { steps } = this;
     await steps.release();

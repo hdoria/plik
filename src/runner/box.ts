@@ -346,6 +346,8 @@ async function answer(
 ): Promise<void> {
   if (
     request.op === "attach" ||
+    request.op === "bring" ||
+    request.op === "keep" ||
     request.op === "pass" ||
     request.op === "probe"
   ) {
