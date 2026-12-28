@@ -6,6 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   appendFileSync,
+  chmodSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -168,6 +169,9 @@ describe.runIf(process.env.RUNNER_PROOF === "1")(
       const at = server.address();
       const here = `popos-proof:${typeof at === "object" ? at?.port : ""}`;
 
+      // The link is another user than who makes it, and only Docker for Mac lets
+      // that one in anyway.
+      chmodSync(files, 0o755);
       certificates(files, ["caddy.example", "nginx.example"]);
       writeFileSync(
         path.join(files, "Caddyfile"),
@@ -198,10 +202,17 @@ describe.runIf(process.env.RUNNER_PROOF === "1")(
       await Promise.all(
         PROXIES.map(async (proxy) => {
           const line = runners.line(proxy);
-          await vi.waitUntil(
-            () => line.boxes.map((box) => box.standing).join(",") === "closed",
-            { interval: 200, timeout: 60_000 }
-          );
+          try {
+            await vi.waitUntil(
+              () =>
+                line.boxes.map((box) => box.standing).join(",") === "closed",
+              { interval: 200, timeout: 60_000 }
+            );
+          } catch {
+            // None of them writes a key, and the ones here are made up.
+            const said = compose("logs --no-color --tail 20".split(" "));
+            throw new Error(`Nothing came by ${proxy}\n${said.slice(-6000)}`);
+          }
           await line.ask({ env: "one", lifeMs: LIFE_MS, op: "open" }, "code", {
             ms: 30_000,
           });
