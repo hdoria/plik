@@ -1551,7 +1551,7 @@
   "core.postgresChat.sendConflict": "Another message already uses this ID. Send this draft as a new message.",
   "core.agentDrafts.failed": "I couldn't write a draft. Try again, or start blank.",
   "core.agentDrafts.short": "Say a little more about what the agent will do.",
-  "core.agentDrafts.busy": "A draft is already being written. Try again in a moment.",
+  "core.agentDrafts.replaced": "You asked for another draft, and it took this one's place. If you still want this one, ask again.",
   "core.agentTransfer.notOne": "That isn't an agents file.",
   "core.agentTransfer.broken": "That file is cut short or damaged. Export it again.",
   "core.agentTransfer.newer": "That file comes from a newer version. Update this installation to import it.",

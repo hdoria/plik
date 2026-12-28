@@ -778,6 +778,30 @@ describe("making an agent on PostgreSQL", () => {
       expect(sent).toStrictEqual([]);
     });
 
+    it("shows nothing of a draft whose dialog was closed in the one opened after", async () => {
+      hold = true;
+      await describeJob();
+      await submit();
+      const first = held;
+      await show(null);
+      await describeJob("Answers about pay");
+      await submit();
+      expect(drafts).toHaveLength(2);
+      draft = { error: L("core.agentDrafts.replaced") };
+      await settle(() => {
+        first?.();
+      });
+      expect(alert()).toBeUndefined();
+      expect(main().textContent).toBe(L("ui.newAgent.drafting"));
+      draft = { result: DRAFT };
+      await settle(() => {
+        held?.();
+      });
+      expect(field("ui.newAgent.whatItDoes").textContent).toBe(
+        DRAFT.instructions
+      );
+    });
+
     it("writes another over the draft, and leaves it as it was when that fails", async () => {
       await describeJob();
       await submit();
