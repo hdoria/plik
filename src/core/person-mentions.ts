@@ -8,7 +8,7 @@ import { personHandles } from "./people-rules";
 // A call to the whole channel must stand on its own. In particular, don't alert
 // everyone for a URL, email, or the start of a longer name with an accent.
 const WHOLE_HANDLE =
-  /(?:^|[\s([{"'“‘*>~])@(?<handle>[a-z]+)(?![\p{L}\p{N}\p{M}_@/-]|\.[\p{L}\p{N}])/giu;
+  /(?:^|[\s([{"'“‘*>~,:;!?—–\p{Extended_Pictographic}])@(?<handle>[a-z]+)(?![\p{L}\p{N}\p{M}_@/-]|\.[\p{L}\p{N}])/giu;
 
 export function mentionsChannel(text: string): boolean {
   if (!text.includes("@")) {

@@ -25,6 +25,11 @@ describe("the people a message calls", () => {
     for (const text of [
       "@all",
       "Hi @EVERYONE!",
+      "Oi,@all",
+      "Aviso:@all",
+      "👋@everyone",
+      "—@all",
+      "@bia,@all",
       "(@All)",
       "`@all`\n@Everyone, news",
     ]) {
