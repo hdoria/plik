@@ -38,7 +38,7 @@ struct ChatScreen: View {
                     Button("Parar leitura", systemImage: "stop.circle.fill") { ReplyReader.shared.stop() }
                         .font(.subheadline.bold()).padding(8).background(Theme.panel, in: Capsule())
                 }
-                if let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name) { AgentInTest(agent: a).padding(.horizontal, 12).padding(.bottom, 8) }
+                if let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name), a.shownInTest { AgentInTestOver(agent: a) }
                 if here {
                     ChatProposal(conversationId: conversationId, thread: threadRootId)
                     PausedOver(conversationId: conversationId, thread: threadRootId)

@@ -3,6 +3,7 @@ import { Refusal, useStore } from '../app/Store';
 import { shownInTest } from '../core/AgentForm';
 import type { Agent } from '../core/Models';
 import { t } from '../ui/L10n';
+import { usePlace, useStanding } from '../ui/Standing';
 import { body, useTheme } from '../ui/Theme';
 import { FormSection, FormToggle, SmallButton, rememberHaptics } from './TeamKit';
 
@@ -35,13 +36,17 @@ export function TestBadge({ agent }: { agent: Agent }) {
   );
 }
 
-/** What being in test means, on its page and over the field of its conversation, with the way out for who may give it. */
-export function AgentInTest({ agent }: { agent: Agent }) {
+/**
+ * What being in test means, on its page and over the field of its conversation, with the way out for who may give it.
+ * `takes`: whether a tap was meant for it, where it moves.
+ */
+export function AgentInTest({ agent, takes = () => true }: { agent: Agent; takes?: () => boolean }) {
   const store = useStore();
   const T = useTheme();
   const haptics = rememberHaptics();
   if (!shownInTest(agent)) return null;
-  const release = () =>
+  const release = () => {
+    if (!takes()) return;
     store.launch(async () => {
       try {
         if (!(await store.releaseAgent(agent.id))) return;
@@ -52,6 +57,7 @@ export function AgentInTest({ agent }: { agent: Agent }) {
         store.problem = e.why;
       }
     });
+  };
   return (
     <View style={{ backgroundColor: T.panel, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10, gap: 8 }}>
       <Text style={[body(14), { color: T.text2 }]}>
@@ -62,6 +68,20 @@ export function AgentInTest({ agent }: { agent: Agent }) {
           <SmallButton title={t('Liberar para a equipe')} enabled={!store.releasing(agent.id)} style={{ minHeight: 44 }} onClick={release} />
         </View>
       ) : null}
+    </View>
+  );
+}
+
+/**
+ * Over the field of its conversation. It comes down when anything under it goes, as the agent's request once closed, and
+ * the second tap of a double tap there releases nobody.
+ */
+export function AgentInTestOver({ agent }: { agent: Agent }) {
+  const { place, onLayout } = usePlace();
+  const takes = useStanding(agent.id, place);
+  return (
+    <View onLayout={onLayout} style={{ marginHorizontal: 12, marginBottom: 8 }}>
+      <AgentInTest agent={agent} takes={takes} />
     </View>
   );
 }

@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { L } from "../../../shared/lang";
 import type { Agent } from "../../../shared/types";
 import { useAgentAccess } from "../postgres-agents";
+import { isRepeat } from "../repeat-click";
 import { call } from "../rpc";
 import { serves } from "../served";
 import { navigate, toast } from "../store";
@@ -45,8 +46,11 @@ export const ReleaseAgent = ({ agent }: { agent: Agent }): ReactNode => {
     <button
       className="btn btn--primary btn--sm"
       disabled={sending}
-      onClick={() => {
-        void release();
+      // Over the field, it comes down to the place of a line that is dismissed.
+      onClick={(event) => {
+        if (!isRepeat(event)) {
+          void release();
+        }
       }}
       type="button"
     >

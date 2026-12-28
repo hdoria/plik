@@ -44,7 +44,7 @@ import { Sheet, TopBar } from '../ui/Scaffolds';
 import { alpha, body, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
 import { ChannelSettings } from './Channels';
-import { AgentInTest } from './AgentTest';
+import { AgentInTestOver } from './AgentTest';
 import { Composer } from './TalkComposer';
 import { TalkText } from './TalkText';
 import { ChatProposal } from './Proposals';
@@ -329,7 +329,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
       {reading && <Pressable accessibilityRole="button" onPress={stopReading} style={{alignSelf:'center', padding:12}}>
         <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Parar leitura')}</Text>
       </Pressable>}
-      {dmAgent != null && shownInTest(dmAgent) ? <View style={{ marginHorizontal: 12, marginBottom: 8 }}><AgentInTest agent={dmAgent} /></View> : null}
+      {dmAgent != null && shownInTest(dmAgent) ? <AgentInTestOver agent={dmAgent} /> : null}
       {here ? (
         <>
           <ChatProposal conversationId={conversationId} threadRootId={threadRootId} />
