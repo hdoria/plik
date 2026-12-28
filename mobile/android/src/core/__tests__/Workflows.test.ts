@@ -7,6 +7,7 @@ import { Store } from '../../app/Store'
 import type { Server } from '../../app/Servers'
 
 const { call } = vi.hoisted(() => ({ call: vi.fn() }))
+vi.mock('expo-crypto', () => import('../../app/__tests__/phone'))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
 vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null, leave() {} } }))

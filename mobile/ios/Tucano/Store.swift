@@ -70,6 +70,7 @@ final class Store: PreferenceKeeper {
                 history.clear()
                 threadRoots.opened()
                 replyBook.left()
+                wikiSourceDesk.left()
                 toldWell = Told()
                 toldBadly = Told()
                 for shelf in shelves.allObjects { shelf.forget() }
@@ -1460,6 +1461,8 @@ final class Store: PreferenceKeeper {
 
     /// Deletes pages and brings versions back, over what the person saw.
     @ObservationIgnored private(set) lazy var wikiDesk = WikiDesk(self)
+    /// Gives the wiki a note, a link or a file, once each.
+    @ObservationIgnored private(set) lazy var wikiSourceDesk = WikiSourceDesk(self)
 
     // the wiki's pending changes
     func wikiChanges(state: String = "pending") async throws -> [WikiChange] { try await request(.wikiChanges(state), as: [WikiChange].self) }
