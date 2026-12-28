@@ -25,8 +25,8 @@ export class ReceiptServer {
     if (fate === 'refused') throw no('no room')
     const said = JSON.stringify([method, content])
     const before = this.knowsIds ? this.receipts.get(String(clientId)) : undefined
+    const made = before?.made ?? `item-${++this.count}`
     if (before === undefined) {
-      const made = `item-${++this.count}`
       this.made.push(made)
       this.receipts.set(String(clientId), { content: said, made })
     } else if (before.content !== said) throw no('another content', 'conflict')
@@ -34,7 +34,7 @@ export class ReceiptServer {
     if (this.held !== null) await this.held
     if (fate === 'lost') throw lost()
     if (fate === 'failed') throw no('it broke', 'failed')
-    return {}
+    return { id: made }
   }
 
   get ids(): Json[] {

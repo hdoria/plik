@@ -65,6 +65,8 @@ async function open(snapshot: Snapshot, answers: Record<string, (p: Record<strin
   return { store, sent }
 }
 
+const anId = expect.stringMatching(/^[\w-]{36}$/) as string
+
 beforeEach(() => call.mockReset())
 
 test('who manages agents is what the server says, not the role', async () => {
@@ -95,7 +97,7 @@ test('an agent is made, then put in its channels', async () => {
   const f: AgentFields = { ...newAgent, name: 'Ana', handle: 'ana', instructions: 'Escreva.', channels: { add: ['c2'], remove: [] } }
   expect(await store.createAgent(f, false)).toBe('novo')
   expect(sent).toEqual([
-    ['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: 'Escreva.' }],
+    ['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: 'Escreva.', clientId: anId }],
     ['setChannelMembers', { id: 'c2', add: ['novo'] }],
   ])
 })
@@ -208,7 +210,7 @@ test.each([
   await expect(store.createAgent(f, false)).rejects.toMatchObject({ offline })
   expect(await store.createAgent({ ...f, role: 'Redatora' }, false)).toBe('novo')
   expect(sent).toEqual([
-    ['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: 'Escreva.' }],
+    ['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: 'Escreva.', clientId: anId }],
     ['updateAgent', { id: 'novo', role: 'Redatora', was: { role: '' } }],
     ['setChannelMembers', { id: 'c2', add: ['novo'] }],
   ])
@@ -318,13 +320,13 @@ test('an agent made in test says so, and is asked into no channel', async () => 
   const { store, sent } = await open(team(manager, TESTS), { createAgent: () => made }, joined(made, team(manager, TESTS)))
   const f: AgentFields = { ...firstAsked, name: 'Ana', wiki: 'read', channels: { add: ['c2'], remove: [] } }
   expect(await store.createAgent(f, false)).toBe('novo')
-  expect(sent).toEqual([['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: '', wiki: 'read', testing: true }]])
+  expect(sent).toEqual([['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: '', wiki: 'read', testing: true, clientId: anId }]])
 })
 
 test('where test is not offered, the agent is made for the team', async () => {
   const { store, sent } = await open(team(manager), { createAgent: () => ({ id: 'novo', name: 'Ana' }) }, joined({ id: 'novo', name: 'Ana' }))
   await store.createAgent({ ...firstAsked, name: 'Ana' }, false)
-  expect(sent).toEqual([['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: '' }]])
+  expect(sent).toEqual([['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: '', clientId: anId }]])
 })
 
 test('asked again without the test after an answer that never came, the agent goes to the team', async () => {
@@ -471,7 +473,7 @@ const picked = (): Snapshot => {
   const snapshot = team(manager)
   return { ...snapshot, people: [new Person({ id: 'me', role: 'member', limited: true })] } as Snapshot
 }
-/** A server that makes the agent and whose first answer is lost. */
+/** A server from before the ids, which makes the agent and whose first answer is lost. */
 const losing = () => {
   const names: JSON[] = []
   return {
@@ -484,13 +486,133 @@ const losing = () => {
   }
 }
 
-test('asked again for one made that this person does not see, it is made once, and what is not known is said as such', async () => {
+test('asked again of an older server for one made that this person does not see, it is made once, and what is not known is said as such', async () => {
   const server = losing()
   const { store } = await open(picked(), { createAgent: server.createAgent })
   await expect(store.createAgent({ ...newAgent, name: 'Ana' }, false)).rejects.toMatchObject({ offline: true })
   await expect(store.createAgent({ ...newAgent, name: 'Ana' }, false)).rejects.toEqual(new NameTaken(MAYBE))
   await expect(store.createAgent({ ...newAgent, name: 'Ana', instructions: 'Outra.' }, false)).rejects.toEqual(new NameTaken(MAYBE))
   expect(server.names).toEqual(['Ana'])
+})
+
+const GONE = 'Esse agente não existe mais.'
+const NOT_SEEN = '%@ foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.|Ana'
+/** A server that knows what each id made. One asked for without an id is always another. */
+const keeping = () => {
+  const made = new Map<JSON, { asked: string; id: string; name: JSON }>()
+  const ids: JSON[] = []
+  const server = {
+    ids,
+    made,
+    /** Whether the next answer is lost. */
+    lost: false,
+    gone: false,
+    createAgent: ({ clientId = `none-${ids.length}`, ...asked }: Record<string, JSON>): JSON => {
+      ids.push(clientId)
+      const before = made.get(clientId)
+      if (before === undefined) {
+        if ([...made.values()].some(({ name }) => name === asked.name)) throw new Link.Failure.Refused(IN_USE, 'name-taken')
+        made.set(clientId, { asked: JSON.stringify(asked), id: `novo-${made.size}`, name: asked.name! })
+      } else if (before.asked !== JSON.stringify(asked)) throw new Link.Failure.Refused('Other content.', 'conflict')
+      else if (server.gone) throw new Link.Failure.Refused(GONE, 'not-found')
+      if (server.lost) throw new Error('offline')
+      return { id: made.get(clientId)!.id, name: asked.name }
+    },
+  }
+  return server
+}
+const ana: AgentFields = { ...newAgent, name: 'Ana', handle: 'ana', instructions: 'Escreva.', channels: { add: ['c2'], remove: [] } }
+/** Asked for once, made, and the answer lost. */
+const lostOne = async (snapshot: Snapshot, later = snapshot) => {
+  const server = keeping()
+  const { store, sent } = await open(snapshot, { createAgent: server.createAgent }, later)
+  server.lost = true
+  await expect(store.createAgent(ana, false)).rejects.toMatchObject({ offline: true })
+  server.lost = false
+  return { server, store, sent }
+}
+
+test('asked again for one made that this person does not see, it is that one, and they read what the first answer would have said', async () => {
+  const { server, store, sent } = await lostOne(picked())
+  expect(await store.createAgent({ ...ana, channels: { add: ['c1', 'c2'], remove: [] } }, false)).toBeNull()
+  expect(store.problem).toBe(NOT_SEEN)
+  expect(server.ids).toEqual([server.ids[0], server.ids[0]])
+  expect(server.made.size).toBe(1)
+  expect(methods(sent)).toEqual(['createAgent', 'createAgent'])
+  // Known to be made, the name is in use by an agent they have heard of.
+  await expect(store.createAgent(ana, false)).rejects.toEqual(new NameTaken(IN_USE))
+  expect(server.ids[2]).not.toBe(server.ids[0])
+})
+
+test('asked again with the form changed, what is not known is said, and the form put back finds the agent', async () => {
+  const { server, store } = await lostOne(picked())
+  await expect(store.createAgent({ ...ana, instructions: 'Outra.' }, false)).rejects.toEqual(new NameTaken(MAYBE))
+  expect(server.ids[1]).not.toBe(server.ids[0])
+  expect(await store.createAgent(ana, false)).toBeNull()
+  expect([server.ids[2], store.problem]).toEqual([server.ids[0], NOT_SEEN])
+  expect(server.made.size).toBe(1)
+})
+
+test('asked again once someone gave the agent another name, it is that one still', async () => {
+  const renamed = { id: 'novo-0', name: 'Bia', handle: 'bia', color: 'teal', instructions: 'Outra.' }
+  const { server, store, sent } = await lostOne(team(manager), joined(renamed))
+  expect(await store.createAgent(ana, false)).toBe('novo-0')
+  expect(server.made.size).toBe(1)
+  expect(sent.at(-1)).toEqual(['setChannelMembers', { id: 'c2', add: ['novo-0'] }])
+})
+
+test('found among the agents here, it is confirmed: the same one asked for later is another', async () => {
+  const { server, store, sent } = await lostOne(team(manager), joined({ id: 'novo-0', name: 'Ana', handle: 'ana', color: 'teal', instructions: 'Escreva.' }))
+  expect(await store.createAgent(ana, false)).toBe('novo-0')
+  expect(methods(sent)).toEqual(['createAgent', 'setChannelMembers'])
+  await store.createAgent(ana, false).catch(() => null)
+  expect(server.ids).toHaveLength(2)
+  expect(server.ids[1]).not.toBe(server.ids[0])
+})
+
+test.each([['picked', picked], ['all', () => team(manager)]])('deleted since, it is not made again until the person asks once more: sees %s', async (_, seen) => {
+  // What deleting leaves of one with no instructions is as empty as what was asked for.
+  const blank = { ...ana, instructions: '' }
+  const server = keeping()
+  const { store } = await open(seen(), { createAgent: server.createAgent }, joined({ id: 'novo-0', name: 'Ana', instructions: '', deleted: true }, seen()))
+  server.lost = true
+  await expect(store.createAgent(blank, false)).rejects.toMatchObject({ offline: true })
+  server.lost = false
+  server.gone = true
+  await expect(store.createAgent(blank, false)).rejects.toMatchObject({ code: 'not-found', why: GONE })
+  // Nothing is in doubt any more: a name in use is only that.
+  await expect(store.createAgent(blank, false)).rejects.toEqual(new NameTaken(IN_USE))
+  expect([server.ids[1] === server.ids[0], server.ids[2] === server.ids[0]]).toEqual([true, false])
+})
+
+test('signed out, whoever comes next asks for an agent of their own, also when the answer is lost after', async () => {
+  const server = keeping()
+  let fail = () => {}
+  const { store } = await open(picked(), { createAgent: (p) => {
+    const made = server.createAgent(p)
+    return server.ids.length > 1 ? made : (new Promise((_, no) => { fail = () => no(new Error('offline')) }) as unknown as JSON)
+  } })
+  const late = store.createAgent(ana, false)
+  await vi.waitFor(() => expect(server.ids).toHaveLength(1))
+  store.phase = 'signedOut'
+  fail()
+  await expect(late).rejects.toMatchObject({ offline: true })
+  await expect(store.createAgent(ana, false)).rejects.toEqual(new NameTaken(IN_USE))
+  expect(server.ids[1]).not.toBe(server.ids[0])
+})
+
+test('an answer that comes after signing out says nothing of what the next person asked for', async () => {
+  let answer = (_: JSON) => {}
+  const next = losing()
+  const { store } = await open(picked(), { createAgent: (p) => (p.instructions === 'Antes.' ? (new Promise((done) => { answer = done }) as unknown as JSON) : next.createAgent(p)) })
+  const late = store.createAgent({ ...newAgent, name: 'Ana', instructions: 'Antes.' }, false)
+  store.phase = 'signedOut'
+  await expect(store.createAgent({ ...newAgent, name: 'Ana' }, false)).rejects.toMatchObject({ offline: true })
+  answer({ id: 'x', name: 'Ana' })
+  expect(await late).toBeNull()
+  // Theirs is still in doubt.
+  store.people = picked().people
+  await expect(store.createAgent({ ...newAgent, name: 'Ana', instructions: 'Outra.' }, false)).rejects.toEqual(new NameTaken(MAYBE))
 })
 
 test('a name in use says only that to who lost no answer, and to who would see the agent', async () => {
