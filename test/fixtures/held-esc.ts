@@ -1,7 +1,9 @@
 // The app itself, from its entry (src/renderer/src/main.tsx), over a core that answers from a list, for a browser to
-// hold Esc down in it (test/held-esc-browser.test.ts) and to press the shortcuts of its searches
-// (test/search-shortcuts-browser.test.ts). An installation whose data is in PostgreSQL, or with `?sqlite` one where it is
-// in SQLite, which shows the org chart to who runs it. That one opens in Leve with `leve` too.
+// hold Esc down in it (test/held-esc-browser.test.ts), to press the shortcuts of its searches
+// (test/search-shortcuts-browser.test.ts) and the keys of the wiki and of the routines (test/wiki-keys-browser.test.ts,
+// test/routine-keys-browser.test.ts). An installation whose data is in PostgreSQL, or with `?sqlite` one where it is in
+// SQLite, which shows the org chart to who runs it. That one opens in Leve with `leve` too, and has a routine with
+// `routine`.
 import { getState } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
 import type { Method, Request, Result, Snapshot } from "../../src/shared/rpc";
