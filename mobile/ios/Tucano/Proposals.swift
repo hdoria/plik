@@ -283,7 +283,7 @@ struct ProposalView: View {
             }
         }
         if !p.editableTexts.isEmpty { Button("Editar o texto") { editing = true }.accessibilityLabel(named(String(localized: "Editar o texto"), shown)).buttonStyle(.quiet) }
-        if !texts.isEmpty { Button("Desfazer minhas mudanças") { store.ownWords[p.id] = nil }.accessibilityLabel(named(String(localized: "Desfazer minhas mudanças"), shown)).buttonStyle(.quiet) }
+        if !texts.isEmpty { Button("Desfazer minhas mudanças") { if standing.takes(store, place: place?.wrappedValue) { store.ownWords[p.id] = nil } }.accessibilityLabel(named(String(localized: "Desfazer minhas mudanças"), shown)).buttonStyle(.quiet) }
     }
 
     private func decide(_ approve: Bool, _ texts: [String: String]) {

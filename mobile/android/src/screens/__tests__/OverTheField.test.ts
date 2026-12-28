@@ -2,6 +2,7 @@ import { createElement as h } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { JSON as Json } from "../../core/Models";
+import type { OwnTexts } from "../../core/Proposals";
 import { AgentReply } from "../../core/Replies";
 import { followsFinger } from "../../ui/Standing";
 import { PausedOver } from "../Paused";
@@ -78,6 +79,10 @@ const asks = (notes: string): AgentReply =>
   reply("asks", {
     proposal: {
       createdAt: 1,
+      editable: {
+        args: { notes, title: "Call the printer" },
+        tool: "create_task",
+      },
       expiresAt: 9,
       id: "p",
       notes,
@@ -100,6 +105,8 @@ let laid: string | null;
 let drawn: Piece[];
 let told: string[];
 let decided: boolean[];
+/** What the person wrote over the request. */
+let own: OwnTexts | null;
 
 const dismissals = (pieces: Piece[]): Piece[] =>
   pieces.filter(
@@ -125,7 +132,7 @@ const shown = (): Piece[] => {
   return drawn;
 };
 /** Taps what is on screen, which may not have been drawn again since it was laid out. */
-const decide = (title: string): void => {
+const tap = (title: string): void => {
   drawn.findLast((p) => p.props.title === title)?.props.onClick?.();
 };
 /** Time goes by, with what was laid out drawn again if it asked for it. */
@@ -146,6 +153,7 @@ beforeEach(() => {
   laid = null;
   told = [];
   decided = [];
+  own = null;
   vi.spyOn(performance, "now").mockImplementation(() => now);
   phone.store = {
     agent: () => null,
@@ -163,8 +171,11 @@ beforeEach(() => {
     replyOver: () => null,
     serverZone: "UTC",
     tell: (words: string) => told.push(words),
-    wordsOver: () => null,
+    wordsOver: () => own,
     wordsTyped: () => null,
+    writeOver: (_: string, texts: OwnTexts | null) => {
+      own = texts;
+    },
   };
 });
 afterEach(() => {
@@ -215,10 +226,10 @@ describe.each(LEAVES)("with %s gone from under the request", (_, leaves) => {
     "the second tap of a double tap, on %s, decides nothing and says so",
     (title) => {
       now += 100;
-      decide(title);
+      tap(title);
       expect([decided, told]).toStrictEqual([[], [IGNORED]]);
       now += 499;
-      decide(title);
+      tap(title);
       expect([decided, told]).toStrictEqual([[], [IGNORED, IGNORED]]);
     }
   );
@@ -227,8 +238,19 @@ describe.each(LEAVES)("with %s gone from under the request", (_, leaves) => {
     now += 100;
     followsFinger.onTouchStartCapture({ nativeEvent: { timestamp: now } });
     now += 900;
-    decide("Aprovar");
+    tap("Aprovar");
     expect([decided, told]).toStrictEqual([[], [IGNORED]]);
+  });
+
+  test("nor does it throw away what the person wrote over the request", () => {
+    own = { title: "Call them" };
+    shown();
+    now += 100;
+    tap("Desfazer minhas mudanças");
+    expect([own, told]).toStrictEqual([{ title: "Call them" }, [IGNORED]]);
+    now += 500;
+    tap("Desfazer minhas mudanças");
+    expect([own, told]).toStrictEqual([null, [IGNORED]]);
   });
 
   test.each([
@@ -242,7 +264,7 @@ describe.each(LEAVES)("with %s gone from under the request", (_, leaves) => {
       followsFinger.onTouchStartCapture({ nativeEvent: { timestamp: now } });
       now += 80;
     }
-    decide(title);
+    tap(title);
     expect([decided, told]).toStrictEqual([[approves], []]);
   });
 });
@@ -252,18 +274,18 @@ test("the request that only grew, with its buttons where they were, takes the ta
   card = 260;
   shown();
   now += 100;
-  decide("Aprovar");
+  tap("Aprovar");
   expect([decided, told]).toStrictEqual([[true], []]);
 });
 
 test("opened whole, it stays open and takes the tap when a line goes from under the one behind it", () => {
   asked = asks("It does not fit. ".repeat(40));
   wait(600);
-  decide("Ver e aprovar");
+  tap("Ver e aprovar");
   wait(600);
   tries = [];
   shown();
   now += 100;
-  decide("Aprovar");
+  tap("Aprovar");
   expect([decided, told]).toStrictEqual([[true], []]);
 });

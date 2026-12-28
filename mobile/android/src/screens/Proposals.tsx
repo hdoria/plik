@@ -216,7 +216,7 @@ export function Proposal({ reply, wholeOf = null, among, place, staysToTell, onD
             )}
           </View>
           {editableTexts(p).length > 0 ? <QuietButton title={t('Editar o texto')} label={named(t('Editar o texto'))} enabled={free} onClick={() => setEditing(true)} /> : null}
-          {texts !== null ? <QuietButton title={t('Desfazer minhas mudanças')} label={named(t('Desfazer minhas mudanças'))} enabled={free} onClick={() => store.writeOver(p.id, null)} /> : null}
+          {texts !== null ? <QuietButton title={t('Desfazer minhas mudanças')} label={named(t('Desfazer minhas mudanças'))} enabled={free} onClick={() => { if (takes()) store.writeOver(p.id, null); }} /> : null}
         </>
       ) : cut ? (
         <QuietButton title={t('Ver tudo')} label={named(t('Ver tudo'))} onClick={open} />
