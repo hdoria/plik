@@ -51,7 +51,7 @@ private struct SaidNames: Decodable {
         for (what, answer) in [
             "an older server": Self.sends("", type: nil, status: "404 Not Found"),
             "an error": Self.sends(acme, status: "500 Internal Server Error"),
-            "the product's own brand": Self.sends(try Self.brand("PopOS", custom: false)),
+            "the product's own brand": Self.sends(try Self.brand("Plik", custom: false)),
             "a brand in words": Self.sends(try Self.brand("Acme Works", custom: "true")),
             "a brand in a number": Self.sends(try Self.brand("Acme Works", custom: 1)),
             "a page": Self.sends(acme, type: "text/html"),

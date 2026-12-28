@@ -13,6 +13,8 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isAbsolute, join, sep } from 'node:path'
+import type { Skin } from '../shared/skins'
+import { NEW_INSTALL_SKIN } from '../shared/skins'
 import { brandCss, brandPageCss, checkBrandFile, defaultBrand, LEGAL_DOCS, type LegalDoc, type PublicBrand } from '../shared/brand'
 import { parseProduct, PRODUCT, publicIconName, type ProductManifest } from '../shared/product'
 import type { Settings } from '../shared/types'
@@ -48,6 +50,7 @@ export interface ServerBrand {
 
 // What a page made by the server (invite, pairing, errors) takes of the brand.
 export interface PageBrand {
+  skin?: Skin
   name: string
   css: string
   icon?: string
@@ -143,7 +146,7 @@ export function loadServerBrand(o: { brandDir?: string | undefined; files?: Read
   const productSide = productIconBody ? pngSideOrNone(productIconBody) : undefined
   const productIcon = productIconBody && productSide ? iconOf(productIconBody, productSide) : undefined
   const read = readerOf(o)
-  if (!read) { return assemble(defaultBrand(product), productIcon, new Map()) }
+  if (!read) { return assemble(defaultBrand(product), productIcon, new Map(), { skin: NEW_INSTALL_SKIN }) }
 
   const problems: string[] = []
   const json = read('brand.json', MAX_BRAND_JSON, 'brand.json', problems)
@@ -191,11 +194,8 @@ export function loadServerBrand(o: { brandDir?: string | undefined; files?: Read
     support: { ...file.support },
     legal: Object.fromEntries([...legal.keys()].map((doc) => [doc, `/brand/legal/${doc}`]))
   }
-  const brand = assemble(pub, icon, legal)
-  if (file.defaultSkin || file.defaultTheme) {
-    brand.appearance = { skin: file.defaultSkin, theme: file.defaultTheme }
-  }
-  return brand
+  const appearance = file.defaultSkin || file.defaultTheme ? { skin: file.defaultSkin, theme: file.defaultTheme } : undefined
+  return assemble(pub, icon, legal, appearance)
 }
 
 function pngSideOrNone(body: Buffer): number | undefined {
@@ -205,13 +205,14 @@ function pngSideOrNone(body: Buffer): number | undefined {
   return body.length >= 24 && body.subarray(12, 16).toString('latin1') === 'IHDR' && body.readUInt32BE(16) === body.readUInt32BE(20) ? body.readUInt32BE(16) : undefined
 }
 
-function assemble(pub: PublicBrand, icon: Icon | undefined, legal: Map<LegalDoc, Buffer>): ServerBrand {
+function assemble(pub: PublicBrand, icon: Icon | undefined, legal: Map<LegalDoc, Buffer>, appearance?: ServerBrand['appearance']): ServerBrand {
   const withIcon: PublicBrand = { ...pub, icon: icon ? `/brand/icon.png?v=${icon.etag}` : null }
   const inlineIcon = icon && icon.body.length <= MAX_ICON ? `data:image/png;base64,${icon.body.toString('base64')}` : undefined
   return {
     public: withIcon,
+    ...(appearance ? { appearance } : {}),
     appCss: brandCss(pub.theme),
-    page: { name: pub.name, css: brandPageCss(pub.theme), ...(inlineIcon ? { icon: inlineIcon } : {}) },
+    page: { name: pub.name, ...(appearance?.skin ? { skin: appearance.skin } : {}), css: brandPageCss(pub.theme), ...(inlineIcon ? { icon: inlineIcon } : {}) },
     ...(icon ? { icon } : {}),
     legal
   }

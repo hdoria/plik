@@ -133,7 +133,7 @@ struct Home: View {
                     ForEach(servers.list) { s in
                         Button { current = s.id.uuidString; picking = false } label: {
                             HStack(spacing: 14) {
-                                Image("Toucan").resizable().scaledToFill().frame(width: 44, height: 44)
+                                Image("ProductMark").resizable().scaledToFill().frame(width: 44, height: 44)
                                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                     .accessibilityHidden(true)
                                 Text(s.name).textStyle(.message, .semibold).foregroundStyle(Theme.text).lines(1)
@@ -267,7 +267,7 @@ struct Home: View {
     }
 }
 
-/// The very first screen: the toucan and its team, and the ways in (a QR code, an invite, a link
+/// The very first screen: the product icon and the team, and the ways in (a QR code, an invite, a link
 /// already copied).
 struct Welcome: View {
     let scan: () -> Void
@@ -364,7 +364,7 @@ struct Welcome: View {
     }
 }
 
-/// The toucan on the blob, and three of the team floating around it. Drawn at 342×330, the
+/// The product icon, and three of the team floating around it. Drawn at 342×330, the
 /// mockup's size; Welcome scales it to the screen.
 private struct WelcomeHero: View {
     @State private var float = false
@@ -372,7 +372,7 @@ private struct WelcomeHero: View {
 
     var body: some View {
         ZStack {
-            ToucanOnBlob(blob: 250, toucan: 196).position(x: 171, y: 40 + 125)
+            ProductOnBlob(blob: 250, iconSize: 196).position(x: 171, y: 40 + 125)
             face("violet", 62, rotation: -9).position(x: 22 + 31, y: 36 + 31).offset(y: float ? -5 : 3)
             face("amber", 54, rotation: 8).position(x: 342 - 16 - 27, y: 18 + 27).offset(y: float ? 4 : -4)
             face("teal", 66, rotation: -5).position(x: 342 - 30 - 33, y: 330 - 26 - 33).offset(y: float ? -4 : 4)

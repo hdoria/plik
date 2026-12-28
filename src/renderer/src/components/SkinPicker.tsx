@@ -9,6 +9,7 @@ import { Landscape } from './Landscape'
 import { Icon } from './ui'
 
 const NAMES = (): Record<Skin, string> => ({
+  plik: L('ui.skins.plik'),
   mata: L('ui.skins.mata'),
   praia: L('ui.skins.praia'),
   ipe: L('ui.skins.ipe'),

@@ -240,7 +240,7 @@ describe("a connection link from outside", () => {
     await opens(LINK);
     button("Conectar")();
     await settles();
-    says("PopOS", false);
+    says("Plik", false);
     await settles();
     expect([question(), waits(), used.length]).toStrictEqual([[], true, 1]);
   });

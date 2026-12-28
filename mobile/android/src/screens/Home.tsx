@@ -36,7 +36,7 @@ import { BarAction, Confirm, Notice, Sheet, TopBar } from '../ui/Scaffolds'
 import { alpha, body, display, Theme, useTheme, type Color } from '../ui/Theme'
 import { InviteSheet } from './Join'
 import { StartScanner } from './StartScanner'
-import { pullUp, reduceMotion, ToucanOnBlob, ToucanTile } from './StartPieces'
+import { pullUp, reduceMotion, ProductOnBlob, ProductTile } from './StartPieces'
 
 /** The servers on this phone, for the screens under Home that forget one (AccessGoneBanner, "Não é esse"). */
 export const LocalServers = createContext<Servers | null>(null)
@@ -512,7 +512,7 @@ function PickerRow({ s, open, choose, forget }: { s: Server; open: boolean; choo
           android_ripple={{ color: alpha(T.text, 0.12) }}
           style={{ alignSelf: 'stretch', backgroundColor: T.panel, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 14 }}
         >
-          <ToucanTile size={44} corner={14} />
+          <ProductTile size={44} corner={14} />
           <Text numberOfLines={1} ellipsizeMode="tail" style={[body(16, 'semibold'), { color: T.text, flex: 1 }]}>
             {s.name}
           </Text>
@@ -525,7 +525,7 @@ function PickerRow({ s, open, choose, forget }: { s: Server; open: boolean; choo
 
 // MARK: the very first screen
 
-/** The very first screen: the toucan and its team, and the ways in (a QR code, an invite, a link already copied). */
+/** The very first screen: the product icon and the team, and the ways in (a QR code, an invite, a link already copied). */
 function Welcome({ scan, paste }: { scan: () => void; paste: () => void }) {
   const T = useTheme()
   const insets = useSafeAreaInsets()
@@ -670,7 +670,7 @@ function ClipboardCard({ paste, style }: { paste: () => void; style?: StyleProp<
 
 const heroBubble: ViewStyle = { borderTopLeftRadius: 16, borderTopRightRadius: 16, borderBottomRightRadius: 16, borderBottomLeftRadius: 4 }
 
-/** The toucan on the blob, and three of the team floating around it. Drawn at 342×330, the mockup's size. */
+/** The product icon, and three of the team floating around it. Drawn at 342×330, the mockup's size. */
 function WelcomeHero({ scale }: { scale: number }) {
   const T = useTheme()
   const still = reduceMotion()
@@ -698,7 +698,7 @@ function WelcomeHero({ scale }: { scale: number }) {
       style={{ width: 342, height: 330, transform: [{ scale }] }}
     >
       <View style={{ position: 'absolute', left: 46, top: 40 }}>
-        <ToucanOnBlob blob={250} toucan={196} />
+        <ProductOnBlob blob={250} iconSize={196} />
       </View>
       <HeroFace color="violet" size={62} rotation={-9} left={22} top={36} float={lerp(3, -5)} />
       <HeroFace color="amber" size={54} rotation={8} left={272} top={18} float={lerp(-4, 4)} />

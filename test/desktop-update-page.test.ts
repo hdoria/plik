@@ -36,9 +36,9 @@ describe("what the app's own page says of a newer version", () => {
   });
 
   it.each([
-    ["en", "Downloading PopOS 2.0.0…", "7%", "Restart and update"],
-    ["pt", "Baixando o PopOS 2.0.0…", "7%", "Reiniciar e atualizar"],
-    ["tr", "PopOS 2.0.0 indiriliyor…", "%7", "Yeniden başlat ve güncelle"],
+    ["en", "Downloading Plik 2.0.0…", "7%", "Restart and update"],
+    ["pt", "Baixando o Plik 2.0.0…", "7%", "Reiniciar e atualizar"],
+    ["tr", "Plik 2.0.0 indiriliyor…", "%7", "Yeniden başlat ve güncelle"],
   ])("comes in the app's language: %s", (lang, text, progress, restart) => {
     inLang(lang, () => {
       expect(say(DOWNLOADING)).toStrictEqual({ progress, text });
@@ -52,7 +52,7 @@ describe("what the app's own page says of a newer version", () => {
         label: "Download from Releases",
         url: "https://github.com/hdoria/popos/releases/latest",
       },
-      text: "I couldn’t update on my own. Download the new version from the PopOS releases page.",
+      text: "I couldn’t update on my own. Download the new version from the Plik releases page.",
     });
   });
 
@@ -172,7 +172,7 @@ describe.skipIf(!browser)("the app's own page with a newer version", () => {
   it("says that it is ready also when it opens after that", async () => {
     const page = await open(READY);
     await expect(page.getByRole("status").first().textContent()).resolves.toBe(
-      "PopOS 2.0.0 is ready. Restart or quit to install."
+      "Plik 2.0.0 is ready. Restart or quit to install."
     );
     const restart = page.getByRole("button", { name: "Restart and update" });
     await restart.click();
@@ -206,7 +206,7 @@ describe.skipIf(!browser)("the app's own page with a newer version", () => {
       "62%"
     );
     await expect(page.locator("#update-text").textContent()).resolves.toBe(
-      "Downloading PopOS 2.0.0…"
+      "Downloading Plik 2.0.0…"
     );
     await expect(page.locator("[data-again]").count()).resolves.toBe(0);
   });

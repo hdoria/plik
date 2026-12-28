@@ -89,7 +89,7 @@ describe("the name that a server says", () => {
       "one that answers with an error",
       sends(brand("Acme Works"), "application/json", 500),
     ],
-    ["one with the product's own brand", sends(brand("PopOS", false))],
+    ["one with the product's own brand", sends(brand("Plik", false))],
     ["one that only seems to have a brand", sends(brand("Acme Works", "true"))],
     ["one that says it with a number", sends(brand("Acme Works", 1))],
     ["a page of something else", sends(brand("Acme Works"), "text/html")],

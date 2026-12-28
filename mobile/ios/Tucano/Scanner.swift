@@ -38,7 +38,7 @@ struct Scanner: View {
                     bar
                     Spacer(minLength: 16)
                     corners(frame)
-                    Text(camera || asking ? String(localized: "Aponte pro QR de conexão") : denied ? String(localized: "O Tucano não tem acesso à câmera. Libere nos Ajustes do iPhone, ou cole um link.") : String(localized: "Neste aparelho a câmera não está disponível. Use Colar um link."))
+                    Text(camera || asking ? String(localized: "Aponte pro QR de conexão") : denied ? String(localized: "O Plik não tem acesso à câmera. Libere nos Ajustes do iPhone, ou cole um link.") : String(localized: "Neste aparelho a câmera não está disponível. Use Colar um link."))
                         .textStyle(.body).foregroundStyle(.white.opacity(0.82))
                         .multilineTextAlignment(.center).padding(.horizontal, 40)
                         .padding(.top, 22)
