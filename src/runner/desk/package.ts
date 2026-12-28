@@ -125,12 +125,16 @@ const roomAt = (folder: Buffer): Room => {
 
 // Nothing may change in the folder until its parts were read. Undefined: more
 // than `most` bytes, too many things, or files that wouldn't fit there again.
-// One with holes, or with many names, takes more by then than it does now.
+// One with holes, or with many names, takes more by then than it does now. Throws,
+// with nothing touched, when there is no folder but a way to somewhere else.
 export function packed(
   folder: Buffer,
   most: number,
   { block, blocks }: Room = roomAt(folder)
 ): Packed | undefined {
+  if (!lstatSync(folder).isDirectory()) {
+    throw new Error("Not a folder");
+  }
   const things: Thing[] = [];
   let count = 0;
   let left = blocks;

@@ -872,6 +872,30 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     expect(Math.max(...were) - Math.min(...were)).toBeLessThan(2);
   }, 120_000);
 
+  it("gives none when a program put a way to somewhere else in their place", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    write("nota.txt", "kept");
+    const other = "/work/other";
+    asUser(`
+      fs.renameSync("${FILES}", "${other}");
+      fs.chmodSync("${other}", 0o755);
+      fs.symlinkSync("${other}", "${FILES}");
+    `);
+    const none = await link.ask("keep", { ends: false });
+    expect(none.error).toBe("missing");
+    expect(
+      asUser(`console.log((fs.statSync("${other}").mode % 0o1000).toString(8))`)
+    ).toBe("755");
+    // It goes on, and is as good as before once they are back.
+    asUser(`
+      fs.unlinkSync("${FILES}");
+      fs.renameSync("${other}", "${FILES}");
+    `);
+    const kept = await link.ask("keep", { ends: false });
+    expect(kept.error).toBeUndefined();
+  }, 60_000);
+
   // What is given takes the place of the one before it.
   it("gives nothing that it can't take back", async () => {
     await opened();

@@ -122,6 +122,19 @@ describe.skipIf(process.platform === "win32")("a desktop's files", () => {
     expect(packed(Buffer.from(from), size - 1)).toBeUndefined();
   });
 
+  it("are none when a program put a way to somewhere else in their place", () => {
+    const other = path.join(root, "other");
+    mkdirSync(other);
+    writeFileSync(path.join(other, "a"), "x");
+    chmodSync(other, 0o755);
+    symlinkSync(other, path.join(root, "way"));
+    expect(() => packed(Buffer.from(path.join(root, "way")), MOST)).toThrow(
+      "Not a folder"
+    );
+    expect(statSync(other).mode % 0o1000).toBe(0o755);
+    rmSync(other, { recursive: true });
+  });
+
   // What is packed takes the place of the one before, which would be lost.
   it("are packed only when they would fit there again", () => {
     const fits = (blocks: number): boolean =>
