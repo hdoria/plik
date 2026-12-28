@@ -17,6 +17,7 @@ vi.mock('react-native', () => ({ ...named('Pressable', 'Text', 'View'), Animated
 vi.mock('react-native-safe-area-context', () => ({}))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../Account', () => ({ useAccountLook: () => null }))
+vi.mock('../Brand', () => ({ useServerBrand: () => {} }))
 vi.mock('../Links', () => ({ Links: { signInAnswered: (...told: unknown[]) => phone.told.push(told) } }))
 vi.mock('../Nav', () => ({ Nav: class {} }))
 vi.mock('../Notifications', () => ({}))

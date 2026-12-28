@@ -45,7 +45,7 @@ struct BlobShape: Shape {
     }
 }
 
-/// The toucan on its blob: the welcome's, smaller on "Achamos seu Tucano".
+/// The toucan on its blob: the welcome's, smaller on "Achamos seu servidor".
 struct ToucanOnBlob: View {
     var blob: CGFloat = 250
     var toucan: CGFloat = 196

@@ -41,7 +41,7 @@ public enum NotSaved: Error, Equatable, Sendable {
 
     public var why: String {
         switch self {
-        case .offline: String(localized: "Sem conexão com o seu Tucano.", bundle: Words.bundle)
+        case .offline: String(localized: "Sem conexão com o seu servidor.", bundle: Words.bundle)
         case .signedOut: String(localized: "Entre de novo para baixar este arquivo.", bundle: Words.bundle)
         case .unavailable: String(localized: "Este arquivo não está mais disponível para você.", bundle: Words.bundle)
         case .failed: String(localized: "Não consegui baixar o arquivo. Tente de novo.", bundle: Words.bundle)

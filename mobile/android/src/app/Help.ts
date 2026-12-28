@@ -1,5 +1,6 @@
 import type { Message } from '../core/Models';
 import { L10n, t } from '../ui/L10n';
+import { brand } from './Brand';
 
 /**
  * Where people find help, the privacy policy and a way to report something: the app's own pages on
@@ -23,14 +24,14 @@ export const Help = {
   /** An e-mail to us about a reply or a message: what it said, who said it, where (a mailto: link). */
   report(message: Pick<Message, 'id' | 'text'>, by: string, server: string): string {
     return mail(
-      t('Denúncia: uma mensagem no Tucano'),
-      t('Conte o que há de errado com esta mensagem (opcional):\n\n\n---\nDe: %@\nTucano: %@\nMensagem: %@\n\n%@', by, server, message.id, message.text),
+      t('Denúncia: uma mensagem em %@', brand.name),
+      t('Conte o que há de errado com esta mensagem (opcional):\n\n\n---\nDe: %@\nServidor: %@\nMensagem: %@\n\n%@', by, server, message.id, message.text),
     );
   },
 
   /** An e-mail to us about anything: abuse, a problem, a question. */
   get contact(): string {
-    return mail(t('Tucano no Android'), '');
+    return mail(t('%@ no Android', brand.name), '');
   },
 };
 

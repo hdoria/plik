@@ -24,6 +24,7 @@ import { useBoardReplies } from '../postgres-agents'
 import { ApprovalCard, QuestionCard, ReplyText, StepsLoading } from './Conversation'
 import { ArtifactCard } from './Panel'
 import { ago, AgentAvatar, tokens as tokenWords } from './ui'
+import { BeforeChange } from './BeforeChange'
 import { DelegationActions } from './DelegationActions'
 import { DocBoardLine } from './docs/DocBoardLine'
 import { BoardPicker } from './BoardPicker'
@@ -98,6 +99,15 @@ function assignTask(t: Task, agentId: string, channel?: Conversation) {
 function Where({ conv }: { conv: Conversation | undefined }): ReactNode {
   if (!conv) return null
   return <span className="where">{conv.kind === 'channel' ? `#${conv.name}` : 'DM'}</span>
+}
+
+// Where the card rests, not where a slide still running (or a hover lift) shows it: measured
+// mid-slide, the next render would take that for a move and slide it back from the other side.
+const restOf = (el: HTMLElement, box: DOMRect): { x: number; y: number } => {
+  const r = el.getBoundingClientRect()
+  const t = getComputedStyle(el).transform
+  const m = t && t !== 'none' ? new DOMMatrix(t) : undefined
+  return { x: r.left - box.left - (m ? m.m41 + ((1 - m.m11) * el.offsetWidth) / 2 : 0), y: r.top - box.top - (m ? m.m42 + ((1 - m.m22) * el.offsetHeight) / 2 : 0) }
 }
 
 // ---------- the page ----------
@@ -265,6 +275,18 @@ export function BoardPage(): ReactNode {
 
   // ---------- cards moving: each slides from where it was ----------
   const rects = useRef(new Map<string, { x: number; y: number }>())
+  // Right before the page changes, for each to slide from where the person sees it: since it was last drawn its column
+  // may have scrolled, or the window changed its width, and neither is a move. One just let go after a drag has no
+  // place in the list, and comes in as a new one.
+  const lookAgain = (): void => {
+    const box = colsRef.current?.getBoundingClientRect()
+    for (const el of colsRef.current?.querySelectorAll<HTMLElement>('[data-card]') ?? []) {
+      const id = el.dataset.card
+      if (box && id !== undefined && rects.current.has(id)) {
+        rects.current.set(id, restOf(el, box))
+      }
+    }
+  }
   useLayoutEffect(() => {
     const box = colsRef.current?.getBoundingClientRect()
     if (!box) return
@@ -273,12 +295,7 @@ export function BoardPage(): ReactNode {
     for (const el of colsRef.current!.querySelectorAll<HTMLElement>('[data-card]')) {
       const id = el.dataset.card!
       if (el.classList.contains('ghost')) continue
-      const r = el.getBoundingClientRect()
-      // Where the card rests, not where a slide still running (or a hover lift) shows it: measured
-      // mid-slide, the next render would take that for a move and slide it back from the other side.
-      const t = getComputedStyle(el).transform
-      const m = t && t !== 'none' ? new DOMMatrix(t) : undefined
-      const p = { x: r.left - box.left - (m ? m.m41 + ((1 - m.m11) * el.offsetWidth) / 2 : 0), y: r.top - box.top - (m ? m.m42 + ((1 - m.m22) * el.offsetHeight) / 2 : 0) }
+      const p = restOf(el, box)
       next.set(id, p)
       const was = rects.current.get(id)
       if (!was) {
@@ -683,6 +700,7 @@ export function BoardPage(): ReactNode {
 
   return (
     <div className={`bd ${group === 'none' ? 'flat' : ''}`} ref={root}>
+      <BeforeChange onChange={lookAgain} />
       <div className="bd-top">
         <header className="bd-head">
           <div>

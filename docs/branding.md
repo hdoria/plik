@@ -40,7 +40,7 @@ Edit `displayName` (and `shortName`, up to 12 characters) in `config/product.jso
 
 Then build again (`npm run build`). The messages that name the product take it as a value (`{product}` in `locales/en.json` and `locales/pt.json`), so no translation changes. `L()` fills `{product}` in by itself with the name the page or the server goes by; a caller may still pass its own.
 
-A few messages keep the word Tucano on purpose, and `test/brand-messages.test.ts` lists each one with its reason: the upstream's account, cloud and Store, its feedback and usage data (written by the people who make Tucano), and names other systems show, such as the iPhone app, the GitHub App, the system's permission entries and the wiki's "(Tucano’s version)" files. A new message that names the product uses `{product}`; that test fails on one that doesn't. A server reads the `config/product.json` that sits beside its build, which is why the Docker image ships that folder.
+A few messages keep the word Tucano on purpose, and `test/brand-messages.test.ts` lists each one with its reason: the upstream's account, cloud and Store, its feedback and usage data (written by the people who make Tucano), and names other systems show, such as the iPhone app, the GitHub App, the system's permission entries and the wiki's "(Tucano’s version)" files. A new message that names the product uses `{product}`; that test fails on one that doesn't. The phone apps have a list of their own, in [The phone apps](#the-phone-apps). A server reads the `config/product.json` that sits beside its build, which is why the Docker image ships that folder.
 
 The packaged apps take their shown names from the same file through `config/electron-builder.product.ts`, which `package.json`'s `build.extends` loads: the macOS display name and permission prompts, and the Linux menu entry. The Windows shortcut keeps its name, since renaming it would leave the old shortcut behind on update.
 
@@ -170,6 +170,17 @@ These answer before sign-in, since an invite, a pairing page and [the desktop ap
 
 The app's own page (`/`) gets the brand's name in its title, its icon, a link to the manifest, the theme's rules and a copy of `/brand.json` that the app reads before it draws.
 
+## The phone apps
+
+One phone app talks to servers of different companies, so its name follows the server that is open:
+
+- **With a server open**, the texts that name the product say the `name` from that server's `/brand.json`: the greeting that offers the first agent, the server's section in **You**, the invite message, the test notification and the e-mail about a problem. Most texts just say "your server" and need no name.
+- **Before there is a server**, they say the product's `displayName`, which each app takes from `config/product.json` when it is built.
+
+The app asks for the name each time it connects, and nothing waits for the answer. It keeps the last name of each server for when there is no network, and forgets it when the phone loses its access to that server. A name that the table above wouldn't take, an answer over 64 KB, or none in 10 seconds changes nothing: the last name stays, or the product's.
+
+A few texts keep the word Tucano on purpose, and `test/mobile-brand-texts.test.ts` lists each one with its reason: the ones about the upstream's cloud and site, and the ones that send people to the phone's settings, where the system shows the app as Tucano. A new text that names Tucano fails that test, in either app. Put the name in with `BrandNames.shared.name` on the iPhone and `useBrandName()` on Android, or with `product` on a screen that comes before a server, and leave no article next to it in Portuguese.
+
 ## For developers
 
 In React, `src/renderer/src/brand.ts` is the one place to read the brand:
@@ -191,6 +202,6 @@ The web app, its opening and onboarding, and the server pages carry the brand. S
 - the desktop app's menus, dialogs and tray (`src/main/`, the `main.*` messages), and its update messages
 - some prompts and tool descriptions that agents read, so an agent may still call the product Tucano in a reply
 - the agent Tuca and its toucan art, which belong to the product's look
-- the mobile apps (`mobile/`)
+- the name of the phone apps on the home screen, in the system's settings and in its permission questions, their toucan art, and their help and privacy pages and report address, which are still the upstream's
 
 Restart the server to apply brand changes. The public brand, icon, theme and manifest load before sign-in. The invitation and pairing pages use the same brand.

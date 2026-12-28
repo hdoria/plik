@@ -35,7 +35,7 @@ import { DOCS_TOOL_NAMES, DOCS_TOOLS, docsCall } from './docs-tools'
 import { SEARCH_WEB, formatResults, READ_WEB_PAGE, pagePart, readPage, searchWeb, type WebResult } from './web-tools'
 import { approvalContext, approvalContextSchema, changedSince, DELIVER_RESULT, parseResult, resultHints, seenIn, withoutContext, withPictures } from './result-card'
 import { foldersRemoved, madeSinceScript, mayBring, saidMadeSince } from './own-folders'
-import { changesKey, changesScript, EDITS, Edits, parseChanges, parseRepos, Places, readWhole, repoScript, repoSet, reposScript, setOf, touchedBy, workedInCopies, type Piece, type RepoFound } from './changes'
+import { changesKey, changesScript, EDITS, Edits, parseChanges, parseRepos, Places, readWhole, repoScript, repoSet, reposScript, setOf, touchedBy, wentInto, workedInCopies, type Piece, type RepoFound } from './changes'
 import { runInStage, STAGE_GRACE, STAGE_PARAM, staged, takeStage, withStage } from './step-stage'
 import type { ChangeSet } from '../shared/patch'
 import { marksOf } from '../shared/picture-versions'
@@ -122,6 +122,8 @@ const nodeCommandMs = (args: Record<string, unknown>): number => (Math.min(600, 
 const SENDS_FILE = new Set([NODE_SHOW_FILE, NODE_SCREENSHOT, 'browser_screenshot'])
 const LENT_FILE_MS = 180_000
 const LOOK_AT_CHANGES_MS = 15_000 // between looks at what a reply at work changed in files
+// How long before a reply another one may have begun, and still have changed files beside it.
+const AROUND_THEN_MS = 3_600_000
 interface Following {
   places: Map<string, Places> // by computer, '' the agent's own
   found: Map<string, { asked: string; repos: RepoFound[] }>
@@ -6267,25 +6269,31 @@ ${note}`,
       const now = (m: Message): Message => this.controllers.get(m.id)?.msg ?? db.message(m.id) ?? m
       const since = this.jobOf(reply.run?.job)?.createdAt ?? reply.run?.startedAt ?? reply.at
       const team = (): Message[] => (reply.run?.job ? db.repliesOfJob(reply.run.job, since) : []).filter((m) => m.id !== reply.id).map(now)
-      const others = (): Message[] => [...new Map([...team(), ...[...this.controllers.values()].map((c) => c.msg)].filter((m) => m.id !== reply.id).map((m) => [m.id, m])).values()]
+      // Who may have written there too: the rest of the work, whoever is at work now, and who went into that same place
+      // around then, over by now or not.
+      const others = (path: string): Message[] => {
+        const there = db.repliesSaying(path.split(/[\\/]/u).at(-1) ?? path, reply.at - AROUND_THEN_MS).filter((m) => wentInto(m, path))
+        return [...new Map([...there, ...team(), ...[...this.controllers.values()].map((c) => c.msg)].filter((m) => m.id !== reply.id).map((m) => [m.id, m])).values()]
+      }
       // What an earlier reply already showed as its own, and reads the same now, wasn't changed by this one: it was only
       // written over (a branch looked at and back) or saved. Shown there as somebody else's, it is this one's, done while
-      // that one was reading.
-      const toldBefore = (shown: Message | undefined, id: string, patches: Record<string, string>): ((p: string) => boolean) => {
+      // that one was reading. By file, when that was written: read late, it may be this one's own.
+      const toldBefore = (shown: Message | undefined, id: string, patches: Record<string, string>) => {
         const set = shown?.run?.changes?.find((x) => x.id === id)
-        if (!set) return () => false
-        const were = JSON.parse(db.stepOutput(shown!.id, changesKey(id)) ?? '{}') as Record<string, string>
-        return (p) => (!set.mine || set.mine.includes(p)) && were[p] !== undefined && were[p] === patches[p]
+        if (shown === undefined || set === undefined) return []
+        const were = JSON.parse(db.stepOutput(shown.id, changesKey(id)) ?? '{}') as Record<string, string>
+        const same = set.files.filter(({ path: p }) => (!set.mine || set.mine.includes(p)) && were[p] !== undefined && were[p] === patches[p])
+        return [{ by: shown, at: new Map(same.map((f) => [f.path, f.at ?? 0])) }]
       }
       const mask = (t: string): string => this.masked(agentId, t)
       const fromCopies = (await Promise.all(
         copies.map(async (c) => {
           const whole = await readWhole((next?: Piece) => this.copyShell(c, changesScript(c, next)))
           const read = parseChanges(whole, mask)
-          if (!read) return []
+          if (read === undefined || read.files.length === 0) return []
           const before = db.workCopies().find((x) => x.id === c.id)?.shownBy
           const told = toldBefore(before && before !== reply.id ? db.message(before) : undefined, c.id, read.patches)
-          const mine = touchedBy(now(reply), read, whole!.at, whole!.asked, others()).filter((p) => !told(p))
+          const mine = touchedBy(now(reply), read, whole!.at, whole!.asked, others(c.path), told)
           if (!mine.length) return []
           return [{ copy: c, set: setOf(c, read, mine, whole!.at), patches: read.patches }]
         })
@@ -6297,9 +6305,9 @@ ${note}`,
           if (!read?.files.length) return []
           const claimed = (m: Message): string[] => (m.run?.changes ?? []).filter((x) => x.id === r.id).flatMap((x) => x.mine ?? x.files.map((f) => f.path))
           const rest = team()
-          const told = rest.map((m) => toldBefore(m, r.id, read.patches))
+          const told = rest.flatMap((m) => toldBefore(m, r.id, read.patches))
           // What an earlier look said is its own stays so: the file may have been written again by a colleague since.
-          const own = new Set([...claimed(now(reply)), ...touchedBy(now(reply), read, whole!.at, whole!.asked, others()).filter((p) => !told.some((was) => was(p)))])
+          const own = new Set([...claimed(now(reply)), ...touchedBy(now(reply), read, whole!.at, whole!.asked, others(r.path), told)])
           const mine = read.files.map((f) => f.path).filter((p) => own.has(p))
           return mine.length ? [repoSet(r, read, mine, new Set(rest.flatMap(claimed)), whole!.at)] : []
         })

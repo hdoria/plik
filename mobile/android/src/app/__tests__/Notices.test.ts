@@ -51,6 +51,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
   default: { getItem: async () => await Promise.resolve("true") },
 }));
 vi.mock("../Account", () => ({ useAccountLook: () => null }));
+vi.mock("../Brand", () => ({ useServerBrand: () => undefined }));
 vi.mock("../Links", () => ({ Links: {} }));
 vi.mock("../Notifications", () => ({
   Notifications: {

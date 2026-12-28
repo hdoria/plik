@@ -275,7 +275,7 @@ function problemWords(p: JoinProblem): string {
     case 'moved':
       return t('O endereço deste link leva a outro lugar, e o app não segue para lá. Peça um link com o endereço certo, ou tente em outra rede.')
     case 'no-answer':
-      return t('Não consegui falar com o seu Tucano. Confira a internet e tente de novo.')
+      return t('Não consegui falar com o seu servidor. Confira a internet e tente de novo.')
   }
 }
 
@@ -287,7 +287,7 @@ function Invitation({ pairing, desk, top }: { pairing: Pairing; desk: JoinDesk; 
   const joinsAs = invited?.joinsAs ?? null
   const line = by != null && by.length > 0 ? t('%@ te chamou pro time', by) : owner == null || over ? t('Convite pro time') : t('Você foi convidado pro time')
   // The invite tells only who owns it: "Tucano de Eduardo", and where it runs, smaller.
-  const title = owner != null ? (owner.length === 0 ? t('Um Tucano') : t('Tucano de %@', owner)) : pairing.name
+  const title = owner != null ? (owner.length === 0 ? t('Um servidor') : t('Servidor de %@', owner)) : pairing.name
   const all = [line, title, owner != null ? pairing.name : null, joinsAs].filter((x): x is string => x != null).join('. ')
   return (
     <View accessible accessibilityLabel={all} style={{ marginTop: top, alignSelf: 'stretch', backgroundColor: T.ink, borderRadius: 30, padding: 22, gap: 16 }}>

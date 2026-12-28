@@ -65,8 +65,8 @@ struct Home: View {
         .onOpenURL(perform: opened)
         .alert(item: $pending) { p in
             Alert(
-                title: Text("Conectar ao Tucano em \(p.name)?"),
-                message: Text("Esse link dá acesso a um Tucano num servidor: quem tem o link controla os agentes de lá. Conecte só se foi você quem criou esse servidor ou se confia em quem mandou."),
+                title: Text("Conectar ao servidor em \(p.name)?"),
+                message: Text("Esse link dá acesso a um servidor: quem tem o link controla os agentes de lá. Conecte só se foi você quem criou esse servidor ou se confia em quem mandou."),
                 primaryButton: .default(Text("Conectar")) { pair(p) },
                 secondaryButton: .cancel(Text("Cancelar"))
             )
@@ -83,7 +83,7 @@ struct Home: View {
                 .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
             Button("Conectar") { connect(typed) }
             Button("Cancelar", role: .cancel) {}
-        } message: { Text("O Tucano não pôde ler o que você copiou. Cole o link neste campo.") }
+        } message: { Text("Não consegui ler o que você copiou. Cole o link neste campo.") }
         #if DEBUG
         // Development only: an invite link's screen, to look at it in the simulator.
         .onAppear { if let link = ProcessInfo.processInfo.environment["TUCANO_INVITE"], let p = Pairing.parse(link), p.invite != nil { picking = true; inviting = p } }
@@ -103,7 +103,7 @@ struct Home: View {
             Color.black.opacity(0.28).ignoresSafeArea()
             VStack(spacing: 14) {
                 ProgressView().controlSize(.large).tint(Theme.text2)
-                Text("Conectando ao seu Tucano…").textStyle(.message, .semibold).foregroundStyle(Theme.text)
+                Text("Conectando ao seu servidor…").textStyle(.message, .semibold).foregroundStyle(Theme.text)
             }
             .padding(.horizontal, 28).padding(.vertical, 24)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -139,7 +139,7 @@ struct Home: View {
                     }
                     .onDelete { idx in idx.map { servers.list[$0] }.forEach(forget) }
                 } footer: {
-                    Text("Deslize pra esquerda pra esquecer um servidor neste iPhone. O Tucano dele continua lá, com tudo.")
+                    Text("Deslize pra esquerda pra esquecer um servidor neste iPhone. Ele continua no ar, com tudo.")
                         .foregroundStyle(Theme.text3)
                 }
                 Section {
@@ -155,7 +155,7 @@ struct Home: View {
             }
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
-            .navigationTitle("Seus Tucanos")
+            .navigationTitle("Seus servidores")
             .toolbar { if active != nil { ToolbarItem(placement: .confirmationAction) { Button("Fechar") { picking = false } } } }
         }
         .tint(Theme.actionText)
@@ -170,7 +170,7 @@ struct Home: View {
     private func paste() {
         switch Self.copied {
         // Nothing copied: say what to copy, without asking to paste.
-        case .nothing: problem = Problem(text: String(localized: "Copie o link do convite que te mandaram (ou o de conexão do seu Tucano) e toque aqui de novo."))
+        case .nothing: problem = Problem(text: String(localized: "Copie o link do convite que te mandaram (ou o de conexão do seu servidor) e toque aqui de novo."))
         case .unread:
             typed = ""
             typing = true
@@ -181,7 +181,7 @@ struct Home: View {
     // Here the person chose to connect (read the code, pasted the link), with the warning on screen.
     private func connect(_ text: String) {
         guard let p = Pairing.parse(text) else {
-            problem = Problem(text: String(localized: "Esse não é um link do Tucano. Leia o QR que o seu Tucano mostra, ou cole o link de convite que te mandaram.") + "\n\n" + Help.whereToConnect)
+            problem = Problem(text: String(localized: "Esse não é um link de conexão. Leia o QR de conexão, ou cole o link de convite que te mandaram.") + "\n\n" + Help.whereToConnect)
             return
         }
         if p.invite != nil { inviting = p; return }
@@ -221,7 +221,7 @@ struct Home: View {
         problem = nil
         typing = false
         guard let p = Pairing.parse(url.absoluteString) else {
-            problem = Problem(title: String(localized: "Esse não é um link de conexão do Tucano"), text: Help.whereToConnect)
+            problem = Problem(title: String(localized: "Esse não é um link de conexão"), text: Help.whereToConnect)
             return
         }
         if p.invite != nil { inviting = p } else { pending = p }
@@ -279,7 +279,7 @@ struct Welcome: View {
                             .shadow(color: .black.opacity(0.06), radius: 9, y: 6)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Ler o QR code do seu Tucano"))
+                    .accessibilityLabel(String(localized: "Ler o QR code de conexão"))
                 }
 
                 WelcomeHero()
@@ -304,7 +304,7 @@ struct Welcome: View {
                 if copiedLink { clipboardCard.padding(.bottom, 14).transition(.move(edge: .bottom).combined(with: .opacity)) }
 
                 Button("Tenho um convite", action: paste).buttonStyle(.big)
-                Button("Ainda não tenho um Tucano") { noTucano = true }
+                Button("Ainda não tenho \(BrandNames.shared.product)") { noTucano = true }
                     .buttonStyle(QuietButtonStyle(color: Theme.text))
                     .frame(minHeight: 52)
                     .padding(.top, 6)
@@ -322,14 +322,14 @@ struct Welcome: View {
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in Task { await lookAtClipboard() } }
     }
 
-    /// "Link do Tucano copiado": shown when the clipboard looks like it holds a link. Looking
+    /// "Há um link copiado": shown when the clipboard looks like it holds a link. Looking
     /// doesn't read it (no paste prompt); it's read only when the person taps.
     private var clipboardCard: some View {
         Button(action: paste) {
             HStack(spacing: 12) {
                 IconTile(systemImage: "link", size: 36)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Link do Tucano copiado").textStyle(.body, .semibold).foregroundStyle(Theme.text)
+                    Text("Há um link copiado").textStyle(.body, .semibold).foregroundStyle(Theme.text)
                     Text("Toque pra conectar com ele").textStyle(.note).foregroundStyle(Theme.text3)
                 }
                 Spacer(minLength: 8)
@@ -392,7 +392,7 @@ private struct WelcomeHero: View {
     }
 }
 
-/// "Ainda não tenho um Tucano": where one comes from. No prices and no buying here (App Store 3.1.1):
+/// "Ainda não tenho…": where one comes from. No prices and no buying here (App Store 3.1.1):
 /// what each way is, and the site.
 private struct NoTucanoSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -408,7 +408,7 @@ private struct NoTucanoSheet: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Fechar"))
             }
-            Headline(title: String(localized: "Ainda não tem um Tucano?"), subtitle: String(localized: "O app conecta num Tucano que já existe. Ele pode vir de dois lugares."), style: .page)
+            Headline(title: String(localized: "Ainda não tem \(BrandNames.shared.product)?"), subtitle: String(localized: "O app conecta num servidor que já existe. Ele pode vir de dois lugares."), style: .page)
                 .padding(.top, 4)
             VStack(alignment: .leading, spacing: 18) {
                 row("envelope", tint: Theme.actionText, fill: Theme.accentSoft,
@@ -416,7 +416,7 @@ private struct NoTucanoSheet: View {
                     String(localized: "A gente hospeda o seu Tucano. Entre nele pelo link do e-mail de boas-vindas, no navegador, e abra Configurações › Pessoas › Conectar um celular. Aí é só ler o QR."))
                 row("desktopcomputer", tint: Theme.text2, fill: Theme.sunk,
                     String(localized: "No seu computador ou servidor"),
-                    String(localized: "Instale o Tucano e abra Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor, é em Configurações › Pessoas › Conectar um celular. Aí é só ler o QR."))
+                    String(localized: "Instale \(BrandNames.shared.product) e abra Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor, é em Configurações › Pessoas › Conectar um celular. Aí é só ler o QR."))
             }
             .padding(.top, 26)
             Spacer(minLength: 20)
@@ -453,7 +453,7 @@ struct AccessGoneBanner: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Label("O acesso a este Tucano não vale mais", systemImage: "key.slash")
+            Label("O acesso a este servidor não vale mais", systemImage: "key.slash")
                 .font(.footnote.weight(.semibold)).foregroundStyle(Theme.danger)
             HStack(spacing: 8) {
                 Button("Conectar de novo", action: reconnect).tint(Theme.actionText)
@@ -472,7 +472,7 @@ struct AccessGoneBanner: View {
                 Task { await ServerWebView.forget(server) }
             }
         } message: {
-            Text("O Tucano dele continua lá, com tudo.")
+            Text("O servidor continua no ar, com tudo.")
         }
     }
 }

@@ -281,7 +281,7 @@ struct InviteSheet: View {
             // The invite tells only who owns it: "Tucano de Eduardo", and where it runs, smaller. The address
             // is never cut: its end says whose server it is.
             VStack(alignment: .leading, spacing: 4) {
-                Text(owner.map { $0.isEmpty ? String(localized: "Um Tucano") : String(localized: "Tucano de \($0)") } ?? pairing.name)
+                Text(owner.map { $0.isEmpty ? String(localized: "Um servidor") : String(localized: "Servidor de \($0)") } ?? pairing.name)
                     .titleStyle(.page).foregroundStyle(Theme.onInk)
                     .lines(owner == nil ? nil : 2, shrink: 0.55)
                 if owner != nil { Text(pairing.name).textStyle(.detail).foregroundStyle(Theme.onInk.opacity(0.6)).fixedSize(horizontal: false, vertical: true) }

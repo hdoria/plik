@@ -4,6 +4,7 @@ import * as Haptics from 'expo-haptics';
 import Svg, { Rect } from 'react-native-svg';
 import { AgentLimits, clip, firstAsked, freeHandle, formProblem, handleFrom, newAgent } from '../core/AgentForm';
 import type { Agent } from '../core/Models';
+import { useBrandName } from '../app/Brand';
 import { useStore } from '../app/Store';
 import { BigButton, Field, Icon, Icons, QuietButton, type IconName } from '../ui/Design';
 import { t } from '../ui/L10n';
@@ -190,10 +191,11 @@ function Choosing({
 }) {
   const store = useStore();
   const T = useTheme();
+  const name = useBrandName();
   const first = store.me?.firstName ?? '';
   const greeting =
     store.team.length === 0
-      ? first.length === 0 ? t('Oi! Seu Tucano está no ar, mas o time ainda está vazio.') : t('Oi, %@! Seu Tucano está no ar, mas o time ainda está vazio.', first)
+      ? first.length === 0 ? t('Oi! %@ está no ar, mas o time ainda está vazio.', name) : t('Oi, %@! %@ está no ar, mas o time ainda está vazio.', first, name)
       : first.length === 0 ? t('Quem mais entra no time?') : t('Oi, %@! Quem mais entra no time?', first);
   const question = store.team.length === 0 ? t('Qual é a primeira coisa que você queria tirar das suas costas?') : t('O que mais você queria tirar das suas costas?');
   const templates = AgentTemplate.all;

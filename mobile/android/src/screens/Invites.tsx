@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import { Pressable, ScrollView, Share, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import QRCodeSvg from 'react-native-qrcode-svg'
+import { brand } from '../app/Brand'
 import { copyInviteLink } from '../app/CopiedLinks'
 import { Refusal, type Store, useStore } from '../app/Store'
 import { InviteAccess } from '../core/InviteAccess'
@@ -418,7 +419,7 @@ function InviteReady({ ready, several = false, onDismiss }: { ready: MadeInvite;
         <BigButton
           title={t('Mandar o convite')}
           icon={Icons.IosShare}
-          onClick={() => void Share.share({ message: (several ? t('Entre no nosso Tucano por este link (vale por 7 dias)') : t('Entre no nosso Tucano por este link (vale uma vez, por 7 dias)')) + '\n' + ready.link }).catch(() => {})}
+          onClick={() => void Share.share({ message: (several ? t('Entre no nosso time em %@ por este link (vale por 7 dias)', brand.name) : t('Entre no nosso time em %@ por este link (vale uma vez, por 7 dias)', brand.name)) + '\n' + ready.link }).catch(() => {})}
         />
         <QuietButton
           title={copied ? t('Link copiado') : t('Copiar o link')}

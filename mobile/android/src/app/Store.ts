@@ -1814,7 +1814,7 @@ export class Store {
     }
   }
 
-  // MARK: what the "Tucano completo" did, now here: the same calls its page makes
+  // MARK: what the "Página completa" did, now here: the same calls its page makes
 
   /**
    * A call whose refusal the form shows: it throws the server's own words. An answer too late, empty or that can't be read
@@ -1830,7 +1830,7 @@ export class Store {
     } catch (e) {
       if (e instanceof Link.Failure.Refused) throw new Refusal(e.why, false, e.code)
       if (late !== undefined && e instanceof Link.Failure.Timeout) throw new Refusal(late, false, 'failed')
-      throw new Refusal(t('Sem conexão com o seu Tucano.'), true)
+      throw new Refusal(t('Sem conexão com o seu servidor.'), true)
     }
     if (type === undefined) return json
     if (json === null) throw new Refusal(t('Resposta vazia do servidor.'), false, 'failed')
