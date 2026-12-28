@@ -6,6 +6,9 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { checkBrandFile } from "../src/shared/brand";
+import { DISPLAY_NAME } from "../src/shared/product";
+
 const KEPT = {
   // The iPhone and Android write this name beside the permission: a person looks for it there
   "the name the system shows": [
@@ -106,4 +109,41 @@ describe("the list", () => {
     const said = new Set([...CATALOGS.iPhone(), ...CATALOGS.Android()]);
     expect(kept.filter((text) => !said.has(text))).toStrictEqual([]);
   });
+});
+
+// Each app reads the name a server says by a rule of its own. A name that only the server took would never show there.
+const RULES = {
+  Android: {
+    file: "android/src/core/Brand.ts",
+    longest: /^const LONGEST = (?<said>\d+);$/mu,
+    shape: /^const READABLE =\s+\/(?<said>.+)\/u;$/mu,
+  },
+  iPhone: {
+    file: "ios/Core/Sources/TucanoCore/Brand.swift",
+    longest: /^ {4}static let longest = (?<said>\d+)$/mu,
+    shape: /^ {4}private static let readable = #"(?<said>.+)"#$/mu,
+  },
+};
+/** The iPhone's way to write the same expression: its ends, and a character by its number. */
+const asThePage = (shape = ""): string =>
+  shape
+    .replace(/^\\A/u, "^")
+    .replace(/\\z$/u, "$")
+    .replaceAll("\\x{", String.raw`\u{`);
+const taken = (letters: number): boolean =>
+  checkBrandFile({ name: "a".repeat(letters) }).problems.length === 0;
+
+describe("the name of a server", () => {
+  it.each(["iPhone", "Android"] as const)(
+    "is taken by the %s as the server takes it",
+    (app) => {
+      const { file, longest, shape } = RULES[app];
+      const code = read(file);
+      expect(asThePage(shape.exec(code)?.groups?.said)).toBe(
+        DISPLAY_NAME.source
+      );
+      const most = Number(longest.exec(code)?.groups?.said);
+      expect([taken(most), taken(most + 1)]).toStrictEqual([true, false]);
+    }
+  );
 });
