@@ -13,7 +13,7 @@ import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { firstNavigation } from './helpers/first-navigation'
-import { skipFirstSetup } from './helpers/first-setup'
+import { keptFirstSetup, skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
@@ -139,6 +139,8 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     await expect.poll(() => owner.locator('.sidebar').innerText()).toContain('geral')
     expect(await owner.locator('.workspace__name').first().innerText()).toBe('Pomar')
 
+    // Another page of the owner's opens now.
+    await keptFirstSetup(admin, 'later')
     // A proxy may refuse /events while serving the page. Retry the stream,
     // never the whole page. When the proxy recovers, the first state arrives.
     const first = await owner.context().newPage()

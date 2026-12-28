@@ -21,6 +21,7 @@ import { makeAgent } from './helpers/make-agent'
 import { pageErrors } from './helpers/page-errors'
 import { pastTheEdge } from './helpers/past-the-edge'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
+import { untilStill } from './helpers/still-page'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const REPO = join(import.meta.dirname, '..')
@@ -31,6 +32,14 @@ const FIELD = '.composer__field textarea'
 const SECRET = 'PLAYBOOK-INTERNO: nunca citar as margens'
 // Where the screenshots go, when asked (POSTGRES_UI_SHOTS): one per screen this test opens, wide and on a phone.
 const SHOTS = process.env['POSTGRES_UI_SHOTS']
+
+// The agent's card, from its name over the conversation. Playwright scrolls to a name that keeps moving, as it does while
+// the page comes in, and the page has a point left to scroll to (#1136): the card closed as soon as it opened.
+const openCard = async (page: Page): Promise<void> => {
+  await untilStill(page)
+  await page.locator('button.topbar__name').click()
+  await untilStill(page)
+}
 
 interface Watch {
   methods: Set<string>
@@ -203,7 +212,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await shot(owner, 'owner-agent-testing-dark-1280')
     await owner.emulateMedia({ colorScheme: 'light' })
     const inTest = new URL(owner.url()).hash
-    await owner.locator('button.topbar__name').click()
+    await openCard(owner)
     await owner.getByRole('button', { name: 'Ver perfil completo' }).click()
     await owner.getByRole('tab', { name: 'Pessoas' }).click()
     await owner.getByText('Em teste. Só estas pessoas veem este agente.').waitFor()
@@ -406,7 +415,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
       // Until the stylesheet comes back, scrolling to the settings button closes the card.
       const name = member.locator('button.topbar__name')
       await expect.poll(async () => await name.evaluate((e) => getComputedStyle(e).display)).toBe('flex')
-      await name.click()
+      await openCard(member)
       await member.locator('.agent-card__settings').click()
       await member.locator('.choices').waitFor()
     }
@@ -492,7 +501,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     // Her page, from the card a click on her name opens: who may call her, and it comes back after a reload.
     await owner.locator('.agent-row', { hasText: 'Lia Nova' }).locator('.nav-item').first().click()
     await owner.locator(`${FIELD}[placeholder="Mensagem pra Lia Nova"]`).waitFor()
-    await owner.locator('button.topbar__name').click()
+    await openCard(owner)
     await owner.getByRole('dialog').getByRole('button', { name: 'Ver perfil completo' }).click()
     await owner.getByRole('tab', { name: 'Pessoas' }).click()
     await profile.getByText('Quem vê este agente e pode chamá-lo.').waitFor()
