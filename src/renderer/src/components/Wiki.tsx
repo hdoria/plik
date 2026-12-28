@@ -844,6 +844,10 @@ export function WikiView(): ReactNode {
 // The search shortcut as the keyboard in front of the person says it (a browser on a server included).
 const SEARCH_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'Ctrl K'
 
+// Not every window is `aria-modal`: the wiki's settings, what came of an import and the app's search are only `.modal`,
+// as is the wiki's own search, which is no window over it.
+const hasWindowOver = (): boolean => document.querySelector('.modal:not(.wk-palette-back), [aria-modal="true"]') !== null
+
 function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   const data = useWikiData()
   const rev = useStore((s) => s.wikiRev)
@@ -920,7 +924,7 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
       if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'k') {
         return
       }
-      if (document.querySelector('.modal:not(.wk-palette-back), [aria-modal="true"]')) {
+      if (hasWindowOver()) {
         setSearching(false)
         return
       }
@@ -937,11 +941,15 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
     }
   }, [])
 
-  // / searches too, N writes a new page, E edits the open one, Esc closes the panel.
+  // / searches too, N writes a new page, E edits the open one, Esc closes the panel. A window over the wiki leaves the
+  // letters to the page, and so does the bell's list, which has the keyboard: behind either, they do nothing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const typing = (e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]')
       if (typing || e.metaKey || e.ctrlKey || e.altKey || searching || settings) return
+      if (e.key !== 'Escape' && (hasWindowOver() || document.querySelector('.notices') !== null)) {
+        return
+      }
       if (e.key === '/') setSearching(true)
       else if (e.key.toLowerCase() === 'n') navigate({ kind: 'wiki', edit: true, title: '' })
       else if (e.key.toLowerCase() === 'e' && view.title) navigate({ kind: 'wiki', title: view.title, edit: true })
