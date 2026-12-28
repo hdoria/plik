@@ -54,6 +54,7 @@ import { useAgentAccess, useBoardReplies } from '../postgres-agents'
 import { onPostgres, serves, serverTimeZone } from '../served'
 import { radioKeys } from '../radio-keys'
 import { useWayBack } from '../way-back'
+import { isPageBehind } from '../window-over'
 import { AdminOnly } from './People'
 import { applySource, OutsideSetup, RoutineOutside, sourceHint, sourceOf, SourcePicker, type Source } from './RoutineOutside'
 import { Field, Sheet, Toggle, MoreBox } from './Pages'
@@ -292,10 +293,14 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   }
 
   // ← → change the week, T comes back to this one (in the week), N creates, Esc closes.
+  // With a window over the page, or the bell's list, only Esc is heard (window-over.ts).
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const typing = (e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]')
       if (draft || typing || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key !== 'Escape' && isPageBehind()) {
+        return
+      }
       const inWeek = view === 'week'
       if (inWeek && e.key === 'ArrowLeft') setWeek((w) => shiftWeek(w, -1))
       else if (inWeek && e.key === 'ArrowRight') setWeek((w) => shiftWeek(w, 1))
