@@ -440,6 +440,28 @@ describe.skipIf(process.platform === "win32")(
       expect(more).toStrictEqual([]);
     });
 
+    it("a newest backup made without a file of the brand", async () => {
+      await copy("acme", "backups", NOW - 2 * HOUR);
+      const kinds = path.join(base, "copies", "acme", "backups");
+      const [newest = ""] = readdirSync(kinds).toSorted().toReversed();
+      const file = path.join(kinds, newest, "index.json");
+      writeFileSync(
+        file,
+        readFileSync(file, "utf-8").replace(
+          "{",
+          '{"lacks": ["art/icon.png", "legal/terms.txt"],'
+        )
+      );
+      const host = await status();
+      expect(problemsOf(host, "acme")).toStrictEqual([
+        "backup: the newest one lacks art/icon.png, legal/terms.txt, which its brand.json names",
+      ]);
+      expect(problemsOf(host, "globex")).toStrictEqual([]);
+      // The next whole one puts it right.
+      await copy("acme", "backups", NOW - HOUR);
+      expect(problemsOf(await status(), "acme")).toStrictEqual([]);
+    });
+
     it("a damaged newest copy and one never made", async () => {
       await copy("acme", "backups", NOW - HOUR);
       const kinds = path.join(base, "copies", "acme", "backups");
