@@ -146,6 +146,23 @@ describe("text sizes in the iPhone app", () => {
     expect(held).toStrictEqual([]);
   });
 
+  it("a part that stops at a height scrolls there", () => {
+    const stopped = screens.flatMap(({ file, source }) =>
+      [
+        ...source.matchAll(/\bmaxHeight: (?!\.infinity|nil)(?<most>.*)\)/gu),
+      ].map(({ groups }) => `${file}: ${groups?.most}`)
+    );
+
+    expect(stopped).toStrictEqual([
+      // A picture.
+      "Artifacts.swift: 280, alignment: .leading",
+      // The messages not sent yet. With larger text it leaves room for what can be done with one.
+      "Offline.swift: max(items.count == 1 ? 80 : 150, one)",
+      // A proposal over the field of its conversation.
+      "Proposals.swift: 340",
+    ]);
+  });
+
   it("text goes to another line, or scrolls, before it leaves the screen", () => {
     // `.fixedSize(horizontal: false, vertical: true)` is the way for a text, and `WideAsText` for a field.
     expect(
