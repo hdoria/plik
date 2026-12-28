@@ -273,8 +273,10 @@ a key held down doesn't go on to answer it.
   already on stays on, also with another server on screen or the window hidden. On a Mac the system then asks for the app as a whole, for the microphone too, and a refusal there
   reaches the page as one (`src/main/server-media.ts`). The app's dialog opens with **Don't allow** chosen. The
   camera's button, before a call and in it, turns it on and off as Enter is let go (`src/renderer/src/enter-let-go.ts`),
-  so a key held down doesn't refuse it before the person reads the question. The app asks nothing for the microphone,
-  whose button acts as Enter goes down.
+  so a key held down doesn't refuse it before the person reads the question. The window before a call asks for
+  the camera at once when it was left on, so the buttons that open it (**Call** and **Meet** at the top of a conversation,
+  **Join** and **Join here** on the card of a call) act as Enter is let go too, and so does the one that comes back into a
+  call. The app asks nothing for the microphone, whose button acts as Enter goes down.
 - The screen goes only to the same page, and only when the person picks it, each time (`src/main/server-screen.ts`).
   The app shows the screens and windows in a window of its own, without a script (`src/main/screen-picker.ts`). The page
   gets what was picked, never the list, a window's title or its picture, and never the computer's sound. A server out of
@@ -339,7 +341,8 @@ a key held down doesn't go on to answer it.
 - `test/connect-link-enter-browser.test.ts` presses the keys on a server's link and on **Forget** in that page, in a browser.
   `test/said-name.test.ts` checks what the app then asks, and which button is already chosen.
 - `test/restart-enter-browser.test.ts` presses the keys of the button to restart on a server's page, in a browser, and
-  `test/call-switch-enter-browser.test.ts` those of a call's buttons: the camera, the screen and the microphone.
+  `test/call-switch-enter-browser.test.ts` those of a call's buttons: the camera, the screen and the microphone, and
+  `test/call-open-enter-browser.test.ts` those of the buttons that open the window before a call.
 - `test/update-links-ui.test.tsx` checks what a server's page says of a newer version, what it calls the app, and where it
   links to, in PopOS and in a company's own app. `test/postgres-news-ui.test.tsx` checks it in the whole page on PostgreSQL.
 - `test/update-note-layout.test.tsx` measures in a browser the note at the sidebar's foot: no room with nothing to say, and a
