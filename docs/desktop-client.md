@@ -244,7 +244,10 @@ a key held down doesn't go on to answer it.
   they click or type in that page, it is refused without asking. Only one question is open at a time. A server that
   isn't on screen, or whose window is hidden, neither asks nor gets the camera, even one that already may. A camera
   already on stays on, also with another server on screen or the window hidden. On a Mac the system then asks for the app as a whole, for the microphone too, and a refusal there
-  reaches the page as one (`src/main/server-media.ts`).
+  reaches the page as one (`src/main/server-media.ts`). The app's dialog opens with **Don't allow** chosen. The
+  camera's button, before a call and in it, turns it on and off as Enter is let go (`src/renderer/src/enter-let-go.ts`),
+  so a key held down doesn't refuse it before the person reads the question. The app asks nothing for the microphone,
+  whose button acts as Enter goes down.
 - The screen goes only to the same page, and only when the person picks it, each time (`src/main/server-screen.ts`).
   The app shows the screens and windows in a window of its own, without a script (`src/main/screen-picker.ts`). The page
   gets what was picked, never the list, a window's title or its picture, and never the computer's sound. A server out of
@@ -252,8 +255,7 @@ a key held down doesn't go on to answer it.
   bring it up again. A click or a key in the first 0.7 s after it comes up picks nothing: it was meant for something
   else. When what they picked can't be shown, the app says so. On Linux with Wayland the system's own window asks first, and the app's then shows what was picked
   there. A Mac that doesn't let the app see the screen gets a message with a way to the system's settings, and the app has to open again after it is allowed.
-  The button in the call asks for the screen as Enter is let go (`src/renderer/src/enter-let-go.ts`), so a key held down
-  doesn't answer that message.
+  The button in the call asks for the screen as Enter is let go too, so a key held down doesn't answer that message.
 - What was picked doesn't go to the page itself (`src/main/screen-share.ts`). The app shows it in a window of its own
   that nobody sees, and the page gets that window, once the sign below is in sight. If the sign doesn't come in ten
   seconds, nothing is shared and the app says so. While the page takes it, or any copy of it, a small window over all
@@ -292,8 +294,9 @@ a key held down doesn't go on to answer it.
 - With more than one server, the page's rail has them at its top, each by its workspace's picture or its initial, and
   **+** to add another. The workspace menu then lists none. The simple look (Leve) has no rail and keeps them in the
   menu, as does a page in an app from before `server:face`.
-- **Forget** asks first, then removes the server's view, clears its partition (cookies and storage) and deletes its
-  entry. Before that it ends this computer's key on the server (`src/main/sign-out.ts`,
+- **Forget** asks first, with **Cancel** already chosen. On the connection page Enter asks as it is let go, so a key held
+  down doesn't answer it. The app then removes the server's view, clears its partition (cookies and storage) and deletes
+  its entry. Before that it ends this computer's key on the server (`src/main/sign-out.ts`,
   [`POST /sign-out`](postgres-devices.md#signing-out-the-device-you-are-on)). When the server doesn't confirm that in 5
   seconds, or is older than that address, the app forgets it all the same and says that the key may still work there,
   until the person disconnects this computer in the list of their devices.
@@ -306,10 +309,10 @@ a key held down doesn't go on to answer it.
 - `test/desktop-client-page.test.ts` runs the connection page's script against a stand-in bridge.
 - `test/desktop-update-page.test.ts` runs that page in a browser with a newer version: where the keyboard stays, what is read
   aloud and a key held down. `test/app-window.test.ts` checks who may read that and ask to restart.
-- `test/connect-link-enter-browser.test.ts` presses the keys on a server's link in that page, in a browser.
+- `test/connect-link-enter-browser.test.ts` presses the keys on a server's link and on **Forget** in that page, in a browser.
   `test/said-name.test.ts` checks what the app then asks, and which button is already chosen.
 - `test/restart-enter-browser.test.ts` presses the keys of the button to restart on a server's page, in a browser, and
-  `test/call-switch-enter-browser.test.ts` those of the button that shows the screen in a call.
+  `test/call-switch-enter-browser.test.ts` those of a call's buttons: the camera, the screen and the microphone.
 - `test/update-links-ui.test.tsx` checks what a server's page says of a newer version, what it calls the app, and where it
   links to, in PopOS and in a company's own app. `test/postgres-news-ui.test.tsx` checks it in the whole page on PostgreSQL.
 - `test/update-note-layout.test.tsx` measures in a browser the note at the sidebar's foot: no room with nothing to say, and a
