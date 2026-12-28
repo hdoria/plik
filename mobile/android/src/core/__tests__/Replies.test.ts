@@ -203,6 +203,47 @@ describe('RepliesTests', () => {
     expect(ids(b.going('c', null))).toEqual(['r2'])
   })
 
+  test('however much news says they may be others, one read of each conversation is on its way, and one more follows it', () => {
+    const b = book()
+    const c = b.ask('c')!
+    expect([b.ask('c'), b.ask('c'), b.ask('c')]).toEqual([null, null, null])
+    const d = b.ask('d')!
+    expect(b.landed('d', d)).toBe(false)
+    expect(b.landed('c', c)).toBe(true)
+    // The one that follows takes what it reads, and nothing asked for another.
+    const next = b.ask('c')!
+    expect(b.read('c', next, [reply('r1', 'running')])).toBe(true)
+    expect(b.landed('c', next)).toBe(false)
+    expect(b.ask('c')).not.toBeNull()
+  })
+
+  test('a read asked for by who acted waits for no other, and stands over the one on its way', () => {
+    const b = book()
+    const news = b.ask('c')!
+    const mine = b.reading()
+    expect(b.read('c', mine, [reply('r1', 'cancelled')])).toBe(true)
+    expect(b.read('c', news, [reply('r1', 'running')])).toBe(false)
+    expect(b.landed('c', news)).toBe(false)
+    expect(b.going('c', null)).toEqual([])
+  })
+
+  const starts: [string, (b: ReplyBook) => unknown][] = [
+    ['a new snapshot', (b) => b.open({ available: true, paused: false })],
+    ['signing out', (b) => b.left()],
+    ['losing the conversation', (b) => b.forget('c')],
+  ]
+  test.each(starts)('after %s, a read from before it holds none, and asks for none', (_, start) => {
+    const b = book()
+    const old = b.ask('c')!
+    b.ask('c')
+    start(b)
+    const now = b.ask('c')
+    expect(now).not.toBeNull()
+    expect(b.landed('c', old)).toBe(false)
+    expect(b.ask('c')).toBeNull()
+    expect(b.landed('c', now!)).toBe(true)
+  })
+
   test('who is in a conversation or answers there changed: its replies are read again; only what is unread did: they are not', () => {
     const chat = (more: Record<string, JSON> = {}) => Conversation.decode({ id: 'c', kind: 'channel', name: 'team', members: ['a', 'b'], answers: 'lead', lead: 'a', unread: 1, ...more })
     const before = chat()

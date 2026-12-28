@@ -228,7 +228,7 @@ final class Store: PreferenceKeeper {
     func opened(_ conversationId: String) {
         onScreen.append(conversationId) // counted: a thread over its channel is the same one twice
         tellViewing()
-        Task { await loadReplies(conversationId) }
+        Task { await refreshReplies(conversationId) }
     }
     func closed(_ conversationId: String) {
         guard let i = onScreen.lastIndex(of: conversationId) else { return }
@@ -458,7 +458,7 @@ final class Store: PreferenceKeeper {
                 // The message shows as its reply goes: waiting for the burst would leave neither for a moment.
                 revision += 1
                 repliesChanged(m.conversationId)
-                Task { await loadReplies(m.conversationId) }
+                Task { await refreshReplies(m.conversationId) }
             }
         case .messageChanged(let m):
             // What an agent asked for on a message taken back is nobody's to decide any more.
@@ -493,7 +493,7 @@ final class Store: PreferenceKeeper {
                 Task { await loadOlder(c.id) } // its messages went with it, and only the conversation comes back
             }
             // This comes with every message and every read: only a change in who answers is worth another read.
-            if before?.answersLike(c) != true, onScreen.contains(c.id) { Task { await loadReplies(c.id) } }
+            if before?.answersLike(c) != true, onScreen.contains(c.id) { Task { await refreshReplies(c.id) } }
             if before?.audienceLike(c) != true { withdrawRoutines { $0.conversationId == c.id } }
         case .conversationRemoved(let id):
             lose(id)
@@ -1044,11 +1044,12 @@ final class Store: PreferenceKeeper {
         UIAccessibility.post(notification: .announcement, argument: said)
     }
 
-    /// With the AI service out too: what waits for this person can still be decided.
+    /// With the AI service out too: what waits for this person can still be decided. It goes out at once, for who acted
+    /// and waits to know how that went. When it is only for the list to be right, `refreshReplies` asks for less.
     @discardableResult
-    private func loadReplies(_ conversationId: String) async -> Reading {
-        guard phase == .live, serves("agentReplies"), !lost(conversationId) else { return .failed }
-        let since = replyBook.reading()
+    private func loadReplies(_ conversationId: String, since asked: Int? = nil) async -> Reading {
+        let since = asked ?? replyBook.reading()
+        guard !stopped, phase == .live, serves("agentReplies"), !lost(conversationId) else { return .failed }
         // Without it, the news of each reply still comes down the stream.
         guard let list = try? await link.call("agentReplies", ["conversationId": .string(conversationId)], as: [AgentReply].self), !stopped else { return .failed }
         guard replyBook.read(conversationId, since: since, list) else { return .overtaken }
@@ -1056,8 +1057,15 @@ final class Store: PreferenceKeeper {
         return .taken
     }
 
+    /// News says that these may be others now: one read at a time, and one more for all that comes meanwhile.
+    private func refreshReplies(_ conversationId: String) async {
+        guard let since = replyBook.ask(conversationId) else { return }
+        await loadReplies(conversationId, since: since)
+        if replyBook.landed(conversationId, since: since) { await refreshReplies(conversationId) }
+    }
+
     private func loadOpenReplies(_ others: [String] = []) {
-        for id in Set(onScreen + others + replyBook.doubtful) { Task { await loadReplies(id) } }
+        for id in Set(onScreen + others + replyBook.doubtful) { Task { await refreshReplies(id) } }
     }
 
     /// The inbox again, when the server only says it changed.
@@ -1157,7 +1165,7 @@ final class Store: PreferenceKeeper {
 
     /// Another go at a reply, from the start (with a direction, if any) or from where it was cut. Throws what the server refused.
     func attempt(_ reply: AgentReply, direction: String) async throws {
-        defer { Task { await loadReplies(reply.conversationId) } }
+        defer { Task { await refreshReplies(reply.conversationId) } }
         if reply.attempt == .goOn {
             try await request("continueAgentReply", reply.named)
         } else {

@@ -663,6 +663,18 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['AgentEditor.swift', /\} catch let e as Overwrite \{\s+replacing = e\n/],
     ['AgentEditor.swift', /Button\("Salvar o meu", role: \.destructive\) \{ Task \{ known\.append\(\.init\(other\.theirs, only: other\.fields\)\); await save\(\) \} \}/],
   ],
+  // When one waits for another is the Core's to say (RepliesTests.swift); the Store of Android has these in Store.test.ts.
+  'the replies of a conversation are read once for all the news that comes together, and at once for who acted': [
+    ['Store.swift', /private func refreshReplies\(_ conversationId: String\) async \{\n {8}guard let since = replyBook\.ask\(conversationId\) else \{ return \}\n {8}await loadReplies\(conversationId, since: since\)\n {8}if replyBook\.landed\(conversationId, since: since\) \{ await refreshReplies\(conversationId\) \}\n {4}\}\n/],
+    ['Store.swift', /private func loadReplies\([^\n]*\n {8}let since = asked \?\? replyBook\.reading\(\)\n {8}guard !stopped, phase == \.live, serves\("agentReplies"\), !lost\(conversationId\) else \{ return \.failed \}\n[^\n]*\n[^\n]*as: \[AgentReply\]\.self\), !stopped else \{ return \.failed \}\n {8}guard replyBook\.read\(conversationId, since: since, list\) else \{ return \.overtaken \}\n/],
+    ['Store.swift', /func opened\((?:(?!\n {4}\}\n)[\s\S])*Task \{ await refreshReplies\(conversationId\) \}/],
+    ['Store.swift', /if replyBook\.answered\(m\) \{(?:(?!\n {12}\}\n)[\s\S])*Task \{ await refreshReplies\(m\.conversationId\) \}/],
+    ['Store.swift', /answersLike\(c\) != true, onScreen\.contains\(c\.id\) \{ Task \{ await refreshReplies\(c\.id\) \} \}/],
+    ['Store.swift', /func loadOpenReplies\([^\n]*\n {8}for id in Set\(onScreen \+ others \+ replyBook\.doubtful\) \{ Task \{ await refreshReplies\(id\) \} \}/],
+    ['Store.swift', /func attempt\(_ reply: AgentReply, [^\n]*\n {8}defer \{ Task \{ await refreshReplies\(reply\.conversationId\) \} \}/],
+    ['Store.swift', /func stop\(_ reply: AgentReply\) async \{\n[^\n]*\n {12}guard await self\.loadReplies\(reply\.conversationId\) != \.failed else \{ return false \}\n[^\n]*\n {8}\}\n {8}await loadReplies\(reply\.conversationId\)\n/],
+    ['Store.swift', /await readBack\(accepted: failed == nil\) \{\n {16}visit == self\.visit \? await loadReplies\(reply\.conversationId\) : \.failed/],
+  ],
   // Which failure is a no is the Core's to say (InviteDeskTests.swift); the Store of Android has these in Store.test.ts.
   'a server that failed is a doubt, as an answer that never came, and only its no takes away what was here': [
     ['Store.swift', /do \{ try await request\("decideApproval", decision\) \} catch \{ failed = error \}(?:(?!\n {4}\}\n)[\s\S])*\n {12}let lost = \(failed as\? Refusal\)\.map \{ !refused\(\$0\) \} \?\? false\n/],
