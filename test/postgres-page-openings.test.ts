@@ -61,18 +61,23 @@ let page: Page;
 const shows = async (load: number): Promise<void> => {
   await page.getByRole("heading", { name: `Load ${String(load)}` }).waitFor();
 };
-// The bridge doesn't come in the first loads: lost by the network, if not said.
-const loseBridge = async (
+// A file doesn't come the first times: lost by the network, if not said. The
+// route stays after them, and not with Playwright's `times`: that turns off the
+// interception of the page as the last one is lost, and the page that loads
+// again just then may come with no "request" event, which pageErrors goes by.
+const lose = async (
+  file: string,
   times: number,
   reason = "connectionreset"
 ): Promise<void> => {
-  await page.route(
-    "**/bridge.js",
-    async (route) => {
-      await route.abort(reason);
-    },
-    { times }
-  );
+  let left = times;
+  await page.route(`**/${file}`, async (route) => {
+    left -= 1;
+    await (left < 0 ? route.continue() : route.abort(reason));
+  });
+};
+const loseBridge = async (times: number, reason?: string): Promise<void> => {
+  await lose("bridge.js", times, reason);
 };
 // A page whose first tries, as many as said, the network loses.
 const losing = (times: number): Parameters<typeof firstNavigation>[0] => {
