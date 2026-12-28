@@ -1036,6 +1036,17 @@ it.each([
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })
 
+// The same, for the notice over it that its agent is in test.
+it.each([
+  ['the conversation has the one that asks', 'Chat.swift', /\n {16}if let c = store\.conversation\(conversationId\), !c\.isChannel, let a = store\.agent\(c\.name\), a\.shownInTest \{ AgentInTestOver\(agent: a\) \}\n/],
+  ['which asks of a tap where it is and since when it is there', 'AgentTest.swift', /struct AgentInTestOver: View \{(?:(?!\n\}\n)[^])*\n {8}AgentInTest\(agent: agent\) \{ standing\.takes\(store, place: place\) \}\n {12}\.ends\(\$place\)\n {12}\.stands\(\$standing, among: agent\.id\)\n/],
+  ['before it releases the agent', 'AgentTest.swift', /Button\("Liberar para a equipe"\) \{ if takes\(\) \{ Task \{ await release\(\) \} \} \}/],
+  ['but on the page of the agent, where nothing moves it, any tap does', 'AgentTest.swift', /struct AgentInTest: View \{(?:(?!\n\}\n)[^])*\n {4}var takes: \(\) -> Bool = \{ true \}\n/],
+  ['which has it so', 'Screens.swift', /\n {24}AgentInTest\(agent: a\)\n/],
+])('an agent in test over the field, on the iPhone: %s', (_, file, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
 // What a tap on ✕ does is the Core's (PutAwayTests.swift). Android's is run (Replies.test.ts).
 it.each([
   ['the lines over the field are the ones it says are left', /let lines = away\.left\(of: store\.replyAttempts\([^\n]*\) \+ \[over\]\.compactMap \{ \$0 \}\)\n[^]*?ForEach\(lines\) \{ reply in\n/],

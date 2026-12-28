@@ -1,19 +1,21 @@
 import { createElement as h } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { Agent } from "../../core/Models";
 import type { JSON as Json } from "../../core/Models";
 import type { OwnTexts } from "../../core/Proposals";
 import { AgentReply } from "../../core/Replies";
 import { followsFinger } from "../../ui/Standing";
+import { AgentInTestOver } from "../AgentTest";
 import { PausedOver } from "../Paused";
 import { ChatProposal } from "../Proposals";
 import { ReplyAttempts } from "../Replies";
 import { clearScreen, onScreen } from "./onScreen";
 import type { Piece } from "./onScreen";
 
-// What stands over the field of a conversation, one under the other as in Chat.tsx: the request that waits for a
-// decision, that agents are paused, and the replies that failed. All of it stands on the field, so the request goes
-// down when anything under it goes.
+// What stands over the field of a conversation, one under the other as in Chat.tsx: that its agent is in test, the
+// request that waits for a decision, that agents are paused, and the replies that failed. All of it stands on the field,
+// so the first two go down when anything under them goes.
 
 const { phone } = vi.hoisted(() => ({
   phone: { store: {} as Record<string, unknown> },
@@ -59,6 +61,7 @@ vi.mock("../TeamKit", () => ({
   FormField: "FormField",
   FormSection: "FormSection",
   FormSheet: "FormSheet",
+  SmallButton: "SmallButton",
   rememberHaptics: () => ({ success: () => 0 }),
 }));
 
@@ -75,7 +78,7 @@ const reply = (id: string, more: Record<string, Json>): AgentReply =>
     ...more,
   });
 const failed = (id: string): AgentReply => reply(id, { status: "failed" });
-const asks = (notes: string): AgentReply =>
+const asks = (notes: string, status = "pending"): AgentReply =>
   reply("asks", {
     proposal: {
       createdAt: 1,
@@ -86,7 +89,7 @@ const asks = (notes: string): AgentReply =>
       expiresAt: 9,
       id: "p",
       notes,
-      status: "pending",
+      status,
       title: "Call the printer",
       tool: "create_task",
     },
@@ -101,10 +104,14 @@ let paused: boolean;
 let field: number;
 /** How high the request is. */
 let card: number;
-let laid: string | null;
+/** The agent of the conversation, when it is in test. */
+let testing: Agent | null;
+/** Where each was laid out last. */
+let laid: Map<string, string>;
 let drawn: Piece[];
 let told: string[];
 let decided: boolean[];
+let released: string[];
 /** What the person wrote over the request. */
 let own: OwnTexts | null;
 
@@ -114,20 +121,30 @@ const dismissals = (pieces: Piece[]): Piece[] =>
       (props as { accessibilityLabel?: string }).accessibilityLabel ===
       "Dispensar"
   );
-/** Draws them, and lays the request out over what is under it: as React Native does, it hears of it only when it changed. */
+/** Lays one of them out over what is under it: as React Native does, it hears of it only when it changed. */
+const lay = (piece: Piece, height: number, under: number): void => {
+  const layout = { height, width: 336, x: 12, y: 700 - under - height };
+  if (JSON.stringify(layout) !== laid.get(piece.type)) {
+    laid.set(piece.type, JSON.stringify(layout));
+    piece.props.onLayout?.({ nativeEvent: { layout } });
+  }
+};
 const shown = (): Piece[] => {
   drawn = onScreen([
+    testing && h(AgentInTestOver, { agent: testing, key: "0" }),
     h(ChatProposal, { conversationId: "c", key: "1", threadRootId: null }),
     h(PausedOver, { conversationId: "c", key: "2", threadRootId: null }),
     h(ReplyAttempts, { conversationId: "c", key: "3", threadRootId: null }),
   ]);
   const under = field + (paused ? 36 : 0) + dismissals(drawn).length * 64;
-  const layout = { height: card, width: 336, x: 12, y: 700 - under - card };
-  if (JSON.stringify(layout) !== laid) {
-    laid = JSON.stringify(layout);
-    drawn
-      .find((p) => p.type === "ScrollView")
-      ?.props.onLayout?.({ nativeEvent: { layout } });
+  const request = drawn.find((p) => p.type === "ScrollView");
+  if (request) {
+    lay(request, card, under);
+  }
+  // All of the notice, and not something in it: that alone moves in the conversation.
+  const [notice] = drawn;
+  if (testing && notice) {
+    lay(notice, 120, under + (request ? card + 8 : 0));
   }
   return drawn;
 };
@@ -150,9 +167,11 @@ beforeEach(() => {
   paused = false;
   field = 60;
   card = 200;
-  laid = null;
+  testing = null;
+  laid = new Map();
   told = [];
   decided = [];
+  released = [];
   own = null;
   vi.spyOn(performance, "now").mockImplementation(() => now);
   phone.store = {
@@ -167,6 +186,12 @@ beforeEach(() => {
     launch: (work: () => Promise<void>) => work(),
     offOver: () => (paused ? "paused" : null),
     proposals: () => [asked],
+    releaseAgent: (id: string) => {
+      released.push(id);
+      return Promise.resolve(false);
+    },
+    releases: () => true,
+    releasing: () => false,
     replyAttempts: () => tries,
     replyOver: () => null,
     serverZone: "UTC",
@@ -183,7 +208,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** What makes the request go down. */
+/** What makes the request, and the notice over it, go down. */
 const LEAVES: [what: string, leaves: () => void][] = [
   [
     "the line of a reply that failed, dismissed",
@@ -216,10 +241,10 @@ describe.each(LEAVES)("with %s gone from under the request", (_, leaves) => {
     paused = true;
     field = 132;
     wait(600);
-    const before = laid;
+    const before = laid.get("ScrollView");
     leaves();
     shown();
-    expect(laid).not.toBe(before);
+    expect(laid.get("ScrollView")).not.toBe(before);
   });
 
   test.each(["Aprovar", "Recusar"])(
@@ -288,4 +313,84 @@ test("opened whole, it stays open and takes the tap when a line goes from under 
   now += 100;
   tap("Aprovar");
   expect([decided, told]).toStrictEqual([[true], []]);
+});
+
+describe("an agent in test, over how its last request ended", () => {
+  const RELEASE = "Liberar para a equipe";
+  let ended: AgentReply | null;
+  beforeEach(() => {
+    testing = Agent.decode({
+      handle: "lia",
+      id: "lia",
+      name: "Lia",
+      testing: true,
+    });
+    ended = asks("Before noon", "done");
+    Object.assign(phone.store, {
+      closeProposal: () => {
+        ended = null;
+      },
+      endedProposal: () => ended,
+      proposals: () => [],
+    });
+    paused = true;
+    field = 132;
+  });
+
+  describe.each([
+    [
+      "the request, closed",
+      () => {
+        tap("Fechar");
+      },
+    ],
+    ...LEAVES,
+  ])("with %s gone from under it", (_, leaves) => {
+    beforeEach(() => {
+      wait(600);
+      const before = laid.get("View");
+      leaves();
+      shown();
+      expect(laid.get("View")).not.toBe(before);
+    });
+
+    test("is not released by the second tap of a double tap, which says so", () => {
+      now += 100;
+      tap(RELEASE);
+      expect([released, told]).toStrictEqual([[], [IGNORED]]);
+      now += 499;
+      tap(RELEASE);
+      expect([released, told]).toStrictEqual([[], [IGNORED, IGNORED]]);
+    });
+
+    test("nor by one that a busy app gets to much later", () => {
+      now += 100;
+      followsFinger.onTouchStartCapture({ nativeEvent: { timestamp: now } });
+      now += 900;
+      tap(RELEASE);
+      expect([released, told]).toStrictEqual([[], [IGNORED]]);
+    });
+
+    test.each(["a finger", "a screen reader"])(
+      "is released by a tap of its own, by %s",
+      (by) => {
+        now += 600;
+        if (by === "a finger") {
+          followsFinger.onTouchStartCapture({
+            nativeEvent: { timestamp: now },
+          });
+          now += 80;
+        }
+        tap(RELEASE);
+        expect([released, told]).toStrictEqual([["lia"], []]);
+      }
+    );
+  });
+
+  test("is not released by the tap that opened the conversation", () => {
+    shown();
+    now += 100;
+    tap(RELEASE);
+    expect([released, told]).toStrictEqual([[], [IGNORED]]);
+  });
 });

@@ -156,7 +156,7 @@ vi.mock("../../ui/Scaffolds", async () => ({
 vi.mock("../../ui/Theme", () => ({
   alpha: () => "",
   body: () => ({}),
-  useTheme: () => ({}),
+  useTheme: () => ({ agentSoft: () => "", agentText: () => "" }),
 }));
 vi.mock("../../ui/When", () => ({ When: {} }));
 vi.mock("../../screens/Today", async () => {
@@ -178,7 +178,7 @@ vi.mock("../../screens/Team", () =>
 vi.mock("../../screens/Chats", () => named("ChatsScreen"));
 vi.mock("../../screens/More", () => named("MoreScreen"));
 vi.mock("../../screens/AgentPanels", () => named("SummarySheet"));
-vi.mock("../../screens/AgentTest", () => named("AgentInTest"));
+vi.mock("../../screens/AgentTest", () => named("AgentInTestOver"));
 vi.mock("../../screens/AiAccounts", () => ({}));
 vi.mock("../../screens/Approvals", () => ({}));
 vi.mock("../../screens/Artifacts", () => named("ArtifactStrip", "ServerPage"));
@@ -389,6 +389,33 @@ describe("a phone put away and taken out again", () => {
     expect([[...store().messages.keys()], app.asked]).toEqual([["last"], []]);
     expect(store().wholeHistory.has("c")).toBe(false);
   });
+});
+
+test("that an agent is in test stands over the field with what else moves there, right in the conversation", async () => {
+  const others = app.answer;
+  app.answer = (method, params) =>
+    method === "snapshot"
+      ? {
+          agents: [{ id: "a", name: "Ana", testing: true }],
+          conversations: [{ id: "d", kind: "dm", name: "a" }],
+          messages: [],
+          you: "me",
+        }
+      : others(method, params);
+  await app.hear({ client: "y", kind: "hello" });
+  nav().tab = 1;
+  nav().open(Route.Chat("d"));
+  const pieces = await show();
+  const [notice, request] = ["AgentInTestOver", "ChatProposal"].map((name) =>
+    pieces.find(({ type }) => type === name)
+  );
+  expect(notice?.props).toMatchObject({ agent: { id: "a" } });
+  // Where it is counts from the view it is in: with one of its own, it would never move.
+  const [around, all] = [notice, request].map((piece) =>
+    piece?.within.findLast(({ type }) => type === "View")
+  );
+  expect(around).toBeDefined();
+  expect(around).toBe(all);
 });
 
 describe("a thread whose first message is not on this phone", () => {
