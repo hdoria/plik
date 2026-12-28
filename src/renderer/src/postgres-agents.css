@@ -523,11 +523,12 @@
   box-shadow: 0 6px 20px rgba(var(--shadow-tint), 0.12);
   font-size: 13px;
 }
-/* The line being typed stays above the bar. */
-.page__scroll:has(.agent-page__save) {
+/* The line being typed stays above the bar. Not while the keyboard is in the bar, which is always in view: the page
+   would move at each of its buttons. */
+.page__scroll:has(.agent-page__save:not(:focus-within)) {
   scroll-padding-bottom: 76px;
 }
-.page__scroll:has(.agent-page__changed) {
+.page__scroll:has(.agent-page__save:not(:focus-within) .agent-page__changed) {
   scroll-padding-bottom: 50vh;
 }
 .agent-page__save .field__error {
