@@ -301,12 +301,13 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   }
 
   // ← → change the week, T comes back to this one (in the week), N creates, Esc closes.
-  // With a window over the page, or the bell's list, only Esc is heard (window-over.ts).
+  // With a window over the page, or a list that has the keyboard, only Esc is heard (window-over.ts). A key that something
+  // else took isn't the page's: a letter on the filter of agents opens it, an arrow on the edge of the sidebar moves it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const typing = (e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]')
       if (draft || typing || e.metaKey || e.ctrlKey || e.altKey) return
-      if (e.key !== 'Escape' && isPageBehind()) {
+      if (e.key !== 'Escape' && (e.defaultPrevented || isPageBehind())) {
         return
       }
       const inWeek = view === 'week'

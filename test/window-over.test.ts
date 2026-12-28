@@ -1,5 +1,5 @@
-// What counts as over a page (window-over.ts), for the keys of the wiki and of the routines. In a real browser, with what
-// the app has: test/wiki-keys-browser.test.ts and test/routine-keys-browser.test.ts.
+// What counts as over a page (window-over.ts), for the keys of the wiki, the routines and the report. In a real browser,
+// with what the app has: test/wiki-keys-browser.test.ts and test/routine-keys-browser.test.ts.
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -34,6 +34,12 @@ describe("what is over a page", () => {
       behind: true,
       over: '<div class="notices" role="dialog"></div>',
       what: "the bell's list",
+      window: false,
+    },
+    {
+      behind: true,
+      over: '<div class="select__menu"><div role="listbox"></div></div>',
+      what: "an open list of choices",
       window: false,
     },
     {

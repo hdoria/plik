@@ -101,12 +101,12 @@ export function Hub({ tab, children }: { tab: HubTab; children: ReactNode }): Re
   const lede = hubLede(hub)
   // A document open takes the whole panel: no title, no tabs.
   const bare = useStore((s) => s.view?.kind === 'documents' && !!s.view.doc)
-  // Arrows walk the tabs, as in any tab list.
+  // Arrows walk the tabs, as in any tab list. With one tab alone, they are the page's.
   const keys = (e: KeyboardEvent<HTMLElement>): void => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
     const at = tabs.findIndex((t) => t.tab === tab)
     const next = tabs[(at + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length]
-    if (!next) return
+    if (!next || next.tab === tab) return
     e.preventDefault()
     navigate({ kind: next.tab })
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`.hub__tab[data-tab="${next.tab}"]`)?.focus())

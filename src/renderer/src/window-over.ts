@@ -9,7 +9,8 @@ export const hasWindowOver = (): boolean =>
     '.modal:not(.wk-palette-back), [aria-modal="true"]'
   ) !== null;
 
-// For the keys pressed alone, such as N. The bell's list is no window, but it has
-// the keyboard: behind either, they do nothing and are left to what is there.
+// For the keys pressed alone, such as N. The bell's list and an open list of
+// choices (Select) are no windows, but they have the keyboard: behind any of
+// these, they do nothing and are left to what is there.
 export const isPageBehind = (): boolean =>
-  hasWindowOver() || document.querySelector(".notices") !== null;
+  hasWindowOver() || document.querySelector(".notices, .select__menu") !== null;
