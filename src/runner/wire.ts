@@ -300,11 +300,15 @@ const saveOf = (v: Record<string, unknown>): SaveRequest | undefined => {
     : undefined;
 };
 
-// Undefined: not something a link is asked.
-export function jobRequest(v: unknown): JobRequest | undefined {
+// Undefined: not something a link is asked of that kind of box. Only a desktop
+// has files to keep.
+export function jobRequest(v: unknown, kind: BoxKind): JobRequest | undefined {
+  if (!isRecord(v)) {
+    return undefined;
+  }
   const request = boxRequest(v);
-  if (!isRecord(v) || request === undefined) {
-    return isRecord(v) ? saveOf(v) : undefined;
+  if (request === undefined) {
+    return kind === "desk" ? saveOf(v) : undefined;
   }
   if (isOwn(request)) {
     return undefined;
@@ -316,21 +320,20 @@ export function jobRequest(v: unknown): JobRequest | undefined {
     return undefined;
   }
   // Left out, the desktop would open empty in the place of the files.
-  const files = filesOf(v.files);
   if (v.files !== undefined) {
+    const files = kind === "desk" ? filesOf(v.files) : undefined;
     return files && { ...request, files };
   }
   return request;
 }
 
 const jobOf = (v: unknown): Job | undefined => {
-  const request = jobRequest(v);
-  return isRecord(v) &&
-    isWireId(v.id) &&
-    isBoxKind(v.kind) &&
-    request !== undefined
-    ? { ...request, id: v.id, kind: v.kind }
-    : undefined;
+  if (!isRecord(v) || !isWireId(v.id) || !isBoxKind(v.kind)) {
+    return undefined;
+  }
+  const { id, kind } = v;
+  const request = jobRequest(v, kind);
+  return request && { ...request, id, kind };
 };
 
 // Undefined: not an answer of a server this link knows how to talk to. A job it

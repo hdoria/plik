@@ -353,7 +353,7 @@ export class RunnerLine {
   ): Promise<Done> {
     const { env } = request;
     // The link would refuse it.
-    if (jobRequest(request) === undefined) {
+    if (jobRequest(request, kind) === undefined) {
       throw new JobError("invalid");
     }
     if (!this.connected) {

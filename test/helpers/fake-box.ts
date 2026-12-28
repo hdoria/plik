@@ -13,6 +13,7 @@ import { setTimeout } from "node:timers/promises";
 import { BoxError } from "../../src/runner/box-error.ts";
 import type { BoxProblem } from "../../src/runner/box-error.ts";
 import type { AnyBox } from "../../src/runner/boxes.ts";
+import { BOX_LIMITS } from "../../src/runner/protocol.ts";
 import type { BoxKind, Ran } from "../../src/runner/protocol.ts";
 
 export const mount = (at: string): Record<string, unknown> => ({
@@ -215,6 +216,9 @@ export class FakeBox implements AnyBox {
   async open(env: string, lifeMs = 0, network = false): Promise<void> {
     if (this.env !== undefined) {
       throw new BoxError("taken");
+    }
+    if (lifeMs > BOX_LIMITS.deskMs + BOX_LIMITS.leaveMs) {
+      throw new BoxError("invalid");
     }
     this.env = env;
     this.lifeMs = lifeMs;

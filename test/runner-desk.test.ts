@@ -1016,7 +1016,7 @@ describe("what a desktop is asked", () => {
     const open = { env: "one", lifeMs: BOX_LIMITS.deskMs, op: "open" };
     expect(boxRequest(open)).toStrictEqual(open);
     expect(
-      jobRequest({ ...open, lifeMs: BOX_LIMITS.deskMs + 1 })
+      jobRequest({ ...open, lifeMs: BOX_LIMITS.deskMs + 1 }, "desk")
     ).toBeUndefined();
   });
 });

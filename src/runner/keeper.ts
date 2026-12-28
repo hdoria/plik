@@ -113,7 +113,11 @@ export class Keeper {
   }
 
   async save({ ends, env, mark, spare }: SaveRequest): Promise<Copy> {
-    const one = this.of(env);
+    const one = this.held.get(env);
+    if (one === undefined) {
+      // It is open, without files to keep, and goes on.
+      throw new JobError("invalid");
+    }
     return await after(one, async () => {
       one.spare = spare;
       return await this.kept(env, one, mark, ends);

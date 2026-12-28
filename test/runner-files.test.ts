@@ -557,10 +557,24 @@ describe.skipIf(process.platform === "win32")("kept files", () => {
       const code = { env: "two", lifeMs: LIFE, op: "open" } as const;
       await line.ask(code, "code", { ms: LIFE });
       desk.desktop = "second";
+      // Asked for all the same, it goes on.
+      const one = await failure(save(line, "one", 2));
+      expect(one.code).toBe("invalid");
+      expect(line.holds("one")).toBeTruthy();
       line.close("one");
       await closed();
       await expect(given(store)).resolves.toBe("first");
       expect(desk.keeps).toStrictEqual([]);
+    });
+
+    it("are never of a box for code", async () => {
+      const line = await start();
+      const files = { ...OWNER, spare: mark(1) };
+      const code = { env: "one", lifeMs: LIFE, op: "open" } as const;
+      const one = line.ask({ ...code, files }, "code", { ms: LIFE });
+      await expect(failure(one)).resolves.toMatchObject({ code: "invalid" });
+      await open(line, "two", {});
+      expect(desk.env).toBe("two");
     });
 
     it("are asked for only of a runner that says it keeps them", async () => {
@@ -613,7 +627,9 @@ describe("what is asked of kept files", () => {
     { ...opening, files: { ...files, installation: "a.b" } },
     { ...opening, files: { ...files, opens: 1 } },
     { ...opening, files: { ...files, spare: { id: "copy", n: 0 } } },
+    { ...opening, files, kind: "code" },
     { ...opening, lifeMs: BOX_LIMITS.deskMs + 1 },
+    { ...saving, kind: "code" },
     { ...saving, spare: mark(1, "other") },
     { ...saving, mark: undefined },
   ])("is left out when it is anything else: %j", (job) => {

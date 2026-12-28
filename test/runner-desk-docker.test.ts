@@ -40,7 +40,7 @@ import {
   USER,
 } from "../src/runner/desk/programs.ts";
 import { SPARE_KEYS } from "../src/runner/desk/spare.ts";
-import { isRecord } from "../src/runner/protocol.ts";
+import { BOX_LIMITS, isRecord } from "../src/runner/protocol.ts";
 import type { Files, JobRequest } from "../src/runner/wire.ts";
 import { runnerServer } from "./helpers/runner-server.ts";
 
@@ -816,7 +816,11 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     expect(next.error).toBe("invalid");
     await link.ask("close");
 
-    await link.ask("open", { lifeMs: 600_000 });
+    // As long as the link asks for when there are files to keep.
+    const again = await link.ask("open", {
+      lifeMs: BOX_LIMITS.deskMs + BOX_LIMITS.leaveMs,
+    });
+    expect(again.error).toBeUndefined();
     const back = await link.ask("bring");
     expect(back.error).toBeUndefined();
     // Once, and before anybody has it.
@@ -1027,7 +1031,8 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
       await ask({
         env,
         files: { ...owner, spare, ...files },
-        lifeMs: 600_000,
+        // As the server does.
+        lifeMs: BOX_LIMITS.deskMs,
         op: "open",
       });
       await ask({ env, fresh: true, op: "pass", turn: 1 });
