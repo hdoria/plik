@@ -1007,6 +1007,7 @@ export class Store {
 
   /** It says what a routine can look up. An older server lists nothing, and refuses to say. */
   get servesSources(): boolean { return this.onPostgres && this.serves('routineSources') }
+  get isLive(): boolean { return this.phase === 'live' }
 
   /** Written by this phone's person. */
   isMine(a: Author): boolean {
@@ -1545,7 +1546,10 @@ export class Store {
   showsSources(shelf: SourcesShelf): () => void {
     this.sources.add(shelf)
     if (this.phase === 'live') void shelf.load()
-    return () => { this.sources.delete(shelf) }
+    return () => {
+      this.sources.delete(shelf)
+      shelf.stop()
+    }
   }
 
   private readonly deciding = new Turns()

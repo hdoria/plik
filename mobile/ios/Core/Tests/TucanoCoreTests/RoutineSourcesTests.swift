@@ -6,8 +6,11 @@ import Testing
 @MainActor
 private final class FakeServer: SourcesServer {
     struct Lost: Error {}
+    /// What the Store throws (Refusal).
+    struct Failure: CodedFailure { let offline: Bool; var code: String? }
     var routines: [Routine] = []
     var served = true
+    var isLive = true
     private(set) var calls: [(method: String, params: [String: JSON])] = []
     private var waiting: [Int: CheckedContinuation<JSON?, Error>] = [:]
 
@@ -30,7 +33,11 @@ private final class FakeServer: SourcesServer {
         await settle()
     }
     func lose(_ n: Int) async throws {
-        try await call(n).resume(throwing: Lost())
+        try await call(n).resume(throwing: Failure(offline: true))
+        await settle()
+    }
+    func refuse(_ n: Int, code: String? = nil) async throws {
+        try await call(n).resume(throwing: Failure(offline: false, code: code))
         await settle()
     }
 }
@@ -140,7 +147,7 @@ struct RoutineSourcesTests {
         shelf.heard(.routinesChanged, before: nil)
         await server.sent(1)
         #expect(shelf.sources?.kinds == ["wiki"]) // the last answer stays while the next one is on its way
-        try await server.lose(1)
+        try await server.refuse(1)
         #expect(shelf.sources == nil && shelf.failed)
         Task { await shelf.load() }
         try await server.answer(2, #"{"kinds":[]}"#)
@@ -226,7 +233,7 @@ struct RoutineSourcesTests {
         let (server, shelf) = try await shelf(with: wiki)
         shelf.heard(try event(news), before: try garden(#","people":[{"id":"a","since":1}]"#))
         #expect(shelf.sources == nil && !shelf.failed)
-        try await server.lose(1) // whoever lost it gets the refusal of the page: not "none"
+        try await server.refuse(1) // whoever lost it gets the refusal of the page: not "none"
         #expect(shelf.sources == nil && shelf.failed && server.calls.count == 2)
     }
 
@@ -260,6 +267,184 @@ struct RoutineSourcesTests {
         shelf.heard(try event(news), before: try garden())
         await settle()
         #expect(shelf.sources?.kinds == ["wiki"] && server.calls.count == 1)
+    }
+}
+
+/// The waits before a lost read goes again, each over only when the test says so.
+@MainActor private final class Rests {
+    private(set) var asked: [Duration] = []
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    func rest(_ time: Duration) async throws {
+        asked.append(time)
+        await withCheckedContinuation { waiting.append($0) }
+        try Task.checkCancellation()
+    }
+    /// The one under way is over.
+    func over() async {
+        for _ in 0..<1000 where waiting.isEmpty { await Task.yield() }
+        let all = waiting
+        waiting = []
+        for one in all { one.resume() }
+        await settle()
+    }
+}
+
+@MainActor
+@Suite("A read of what a routine can look up that the network loses")
+struct RoutineSourcesLostTests {
+    private let wiki = #"{"kinds":["wiki"]}"#
+
+    private func opened() async throws -> (FakeServer, SourcesShelf, Rests) {
+        let server = FakeServer(), rests = Rests()
+        server.routines = [try read(#"{"id":"weekly","agentId":"cedar","conversationId":"garden","scope":"channel"}"#)]
+        let shelf = SourcesShelf(server, server.routines[0]) { try await rests.rest($0) }
+        Task { await shelf.load() }
+        await server.sent(0)
+        return (server, shelf, rests)
+    }
+
+    @Test("goes again before anything is said, and its answer is the one shown")
+    func again() async throws {
+        let (server, shelf, rests) = try await opened()
+        try await server.lose(0)
+        #expect(shelf.shown(nil) == .waiting && server.calls.count == 1 && rests.asked == [.seconds(1)])
+        await rests.over()
+        #expect(shelf.shown(nil) == .waiting && server.calls.count == 2)
+        try await server.answer(1, wiki)
+        #expect(shelf.sources?.kinds == ["wiki"] && server.calls.count == 2 && rests.asked.count == 1)
+    }
+
+    @Test("goes three more times, further apart, and only then it failed")
+    func limit() async throws {
+        let (server, shelf, rests) = try await opened()
+        for n in 0..<3 {
+            try await server.lose(n)
+            #expect(shelf.shown(nil) == .waiting && server.calls.count == n + 1)
+            await rests.over()
+            #expect(server.calls.count == n + 2)
+        }
+        try await server.lose(3)
+        #expect(shelf.shown(nil) == .failed && server.calls.count == 4)
+        #expect(rests.asked == [.seconds(1), .seconds(3), .seconds(9)])
+    }
+
+    @Test("a refusal, or a server that failed, is said at once, and nothing goes again", arguments: [nil, "failed"])
+    func refusal(_ code: String?) async throws {
+        let (server, shelf, rests) = try await opened()
+        try await server.refuse(0, code: code)
+        #expect(shelf.shown(nil) == .failed && server.calls.count == 1 && rests.asked.isEmpty)
+    }
+
+    @Test("a refusal after one lost is said at once too")
+    func refusedLater() async throws {
+        let (server, shelf, rests) = try await opened()
+        try await server.lose(0)
+        await rests.over()
+        try await server.refuse(1)
+        #expect(shelf.shown(nil) == .failed && server.calls.count == 2 && rests.asked.count == 1)
+    }
+
+    @Test("what was read before stays while another goes, and goes when the last one is lost")
+    func stays() async throws {
+        let (server, shelf, rests) = try await opened()
+        try await server.answer(0, wiki)
+        shelf.heard(.docs, before: nil)
+        for n in 1...3 {
+            try await server.lose(n)
+            #expect(shelf.sources?.kinds == ["wiki"] && !shelf.failed)
+            await rests.over()
+        }
+        try await server.lose(4)
+        #expect(shelf.sources == nil && shelf.failed)
+    }
+
+    @Test("with no line, nothing goes nor is said until it is back")
+    func offline() async throws {
+        let (server, shelf, rests) = try await opened()
+        server.isLive = false
+        try await server.lose(0)
+        #expect(shelf.shown(nil) == .waiting && rests.asked.isEmpty)
+        // It falls between one and the other.
+        server.isLive = true
+        Task { await shelf.load() }
+        try await server.lose(1)
+        server.isLive = false
+        await rests.over()
+        #expect(shelf.shown(nil) == .waiting && server.calls.count == 2)
+        server.isLive = true
+        Task { await shelf.load() }
+        try await server.answer(2, wiki)
+        #expect(shelf.sources?.kinds == ["wiki"])
+    }
+
+    @Test("nothing goes again once the screen closed, or this phone was signed out", arguments: [false, true])
+    func ended(_ signedOut: Bool) async throws {
+        let (server, shelf, rests) = try await opened()
+        try await server.lose(0)
+        if signedOut { shelf.forget() } else { shelf.stop() }
+        await rests.over()
+        #expect(server.calls.count == 1 && shelf.shown(nil) == .waiting)
+        // Nor with the read still on its way when it ended.
+        Task { await shelf.load() }
+        await server.sent(1)
+        if signedOut { shelf.forget() } else { shelf.stop() }
+        try await server.lose(1)
+        #expect(server.calls.count == 2 && shelf.shown(nil) == .waiting && rests.asked.count == 1)
+    }
+
+    @Test("a shelf that no one holds any more asks nothing")
+    func gone() async throws {
+        let server = FakeServer(), rests = Rests()
+        server.routines = [try read(#"{"id":"weekly","agentId":"cedar","conversationId":"garden","scope":"channel"}"#)]
+        var shelf: SourcesShelf? = SourcesShelf(server, server.routines[0]) { try await rests.rest($0) }
+        weak let left = shelf
+        Task { [shelf] in await shelf?.load() }
+        try await server.lose(0)
+        shelf = nil
+        await rests.over()
+        #expect(server.calls.count == 1 && left == nil)
+    }
+
+    @Test("nor once the routine is no longer this person's")
+    func unlisted() async throws {
+        let (server, shelf, rests) = try await opened()
+        try await server.lose(0)
+        let had = server.routines
+        server.routines = []
+        await rests.over()
+        #expect(shelf.shown(nil) == .failed && server.calls.count == 1)
+        server.routines = had
+        Task { await shelf.load() }
+        await server.sent(1)
+        server.routines = []
+        try await server.lose(1)
+        #expect(shelf.shown(nil) == .failed && rests.asked.count == 1)
+    }
+
+    @Test("news in the wait reads at once, in its place")
+    func news() async throws {
+        let (server, shelf, rests) = try await opened()
+        try await server.lose(0)
+        shelf.heard(.conversationRemoved("garden"), before: nil)
+        try await server.answer(1, #"{"kinds":["documents"]}"#)
+        await rests.over()
+        #expect(shelf.sources?.kinds == ["documents"] && server.calls.count == 2)
+    }
+
+    @Test("someone tries again after the failure: it has its own tries, and what was said stays until an answer")
+    func retried() async throws {
+        let (server, shelf, rests) = try await opened()
+        for n in 0..<3 {
+            try await server.lose(n)
+            await rests.over()
+        }
+        try await server.lose(3)
+        Task { await shelf.load() }
+        try await server.lose(4)
+        #expect(shelf.shown(nil) == .failed)
+        await rests.over()
+        try await server.answer(5, wiki)
+        #expect(shelf.sources?.kinds == ["wiki"])
     }
 }
 

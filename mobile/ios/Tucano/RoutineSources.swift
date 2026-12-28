@@ -42,6 +42,10 @@ private struct SourcesReader: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onAppear { if shelf == nil, let routine { shelf = store.sourcesShelf(routine) } }
+            .onDisappear {
+                if let shelf { store.hides(shelf) }
+                shelf = nil // back on screen, it is read anew
+            }
             .onChange(of: news) {
                 guard let news else { return }
                 announce(news.text, failed: news.failed)

@@ -53,7 +53,7 @@ A routine's card, and its page in the simple look (Leve), say what it can look u
 
 It is what holds when the page asks. Every run checks again.
 
-The phone apps say the same in a routine's screen, under **Sources**. A person who sees a routine and can't change it opens only that part. The apps read it again when the server says that a routine, the agent, its skills, a service, a folder or who has access changed, and when the connection comes back.
+The phone apps say the same in a routine's screen, under **Sources**. A person who sees a routine and can't change it opens only that part. The apps read it again when the server says that a routine, the agent, its skills, a service, a folder or who has access changed, and when the connection comes back. When the network loses the answer, they ask up to three more times before they say that it failed, as the page does. A refusal is said at once.
 
 The server answers only for a saved routine, and what it answers depends on the agent and on the conversation where the routine posts. While the form has another agent or another place picked, **Sources** says to save first instead of listing the saved ones.
 

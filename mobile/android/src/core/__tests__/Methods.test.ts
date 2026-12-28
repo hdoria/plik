@@ -521,6 +521,9 @@ it.each([
   ['RoutineEditor.swift', 'to the part', /RoutineSourcesSection\(shelf: sources, choice: choice\)/],
   ['RoutineEditor.swift', 'and to VoiceOver', /\.routineSources\(\$sources, of: existing, choice: choice\)/],
   ['RoutineSources.swift', 'with another one picked, the part stays, under its title, and says only to save', /Section\("Fontes"\) \{\s+switch shelf\.shown\(choice\) \{\s+case \.unsaved:\s+Text\(unsavedWords\)[^\n]*\n\s+case \.failed:/],
+  ['RoutineSources.swift', 'the screen closes, and the shelf goes with it', /\.onDisappear \{\s+if let shelf \{ store\.hides\(shelf\) \}\s+shelf = nil/],
+  ['Store.swift', 'which then asks nothing more, nor hears the news', /func hides\(_ shelf: SourcesShelf\) \{\s+sources\.remove\(shelf\)\s+shelf\.stop\(\)\s+\}/],
+  ['Store.swift', 'a read goes again only with the line open', /var isLive: Bool \{ phase == \.live \}/],
   ['RoutineSources.swift', 'and so does VoiceOver', /return switch shelf\.shown\(choice\) \{\s+case \.unsaved: News\(text: unsavedWords, failed: false\)/],
 ])('what a routine can look up, on the iPhone (%s): %s', (file, _what, code) => {
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)

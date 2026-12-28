@@ -68,6 +68,8 @@ public struct RoutineSources: Decodable, Equatable, Sendable {
 public protocol SourcesServer: AnyObject {
     var routines: [Routine] { get }
     var servesSources: Bool { get }
+    /// The line is open. When it opens again, the Store has every shelf on screen `load`.
+    var isLive: Bool { get }
     @discardableResult
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON?
 }
@@ -89,9 +91,15 @@ public final class SourcesShelf {
     @ObservationIgnored private var reads = Reread()
     @ObservationIgnored private var opening = 0 // the reads from before the last load or sign-out don't count
     @ObservationIgnored private var reading: Task<Void, Never>?
+    @ObservationIgnored private var resting: Task<Void, Never>? // until a lost read goes again
+    @ObservationIgnored private let rest: @MainActor (Duration) async throws -> Void
 
-    public init(_ server: any SourcesServer, _ routine: Routine) {
+    /// What to wait before a read that the network lost goes again: the page's (read-again.ts). After the last one, it failed.
+    static let again: [Duration] = [.seconds(1), .seconds(3), .seconds(9)]
+
+    public init(_ server: any SourcesServer, _ routine: Routine, rest: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.server = server
+        self.rest = rest
         last = routine
     }
 
@@ -116,10 +124,9 @@ public final class SourcesShelf {
     /// Read from now on, without waiting for a read from before: it opened, the line came back, or someone tries again.
     /// A read is shared, so a screen that goes away doesn't stop it.
     public func load() async {
-        opening += 1
-        reads = Reread()
-        // No longer in this person's list: they may have lost it while the line was down.
-        if !server.routines.contains(where: { $0.id == last.id }) {
+        stop()
+        // They may have lost it while the line was down.
+        if !listed {
             sources = nil
             failed = false
         }
@@ -127,10 +134,19 @@ public final class SourcesShelf {
         await reading?.value
     }
 
-    /// This phone was signed out: nothing read stays, nor comes in with an answer still on its way.
-    public func forget() {
+    /// In this person's list.
+    private var listed: Bool { server.routines.contains { $0.id == last.id } }
+
+    /// The screen closed: nothing more is asked, and an answer still on its way changes nothing.
+    public func stop() {
         opening += 1
         reads = Reread()
+        resting?.cancel()
+    }
+
+    /// This phone was signed out: nothing read stays, nor comes in with an answer still on its way.
+    public func forget() {
+        stop()
         sources = nil
         failed = false
     }
@@ -160,22 +176,55 @@ public final class SourcesShelf {
 
     private func again() {
         guard server.servesSources, reads.ask() else { return }
-        let opening = opening // taken now: the read starts later, and by then this may be over
-        reading = Task { await read(opening) }
+        start(lost: 0)
     }
 
-    private func read(_ mine: Int) async {
+    /// `lost`: how many reads the network lost in a row before this one.
+    private func start(lost: Int) {
+        resting?.cancel()
+        let opening = opening // taken now: the read starts later, and by then this may be over
+        reading = Task { await read(opening, lost: lost) }
+    }
+
+    private func read(_ mine: Int, lost: Int) async {
         guard mine == opening else { return }
-        // A refusal and no answer look the same, as on the page.
-        let answer = try? await server.request("routineSources", ["id": .string(last.id)])
-        let found = try? answer?.decode(RoutineSources.self)
+        var found: RoutineSources?
+        var silent = false
+        do {
+            let answer = try await server.request("routineSources", ["id": .string(last.id)])
+            found = try answer?.decode(RoutineSources.self)
+        } catch { silent = unanswered(error) }
         guard mine == opening else { return }
         // News came meanwhile: this answer may be from before it.
         if reads.ended().again {
-            if reads.ask() { await read(mine) }
+            if reads.ask() { await read(mine, lost: 0) }
             return
         }
+        if silent, goesAgain(lost) { return }
         sources = found
         failed = found == nil
+    }
+
+    /// After a read the network lost: whether another comes by itself. Meanwhile what was said stays, as on the page.
+    private func goesAgain(_ lost: Int) -> Bool {
+        guard server.isLive else { return true }
+        guard lost < Self.again.count, listed else { return false }
+        let wait = Self.again[lost]
+        resting = Task { [weak self, rest] in
+            do { try await rest(wait) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.askAgain(lost + 1)
+        }
+        return true
+    }
+
+    private func askAgain(_ lost: Int) {
+        guard server.isLive else { return }
+        guard listed else {
+            sources = nil
+            failed = true
+            return
+        }
+        if reads.ask() { start(lost: lost) }
     }
 }

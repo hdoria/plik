@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import catalog from '../../generated/strings.json'
 import { Conversation, type JSON as Json, Routine } from '../Models'
 import { RoutineForm, type RoutineFields } from '../RoutineForm'
@@ -89,17 +89,21 @@ describe('what a routine can look up, in words', () => {
   })
 })
 
-type Call = { method: string; params: Record<string, Json>; answer: (json?: Json) => void; lose: () => void }
+type Call = { method: string; params: Record<string, Json>; answer: (json?: Json) => void; lose: () => void; refuse: (code?: string) => void }
+
+/** What the Store throws (Refusal). */
+const failure = (offline: boolean, code: string | null = null): Error => Object.assign(new Error(offline ? 'lost' : 'no'), { offline, code })
 
 /** The server, answering each call only when the test says so. */
 class Server {
   routines: Routine[] = [routine]
   served = true
+  isLive = true
   readonly calls: Call[] = []
   get servesSources(): boolean { return this.served }
   request(method: string, params: Record<string, Json> = {}): Promise<Json | null> {
     return new Promise((resolve, reject) => {
-      this.calls.push({ method, params, answer: (json = null) => resolve(json), lose: () => reject(new Error('lost')) })
+      this.calls.push({ method, params, answer: (json = null) => resolve(json), lose: () => reject(failure(true)), refuse: (code) => reject(failure(false, code)) })
     })
   }
 }
@@ -161,7 +165,7 @@ describe('what a routine can look up, read from the server', () => {
     shelf.heard(news({ type: 'routines_changed' }), null)
     // The last answer stays while the next one is on its way.
     expect(shown(shelf)).toEqual(['wiki'])
-    server.calls[1]!.lose()
+    server.calls[1]!.refuse()
     await settle()
     expect([shelf.sources, shelf.failed]).toEqual([null, true])
     void shelf.load()
@@ -226,6 +230,162 @@ describe('what a routine can look up, read from the server', () => {
     expect(shelf.shared).toBe(false)
     server.routines = []
     expect(shelf.shared).toBe(false)
+  })
+})
+
+describe('a read of what a routine can look up that the network loses', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  /** Open, with its first read on the way. */
+  function opened() {
+    const server = new Server()
+    const shelf = new SourcesShelf(server, routine)
+    void shelf.load()
+    return { server, shelf, says: () => shelf.shown(null).kind }
+  }
+  const lose = async (server: Server) => { server.calls.at(-1)!.lose(); await settle() }
+  const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+  test('goes again before anything is said, and its answer is the one shown', async () => {
+    const { server, shelf, says } = opened()
+    await lose(server)
+    expect([says(), server.calls.length]).toEqual(['waiting', 1])
+    await wait(999)
+    expect(server.calls).toHaveLength(1)
+    await wait(1)
+    expect([says(), server.calls.length]).toEqual(['waiting', 2])
+    server.calls[1]!.answer(wiki)
+    await settle()
+    expect(shown(shelf)).toEqual(['wiki'])
+    await wait(60_000)
+    expect(server.calls).toHaveLength(2)
+  })
+
+  test('goes three more times, further apart, and only then it failed', async () => {
+    const { server, says } = opened()
+    for (const [n, ms] of [1000, 3000, 9000].entries()) {
+      await lose(server)
+      expect(says()).toBe('waiting')
+      await wait(ms - 1)
+      expect(server.calls).toHaveLength(n + 1)
+      await wait(1)
+      expect(server.calls).toHaveLength(n + 2)
+    }
+    await lose(server)
+    expect(says()).toBe('failed')
+    await wait(600_000)
+    expect([says(), server.calls.length]).toEqual(['failed', 4])
+  })
+
+  test('waits as the page and the iPhone do', () => {
+    const file = (path: string): string => readFileSync(join(__dirname, '../../../../..', path), 'utf8')
+    expect(file('src/renderer/src/read-again.ts')).toContain('const AGAIN_MS = [1000, 3000, 9000];')
+    expect(file('mobile/ios/Core/Sources/TucanoCore/RoutineSources.swift')).toContain('static let again: [Duration] = [.seconds(1), .seconds(3), .seconds(9)]')
+  })
+
+  test.each([['a refusal', undefined], ['a server that failed', 'failed']])('%s is said at once, and nothing goes again', async (_, code) => {
+    const { server, says } = opened()
+    server.calls[0]!.refuse(code)
+    await settle()
+    expect(says()).toBe('failed')
+    await wait(600_000)
+    expect(server.calls).toHaveLength(1)
+  })
+
+  test('a refusal after one lost is said at once too', async () => {
+    const { server, says } = opened()
+    await lose(server)
+    await wait(1000)
+    server.calls[1]!.refuse()
+    await settle()
+    await wait(600_000)
+    expect([says(), server.calls.length]).toEqual(['failed', 2])
+  })
+
+  test('what was read before stays while another goes, and goes when the last one is lost', async () => {
+    const { server, shelf } = opened()
+    server.calls[0]!.answer(wiki)
+    await settle()
+    shelf.heard(news({ type: 'docs' }), null)
+    for (const ms of [1000, 3000, 9000]) {
+      await lose(server)
+      expect(shown(shelf)).toEqual(['wiki'])
+      await wait(ms)
+    }
+    await lose(server)
+    expect([shelf.sources, shelf.failed]).toEqual([null, true])
+  })
+
+  test('with no line, nothing goes nor is said until it is back', async () => {
+    const { server, says } = opened()
+    server.isLive = false
+    await lose(server)
+    await wait(600_000)
+    expect([says(), server.calls.length]).toEqual(['waiting', 1])
+    // It falls between one and the other.
+    server.isLive = true
+    const other = opened()
+    await lose(other.server)
+    other.server.isLive = false
+    await wait(600_000)
+    expect([other.says(), other.server.calls.length]).toEqual(['waiting', 1])
+    other.server.isLive = true
+    void other.shelf.load()
+    expect(other.server.calls).toHaveLength(2)
+  })
+
+  test.each<[string, (shelf: SourcesShelf) => void]>([
+    ['the screen closed', (shelf) => shelf.stop()],
+    ['this phone was signed out', (shelf) => shelf.forget()],
+  ])('nothing goes again once %s', async (_, end) => {
+    const { server, shelf } = opened()
+    await lose(server)
+    end(shelf)
+    await wait(600_000)
+    expect([server.calls.length, shelf.sources, shelf.failed]).toEqual([1, null, false])
+    // Nor with the read still on its way when it ended.
+    const late = opened()
+    end(late.shelf)
+    await lose(late.server)
+    await wait(600_000)
+    expect([late.server.calls.length, late.shelf.failed]).toEqual([1, false])
+  })
+
+  test('nor once the routine is no longer this person\'s', async () => {
+    const { server, says } = opened()
+    await lose(server)
+    server.routines = []
+    await wait(1000)
+    expect([says(), server.calls.length]).toEqual(['failed', 1])
+    const late = opened()
+    late.server.routines = []
+    await lose(late.server)
+    await wait(600_000)
+    expect([late.says(), late.server.calls.length]).toEqual(['failed', 1])
+  })
+
+  test('news in the wait reads at once, in its place', async () => {
+    const { server, shelf } = opened()
+    await lose(server)
+    shelf.heard(news({ type: 'people', people: [] }), null)
+    expect(server.calls).toHaveLength(2)
+    server.calls[1]!.answer(documents)
+    await settle()
+    await wait(600_000)
+    expect([shown(shelf), server.calls.length]).toEqual([['documents'], 2])
+  })
+
+  test('someone tries again after the failure: it has its own tries, and what was said stays until an answer', async () => {
+    const { server, shelf, says } = opened()
+    for (const ms of [1000, 3000, 9000, 0]) { await lose(server); await wait(ms) }
+    void shelf.load()
+    await lose(server)
+    expect([says(), server.calls.length]).toEqual(['failed', 5])
+    await wait(1000)
+    server.calls[5]!.answer(wiki)
+    await settle()
+    expect(says()).toBe('sources')
   })
 })
 
@@ -316,7 +476,7 @@ describe('the news that change what a routine can look up', () => {
     expect([shelf.sources, shelf.failed, server.calls.length]).toEqual([null, false, 2])
     expect(redraws).toBeGreaterThan(0)
     // Whoever lost it gets the refusal of the page: not "none".
-    server.calls[1]!.lose()
+    server.calls[1]!.refuse()
     await settle()
     expect([shelf.sources, shelf.failed]).toEqual([null, true])
   })
