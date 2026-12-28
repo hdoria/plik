@@ -14,7 +14,7 @@ import {
   ownAppGuide,
 } from "../src/shared/connector-catalog";
 import type { AppProvider } from "../src/shared/connector-catalog";
-import { inLang } from "../src/shared/lang";
+import { inLang, L } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
 
 const FILE = path.join(
@@ -82,3 +82,25 @@ test("leaves a place for the server's return address wherever a guide says it", 
   const links = (guides.slack?.steps ?? []).map((step) => step.link ?? "");
   expect(links.join(" ")).toContain(ADDRESS);
 });
+
+const read = (file: string): string =>
+  readFileSync(path.join(import.meta.dirname, "../mobile", file), "utf-8");
+
+// Around that list, in the form. The Portuguese is in each screen, and is the key of the phones' texts.
+test.each(["can", "levelRead", "canWrite", "canWriteAsks", "canWho"])(
+  "says what agents can do in the page's own words: %s",
+  (name) => {
+    const words = (lang: Lang) =>
+      inLang(lang, () => L(`ui.connections.${name}`));
+    expect(read("ios/Tucano/ServiceSheet.swift")).toContain(
+      `Text("${words("pt")}")`
+    );
+    expect(read("android/src/screens/Connectors.tsx")).toContain(
+      `t('${words("pt")}')`
+    );
+    const localizations = { en: { stringUnit: { value: words("en") } } };
+    expect(JSON.parse(read("ios/Tucano/Localizable.xcstrings"))).toMatchObject({
+      strings: { [words("pt")]: { localizations } },
+    });
+  }
+);

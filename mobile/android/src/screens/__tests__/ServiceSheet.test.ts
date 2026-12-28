@@ -1,10 +1,11 @@
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import type { ConnectOutcome } from '../../core/Connections'
+import type { ReactElement } from 'react'
+import type { CatalogService, Connection, ConnectOutcome } from '../../core/Connections'
 import { ServiceSheet } from '../Connectors'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, opened: [] as string[], opens: true, begun: [] as string[] }))
+const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, opened: [] as string[], opens: true, begun: [] as string[], english: false }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => named('ScrollView', 'Text', 'View'))
@@ -12,9 +13,9 @@ vi.mock('../../app/Links', () => ({ Links: { signInBegun: (server: string) => ph
 vi.mock('../../app/Nav', () => ({}))
 vi.mock('../../app/Store', () => ({ useStore: () => phone.store }))
 vi.mock('../../ui/Design', () => ({ ...named('Icon', 'Pill'), Icons: {} }))
-vi.mock('../../ui/L10n', () => ({ L10n: { isEnglish: false, locale: 'pt-BR' }, t: (x: string, ...with_: string[]) => with_.reduce((s, w) => s.replace('%@', w), x) }))
+vi.mock('../../ui/L10n', () => ({ L10n: { get isEnglish() { return phone.english }, locale: 'pt-BR' }, t: (x: string, ...with_: string[]) => with_.reduce((s, w) => s.replace('%@', w), x) }))
 vi.mock('../../ui/Scaffolds', () => named('Confirm', 'Screen', 'Sheet'))
-vi.mock('../../ui/Theme', () => ({ Theme: {}, alpha: () => '', body: () => ({}), display: () => ({}), useTheme: () => ({}) }))
+vi.mock('../../ui/Theme', () => ({ Theme: { agent: () => '' }, alpha: () => '', body: () => ({}), display: () => ({}), useTheme: () => ({}) }))
 vi.mock('../YouForms', () => ({
   ...named('YouAction', 'YouBarMenu', 'YouDivider', 'YouErrorLine', 'YouField', 'YouList', 'YouLoading', 'YouMenuItem', 'YouPicker', 'YouRow', 'YouRows', 'YouSearchField', 'YouSection', 'YouSpinner', 'YouText', 'YouUnavailable'),
   youCopy: () => {},
@@ -78,6 +79,7 @@ beforeEach(() => {
   phone.opened = []
   phone.opens = true
   phone.begun = []
+  phone.english = false
   phone.store = {
     server: { id: 'ana' },
     changingConnection: () => false,
@@ -285,5 +287,79 @@ describe('connecting a service', () => {
     phone.store.connections = { callback: '', signedIn: ['i1'], refused: [] }
     shown()
     expect(closed).toBe(1)
+  })
+})
+
+describe('what agents can do in a service, before connecting it', () => {
+  const TITLE = 'O que os agentes poderão fazer'
+  const ASKS = 'Cada mudança espera a aprovação de quem fez o pedido.'
+  const WHO = 'Nenhum agente tem acesso até você escolher quais, depois de conectar. A lista exata de ferramentas também aparece ali.'
+  type Rows = { items: readonly CatalogService[]; row: (s: CatalogService) => ReactElement<{ onClick: () => void }> }
+  /** Taps a service in the list, `changed` or as the catalog has it. */
+  const choose = (id: string, changed: Partial<CatalogService> = {}): CatalogService => {
+    const rows = shown().filter((p) => p.type === 'YouRows').map(({ props }) => props as unknown as Rows)
+    const { items, row } = rows.find((r) => r.items.some((s) => s.id === id))!
+    const service = { ...items.find((s) => s.id === id)!, ...changed }
+    row(service).props.onClick()
+    return service
+  }
+  const section = () => shown().find(({ props }) => props.header === TITLE)
+  /** The words of each part that a screen reader says at once. */
+  const said = (): unknown[][] => {
+    const pieces = shown()
+    const whole = pieces.filter((p) => p.type === 'View' && (p.props as { accessible?: boolean }).accessible === true && p.within.some(({ props }) => (props as More).header === TITLE))
+    return whole.map(({ props }) => pieces.filter((p) => p.type === 'Text' && p.within.some((outer) => outer.props === props)).map((p) => p.props.children))
+  }
+
+  test.each([['pt', false], ['en', true]] as const)('is a line for reading and one for changes, each read as a whole, in %s', (_, english) => {
+    phone.english = english
+    const { reads, writes } = choose('linear')
+    expect(said()).toEqual([['Leitura', reads], ['Escrita', writes, ASKS]])
+    expect(reads).toMatch(english ? /documents and comments/ : /documentos e comentários/)
+    expect(section()!.props.footer).toBe(WHO)
+  })
+
+  test('says nothing of changes where agents only read', () => {
+    const { reads } = choose('context7')
+    expect(said()).toEqual([['Leitura', reads]])
+    expect(section()!.props.footer).toBe(WHO)
+  })
+
+  test('comes before the page of the service is announced, with the way to connect in the bar', () => {
+    choose('linear')
+    const all = texts()
+    expect(all.indexOf('Escrita')).toBeGreaterThan(-1)
+    expect(all.indexOf(AHEAD)).toBeGreaterThan(all.indexOf('Escrita'))
+    expect(sheet().confirm).toBe('Conectar')
+  })
+
+  test('is never cut nor held to a height', () => {
+    choose('linear')
+    const inside = shown().filter((p) => p.within.some(({ props }) => (props as More).header === TITLE))
+    expect(inside.length).toBeGreaterThan(0)
+    for (const { props } of inside) {
+      expect(props.numberOfLines).toBeUndefined()
+      expect(JSON.stringify(props.style ?? null)).not.toMatch(/"(?:height|maxHeight)"/)
+    }
+  })
+
+  test('leaves no empty section for a service with no list', () => {
+    choose('linear', { reads: null, writes: null })
+    expect(sheet().title).toBe('Conectar Linear')
+    expect(section()).toBeUndefined()
+  })
+
+  test('is not there by the address', () => {
+    tap('Conectar pelo endereço')
+    expect(texts()).toContain(AHEAD)
+    expect(section()).toBeUndefined()
+  })
+
+  test('is not there connecting again', () => {
+    const again: Connection = { id: 'c1', name: 'Linear', origin: 'https://mcp.linear.app', catalog: 'linear', auth: 'oauth', state: 'signin', checkedAt: 5, reads: 3, writes: 2, leftOut: 0, access: {}, blocked: null }
+    const pieces = onScreen(createElement(ServiceSheet, { again, onDismiss: () => {} })) as (Piece & { props: More })[]
+    expect(pieces.find((p) => p.type === 'Sheet')!.props.title).toBe('Conectar Linear de novo')
+    expect(pieces.some(({ props }) => props.text === AHEAD)).toBe(true)
+    expect(pieces.some(({ props }) => props.header === TITLE)).toBe(false)
   })
 })

@@ -169,6 +169,7 @@
     "Altera": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Writes"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Altera"}}}},
     "Bloqueado": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Blocked"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Bloqueado"}}}},
     "Buscar conectores": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Search connectors"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Buscar conectores"}}}},
+    "Cada mudança espera a aprovação de quem fez o pedido.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Each change waits for the approval of whoever asked for it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Cada mudança espera a aprovação de quem fez o pedido."}}}},
     "Cada serviço é conectado uma vez, para todos, e cada agente só tem o acesso que receber.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Each service is connected once, for everyone, and each agent has only the access it's given."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Cada serviço é conectado uma vez, para todos, e cada agente só tem o acesso que receber."}}}},
     "Computador dos agentes": {
       "localizations": {
@@ -949,6 +950,7 @@
         }
       }
     },
+    "Escrita": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Write"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Escrita"}}}},
     "Leitura": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Read"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Leitura"}}}},
     "Leitura e escrita": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Read and write"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Leitura e escrita"}}}},
     "Lê": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Reads"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Lê"}}}},
@@ -972,6 +974,7 @@
       }
     },
     "Nenhum agente tem acesso até você dar. Leitura vale só para as ferramentas que não alteram nada. As rotinas do agente usam esse acesso só para ler, e leem sozinhas.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No agent has access until you give it. Reading covers only the tools that change nothing. The agent's routines use this access only to read, and they read by themselves."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nenhum agente tem acesso até você dar. Leitura vale só para as ferramentas que não alteram nada. As rotinas do agente usam esse acesso só para ler, e leem sozinhas."}}}},
+    "Nenhum agente tem acesso até você escolher quais, depois de conectar. A lista exata de ferramentas também aparece ali.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No agent has access until you choose which, after connecting. The exact list of tools shows there too."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nenhum agente tem acesso até você escolher quais, depois de conectar. A lista exata de ferramentas também aparece ali."}}}},
     "Nenhum agente usa ainda": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No agent uses it yet"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nenhum agente usa ainda"}}}},
     "Nenhum convite pendente.": {
       "localizations": {
@@ -1152,6 +1155,7 @@
       }
     },
     "O que cada agente pode fazer": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "What each agent may do"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O que cada agente pode fazer"}}}},
+    "O que os agentes poderão fazer": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "What agents can do"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O que os agentes poderão fazer"}}}},
     "O que permite entrar em %@ é apagado deste servidor, e todos os agentes perdem o acesso. Nada muda no próprio serviço.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "What signs in to %@ is erased from this server, and every agent loses access. Nothing changes in the service itself."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O que permite entrar em %@ é apagado deste servidor, e todos os agentes perdem o acesso. Nada muda no próprio serviço."}}}},
     "O que você pode fazer aqui mudou. Feche e abra o formulário de novo.": {
       "localizations": {

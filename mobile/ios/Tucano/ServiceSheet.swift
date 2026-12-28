@@ -94,6 +94,7 @@ struct ServiceSheet: View {
                 if let warning = entry.warning { Section { Text(warning) } }
                 if let note = entry.note { Section { Text(note) } }
             }
+            if let can = target.abilities { Abilities(can: can) }
             Group {
                 if target == .address { AddressFields(typed: $service.typed) }
                 ForEach(target.fields(service.typed)) { f in
@@ -158,6 +159,27 @@ extension SignInsUnderWay {
     static var here: SignInsUnderWay {
         get { SignInsUnderWay(kept: UserDefaults.standard.dictionary(forKey: "signInsUnderWay")) }
         set { UserDefaults.standard.set(newValue.kept, forKey: "signInsUnderWay") }
+    }
+}
+
+/// What the service lets agents do, by the two levels of access each may get, in the words of the page (ConnectService.tsx).
+private struct Abilities: View {
+    let can: ServiceAbilities
+
+    var body: some View {
+        Section {
+            level(Text("Leitura"), can.reads)
+            if let writes = can.writes { level(Text("Escrita"), writes, Text("Cada mudança espera a aprovação de quem fez o pedido.")) }
+        } header: { Text("O que os agentes poderão fazer") } footer: { Text("Nenhum agente tem acesso até você escolher quais, depois de conectar. A lista exata de ferramentas também aparece ali.") }
+    }
+
+    private func level(_ title: Text, _ what: String, _ note: Text? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            title.fontWeight(.medium)
+            Text(what).foregroundStyle(Theme.text2)
+            if let note { note.font(.footnote).foregroundStyle(Theme.text2) }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
