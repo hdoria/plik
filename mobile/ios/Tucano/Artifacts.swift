@@ -27,7 +27,7 @@ struct ArtifactStrip: View {
         HStack(spacing: 12) {
             IconTile(systemImage: Self.icon(a.kind), size: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text(a.title.flatMap { $0.isEmpty ? nil : $0 } ?? a.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(a.title.flatMap { $0.isEmpty ? nil : $0 } ?? a.name).font(.subheadline.weight(.semibold)).lines(1)
                 Text([Self.word(a.kind), a.size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(Theme.text3)
             }
             Spacer(minLength: 0)

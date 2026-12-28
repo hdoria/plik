@@ -105,11 +105,6 @@ extension View {
     }
 }
 
-extension Font {
-    /// The rounded, heavy titles of the redesign (SF Pro Rounded).
-    static func display(_ size: CGFloat, _ weight: Font.Weight = .heavy) -> Font { .system(size: size, weight: weight, design: .rounded) }
-}
-
 /// Time, the way a person says it: "agora", "há 5 min", "ontem", "12 de out".
 enum When {
     static func ago(_ ms: Double) -> String {

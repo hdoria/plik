@@ -43,11 +43,11 @@ struct DocumentReview: View {
                 Spacer()
                 Text("v\(item.doc.version)").font(.caption.monospacedDigit())
             }.foregroundStyle(Theme.text2)
-            Text(item.doc.name).font(.display(20, .bold)).lineLimit(3)
+            Text(item.doc.name).titleStyle(.document, .bold).lines(3)
             if let path = item.folderPath, !path.isEmpty {
                 Text(path.joined(separator: " › ")).font(.footnote).foregroundStyle(Theme.text3)
             }
-            if let summary = item.doc.summary, !summary.isEmpty { Text(summary).font(.callout).foregroundStyle(Theme.text2).lineLimit(4) }
+            if let summary = item.doc.summary, !summary.isEmpty { Text(summary).font(.callout).foregroundStyle(Theme.text2).lines(4) }
             HStack {
                 Button { open(item.doc.version) } label: { Label("Abrir documento", systemImage: "arrow.up.right.square") }
                 Spacer()

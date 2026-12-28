@@ -194,7 +194,7 @@ struct OutboxRows: View {
             ScrollView {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(item.text.isEmpty ? item.media.name ?? "" : item.text).lineLimit(1)
+                        Text(item.text.isEmpty ? item.media.name ?? "" : item.text).lines(1, large: 3)
                         HStack {
                             switch item.state {
                             case .sending: ProgressView(); Text("Enviando…")

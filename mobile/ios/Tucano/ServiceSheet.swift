@@ -298,7 +298,7 @@ private struct ServiceCatalogList: View {
             ServiceMark(name: s.name, category: s.category)
             VStack(alignment: .leading, spacing: 2) {
                 Text(s.name).font(.body.weight(.medium)).foregroundStyle(Theme.text)
-                Text(s.about).font(.caption).foregroundStyle(Theme.text3).lineLimit(2)
+                Text(s.about).font(.caption).foregroundStyle(Theme.text3).lines(2)
             }
             Spacer()
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.text3)
