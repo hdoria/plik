@@ -1,7 +1,7 @@
 // Several things asked at once: each request in a lane of its own, reading only what is its own, and each thing going
 // on as soon as its part is back (src/core/delegations.ts, runs.ts), as the person follows them (src/shared/work-subjects.ts).
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Db } from '../src/core/db'
 import { knownSubject, laneOfAsk, samePart, sameSubject, threadForAsk } from '../src/core/delegations'
 import { callTool, fakeEngine } from '../src/core/engines/fake'
@@ -95,7 +95,8 @@ describe('a lead that splits several things', () => {
       const came = back(t)
       if (who === 'duda' && !came) for (const x of ['café', 'gelo']) await ask(t, 'rui', x, 'Pesquisa')
       if (who === 'duda' && /\(café, Pesquisa\): /.test(came.split(/Ainda em andamento|Still going/)[0]!)) await ask(t, 'bia', 'Cafe', 'Roteiro')
-      if (who === 'rui') await nap(t.prompt.includes('Pesquisa do gelo') ? 1500 : 50)
+      // Café is never back before gelo is asked for: on a busy machine nothing would be under way yet.
+      if (who === 'rui') await (t.prompt.includes('Pesquisa do gelo') ? nap(1500) : vi.waitUntil(() => turns.some((o) => o.who === 'rui' && o.prompt.includes('Pesquisa do gelo')), 10_000))
       return 'Feito.'
     })
     await r.send('c', '@duda dois vídeos: café e gelo')
