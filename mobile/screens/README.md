@@ -80,8 +80,8 @@ change it in `scripts/mobile-screens/asked.ts` and here too, and redo all four.
 ## How small a difference it sees
 
 Every pixel counts, except for a color that is off by less than a tenth of the way from black to white: Maestro takes
-that as the same. "Caio Reis" written as "Caio Rels" changes 42 to 111 pixels, and fails in all four images. A slightly
-different gray doesn't.
+that as the same. "Caio Reis" written as "Caio Rels" changes 42 to 111 pixels, and fails in the three images that show
+the name. A slightly different gray doesn't.
 
 The same screen gave the same bytes each time on the Mac that made the references. Whether another Mac draws them the
 same hasn't been tried.
@@ -92,9 +92,14 @@ same hasn't been tried.
   what breaks a title, stays that of a Pixel 7.
 - On the iPhone the invites' card is no element of its own, so the image is the visible page below the tabs. An
   `accessibilityIdentifier` on `InvitesCard` would allow a smaller one.
-- With large text on the iPhone only the marks grow: the titles have a fixed size.
+- With large text on the iPhone the tab bar and the big titles stop growing before the rest. How far each one goes is
+  in `mobile/ios/Tucano/TextStyles.swift`.
 - Whoever looks at the list is an administrator, and the invites are of administrators. Only the owner has buttons on
-  those, so all four fit on one screen.
+  those, so with normal text all four fit on one screen.
+- With large text on the iPhone they don't: `ios-large.png` is the end of the page, with the last invite, the one with
+  a long title and a mark. Between the top and the end, a scroll doesn't always stop at the same pixel.
+- A simulator sometimes starts to draw the system's bar at the bottom edge, and then every image differs by about 0.2%.
+  Restart it.
 
 ## Another screen
 
