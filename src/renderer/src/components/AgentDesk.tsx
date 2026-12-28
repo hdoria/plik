@@ -116,7 +116,7 @@ const QUESTIONS = {
   },
   close: {
     body: "ui.desk.closeBody",
-    confirm: "ui.desk.closeConfirm",
+    confirm: "ui.desk.close",
     title: "ui.desk.closeTitle",
   },
 } as const;

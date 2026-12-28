@@ -7517,7 +7517,6 @@
   "ui.desk.close": "Masaüstünü kapat",
   "ui.desk.closeTitle": "Masaüstü kapatılsın mı?",
   "ui.desk.closeBody": "Programlar kapanır ve kaydedilen dosyalar masaüstü bir daha açıldığında orada olur. Kaydedilmeyenler kaybolabilir.",
-  "ui.desk.closeConfirm": "Kapat",
   "ui.desk.files": "İnterneti yok. Buradan, 15 dakika kimse kullanmaz veya izlemezse, 12 saat sonra, sunucu yeniden başlarsa ya da başka bir ajanınkine yer açmak için kapanır. Klasöründeki dosyalar bir dahaki sefer için ajanların bilgisayarında saklanır.",
   "ui.desk.history": "Masaüstünü kullanabilenler kimin izlediğini görür. Birinin her açması, izlemesi ya da denetimi alması ekip geçmişine yazılır.",
   "ui.desk.screen": "{name} masaüstünün ekranı",

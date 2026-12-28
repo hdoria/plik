@@ -9508,7 +9508,6 @@
   "ui.desk.close": "Close desktop",
   "ui.desk.closeTitle": "Close the desktop?",
   "ui.desk.closeBody": "The programs close, and the saved files are there the next time it opens. What isn't saved may be lost.",
-  "ui.desk.closeConfirm": "Close",
   "ui.desk.files": "It has no internet. It closes from here, after 15 minutes with nobody using or watching it, after 12 hours, if the server restarts, or to give its place to another agent's. The files in its folder are kept, on the agents' computer, for the next time.",
   "ui.desk.history": "Whoever may use the desktop sees who is watching. Each time someone opens, watches or takes it goes in the team's history.",
   "ui.desk.screen": "Screen of {name}'s desktop",

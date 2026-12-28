@@ -9508,7 +9508,6 @@
   "ui.desk.close": "Fechar área de trabalho",
   "ui.desk.closeTitle": "Fechar a área de trabalho?",
   "ui.desk.closeBody": "Os programas fecham, e os arquivos salvos estarão lá na próxima vez que ela abrir. O que não foi salvo pode se perder.",
-  "ui.desk.closeConfirm": "Fechar",
   "ui.desk.files": "Ela não tem internet. Fecha por aqui, depois de 15 minutos sem ninguém usando ou vendo, depois de 12 horas, se o servidor reiniciar ou para dar lugar à de outro agente. Os arquivos da pasta dela ficam guardados no computador dos agentes para a próxima vez.",
   "ui.desk.history": "Quem pode usar a área de trabalho vê quem está assistindo. Cada vez que alguém abre, assiste ou assume fica no histórico da equipe.",
   "ui.desk.screen": "Tela da área de trabalho de {name}",
