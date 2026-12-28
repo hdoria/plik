@@ -108,6 +108,8 @@ const handsOf =
           holds.add(act.button);
         } else if (goes() && act.do === "release") {
           holds.delete(act.button);
+        } else if (goes() && act.do === "free") {
+          holds.clear();
         }
         try {
           const isDone = await desktop.do(stepsOf(act), goes);

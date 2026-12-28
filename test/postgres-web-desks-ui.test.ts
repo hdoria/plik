@@ -170,6 +170,39 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
       .flatMap((one) => one.split(" ").slice(3))
       .map((one) => String.fromCodePoint(Number.parseInt(one.slice(1), 16)))
       .join("");
+  // Whether the pointer went from one place to another there with a button down.
+  const wasDragged = (): boolean => {
+    let isDown = false;
+    let isDrag = false;
+    let at = "";
+    const said = box.done.join(" ");
+    for (const [what] of said.matchAll(
+      /mousemove \d+ \d+|mouse(?:down|up)/gu
+    )) {
+      if (what.startsWith("mousemove")) {
+        isDrag ||= isDown && what !== at;
+        at = what;
+      } else {
+        isDown = what === "mousedown";
+      }
+    }
+    return isDrag;
+  };
+  const isDownThere = (): boolean =>
+    box.done
+      .flatMap((one) => one.split(" "))
+      .findLast((word) => word === "mousedown" || word === "mouseup") ===
+    "mousedown";
+  const movesThere = (): number =>
+    box.done.filter((one) => one.startsWith("mousemove")).length;
+  // Over her screen, from one place to another.
+  const moves = async (): Promise<void> => {
+    const before = movesThere();
+    const hands = ana.locator(".desk-screen__hands");
+    await hands.hover({ position: { x: 80, y: 80 } });
+    await hands.hover({ position: { x: 160, y: 120 } });
+    await expect.poll(movesThere).toBeGreaterThan(before);
+  };
   const typesThere = async (text: string): Promise<void> => {
     await expect.poll(typedThere, { timeout: 20_000 }).toBe(text);
     box.done.length = 0;
@@ -422,12 +455,8 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
 
       // A press that got there, though its answer didn't come back. The pointer
       // is over it already, so that the press goes by itself.
-      const buttons = (): string[] =>
-        box.done.flatMap((one) => /mouse(?:down|up) \d/u.exec(one) ?? []);
-      await ana.locator(".desk-screen__hands").hover();
-      await expect
-        .poll(() => box.done.some((one) => one.startsWith("mousemove")))
-        .toBeTruthy();
+      await moves();
+      box.done.length = 0;
       await ana.route("**/desk/*/hands", async (route) => {
         await route.fetch();
         await route.abort("connectionreset");
@@ -436,9 +465,56 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
       await alert.filter({ hasText: "Confira a tela" }).waitFor();
       await ana.mouse.up();
       await ana.unroute("**/desk/*/hands");
-      expect(buttons()).toStrictEqual(["mousedown 1"]);
+      expect(isDownThere()).toBeTruthy();
       await press(ana, "Continuar");
-      await expect.poll(buttons).toStrictEqual(["mousedown 1", "mouseup 1"]);
+      await moves();
+      expect(wasDragged()).toBeFalsy();
+    },
+    LATE
+  );
+
+  it(
+    "drags nothing for who left the tab before a button was let go, and came back",
+    async () => {
+      // Its release never got there, and she leaves without going on.
+      await moves();
+      box.done.length = 0;
+      await ana.mouse.down();
+      await expect.poll(isDownThere).toBeTruthy();
+      await ana.route("**/desk/*/hands", async (route) => {
+        await route.abort("connectionreset");
+      });
+      await ana.mouse.up();
+      await desk(ana)
+        .getByRole("alert")
+        .filter({ hasText: "Confira a tela" })
+        .waitFor();
+      await ana.getByRole("tab", { name: "Perfil" }).click();
+      await desk(ana).waitFor({ state: "detached" });
+      await ana.unroute("**/desk/*/hands");
+      await tab(ana).click();
+      await says(ana, "Você está no controle");
+      expect(isDownThere()).toBeTruthy();
+      await moves();
+      expect(wasDragged()).toBeFalsy();
+    },
+    LATE
+  );
+
+  it(
+    "drags nothing for a page loaded again with a button down",
+    async () => {
+      await moves();
+      box.done.length = 0;
+      await ana.mouse.down();
+      await expect.poll(isDownThere).toBeTruthy();
+      await ana.reload();
+      await ana.mouse.up();
+      await tab(ana).click();
+      await says(ana, "Você está no controle");
+      expect(isDownThere()).toBeTruthy();
+      await moves();
+      expect(wasDragged()).toBeFalsy();
     },
     LATE
   );

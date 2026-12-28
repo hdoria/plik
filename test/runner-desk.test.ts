@@ -321,6 +321,8 @@ describe("what a hand may do", () => {
       { do: "scroll", down: -3, x: 0, y: 0 },
       "mousemove 0 0 click --delay 8 --repeat 3 4",
     ],
+    // Where the pointer is.
+    [{ do: "free", x: 1, y: 1 }, LET_GO],
     [{ do: "key", key: "enter" }, "key --delay 4 Return"],
     [{ do: "key", key: "s", with: ["ctrl"] }, "key --delay 4 ctrl+U0073"],
     [{ do: "type", text: "é" }, "key --delay 4 U00e9"],

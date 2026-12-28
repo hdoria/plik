@@ -31,6 +31,7 @@ import { isScreen } from "../src/core/runners/desk-screen";
 import { ACT_LIMITS } from "../src/runner/desk/act-limits.ts";
 import { LETTERS } from "../src/runner/desk/letters.ts";
 import { PASSING } from "../src/runner/desk/passing.ts";
+import { SIZE } from "../src/runner/desk/picture.ts";
 import {
   CHECK,
   FILES,
@@ -620,6 +621,54 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     await link.presses(1, "c", "ctrl");
     await settles();
     expect(onScreen("xsel", "--output", "--clipboard")).toBe("a");
+  }, 120_000);
+
+  it("lets go of all that is held, and changes nothing when nothing is", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    await link.starts(1, EDITOR);
+    await shows("mousepad");
+    await settles();
+    const text = Array.from({ length: 40 }, (_, n) => `line ${n}`).join("\n");
+    await link.types(1, text);
+    const copied = async (): Promise<string> => {
+      await link.presses(1, "c", "ctrl");
+      await settles();
+      return onScreen("xsel", "--output", "--clipboard");
+    };
+    // Two places among its lines.
+    const at = onScreen(
+      ..."xdotool getactivewindow getwindowgeometry --shell".split(" ")
+    );
+    const [x = 0, y = 0, width = 0, height = 0] = Array.from(
+      at.matchAll(/^(?:X|Y|WIDTH|HEIGHT)=(?<many>\d+)$/gmu),
+      ({ groups }) => Number(groups?.many)
+    );
+    const placed = (down: number) => ({
+      turn: 1,
+      x: (x + width / 2) / SIZE.width,
+      y: (y + height * down) / SIZE.height,
+    });
+    const low = { ...placed(0.8), button: "left" };
+    const high = placed(0.5);
+    // As one does who drags.
+    await link.does({ do: "press", ...low });
+    await link.does({ do: "move", ...high });
+    await link.does({ do: "release", ...high, button: "left" });
+    const some = await copied();
+    expect(some).toContain("line");
+    expect(some).not.toBe(text);
+    // Nothing held: what was selected still is.
+    await link.presses(1, "a", "ctrl");
+    await link.does({ do: "free", turn: 1 });
+    await link.does({ do: "move", ...low });
+    await expect(copied()).resolves.toBe(text);
+    // Pressed and let go: the same way selects nothing to copy.
+    await link.does({ do: "click", ...high, button: "left", times: 1 });
+    await link.does({ do: "press", ...low });
+    await link.does({ do: "free", turn: 1 });
+    await link.does({ do: "move", ...high });
+    await expect(copied()).resolves.toBe(text);
   }, 120_000);
 
   it("leaves the shortcuts and the arrows as they are", async () => {
