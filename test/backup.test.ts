@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Age, checkKey, start } from '../ops/age'
 import { brandFiles, checkDir, checkRecipient, command, DATABASE_FILE, MANIFEST_FILE, NOT_SENT, prune, REGISTRY_FILE, runBackup, runStatus } from '../ops/backup'
 import type { Manifest } from '../ops/backup'
@@ -15,9 +15,12 @@ import type { Docker } from '../ops/new-client'
 import { checkExtends, choose, parseOptions, reportText, restore } from '../ops/restore'
 import { atOnePoint } from '../ops/snapshot'
 import { markOf, type Revocation, RevocationLog } from '../src/core/postgres/revocations'
+import { loadServerBrand } from '../src/server/brand'
 
 // Only the brand's own runs reach a database, and theirs is answered here.
 vi.mock(import('../ops/snapshot'), { spy: true })
+// The real one, except where a test breaks it.
+vi.mock(import('../src/server/brand'), { spy: true })
 
 // The commands are for Linux and macOS: Windows has no way to force a folder to disk.
 const WINDOWS = process.platform === 'win32'
@@ -572,6 +575,16 @@ describe.skipIf(WINDOWS)('the brand in a copy', () => {
       const dry = await said(true, { from: copies, brand: other })
       expect(dry.at(-1)).toContain('Everything opens and checks out')
       await expect(restored({ from: copies, brand: other })).resolves.toStrictEqual({ 'brand.json': '{"name":"Acme"}' })
+    })
+
+    it('keeps the database and is sent even when the check of the brand itself breaks', async () => {
+      onTestFinished(() => { vi.mocked(loadServerBrand).mockReset() })
+      vi.mocked(loadServerBrand).mockImplementation(() => { throw new TypeError('not foreseen') })
+      const { ended, lines } = await backUp({ 'brand.json': '{"name":"Acme"}' })
+      expect(ended).toBeFalsy()
+      expect(lines.join('\n')).toContain("The brand's problems: it could not be checked: TypeError: not foreseen")
+      expect(lines).toContain(`Sent off this host: ${slug}/backups/${copyName(NOW)}`)
+      expect(status()).toContain(REFUSED(slug, root))
     })
 
     it('is well once the brand is, and says nothing of one that is', async () => {
