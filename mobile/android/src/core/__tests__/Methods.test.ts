@@ -1014,6 +1014,18 @@ describe.each(Object.entries(THREADS))('a thread without its first message, on t
   it.each(reads)('%s', (file, code) => expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code))
 })
 
+// Whether a tap came as the card moved is the Core's (StandingTests.swift). Android's is run (OverTheField.test.ts).
+it.each([
+  ['where it is, out of what scrolls in it', 'Proposals.swift', /struct ChatProposal: View \{(?:(?!\n\}\n)[^])*\n {12}ViewThatFits\(in: \.vertical\) \{ card; ScrollView \{ card \} \}\n(?: {16}\.[^\n]*\n)*? {16}\.ends\(\$place\)\n/],
+  ['is its end on screen, heard as it is laid out', 'Standing.swift', /func ends\(_ place: Binding<Standing>\) -> some View \{\n {8}onGeometryChange\(for: CGFloat\.self\) \{ \$0\.frame\(in: \.global\)\.maxY\.rounded\(\) \} action: \{ place\.wrappedValue\.seen\("\\\(\$0\)", at: ProcessInfo\.processInfo\.systemUptime\) \}\n/],
+  ['and the card has it', 'Proposals.swift', /struct ChatProposal: View \{(?:(?!\n\}\n)[^])*\n {16}ProposalView\(reply: reply, among: "", place: \$place, /],
+  ['with what is around it', 'Proposals.swift', /struct ProposalView: View \{(?:(?!\n\}\n)[^])*\n {12}\.stands\(\$standing, among: among\)\n/],
+  ['to ask both of a tap that throws away the words of the person', 'Proposals.swift', /Button\("Desfazer minhas mudanças"\) \{ if standing\.takes\(store, place: place\?\.wrappedValue\) \{ store\.ownWords\[p\.id\] = nil \} \}/],
+  ['and of one that decides', 'Proposals.swift', /\n {4}private func decide\([^\n]*\{\n {8}guard standing\.takes\(store, place: place\?\.wrappedValue\) else \{ return \}\n/],
+])('the request over the field, on the iPhone: %s', (_, file, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
 // What a tap on ✕ does is the Core's (PutAwayTests.swift). Android's is run (Replies.test.ts).
 it.each([
   ['the lines over the field are the ones it says are left', /let lines = away\.left\(of: store\.replyAttempts\([^\n]*\) \+ \[over\]\.compactMap \{ \$0 \}\)\n[^]*?ForEach\(lines\) \{ reply in\n/],
