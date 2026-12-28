@@ -15,6 +15,9 @@ export interface InviteLine {
  */
 export const refused = (e: unknown): boolean => e instanceof Error && 'offline' in e && e.offline === false && !('code' in e && e.code === 'failed')
 
+/** No answer came, so a read can go again by itself, as on the page (read-again.ts). Not after a server that failed: it did answer. */
+export const unanswered = (e: unknown): boolean => e instanceof Error && 'offline' in e && e.offline === true
+
 /** Which refusal of the server's it is, by its code: its words change with the language. */
 export const refusedAs = (e: unknown, code: string): boolean => refused(e) && e instanceof Error && 'code' in e && e.code === code
 

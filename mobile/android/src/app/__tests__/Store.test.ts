@@ -3550,6 +3550,7 @@ describe('what the routine on screen can look up', () => {
   beforeEach(async () => {
     answer = () => ({ kinds: ['wiki'] })
     server.methods = [...server.methods!, 'routineSources']
+    server.snapshot = { ...server.snapshot, routines: [{ id: 'weekly', agentId: 'a', conversationId: 'c', scope: 'channel' }] }
     const others = line.call
     line.call = (method, params) => {
       const other = others(method, params)
@@ -3604,6 +3605,40 @@ describe('what the routine on screen can look up', () => {
     await news({ type: 'conversation', conversation: { ...c, members: ['a', 'other'] } })
     expect([shelf.sources, shelf.failed]).toEqual([null, false])
     expect(sources()).toHaveLength(2)
+  })
+
+  test('one the network loses goes again while its screen is open, and no more after', async () => {
+    vi.useFakeTimers()
+    try {
+      answer = () => { throw new Error('lost') }
+      await news({ type: 'docs' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect([shelf.sources?.kinds, shelf.failed, sources().length]).toEqual([['wiki'], false, 2])
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sources()).toHaveLength(3)
+      hide()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect([sources().length, shelf.failed]).toEqual([3, false])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('a refusal of the server is said at once', async () => {
+    answer = () => { throw new Refused('no') }
+    await news({ type: 'docs' })
+    await settled()
+    expect([shelf.failed, sources().length]).toEqual([true, 2])
+  })
+
+  test('with no line, a read lost is no failure', async () => {
+    let lose: (e: Error) => void = () => {}
+    answer = () => new Promise<Json>((_, reject) => { lose = reject })
+    await news({ type: 'people', people: [] })
+    await line.hear({ kind: 'down' })
+    lose(new Error('lost'))
+    await settled()
+    expect([store.phase, shelf.sources, shelf.failed]).toEqual(['offline', null, false])
   })
 
   test('goes when this phone is signed out, and an answer still on its way brings nothing', async () => {

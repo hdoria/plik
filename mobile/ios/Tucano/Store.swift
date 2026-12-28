@@ -678,6 +678,7 @@ final class Store: PreferenceKeeper {
 
     /// It says what a routine can look up. An older server lists nothing, and refuses to say.
     var servesSources: Bool { onPostgres && serves("routineSources") }
+    var isLive: Bool { phase == .live }
 
     /// Written by this phone's person.
     func isMine(_ a: Author) -> Bool {
@@ -1220,6 +1221,12 @@ final class Store: PreferenceKeeper {
         sources.add(shelf)
         if phase == .live { Task { await shelf.load() } }
         return shelf
+    }
+
+    /// Its screen closed.
+    func hides(_ shelf: SourcesShelf) {
+        sources.remove(shelf)
+        shelf.stop()
     }
 
     func isDeciding(_ reply: AgentReply) -> Bool { deciding.has(reply.proposal?.id ?? "") }

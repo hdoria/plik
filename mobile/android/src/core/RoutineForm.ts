@@ -20,6 +20,13 @@ export const newRoutine: Readonly<RoutineFields> = {
   enabled: true, once: false, time: 9 * 60, days: new Set([1, 2, 3, 4, 5]),
 }
 
+/** What is picked in the form, of all that the routine's sources depend on: who does it, and where it posts. */
+export interface RoutineChoice {
+  readonly agentId: string
+  /** Null: a direct conversation that isn't the saved one, known only when it is saved. */
+  readonly conversationId: string | null
+}
+
 type IsChannel = (conversationId: string) => boolean
 
 /**
@@ -77,6 +84,10 @@ export class RoutineForm {
     if (f.place !== 'dm') return f.place
     const r = this.existing
     return r !== null && r.agentId === f.agentId && !isChannel(r.conversationId) ? r.conversationId : null
+  }
+
+  chosen(f: RoutineFields, isChannel: IsChannel): RoutineChoice {
+    return { agentId: f.agentId, conversationId: this.conversation(f, isChannel) }
   }
 
   /**
