@@ -26,13 +26,16 @@ import type {
   Question,
   Refused,
   RefusedFor,
+  StoreRequest,
 } from "../../runner/wire.ts";
 
 // How a job went, as its link said and checked against what was asked.
 export interface Done {
+  // Whether one of the copies to erase was there.
+  erased?: boolean;
   file?: Uint8Array;
-  // The copy that was made of a desktop's files.
-  kept?: Copy;
+  // The copy of a desktop's files that was made, or that there is.
+  kept?: Copy | undefined;
   // A line to something in the box. Whoever asked ends it, and it is cut with
   // the environment. It closes without an error.
   live?: Duplex;
@@ -70,12 +73,47 @@ const ENDED: ReadonlySet<JobProblem> = new Set<JobProblem>([
   "timeout",
 ]);
 
-// A line that couldn't be had changes nothing in the environment, unless it is
-// because there is none.
+// A line that couldn't be had, or files that couldn't be kept, change nothing in
+// the environment, unless it is because there is none.
 const NONE_LEFT: ReadonlySet<JobProblem> = new Set<JobProblem>([
   "away",
   "not-open",
 ]);
+
+// What a link said of a job, before anything of it is believed.
+type Answer =
+  | { file: Uint8Array }
+  | { erased?: unknown; kept?: unknown; ran?: unknown; refused?: unknown };
+
+// Undefined: not an answer to that.
+const doneOf = (job: Job, answer: Answer): Done | undefined => {
+  if (job.op === "get") {
+    return "file" in answer && answer.file.length <= job.most
+      ? { file: answer.file }
+      : undefined;
+  }
+  // The line itself is the only yes to one.
+  if (job.op === "attach" || "file" in answer) {
+    return undefined;
+  }
+  if (job.op === "run") {
+    const ran = ranOf(answer.ran, job.output);
+    return ran && { ran, refused: refusedOf(answer.refused) };
+  }
+  if (job.op === "erase") {
+    return { erased: answer.erased === true };
+  }
+  const kept = copyOf(answer.kept);
+  if (job.op === "save") {
+    return kept?.id === job.mark.id ? { kept } : undefined;
+  }
+  if (job.op === "find") {
+    return kept === undefined && answer.kept !== undefined
+      ? undefined
+      : { kept };
+  }
+  return {};
+};
 
 // Lost its line for less than this, a link is still the one a key opens for.
 const GAP_MS = 10_000;
@@ -115,6 +153,11 @@ export class RunnerLine {
 
   get connected(): boolean {
     return this.link !== undefined;
+  }
+
+  // Whether the files of the desktops there can be kept.
+  get keeps(): boolean {
+    return this.boxes.some((box) => box.keeps === true);
   }
 
   is(link: string): boolean {
@@ -214,10 +257,11 @@ export class RunnerLine {
 
   // These went out and did not arrive. Nobody knows whether they were done, so
   // they are never sent again and their environments end. One that asked for a
-  // line did nothing there, whether it came or not.
+  // line did nothing there, whether it came or not, and one of no environment may
+  // be asked again.
   undelivered(jobs: readonly Job[]): void {
     for (const { env, id, op } of jobs) {
-      if (op === "attach") {
+      if (op === "attach" || env === undefined) {
         this.failed(id, "broken");
       } else {
         this.close(env);
@@ -244,7 +288,7 @@ export class RunnerLine {
   // That line, once. False: nobody waits for it any more.
   joined(link: string, id: string, live: Duplex): boolean {
     const asked = this.expects(link, id) ? this.asked.get(id) : undefined;
-    const held = asked && this.held.get(asked.job.env);
+    const held = this.held.get(asked?.job.env ?? "");
     if (asked === undefined || held === undefined) {
       return false;
     }
@@ -280,46 +324,17 @@ export class RunnerLine {
     return this.is(link) ? this.held.get(env)?.reach : undefined;
   }
 
-  answered(
-    id: string,
-    answer:
-      | { file: Uint8Array }
-      | { kept?: unknown; ran?: unknown; refused?: unknown }
-  ): void {
+  answered(id: string, answer: Answer): void {
     const asked = this.asked.get(id);
     if (asked === undefined) {
       return;
     }
-    const { job } = asked;
-    if (job.op === "get") {
-      const file = "file" in answer ? answer.file : undefined;
-      if (file === undefined || file.length > job.most) {
-        this.failed(id, "broken");
-        return;
-      }
-      asked.resolve({ file });
-    } else if (job.op === "run") {
-      const ran = "ran" in answer ? ranOf(answer.ran, job.output) : undefined;
-      if (ran === undefined) {
-        this.failed(id, "broken");
-        return;
-      }
-      const refused = "refused" in answer ? refusedOf(answer.refused) : [];
-      asked.resolve({ ran, refused });
-    } else if (job.op === "save") {
-      const kept = "kept" in answer ? copyOf(answer.kept) : undefined;
-      if (kept?.id !== job.mark.id) {
-        this.failed(id, "broken");
-        return;
-      }
-      asked.resolve({ kept });
-    } else if (job.op === "attach") {
-      // The line is the only yes to that.
+    const done = doneOf(asked.job, answer);
+    if (done === undefined) {
       this.failed(id, "broken");
       return;
-    } else {
-      asked.resolve({});
     }
+    asked.resolve(done);
     this.forget(id);
   }
 
@@ -331,12 +346,12 @@ export class RunnerLine {
     }
     this.forget(id);
     asked.reject(new JobError(code, kept));
-    const { op } = asked.job;
-    const ended = op === "attach" ? NONE_LEFT : ENDED;
+    const { env, op } = asked.job;
+    const ended = op === "attach" || op === "save" ? NONE_LEFT : ENDED;
     // A desktop that couldn't be passed on may show what the one before left.
     const isLost = op === "pass" && code !== "invalid";
-    if (op === "open" || isLost || ended.has(code)) {
-      this.close(asked.job.env);
+    if (env !== undefined && (op === "open" || isLost || ended.has(code))) {
+      this.close(env);
     }
   }
 
@@ -369,15 +384,30 @@ export class RunnerLine {
     } else if (request.op === "attach" && this.linesOf(env) >= LIVE.lines) {
       throw new JobError("crowded");
     }
-    const job: Job = { ...request, id: randomUUID(), kind };
+    return await this.answerTo({ ...request, id: randomUUID(), kind }, o);
+  }
+
+  // Of the desktops' files that are kept there, whatever is open.
+  async askStore(request: StoreRequest, ms: number): Promise<Done> {
+    if (!this.connected) {
+      throw new JobError("away");
+    }
+    const id = randomUUID();
+    return await this.answerTo({ ...request, id, kind: "desk" }, { ms });
+  }
+
+  private async answerTo(
+    job: Job,
+    { data, ms }: { data?: Uint8Array; ms: number }
+  ): Promise<Done> {
     // oxlint-disable-next-line promise/avoid-new -- answered by another request
     return await new Promise<Done>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.failed(job.id, "timeout");
-      }, o.ms);
+      }, ms);
       this.asked.set(job.id, {
         answering: false,
-        data: o.data,
+        data,
         job,
         reject,
         resolve,

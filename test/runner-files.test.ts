@@ -230,6 +230,26 @@ describe.skipIf(process.platform === "win32")("kept files", () => {
       expect(give).not.toHaveBeenCalled();
     });
 
+    it("are erased when they are the copy meant, and stay when they aren't", async () => {
+      await expect(store.erase(OWNER, ["copy-1"])).resolves.toBeFalsy();
+      const kept = await store.save(OWNER, mark(2), fills("mine"));
+      const other = { ...OWNER, agent: "agent-2" };
+      await store.save(other, mark(1), fills("theirs"));
+      await expect(store.erase(OWNER, ["copy-1"])).resolves.toBeFalsy();
+      await expect(store.find(OWNER)).resolves.toStrictEqual(kept);
+      const both = ["copy-1", "copy-2"];
+      await expect(store.erase(OWNER, both)).resolves.toBeTruthy();
+      await expect(store.find(OWNER)).resolves.toBeUndefined();
+      await expect(given(store, other)).resolves.toBe("theirs");
+    });
+
+    it("are erased too when nothing says which copy they are", async () => {
+      await store.save(OWNER, mark(1), fills("mine"));
+      writeFileSync(only(), "nothing it would write");
+      await expect(store.erase(OWNER, ["copy-9"])).resolves.toBeTruthy();
+      expect(readdirSync(folder)).toStrictEqual([]);
+    });
+
     it("outlive a start, whatever their agent is called", async () => {
       const owner = { ...OWNER, agent: "new" };
       const kept = await store.save(owner, mark(1), fills("mine"));
@@ -478,22 +498,25 @@ describe.skipIf(process.platform === "win32")("kept files", () => {
       expect(readdirSync(folder)).toHaveLength(1);
     });
 
-    it("leave the desktop as it is when they can't be kept now", async () => {
-      const line = await start();
-      await used(line, "one", {}, "first");
-      await save(line, "one", 1);
-      desk.unkept = "too-big";
-      const one = await failure(save(line, "one", 3));
-      expect(one.code).toBe("too-big");
-      expect(line.holds("one")).toBeTruthy();
-      await expect(store.find(OWNER)).resolves.toMatchObject(mark(1));
-      desk.unkept = undefined;
-      desk.desktop = "second";
-      line.close("one");
-      await closed();
-      // As the copy that came with the one that failed.
-      await expect(store.find(OWNER)).resolves.toMatchObject(mark(4));
-    });
+    it.each(["too-big", "timeout", "broken"] as const)(
+      "leave the desktop as it is when they can't be kept now: %s",
+      async (why) => {
+        const line = await start();
+        await used(line, "one", {}, "first");
+        await save(line, "one", 1);
+        desk.unkept = why;
+        const one = await failure(save(line, "one", 3));
+        expect(one.code).toBe(why);
+        expect(line.holds("one")).toBeTruthy();
+        await expect(store.find(OWNER)).resolves.toMatchObject(mark(1));
+        desk.unkept = undefined;
+        desk.desktop = "second";
+        line.close("one");
+        await closed();
+        // As the copy that came with the one that failed.
+        await expect(store.find(OWNER)).resolves.toMatchObject(mark(4));
+      }
+    );
 
     it.each([
       ["the link, as it closes", false, mark(4)],
@@ -547,6 +570,52 @@ describe.skipIf(process.platform === "win32")("kept files", () => {
       go();
       await Promise.all([saving, passing]);
       expect(desk.passes).toHaveLength(2);
+    });
+
+    it("are found with no desktop open", async () => {
+      const line = await start();
+      const finds = async (): Promise<Done> =>
+        await line.askStore({ ...OWNER, op: "find" }, LIFE);
+      await expect(finds()).resolves.toStrictEqual({ kept: undefined });
+      const kept = await store.save(OWNER, mark(3), fills("first"));
+      await expect(finds()).resolves.toStrictEqual({ kept });
+      writeFileSync(only(), "nothing it would write");
+      await expect(failure(finds())).resolves.toMatchObject({
+        code: "spoiled",
+      });
+      expect(line.free("desk")).toBe(1);
+      runners.drop("runner");
+      await expect(failure(finds())).resolves.toMatchObject({ code: "away" });
+    });
+
+    it("are erased once the desktop that had them has kept them", async () => {
+      const line = await start();
+      await used(line, "one", { spare: mark(5) }, "first");
+      const go = keepsWait();
+      line.close("one");
+      const erases = line.askStore(
+        { ...OWNER, ids: ["copy-5"], op: "erase" },
+        LIFE
+      );
+      await pause(200);
+      go();
+      await expect(erases).resolves.toStrictEqual({ erased: true });
+      await expect(store.find(OWNER)).resolves.toBeUndefined();
+      // And they are free for the next one.
+      await open(line, "two", {});
+      expect(desk.desktop).toBe("");
+    });
+
+    it("aren't erased under a desktop that is open", async () => {
+      const line = await start(store, 300);
+      await used(line, "one", {}, "first");
+      await save(line, "one", 1);
+      const one = await failure(
+        line.askStore({ ...OWNER, ids: ["copy-1"], op: "erase" }, LIFE)
+      );
+      expect(one.code).toBe("taken");
+      expect(line.holds("one")).toBeTruthy();
+      await expect(given(store)).resolves.toBe("first");
     });
 
     it("are nothing to a box that was opened without any", async () => {
@@ -615,9 +684,11 @@ describe("what is asked of kept files", () => {
     op: "save",
     spare: mark(2),
   };
+  const finding = { ...OWNER, id: "job", kind: "desk", op: "find" };
+  const erasing = { ...finding, ids: ["copy-1"], op: "erase" };
 
   it("is read as it was said", () => {
-    const jobs = [opening, { ...opening, files }, saving];
+    const jobs = [opening, { ...opening, files }, saving, finding, erasing];
     expect(jobs.flatMap((job) => read(job))).toStrictEqual(jobs);
   });
 
@@ -632,6 +703,10 @@ describe("what is asked of kept files", () => {
     { ...saving, kind: "code" },
     { ...saving, spare: mark(1, "other") },
     { ...saving, mark: undefined },
+    { ...finding, kind: "code" },
+    { ...finding, agent: "../agent" },
+    { ...erasing, ids: "copy-1" },
+    { ...erasing, ids: [1] },
   ])("is left out when it is anything else: %j", (job) => {
     expect(read(job)).toStrictEqual([]);
   });

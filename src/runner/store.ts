@@ -205,6 +205,28 @@ export class Store {
     }
   }
 
+  // Whether one of these was there. Any other stays, but for one that doesn't say
+  // which it is: it opens nothing, and nobody could ask for it by its id.
+  async erase(owner: Owner, ids: readonly string[]): Promise<boolean> {
+    try {
+      const kept = await this.find(owner);
+      if (kept === undefined || !ids.includes(kept.id)) {
+        return false;
+      }
+    } catch (error) {
+      if (!(error instanceof JobError) || error.code !== "spoiled") {
+        throw error;
+      }
+    }
+    try {
+      await rm(path.join(this.folder, nameOf(owner)));
+      await this.settled();
+      return true;
+    } catch (error) {
+      throw problemOf(error);
+    }
+  }
+
   // Gives the package that was kept, once all of it was read and found to be it.
   async take(
     owner: Owner,

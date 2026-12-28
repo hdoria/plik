@@ -115,12 +115,20 @@ export interface SaveRequest {
   spare: Mark;
 }
 
+// Of what is kept there, and of no environment. find: which copy there is.
+// erase: that copy, if it is one of these, so one that nobody asked to erase
+// stays.
+export type StoreRequest = Owner & { env?: undefined } & (
+    | { op: "erase"; ids: string[] }
+    | { op: "find" }
+  );
+
 type OpenRequest = Extract<BoxRequest, { op: "open" }> & { files?: Files };
 export type JobRequest =
   | Exclude<BoxRequest, OwnRequest | { op: "open" }>
   | OpenRequest
   | SaveRequest;
-export type Job = JobRequest & { id: string; kind: BoxKind };
+export type Job = (JobRequest | StoreRequest) & { id: string; kind: BoxKind };
 
 // hold: every environment that should still be open. The link ends any other,
 // so an order that got lost is made good by the next one.
@@ -300,15 +308,30 @@ const saveOf = (v: Record<string, unknown>): SaveRequest | undefined => {
     : undefined;
 };
 
+const storeOf = (v: Record<string, unknown>): StoreRequest | undefined => {
+  const { agent, installation, op } = v;
+  if (!isWireId(agent) || !isWireId(installation)) {
+    return undefined;
+  }
+  if (op === "find") {
+    return { agent, installation, op };
+  }
+  const ids = op === "erase" ? listOf(v.ids, wireId) : undefined;
+  return ids && { agent, ids, installation, op: "erase" };
+};
+
 // Undefined: not something a link is asked of that kind of box. Only a desktop
 // has files to keep.
-export function jobRequest(v: unknown, kind: BoxKind): JobRequest | undefined {
+export function jobRequest(
+  v: unknown,
+  kind: BoxKind
+): JobRequest | StoreRequest | undefined {
   if (!isRecord(v)) {
     return undefined;
   }
   const request = boxRequest(v);
   if (request === undefined) {
-    return kind === "desk" ? saveOf(v) : undefined;
+    return kind === "desk" ? (saveOf(v) ?? storeOf(v)) : undefined;
   }
   if (isOwn(request)) {
     return undefined;
