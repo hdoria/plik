@@ -301,7 +301,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
       await shareAdministration(c)
       const person = (await presentPerson(c, member))!
       const db = drizzleOn(c)
-      await addWikiNote(db, person, { text: 'Nota provisória.' }, 4)
+      await addWikiNote(c, person, { text: 'Nota provisória.' }, 4)
       await addWikiFile(db, person, { name: 'Exemplo.txt', data: Buffer.from('Texto'), text: 'Texto' }, 5)
       throw new Error('cancel this write')
     })).rejects.toThrow('cancel this write')

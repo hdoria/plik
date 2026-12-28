@@ -12,10 +12,12 @@ export function serveWikiMessages(pages: Pick<PostgresChatPages, 'register' | 't
   pages.register('wikiKeepMessage', async ({ person, params, now }) => {
     const wrong = paramsError('wikiKeepMessage', params) ?? limitError('wikiKeepMessage', params)
     if (wrong) throw new Refusal(wrong)
-    const { messageId } = params as Params<'wikiKeepMessage'>
-    const changes = await store.keepMessage(person.id, messageId, now)
-    pages.tell({ type: 'wiki' })
-    return changes
+    const { clientId, messageId } = params as Params<'wikiKeepMessage'>
+    if (await store.keepMessage(person.id, messageId, now, clientId)) {
+      pages.tell({ type: 'wiki' })
+    }
+    // The answer counts change packages. Saving a source alone produces none.
+    return 0
   })
   return store
 }

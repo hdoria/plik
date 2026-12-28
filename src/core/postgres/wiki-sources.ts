@@ -13,6 +13,7 @@ import { adminError, isAdmin } from '../policy-people'
 import { blockedRefusal, destinationRules, tellBlocked } from './destinations'
 import { bodyOf, cleanFileName, decodeUpload, DOC_LIMITS, fileKind, refuseIfStopped, TEXTUAL } from './documents-rules'
 import type { Extract } from './documents-rules'
+import { drizzleOn } from './drizzle'
 import type { Tx } from './drizzle'
 import { alreadyMade, askedBy, madeBefore, recordMade } from './made-once'
 import type { Asked } from './made-once'
@@ -122,13 +123,6 @@ export async function lockWiki(db: Tx): Promise<void> {
   await db.execute(sql`SELECT pg_advisory_xact_lock(${WIKI_LOCK})`)
 }
 
-// The caller has checked the person and audience under the administration and chat locks.
-export async function addWikiNote(db: Tx, person: Person, input: Params<'wikiAddNote'>, now: number): Promise<WikiSource> {
-  const note = wikiNote(input)
-  await lockWiki(db)
-  return insertSource(db, person, note, now)
-}
-
 async function sourceNow(db: Tx, which: SQL | undefined): Promise<WikiSource | undefined> {
   const [found] = await db.select({ ...META, changes: db.$count(wikiChanges, eq(wikiChanges.sourceId, sources.id)) }).from(sources).where(which)
   if (!found) return undefined
@@ -195,6 +189,16 @@ async function keepSource(c: PoolClient, db: Tx, person: Person, source: Contrib
     await recordMade(c, asked.request, [value.id])
   }
   return { changed: true, value }
+}
+
+// The caller has checked the person and audience under the administration and chat locks. True: a new
+// note. False: the one that the same request saved before.
+export async function addWikiNote(c: PoolClient, person: Person, input: Params<'wikiAddNote'>, now: number, asked?: Asked): Promise<boolean> {
+  const note = wikiNote(input)
+  const db = drizzleOn(c)
+  await lockWiki(db)
+  const { changed } = await keepSource(c, db, person, note, now, asked)
+  return changed
 }
 
 export async function wikiInstructionsFor(db: Tx): Promise<string> {

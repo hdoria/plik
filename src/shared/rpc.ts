@@ -450,7 +450,8 @@ export interface Api {
   wikiSources(): WikiSource[]
   wikiSource(p: { id: string }): (WikiSource & { text: string }) | null
   wikiRemoveSource(p: { id: string }): void // admins: a source gone for good (its text and file; the pages stay)
-  wikiKeepMessage(p: { messageId: string }): Promise<number> // how many changes it made; throws when no model is ready
+  // How many changes it made; throws when no model is ready. clientId: as in wikiAddNote, on PostgreSQL.
+  wikiKeepMessage(p: { messageId: string; clientId?: string }): Promise<number>
   wikiRedoChange(p: { id: string }): Promise<number> // a conflict, made again on the newer page
   // Sources brought on purpose: the text is taken now, the curator reads it next (status on the source).
   // clientId: on PostgreSQL, the page's own id for this one, as in sendMessage. Asked again with the same id and the same
