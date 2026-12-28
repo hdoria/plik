@@ -52,7 +52,7 @@ beforeEach(() => {
   phone.shown = true
   phone.store = {
     get agents() { return team }, get team() { return team }, agent: (id: string) => team.find((a) => a.id === id) ?? null,
-    agentsOff: null, offers: () => offer, serves: () => true, exportsAgents: false, isAdmin: false,
+    agentsOff: null, offers: () => offer, releases: () => false, serves: () => true, exportsAgents: false, isAdmin: false,
     messages: new Map(), connectors: [], routines: [], computers: { read: () => {}, standing: () => null },
   }
 })
@@ -120,7 +120,7 @@ describe('an agent in test, on its page', () => {
 
   describe.each([
     ['by a tap on its card, in a search or on a link', () => {}],
-    ['by saving a new one, which gets to the phone after its page opened', () => { team = []; stays(); team = [agent({ testing: true })] }],
+    ['by making it, when it gets to the phone after its page opened', () => { team = []; stays(); team = [agent({ testing: true })] }],
     ['by bringing it back from the archive', () => { team = [agent({ testing: true, archived: true })]; stays(); team = [agent({ testing: true })] }],
     ['by letting the person manage agents', () => { manages = false; stays(); manages = true }],
     ['by closing the screen that was over the page', () => { stays(); phone.shown = false; stays(); phone.shown = true }],

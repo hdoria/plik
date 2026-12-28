@@ -70,20 +70,19 @@ private struct AgentInTest: View {
     }
 }
 
-/// On its page, which opens under the finger: the second tap of a double tap on its card, or on the button that made it,
-/// releases nobody. Only since when it is there counts, not where: scrolling moves it too.
+/// On its page, which opens under the finger: the second tap of a double tap on its card releases nobody. Only since when
+/// it is there counts, not where: scrolling moves it too.
 struct AgentInTestOnPage: View {
     let agent: Agent
     @Environment(Store.self) private var store
     @Environment(\.tabShown) private var tabShown // the tabs behind this one stay on screen, unseen (Root.swift)
     @State private var standing = Standing()
-    @State private var shown = false // not under another screen
+    @State private var shows = 0 // each time it is back from under another screen is one more
 
     var body: some View {
         AgentInTest(agent: agent) { standing.takes(store) }
-            .stands($standing, among: "\(shown && tabShown) \(store.releases(agent))")
-            .onAppear { shown = true }
-            .onDisappear { shown = false }
+            .stands($standing, among: "\(shows) \(tabShown) \(store.releases(agent))")
+            .onAppear { shows += 1 }
     }
 }
 

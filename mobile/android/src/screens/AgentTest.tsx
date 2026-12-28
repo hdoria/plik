@@ -71,8 +71,8 @@ function AgentInTest({ agent, takes }: { agent: Agent; takes: () => boolean }) {
 }
 
 /**
- * On its page, which opens under the finger: the second tap of a double tap on its card, or on the button that made it,
- * releases nobody. Only since when it is there counts, not where: scrolling moves it too.
+ * On its page, which opens under the finger: the second tap of a double tap on its card releases nobody. Only since when
+ * it is there counts, not where: scrolling moves it too.
  */
 export function AgentInTestOnPage({ agent }: { agent: Agent }) {
   const store = useStore();
