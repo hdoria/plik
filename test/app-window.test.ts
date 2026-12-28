@@ -38,6 +38,8 @@ const fake = vi.hoisted(() => ({
   updated: (_state: unknown): void => undefined,
   // Whether the window closed since the server last got the camera.
   closedSince: false,
+  // Whether a question is over the window.
+  covered: false,
   said: [] as string[],
   switches: [] as string[],
 }));
@@ -84,6 +86,7 @@ const { anything, telling } = vi.hoisted(() => ({
 }));
 
 const app = telling();
+const updater = telling();
 const page = telling();
 const windows: (ReturnType<typeof telling> & { webContents: object })[] = [];
 vi.mock(import("electron"), () => {
@@ -117,6 +120,7 @@ vi.mock(import("electron"), () => {
         ...telling(),
         getNormalBounds: () => ({}),
         isDestroyed: () => false,
+        isEnabled: () => !fake.covered,
         isMaximized: () => false,
         loadURL: async () => {
           await Promise.resolve();
@@ -135,6 +139,7 @@ vi.mock(import("electron"), () => {
     Notification: { isSupported: () => false },
     Tray: rest,
     app,
+    autoUpdater: updater,
     clipboard: rest,
     contextBridge: {
       exposeInMainWorld: (name: string, given: object) => {
@@ -193,6 +198,7 @@ vi.mock(import("../src/main/servers"), () => {
           return "cancelled";
         },
         place: vi.fn<() => void>(),
+        quit: () => fake.said.push("quitting"),
         restore: vi.fn<() => void>(),
         serverOf: (_page: unknown, url: string) =>
           url === "https://ana.example.com/" ? "ana" : undefined,
@@ -420,6 +426,28 @@ describe("a newer version of the app", () => {
     await answers(LATER);
   });
 
+  it.each([
+    ["darwin", 0],
+    ["linux", 1],
+    ["win32", 1],
+  ])(
+    "on %s, with a question about a server over the window, asks %i times",
+    async (value, times) => {
+      const { platform } = process;
+      Object.defineProperty(process, "platform", { value });
+      fake.covered = true;
+      asks(ownPage());
+      fake.covered = false;
+      Object.defineProperty(process, "platform", { value: platform });
+      expect(fake.asked).toHaveLength(times);
+      await answers(LATER);
+      // Not taken as asked, either: it comes when wanted again.
+      asks(ownPage());
+      expect(fake.asked).toHaveLength(times + 1);
+      await answers(LATER);
+    }
+  );
+
   it("asks again after the window closed under the question, which nobody then answers", async () => {
     asks(ownPage());
     expect(fake.asked).toHaveLength(1);
@@ -431,6 +459,14 @@ describe("a newer version of the app", () => {
     expect(fake.asked).toHaveLength(2);
     await answers(RESTART);
     expect(fake.installed).toHaveBeenCalledOnce();
+  });
+
+  it("tells the servers that the app quits before its windows close for it", () => {
+    fake.said.length = 0;
+    updater.say("before-quit-for-update");
+    windows.at(-1)?.say("closed");
+    expect(fake.said).toStrictEqual(["quitting", "closed"]);
+    app.say("activate");
   });
 
   it("asks nothing before it is ready", () => {
