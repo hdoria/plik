@@ -125,6 +125,12 @@ async function written(
   }
 }
 
+// kept: the copy that stayed.
+export interface Erased {
+  erased: boolean;
+  kept?: Copy | undefined;
+}
+
 export class Store {
   private readonly folder: string;
   private readonly spare: number;
@@ -205,23 +211,29 @@ export class Store {
     }
   }
 
-  // Whether one of these was there. Any other stays, but for one that doesn't say
-  // which it is: it opens nothing, and nobody could ask for it by its id.
-  async erase(owner: Owner, ids: readonly string[]): Promise<boolean> {
+  // Any other than these stays, and is what it says is there. spoiled: also one
+  // that doesn't say which it is, which nobody could ask for by its id.
+  async erase(
+    owner: Owner,
+    { ids, spoiled }: { ids: readonly string[]; spoiled: boolean }
+  ): Promise<Erased> {
     try {
       const kept = await this.find(owner);
       if (kept === undefined || !ids.includes(kept.id)) {
-        return false;
+        return { erased: false, kept };
       }
     } catch (error) {
       if (!(error instanceof JobError) || error.code !== "spoiled") {
         throw error;
       }
+      if (!spoiled) {
+        return { erased: false };
+      }
     }
     try {
       await rm(path.join(this.folder, nameOf(owner)));
       await this.settled();
-      return true;
+      return { erased: true };
     } catch (error) {
       throw problemOf(error);
     }

@@ -117,9 +117,9 @@ export interface SaveRequest {
 
 // Of what is kept there, and of no environment. find: which copy there is.
 // erase: that copy, if it is one of these, so one that nobody asked to erase
-// stays.
+// stays. spoiled: also one that no longer says which it is.
 export type StoreRequest = Owner & { env?: undefined } & (
-    | { op: "erase"; ids: string[] }
+    | { op: "erase"; ids: string[]; spoiled: boolean }
     | { op: "find" }
   );
 
@@ -317,7 +317,9 @@ const storeOf = (v: Record<string, unknown>): StoreRequest | undefined => {
     return { agent, installation, op };
   }
   const ids = op === "erase" ? listOf(v.ids, wireId) : undefined;
-  return ids && { agent, ids, installation, op: "erase" };
+  return typeof v.spoiled === "boolean"
+    ? ids && { agent, ids, installation, op: "erase", spoiled: v.spoiled }
+    : undefined;
 };
 
 // Undefined: not something a link is asked of that kind of box. Only a desktop

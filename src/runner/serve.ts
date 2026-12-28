@@ -17,7 +17,7 @@ import type { Range } from "./out-protocol.ts";
 import type { AnyOut } from "./outs.ts";
 import { BOX_LIMITS } from "./protocol.ts";
 import type { BoxKind } from "./protocol.ts";
-import type { Store } from "./store.ts";
+import type { Erased, Store } from "./store.ts";
 import { WayOut } from "./way-out.ts";
 import { bareName, JobError, nextOf, verdictOf, WIRE } from "./wire.ts";
 import type {
@@ -297,7 +297,7 @@ class Link {
       return JSON.stringify({ kept, ok: true });
     }
     if (job.op === "erase") {
-      return JSON.stringify({ erased: await this.erase(job), ok: true });
+      return JSON.stringify({ ...(await this.erase(job)), ok: true });
     }
     const box = this.envs.get(job.env);
     if (box === undefined) {
@@ -451,7 +451,8 @@ class Link {
     id,
     ids,
     installation,
-  }: Job & { op: "erase" }): Promise<boolean> {
+    spoiled,
+  }: Job & { op: "erase" }): Promise<Erased> {
     const until = Date.now() + (this.o.times?.openMs ?? OPEN_MS);
     const files = { agent, installation, spare: { id, n: 1 } };
     const keeper = await this.claimed(
@@ -460,7 +461,7 @@ class Link {
       () => Date.now() >= until || this.o.signal.aborted
     );
     try {
-      return await keeper.erase(id, ids);
+      return await keeper.erase(id, { ids, spoiled });
     } finally {
       keeper.drop(id);
     }

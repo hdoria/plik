@@ -34,7 +34,7 @@ export interface Done {
   // Whether one of the copies to erase was there.
   erased?: boolean;
   file?: Uint8Array;
-  // The copy of a desktop's files that was made, or that there is.
+  // The copy of a desktop's files that was made, or that there is now.
   kept?: Copy | undefined;
   // A line to something in the box. Whoever asked ends it, and it is cut with
   // the environment. It closes without an error.
@@ -85,6 +85,9 @@ type Answer =
   | { file: Uint8Array }
   | { erased?: unknown; kept?: unknown; ran?: unknown; refused?: unknown };
 
+// A number so great leaves none for the copies after it (../desk-files.ts).
+const seen = (copy: Copy): Copy => ({ ...copy, n: Math.min(copy.n, 2 ** 52) });
+
 // Undefined: not an answer to that.
 const doneOf = (job: Job, answer: Answer): Done | undefined => {
   if (job.op === "get") {
@@ -100,17 +103,18 @@ const doneOf = (job: Job, answer: Answer): Done | undefined => {
     const ran = ranOf(answer.ran, job.output);
     return ran && { ran, refused: refusedOf(answer.refused) };
   }
-  if (job.op === "erase") {
-    return { erased: answer.erased === true };
-  }
   const kept = copyOf(answer.kept);
   if (job.op === "save") {
-    return kept?.id === job.mark.id ? { kept } : undefined;
+    const { id, n } = job.mark;
+    return kept?.id === id && kept.n === n ? { kept } : undefined;
   }
-  if (job.op === "find") {
+  if (job.op === "find" || job.op === "erase") {
     return kept === undefined && answer.kept !== undefined
       ? undefined
-      : { kept };
+      : {
+          ...(job.op === "erase" ? { erased: answer.erased === true } : {}),
+          kept: kept && seen(kept),
+        };
   }
   return {};
 };
@@ -345,7 +349,7 @@ export class RunnerLine {
       return;
     }
     this.forget(id);
-    asked.reject(new JobError(code, kept));
+    asked.reject(new JobError(code, kept && seen(kept)));
     const { env, op } = asked.job;
     const ended = op === "attach" || op === "save" ? NONE_LEFT : ENDED;
     // A desktop that couldn't be passed on may show what the one before left.
