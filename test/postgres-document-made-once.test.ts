@@ -213,6 +213,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       return await all;
     };
+    // Asked for once this many wait.
+    const after = async (before: number, ask: () => Promise<unknown>) => {
+      await waitFor(
+        "its place in the queue",
+        async () => (await waiting()) === before
+      );
+      return await refusal(ask());
+    };
     const failing = async (
       table: "document_folders" | "documents",
       work: () => Promise<void>
@@ -527,6 +535,36 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           NO_FOLDER,
           NO_FOLDER,
           NO_FOLDER,
+        ]);
+        await expect(count("documents")).resolves.toBe(1);
+      });
+
+      it("is refused when the person stops saving in the folder while the second one waits for its turn", async () => {
+        const place = await team("Contracts");
+        const servers = [serving(), serving()];
+        const file = { ...FILE, clientId: "one", folderId: place.id };
+        const answers = await held(
+          () => [
+            ...servers.map(
+              async (server, turn) =>
+                await after(
+                  turn * 2,
+                  async () => await server.call("docAdd", file)
+                )
+            ),
+            after(1, async () => {
+              await docs.saveFolder(owner, {
+                access: { ...noAccess(), everyone: "view" },
+                id: place.id,
+              });
+            }),
+          ],
+          3
+        );
+        expect(answers).toStrictEqual([
+          { message: "ok" },
+          { message: L("core.postgresTasks.notAllowed") },
+          { message: "ok" },
         ]);
         await expect(count("documents")).resolves.toBe(1);
       });
