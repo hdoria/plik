@@ -19,7 +19,7 @@ import { BASE_HEADERS, decodedPath, Doors, doorOf, PAGE_HEADERS, PERSON_KEY, sam
 import { openSite } from './open-site'
 import { askedMinutes, MAX_CODE_MINUTES, PairCodes } from './pair-codes'
 import { cookieFor, htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
-import { failureCode } from './failure-code'
+import { failureCode } from '../core/failure-code'
 import { changeFolderKey, folderSecret } from './folder-key'
 import type { FolderKeys } from './folder-key'
 import { heldKey } from './key-cookie'

@@ -8,12 +8,12 @@ import type { Duplex } from "node:stream";
 import type { Pool } from "pg";
 
 import type { Listening } from "../core/ai/call-time";
+import { failureCode } from "../core/failure-code";
 import { AgentVoice } from "../core/postgres/agent-voice";
 import type { AiServices } from "../core/postgres/ai-services";
 import type { Caller } from "../core/postgres/call-store";
 import type { PostgresCalls } from "../core/postgres/calls";
 import { asksWhy, CallDoor } from "./call-door";
-import { failureCode } from "./failure-code";
 import { MediaError } from "./media-error";
 import { serveCalls } from "./postgres-calls";
 import type { PostgresChatPages } from "./postgres-chat";
