@@ -116,3 +116,20 @@ test.each([
   expect(sent).toEqual([{ id: 'r', name: 'New issues', agentId: 'a', conversationId: 'c', prompt: 'Sum up', enabled: true, schedule: { days: [], time: '' }, trigger }])
   expect(done).toHaveBeenCalledTimes(1)
 })
+
+test('what it can look up goes by the agent and the place picked', () => {
+  const existing = Routine.decode({ id: 'r', name: 'Morning', agentId: 'a', conversationId: 'c', prompt: 'Sum up' })
+  phone.store.team = [{ id: 'a', name: 'Ana' }, { id: 'b', name: 'Bia' }]
+  phone.store.conversation = (id: string) => ({ isChannel: id === 'c' })
+  const screen = () => onScreen(h(RoutineEditor, { existing, onDismiss: done }))
+  const choice = (): unknown => (screen().find((p) => p.type === 'RoutineSources')!.props as unknown as { choice: unknown }).choice
+  const pick = (title: string, id: string): void => (screen().find((p) => p.type === 'FormPicker' && p.props.title === title)!.props as unknown as { onSelect: (id: string) => void }).onSelect(id)
+  expect(choice()).toEqual({ agentId: 'a', conversationId: 'c' })
+  pick('Onde posta', 'dm')
+  expect(choice()).toEqual({ agentId: 'a', conversationId: null })
+  pick('Onde posta', 'c')
+  expect(choice()).toEqual({ agentId: 'a', conversationId: 'c' })
+  // The other agent isn't in that channel: the place goes with it.
+  pick('Quem faz', 'b')
+  expect(choice()).toEqual({ agentId: 'b', conversationId: null })
+})

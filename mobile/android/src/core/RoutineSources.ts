@@ -1,5 +1,7 @@
+import { unanswered } from './InviteDesk'
 import { type Conversation, Decodable, type JSON, type Routine, keyed, listOf } from './Models'
 import { Reread } from './Reread'
+import type { RoutineChoice } from './RoutineForm'
 import type { Event } from './Wire'
 
 /** What a routine can look up by itself (src/shared/types.ts RoutineSources): kinds, never which page or folder. */
@@ -70,8 +72,16 @@ export function saySources({ kinds, services, review, changes }: RoutineSources,
 export interface SourcesServer {
   readonly routines: readonly Routine[]
   readonly servesSources: boolean
+  /** The line is open. When it opens again, the Store has every shelf on screen `load`. */
+  readonly isLive: boolean
   request(method: string, params?: Record<string, JSON>): Promise<JSON | null>
 }
+
+/** What to wait before a read that the network lost goes again: the page's (read-again.ts). After the last one, it failed. */
+const AGAIN_MS = [1000, 3000, 9000]
+
+/** What a routine's screen says of them. `unsaved`: the server answers only for the saved routine, and the form has another one now. */
+export type SourcesShown = { readonly kind: 'unsaved' | 'failed' | 'waiting' } | { readonly kind: 'sources'; readonly sources: RoutineSources }
 
 /**
  * What the routine on screen can look up: read when it opens, and again when the server says that something it depends
@@ -84,6 +94,8 @@ export class SourcesShelf {
   failed = false
   private reads = new Reread()
   private reading: Promise<void> = Promise.resolve()
+  /** Until a lost read goes again. */
+  private resting: ReturnType<typeof setTimeout> | undefined
   private version = 0
   private readonly listeners = new Set<() => void>()
 
@@ -111,17 +123,37 @@ export class SourcesShelf {
   /** The team's, and not one person's own: another one reviews it. */
   get shared(): boolean { return this.routine.isTeams }
 
-  /** Read from now on, without waiting for a read from before: it opened, the line came back, or someone tries again. */
+  /** What to say with this picked in the form, or null where there is nothing to pick. What was read stays, for when they go back to it. */
+  shown(choice: RoutineChoice | null): SourcesShown {
+    const { agentId, conversationId } = this.routine
+    if (choice !== null && (choice.agentId !== agentId || choice.conversationId !== conversationId)) return { kind: 'unsaved' }
+    if (this.failed) return { kind: 'failed' }
+    return this.sources !== null ? { kind: 'sources', sources: this.sources } : { kind: 'waiting' }
+  }
+
+  /**
+   * Read from now on, without waiting for a read from before: it opened, the line came back, or someone tries again. A
+   * failure goes at once: until this one fails too, it is loading.
+   */
   load(): Promise<void> {
-    this.reads = new Reread()
-    // No longer in this person's list: they may have lost it while the line was down.
-    if (!this.server.routines.some((r) => r.id === this.last.id)) this.show(null, false)
+    this.stop()
+    // They may have lost it while the line was down.
+    if (this.failed || !this.listed) this.show(null, false)
     return this.again()
+  }
+
+  /** In this person's list. */
+  private get listed(): boolean { return this.server.routines.some((r) => r.id === this.last.id) }
+
+  /** The screen closed: nothing more is asked, and an answer still on its way changes nothing. */
+  stop(): void {
+    this.reads = new Reread()
+    clearTimeout(this.resting)
   }
 
   /** This phone was signed out: nothing read stays, nor comes in with an answer still on its way. */
   forget(): void {
-    this.reads = new Reread()
+    this.stop()
     this.show(null, false)
   }
 
@@ -158,19 +190,38 @@ export class SourcesShelf {
   }
 
   private again(): Promise<void> {
-    if (this.server.servesSources && this.reads.ask()) this.reading = this.read()
+    if (this.server.servesSources && this.reads.ask()) {
+      clearTimeout(this.resting)
+      this.reading = this.read(0)
+    }
     return this.reading
   }
 
-  private async read(): Promise<void> {
+  /** `lost`: how many reads the network lost in a row before this one. */
+  private async read(lost: number): Promise<void> {
     const { reads } = this
     let found: RoutineSources | null = null
+    let silent = false
     try {
       found = RoutineSources.decode((await this.server.request('routineSources', { id: this.last.id })) ?? null)
-    } catch { /* Said by `failed`: a refusal and no answer look the same, as on the page. */ }
+    } catch (e) { silent = unanswered(e) }
     if (reads !== this.reads) return
     // News came meanwhile: this answer may be from before it.
     if (reads.ended().again) return this.again()
+    if (silent && this.goesAgain(lost)) return
     this.show(found, found === null)
+  }
+
+  /** After a read the network lost: whether another comes by itself. Meanwhile what was said stays, as on the page. */
+  private goesAgain(lost: number): boolean {
+    if (!this.server.isLive) return true
+    const wait = AGAIN_MS[lost]
+    if (wait === undefined || !this.listed) return false
+    this.resting = setTimeout(() => {
+      if (!this.server.isLive) return
+      if (!this.listed) this.show(null, true)
+      else if (this.reads.ask()) this.reading = this.read(lost + 1)
+    }, wait)
+    return true
   }
 }

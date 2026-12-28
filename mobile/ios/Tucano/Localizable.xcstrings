@@ -1511,6 +1511,7 @@
         }
       }
     },
+    "Salve para ver o que a rotina pode consultar com essa escolha.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Save to see what the routine can look up with this choice."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Salve para ver o que a rotina pode consultar com essa escolha."}}}},
     "Sozinha, ela pode consultar %@.": {
       "localizations": {
         "en": {
