@@ -15,14 +15,20 @@ const WORDS =
   "Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.";
 
 test("an ignored tap is said on the iPhone, and in the same words on Android", () => {
-  const [, takes = ""] = read("mobile/ios/Tucano/Standing.swift").split(
-    "func takes(_ store: Store) -> Bool {"
-  );
-  const lines = takes.split("\n").map((line) => line.trim());
-  expect(lines.slice(1, 4)).toStrictEqual([
+  const standing = read("mobile/ios/Tucano/Standing.swift");
+  const after = (start: string, lines: number): string[] =>
+    (standing.split(start)[1] ?? "")
+      .split("\n")
+      .slice(1, lines + 1)
+      .map((line) => line.trim());
+  expect(after("func takes(_ store: Store) -> Bool {", 3)).toStrictEqual([
     "if takes(at: ProcessInfo.processInfo.systemUptime) { return true }",
-    `store.tell(String(localized: "${WORDS}"), well: false, lost: true)`,
+    "store.tellIgnoredTap()",
     "return false",
+  ]);
+  // The lines of the replies that ended say it too, so the words are in one place.
+  expect(after("func tellIgnoredTap() {", 1)).toStrictEqual([
+    `tell(String(localized: "${WORDS}"), well: false, lost: true)`,
   ]);
   expect(read("mobile/android/src/ui/Standing.ts")).toContain(
     `store.tell(t('${WORDS}'), false, true)`

@@ -963,3 +963,12 @@ const THREADS: Record<string, [string, RegExp][]> = {
 describe.each(Object.entries(THREADS))('a thread without its first message, on the iPhone: %s', (_, reads) => {
   it.each(reads)('%s', (file, code) => expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code))
 })
+
+// What a tap on ✕ does is the Core's (PutAwayTests.swift). Android's is run (Replies.test.ts).
+it.each([
+  ['the lines over the field are the ones it says are left', /let lines = away\.left\(of: store\.replyAttempts\([^\n]*\) \+ \[over\]\.compactMap \{ \$0 \}\)\n[^]*?ForEach\(lines\) \{ reply in\n/],
+  ['it hears which ones are on screen', /\.onChange\(of: lines\.map\(\\\.id\), initial: true\) \{ _, ids in away\.seen\(ids, at: ProcessInfo\.processInfo\.systemUptime\) \}/],
+  ['only it puts one away, and a tap that did nothing is said', /Button \{ dismiss\(reply\) \} label: \{\s+Image\(systemName: "xmark"\)[^]*func dismiss\(_ reply: AgentReply\) \{\s+if !away\.put\(reply\.id, at: ProcessInfo\.processInfo\.systemUptime\) \{ store\.tellIgnoredTap\(\) \}\s+\}/],
+])('a reply that failed, on the iPhone: %s', (_, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano/Replies.swift'), 'utf8')).toMatch(code)
+})
