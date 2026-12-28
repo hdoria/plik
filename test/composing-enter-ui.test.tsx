@@ -297,13 +297,13 @@ const FIELDS: Record<string, Field> = {
   },
   "a link for the wiki": {
     at: 'input[aria-describedby="wiki-public-link-notice"]',
-    saves: ["wikiAddLink", { url: "caf" }],
+    saves: ["wikiAddLink", expect.objectContaining({ url: "caf" })],
     show: () => <WikiView />,
     state: { view: { kind: "wiki", tab: "sources" } },
   },
   "a note for the wiki": {
     at: 'input[placeholder^="Helen"]',
-    saves: ["wikiAddNote", { text: "caf" }],
+    saves: ["wikiAddNote", expect.objectContaining({ text: "caf" })],
     show: () => <WikiView />,
     state: { view: { kind: "wiki", tab: "sources" } },
   },

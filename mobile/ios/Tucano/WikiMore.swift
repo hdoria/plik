@@ -42,7 +42,7 @@ struct WikiAddSheet: View {
         busy = true
         defer { busy = false }
         do {
-            if kind == .note { try await store.request(.wikiAddNote(text, title: title)) } else { try await store.request(.wikiAddLink(text)) }
+            try await store.wikiSourceDesk.add(kind == .note ? .wikiAddNote(text, title: title) : .wikiAddLink(text))
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             store.problem = nil
             dismiss()

@@ -41,7 +41,7 @@ const PASSED_ON: Record<string, string[]> = {
     'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)', 'Store.swift: act(method)',
     'Store.swift: call(message)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: perform(call.method)',
     'Store.swift: request(call.method)', 'Store.swift: request(call.method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
-    'Store.swift: request(method)', 'WikiDesk.swift: request(call)',
+    'Store.swift: request(method)', 'WikiDesk.swift: request(call)', 'WikiSourceDesk.swift: request(call)',
   ],
   Android: [
     'Store.ts: act(method)', 'Store.ts: call(method)', 'Store.ts: call(method)', 'Store.ts: request(method)', 'Store.ts: request(method)',
@@ -785,6 +785,15 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['RoutineEditor.swift', /let sending = desk \?\? RoutineDesk\(store\)\n\s+desk = sending\n\s+try await sending\.save\(form, f, in: conversation, store\.routines\)\n/],
     ['RoutineEditor.swift', /^(?:(?!\.saveRoutine\()[\s\S])*$/],
     ['RoutineEditor.swift', /self\.error = desk\?\.saved != true \? error\.localizedDescription : String\(localized: "Rotina salva\. Falta ajustar o horário\./],
+  ],
+  // How each is sent again with its id is the Core's (WikiSourceDeskTests.swift); on Android the Store has these in Leaving.test.ts.
+  'a note, a link or a file for the wiki, sent again after a lost answer, goes through the same desk, emptied as the person leaves': [
+    ['Store.swift', /lazy var wikiSourceDesk = WikiSourceDesk\(self\)\n/],
+    ['Store.swift', /if phase == \.signedOut \{(?:(?!\n {12}\}\n)[\s\S])*\n {16}wikiSourceDesk\.left\(\)\n/],
+    ['WikiMore.swift', /try await store\.wikiSourceDesk\.add\(kind == \.note \? \.wikiAddNote\(text, title: title\) : \.wikiAddLink\(text\)\)\n/],
+    ['WikiScreens.swift', /try await store\.wikiSourceDesk\.add\(\.wikiAddFile\(url\.lastPathComponent, data\)\)\n/],
+    ['WikiMore.swift', /^(?:(?!request\(\.wikiAdd)[\s\S])*$/],
+    ['WikiScreens.swift', /^(?:(?!request\(\.wikiAdd)[\s\S])*$/],
   ],
   // Android's is drawn in Store.test.ts.
   'how the routines are by now is asked of a server that only says they changed, and is here already with one that sends each change': [

@@ -451,9 +451,12 @@ export interface Api {
   wikiKeepMessage(p: { messageId: string }): Promise<number> // how many changes it made; throws when no model is ready
   wikiRedoChange(p: { id: string }): Promise<number> // a conflict, made again on the newer page
   // Sources brought on purpose: the text is taken now, the curator reads it next (status on the source).
-  wikiAddFile(p: { name: string; data: string }): Promise<WikiSource> // data: base64
-  wikiAddLink(p: { url: string }): Promise<WikiSource>
-  wikiAddNote(p: { text: string; title?: string }): WikiSource
+  // clientId: on PostgreSQL, the page's own id for this one, as in sendMessage. Asked again with the same id and the same
+  // content, it answers with the source the first made, as it is now, and makes nothing (src/core/postgres/made-once.ts).
+  // Removed since, it is refused with the code 'not-found'.
+  wikiAddFile(p: { name: string; data: string; clientId?: string }): Promise<WikiSource> // data: base64
+  wikiAddLink(p: { url: string; clientId?: string }): Promise<WikiSource>
+  wikiAddNote(p: { text: string; title?: string; clientId?: string }): WikiSource
   wikiOpenOriginal(p: { id: string }): { name: string; data: string } | null // on a server: the file itself (base64), to download
   // Documentos: files in folders that say who sees them. Access is checked inside the core (core/docs.ts), per person.
   docs(): DocsTree // what I see: folders, documents (the trashed too), and what I may do in each folder

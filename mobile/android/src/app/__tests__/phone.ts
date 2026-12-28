@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 /**
  * What the app takes from the phone, in memory: its files, its storage and its notifications. One module stands for all
  * of the phone's packages, here and in the root's tests against a real server (test/helpers/phone-app.ts).
@@ -82,6 +84,8 @@ export const FileMode = { ReadOnly: 'r' }
 export const Paths = { cache: 'cache', document: 'doc' }
 
 export const randomUUID = (): string => crypto.randomUUID()
+export const CryptoDigestAlgorithm = { SHA256: 'sha256' }
+export const digestStringAsync = async (how: string, text: string): Promise<string> => createHash(how).update(text).digest('hex')
 
 export const getLocales = (): { languageCode: string; languageTag: string; decimalSeparator: string }[] => [
   { languageCode: 'pt', languageTag: 'pt-BR', decimalSeparator: ',' },

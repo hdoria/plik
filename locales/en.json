@@ -12439,6 +12439,7 @@
   "core.postgresWiki.linksBusy": "The link reader is busy. Try again in a moment.",
   "core.postgresWiki.pageUnreadable": "I couldn’t read that page. Check that the link is public and try again.",
   "core.postgresWiki.noSpace": "The wiki has no space for this source.",
+  "core.postgresWiki.sourceGone": "That source no longer exists.",
   "core.postgresWiki.tooManySources": "The wiki holds up to {max} sources.",
   "ui.docs.docActions.wikiSourceAdded": "Added {name} to the team wiki sources.",
   "ui.wiki.localReview": "The server checks links, missing pages, pages with no incoming links and long histories. No page goes to the AI service.",

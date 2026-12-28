@@ -1307,3 +1307,19 @@ describe('a reply in a thread whose first message went', () => {
     expect([asked('sendMessage'), reply()]).toEqual([[], []])
   })
 })
+
+test('a note for the wiki whose answer was lost goes again with its id, which leaves with the person', async () => {
+  const others = line.call
+  line.call = (name, params) => {
+    const answer = others(name, params)
+    if (name === 'wikiAddNote') throw new Error('no answer')
+    return answer
+  }
+  const send = () => expect(store.addWikiNote('Closed on Mondays', '')).rejects.toThrow()
+  await send()
+  await send()
+  store.phase = 'signedOut'
+  await send()
+  const [first, second, third] = asked('wikiAddNote').map(({ clientId }) => clientId)
+  expect([typeof first, second === first, third === first]).toEqual(['string', true, false])
+})

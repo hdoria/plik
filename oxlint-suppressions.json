@@ -12290,7 +12290,7 @@
       "count": 1
     },
     "require-await": {
-      "count": 3
+      "count": 2
     },
     "require-unicode-regexp": {
       "count": 5
@@ -12311,7 +12311,7 @@
       "count": 6
     },
     "typescript/return-await": {
-      "count": 5
+      "count": 3
     },
     "typescript/strict-boolean-expressions": {
       "count": 2
@@ -55841,7 +55841,7 @@
       "count": 3
     },
     "vitest/prefer-strict-equal": {
-      "count": 19
+      "count": 16
     },
     "vitest/prefer-to-be-falsy": {
       "count": 6
