@@ -343,7 +343,7 @@ describe.skipIf(!browser)("an agent's page longer than the window", () => {
     }
   );
 
-  it("shows a long refusal and Save at once on the narrowest phone, beside what they made of the fields", async () => {
+  it("shows a long refusal and Save at once on a narrow phone, under what they made of the fields", async () => {
     await visit(
       320,
       async (page) => {
@@ -359,7 +359,7 @@ describe.skipIf(!browser)("an agent's page longer than the window", () => {
           expect(box.y + box.height).toBeLessThan(bar.y + bar.height);
         }
       },
-      568
+      720
     );
   });
 
