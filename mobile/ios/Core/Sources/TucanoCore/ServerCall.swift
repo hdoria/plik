@@ -67,6 +67,8 @@ extension ServerCall {
         if let about { p["about"] = .string(about) }
         return ServerCall("setMyName", p)
     }
+    /// Something about this person, for the agents to remember.
+    public static func addMemory(_ text: String) -> Self { ServerCall("addMemory", ["scope": .string("me"), "text": .string(text)]) }
     public static let leave = ServerCall("leave")
     public static func removePerson(_ id: String) -> Self { ServerCall("removePerson", ["id": .string(id)]) }
     public static func answerQuestion(_ q: Question, _ text: String) -> Self { ServerCall("answerQuestion", ["id": .string(q.id), "text": .string(text)]) }
@@ -124,6 +126,7 @@ extension ServerCall {
     public static func wikiAddFile(_ name: String, _ data: Data) -> Self {
         ServerCall("wikiAddFile", ["name": .string(name), "data": .string(data.base64EncodedString())])
     }
+    public static func wikiKeepMessage(_ id: String) -> Self { ServerCall("wikiKeepMessage", ["messageId": .string(id)]) }
     public static let wikiSources = ServerCall("wikiSources")
     public static func wikiSource(_ id: String) -> Self { ServerCall("wikiSource", ["id": .string(id)]) }
     public static func wikiIngestAgain(_ id: String) -> Self { ServerCall("wikiIngestAgain", ["id": .string(id)]) }

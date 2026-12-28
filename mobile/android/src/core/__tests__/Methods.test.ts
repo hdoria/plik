@@ -754,13 +754,21 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['RoutineEditor.swift', /self\.error = desk\?\.saved != true \? error\.localizedDescription : String\(localized: "Rotina salva\. Falta ajustar o horário\./],
   ],
   // How each is sent again with its id is the Core's (WikiSourceDeskTests.swift); on Android the Store has these in Leaving.test.ts.
-  'a note, a link or a file for the wiki, sent again after a lost answer, goes through the same desk, emptied as the person leaves': [
+  'a note, a link, a file or a message for the wiki, sent again after a lost answer, goes through the same desk, emptied as the person leaves': [
     ['Store.swift', /lazy var wikiSourceDesk = WikiSourceDesk\(self\)\n/],
     ['Store.swift', /if phase == \.signedOut \{(?:(?!\n {12}\}\n)[\s\S])*\n {16}wikiSourceDesk\.left\(\)\n/],
     ['WikiMore.swift', /try await store\.wikiSourceDesk\.add\(kind == \.note \? \.wikiAddNote\(text, title: title\) : \.wikiAddLink\(text\)\)\n/],
     ['WikiScreens.swift', /try await store\.wikiSourceDesk\.add\(\.wikiAddFile\(url\.lastPathComponent, data\)\)\n/],
+    ['Store.swift', /try await keeping\.run\(m\.id\) \{\n[^\n]*\n {12}try await wikiSourceDesk\.keep\(m\.id, text: m\.text\)\n/],
     ['WikiMore.swift', /^(?:(?!request\(\.wikiAdd)[\s\S])*$/],
     ['WikiScreens.swift', /^(?:(?!request\(\.wikiAdd)[\s\S])*$/],
+  ],
+  // How it is sent again with its id is the Core's (OwnMemoryDeskTests.swift); on Android the Store has it in Leaving.test.ts.
+  'a memory written by hand, sent again after a lost answer, goes through the same desk, emptied as the person leaves': [
+    ['Store.swift', /lazy var memoryDesk = OwnMemoryDesk\(self\)\n/],
+    ['Store.swift', /if phase == \.signedOut \{(?:(?!\n {12}\}\n)[\s\S])*\n {16}memoryDesk\.left\(\)\n/],
+    // What was typed stays: the form closes only after the answer.
+    ['MemoryUsage.swift', /else \{ try await store\.memoryDesk\.add\(text\) \}\n[^\n]*\n {12}dismiss\(\)\n {8}\} catch \{ self\.error = error\.localizedDescription \}\n/],
   ],
   // Android's is drawn in Store.test.ts.
   'how the routines are by now is asked of a server that only says they changed, and is here already with one that sends each change': [

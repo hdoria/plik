@@ -91,6 +91,7 @@ struct ServerCallTests {
     @Test func whatTheWikiIsMadeFromAndItsReview() throws {
         try goes(.wikiAddNote("Closed on Mondays", title: ""), "wikiAddNote", #"{"text":"Closed on Mondays"}"#)
         try goes(.wikiAddNote("Closed on Mondays", title: "Hours"), "wikiAddNote", #"{"text":"Closed on Mondays","title":"Hours"}"#)
+        try goes(.wikiKeepMessage("m1"), "wikiKeepMessage", #"{"messageId":"m1"}"#)
         try goes(.wikiAddLink(" https://example.com "), "wikiAddLink", #"{"url":"https://example.com"}"#)
         try goes(.wikiAddFile("a.txt", Data("Hi".utf8)), "wikiAddFile", #"{"name":"a.txt","data":"SGk="}"#)
         try goes(.wikiSources, "wikiSources")

@@ -7,15 +7,17 @@ import { type JSON as Json, randomUUID } from './Models'
  * one, and so is the same content once the first is known to be made. (Unconfirmed.swift)
  */
 export class Unconfirmed {
-  /** The id of each one sent and not confirmed, by the digest of what it is: a file has megabytes. */
+  /** The id of each one sent and not confirmed, by what it is. */
   private ids = new Map<string, string>()
 
-  constructor(private readonly digest: (text: string) => Promise<string>) {}
-
-  /** `content`: what tells it from another. Throws what the server refused, or that no answer came. */
-  async send(content: Json, ask: (clientId: string) => Promise<unknown>): Promise<void> {
+  /**
+   * `content`: what tells it from another. `digest`: for a file, which has megabytes, to be held by its digest alone.
+   * Throws what the server refused, or that no answer came.
+   */
+  async send(content: Json, ask: (clientId: string) => Promise<unknown>, digest?: (text: string) => Promise<string>): Promise<void> {
     const { ids } = this
-    const sent = await this.digest(JSON.stringify(content))
+    const said = JSON.stringify(content)
+    const sent = digest === undefined ? said : await digest(said)
     const clientId = ids.get(sent) ?? randomUUID()
     ids.set(sent, clientId)
     try {

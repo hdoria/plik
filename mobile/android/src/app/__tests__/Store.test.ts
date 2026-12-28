@@ -2881,7 +2881,7 @@ describe('a message kept in the wiki', () => {
     line.call = (method, params) => (others(method, params), method === 'wikiKeepMessage' ? 0 : null)
     const m = store.messageById('m2')!
     expect(await Promise.all([store.keepInWiki(m), store.keepInWiki(m)])).toEqual([true, false])
-    expect(asked('wikiKeepMessage')).toEqual([{ messageId: 'm2' }])
+    expect(asked('wikiKeepMessage')).toEqual([{ messageId: 'm2', clientId: expect.any(String) }])
     expect(store.notice).toBe('Mensagem guardada na wiki')
   })
 

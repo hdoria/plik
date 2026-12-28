@@ -66,6 +66,7 @@ import { Turns } from '../core/Turns'
 import { WikiDesk } from '../core/WikiDesk'
 import { WikiSourceDesk } from '../core/WikiSourceDesk'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
+import { OwnMemoryDesk } from '../core/OwnMemoryDesk'
 import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
 import { type AgentFields, type AgentLine, JobDraft, type Known, type LostCreation, channelChanges, creation, editsChannel, inTest, knownSince, madeAfterAll, mayBeMade, saveOver, unseen } from '../core/AgentForm'
@@ -273,6 +274,7 @@ export class Store {
       this.s.revision++
       this.replyBook.left()
       this.wikiSourceDesk.left()
+      this.memoryDesk.left()
       this.toldWell = new Told()
       this.toldBadly = new Told()
       this.ownWords.clear()
@@ -1724,6 +1726,8 @@ export class Store {
   canEdit(r: Routine): boolean { return this.isAdmin || (!r.isTeams && (r.owner === null || r.owner === this.you)) }
   /** "Rodar agora" is there: not while no agent would do it. A tap that comes too late still goes up, and the server says why not. */
   runs(r: Routine): boolean { return this.canEdit(r) && this.agentsOff === null }
+  private readonly memoryDesk = new OwnMemoryDesk(this)
+  addMemory(text: string): Promise<void> { return this.memoryDesk.add(text) }
   forget(m: Memory): Promise<void> { return this.act('forgetMemory', { id: m.id }, t('Não consegui esquecer.'), this.showing({ kind: 'forget', id: m.id })) }
 
   async dm(agent: Agent): Promise<string | null> {
@@ -1744,7 +1748,7 @@ export class Store {
     const visit = this.visit
     const kept = await this.keeping.run(m.id, async () => {
       // The answer counts the pages it changed: always none, for the text alone is kept.
-      await this.request('wikiKeepMessage', { messageId: m.id })
+      await this.wikiSourceDesk.message(m.id, m.text)
       if (visit === this.visit) this.notice = t('Mensagem guardada na wiki')
       return true
     })

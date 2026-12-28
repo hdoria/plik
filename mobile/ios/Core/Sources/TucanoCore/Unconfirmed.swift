@@ -9,11 +9,12 @@ final class Unconfirmed {
     /// The id of each one sent and not confirmed, by the digest of what it is: a file has megabytes.
     private var ids: [SHA256.Digest: String] = [:]
 
-    /// Throws what the server refused, or that no answer came.
-    func send(_ call: ServerCall, to server: any WikiServer) async throws {
+    /// `content`: what tells it from another, when that isn't what goes up. Throws what the server refused, or that no
+    /// answer came.
+    func send(_ call: ServerCall, of content: [JSON]? = nil, to server: any WikiServer) async throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        let sent = try SHA256.hash(data: encoder.encode([.string(call.method), .object(call.params)] as [JSON]))
+        let sent = try SHA256.hash(data: encoder.encode(content ?? [.string(call.method), .object(call.params)]))
         let clientId = ids[sent] ?? UUID().uuidString
         ids[sent] = clientId
         let call = call.known(by: clientId)
