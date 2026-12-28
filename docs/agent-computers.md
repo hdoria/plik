@@ -85,6 +85,8 @@ location /runner/ {
   proxy_pass http://127.0.0.1:7337;
   proxy_http_version 1.1;
   proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
   proxy_set_header Connection "";
   proxy_read_timeout 60s;
   client_max_body_size 33m;
@@ -94,11 +96,15 @@ location = /runner/live {
   proxy_pass http://127.0.0.1:7337;
   proxy_http_version 1.1;
   proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
   proxy_set_header Upgrade $http_upgrade;
   proxy_set_header Connection "upgrade";
   proxy_read_timeout 60s;
 }
 ```
+
+Keep the two `X-Forwarded` lines in both. nginx takes none of the site's own headers into a part that sets any, so without them a visitor could say to be at another address each time, and the server would never count their wrong guesses together.
 
 To see what the link says, run `docker compose --file deploy/runner.yaml logs link`. It never writes the key, a command or a file there.
 
@@ -461,7 +467,7 @@ RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 
 `test/runner-desk-docker.test.ts` does it for [the desktop](#the-desktop), in CI on the same two kernels: it opens and saves a document by hand, hands the screen over with a program that refuses to close, looks for anything else its user could run, opens a document with a macro, fills the memory and ends the screen in the middle. Who may see it and take it is in `test/postgres-desks.test.ts`, with the database, and the page in `test/postgres-web-desks-ui.test.ts`, in a browser.
 
-`test/runner-proxies-docker.test.ts` puts the published link behind Caddy, with the site that [`new-client`](new-client.md) writes, and behind nginx, with the settings [above](#connect-it-to-a-server), over `https`. It sees that a [live line](#live-lines) passes each word at once and 8 MB whole, stays open for 75 seconds with nothing to say and beside others that nobody reads, and gives all that came before an end. It also adds a site to Caddy, has both read their settings again, kills both, and has a new line each time. What answers there is a box made for the proof, not the desktop.
+`test/runner-proxies-docker.test.ts` puts the published link behind Caddy, with the site that [`new-client`](new-client.md) writes, and behind nginx, with the settings [above](#connect-it-to-a-server), over `https`. It sees that a [live line](#live-lines) passes each word at once and 8 MB whole, stays open for 75 seconds with nothing to say and beside others that nobody reads, and gives all that came before an end. It sees too that neither lets a visitor say where they are. It also adds a site to Caddy, has both read their settings again, kills both, and has a new line each time. What answers there is a box made for the proof, not the desktop.
 
 ## Where the code is
 

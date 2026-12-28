@@ -2,7 +2,7 @@
 // people use: the published link, over https, behind Caddy with the site that
 // ops/new-client.ts writes, and behind nginx with what the guide says to add.
 // Needs Docker and runs only with RUNNER_PROOF=1.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   appendFileSync,
@@ -24,6 +24,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { siteText } from "../ops/installation";
 import type { RunnerLine } from "../src/core/runners/line.ts";
 import { Runners } from "../src/core/runners/runners.ts";
+import { clientIp } from "../src/server/guard";
 import { answerRunner } from "../src/server/runner-door.ts";
 import { RunnerLive } from "../src/server/runner-live.ts";
 import { certificates } from "./helpers/certificates";
@@ -41,6 +42,8 @@ const KEYS: Record<Proxy, string> = {
 const QUIET_MS = 75_000;
 const LIFE_MS = 280_000;
 const PAIR = "/certificates/leaf.pem /certificates/leaf.key";
+// Where a visitor says that they are.
+const LIE = "203.0.113.9";
 const SAID = 4 * 1024 * 1024;
 
 const read = (file: string): string =>
@@ -122,6 +125,8 @@ describe.runIf(process.env.RUNNER_PROOF === "1")(
     const files = mkdtempSync(path.join(tmpdir(), "popos-proxies-"));
     let server: Server;
     let env: Record<string, string>;
+    // What the server makes of a request that only asks for that.
+    const came: { from: string; path: string; scheme: string }[] = [];
     // Open since the start, with nothing said on it.
     const quiet = new Map<Proxy, { live: Duplex; since: number }>();
 
@@ -143,6 +148,15 @@ describe.runIf(process.env.RUNNER_PROOF === "1")(
         await Promise.resolve(PROXIES.find((one) => KEYS[one] === tried));
       server = createServer((req, res) => {
         const at = new URL(req.url ?? "/", "http://x");
+        if (req.headers["x-proof"] !== undefined) {
+          came.push({
+            from: clientIp(req, true),
+            path: at.pathname,
+            scheme: String(req.headers["x-forwarded-proto"]),
+          });
+          res.end();
+          return;
+        }
         void answerRunner({ runnerOf, runners }, req, res, at);
       });
       const live = new RunnerLive({ runnerOf, runners });
@@ -227,6 +241,34 @@ describe.runIf(process.env.RUNNER_PROOF === "1")(
       it("gives all that was sent before an end", async () => {
         const said = await lineTo(line, "say");
         await expect(buffer(said)).resolves.toHaveLength(SAID);
+      }, 60_000);
+
+      // A proxy chooses by the path with its slashes joined and may pass it on as
+      // it came, so the part for the runner also gets what is for the others.
+      it("says itself where a request is from, whatever the visitor says", async () => {
+        came.length = 0;
+        const paths = ["/runner/x", "//runner/pair", "//runner/live"];
+        const asks = `for (const path of ${JSON.stringify(paths)}) {
+          const headers = { "x-forwarded-for": "${LIE}", "x-forwarded-proto": "http", "x-proof": "1" };
+          await fetch("https://${proxy}.example" + path, { headers, signal: AbortSignal.timeout(10000) });
+        }`;
+        const node = ["node", "--input-type=module", "--eval", asks];
+        // The server that answers it is in this process, which has to go on.
+        const asking = spawn(
+          "docker",
+          ["exec", `${PROJECT}-link-${proxy}-1`, ...node],
+          { stdio: "ignore", timeout: 40_000 }
+        );
+        await expect(once(asking, "close")).resolves.toStrictEqual([0, null]);
+        expect(came.map((one) => one.path)).toStrictEqual([
+          "/runner/x",
+          "/pair",
+          "/live",
+        ]);
+        expect(came.map((one) => one.from)).not.toContain(LIE);
+        expect(new Set(came.map((one) => one.scheme))).toStrictEqual(
+          new Set(["https"])
+        );
       }, 60_000);
 
       it("goes on beside others that nobody reads", async () => {

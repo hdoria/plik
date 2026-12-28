@@ -114,7 +114,7 @@ The server takes the visitor's address, which the limit on wrong guesses reads, 
 
 | What happens | What the sites do |
 |---|---|
-| `new-client` for another installation | They keep answering, and open connections stay, but for WebSockets, which Caddy closes when a site is added: a call has to connect again, and [an agent's desktop](agent-computers.md#the-desktop) asks for another line by itself. The running proxy is only connected to one more network. |
+| `new-client` for another installation | They keep answering, and open connections stay, but for WebSockets, which Caddy closes when a site is added. [An agent's desktop](agent-computers.md#the-desktop) asks for another line by itself. A call should be cut too and have to connect again, which was not measured ([#1292](https://github.com/hdoria/popos/issues/1292)). The running proxy is only connected to one more network. |
 | The proxy or the host restarts | They come back by themselves. The proxy keeps its networks. |
 | The proxy's version, ports or limits change | The next `new-client`, for any installation, makes the proxy again. It is connected to every installation's network before it starts. All sites are down meanwhile, since only one container can hold port 443. |
 | Docker restarts | All sites are down until it and the containers are back, by themselves. |
