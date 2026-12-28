@@ -38,7 +38,7 @@ pareia, mostra um erro ou toca numa notificação.
 | `src/ui/` | Tema, peças do redesign, molduras (`Screen`, `Sheet`, `Confirm`), componentes, textos (`t`, `tp`) |
 | `src/screens/` | As telas |
 | `strings/` | Os textos que só o Android tem (`android-strings.json` e um arquivo por parte do app em `parts/`); o resto vem do catálogo do iPhone |
-| `modules/tucano-pin/` | Módulo nativo (Kotlin): o certificado fixado do computador de casa no OkHttp do RN, o cookie da página do servidor, o WebView que aceita o certificado fixado |
+| `modules/tucano-pin/` | Módulo nativo (Kotlin): o certificado fixado do computador de casa no OkHttp do RN, o cookie da página do servidor, o WebView que aceita o certificado fixado, a rede em que o aparelho está |
 | `plugins/` | O manifesto: rede, backup, permissões, consultas |
 
 `android/` e `ios/` aqui dentro são gerados pelo `npx expo prebuild` e ficam fora do Git.

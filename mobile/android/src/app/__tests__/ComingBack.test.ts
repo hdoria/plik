@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { Http, type HttpRequest, type HttpResponse, type HttpStream, type HttpStreamRequest } from '../../core/Http'
 import { type JSON as Json, at, encodeJSON, obj, parseJSON, plain } from '../../core/Models'
+import { Network } from '../Network'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 import { disk, storage } from './phone'
 
-/** Coming back to the app with no connection, on the app's own Store and Link. Only the server and the phone are invented. */
+/** Coming back to the app with no connection, and the network coming back to it, on the app's own Store and Link. Only the server and the phone are invented. */
 vi.mock('@react-native-async-storage/async-storage', () => import('./phone'))
 vi.mock('expo-crypto', () => import('./phone'))
 vi.mock('expo-file-system', () => import('./phone'))
@@ -104,11 +105,26 @@ const until = async (done: () => boolean): Promise<number> => {
   return seconds()
 }
 
+/** The phone's network: who listens to it, and what it says to them. */
+class Phone {
+  readonly listening = new Set<(network: string | null) => void>()
+  readonly watch = (heard: (network: string | null) => void): (() => void) => {
+    this.listening.add(heard)
+    return () => void this.listening.delete(heard)
+  }
+
+  says(network: string | null): void {
+    for (const heard of this.listening) heard(network)
+  }
+}
+
 describe('back in the app with no connection', () => {
   let server: Reached
   let store: Store
   let phases: string[]
+  let phone: Phone
   const before = Http.default
+  const unwatched = Network.watch
 
   beforeEach(async () => {
     vi.useFakeTimers()
@@ -116,6 +132,8 @@ describe('back in the app with no connection', () => {
     storage.clear()
     server = new Reached()
     Http.default = server
+    phone = new Phone()
+    Network.watch = phone.watch
     store = new Store({ id: 's', origin: 'http://tucano.test', pin: null } as Server, 'test')
     store.start()
     await pass(1)
@@ -127,6 +145,7 @@ describe('back in the app with no connection', () => {
   afterEach(() => {
     store.close()
     Http.default = before
+    Network.watch = unwatched
     vi.useRealTimers()
   })
 
@@ -236,5 +255,48 @@ describe('back in the app with no connection', () => {
     expect(store.phase).toBe('live')
     await pass(20)
     expect([server.tries.length, phases]).toEqual([tries + 1, ['connecting', 'live']])
+  })
+  test('the network back with the app open, the next try goes at once, and the state is read once', async () => {
+    phone.says('wifi')
+    server.falls('refuses')
+    phone.says(null)
+    await pass(9) // after 1, 2 and 4 s: the wait is of 8 s
+    const tries = server.tries.length
+    server.now = 'there'
+    const back = seconds()
+    phone.says('mobile')
+    const live = await until(() => store.phase === 'live')
+    expect(server.tries.slice(tries)).toEqual([back])
+    expect(live - back).toBeLessThan(0.2)
+    await pass(30)
+    expect(server.times('snapshot')).toBe(1)
+    expect([phases, store.problem]).toEqual([['offline', 'connecting', 'live'], null])
+  })
+
+  test('from Wi-Fi to mobile data with a good line, the app shows nothing and asks for nothing', async () => {
+    phone.says('wifi')
+    await pass(5)
+    const tries = server.tries.length
+    phone.says('mobile')
+    await pass(5)
+    expect([server.tries.length, server.asked, phases]).toEqual([tries, [], []])
+  })
+
+  test('the network is listened to once, only with the app in sight and the store at work', () => {
+    const listening = (): number => phone.listening.size
+    expect(listening()).toBe(1)
+    store.resume() // a system alert over the app
+    expect(listening()).toBe(1)
+    store.pause()
+    expect(listening()).toBe(0)
+    store.stop()
+    store.start()
+    expect(listening()).toBe(0) // started out of sight
+    store.resume()
+    expect(listening()).toBe(1)
+    store.stop()
+    expect(listening()).toBe(0)
+    store.resume()
+    expect(listening()).toBe(0)
   })
 })

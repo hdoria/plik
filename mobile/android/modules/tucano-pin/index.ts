@@ -17,6 +17,7 @@ type Native = {
   copiedLink(): { since: Moment; now: Moment } | null;
   clearCopiedLink(at: number, boot: number): void;
   addListener(event: 'onDownload', listener: (e: DownloadEvent) => void): { remove(): void };
+  addListener(event: 'onNetwork', listener: (e: { network: string | null }) => void): { remove(): void };
 };
 
 /** How long the phone had been on (ms, asleep too), the `boot`th time it was turned on: a clock no one sets. */
@@ -118,7 +119,14 @@ export function clearCopiedLink({ at, boot }: Moment): void {
   } catch {}
 }
 
+/** Hears which network the phone is on, as it changes (Android): a name for it, and null with none. Returns what stops it. */
+export function watchNetwork(heard: (network: string | null) => void): () => void {
+  if (!native) return () => {};
+  const sub = native.addListener('onNetwork', (e) => heard(e.network ?? null));
+  return () => sub.remove();
+}
+
 /** Whether cookies can be set natively here (Android). */
 export const hasNativeCookies = native != null;
 
-export default { setPins, pinWebView, takeDownloads, setCookie, hasNativeCookies, copyLink, copiedLink, clearCopiedLink };
+export default { setPins, pinWebView, takeDownloads, setCookie, hasNativeCookies, copyLink, copiedLink, clearCopiedLink, watchNetwork };
