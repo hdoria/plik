@@ -2,7 +2,7 @@
 // connection page (connect-page.ts), and a paired server's page goes over it in a view of its own
 // (servers.ts). Nothing of a local Tucano runs here: no core, no database, no workspaces, no agents,
 // and nothing a server's page could use to reach this computer.
-import { app, BrowserWindow, clipboard, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, Menu, nativeImage, type NativeImage, Notification, powerMonitor, protocol, safeStorage, screen, session, shell, Tray } from 'electron'
+import { app, autoUpdater, BrowserWindow, clipboard, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, Menu, nativeImage, type NativeImage, Notification, powerMonitor, protocol, safeStorage, screen, session, shell, Tray } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,7 +13,7 @@ import { chirpOf } from '../shared/types'
 import { isOutsideLink } from '../shared/links'
 import { pairProblem, placeOf, serverFace, serverNote, type DesktopPlaces } from '../shared/servers'
 import { electronPasswordStore, onPath } from '../core/platform'
-import { askOver } from './ask-over'
+import { askOver, isCovered } from './ask-over'
 import { CONNECT_CSP, CONNECT_URL, connectPage } from './connect-page'
 import { Door } from './door'
 import { doorAction, markOf, sealsSafely, thisDoor } from './door-parts'
@@ -139,11 +139,12 @@ const updates = new Updates((state) => {
   }
 })
 // Restarting is always asked of the person here, so no page restarts this app on its own word. One question at a
-// time, whichever page it comes from: a second click finds the first one still open.
+// time, whichever page it comes from: a second click finds the first one still open. Nor does it come up behind one
+// about a server.
 let askingToRestart = false
 const askToRestart = async (): Promise<void> => {
   const state = updates.get()
-  if (askingToRestart || state.status !== 'ready' || !mainWindow || mainWindow.isDestroyed()) {
+  if (askingToRestart || state.status !== 'ready' || !mainWindow || mainWindow.isDestroyed() || isCovered(mainWindow)) {
     return
   }
   askingToRestart = true
@@ -458,5 +459,10 @@ app.on('window-all-closed', () => {
 })
 app.on('before-quit', () => {
   quitting = true
+  servers.quit()
+})
+// To install a new version, a Mac closes the windows before it says that the app quits: a question about a server
+// that still waited would open another, and hold the app there.
+autoUpdater.on('before-quit-for-update', () => {
   servers.quit()
 })

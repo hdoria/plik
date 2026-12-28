@@ -230,7 +230,10 @@ export interface Api {
   // The same people, and `was` the same. Gone for good. 'not-found': it already was, or isn't theirs to see.
   removeAgentMemory: (p: { id: string; was?: string }) => void
   tasks(): Task[] // my to-dos on the board (Quadro), in order
-  saveTask(p: { task: TaskInput }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
+  // clientId: on PostgreSQL, the page's own id for a new to-do, as in sendMessage. Asked again with the same id and the
+  // same to-do, it answers with the one the first made, as it is now, and makes nothing (src/core/postgres/made-once.ts).
+  // Removed or started since, it is refused with the code 'not-found'. A change to a to-do takes none.
+  saveTask(p: { task: TaskInput; clientId?: string }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
   removeTask(p: { id: string }): void
   startTask(p: { id: string }): { conversationId: string } // posts it as my message to its agent (its DM, or the channel set) and takes it off the list
   ensureTuca(p: { modelId?: string; fresh?: boolean }): { agentId: string; conversationId: string } // the Tuca, with this person's conversation with him that was last talked in; fresh starts another ("Nova conversa") and keeps the rest

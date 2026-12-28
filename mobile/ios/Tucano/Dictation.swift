@@ -30,12 +30,12 @@ final class Dictation {
         needsSettings = false
         Task {
             guard await Self.speechAllowed() else {
-                problem = String(localized: "Pra ditar, libere o Reconhecimento de fala pro Tucano nos Ajustes do iPhone.")
+                problem = String(localized: "Pra ditar, libere o Reconhecimento de fala pro Plik nos Ajustes do iPhone.")
                 needsSettings = true
                 return
             }
             guard await AVAudioApplication.requestRecordPermission() else {
-                problem = String(localized: "Pra ditar, libere o Microfone pro Tucano nos Ajustes do iPhone.")
+                problem = String(localized: "Pra ditar, libere o Microfone pro Plik nos Ajustes do iPhone.")
                 needsSettings = true
                 return
             }

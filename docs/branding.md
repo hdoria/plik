@@ -24,8 +24,8 @@ Edit `displayName` (and `shortName`, up to 12 characters) in `config/product.jso
 
 ```json
 {
-  "displayName": "PopOS",
-  "shortName": "PopOS",
+  "displayName": "Plik",
+  "shortName": "Plik",
   "server": "",
   "icons": {
     "app": "build/icon.png",
@@ -44,7 +44,7 @@ A few messages keep the word Tucano on purpose, and `test/brand-messages.test.ts
 
 The packaged apps take their shown names from the same file through `config/electron-builder.product.ts`, which `package.json`'s `build.extends` loads: the macOS display name and permission prompts, and the Linux menu entry. The Windows shortcut keeps its name, since renaming it would leave the old shortcut behind on update.
 
-The icons come from one picture, `config/icon.png` (512 px, pixel art on a dark square): `build/icon.png`, `build/icon.icns` and `build/icons/` put it on a rounded tile with Apple's margins, `build/tray.png` is the drawing alone with nothing around it, and the web's `apple-touch-icon.png` and `favicon.png` are the ones a page shows. Below 64 px the drawing fills the tile.
+The product mark is an Enter key on yellow. The square source is `config/icon.png` (512 px). `build/icon.png`, `build/icon.icns` and `build/icons/` put it on a rounded tile with Apple's margins, `build/tray.png` is the drawing alone with nothing around it, and the web's `apple-touch-icon.png` and `favicon.png` are the ones a page shows. Below 64 px the drawing fills the tile.
 
 ## A company's brand
 
@@ -62,7 +62,7 @@ BRAND_DIR/
 | `name` | Required. Up to 40 characters: letters, digits, spaces and `. , & ' ( ) + ! · _ -`, and [none that is hidden](#hidden-characters-in-a-name). One that reads like an address, such as `acme.com`, isn't shown in [the desktop app's question](desktop-client.md#the-servers-name). |
 | `shortName` | Up to 12 characters, same rule. Used by the web manifest. |
 | `theme.light`, `theme.dark` | Each side takes `accent` with `accentText`, and `button` with `buttonText`, as `#rrggbb`. Text on the accent needs 3:1 contrast, text on a button 4.5:1. A side you leave out keeps the native colors. |
-| `defaultSkin` | Optional initial look for chat. One of `mata`, `praia`, `ipe`, `sertao`, `serra`, `cidade`, `olinda`, `papel`, `delta` or `popcode`. Defaults to `papel`. |
+| `defaultSkin` | Optional initial look for chat. One of `plik`, `mata`, `praia`, `ipe`, `sertao`, `serra`, `cidade`, `olinda`, `papel`, `delta` or `popcode`. Without a brand directory, a new workspace starts with `plik`. A company can choose another default. Saved personal choices take precedence. |
 | `defaultTheme` | Optional color mode. One of `light`, `dark` or `system`. Defaults to `system`. |
 | `icon` | A path inside `art/`, ending in `.png`. |
 | `support.url` | An `https` address with no user or password in it. |
@@ -87,7 +87,7 @@ Servers used to accept these names. One that has such a name doesn't start on a 
 Tucano server cannot start: the brand in BRAND_DIR was refused: name has hidden characters (U+3164): write it again without them
 ```
 
-Type the name again in `brand.json`, instead of copying it, and start the server. On an installation made by [`new-client`](new-client.md), `npm run update` says this before it stops anything. Correct the name, run `npm run new-client` for that installation, and then update. A [backup](backup.md#restore) with such a name is restored only from a checkout of a version before this rule. Then correct the name the same way, before you update.
+Type the name again in `brand.json`, instead of copying it, and start the server. On an installation made by [`new-client`](new-client.md), `npm run update` says this before it stops anything. Correct the name, run `npm run new-client` for that installation, and then update. A [backup](backup.md#restore) with such a name is restored [with another brand](backup.md#when-the-brand-is-refused), or as it was from a checkout of a version before this rule. In that case, correct the name the same way before you update.
 
 This also goes for variation selectors, which ask for another drawing of the character before them: `U+FE00` to `U+FE0F`, `U+E0100` to `U+E01EF`, which some Japanese names have, and the Mongolian ones, `U+180B` to `U+180D` and `U+180F`. The name without them is accepted.
 
@@ -101,7 +101,7 @@ Each default applies to new and existing accounts until the person chooses that 
 
 A brand's accent and button colors dress Paper. Someone who picks [another look](postgres-administration.md#your-display-preferences) sees that look's colors instead, on their own account only. The name and the icon stay the company's in every look.
 
-The icon sits on a light plate on the pairing, no-access and invite pages, so a dark logo stays visible in the dark. The opening screen, shown while the app loads, has it on the same plate; without an `icon` in `brand.json`, it shows the toucan.
+The icon sits on a light plate on the pairing, no-access and invite pages, so a dark logo stays visible in the dark. The opening screen, shown while the app loads, has it on the same plate; without an `icon` in `brand.json`, it shows the keyboard character.
 
 ## Try it
 
@@ -179,7 +179,7 @@ One phone app talks to servers of different companies, so its name follows the s
 
 The app asks for the name each time it connects, and nothing waits for the answer. It keeps the last name of each server for when there is no network, and forgets it when the phone loses its access to that server. A name that the table above wouldn't take, an answer over 64 KB, or none in 10 seconds changes nothing: the last name stays, or the product's.
 
-A few texts keep the word Tucano on purpose, and `test/mobile-brand-texts.test.ts` lists each one with its reason: the ones about the upstream's cloud and site, and the ones that send people to the phone's settings, where the system shows the app as Tucano. A new text that names Tucano fails that test, in either app. Put the name in with `BrandNames.shared.name` on the iPhone and `useBrandName()` on Android, or with `product` on a screen that comes before a server, and leave no article next to it in Portuguese.
+Both phone apps use Plik for the home screen and system permissions. The upstream cloud and site keep their Tucano name. `test/mobile-brand-texts.test.ts` lists these exceptions. A new text that names Tucano fails that test, in either app. Put the name in with `BrandNames.shared.name` on the iPhone and `useBrandName()` on Android, or with `product` on a screen that comes before a server, and leave no article next to it in Portuguese.
 
 ## For developers
 
@@ -202,6 +202,6 @@ The web app, its opening and onboarding, and the server pages carry the brand. S
 - the desktop app's menus, dialogs and tray (`src/main/`, the `main.*` messages), and its update messages
 - some prompts and tool descriptions that agents read, so an agent may still call the product Tucano in a reply
 - the agent Tuca and its toucan art, which belong to the product's look
-- the name of the phone apps on the home screen, in the system's settings and in its permission questions, their toucan art, and their help and privacy pages and report address, which are still the upstream's
+- the links to the upstream phone apps’ help and privacy pages and their report address
 
 Restart the server to apply brand changes. The public brand, icon, theme and manifest load before sign-in. The invitation and pairing pages use the same brand.

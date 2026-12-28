@@ -1,13 +1,19 @@
 import type { ConnectOutcome } from "../../shared/connections";
 import type { Doc, DocFolder } from "../../shared/docs";
 // A memory of mine, a message kept in the wiki, an agent, a file or a new folder of
-// Documentos, and a service connected: on PostgreSQL, each is made once however many
+// Documentos, a service connected and a to-do of mine: on PostgreSQL, each is made once however many
 // times it is sent before the server confirms it
 // (unconfirmed-requests.ts). Held for the whole page, since the screen that asked
 // may be left and opened again meanwhile.
 import { cleanName } from "../../shared/names";
 import type { Params } from "../../shared/rpc";
-import type { Agent, MemoryScope, Message } from "../../shared/types";
+import type {
+  Agent,
+  MemoryScope,
+  Message,
+  Task,
+  TaskInput,
+} from "../../shared/types";
 import { digestOf } from "./digest";
 import { call } from "./rpc";
 import { FailedError, Refused, RpcRejection } from "./rpc-errors";
@@ -19,6 +25,7 @@ const agents = new UnconfirmedRequests<Agent>();
 const docs = new UnconfirmedRequests<Doc>();
 const folders = new UnconfirmedRequests<DocFolder>();
 const services = new UnconfirmedRequests<ConnectOutcome>();
+const tasks = new UnconfirmedRequests<Task>();
 // The names of the agents asked for whose answer was lost: each may have been made.
 let lostNames = new Set<string>();
 
@@ -29,6 +36,7 @@ export const forgetUnconfirmed = (): void => {
   docs.clear();
   folders.clear();
   services.clear();
+  tasks.clear();
   lostNames = new Set();
 };
 
@@ -172,3 +180,14 @@ export const connectServiceOnce = async (
     ),
     async (clientId) => await call("connectService", { ...asked, clientId })
   );
+
+// A new to-do. One that has an id is there already, and its change goes as it is.
+export const saveTaskOnce = async (task: TaskInput): Promise<Task> => {
+  if (!onPostgres() || task.id !== undefined) {
+    return await call("saveTask", { task });
+  }
+  return await tasks.send(
+    JSON.stringify(task),
+    async (clientId) => await call("saveTask", { clientId, task })
+  );
+};

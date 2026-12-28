@@ -76,18 +76,24 @@ it('offers the app languages beside the theme and applies only the confirmed lan
   expect(store.getState().settings.folded).toEqual(settings.folded)
 })
 
+const label = (button: HTMLButtonElement) => button.querySelector('.skins__name')?.textContent
+
 it('offers every look, starts on the plain one and shows the picked one at once', async () => {
   await act(async () => root.render(<PeopleRolesPage />))
   const looks = () => [...document.querySelectorAll<HTMLButtonElement>('.people-roles .skins__one')]
-  const on = () => looks().filter(el => el.getAttribute('aria-checked') === 'true').map(el => el.textContent)
-  expect(looks().map(el => el.textContent)).toStrictEqual(['Mata', 'Praia', 'Ipê', 'Sertão', 'Serra', 'Cidade', 'Olinda', 'Papel', 'Delta', 'Popcode'])
+  const look = (name: string) => looks().find(button => label(button) === name)!
+  const on = () => looks().filter(el => el.getAttribute('aria-checked') === 'true').map(label)
+  expect(looks().map(label)).toStrictEqual(['Plik', 'Mata', 'Praia', 'Ipê', 'Sertão', 'Serra', 'Cidade', 'Olinda', 'Papel', 'Delta', 'Popcode'])
   expect(on()).toStrictEqual(['Papel'])
-  await click(looks()[8]!)
+  await click(look('Delta'))
   expect(write).toHaveBeenCalledExactlyOnceWith('setMySkin', { skin: 'delta' })
   expect(on()).toStrictEqual(['Delta'])
-  await click(looks()[9]!)
+  await click(look('Popcode'))
   expect(write).toHaveBeenLastCalledWith('setMySkin', { skin: 'popcode' })
   expect(on()).toStrictEqual(['Popcode'])
+  await click(look('Plik'))
+  expect(write).toHaveBeenLastCalledWith('setMySkin', { skin: 'plik' })
+  expect(on()).toStrictEqual(['Plik'])
 })
 
 it('writes only the clicked section and interprets the archived mark as open', async () => {

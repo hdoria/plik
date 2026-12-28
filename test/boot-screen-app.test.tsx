@@ -1,5 +1,5 @@
 // The opening screen under a company's brand (src/shared/boot-screen.ts), from the folder the company fills to what
-// the app draws: its icon where the toucan is, only when it set one. The server's page is built with the same
+// the app draws: its icon where the key is, only when it set one. The server's page is built with the same
 // function; the built server is checked in test/postgres-brand-server.test.ts. Every name here is made up.
 // Past eight seconds it says it's slower than usual, with what is on the screen going on as it was.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -133,16 +133,16 @@ describe("the app's opening screen", () => {
       const shown = await opening(served);
       expect(shown).toBe(screen("Acme Works", icon));
       expect(shown).toContain(`url(&quot;${icon}&quot;)`);
-      expect(shown).not.toContain("avatar--tuca");
+      expect(shown).not.toContain("boot-wait__key");
     }
   );
 
-  it("keeps the toucan for a company without one, never the product's icon", async () => {
+  it("keeps the key for a company without one, never the product's icon", async () => {
     const served = brandAt(globex, "/");
     expect(served.public.icon).toMatch(/^\/brand\/icon\.png/u);
     const shown = await opening(served);
     expect(shown).toBe(screen("Globex Lab", null));
-    expect(shown).toContain("avatar--tuca is-busy");
+    expect(shown).toContain("boot-wait__key");
     expect(shown).not.toContain("brand/icon.png");
   });
 });
@@ -183,9 +183,9 @@ describe("the app's opening screen past eight seconds", () => {
   });
 
   it.each([
-    { brand: globex, mark: ".boot-wait__bird", web: true },
+    { brand: globex, mark: ".boot-wait__key", web: true },
     { brand: acme, mark: ".boot-wait__icon", web: true },
-    { brand: globex, mark: ".boot-wait__bird", web: false },
+    { brand: globex, mark: ".boot-wait__key", web: false },
   ])(
     "says so on the same screen, with $mark going on (in a browser: $web)",
     async ({ brand, mark, web }) => {
@@ -230,7 +230,7 @@ describe("the app's opening screen past eight seconds", () => {
     expect(classes()).toContain("is-slow");
     await rebrand(brandAt(globex, "/"));
     expect(title()).toContain("Globex Lab");
-    expect(document.querySelector(".boot-wait__bird")).not.toBeNull();
+    expect(document.querySelector(".boot-wait__key")).not.toBeNull();
     expect(classes()).toContain("is-slow");
   });
 });
