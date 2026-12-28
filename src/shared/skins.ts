@@ -1,6 +1,6 @@
 // The looks Completo can wear: each has its colors, light and dark (renderer/src/skins.css), and, but for
 // 'papel', a drawing over the sidebar (renderer/src/components/Landscape.tsx).
-export const SKINS = ['mata', 'praia', 'ipe', 'sertao', 'serra', 'cidade', 'olinda', 'papel', 'delta'] as const
+export const SKINS = ['mata', 'praia', 'ipe', 'sertao', 'serra', 'cidade', 'olinda', 'papel', 'delta', 'popcode'] as const
 export type Skin = (typeof SKINS)[number]
 export const isSkin = (value: unknown): value is Skin => SKINS.some((skin) => skin === value)
 

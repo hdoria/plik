@@ -441,8 +441,8 @@
   --text: light-dark(#182626, #fcfffa);
   --text-2: light-dark(#445141, #d3d8d4);
   --text-3: light-dark(#516b4b, #b8beba);
-  --primary: light-dark(#516b4b, #abcca3);
-  --primary-text: light-dark(#fcfffa, #182626);
+  --primary: light-dark(#abcca3, #abcca3);
+  --primary-text: light-dark(#182626, #182626);
   --accent: light-dark(#516b4b, #abcca3);
   --notice: light-dark(#abcca3, #abcca3);
   --on-notice: light-dark(#182626, #182626);
@@ -456,8 +456,10 @@
   --bar-text: light-dark(#d3d8d4, #d3d8d4);
   --bar-dim: light-dark(#b8beba, #b8beba);
   --bar-icon: light-dark(#abcca3, #abcca3);
-  --art-logo: light-dark(#fcfffa, #fcfffa);
-  --art-sky: light-dark(#182626, #182626);
+  --art-logo: light-dark(#182626, #fcfffa);
+  --art-sky: light-dark(#fcfffa, #182626);
+  --art-haze: light-dark(#abcca3b3, #abcca33d);
+  --art-ridge: light-dark(#516b4b, #516b4b);
   --bar-strong: #fcfffa;
   --bar-unread: #abcca3;
   --bar-line: rgb(252 255 250 / 0.12);
@@ -466,4 +468,63 @@
   --i-display: 'Eurostile', var(--font);
   --radius: 8px;
   --radius-lg: 20px;
+}
+
+/* Popcode. The beach at Boipeba. */
+:root[data-skin='popcode'][data-skin][data-skin],
+.skin-tile[data-skin='popcode'] {
+  --panel: light-dark(#f3f1ec, #1f1e1c);
+  --bg: light-dark(#edebe6, #1f1e1c);
+  --field: light-dark(#f8f7f4, #252420);
+  --bubble: light-dark(#e4ebfe, #373b41);
+  --border: light-dark(#dad6cd, #3b3a38);
+  --border-strong: light-dark(#c1bdb5, #535250);
+  --text: light-dark(#1f1e1c, #f3f1ec);
+  --text-2: light-dark(#373b41, #d3d8e0);
+  --text-3: light-dark(#4f5359, #b9bec6);
+  --primary: light-dark(#3a4fd1, #a5bbff);
+  --primary-text: light-dark(#f4f7ff, #10175f);
+  --accent: light-dark(#3a4fd1, #a5bbff);
+  --notice: light-dark(#fcd090, #fcd090);
+  --on-notice: light-dark(#1f1e1c, #1f1e1c);
+  --ticket: light-dark(#fff5e8, #27241d);
+  --ticket-pale: light-dark(#fbf6ed, #252420);
+  --ticket-line: light-dark(#fcd090, #6f4a03);
+  --ticket-dash: light-dark(#b27901, #e5b46c);
+  --bar: light-dark(#3a4fd1, #202e84);
+  --bar-foot: light-dark(#3a4fd1, #202e84);
+  --bar-on: light-dark(#202e84, #3a4fd1);
+  --bar-text: light-dark(#f4f7ff, #f4f7ff);
+  --bar-dim: light-dark(#e4ebfe, #c9d6fe);
+  --bar-icon: light-dark(#f4f7ff, #e4ebfe);
+  --art-logo: light-dark(#1f1e1c, #f3f1ec);
+  --art-sky: light-dark(#f3f1ec, #10175f);
+  --art-glow: light-dark(#ffa28c, #5b78fa);
+  --art-sun: light-dark(#e2664b, #fff5e8);
+  --art-sea: light-dark(#8ec4f1, #3071a1);
+  --art-deep: light-dark(#3071a1, #10175f);
+  --art-glint: light-dark(#fff5e8, #fff5e8);
+  --art-foam: light-dark(#f4f7ff, #a5bbff);
+  --art-sand: light-dark(#fec9bd, #7e9aff);
+  --art-ink: light-dark(#10175f, #10175f);
+  --art-leaf: light-dark(#3245ac, #10175f);
+}
+
+/* The horizon extends past the viewBox so widening the sidebar keeps the sun round. */
+.landscape--brand {
+  background: var(--art-sky);
+}
+
+.bar-head .landscape--brand {
+  height: calc(100% - var(--sky) - 5px);
+}
+@media (max-height: 700px) {
+  .bar-head .landscape--brand {
+    height: calc(100% - var(--sky) - 22px);
+  }
+}
+@media (max-height: 460px) {
+  .bar-head .landscape--brand {
+    display: none;
+  }
 }
