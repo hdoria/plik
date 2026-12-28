@@ -138,7 +138,14 @@ people ([ADR 0020](adr/0020-link-de-convite-geral.md)) the app asks for the emai
 from before either of them shows the server's answer: open the link in the browser.
 
 1. Main shows its own dialog with the server's address, and [the name the server gives itself](#the-servers-name). Nothing is
-   spent before the person confirms.
+   spent before the person confirms. The button already chosen depends on who brought the link:
+   - **On the connection page**, Enter in the link's field and on its button sends the link as it is let go, so a key held down
+     doesn't go on to answer the dialog, which opens with **Connect** chosen. With Cmd down it acts as it goes down, because a
+     Mac doesn't tell the page when it is let go.
+   - **A link the system hands over** opens the dialog over whatever the person is typing, in any program. Both of its
+     questions open with **Cancel** chosen.
+   - **Connect with the copied link**, in the menu, takes an Enter as it goes down, and shows the address only in the dialog.
+     It opens with **Cancel** chosen too.
 2. `redeemCode` (`src/main/redeem.ts`) posts the code to `<origin>/pair` and gets a device key back. A used, expired or
    rate-limited code returns `used`, and the page shows why.
 3. The key is sealed with `safeStorage`. When the system's store is unavailable (or Linux's `basic_text`), nothing is
@@ -245,6 +252,8 @@ a key held down doesn't go on to answer it.
   bring it up again. A click or a key in the first 0.7 s after it comes up picks nothing: it was meant for something
   else. When what they picked can't be shown, the app says so. On Linux with Wayland the system's own window asks first, and the app's then shows what was picked
   there. A Mac that doesn't let the app see the screen gets a message with a way to the system's settings, and the app has to open again after it is allowed.
+  The button in the call asks for the screen as Enter is let go (`src/renderer/src/enter-let-go.ts`), so a key held down
+  doesn't answer that message.
 - What was picked doesn't go to the page itself (`src/main/screen-share.ts`). The app shows it in a window of its own
   that nobody sees, and the page gets that window, once the sign below is in sight. If the sign doesn't come in ten
   seconds, nothing is shared and the app says so. While the page takes it, or any copy of it, a small window over all
@@ -297,7 +306,10 @@ a key held down doesn't go on to answer it.
 - `test/desktop-client-page.test.ts` runs the connection page's script against a stand-in bridge.
 - `test/desktop-update-page.test.ts` runs that page in a browser with a newer version: where the keyboard stays, what is read
   aloud and a key held down. `test/app-window.test.ts` checks who may read that and ask to restart.
-- `test/restart-enter-browser.test.ts` presses the keys of the button to restart on a server's page, in a browser.
+- `test/connect-link-enter-browser.test.ts` presses the keys on a server's link in that page, in a browser.
+  `test/said-name.test.ts` checks what the app then asks, and which button is already chosen.
+- `test/restart-enter-browser.test.ts` presses the keys of the button to restart on a server's page, in a browser, and
+  `test/call-switch-enter-browser.test.ts` those of the button that shows the screen in a call.
 - `test/update-links-ui.test.tsx` checks what a server's page says of a newer version, what it calls the app, and where it
   links to, in PopOS and in a company's own app. `test/postgres-news-ui.test.tsx` checks it in the whole page on PostgreSQL.
 - `test/update-note-layout.test.tsx` measures in a browser the note at the sidebar's foot: no room with nothing to say, and a

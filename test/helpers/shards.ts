@@ -6,7 +6,7 @@
 // first too, so the longest file is never the last to begin.
 import { readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { BaseSequencer, type TestSpecification } from 'vitest/node'
+import { BaseSequencer, type Reporter, type TestModule, type TestSpecification } from 'vitest/node'
 
 // A file the weights don't have is a quick one (they leave out what takes under a second, and those
 // average 0.3 s), or one that is new since they were written.
@@ -20,10 +20,15 @@ const FIRST_ALSO: Record<string, number> = { darwin: 95, linux: 60, 'postgres-pr
 // Which times to go by: the system's, or those of a workflow that runs its own files its own way.
 const WEIGHTS = process.env.TEST_WEIGHTS ?? process.platform
 
+// What every file costs besides its tests: a process of its own and loading the code it tests. With
+// hundreds of quick files, that is a third of a machine's work. A screen's test (.tsx) loads nearly
+// the whole interface.
+const loading = (file: string): number => (file.endsWith('.tsx') ? 1.3 : 0.4)
+
 // Every machine works this out by itself from the same list, so the answer can only depend on the
 // names and the weights: ties go by name, and to the first machine. `first`: what that one starts with.
 export function pack(files: string[], weights: Record<string, number>, count: number, first = 0): string[][] {
-  const weight = (f: string): number => weights[f] ?? UNKNOWN
+  const weight = (f: string): number => (weights[f] ?? UNKNOWN) + loading(f)
   const shards = Array.from({ length: count }, (_, i) => ({ files: [] as string[], load: i === 0 ? first : 0 }))
   for (const f of heaviestFirst(files, weights)) {
     const least = shards.reduce((a, b) => (b.load < a.load ? b : a))
@@ -38,20 +43,44 @@ export function heaviestFirst(files: string[], weights: Record<string, number>):
   return [...files].sort((a, b) => weight(b) - weight(a) || (a < b ? -1 : a > b ? 1 : 0))
 }
 
+const weightsIn = (root: string): Record<string, number> =>
+  (JSON.parse(readFileSync(join(root, 'test', 'shard-weights.json'), 'utf8')) as Record<string, Record<string, number>>)[WEIGHTS] ?? {}
+
+// test/x.test.ts, on every system.
+const nameIn = (root: string, moduleId: string): string => relative(root, moduleId).replace(/\\/g, '/')
+
+// The files whose weight is too far from the truth to split by: 20 s or more off, and more than half
+// of what they took (a Chrome test can take 10 s more on a bad day). A file of 100 s that came after the weights were written counted as 0.3 s for two
+// weeks: it started last, alone, and every pull request waited for it.
+export function outdated(took: Record<string, number>, weights: Record<string, number>): string[] {
+  return Object.keys(took)
+    .filter((f) => took[f]! - (weights[f] ?? UNKNOWN) >= Math.max(20, took[f]! / 2))
+    .sort()
+}
+
+// On CI, says so on the run's page. Linux' and Windows' weights are a pull request's, the ones people
+// wait for, so main's runs, with all the rounds of the randomized tests, have nothing to say of them.
+export class OutdatedWeights implements Reporter {
+  onTestRunEnd(modules: readonly TestModule[]): void {
+    const first = modules[0]
+    if (!process.env['CI'] || !first || (!process.env['TUCANO_QUICK_TESTS'] && process.platform !== 'darwin')) return
+    const root = first.project.config.root
+    const took = Object.fromEntries(modules.map((m) => [nameIn(root, m.moduleId), m.diagnostic().duration / 1000]))
+    const weights = weightsIn(root)
+    for (const f of outdated(took, weights))
+      console.log(`::warning file=${f}::Took ${Math.round(took[f]!)} s here and test/shard-weights.json has ${weights[f] ?? 'nothing'} for it, so CI's machines are split unevenly. Run node scripts/shard-weights.mjs ${process.env['GITHUB_RUN_ID'] ?? ''} when this run ends.`)
+  }
+}
+
 export class ByWeight extends BaseSequencer {
   private known: Record<string, number> | undefined
 
   private weights(): Record<string, number> {
-    if (!this.known) {
-      const all = JSON.parse(readFileSync(join(this.ctx.config.root, 'test', 'shard-weights.json'), 'utf8')) as Record<string, Record<string, number>>
-      this.known = all[WEIGHTS] ?? {}
-    }
-    return this.known
+    return (this.known ??= weightsIn(this.ctx.config.root))
   }
 
-  // test/x.test.ts, on every system.
   private name(spec: TestSpecification): string {
-    return relative(this.ctx.config.root, spec.moduleId).replace(/\\/g, '/')
+    return nameIn(this.ctx.config.root, spec.moduleId)
   }
 
   override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {

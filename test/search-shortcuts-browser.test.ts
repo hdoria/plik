@@ -112,6 +112,20 @@ const windows = async (): Promise<(string | null)[]> =>
       ),
     WINDOW
   );
+// Whether the app is in focus mode, and whether its sidebar is out.
+interface Layout {
+  focus: boolean;
+  sidebar: boolean;
+}
+const layout = async (): Promise<Layout> =>
+  await page.evaluate(() => {
+    const app = document.querySelector(".app")!.classList;
+    return {
+      focus: app.contains("is-focused"),
+      sidebar: !app.contains("is-collapsed"),
+    };
+  });
+const WHOLE: Layout = { focus: false, sidebar: true };
 const SHORTCUTS = "Keyboard shortcuts";
 const NEW_CHANNEL = "New channel";
 const QUESTION = "Delete #sales?";
@@ -231,6 +245,13 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
     await session.detach();
     return await took();
   };
+  // A key with Shift. With ⌘ down, a Mac names the letter also on a keyboard that doesn't write it, such as a Russian one,
+  // and most of those that do name it as if Shift weren't.
+  const shifted = (code: string, onMac: string, elsewhere: string): Key => ({
+    code,
+    held: ["Shift"],
+    writes: key === "Meta" ? onMac : elsewhere,
+  });
   // Held down a little longer than a press: the browser says it again and again. An even number of times, or a search
   // that opens and closes with each would end as with one. Whether the page took the last.
   const holdOn = async (letter: string): Promise<boolean> => {
@@ -707,6 +728,90 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
         pressOn({ code: "Period", held: ["Shift"], writes: "/" })
       ).resolves.toBe(!mac);
       await expect(windows()).resolves.toStrictEqual(mac ? [] : [SHORTCUTS]);
+    });
+  });
+
+  describe("the ones of the sidebar and of focus mode, on another keyboard", () => {
+    it.each<{ b: Key; f: Key; what: string }>([
+      {
+        b: shifted("KeyB", "b", "B"),
+        f: shifted("KeyF", "f", "F"),
+        what: "an American or a Brazilian one",
+      },
+      {
+        b: shifted("KeyB", "b", "b"),
+        f: shifted("KeyF", "f", "f"),
+        what: "the same with Caps Lock on",
+      },
+      {
+        b: shifted("KeyN", "b", "B"),
+        f: shifted("KeyY", "f", "F"),
+        what: "a Dvorak one",
+      },
+      {
+        b: shifted("KeyB", "b", "B"),
+        f: shifted("KeyE", "f", "F"),
+        what: "a Colemak one",
+      },
+      {
+        b: shifted("Comma", "b", "B"),
+        f: shifted("KeyQ", "f", "F"),
+        what: "a Turkish F one",
+      },
+      {
+        b: shifted("KeyB", "B", "И"),
+        f: shifted("KeyF", "F", "А"),
+        what: "a Russian one",
+      },
+      // The second is a mark that goes under a letter.
+      {
+        b: shifted("KeyB", "B", "भ"),
+        f: shifted("KeyF", "F", "\u093C"),
+        what: "a Hindi one",
+      },
+      // Two letters in one key, which the browser doesn't name, and a sign that by itself goes back a page.
+      {
+        b: shifted("KeyB", "B", "Unidentified"),
+        f: shifted("KeyF", "F", "["),
+        what: "an Arabic one",
+      },
+      // What the browser says of a key that an input method takes, off a Mac.
+      {
+        b: shifted("KeyB", "b", "Process"),
+        f: shifted("KeyF", "f", "Process"),
+        what: "a Japanese one",
+      },
+    ])("answer to the B and the F of $what", async ({ b, f }) => {
+      await open("c/sales", MESSAGE);
+      await expect(layout()).resolves.toStrictEqual(WHOLE);
+      await expect(pressOn(b)).resolves.toBeTruthy();
+      await expect(layout()).resolves.toStrictEqual({
+        focus: false,
+        sidebar: false,
+      });
+      await expect(pressOn(b)).resolves.toBeTruthy();
+      await expect(layout()).resolves.toStrictEqual(WHOLE);
+      await expect(pressOn(f)).resolves.toBeTruthy();
+      await expect(layout()).resolves.toStrictEqual({
+        focus: true,
+        sidebar: true,
+      });
+      await expect(pressOn(f)).resolves.toBeTruthy();
+      await expect(layout()).resolves.toStrictEqual(WHOLE);
+    });
+
+    // The browser has shortcuts of its own there: Ctrl+Shift+T opens the last tab closed.
+    it.each<{ one: Key; what: string }>([
+      { one: shifted("KeyB", "x", "X"), what: "the X of a Dvorak one" },
+      { one: shifted("KeyF", "u", "U"), what: "the U of a Dvorak one" },
+      { one: shifted("KeyF", "t", "T"), what: "the T of a Colemak one" },
+      { one: shifted("KeyB", "ç", "Ç"), what: "the Ç of a Turkish F one" },
+      { one: shifted("KeyF", "a", "A"), what: "the A of a Turkish F one" },
+      { one: shifted("KeyF", "š", "Š"), what: "the Š of a Lithuanian one" },
+    ])("leave $what alone, in their places", async ({ one }) => {
+      await open("c/sales", MESSAGE);
+      await expect(pressOn(one)).resolves.toBeFalsy();
+      await expect(layout()).resolves.toStrictEqual(WHOLE);
     });
   });
 

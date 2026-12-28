@@ -22,6 +22,13 @@ const LayoutContext = createContext<DesktopLayout | null>(null)
 export const DesktopLayoutProvider = LayoutContext.Provider
 export const useDesktopLayout = (): DesktopLayout | null => useContext(LayoutContext)
 
+// The B and the F of ⌘⇧B and ⌘⇧F (with Ctrl off a Mac), by what the key writes: on a Dvorak, a Colemak or a Turkish F
+// keyboard, their places on an American one are other letters'. Those places still count where the key writes no Latin
+// letter, as on a keyboard without a B or an F: a Russian one has И and А there, and an Arabic one can have a bracket.
+const LATIN = /^\p{Script=Latin}$/u
+const asksFor = (e: KeyboardEvent, letter: 'B' | 'F'): boolean =>
+  LATIN.test(e.key) ? e.key.toUpperCase() === letter : e.code === `Key${letter}`
+
 export function useLayout(ready: boolean, mac: boolean): DesktopLayout {
   const [manual, setManual] = useState(false)
   const [focus, concentrate] = useState(false)
@@ -75,8 +82,8 @@ export function useLayout(ready: boolean, mac: boolean): DesktopLayout {
         return
       }
       if (!s.ready || getState().dialog || !e.shiftKey || e.altKey || !(s.mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return
-      if (e.code === 'KeyB') toggle()
-      else if (e.code === 'KeyF') (used('focus_mode'), concentrate((f) => !f))
+      if (asksFor(e, 'B')) toggle()
+      else if (asksFor(e, 'F')) (used('focus_mode'), concentrate((f) => !f))
       else return
       e.preventDefault()
       e.stopPropagation()

@@ -640,6 +640,17 @@
     "reads": "Search results and the content of public pages"
    },
    {
+    "about": "TikTok, YouTube and Reddit data and research endpoints",
+    "auth": "oauth",
+    "category": "research",
+    "fields": [],
+    "id": "monid",
+    "name": "Monid",
+    "reads": "The data endpoints it offers and what each one costs",
+    "warning": "Monid is a paid gateway: queries go through its servers and some cost money from your prepaid Monid wallet. Prices appear before each run.",
+    "writes": "Run queries on public data, some charged to your Monid wallet"
+   },
+   {
     "about": "Web search and pages as Markdown",
     "auth": "none",
     "category": "research",
@@ -1329,6 +1340,17 @@
     "id": "exa",
     "name": "Exa",
     "reads": "Resultados de busca e o conteúdo de páginas públicas"
+   },
+   {
+    "about": "Dados e endpoints de pesquisa do TikTok, YouTube e Reddit",
+    "auth": "oauth",
+    "category": "research",
+    "fields": [],
+    "id": "monid",
+    "name": "Monid",
+    "reads": "Os endpoints de dados que ele oferece e quanto custa cada um",
+    "warning": "O Monid é um gateway pago: as consultas passam pelos servidores dele e algumas custam dinheiro da sua carteira pré-paga no Monid. Os preços aparecem antes de cada execução.",
+    "writes": "Rodar consultas em dados públicos, algumas cobradas da sua carteira no Monid"
    },
    {
     "about": "Busca na web e páginas em Markdown",

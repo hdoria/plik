@@ -4,6 +4,7 @@ import type { EnvPair, KeyRequestAnswer, VaultKey, VaultKeyInput, VaultLogin, Va
 // is kept in sync by its events; actions go to the core over RPC.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ThoughtCache, type RetainedThought } from './thoughts'
+import { archiveSelectedSkills } from './skill-archive'
 import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } from '../../shared/harness-keys'
 import { L, lang, langName, setLang } from '../../shared/lang'
 import type { Lang } from '../../shared/lang'
@@ -93,7 +94,7 @@ import { FILES_CHOSEN, FILES_OTHER_AGENTS } from '../../shared/agent-files'
 import type { ChosenLeave } from './conversation-files'
 import type { FilesLeave } from './files-choice'
 import { newsOf } from './reread'
-import { call, connect, disconnect } from './rpc'
+import { call, callWithTimeout, connect, disconnect } from './rpc'
 import type { PeopleChange } from './channel-choice'
 import { FailedError, NoAnswer, Refused } from './rpc-errors'
 import { onPostgres, serves, setServed } from './served'
@@ -205,6 +206,8 @@ export interface State {
   channelSummaryRev: number // access changes invalidate every open summary
   channelSummaryChanges: Record<string, number> // an edit invalidates only its own channel
   reportsRev: number // discard aggregates, pages and in-flight reads when the viewer's access changes
+  selectedSkills: ReadonlySet<string>
+  skillArchive: { ids: ReadonlySet<string>; phase: 'confirming' | 'archiving' } | null
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
   // Goes up when the AI providers or the default change (PostgreSQL): what shows them reads again.
   aiRev: number
@@ -259,7 +262,10 @@ export interface Toast {
 export type Dialog = { kind: 'members' | 'settings' | 'channel-people' | 'call'; id: string } | { kind: 'new-agent' } | { kind: 'agent-archive'; agentId: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string }; invite?: { id: string; scope?: string } } | { kind: 'shared-invite-ready'; link: string } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
 
 // `thread`: the replies to a message (its id), next to the conversation.
-export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string; focus?: string; token?: number }
+export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string; focus?: string; token?: number } | { kind: 'work'; job: string; at?: WorkPlace; token?: number } | { kind: 'picture'; id: string }
+
+// What a piece of work's panel opens on: its stages, or something inside them.
+export type WorkPlace = { view: 'files'; messageId: string; set: string; path?: string } | { view: 'steps'; stage: string; failed?: true } | { view: 'picture'; id: string } | { view: 'subject'; key: string }
 
 export const initials = (name: string): string =>
   name
@@ -347,6 +353,8 @@ let state: State = {
   browsers: [],
   routines: [],
   skills: [],
+  selectedSkills: new Set(),
+  skillArchive: null,
   platform: 'mac',
   packaged: false,
   isolatedComputers: true,
@@ -1052,6 +1060,7 @@ function conversationAudienceChanged(next: Conversation): boolean {
 // PostgreSQL sends a hint without recipe text or routine data. Withdraw affected rows
 // before publishing a change of access. Only the latest read since the opening wins.
 let skillRead = 0
+let skillsRead: Promise<void> = Promise.resolve()
 function syncSkills(e: CoreEvent): void {
   if (!onPostgres() || !serves('listSkills')) return
   if (e.type === 'agent') {
@@ -1062,9 +1071,33 @@ function syncSkills(e: CoreEvent): void {
   // Never keep a private history or an archived recipe across a role change.
   if (e.type !== 'skills_changed') set(s => ({ ...s, skills: [] }))
   const accept = (skills: Skill[]): void => {
-    if (read === skillRead) set(s => ({ ...s, skills }))
+    if (read !== skillRead) {
+      return
+    }
+    // What another admin archived meanwhile is no longer picked, even if it comes back.
+    set(s => ({ ...s, skills, selectedSkills: new Set([...s.selectedSkills].filter((id) => skills.some((k) => k.id === id && k.state === 'active'))) }))
   }
-  void call('listSkills').then(accept, () => accept([]))
+  const withdraw = (): void => {
+    if (read === skillRead) {
+      set(s => ({ ...s, skills: [] }))
+    }
+  }
+  skillsRead = callWithTimeout(15_000, 'listSkills').then(accept, withdraw)
+}
+// While the list is read again there are no skills here, and that is no answer about any of them.
+async function skillsSettled(): Promise<void> {
+  const read = skillsRead
+  await read
+  if (read !== skillsRead) {
+    await skillsSettled()
+  }
+}
+async function thenSettled(sent: Promise<void>): Promise<void> {
+  try {
+    await sent
+  } finally {
+    await skillsSettled()
+  }
 }
 
 let routineRead = 0
@@ -1120,6 +1153,15 @@ function mayMoveApprovals(e: CoreEvent): boolean {
     return !was || was.wiki !== e.agent.wiki
   }
   return e.type === 'people' || e.type === 'connections' || e.type === 'agent_computers' || e.type === 'docs'
+}
+
+// Prune on the event itself. A page can be unmounted, or React can batch an
+// archive and a reactivation into one render that only sees the active row.
+function deselectSkill(s: State, id: string): ReadonlySet<string> {
+  if (!s.selectedSkills.has(id)) return s.selectedSkills
+  const selected = new Set(s.selectedSkills)
+  selected.delete(id)
+  return selected
 }
 
 function apply(e: CoreEvent): void {
@@ -1415,9 +1457,12 @@ function apply(e: CoreEvent): void {
       case 'routine_removed':
         return { ...s, routines: s.routines.filter((r) => r.id !== e.id) }
       case 'skill':
-        return { ...s, skills: upsert(s.skills, e.skill).sort((a, b) => a.name.localeCompare(b.name)) }
+        return {
+          ...s, skills: upsert(s.skills, e.skill).sort((a, b) => a.name.localeCompare(b.name)),
+          selectedSkills: e.skill.state === 'active' ? s.selectedSkills : deselectSkill(s, e.skill.id)
+        }
       case 'skill_removed':
-        return { ...s, skills: s.skills.filter((k) => k.id !== e.id) }
+        return { ...s, skills: s.skills.filter((k) => k.id !== e.id), selectedSkills: deselectSkill(s, e.id) }
       case 'wiki':
         return { ...s, wikiRev: s.wikiRev + 1 }
       case 'whatsapp':
@@ -1471,9 +1516,11 @@ function apply(e: CoreEvent): void {
           const { picture: _old, ...person } = p
           return e.picture ? { ...person, picture: e.picture } : person
         }) }
-      case 'people':
+      case 'people': {
         // A demotion can revoke access to team folders without editing a folder.
-        return recheckReports(withMe({ ...s, docsRev: s.docsRev + 1, people: e.people, ...(e.former ? { former: e.former } : {}) }))
+        const next = recheckReports(withMe({ ...s, docsRev: s.docsRev + 1, people: e.people, ...(e.former ? { former: e.former } : {}) }))
+        return amAdmin(next) ? next : { ...next, selectedSkills: new Set<string>() }
+      }
       case 'inbox':
         return { ...s, inbox: e.inbox ?? s.inbox }
       case 'delegations':
@@ -1539,15 +1586,16 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
 export async function start(): Promise<void> {
   // The notice this page was opened by, or one touched before it knows whose it is (below).
   let noticed = windowless() ? hashToNotice(location.hash) : undefined
-  window.tucano.onNavigate((id, thread) => {
+  window.tucano.onNavigate((id, thread, message) => {
     // A notice can outlive what it was about: whoever left that conversation stays where they are.
     if (state.ready && !stillThere({ kind: 'conversation', id }, state)) {
       return
     }
     noticed = { conversationId: id, threadId: thread }
     openForNotice(state.you, noticed)
-    navigate({ kind: 'conversation', id })
-    if (thread) openThread(thread)
+    const at = thread ?? message
+    navigate({ kind: 'conversation', id, ...(message && at ? { message: at } : {}) })
+    if (thread) openThread(thread, message)
   })
   window.tucano.onNavigatePage?.((page) => {
     if (page === 'servers') setTab('settings', 'servidores')
@@ -1672,6 +1720,8 @@ export async function start(): Promise<void> {
       browsers: snap.browsers,
       routines: snap.routines,
       skills: snap.skills,
+      selectedSkills: new Set(),
+      skillArchive: null,
       // The PostgreSQL host reports Linux even when the browser uses Mac shortcuts.
       platform: snap.postgres && typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? 'mac' : snap.platform,
       packaged: snap.packaged,
@@ -2554,8 +2604,8 @@ export const submitDecisions = (messageId: string, answers?: (Answer | null)[]):
   afterDraft(messageId, () => fire(L('ui.store.iCouldntSendTheAnswers'), 'submitDecisions', { messageId, ...(answers ? { answers } : {}) }))
 
 // The person is writing: the core gets what will answer ready. Once in a while per place, and
-// nobody needs to hear if it didn't work. `opened`: they only opened it (the agent's kept session
-// starts again, while they read; the router waits for them to type).
+// nobody needs to hear if it didn't work. `opened`: they only opened it (nothing starts for that,
+// unless a click on its last card would call the agent).
 const typed = new Map<string, number>()
 const typedWhere = (conversationId: string, threadId?: string, opened = false): string => `${conversationId}:${threadId ?? ''}:${opened ? 'o' : 't'}`
 // PostgreSQL: their message took the line with it, so the next one they write is said sooner.
@@ -2578,6 +2628,7 @@ export const typing = (conversationId: string, threadId?: string, opened = false
 }
 
 export const stopRun = (messageId: string): void => void fire(L('ui.store.iCouldntStopTheReply'), 'stopRun', { messageId })
+export const stopBackground = (messageId: string, id: string): void => void fire(L('ui.store.iCouldntStopTheReply'), 'stopBackground', { messageId, id })
 // A message of mine sent again with other words, or shown in another of its versions; one gone for good, with its
 // thread (src/shared/message-rights.ts says who may).
 export const editMessage = (messageId: string, text: string): Promise<void> => call('editMessage', { messageId, text })
@@ -2708,6 +2759,7 @@ export const closePanel = (): void => {
 // The panel over the whole page, or back beside the conversation. Closing it always brings the conversation back.
 export const widenPanel = (wide: boolean): void => set((s) => ({ ...s, panelWide: wide && !!s.panel }))
 export const openThread = (messageId: string, focus?: string): void => openPanel({ kind: 'thread', id: messageId, ...(focus && { focus, token: Date.now() }) })
+export const openWork = (job: string, at?: WorkPlace): void => openPanel({ kind: 'work', job, ...(at ? { at } : {}), token: Date.now() })
 // I've seen this thread up to now (it's open, or was just closed).
 export const seeThread = (rootId: string): void =>
   set((s) => {
@@ -2792,6 +2844,50 @@ export const decideSkill = (id: string, approve: boolean): void =>
 export const restoreSkill = (skillId: string, versionId: number, expectedAt?: number): void => void fire(L('ui.store.iCouldntRestoreTheVersion'), 'restoreSkill', { skillId, versionId, ...(expectedAt === undefined ? {} : { expectedAt }) })
 export const archiveSkill = (id: string, archived: boolean, expectedAt?: number): void =>
   void fire(archived ? L('ui.store.iCouldntArchiveTheSkill') : L('ui.store.iCouldntBringTheSkillBack'), 'archiveSkill', { id, archived, ...(expectedAt === undefined ? {} : { expectedAt }) })
+export function selectSkills(ids: ReadonlySet<string>): void {
+  if (!amAdmin(state) || state.skillArchive) return
+  const selectedSkills = new Set(state.skills.filter((k) => k.state === 'active' && ids.has(k.id)).map((k) => k.id))
+  set((s) => ({ ...s, selectedSkills }))
+}
+
+// The dialog and the batch outlive SkillsPage. A replacement snapshot, on
+// the other hand, must never inherit a previous viewer's work or results.
+export async function archiveSkills(confirm: (count: number) => Promise<boolean>): Promise<void> {
+  const ids = state.selectedSkills
+  if (!amAdmin(state) || !ids.size || state.skillArchive) return
+  const current = (): boolean => state.skillArchive?.ids === ids
+  set((s) => ({ ...s, skillArchive: { ids, phase: 'confirming' } }))
+  try {
+    if (!await confirm(ids.size) || !current() || !amAdmin(state)) return
+    set((s) => ({ ...s, skillArchive: { ids, phase: 'archiving' } }))
+    if (onPostgres()) {
+      await skillsSettled()
+    }
+    const result = await archiveSelectedSkills(
+      ids,
+      () => current() && amAdmin(state) ? state : { skills: [], selectedSkills: new Set<string>() },
+      (id) => {
+        // On PostgreSQL the server takes a change only over the version this page has.
+        const expectedAt = onPostgres() ? state.skills.find((k) => k.id === id)?.updatedAt : undefined
+        const sent = callWithTimeout(15_000, 'archiveSkill', { id, archived: true, ...(expectedAt === undefined ? {} : { expectedAt }) })
+        return onPostgres() ? thenSettled(sent) : sent
+      },
+      // There the page hears only that skills changed: what was archived is read before it is counted.
+      async () => {
+        if (!onPostgres()) return
+        const skills = await callWithTimeout(15_000, 'listSkills').catch(() => undefined)
+        if (skills && current()) set((s) => ({ ...s, skills }))
+      }
+    )
+    if (!current() || !amAdmin(state)) return
+    set((s) => ({ ...s, selectedSkills: result.failed }))
+    toast(L('ui.skills.archiveResult', {
+      archived: result.archived, failed: result.failed.size, skipped: result.skipped, unconfirmed: result.unconfirmed
+    }).trim())
+  } finally {
+    if (current()) set((s) => ({ ...s, skillArchive: null }))
+  }
+}
 export const removeSkill = (id: string, expectedAt?: number): void => void fire(L('ui.store.iCouldntRemoveTheSkill'), 'removeSkill', { id, ...(expectedAt === undefined ? {} : { expectedAt }) })
 export const skillVersions = (skillId: string): Promise<SkillVersion[]> => call('skillVersions', { skillId })
 export const checkTrigger = (trigger: Trigger): Promise<string> => call('checkTrigger', { trigger })

@@ -11,7 +11,7 @@ import {
 import { adminError, isAdmin } from '../policy-people'
 import type { NumberRow } from '../whatsapp/store-types'
 import { fold } from '../whatsapp/tools'
-import { keep } from '../whatsapp/wire'
+import { keepPerson } from '../whatsapp/wire'
 import { shareAdministration } from './administration'
 import { presentPerson } from './agents'
 import { drizzleOn } from './drizzle'
@@ -78,7 +78,7 @@ function selection(access: WhatsAppAccess[], active: Set<string>): WhatsAppAcces
   if (!Array.isArray(access)) throw new Refusal(L('core.whatsapp.index.permissionsToSaveAreMissing'))
   if (access.length > ACCESS_MAX) throw new Refusal(L('core.postgresTasks.tooMany'))
   for (const row of access) {
-    if (!row || row.level !== 'read' || typeof row.chat !== 'string' || row.chat.length > CHAT_ID_MAX || row.chat.includes('\0') || !keep(row.chat)) {
+    if (!row || row.level !== 'read' || typeof row.chat !== 'string' || row.chat.length > CHAT_ID_MAX || row.chat.includes('\0') || !keepPerson(row.chat)) {
       throw new Refusal(L('core.postgresTasks.invalid'))
     }
     if (!active.has(row.agentId)) throw new Refusal(L('core.accessPolicy.thatAgentIsntAvailableTo'))

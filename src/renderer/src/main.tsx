@@ -28,6 +28,7 @@ import './leve-team-people.css'
 import './leve-team-shared.css'
 import './store.css'
 import './completo.css'
+import './work.css'
 
 hearEscOnce()
 askLostStylesAgain()
