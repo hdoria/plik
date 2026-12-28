@@ -307,6 +307,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(asks(fake)).toBe(before);
       await expect(s.names()).resolves.toStrictEqual(["Tracker"]);
       await expect(written()).resolves.toStrictEqual(["connector.connected"]);
+      // The window closes on the list, which this page may not have read since.
+      expect(s.told).toHaveBeenCalledTimes(2);
     }, 60_000);
 
     it("is found with nothing but its address, and from the catalog", async () => {
