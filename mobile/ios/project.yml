@@ -28,6 +28,9 @@ targets:
     platform: iOS
     sources:
       - path: Tucano
+      # The product's name, for the words said before any server gives its own (Brand.swift).
+      - path: ../../config/product.json
+        buildPhase: resources
     dependencies:
       - package: TucanoCore
     scheme:

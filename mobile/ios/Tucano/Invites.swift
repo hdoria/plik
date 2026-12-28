@@ -477,7 +477,7 @@ private struct InviteReady: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 4) {
-                ShareLink(item: ready.link, message: Text(several ? String(localized: "Entre no nosso Tucano por este link (vale por 7 dias)") : String(localized: "Entre no nosso Tucano por este link (vale uma vez, por 7 dias)"))) {
+                ShareLink(item: ready.link, message: Text(several ? String(localized: "Entre no nosso time em \(BrandNames.shared.name) por este link (vale por 7 dias)") : String(localized: "Entre no nosso time em \(BrandNames.shared.name) por este link (vale uma vez, por 7 dias)"))) {
                     Label("Mandar o convite", systemImage: "square.and.arrow.up")
                 }
                 .buttonStyle(.big)

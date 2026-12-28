@@ -66,7 +66,7 @@ export class BlobShape {
     return p.join(' ');
   }
 
-  /** The rounder one of the smaller toucans ("Achamos seu Tucano", the wait). */
+  /** The rounder one of the smaller toucans ("Achamos seu servidor", the wait). */
   static readonly small = new BlobShape([0.44, 0.56, 0.52, 0.48], [0.50, 0.44, 0.56, 0.50]);
 }
 
@@ -81,7 +81,7 @@ export function shadow(elevation: number, color: Color = '#000000'): ViewStyle {
   };
 }
 
-/** The toucan on its blob: the welcome's, smaller on "Achamos seu Tucano". */
+/** The toucan on its blob: the welcome's, smaller on "Achamos seu servidor". */
 export function ToucanOnBlob({
   blob = 250,
   toucan: size = 196,

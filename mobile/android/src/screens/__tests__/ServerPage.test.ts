@@ -117,7 +117,7 @@ describe('the button of an open file', () => {
   test.each([
     [new NotSaved('unavailable'), 'Este arquivo não está mais disponível para você.'],
     [new NotSaved('signedOut'), 'Entre de novo para baixar este arquivo.'],
-    [new NotSaved('offline'), 'Sem conexão com o seu Tucano.'],
+    [new NotSaved('offline'), 'Sem conexão com o seu servidor.'],
     [new Error('no room'), 'Não consegui baixar o arquivo. Tente de novo.'],
   ])('says why it did not come, and shares nothing: %s', async (no, said) => {
     web().onShown(CSV)

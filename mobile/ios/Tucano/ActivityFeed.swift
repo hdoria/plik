@@ -163,7 +163,7 @@ private struct ActivityRow: View {
                 AgentFace(agent: agent, size: 36, working: state == .active)
                 VStack(alignment: .leading, spacing: 4) {
                     SideOrStack(spacing: 5) {
-                        Text(agent?.name ?? "Tucano").font(.subheadline.weight(.bold))
+                        Text(agent?.name ?? BrandNames.shared.name).font(.subheadline.weight(.bold))
                         SideOnly { Circle().fill(state.tint).frame(width: 6,height: 6) }
                         Text(state.label).font(.caption.weight(.medium)).foregroundStyle(Theme.text2)
                         SideOnly { Spacer() }

@@ -76,7 +76,7 @@ final class MoreTests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let open = springboard.buttons.matching(NSPredicate(format: "label IN {'Abrir', 'Open'}")).firstMatch
         if open.waitForExistence(timeout: 3) { open.tap() }
-        XCTAssertTrue(app.staticTexts["Esse não é um link de conexão do Tucano"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Esse não é um link de conexão"].waitForExistence(timeout: 8))
         let ok = shown(app.buttons.matching(NSPredicate(format: "label IN {'OK', 'Ok', 'Fechar'}")), timeout: 3)
         if ok.exists { ok.tap() }
     }
