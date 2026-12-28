@@ -1,6 +1,7 @@
 import { L } from '../../../../shared/lang'
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { saveSkill, type SkillInput } from '../../store'
+import { Refused } from '../../rpc-errors'
 import { onPostgres, serves } from '../../served'
 import { RECOMMENDED_SKILL_BODY_LENGTH, skillLengthNote } from '../../../../shared/skills'
 import { Card, Field } from '../Pages'
@@ -12,10 +13,22 @@ export function SkillForm({ draft, expectedAt, onChange, onClose }: { draft: Ski
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const set = (patch: Partial<SkillInput>): void => onChange({ ...draft, ...patch })
+  // The id of each new skill sent from here. The same one sent again, after an answer that got lost, has the same id, and
+  // the server makes nothing twice. With other words it is another skill.
+  const ids = useRef(new Map<string, string>())
   const save = (): void => {
     setError(null)
     setSaving(true)
-    saveSkill(draft, expectedAt).then(onClose, (e: unknown) => {
+    const words = JSON.stringify(draft)
+    const clientId = draft.id === undefined ? (ids.current.get(words) ?? crypto.randomUUID()) : undefined
+    if (clientId !== undefined) {
+      ids.current.set(words, clientId)
+    }
+    saveSkill(draft, expectedAt, clientId).then(onClose, (e: unknown) => {
+      // Made then, and deleted since: the person has read it, and the next one they send is another.
+      if (e instanceof Refused && e.code === 'not-found') {
+        ids.current.delete(words)
+      }
       setSaving(false)
       setError(message(e))
     })
