@@ -181,7 +181,7 @@ describe("text sizes in the iPhone app", () => {
       // A picture.
       "Artifacts.swift: 280, alignment: .leading",
       // The messages not sent yet. With larger text it leaves room for what can be done with one.
-      "Offline.swift: max(items.count == 1 ? 80 : 150, one)",
+      "Offline.swift: max(items.count == 1 ? 80 : 150, size.isAccessibilitySize ? one + line : one)",
       // A proposal over the field of its conversation.
       "Proposals.swift: 340",
     ]);
