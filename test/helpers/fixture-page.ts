@@ -21,9 +21,12 @@ const TYPES: Record<string, string> = {
 };
 
 // What answers for the page in a browser's context. `html` puts the tags that bring the page's code where they go.
+// `asShipped`: with the React people get. The one of development runs each effect of the app twice as something opens
+// (StrictMode), and the second time may put right what the first left wrong.
 export const fixturePage = async (
   fixture: string,
-  html: (code: string) => string
+  html: (code: string) => string,
+  asShipped = false
 ): Promise<(context: BrowserContext) => Promise<void>> => {
   const made = await build({
     build: {
@@ -36,8 +39,11 @@ export const fixturePage = async (
       write: false,
     },
     configFile: false,
+    ...(asShipped
+      ? { define: { "process.env.NODE_ENV": JSON.stringify("production") } }
+      : {}),
     logLevel: "error",
-    oxc: { jsx: { runtime: "automatic" } },
+    oxc: { jsx: { development: !asShipped, runtime: "automatic" } },
   });
   const files = new Map<string, Buffer>();
   const tags: string[] = [];

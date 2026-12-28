@@ -157,15 +157,29 @@ const answers: Partial<Record<Method, () => unknown>> = {
 
 const { port1, port2 } = new MessageChannel();
 port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
-  port2.postMessage({ id: data.id, result: answers[data.method]?.() });
+  const answer = (): void => {
+    port2.postMessage({ id: data.id, result: answers[data.method]?.() });
+  };
+  if (heldEsc.holds === data.method) {
+    heldEsc.held.push(answer);
+  } else {
+    answer();
+  }
 });
 port2.start();
 const ignore = (): void => {
   // Nothing of this happens here.
 };
 // `heard`: how many times what is behind everything on the page heard Esc. `copies`: the next key is the one before, said
-// again, as a Mac says the Esc that gives up on an accent.
-const heldEsc = { ask, copies: false, heard: 0 };
+// again, as a Mac says the Esc that gives up on an accent. `holds`: what the core is asked for and doesn't answer until each
+// of `held` is called.
+const heldEsc: {
+  ask: typeof ask;
+  copies: boolean;
+  heard: number;
+  held: (() => void)[];
+  holds?: Method;
+} = { ask, copies: false, heard: 0, held: [] };
 export type HeldEsc = typeof heldEsc;
 Object.assign(window, {
   // The page of a server: the address says which screen opens.
