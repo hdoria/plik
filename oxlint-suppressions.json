@@ -17949,9 +17949,6 @@
     "react-hooks/exhaustive-deps": {
       "count": 1
     },
-    "react-hooks/rules-of-hooks": {
-      "count": 1
-    },
     "react/button-has-type": {
       "count": 90
     },
@@ -17963,9 +17960,6 @@
     },
     "react/hook-use-state": {
       "count": 4
-    },
-    "react/hooks": {
-      "count": 1
     },
     "react/immutability": {
       "count": 2
@@ -18022,7 +18016,7 @@
       "count": 10
     },
     "typescript/strict-boolean-expressions": {
-      "count": 296
+      "count": 297
     },
     "typescript/strict-void-return": {
       "count": 3
@@ -31795,6 +31789,9 @@
     "no-inline-comments": {
       "count": 1
     },
+    "typescript/no-unnecessary-type-assertion": {
+      "count": 1
+    },
     "typescript/no-unsafe-return": {
       "count": 1
     },
@@ -34190,7 +34187,7 @@
       "count": 3
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 5
+      "count": 6
     },
     "typescript/parameter-properties": {
       "count": 1
@@ -34211,6 +34208,9 @@
       "count": 1
     },
     "unicorn/numeric-separators-style": {
+      "count": 2
+    },
+    "unicorn/prefer-dom-node-dataset": {
       "count": 2
     },
     "unicorn/prefer-math-trunc": {
@@ -46419,29 +46419,6 @@
     },
     "vitest/prefer-to-be-truthy": {
       "count": 3
-    }
-  },
-  "test/picture-file.test.ts": {
-    "no-sequences": {
-      "count": 1
-    },
-    "no-void": {
-      "count": 2
-    },
-    "require-unicode-regexp": {
-      "count": 3
-    },
-    "unicorn/numeric-separators-style": {
-      "count": 2
-    },
-    "vitest/prefer-expect-resolves": {
-      "count": 2
-    },
-    "vitest/prefer-strict-equal": {
-      "count": 3
-    },
-    "vitest/prefer-to-be-truthy": {
-      "count": 2
     }
   },
   "test/plan-reset.test.ts": {
@@ -62584,14 +62561,11 @@
     "import/consistent-type-specifier-style": {
       "count": 1
     },
-    "no-proto": {
-      "count": 1
-    },
     "no-sequences": {
       "count": 1
     },
     "typescript/dot-notation": {
-      "count": 2
+      "count": 1
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 2
@@ -62606,13 +62580,13 @@
       "count": 2
     },
     "vitest/prefer-strict-equal": {
-      "count": 16
+      "count": 15
     },
     "vitest/prefer-to-be-falsy": {
-      "count": 1
+      "count": 2
     },
     "vitest/prefer-to-be-truthy": {
-      "count": 2
+      "count": 1
     },
     "vitest/valid-expect": {
       "count": 1
@@ -65229,7 +65203,7 @@
       "count": 1
     },
     "no-inline-comments": {
-      "count": 7
+      "count": 6
     },
     "no-plusplus": {
       "count": 2

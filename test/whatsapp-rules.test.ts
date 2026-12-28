@@ -129,7 +129,8 @@ describe('settings and access', () => {
       { agentId: 'a1', chat: 'c3', level: 'weird', send: 'weird' },
       { agentId: 'a1', chat: '120363000000000001@g.us', level: 'reply', send: 'auto' }, // a group: the agent answers when called unless told otherwise
       { agentId: 'a1', chat: '120363000000000002@g.us', level: 'reply', send: 'ask', wake: 'every' },
-      { agentId: 'a1', chat: 'c4', level: 'reply', send: 'ask', wake: 'every' }, // "wake" only means something in a group
+      // "wake" only means something in a group.
+      { agentId: 'a1', chat: 'c4', level: 'reply', send: 'ask', wake: 'every' },
       null
     ] as unknown as WhatsAppAccess[]
     expect(cleanAccess(rows, new Set(['a1']))).toEqual([
