@@ -3,8 +3,8 @@ import Network
 import Testing
 @testable import TucanoCore
 
-/// A server on this Mac that gives every request the same answer, and keeps what each one asked for.
-private final class Site: Sendable {
+/// A server on this Mac that gives every request the same answer (nil: none, ever), and keeps what each one asked for.
+final class Site: Sendable {
     private let listener: NWListener
     private let asked = Asked()
     let origin: URL
@@ -14,7 +14,7 @@ private final class Site: Sendable {
         func add(_ line: String) { lines.append(line) }
     }
 
-    init(_ answer: @escaping @Sendable (_ path: String) -> String) async throws {
+    init(_ answer: @escaping @Sendable (_ path: String) -> String?) async throws {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let (listener, asked) = (try NWListener(using: parameters), asked)
@@ -26,7 +26,8 @@ private final class Site: Sendable {
                 let path = line.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
                 Task {
                     await asked.add(String(line))
-                    connection.send(content: Data(answer(path).utf8), completion: .contentProcessed { _ in connection.cancel() })
+                    guard let said = answer(path) else { return }
+                    connection.send(content: Data(said.utf8), completion: .contentProcessed { _ in connection.cancel() })
                 }
             }
         }

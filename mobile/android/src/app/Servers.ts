@@ -6,6 +6,7 @@ import { delay } from '../core/L';
 import { Pairing } from '../core/Pairing';
 import { sameURI } from '../core/URI';
 import { t } from '../ui/L10n';
+import { loadBrands } from './Brand';
 import { Help } from './Help';
 import { eraseExports } from './ExportFile';
 import { eraseOffline } from './Offline';
@@ -78,6 +79,7 @@ export class Servers {
       if (Array.isArray(parsed)) saved = parsed.map(Server.decode).filter((s): s is Server => s != null);
     } catch {}
     servers._list = saved.filter((s) => Secrets.get(s.id) != null);
+    await loadBrands(servers._list.map((s) => s.id));
     return servers;
   }
 

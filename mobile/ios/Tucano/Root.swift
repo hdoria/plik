@@ -46,11 +46,21 @@ struct RootView: View {
             .onChange(of: store.loaded ? store.look(black: black) : nil, initial: true) { _, look in
                 if let look { appearance = look.rawValue }
             }
-            .onAppear { Spoken.shared.remember(server.id) }
+            .onAppear {
+                Spoken.shared.remember(server.id)
+                BrandNames.shared.opened(server.id)
+            }
             .onChange(of: account, initial: true) { _, account in
                 if account.known { Spoken.shared.follow(account.language, on: server.id) }
             }
-            .onDisappear { Spoken.shared.leave(server.id) }
+            // Each time the line comes up: the company may have changed it. Coming in doesn't wait.
+            .onChange(of: store.phase == .live, initial: true) { _, live in
+                if live { Task { await BrandNames.shared.renew(server) } }
+            }
+            .onDisappear {
+                Spoken.shared.leave(server.id)
+                BrandNames.shared.left(server.id)
+            }
     }
 
     private func finishSignIn() {

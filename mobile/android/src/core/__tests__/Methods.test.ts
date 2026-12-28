@@ -586,6 +586,15 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}UserDefaults\.standard\.removeObject\(forKey: Spoken\.key\(id\)\)/],
     ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}UserDefaults\.standard\.set\(Look\.system\.rawValue, forKey: "appearance"\)/],
   ],
+  // The Android's is in app/__tests__/Brand.test.ts, and what the name itself does in BrandTests.swift.
+  'the words say the name of the server that is open, and nothing waits for it': [
+    ['Root.swift', /\.onAppear \{\s+Spoken\.shared\.remember\(server\.id\)\s+BrandNames\.shared\.opened\(server\.id\)\s+\}/],
+    ['Root.swift', /\.onChange\(of: store\.phase == \.live, initial: true\) \{ _, live in\s+if live \{ Task \{ await BrandNames\.shared\.renew\(server\) \} \}\s+\}/],
+    ['Root.swift', /\.onDisappear \{\s+Spoken\.shared\.leave\(server\.id\)\s+BrandNames\.shared\.left\(server\.id\)\s+\}/],
+    ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}BrandNames\.shared\.erase\(id\)\n/],
+    ['Brand.swift', /forResource: "product", withExtension: "json"\)/],
+    ['../project.yml', /- path: \.\.\/\.\.\/config\/product\.json\n\s+buildPhase: resources\n/],
+  ],
   'the preferences hear the whole state and each piece of news': [
     ['Store.swift', /link\.call\("snapshot"[^\n]*\n[^\n]*\n\s+preferences\.opened\(snap\.settings\)/],
     ['Store.swift', /case \.settings\(let s\):\s+preferences\.heard\(s\)/],

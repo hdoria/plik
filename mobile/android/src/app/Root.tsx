@@ -36,6 +36,7 @@ import { t } from '../ui/L10n'
 import { Empty, Screen, SheetOverlay } from '../ui/Scaffolds'
 import { alpha, body, useTheme } from '../ui/Theme'
 import { useAccountLook } from './Account'
+import { useServerBrand } from './Brand'
 import { Links } from './Links'
 import { type Entry, LocalNav, LocalTabShown, Nav, Route, useNav, useNavState } from './Nav'
 import { Notifications, useOpening } from './Notifications'
@@ -88,6 +89,7 @@ export function RootView({
     }
   }, [consentKey])
   const language = useAccountLook(store)
+  useServerBrand(store)
   if (aiConsent === null || language === undefined) return null
   return (
     <LocalStore.Provider value={store}>
