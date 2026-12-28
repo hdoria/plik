@@ -3245,6 +3245,7 @@
   "main.servers.forget": "Forget",
   "main.servers.forgetAServer": "Forget a server",
   "main.servers.forgetTheTucanoAtServername": "Forget the {product} at {serverName}?",
+  "main.servers.itCallsItself": "The server calls itself “{name}”. Whoever runs it chooses that name, so go by the address.",
   "main.servers.letItUseTheCamera": "Let {server} use your camera?",
   "main.servers.onlyThisComputerForgetsThe": "Only this computer forgets the access. The {product} on the server stays there, with everything.",
   "main.servers.openSettings": "Open settings",

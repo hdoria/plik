@@ -351,7 +351,7 @@ ipcMain.handle('servers:list', (e) => (fromApp(e) ? servers.summary() : []))
 ipcMain.handle('connect:door', async (e, sent: unknown) => (fromApp(e) ? await door.act(doorAction(sent)) : null))
 ipcMain.handle('connect:pair', async (e, link: unknown) => {
   if (!fromApp(e) || typeof link !== 'string' || link.length >= 4096) return { result: 'invalid' }
-  const result = await servers.pair(link, true)
+  const result = await servers.pair(link, true, 'person')
   return result === 'invalid' || result === 'used' || result === 'unreachable' ? { result, ...pairProblem(result) } : { result }
 })
 ipcMain.on('servers:open', (e, id: unknown) => fromApp(e) && typeof id === 'string' && void servers.show(id))

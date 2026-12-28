@@ -25,10 +25,12 @@ const fake = vi.hoisted(() => ({
   asked: [] as string[],
   exposed: new Map<string, object>(),
   // What the app answers a page's questions with.
-  handled: new Map<string, (event: object) => unknown>(),
+  handled: new Map<string, (event: object, sent?: unknown) => unknown>(),
   // What the app does with what a page only tells it.
   heard: new Map<string, (event: object) => unknown>(),
   installed: vi.fn<() => void>(),
+  // The links it was asked to connect with, and how.
+  paired: [] as unknown[][],
   // What the app's own page was sent, and what the servers' pages were.
   sent: [] as unknown[][],
   told: [] as unknown[][],
@@ -186,6 +188,10 @@ vi.mock(import("../src/main/servers"), () => {
         closedSinceCamera: () => fake.closedSince,
         list: () => [],
         menu: () => [],
+        pair: (...given: unknown[]) => {
+          fake.paired.push(given);
+          return "cancelled";
+        },
         place: vi.fn<() => void>(),
         restore: vi.fn<() => void>(),
         serverOf: (_page: unknown, url: string) =>
@@ -459,5 +465,19 @@ describe("a newer version of the app", () => {
       "server:update-install",
       "connect:update-install",
     ]);
+  });
+});
+
+describe("a link pasted on the app's own page", () => {
+  // Its server may be asked for its name, which no other link lets the app do
+  // before the yes (said-name.test.ts).
+  it("is taken as the person's, and from another page not at all", async () => {
+    const pair = async (from: Asker): Promise<unknown> =>
+      await fake.handled.get("connect:pair")?.(from, "popos://connect");
+    await expect(pair(ownPage())).resolves.toStrictEqual({
+      result: "cancelled",
+    });
+    await expect(pair(at(ANA))).resolves.toStrictEqual({ result: "invalid" });
+    expect(fake.paired).toStrictEqual([["popos://connect", true, "person"]]);
   });
 });

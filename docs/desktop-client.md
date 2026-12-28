@@ -137,13 +137,35 @@ by then (`noCode`), the app says that the invite can't be accepted right now, an
 people ([ADR 0020](adr/0020-link-de-convite-geral.md)) the app asks for the email and its code before the name. An app
 from before either of them shows the server's answer: open the link in the browser.
 
-1. Main shows its own dialog with the server's address. Nothing is spent before the person confirms.
+1. Main shows its own dialog with the server's address, and [the name the server gives itself](#the-servers-name). Nothing is
+   spent before the person confirms.
 2. `redeemCode` (`src/main/redeem.ts`) posts the code to `<origin>/pair` and gets a device key back. A used, expired or
    rate-limited code returns `used`, and the page shows why.
 3. The key is sealed with `safeStorage`. When the system's store is unavailable (or Linux's `basic_text`), nothing is
    saved and the app says so.
 4. The key becomes the `tucano` cookie (`httpOnly`, `sameSite: lax`, `secure` on https) in the server's own partition
    `persist:server-<id>`. It never appears in an address or in a log.
+
+### The server's name
+
+A company's server has [a brand](branding.md#a-companys-brand), and people know it by that name more than by its address.
+`saidName` (`src/main/said-name.ts`) reads it from the server's public `/brand.json` before anything of the link is used. When
+depends on who brought the link:
+
+- **The person**, who pasted it on the connection page or chose **Connect with the copied link** in the menu. That is their
+  go-ahead to ask the server for its name, so the dialog already has it, after the address.
+- **The system.** Any web page can have it open a `popos://connect` link, so nothing goes to the address before the yes. After
+  it, a server with a name gets a second dialog, with the address and the name. One without is not asked about again.
+
+In both:
+
+- **The name proves nothing.** Whoever runs the server chooses it. So the address stays in the question itself, and the name
+  comes below it, in quotes, as what the server says. One with hidden characters, over 40 characters or that reads like an
+  address isn't shown.
+- **The code stays here.** The request has the address and `/brand.json`, with no code, key or cookie. Whoever runs the server
+  can tell that someone pasted the link, or said yes to its address, also if they then say no to the name.
+- **Nothing waits more than a second for it.** After that or 16 KB, with an error, a redirect, a server from before the brand or
+  the product's own brand, it goes on as if nothing had been read. A name that comes later is dropped.
 
 ## Connecting a service
 
