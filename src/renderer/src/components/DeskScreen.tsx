@@ -119,6 +119,43 @@ function useWheel(hand: Hand, screen: RefObject<HTMLElement | null>): void {
   }, [screen]);
 }
 
+// Whether the last thing copied was there. It may be something else once anything
+// is copied here, or the person was out of this screen: a button that copies says
+// nothing of it. The buttons over the screen are still in it.
+function useCopiedThere(
+  field: RefObject<HTMLElement | null>
+): RefObject<boolean> {
+  const copiedThereRef = useRef(false);
+  useEffect(() => {
+    const forgets = (): void => {
+      copiedThereRef.current = false;
+    };
+    const isOut = ({ target }: Event): void => {
+      const screen = field.current?.closest(".desk-screen");
+      if (!(target instanceof Node && screen?.contains(target) === true)) {
+        forgets();
+      }
+    };
+    window.addEventListener("blur", forgets);
+    for (const copies of ["copy", "cut"]) {
+      document.addEventListener(copies, forgets, true);
+    }
+    for (const goes of ["focusin", "pointerdown"]) {
+      document.addEventListener(goes, isOut, true);
+    }
+    return () => {
+      window.removeEventListener("blur", forgets);
+      for (const copies of ["copy", "cut"]) {
+        document.removeEventListener(copies, forgets, true);
+      }
+      for (const goes of ["focusin", "pointerdown"]) {
+        document.removeEventListener(goes, isOut, true);
+      }
+    };
+  }, [field]);
+  return copiedThereRef;
+}
+
 // The keyboard, in a field nobody sees: it puts accents together as in any other,
 // and brings up a phone's keyboard.
 function Keyboard({
@@ -134,17 +171,7 @@ function Keyboard({
   mac: boolean;
   onLeave: () => void;
 }): ReactNode {
-  // Whether the last thing copied was there. Out of this window, it may be anything.
-  const copiedThere = useRef(false);
-  useEffect(() => {
-    const forgets = (): void => {
-      copiedThere.current = false;
-    };
-    window.addEventListener("blur", forgets);
-    return () => {
-      window.removeEventListener("blur", forgets);
-    };
-  }, []);
+  const copiedThereRef = useCopiedThere(field);
   const types = (at: HTMLTextAreaElement): void => {
     const { value } = at;
     at.value = "";
@@ -177,7 +204,7 @@ function Keyboard({
         const press = pressOf(e.nativeEvent, mac);
         if (
           press === undefined ||
-          (press === "paste" && !copiedThere.current)
+          (press === "paste" && !copiedThereRef.current)
         ) {
           return;
         }
@@ -191,7 +218,7 @@ function Keyboard({
           press.with.includes("ctrl") &&
           ["c", "x"].includes(press.key)
         ) {
-          copiedThere.current = true;
+          copiedThereRef.current = true;
         }
         hand(press);
       }}

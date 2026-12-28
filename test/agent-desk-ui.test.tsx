@@ -23,6 +23,8 @@ keepFocus(window);
 Object.assign(window.HTMLElement.prototype, {
   scrollIntoView: vi.fn<() => void>(),
 });
+// React asks, or it hears each key as an old browser's.
+Object.assign(document, { oninput: null });
 Object.assign(globalThis, {
   document,
   Element: window.Element,
@@ -101,7 +103,13 @@ vi.mock(import("../src/renderer/src/store"), async (original) => {
     ...real,
     toast,
     useStore: (select) =>
-      select({ ...real.getState(), ...revs, people, you: "ana" }),
+      select({
+        ...real.getState(),
+        ...revs,
+        people,
+        platform: "linux",
+        you: "ana",
+      }),
   };
 });
 const confirmDialog =
@@ -118,6 +126,9 @@ const { connect } = await import("../src/renderer/src/rpc");
 const { setServed } = await import("../src/renderer/src/served");
 
 const OnPage = (): ReactNode => <AgentDesk agent={lia} desk={useDesk("lia")} />;
+
+// A button over the screen.
+const OVER = ".desk-screen button";
 
 let root: Root;
 const pictures = vi.fn<typeof fetch>();
@@ -153,6 +164,17 @@ const press = async (label: string): Promise<void> => {
     await Promise.resolve();
   });
   await settle();
+};
+// Whether the desktop takes it, and not the field.
+const pressKey = (at: Element | null, key: string): boolean => {
+  const e = new window.Event("keydown", { bubbles: true, cancelable: true });
+  Object.assign(e, {
+    ctrlKey: true,
+    getModifierState: () => false,
+    key,
+  });
+  at?.dispatchEvent(e);
+  return e.defaultPrevented;
 };
 const standing = (
   state: DeskState["state"],
@@ -283,6 +305,32 @@ describe("an agent's desktop on its page", () => {
     expect(sent).toStrictEqual([step(asked)]);
     expect(text()).not.toContain(L("ui.desk.returnBody"));
   });
+
+  it.each([
+    ["nothing else was", undefined, "document", true],
+    ["it was cut here meanwhile", "cut", "document", false],
+    ["it was copied here meanwhile", "copy", "document", false],
+    ["they went to a button of the page", "focusin", "#root button", false],
+    ["they pressed another part of it", "pointerdown", ".desk-view", false],
+    ["they pressed one over the screen", "pointerdown", OVER, true],
+    ["they went to one over the screen", "focusin", OVER, true],
+  ] as const)(
+    "pastes what was copied there if %s",
+    async (_if, does, at, is) => {
+      view = standing("held", { personId: "ana" });
+      await show();
+      const keys = document.querySelector("textarea");
+      pressKey(keys, "c");
+      if (does !== undefined) {
+        const target =
+          at === "document" ? document : document.querySelector(at);
+        target?.dispatchEvent(new window.Event(does, { bubbles: true }));
+      }
+      // Left to the field, it is a paste of what was copied here.
+      expect(pressKey(keys, "v")).toBe(is);
+      await settle();
+    }
+  );
 
   it("is read again when a desktop changes, and when a computer does", async () => {
     view = standing("shown");
