@@ -10,6 +10,7 @@ import { approvalNeeded, effectiveAccess } from '../../../../../shared/doc-acces
 import { noAccess, type DocFolder } from '../../../../../shared/docs'
 import { changeBetween } from '../../../../../shared/folder-change'
 import { isTeam } from '../../../../../shared/types'
+import { createFolderOnce } from '../../../made-once'
 import { call } from '../../../rpc'
 import { toast, useStore } from '../../../store'
 import { useFolderMarks } from '../../../folder-marks'
@@ -226,7 +227,7 @@ export function FolderNewSheet({ onClose, onMade }: { onClose: () => void; onMad
   const make = (): void => {
     if (!name.trim() || busy) return
     setBusy(true)
-    call('docFolderSave', { parentId: null, name: name.trim(), rule: '' }).then(
+    createFolderOnce(null, name.trim()).then(
       (f) => onMade(f),
       (e: unknown) => {
         setError(errorText(e))
