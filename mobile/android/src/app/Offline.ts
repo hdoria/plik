@@ -5,6 +5,7 @@ import { Snapshot, type JSON, type Message } from '../core/Models'
 import { type QueueState, reopened } from '../core/Outgoing'
 import { erasePlaces, type KeptPlaces } from '../core/ReadingPlaces'
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import { brand } from './Brand'
 import { eraseExports } from './ExportFile'
 import { Links } from './Links'
 
@@ -35,6 +36,7 @@ export function eraseOffline(id: string) {
   if (folder.exists) folder.delete()
   erasePlaces(id)
   eraseExports()
+  brand.erase(id)
   void AsyncStorage.multiRemove(['store-' + id + ':drafts', 'backup-' + id, 'app:language-' + id]).catch(() => {})
 }
 

@@ -449,7 +449,7 @@ export function WikiPageScreen({ title }: { title: string }) {
         if (!alive || !(e instanceof Refusal)) return;
         const empty = e.why === t('Resposta vazia do servidor.') || e.why === t('Resposta inesperada do servidor.') || e.why === t('vazio');
         if (e.offline) {
-          if (pageNow.current == null) setFailed(t('Sem conexão com o seu Tucano.'));
+          if (pageNow.current == null) setFailed(t('Sem conexão com o seu servidor.'));
         } else if (empty) {
           setMissing(true); // the server answered null: no page by that title
         } else if (pageNow.current == null) {

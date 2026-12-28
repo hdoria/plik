@@ -46,11 +46,21 @@ struct RootView: View {
             .onChange(of: store.loaded ? store.look(black: black) : nil, initial: true) { _, look in
                 if let look { appearance = look.rawValue }
             }
-            .onAppear { Spoken.shared.remember(server.id) }
+            .onAppear {
+                Spoken.shared.remember(server.id)
+                BrandNames.shared.opened(server.id)
+            }
             .onChange(of: account, initial: true) { _, account in
                 if account.known { Spoken.shared.follow(account.language, on: server.id) }
             }
-            .onDisappear { Spoken.shared.leave(server.id) }
+            // Each time the line comes up: the company may have changed it. Coming in doesn't wait.
+            .onChange(of: store.phase == .live, initial: true) { _, live in
+                if live { Task { await BrandNames.shared.renew(server) } }
+            }
+            .onDisappear {
+                Spoken.shared.leave(server.id)
+                BrandNames.shared.left(server.id)
+            }
     }
 
     private func finishSignIn() {
@@ -324,7 +334,7 @@ struct RootView: View {
     @ViewBuilder private var status: some View {
         switch store.phase {
         case .connecting where store.agents.isEmpty:
-            Label("Conectando ao seu Tucano…", systemImage: "antenna.radiowaves.left.and.right").banner()
+            Label("Conectando ao seu servidor…", systemImage: "antenna.radiowaves.left.and.right").banner()
         case .offline where store.server.pin != nil:
             // A Tucano on a computer at home: only on its Wi-Fi, with the computer on.
             Label("Longe do computador: só no Wi-Fi de casa. Se ele mudou de rede, leia o QR de novo.", systemImage: "wifi.exclamationmark").banner(Theme.warn)
@@ -395,7 +405,7 @@ struct MoreScreen: View {
                 // The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'.
                 if store.isAdmin {
                     VStack(alignment: .leading, spacing: 8) {
-                        GroupLabel(text: String(localized: "O Tucano")).padding(.horizontal, 6)
+                        GroupLabel(text: BrandNames.shared.name).padding(.horizontal, 6)
                         group {
                             if store.managesConnections {
                                 link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", store.connections.map { "\($0.list.count)" } ?? "")
@@ -475,10 +485,10 @@ struct MoreScreen: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     group {
-                        Button { full = true } label: { row(String(localized: "Tucano completo"), "macwindow", "", trailing: "chevron.right") }
+                        Button { full = true } label: { row(String(localized: "Página completa"), "macwindow", "", trailing: "chevron.right") }
                         Button(action: switchServer) { row(String(localized: "Trocar de servidor"), "square.stack.fill", "", trailing: "chevron.right") }
                     }
-                    footnote("O Tucano completo é a tela do seu Tucano, como no computador.")
+                    footnote("A página completa é a tela do seu servidor, como no computador.")
                 }
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 28)
@@ -506,7 +516,7 @@ struct MoreScreen: View {
                 Image("Toucan").resizable().frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(store.me?.name.ifEmpty(String(localized: "Você")) ?? store.settings.workspaceName.ifEmpty("Tucano"))
+                Text(store.me?.name.ifEmpty(String(localized: "Você")) ?? store.settings.workspaceName.ifEmpty(BrandNames.shared.name))
                     .titleStyle(.person).foregroundStyle(Theme.text).lines(2)
                 if let me = store.me {
                     Text([role(me.role), me.about.isEmpty ? nil : me.about].compactMap { $0 }.joined(separator: " · "))
@@ -530,7 +540,7 @@ struct MoreScreen: View {
 
     /// The Tucano's name, and the server's when it says something else.
     private var tucanoLine: String {
-        let name = store.settings.workspaceName.ifEmpty("Tucano")
+        let name = store.settings.workspaceName.ifEmpty(BrandNames.shared.name)
         if store.me == nil { return store.server.name.ifEmpty(name) } // the title already says the Tucano's name
         return name == store.server.name || store.server.name.isEmpty ? name : "\(name) · \(store.server.name)"
     }

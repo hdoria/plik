@@ -854,7 +854,7 @@ export const rememberYouSuccess = useYouSuccess
 export function youWords(e: unknown): string {
   if (e instanceof Refusal) return e.why
   if (e instanceof Error && e.message.length > 0) return e.message
-  return t('Sem conexão com o seu Tucano.')
+  return t('Sem conexão com o seu servidor.')
 }
 
 /** A page inside the app, with the browser's own sign-ins (the iPhone's SFSafariViewController): a Custom Tab. */

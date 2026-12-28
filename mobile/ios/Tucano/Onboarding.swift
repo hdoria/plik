@@ -5,7 +5,7 @@ import UIKit
 /// The first minutes on a Tucano, once per Tucano on this phone. RootView shows it in place of the
 /// tabs until `done` (which is what records the agreement), and `leave` goes back to the servers.
 ///
-/// - Anyone who connected by QR code or link: Achamos seu Tucano → O combinado. Who joined by an
+/// - Anyone who connected by QR code or link: Achamos seu servidor → O combinado. Who joined by an
 ///   invite (InviteSheet was their step 1) starts at O combinado.
 /// - Then what is missing: Primeiro, você (without a name), the first agent (the owner, while the
 ///   server says there is none: FirstAgentFlow) and Conheça o time (who an invite just brought).
@@ -172,23 +172,23 @@ private struct OnboardingWait: View {
     }
 
     private var title: String {
-        if phase == .signedOut { return String(localized: "O acesso a este Tucano não vale mais") }
-        if stuck { return home ? String(localized: "Não achei seu computador") : String(localized: "Seu Tucano não respondeu") }
-        return home ? String(localized: "Procurando seu computador…") : String(localized: "Abrindo seu Tucano…")
+        if phase == .signedOut { return String(localized: "O acesso a este servidor não vale mais") }
+        if stuck { return home ? String(localized: "Não achei seu computador") : String(localized: "Seu servidor não respondeu") }
+        return home ? String(localized: "Procurando seu computador…") : String(localized: "Abrindo seu servidor…")
     }
 
     private var subtitle: String {
         if phase == .signedOut { return String(localized: "Peça um novo convite, ou conecte de novo com o QR code.") }
         if stuck {
             return home
-                ? String(localized: "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o Tucano aberto. Se você negou o acesso à rede local, ligue em Ajustes › Tucano › Rede local. Se o computador mudou de rede, volte e leia o QR de novo.")
+                ? String(localized: "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o aplicativo aberto nele. Se você negou o acesso à rede local, ligue em Ajustes › Tucano › Rede local. Se o computador mudou de rede, volte e leia o QR de novo.")
                 : String(localized: "Veja se o iPhone está na internet. Continuo tentando enquanto isso.")
         }
         return String(localized: "Só um instante.")
     }
 }
 
-// MARK: Achamos seu Tucano
+// MARK: Achamos seu servidor
 
 private struct FoundStep: View {
     @Environment(Store.self) private var store
@@ -212,7 +212,7 @@ private struct FoundStep: View {
                     .frame(width: 180, height: 180)
                     .padding(.top, 30)
 
-                    Text("Achamos seu Tucano").titleStyle(.screen).foregroundStyle(Theme.text)
+                    Text("Achamos seu servidor").titleStyle(.screen).foregroundStyle(Theme.text)
                         .multilineTextAlignment(.center).padding(.top, 30)
                     Text(found)
                         .textStyle(.message).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
@@ -306,7 +306,7 @@ private struct FoundStep: View {
     private var teamDetail: String {
         if store.team.isEmpty {
             if store.lacksFirstAgent, store.firstSetup?.later == false { return String(localized: "A gente monta o primeiro junto, em 1 minuto") }
-            return store.managesAgents ? String(localized: "Você cria o primeiro quando quiser") : String(localized: "Quem cuida do Tucano cria os agentes")
+            return store.managesAgents ? String(localized: "Você cria o primeiro quando quiser") : String(localized: "Quem cuida do servidor cria os agentes")
         }
         return store.team.prefix(4).map(\.name).formatted(.list(type: .and))
     }
@@ -331,13 +331,13 @@ private struct DealStep: View {
                     VStack(alignment: .leading, spacing: 22) {
                         point("sparkles", tint: Theme.agentText("violet"), fill: Theme.agentSoft("violet"),
                               String(localized: "Seus agentes são IA"),
-                              String(localized: "O que você manda vai pros provedores de IA deste Tucano, como Anthropic, OpenAI ou Google, pra gerar as respostas."))
+                              String(localized: "O que você manda vai pros provedores de IA deste servidor, como Anthropic, OpenAI ou Google, pra gerar as respostas."))
                         point("person.badge.key", tint: Theme.actionText, fill: Theme.accentSoft,
-                              String(localized: "Quem cuida do Tucano decide"),
+                              String(localized: "Quem cuida do servidor decide"),
                               String(localized: "Os provedores e o que os agentes acessam são escolha do dono do time."))
                         point("lock", tint: Theme.agentText("teal"), fill: Theme.agentSoft("teal"),
                               String(localized: "Sem anúncio, sem rastreamento"),
-                              String(localized: "O app só fala com o seu Tucano."))
+                              String(localized: "O app só fala com o seu servidor."))
                         point("flag", tint: Theme.danger, fill: Theme.danger.opacity(0.14),
                               String(localized: "Respeito, sem exceção"),
                               String(localized: "Conteúdo ofensivo ou abusivo tira o acesso. Pra denunciar algo, toque e segure."))

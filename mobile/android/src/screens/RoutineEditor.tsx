@@ -130,7 +130,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
           </FormSection>
           {preserveSchedule ? <FormSection header={t('Quando')}>
             <View style={{ gap: 5, paddingVertical: 10 }}>
-              <Text style={[body(15),{color:T.text2}]}>{t('Este agendamento avançado será mantido. Para alterar os horários, abra o Tucano completo.')}</Text>
+              <Text style={[body(15),{color:T.text2}]}>{t('Este agendamento avançado será mantido. Para alterar os horários, abra a página completa, em Você.')}</Text>
               {nextRun != null && <Text style={[body(15),{color:T.text}]}>{new Date(nextRun).toLocaleString(L10n.locale)}</Text>}
             </View>
           </FormSection> : <FormSection header={t('Quando')}>

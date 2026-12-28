@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { FlatList, Pressable, ScrollView, Text, View } from 'react-native'
+import { useBrandName } from '../app/Brand'
 import { Route } from '../app/Nav'
 import { useStore, type Store } from '../app/Store'
 import { Author, type Message } from '../core/Models'
@@ -162,6 +163,7 @@ function ActivityList({ rows, initial, close }: { rows: Entry[]; initial: Filter
 
 function ActivityRow({ entry, close }: { entry: Entry; close?: () => void }) {
   const store = useStore()
+  const name = useBrandName()
   const T = useTheme()
   const a = store.agent('work' in entry ? entry.work.agentId : Author.agentId(entry.message.author))
   const state = status(store, entry)
@@ -180,7 +182,7 @@ function ActivityRow({ entry, close }: { entry: Entry; close?: () => void }) {
       <View style={{ flex: 1, gap: 4 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
           <Text numberOfLines={1} style={[body(14, 'bold'), { color: T.text, flexShrink: 1 }]}>
-            {a?.name ?? 'Tucano'}
+            {a?.name ?? name}
           </Text>
           <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
           <Text numberOfLines={1} style={[body(12, 'medium'), { color: T.text2, flex: 1 }]}>
