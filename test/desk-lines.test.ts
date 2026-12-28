@@ -5,6 +5,7 @@ import { connect, createServer } from "node:net";
 import type { Socket } from "node:net";
 import { createInterface } from "node:readline";
 import { setTimeout } from "node:timers/promises";
+import { promisify } from "node:util";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +14,14 @@ import { DeskScreen, isScreen } from "../src/core/runners/desk-screen";
 import type { Act } from "../src/runner/desk/acts.ts";
 import { JobError } from "../src/runner/wire.ts";
 import { jpegOf, wordsIn } from "./helpers/fake-desk";
+
+// The same wait, and by the clock of a test that has stopped it: vi.useFakeTimers only stops the global one.
+vi.mock(import("node:timers/promises"), async (original) => ({
+  ...(await original()),
+  setTimeout: async (...wait) =>
+    // oxlint-disable-next-line typescript/strict-void-return -- Node has a promise of its own for this one
+    await promisify(globalThis.setTimeout)(...wait),
+}));
 
 const open: Socket[] = [];
 afterEach(() => {
@@ -25,6 +34,7 @@ afterEach(() => {
 async function box() {
   const asked: unknown[] = [];
   const ends: Socket[] = [];
+  const heard = new EventTarget();
   const server = createServer((one) => {
     ends.push(one);
     open.push(one);
@@ -34,6 +44,7 @@ async function box() {
     said.on("error", () => {});
     said.on("line", (line) => {
       asked.push(JSON.parse(line));
+      heard.dispatchEvent(new Event("line"));
     });
   });
   server.listen(0, "127.0.0.1");
@@ -58,10 +69,13 @@ async function box() {
         end?.write(data);
       }
     },
+    // By no clock, since a test may be the one that moves it.
     until: async (n: number) => {
-      await vi.waitFor(() => {
-        expect(asked).toHaveLength(n);
-      });
+      while (asked.length < n) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await once(heard, "line");
+      }
+      expect(asked).toHaveLength(n);
     },
   };
 }
@@ -141,25 +155,37 @@ describe("a desktop's pictures", () => {
     expect(desk.lines).toHaveLength(1);
   });
 
+  // By a clock that only the test moves: what the machine takes, for the lines or for anything else, is no part of it.
   it("are asked for only so often while the desktop changes", async () => {
-    const desk = await box();
-    const screen = new DeskScreen(desk.attach, { pictureMs: 300, turn: 3 });
-    const comes = async (seq: number): Promise<number> => {
-      const asked = performance.now();
-      const next = [screen.after(seq - 1), screen.after(seq - 1)];
-      await desk.until(seq);
-      const waited = performance.now() - asked;
-      desk.says(...picture(seq, "x"));
-      await Promise.all(next);
-      return waited;
-    };
-    await expect(comes(1)).resolves.toBeLessThan(200);
-    await expect(comes(2)).resolves.toBeGreaterThan(200);
-    await expect(comes(3)).resolves.toBeGreaterThan(200);
+    vi.useFakeTimers({
+      toFake: ["clearTimeout", "performance", "setTimeout"],
+    });
+    try {
+      const desk = await box();
+      const screen = new DeskScreen(desk.attach, { pictureMs: 300, turn: 3 });
+      const began = performance.now();
+      // When the box is asked for it. It answers a while after that, which is no reason to wait longer for the next.
+      const comes = async (seq: number): Promise<number> => {
+        const next = [screen.after(seq - 1), screen.after(seq - 1)];
+        // To the end of the wait, if there is one.
+        vi.advanceTimersToNextTimer();
+        await desk.until(seq);
+        const at = performance.now() - began;
+        vi.advanceTimersByTime(150);
+        desk.says(...picture(seq, "x"));
+        await Promise.all(next);
+        return at;
+      };
+      await expect(comes(1)).resolves.toBe(0);
+      await expect(comes(2)).resolves.toBe(300);
+      await expect(comes(3)).resolves.toBe(600);
 
-    // It stood still for a while, so whoever waits hears at once.
-    await setTimeout(400);
-    await expect(comes(4)).resolves.toBeLessThan(200);
+      // It stood still for a while, so whoever waits hears at once.
+      vi.advanceTimersByTime(400);
+      await expect(comes(4)).resolves.toBe(1150);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("come sooner after what a hand did, but not each time", async () => {

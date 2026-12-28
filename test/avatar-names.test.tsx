@@ -88,6 +88,8 @@ const AVATAR = new Set([
   "Who",
   "WhoAvatar",
 ]);
+// A tag is written with its whole name, so a file without any of these words has no avatar to read.
+const NAMES_ONE = new RegExp(`\\b(?:${[...AVATAR].join("|")})\\b`, "u");
 // What is pressed or picked is said by what is in it, and by nothing outside.
 const PRESSED = new Set(["a", "button", "label"]);
 // These say nothing, and the name is said all the same: by who shows the avatar they hold, or by a line with everyone's.
@@ -215,7 +217,9 @@ const hasWordsBeside = (avatar: Node, holders: Node[]): boolean => {
 // Where one of those is, and in which component.
 const silentIn = (code: string): { by: string; line: number }[] => {
   const silent: { by: string; line: number }[] = [];
-  const visit = (node: Node, holders: Node[], within: string): void => {
+  // What holds the node that is being read, the nearest last.
+  const holders: Node[] = [];
+  const visit = (node: Node, within: string): void => {
     const declared = DECLARES.has(node.type) ? nameOf(at(node, "id")) : "";
     const by = /^[A-Z]/u.test(declared) ? declared : within;
     if (
@@ -226,18 +230,20 @@ const silentIn = (code: string): { by: string; line: number }[] => {
     ) {
       silent.push({ by, line: node.loc.start.line });
     }
+    holders.push(node);
     for (const value of Object.values(node)) {
       for (const child of nodesIn(value)) {
-        visit(child, [...holders, node], by);
+        visit(child, by);
       }
     }
+    holders.pop();
   };
   const { program } = parse(code, {
     plugins: ["typescript", "jsx"],
     sourceType: "module",
   });
   for (const node of nodesIn(program)) {
-    visit(node, [], "");
+    visit(node, "");
   }
   return silent;
 };
@@ -268,18 +274,22 @@ describe("an avatar with nothing beside it", () => {
     expect(silent(code)).toBeFalsy();
   });
 
+  // It reads more with each new screen, so it may take the time that every test has on Windows.
   it("asks for the name, everywhere in the app", () => {
     const root = path.resolve("src/renderer/src");
     const files = readdirSync(root, { encoding: "utf-8", recursive: true });
     const found = files
       .filter((file) => file.endsWith(".tsx"))
-      .flatMap((file) =>
-        silentIn(readFileSync(path.join(root, file), "utf-8")).map(
-          ({ by, line }) => ({
-            by: `${path.basename(file, ".tsx")} ${by}`,
-            where: `${file}:${line} ${by}`,
-          })
-        )
+      .map((file) => ({
+        code: readFileSync(path.join(root, file), "utf-8"),
+        file,
+      }))
+      .filter(({ code }) => NAMES_ONE.test(code))
+      .flatMap(({ code, file }) =>
+        silentIn(code).map(({ by, line }) => ({
+          by: `${path.basename(file, ".tsx")} ${by}`,
+          where: `${file}:${line} ${by}`,
+        }))
       );
     expect(
       found.filter(({ by }) => !SAID_ELSEWHERE.has(by)).map((f) => f.where)
@@ -288,5 +298,5 @@ describe("an avatar with nothing beside it", () => {
     expect(new Set(found.map(({ by }) => by))).toStrictEqual(
       new Set(SAID_ELSEWHERE.keys())
     );
-  });
+  }, 60_000);
 });
