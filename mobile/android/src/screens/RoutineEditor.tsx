@@ -63,6 +63,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
   }, []);
 
   const preserveSchedule = form.keepsSchedule;
+  const nextRun = form.nextRun(fields());
 
   const save = () => {
     if (saving.current) return;
@@ -133,7 +134,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
           {preserveSchedule ? <FormSection header={t('Quando')}>
             <View style={{ gap: 5, paddingVertical: 10 }}>
               <Text style={[body(15),{color:T.text2}]}>{t('Este agendamento avançado será mantido. Para alterar os horários, abra o Tucano completo.')}</Text>
-              {existing?.nextAt != null && <Text style={[body(15),{color:T.text}]}>{new Date(existing.nextAt).toLocaleString(L10n.locale)}</Text>}
+              {nextRun != null && <Text style={[body(15),{color:T.text}]}>{new Date(nextRun).toLocaleString(L10n.locale)}</Text>}
             </View>
           </FormSection> : <FormSection header={t('Quando')}>
             <FormRow onClick={() => setPickingTime(true)}>

@@ -60,6 +60,12 @@ public struct RoutineForm: Sendable {
         existing?.trigger != nil || ["date", "monthDay", "times"].contains { schedule?[$0] != nil }
     }
 
+    /// When a schedule that stays as it is runs next. Nil while the routine is off, and until one turned on here is saved: only the server says when.
+    public func nextRun(_ f: RoutineFields) -> Double? {
+        guard f.enabled, let r = existing, r.enabled else { return nil }
+        return r.nextAt
+    }
+
     public func canSave(_ f: RoutineFields) -> Bool {
         !f.name.trimmingCharacters(in: .whitespaces).isEmpty && !f.agentId.isEmpty && !f.prompt.trimmingCharacters(in: .whitespaces).isEmpty
             && (keepsSchedule || !f.days.isEmpty)

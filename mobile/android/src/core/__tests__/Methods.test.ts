@@ -529,6 +529,13 @@ it.each([
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })
 
+// The rule is the Core's (RoutineForm.nextRun), and Android's screen is drawn (RoutineEditor.test.ts).
+it("on the iPhone, an advanced schedule's next run is the one the core says, and no other", () => {
+  const editor = readFileSync(join(mobile, 'ios/Tucano/RoutineEditor.swift'), 'utf8')
+  expect(editor).toMatch(/if form\.keepsSchedule \{\s+Section\("Quando"\) \{\s+Text\("Este agendamento avançado[^\n]*\n\s+if let at = form\.nextRun\(fields\) \{ Text\(Date\(timeIntervalSince1970: at \/ 1000\)\.formatted\(\)\) \}\n/)
+  expect(editor).not.toContain('nextAt')
+})
+
 // The Android Store is run against a server that keeps what it is sent (Store.test.ts, and the root's
 // test/postgres-mobile-preferences.test.ts). The iPhone's isn't, so what it writes in the call is read here.
 const PREFERENCES = {
