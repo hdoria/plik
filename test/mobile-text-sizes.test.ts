@@ -65,6 +65,8 @@ describe("text sizes in the iPhone app", () => {
       `Screens.swift: Text("#")`,
       // The initial of who uses the app, as an icon of the tab bar.
       "TabBar.swift: Text(String(initial)",
+      // How many of the team are left out, in a square like the faces beside it. The team is on the screen Time.
+      String.raw`Today.swift: Text("+\(team.count - 4)")`,
     ]);
   });
 

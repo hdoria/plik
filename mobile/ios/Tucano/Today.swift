@@ -99,14 +99,15 @@ struct TodayScreen: View {
 
     private var teamLine: some View {
         Button { openTeam() } label: {
-            SideOrStack(spacing: 14, stacked: 10) {
+            // Five squares leave the sentence a narrow column, where a larger word no longer fits.
+            SideOrStack(spacing: 14, stacked: 10, from: team.count > 4 ? .xLarge : .accessibility1) {
                 HStack(spacing: 8) {
                     ForEach(team.prefix(4)) { a in
                         let working = store.isWorking(a.id)
                         AgentFace(agent: a, size: 44, working: working).opacity(working ? 1 : 0.55)
                     }
                     if team.count > 4 {
-                        Text("+\(team.count - 4)").textStyle(.detail, .bold).foregroundStyle(Theme.text2)
+                        Text("+\(team.count - 4)").fixedSymbol(14, .bold).foregroundStyle(Theme.text2)
                             .frame(width: 44, height: 44).background(Theme.chip, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                     }
                 }
