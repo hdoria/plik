@@ -581,7 +581,7 @@ function InviteDialog({ admins, mayScope, shared, starts, onClose }: { admins: b
             </label>
             <label className="field">
               <span className="field__label">{L('ui.invite.whatTheyDo')}</span>
-              <input value={about} maxLength={200} placeholder={L('ui.invite.eGHandlesFinance')} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && make()} />
+              <input value={about} maxLength={200} placeholder={L('ui.invite.eGHandlesFinance')} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && make()} />
             </label>
           </div>
           <div className="field">
@@ -683,7 +683,7 @@ function RoleDialog({ role, grantable, onClose }: { role?: RoleView; grantable: 
     <Modal title={role ? L('ui.peopleRoles.editTheRole', { name: role.name }) : L('ui.peopleRoles.newRole')} onClose={onClose}>
       <label className="field">
         <span className="field__label">{L('ui.peopleRoles.roleName')}</span>
-        <input autoFocus value={name} maxLength={MAX_ROLE_NAME} placeholder={L('ui.peopleRoles.eGRecruiting')} onChange={(e) => (setName(e.target.value), setError(''))} onKeyDown={(e) => e.key === 'Enter' && save()} />
+        <input autoFocus value={name} maxLength={MAX_ROLE_NAME} placeholder={L('ui.peopleRoles.eGRecruiting')} onChange={(e) => (setName(e.target.value), setError(''))} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && save()} />
       </label>
       <div className="field" role="group" aria-label={L('ui.peopleRoles.permissions')}>
         <span className="field__label">{L('ui.peopleRoles.permissions')}</span>

@@ -85,7 +85,7 @@ export function NameModal(): ReactNode {
       <p className="small modal__lead">{L('ui.people.itsTheNameTheAgentsUseWith')}</p>
       <label className="field">
         <span className="field__label">{L('ui.people.yourName')}</span>
-        <input autoFocus value={name} maxLength={60} onChange={(e) => (setName(e.target.value), setError(''))} onKeyDown={(e) => e.key === 'Enter' && save()} />
+        <input autoFocus value={name} maxLength={60} onChange={(e) => (setName(e.target.value), setError(''))} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && save()} />
       </label>
       {error && <p className="note note--error">{error}</p>}
       <footer className="modal__foot">

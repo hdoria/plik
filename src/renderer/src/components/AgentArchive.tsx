@@ -154,7 +154,7 @@ export function AgentArchiveDialog({
               setTyped(event.target.value);
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter") {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                 void confirm();
               }
             }}

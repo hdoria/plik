@@ -217,7 +217,7 @@ function TeamNameDialog({ team, onSaved, onFailed, onClose }: { team?: TeamView;
     <Modal title={team ? L('ui.teams.renameTeam', { name: was! }) : L('ui.teams.newTeam')} onClose={onClose}>
       <label className={`field ${error ? 'has-error' : ''}`}>
         <span className="field__label">{L('ui.teams.teamName')}</span>
-        <input autoFocus value={name} maxLength={MAX_TEAM_NAME} placeholder={L('ui.teams.eGSales')} aria-invalid={!!error} onChange={(e) => (setName(e.target.value), setError(''))} onKeyDown={(e) => e.key === 'Enter' && save()} />
+        <input autoFocus value={name} maxLength={MAX_TEAM_NAME} placeholder={L('ui.teams.eGSales')} aria-invalid={!!error} onChange={(e) => (setName(e.target.value), setError(''))} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && save()} />
         {!team && <span className="hint">{L('ui.teams.newTeamHint')}</span>}
       </label>
       {error && <p role="alert" className="note note--error">{error}</p>}

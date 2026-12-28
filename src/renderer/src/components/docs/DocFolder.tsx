@@ -320,7 +320,7 @@ function RuleLine({ folder, may }: { folder: DocFolder; may: boolean }): ReactNo
             onKeyDown={(e) => {
               // Not the one that gives up on an accent: that is the keyboard's.
               if (e.key === 'Escape' && !e.nativeEvent.isComposing) (setEditing(false), setText(folder.rule), setError(''))
-              else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !busy && text.trim() !== rule) save()
+              else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && !busy && text.trim() !== rule) save()
             }}
           />
         </label>
