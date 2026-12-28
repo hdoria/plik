@@ -28,6 +28,8 @@ Como a área guarda contas que outras pessoas abriram, **controlar é mais restr
 | Quem pediu o trabalho em andamento | Sim | Enquanto ele dura, menos com alguém no controle | Não |
 | As outras | Não | Não | Não |
 
+**Quem criou o agente e não é administrador ainda não vê nem assume a tela.** Falta decidir se deve poder, porque pode ser um membro comum. Até lá, só o dono e os administradores veem e assumem, e o que este texto diz de quem criou o agente fica à espera dessa decisão. A regra está num lugar só (`mayUseDesk`, em `src/core/postgres/desks.ts`): o servidor a consulta a cada imagem e a cada gesto, e a página mostra o que ele responder.
+
 **Com alguém no controle, só essa pessoa vê a tela**, porque pode haver uma senha sendo digitada. As outras veem que ela está ocupada, e com quem. Isso vale para todas as linhas da tabela, inclusive o dono.
 
 Quando precisa de uma pessoa, para entrar numa conta por exemplo, o agente só chama quem pode assumir. Se ninguém pode, ele diz isso.
