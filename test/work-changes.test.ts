@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { changesScript, Edits, inside, parseChanges, parseRepos, Places, readWhole, repoScript, repoSet, reposScript, touchedBy, wentInto, workedInCopies, type Read } from '../src/core/changes'
+import { aheadBy, changesScript, Edits, inside, parseChanges, parseRepos, Places, readWhole, repoScript, repoSet, reposScript, touchedBy, wentInto, workedInCopies, type Read } from '../src/core/changes'
 import { formatExec } from '../src/core/computer'
 import { shellCommand } from '../src/core/platform'
 import type { WorkCopy } from '../src/core/work-copies'
@@ -24,7 +24,7 @@ const shell = (script: string, cwd = tmpdir(), more: NodeJS.ProcessEnv = {}): Pr
 }
 const posix = (p: string): string => p.replaceAll('\\', '/')
 const read = async (mask?: (t: string) => string): Promise<Read> => parseChanges(await readWhole((next) => shell(changesScript({ path: posix(repo), base: 'main', commit: base }, next))), mask)!
-const readRepo = async (secs = 60, at = repo): Promise<Read> => parseChanges(await readWhole((next) => shell(repoScript(posix(at), secs, next))))!
+const readRepo = async (secs = 60, at = repo): Promise<Read> => parseChanges(await readWhole((next) => shell(repoScript(posix(at), Date.now() / 1000 - secs, next))))!
 const numbered = (n: number, word = 'line'): string => Array.from({ length: n }, (_, i) => `${word} ${i + 1}\n`).join('')
 
 beforeEach(() => {
@@ -292,6 +292,17 @@ describe('a repository the app did not open', () => {
     git('worktree', 'add', '-q', '-b', 'side', `${repo}-side`)
     expect(parseRepos(await shell(reposScript([`${posix(repo)}-side`])))[0]).toMatchObject({ branch: 'side', main: expect.stringMatching(/it's a repo$/) })
     git('worktree', 'remove', `${repo}-side`)
+  })
+
+  it('comes with the time it is there, never more than it was, and without one when the answer is cut short', async () => {
+    const asked = Date.now()
+    const text = await shell(reposScript([posix(repo)]))
+    const came = Date.now()
+    const ahead = aheadBy(text, came)
+    // The same clock as here: told in whole seconds, and a moment before it came.
+    expect(ahead).toBeLessThanOrEqual(0)
+    expect(ahead).toBeGreaterThan(asked - came - 1000)
+    expect(aheadBy(text.replace(/TUCANO_CLOCK.*/su, ''), came)).toBeUndefined()
   })
   it('names folders in every way a command does', () => {
     const p = new Places()

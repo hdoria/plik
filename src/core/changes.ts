@@ -65,14 +65,15 @@ export const changesScript = (c: Pick<WorkCopy, 'path' | 'base' | 'commit'>, nex
   )
 
 // Any other repository, which may be the person's own folder with work of theirs in it: only the files committed there
-// in the last `secs`, or written since and not committed. What Git itself brought (a pull, a merge, a branch looked at)
-// is nobody's change. They are compared with where the first of those commits left from; brought up to date with the
-// main branch on the way, with that.
-export const repoScript = (path: string, secs: number, next?: Piece): string =>
+// from `since` on, or written since and not committed. What Git itself brought (a pull, a merge, a branch looked at) is
+// nobody's change. They are compared with where the first of those commits left from; brought up to date with the main
+// branch on the way, with that. `since` is a moment of that computer's own clock, in seconds, and not "so long ago": it
+// may be long until this runs, and what the work did first would be left out.
+export const repoScript = (path: string, since: number, next?: Piece): string =>
   packed(
     path,
     [
-      `since=$((now-${Math.max(1, Math.ceil(secs))})); empty=$(git hash-object -t tree /dev/null); head=$(git rev-parse -q --verify HEAD) || head=$empty`,
+      `since=${Math.floor(since)}; empty=$(git hash-object -t tree /dev/null); head=$(git rev-parse -q --verify HEAD) || head=$empty`,
       COMMITS,
       'b=; if [ $head != $empty ]; then',
       '  while read -r t c; do [ -n "$c" ] && git merge-base --is-ancestor $c $head 2>/dev/null || continue; b=$(git rev-parse -q --verify "$c^") || b=$empty; break; done <<< "$log"',
@@ -105,6 +106,7 @@ export interface RepoFound {
   branch: string
 }
 const REPO = 'TUCANO_REPO'
+const CLOCK = 'TUCANO_CLOCK'
 
 // Which repositories these paths are in, and what of the work may be there: `~` is that computer's, a path that isn't
 // from the root is from the folder the agent's commands start in, and one gone by now counts as the folder it was in.
@@ -124,7 +126,7 @@ export function reposScript(paths: readonly string[], known: readonly string[] =
     '  cd "$top" || continue',
     `  echo "${REPO} $top"; echo "main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')"; echo "branch=$(git branch --show-current)"`,
     '  n=$((n+1)); [ $n -lt 12 ] || break',
-    'done; true'
+    `done; echo "${CLOCK} $(date +%s)"`
   ].join('\n')
 }
 
@@ -134,6 +136,15 @@ export function parseRepos(text: string): RepoFound[] {
     const one = (k: string): string => rest.find((l) => l.startsWith(`${k}=`))?.slice(k.length + 1) ?? ''
     return { path, main: one('main').replace(/\/\.git$/, '') || path, branch: one('branch') }
   })
+}
+
+// How far that computer's clock is ahead of the server's, in ms, by what `reposScript` told and when that came. It says the
+// time last, with only the answer left to come. By as long as that takes, this is less than it is and what is looked for
+// begins earlier: it may bring in what was saved right before the work, where the other way round the work's own would be
+// lost. Undefined when the time isn't there, and then the rest may not be whole either.
+export function aheadBy(text: string, came: number): number | undefined {
+  const clock = new RegExp(String.raw`^${CLOCK} (\d+)\r?$`, 'mu').exec(text)?.[1]
+  return clock === undefined ? undefined : Number(clock) * 1000 - came
 }
 
 // The places on a computer that commands and file tools name: whole paths, and folders gone into from where they start.
@@ -181,15 +192,13 @@ export interface Read {
 
 const HEAD = new RegExp(`^${MARK} (\\d+) (\\d+) (\\d+)\\r?\\n([A-Za-z0-9+/=]*)`, 'm')
 // Asks for all of it, piece by piece. Something written between two of them changes what is told: it starts over, once.
-// `asked` and `at`: when the first was asked for and when it came, which is what the ages in it go by.
+// `at`: when the first came, which is what the ages in it go by.
 export interface Whole {
   text: string
-  asked: number
   at: number
 }
 export async function readWhole(ask: (next?: Piece) => Promise<string>, pieces = MAX_PIECES): Promise<Whole | undefined> {
   for (let attempt = 0; ; attempt++) {
-    const asked = Date.now()
     const first = HEAD.exec(await ask())
     if (!first) return undefined
     const at = Date.now()
@@ -200,8 +209,8 @@ export async function readWhole(ask: (next?: Piece) => Promise<string>, pieces =
       same = !!next?.[4] && next[1] === first[1] && next[3] === first[3]
       if (same) text += next![4]!
     }
-    if (same) return { text, asked, at }
-    if (attempt) return { text: first[4]!, asked, at }
+    if (same) return { text, at }
+    if (attempt) return { text: first[4]!, at }
   }
 }
 

@@ -35,7 +35,7 @@ import { DOCS_TOOL_NAMES, DOCS_TOOLS, docsCall } from './docs-tools'
 import { SEARCH_WEB, formatResults, READ_WEB_PAGE, pagePart, readPage, searchWeb, type WebResult } from './web-tools'
 import { approvalContext, approvalContextSchema, changedSince, DELIVER_RESULT, parseResult, resultHints, seenIn, withoutContext, withPictures } from './result-card'
 import { foldersRemoved, madeSinceScript, mayBring, saidMadeSince } from './own-folders'
-import { changesKey, changesScript, EDITS, Edits, parseChanges, parseRepos, Places, readWhole, repoScript, repoSet, reposScript, setOf, touchedBy, wentInto, workedInCopies, type Piece, type RepoFound } from './changes'
+import { aheadBy, changesKey, changesScript, EDITS, Edits, parseChanges, parseRepos, Places, readWhole, repoScript, repoSet, reposScript, setOf, touchedBy, wentInto, workedInCopies, type Piece, type RepoFound } from './changes'
 import { runInStage, STAGE_GRACE, STAGE_PARAM, staged, takeStage, withStage } from './step-stage'
 import type { ChangeSet } from '../shared/patch'
 import { marksOf } from '../shared/picture-versions'
@@ -124,9 +124,11 @@ const LENT_FILE_MS = 180_000
 const LOOK_AT_CHANGES_MS = 15_000 // between looks at what a reply at work changed in files
 // How long before a reply another one may have begun, and still have changed files beside it.
 const AROUND_THEN_MS = 3_600_000
+// Found on a computer whose clock is this far ahead of the server's, in ms (aheadBy).
+type RepoThere = RepoFound & { ahead: number }
 interface Following {
   places: Map<string, Places> // by computer, '' the agent's own
-  found: Map<string, { asked: string; repos: RepoFound[] }>
+  found: Map<string, { asked: string; repos: RepoThere[] }>
   next: number
   timer?: ReturnType<typeof setTimeout>
   turn: Promise<void>
@@ -6198,7 +6200,7 @@ ${note}`,
   // A command or a file tool of a reply ended: where it went is kept, and what changed there is told soon, while the
   // work goes on, or now when the reply is over (a command approved after it, one left running that ended).
   private wentTo(msg: Message, edits: Edits | undefined, connectorId: string | undefined, args: Record<string, unknown>): void {
-    const f = this.following.get(msg.id) ?? { places: new Map<string, Places>(), found: new Map<string, { asked: string; repos: RepoFound[] }>(), next: Date.now() + LOOK_AT_CHANGES_MS, turn: Promise.resolve() }
+    const f = this.following.get(msg.id) ?? { places: new Map<string, Places>(), found: new Map<string, { asked: string; repos: RepoThere[] }>(), next: Date.now() + LOOK_AT_CHANGES_MS, turn: Promise.resolve() }
     this.following.set(msg.id, f)
     const places = f.places.get(connectorId ?? '') ?? new Places()
     f.places.set(connectorId ?? '', places)
@@ -6231,7 +6233,7 @@ ${note}`,
   }
 
   // The repositories a reply's commands and files are in, on each computer, that aren't copies the app opened.
-  private async reposOf(reply: Message, agent: Agent, f: Following | undefined): Promise<(RepoFound & { id: string; connectorId?: string })[]> {
+  private async reposOf(reply: Message, agent: Agent, f: Following | undefined): Promise<(RepoThere & { id: string; connectorId?: string })[]> {
     const known = this.deps.db.workCopies().map((c) => c.path)
     const all = await Promise.all(
       [...(f?.places ?? [])].map(async ([at, places]) => {
@@ -6241,7 +6243,8 @@ ${note}`,
         let found = f!.found.get(at)
         if (!found || found.asked !== asked || !this.controllers.has(reply.id)) {
           const text = paths.length ? await this.placeShell({ agentId: agent.id, conversationId: reply.conversationId, ...(connectorId ? { connectorId } : {}) }, reposScript(paths, known)) : ''
-          found = { asked, repos: parseRepos(text) }
+          const ahead = aheadBy(text, Date.now())
+          found = { asked, repos: ahead === undefined ? [] : parseRepos(text).map((r) => ({ ...r, ahead })) }
           f!.found.set(at, found)
         }
         // Agents that work on this very computer share its folders; any other has its own.
@@ -6262,6 +6265,8 @@ ${note}`,
       const agent = db.agent(agentId)
       if (!agent) return
       const at = { agentId, conversationId: reply.conversationId }
+      // From here on somebody else may write over what it changed: finding the place is part of the look, and may take long.
+      const asked = Date.now()
       const copies = workedInCopies(reply.run, db.workCopies())
       const repos = await this.reposOf(reply, agent, this.following.get(reply.id))
       if (!copies.length && !repos.length && !edits?.paths.length) return
@@ -6293,21 +6298,23 @@ ${note}`,
           if (read === undefined || read.files.length === 0) return []
           const before = db.workCopies().find((x) => x.id === c.id)?.shownBy
           const told = toldBefore(before && before !== reply.id ? db.message(before) : undefined, c.id, read.patches)
-          const mine = touchedBy(now(reply), read, whole!.at, whole!.asked, others(c.path), told)
+          const mine = touchedBy(now(reply), read, whole!.at, asked, others(c.path), told)
           if (!mine.length) return []
           return [{ copy: c, set: setOf(c, read, mine, whole!.at), patches: read.patches }]
         })
       )).flat()
       const fromRepos = (await Promise.all(
         repos.map(async (r) => {
-          const whole = await readWhole((next?: Piece) => this.placeShell({ ...at, ...(r.connectorId ? { connectorId: r.connectorId } : {}) }, repoScript(r.path, (Date.now() - since) / 1000 + 2, next)))
+          // A little before the work, for a disk that keeps its dates by two seconds.
+          const from = (since + r.ahead) / 1000 - 2
+          const whole = await readWhole((next?: Piece) => this.placeShell({ ...at, ...(r.connectorId ? { connectorId: r.connectorId } : {}) }, repoScript(r.path, from, next)))
           const read = parseChanges(whole, mask)
           if (!read?.files.length) return []
           const claimed = (m: Message): string[] => (m.run?.changes ?? []).filter((x) => x.id === r.id).flatMap((x) => x.mine ?? x.files.map((f) => f.path))
           const rest = team()
           const told = rest.flatMap((m) => toldBefore(m, r.id, read.patches))
           // What an earlier look said is its own stays so: the file may have been written again by a colleague since.
-          const own = new Set([...claimed(now(reply)), ...touchedBy(now(reply), read, whole!.at, whole!.asked, others(r.path), told)])
+          const own = new Set([...claimed(now(reply)), ...touchedBy(now(reply), read, whole!.at, asked, others(r.path), told)])
           const mine = read.files.map((f) => f.path).filter((p) => own.has(p))
           return mine.length ? [repoSet(r, read, mine, new Set(rest.flatMap(claimed)), whole!.at)] : []
         })
