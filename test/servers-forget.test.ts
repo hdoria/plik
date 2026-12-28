@@ -51,6 +51,8 @@ const saved = {
 };
 const other = { ...saved, id: "s2", origin: "https://other.example.com" };
 let dir = "";
+// The app's clock, which goes on only while the person reads.
+let clock = 0;
 
 const file = (): string => path.join(dir, "servers.json");
 const kept = (): unknown => JSON.parse(readFileSync(file(), "utf-8"));
@@ -78,10 +80,16 @@ beforeEach(() => {
   writeFileSync(file(), JSON.stringify([saved, other]));
   cleared.length = 0;
   clearing.mockReset().mockResolvedValue();
-  showMessageBox.mockReset().mockResolvedValue({ response: 0 });
+  clock = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clock);
+  showMessageBox.mockReset().mockImplementation(async () => {
+    clock += 700;
+    return await Promise.resolve({ response: 0 });
+  });
   signOut.mockReset().mockResolvedValue(true);
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   rmSync(dir, { force: true, recursive: true });
 });
 
@@ -218,6 +226,7 @@ describe("forgetting a server", () => {
   it("ends the key the page has now, when it signed in again meanwhile", async () => {
     const list = servers();
     showMessageBox.mockImplementation(async () => {
+      clock += 700;
       writeFileSync(
         file(),
         JSON.stringify([{ ...saved, token: "sealed:new-key" }, other])

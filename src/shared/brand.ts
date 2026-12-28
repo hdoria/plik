@@ -223,9 +223,12 @@ export function checkBrandFile(raw: unknown): { brand?: BrandFile; problems: str
   }
 }
 
-// The product's own look: its name, its icon where the web build serves it, Tucano's native theme.
+// The product's own look: its name, its icon where the web build serves it, the colors of the keyboard.
 export function defaultBrand(product: ProductManifest = PRODUCT, icon: string | null = null): PublicBrand {
-  return { name: product.displayName, shortName: product.shortName, custom: false, theme: {}, icon, ownIcon: false, support: {}, legal: {}, product: { name: product.displayName, basedOn: product.basedOn } }
+  return { name: product.displayName, shortName: product.shortName, custom: false, theme: {
+    light: { accent: '#5b34d6', accentText: '#ffffff', button: '#ffc928', buttonText: '#1d1e2c' },
+    dark: { accent: '#7debc3', accentText: '#1d1e2c', button: '#ffc928', buttonText: '#1d1e2c' }
+  }, icon, ownIcon: false, support: {}, legal: {}, product: { name: product.displayName, basedOn: product.basedOn } }
 }
 
 // Where a server serves them, at the root of its host or in a folder (src/shared/base-path.ts).

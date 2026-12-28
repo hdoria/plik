@@ -140,8 +140,8 @@ from before either of them shows the server's answer: open the link in the brows
 1. Main shows its own dialog with the server's address, and [the name the server gives itself](#the-servers-name). Nothing is
    spent before the person confirms. A yes in the first 0.7 s of a question confirms nothing: it was a click or a key for
    something else, and the same question comes back, with a time of its own. A no always counts. The system doesn't tell the
-   app when the question is in sight, so the time runs from just before the app asks for it. The button already chosen
-   depends on who brought the link:
+   app when the question is in sight, so the time runs from just before the app asks for it.
+   [Only one is open at a time](#one-question-at-a-time). The button already chosen depends on who brought the link:
    - **On the connection page**, Enter in the link's field and on its button sends the link as it is let go, so a key held down
      doesn't go on to answer the dialog, which opens with **Connect** chosen. With Cmd down it acts as it goes down, because a
      Mac doesn't tell the page when it is let go.
@@ -155,6 +155,30 @@ from before either of them shows the server's answer: open the link in the brows
    saved and the app says so.
 4. The key becomes the `tucano` cookie (`httpOnly`, `sameSite: lax`, `secure` on https) in the server's own partition
    `persist:server-<id>`. It never appears in an address or in a log.
+
+### One question at a time
+
+The questions before connecting to a server or forgetting one, and the notices about them, wait for each other
+(`src/main/questions.ts`). With two open, the second click on the top one could go on to answer the one below, unread.
+
+- The next one opens once the one before is answered, or failed, and its time starts then. The question before forgetting a
+  server refuses a yes too soon too. The two questions of a link that the system hands over have no other in between.
+- The same link, or the same server to forget, brings no second question while the first is still to be answered. Two
+  different links have one each.
+- Any web page can hand over link after link. What they bring, questions and notices, is at most five: the ones still to be
+  answered and those of the last minute. The app lets go of the others, and says so only in its log. The links that the person
+  brings don't count, nor does a notice after their yes, as of a code already used.
+- In an app that quits, the ones still waiting don't open.
+- **On a Mac** they open over the app's window, because one with no window stops the whole app until the answer. A window that is
+  closed, hidden or minimized comes back first, or nobody would see them. The page under a question takes no click until the
+  answer. The rest goes on: a call, the notifications, the menus. If the window is gone before the answer, the question comes
+  back over a new one. When the app's own code closes or hides the window, Electron answers no for the person first: only
+  quitting does that.
+- A Mac keeps a second question over the same window unseen until the first is answered, and a second click could go on to
+  answer it. So the ones about servers wait for the ones about the camera, the screen and restarting. And with a question over
+  the window, a page's request for the camera or the screen gets a no, and one to restart nothing: they can be asked for again.
+- **On Linux and Windows** they need no window and stay when the app's window closes. One left behind other windows still holds
+  the next ones.
 
 ### The server's name
 

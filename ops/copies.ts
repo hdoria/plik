@@ -25,6 +25,9 @@ export interface Index {
   content?: string
   // Backups only: the files that brand.json names and the brand folder didn't have.
   lacks?: string[]
+  // Backups only: the version that made it refuses the brand inside. Why is said by the run alone: the words can come
+  // from brand.json, and this file is in the clear.
+  brandRefused?: true
 }
 
 export interface Copy {
@@ -145,8 +148,9 @@ export interface Freshness {
   ok: boolean
   // A damaged copy newer than every whole one.
   damaged?: Copy
-  // What the newest backup was made without (Index).
+  // What the newest backup was made without, and whether its own version refuses its brand (Index).
   lacks?: string[]
+  brandRefused?: true
 }
 
 // An unchanged registry is copied again after an hour, by a timer that runs every 5 minutes. The backup copies it too,
@@ -170,7 +174,7 @@ export function freshness(home: string, o: { now: number; maxHours: number }): F
   const [registry] = all[1]!
   const withPeople = all[1]!.find((c) => PEOPLE_FILE in c.index.files)
   return [
-    { ...here(0, row('backup', backup)), ...(lacks.length > 0 ? { lacks } : {}) },
+    { ...here(0, row('backup', backup)), ...(lacks.length > 0 ? { lacks } : {}), ...(backup?.index.brandRefused === true ? { brandRefused: true } : {}) },
     row('backup off the host', all[0]!.find((c) => c.sentAt)),
     here(1, row('registry copy', registry, often)),
     row('registry off the host', all[1]!.find((c) => c.sentAt), often),

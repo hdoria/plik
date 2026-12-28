@@ -78,7 +78,43 @@
   --on-ink-muted: light-dark(#b8afa2, #9d978b);
 }
 
-/* The forest, at sunset. A new install starts here. */
+/* The keyboard. Keep the accent legible on the page and the narrow end of the keys in the bar. */
+:root[data-skin='plik'][data-skin][data-skin],
+.skin-tile[data-skin='plik'] {
+  --panel: light-dark(#ffffff, #1f2029);
+  --bg: light-dark(#f8f8fa, #14151b);
+  --field: light-dark(#ffffff, #242534);
+  --bubble: light-dark(#efebff, #34324e);
+  --border: light-dark(#e0e1e8, #363846);
+  --border-strong: light-dark(#c9cad8, #53566c);
+  --text: light-dark(#1d1e2c, #f5f6fc);
+  --text-2: light-dark(#41445a, #d6d9eb);
+  --text-3: light-dark(#5c5f74, #b9bcd2);
+  --primary: light-dark(#ffc928, #ffc928);
+  --primary-text: light-dark(#1d1e2c, #1d1e2c);
+  --accent: light-dark(#5b34d6, #c3b6ff);
+  --notice: light-dark(#ffc928, #ffc928);
+  --on-notice: light-dark(#1d1e2c, #1d1e2c);
+  --ticket: light-dark(#fff7dc, #292737);
+  --ticket-pale: light-dark(#fffbef, #232330);
+  --ticket-line: light-dark(#e3be56, #7e6d46);
+  --ticket-dash: light-dark(#947115, #ffda65);
+  --bar: light-dark(#1d1e2c, #14151f);
+  --bar-foot: light-dark(#1d1e2c, #14151f);
+  --bar-on: light-dark(#393b56, #35364b);
+  --bar-text: light-dark(#f5f6fc, #f5f6fc);
+  --bar-dim: light-dark(#b9bcd2, #b9bcd2);
+  --bar-icon: light-dark(#e2e4f0, #e2e4f0);
+  --art-logo: light-dark(#1d1e2c, #f5f6fc);
+  --art-sky: light-dark(#f4f2ff, #1b1740);
+  --art-glow: light-dark(#cfc8ff, #4b3aa8);
+  --art-key: light-dark(#b3a8f5, #6352b2);
+  --art-front: light-dark(#6a52d9, #2b2169);
+  --art-ink: light-dark(#1d1e2c, #1d1e2c);
+  --art-mint: light-dark(#7debc3, #7debc3);
+}
+
+/* The forest, at sunset. */
 :root[data-skin='mata'][data-skin][data-skin],
 .skin-tile[data-skin='mata'] {
   /* page */

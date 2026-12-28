@@ -57,7 +57,7 @@ vi.mock("../../ui/Theme", () => ({
 }));
 vi.mock("../../ui/When", () => ({ When: {} }));
 vi.mock("../AgentPanels", () => named("SummarySheet"));
-vi.mock("../AgentTest", () => named("AgentInTest"));
+vi.mock("../AgentTest", () => named("AgentInTestOver"));
 vi.mock("../Artifacts", () => named("ArtifactStrip"));
 vi.mock("../Channels", () => named("ChannelSettings"));
 vi.mock("../Proposals", () => named("ChatProposal"));

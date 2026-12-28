@@ -70,7 +70,7 @@ describe('a new version in Leve', () => {
     expect(card()).toBeNull()
 
     await update({ version: '0.3.2', status: 'ready', next: '0.3.3' })
-    expect(card()!.textContent).toContain('PopOS 0.3.3 pronto')
+    expect(card()!.textContent).toContain('Plik 0.3.3 pronto')
     expect(card()!.querySelector('a')!.getAttribute('href')).toBe('https://github.com/hdoria/popos/releases/tag/v0.3.3')
     await act(async () => void button('Reiniciar', card()!)!.dispatchEvent(new window.Event('click', { bubbles: true })))
     expect(installUpdate).toHaveBeenCalledOnce()
@@ -95,7 +95,7 @@ describe('a new version in Leve', () => {
     as([renata, julia])
     await render(<LeveSettings />)
     await update({ version: '0.3.2', status: 'ready', next: '0.3.3' })
-    expect(versionRow()!.textContent).toContain('O PopOS 0.3.3 está pronto')
+    expect(versionRow()!.textContent).toContain('O Plik 0.3.3 está pronto')
     expect(button('Reiniciar', versionRow()!)).toBeDefined()
   })
 
@@ -130,7 +130,7 @@ describe('a new version in Leve', () => {
     await update({ ...ready, appName: 'Acme Works' })
     expect(card()?.textContent).toContain('Acme Works 0.3.3 pronto')
     await update({ ...ready, appName: '<b>Acme</b>' })
-    expect(card()?.textContent).toContain('PopOS 0.3.3 pronto')
+    expect(card()?.textContent).toContain('Plik 0.3.3 pronto')
 
     await render(<LeveSettings />)
     await update({ ...ready, appName: 'Acme Works' })
@@ -144,6 +144,6 @@ describe('a new version in Leve', () => {
     await vi.waitFor(() => {
       expect(document.querySelector('.whats-new')).not.toBeNull()
     }, 3000)
-    expect(document.querySelector('.whats-new')!.textContent).toContain('Novidades do PopOS 0.3.2')
+    expect(document.querySelector('.whats-new')!.textContent).toContain('Novidades do Plik 0.3.2')
   })
 })

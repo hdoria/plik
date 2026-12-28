@@ -20,7 +20,7 @@ import { NameSheet } from './Join'
 import { ServerWebView, shareFiles } from './WebView'
 import { YouDropdownItem, YouMenuAnchor, YouToggle, youOpenOutside } from './YouForms'
 
-const toucan = require('../../assets/toucan.png')
+const productMark = require('../../assets/app-icon.png')
 
 /**
  * You: who you are on this Tucano, and the rest of it (people, routines, memory, skills, approvals,
@@ -187,7 +187,7 @@ function Header({ store, edit }: { store: Store; edit: () => void }) {
       {me != null ? (
         <PersonFace person={me} size={64} />
       ) : (
-        <Image source={toucan} contentFit="cover" style={{ width: 64, height: 64, borderRadius: 20 }} accessible={false} />
+        <Image source={productMark} contentFit="cover" style={{ width: 64, height: 64, borderRadius: 20 }} accessible={false} />
       )}
       <View style={{ flex: 1, gap: 3 }}>
         <Text numberOfLines={2} ellipsizeMode="tail" style={[display(24, 'black'), { color: T.text }]}>

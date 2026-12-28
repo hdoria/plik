@@ -18,7 +18,7 @@ import { Sheet } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
 import { OnboardingBar, OnboardingMemo } from './StartPieces'
 
-const toucan = require('../../assets/toucan.png')
+const productMark = require('../../assets/app-icon.png')
 
 /**
  * "Eduardo te chamou pro time": the first of the invitee's three steps (then O combinado and the
@@ -295,7 +295,7 @@ function Invitation({ pairing, desk, top }: { pairing: Pairing; desk: JoinDesk; 
         {by != null && by.length > 0 ? (
           <PersonFace person={new Person({ id: by, name: by })} size={34} />
         ) : (
-          <Image source={toucan} contentFit="cover" style={{ width: 34, height: 34, borderRadius: 17 }} />
+          <Image source={productMark} contentFit="cover" style={{ width: 34, height: 34, borderRadius: 17 }} />
         )}
         {/* Still asking the server: a placeholder's look. */}
         <Text style={[body(15), { color: alpha(T.onInk, owner == null && problem === null ? 0.35 : 0.78), flexShrink: 1 }]}>{line}</Text>
