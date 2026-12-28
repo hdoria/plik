@@ -28,6 +28,8 @@ import {
 } from "vitest";
 
 import { isScreen } from "../src/core/runners/desk-screen";
+import { ACT_LIMITS } from "../src/runner/desk/acts.ts";
+import { LETTERS } from "../src/runner/desk/letters.ts";
 import { PASSING } from "../src/runner/desk/passing.ts";
 import {
   CHECK,
@@ -36,6 +38,7 @@ import {
   STATE,
   USER,
 } from "../src/runner/desk/programs.ts";
+import { SPARE_KEYS } from "../src/runner/desk/spare.ts";
 import { isRecord } from "../src/runner/protocol.ts";
 
 const REPO = path.join(import.meta.dirname, "..");
@@ -161,6 +164,25 @@ const standing = (): string =>
     "{{.State.StartedAt}} {{.State.Running}} {{.State.Restarting}}",
     DESK,
   ]);
+// LibreOffice would put other letters in the place of some that are typed.
+const CORRECTS_NOTHING = `
+  const at = "${STATE}/office/user";
+  const off = (path, ...names) => names.map((name) =>
+    '<item oor:path="/org.openoffice.Office.' + path + '"><prop oor:name="' + name +
+    '" oor:op="fuse"><value>false</value></prop></item>').join("");
+  fs.mkdirSync(at, { recursive: true });
+  fs.writeFileSync(at + "/registrymodifications.xcu",
+    '<?xml version="1.0" encoding="UTF-8"?><oor:items xmlns:oor="http://openoffice.org/2001/registry">' +
+    off("Common/AutoCorrect", "CapitalAtSentenceStart", "ChangeDash", "ReplaceDoubleQuote",
+      "ReplaceSingleQuote", "TwoCapitalsAtStart", "UseReplacementTable") +
+    off("Writer/AutoFunction/Format/ByInput", "Enable") +
+    off("Writer/AutoFunction/Completion", "Enable") + "</oor:items>");
+`;
+// It ends with whatever is open, once the desktop passes on.
+const KEEPS_BUSY = `
+  child_process.spawn(process.execPath, ["-e", "for (;;);"], {
+    detached: true, stdio: "ignore" }).unref();
+`;
 // Nothing says when a window that is there takes the keyboard.
 const settles = async (): Promise<void> => {
   // oxlint-disable-next-line promise/avoid-new -- a short wait
@@ -293,9 +315,32 @@ class Link {
     this.child.kill("SIGKILL");
   }
 }
+// What the server waits for one act (src/core/runners/desk-hands.ts).
+const ACT_MS = 60_000;
 const FILE_MANAGER = 0;
 const WRITER = 1;
 const EDITOR = 4;
+
+const filled = (piece: string, most: number): string =>
+  `${piece.repeat(Math.floor((most - 1) / piece.length))}.`;
+// The text programs, held still for a while.
+const holds = (ms: number): void => {
+  const program = `const all = fs.readdirSync("/proc").filter((pid) => {
+      try {
+        const of = fs.readFileSync("/proc/" + pid + "/comm", "utf8").trim();
+        return ["mousepad", "soffice.bin"].includes(of);
+      } catch {}
+    }).map(Number);
+    all.forEach((pid) => process.kill(pid, "SIGSTOP"));
+    console.log("held");
+    setTimeout(() => all.forEach((pid) => process.kill(pid, "SIGCONT")), ${ms});`;
+  asUser(`const child = require("node:child_process").spawn(process.execPath,
+      ["-e", ${JSON.stringify(program)}],
+      { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    child.stdout.once("data", () => process.exit());`);
+};
+const sorted = (text: string): string[] => Array.from(text, String).toSorted();
+const front = (): string => onScreen("xdotool", "getactivewindow");
 
 describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
   let link: Link;
@@ -452,6 +497,170 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     expect(quick.took).toBeLessThan(PASSING.askMs);
     expect(windows()).toStrictEqual([]);
   }, 240_000);
+
+  let tookToType = 0;
+  // What a program has after a text was typed in it, as it says when it is copied.
+  const typedIn = async (
+    turn: number,
+    [nth, program]: readonly [number, string],
+    {
+      isBusy,
+      heldMs = 0,
+      text,
+    }: { isBusy: boolean; heldMs?: number; text: string }
+  ): Promise<string> => {
+    await link.ask("pass", { fresh: true, turn });
+    asUser(CORRECTS_NOTHING);
+    await link.starts(turn, nth);
+    await shows(program);
+    // Its window is there before it takes what is typed. What this leaves there
+    // is selected, and the text takes its place.
+    await vi.waitFor(async () => {
+      await link.types(turn, "x");
+      await link.presses(turn, "a", "ctrl");
+      await link.presses(turn, "c", "ctrl");
+      await settles();
+      expect(onScreen("xsel", "--output", "--clipboard")).toContain("x");
+    }, 30_000);
+    if (isBusy) {
+      asUser(KEEPS_BUSY);
+    }
+    if (heldMs > 0) {
+      holds(heldMs);
+    }
+    const { error, took } = await link.ask("hands", { do: "type", text, turn });
+    expect(error).toBeUndefined();
+    tookToType = took;
+    await settles();
+    await link.presses(turn, "a", "ctrl");
+    await link.presses(turn, "c", "ctrl");
+    await settles();
+    return onScreen("xsel", "--output", "--clipboard");
+  };
+
+  const EDITORS = [
+    ["the text editor", EDITOR, "mousepad"],
+    ["Writer", WRITER, "libreoffice-writer"],
+  ] as const;
+  // As much as one act may carry, in a box with something else to do.
+  const LONG = { isBusy: true, most: ACT_LIMITS.text };
+
+  it.each(EDITORS)(
+    "loses no accented letter of a long text in %s",
+    async (_name, ...program) => {
+      await opened();
+      const text = filled("ação é à õ ü ñ ß “x” – 10 €, ", LONG.most);
+      await expect(typedIn(1, program, { ...LONG, text })).resolves.toBe(text);
+    },
+    120_000
+  );
+
+  it.each(EDITORS)(
+    "types each letter of its keyboard in %s, the capitals as capitals",
+    async (_name, ...program) => {
+      await opened();
+      const text = `${LETTERS.join("")} ÁÂÃÀÇÉÊÍÓÔÕÚ.`;
+      await expect(typedIn(1, program, { isBusy: false, text })).resolves.toBe(
+        text
+      );
+    },
+    120_000
+  );
+
+  it.each(EDITORS)(
+    "types also what its keyboard doesn't have in %s, however late it looks",
+    async (_name, ...program) => {
+      await opened();
+      const rare = "漢 字 Ж я Ω ω Ș ș Ạ ạ 😀".split(" ");
+      expect(rare).toHaveLength(SPARE_KEYS.length);
+      const text = rare.join("");
+      await expect(
+        typedIn(1, program, { heldMs: 1500, isBusy: false, text })
+      ).resolves.toBe(text);
+    },
+    120_000
+  );
+
+  it.each(EDITORS)(
+    "ends each line where it ends in %s, also when it is late",
+    async (_name, ...program) => {
+      await opened();
+      const text = `${"ab,\n".repeat(6)}end`;
+      await expect(
+        typedIn(1, program, { heldMs: 700, isBusy: false, text })
+      ).resolves.toBe(text);
+    },
+    120_000
+  );
+
+  it("types as many lines as it may in time", async () => {
+    await opened();
+    const text = `${"abcdef,\n".repeat(ACT_LIMITS.slow - 1)}end`;
+    const typed = await typedIn(1, [WRITER, "libreoffice-writer"], {
+      isBusy: true,
+      text,
+    });
+    // Not the order, on purpose: with the machine loaded, Writer may be more than
+    // a second late, and about one line's end in thousands goes a line too far.
+    // Where each one goes is the test above, which makes Writer late itself.
+    expect(sorted(typed)).toStrictEqual(sorted(text));
+    expect(tookToType).toBeLessThan(ACT_MS);
+  }, 180_000);
+
+  it("makes one letter of a key, however long it is down", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    await link.starts(1, EDITOR);
+    await shows("mousepad");
+    await settles();
+    onScreen("xdotool", "keydown", "a");
+    await settles();
+    onScreen("xdotool", "keyup", "a");
+    await link.presses(1, "a", "ctrl");
+    await link.presses(1, "c", "ctrl");
+    await settles();
+    expect(onScreen("xsel", "--output", "--clipboard")).toBe("a");
+  }, 120_000);
+
+  it("leaves the shortcuts and the arrows as they are", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    await link.starts(1, EDITOR);
+    await shows("mousepad");
+    await settles();
+    const has = async (text: string): Promise<void> => {
+      await link.presses(1, "a", "ctrl");
+      await link.presses(1, "c", "ctrl");
+      await settles();
+      expect(onScreen("xsel", "--output", "--clipboard")).toBe(text);
+    };
+    await link.types(1, "one\ntwo");
+    for (const key of ["arrowup", "home", "arrowright", "arrowdown"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one key after the other
+      await link.presses(1, key);
+    }
+    await link.types(1, "x");
+    await link.presses(1, "arrowleft");
+    await link.types(1, "Y");
+    await has("one\ntYxwo");
+    await link.presses(1, "end", "ctrl");
+    await link.presses(1, "v", "ctrl");
+    await has("one\ntYxwoone\ntYxwo");
+    await link.presses(1, "z", "ctrl");
+    await has("one\ntYxwo");
+    // From one window to the other, and back.
+    await link.starts(1, FILE_MANAGER);
+    await shows("mousepad", "pcmanfm");
+    await settles();
+    const files = front();
+    await link.presses(1, "tab", "alt");
+    await settles();
+    const editor = front();
+    expect(editor).not.toBe(files);
+    await link.presses(1, "tab", "alt");
+    await settles();
+    expect(front()).toBe(files);
+  }, 120_000);
 
   it("lets a program finish what it was saving", async () => {
     await opened();

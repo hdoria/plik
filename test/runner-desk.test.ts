@@ -23,9 +23,13 @@ import {
   ACT_LIMITS,
   askingOf,
   LET_GO,
-  wordsOf,
+  stepsOf,
 } from "../src/runner/desk/acts.ts";
+import type { Step } from "../src/runner/desk/acts.ts";
 import { empty, keepFiles, remove } from "../src/runner/desk/files.ts";
+import { ranBy } from "../src/runner/desk/kernel.ts";
+import { isQuick, keyboard, LETTERS } from "../src/runner/desk/letters.ts";
+import { LineEnds } from "../src/runner/desk/line-ends.ts";
 import { linesOf } from "../src/runner/desk/lines.ts";
 import { PASS_MS, PASSING, Turns } from "../src/runner/desk/passing.ts";
 import type { Steps } from "../src/runner/desk/passing.ts";
@@ -37,6 +41,7 @@ import {
   SIZE,
 } from "../src/runner/desk/picture.ts";
 import { isExpected, isProgram, runs } from "../src/runner/desk/programs.ts";
+import { SPARE_KEYS, SpareKeys } from "../src/runner/desk/spare.ts";
 import { BOX_LIMITS, boxRequest, firstLine } from "../src/runner/protocol.ts";
 import { CLOSED, CLOSED_DESK, mount } from "./helpers/fake-box";
 
@@ -54,9 +59,9 @@ const gate = (): { open: () => void; wait: Promise<void> } => {
   return { open: () => open?.(), wait };
 };
 
-const words = (act: Record<string, unknown>): string[] | undefined => {
+const stepsFor = (act: Record<string, unknown>): Step[] | undefined => {
   const asking = askingOf({ turn: 1, ...act });
-  return asking && wordsOf(asking.act);
+  return asking && stepsOf(asking.act);
 };
 
 // A screen that is only a list of what was done to it.
@@ -322,9 +327,9 @@ describe("what a hand may do", () => {
     ],
     [{ do: "key", key: "enter" }, "key --delay 4 Return"],
     [{ do: "key", key: "s", with: ["ctrl"] }, "key --delay 4 ctrl+U0073"],
-    [{ do: "type", text: "é\n" }, "key --delay 4 U00e9 Return"],
+    [{ do: "type", text: "é" }, "key --delay 4 U00e9"],
   ])("is said in the hands' own words: %j", (act, said) => {
-    expect(words(act)).toStrictEqual([said]);
+    expect(stepsFor(act)).toStrictEqual([said]);
   });
 
   it.each([
@@ -341,10 +346,11 @@ describe("what a hand may do", () => {
     [{ do: "type", text: "" }],
     [{ do: "type", text: "a\u0000b" }],
     [{ do: "type", text: "a".repeat(ACT_LIMITS.text + 1) }],
+    [{ do: "type", text: "漢".repeat(ACT_LIMITS.slow + 1) }],
     [{ do: "type", text: "a", turn: 0 }],
     [{ do: "type", text: "a", turn: "1" }],
   ])("is nothing else: %j", (act) => {
-    expect(words(act)).toBeUndefined();
+    expect(stepsFor(act)).toBeUndefined();
   });
 
   it("ends with every button and held key let go", () => {
@@ -353,14 +359,252 @@ describe("what a hand may do", () => {
     );
   });
 
+  it("sets apart only what no key has and a line's end", () => {
+    expect(stepsFor({ do: "type", text: "Ação 漢字!\n\ta" })).toStrictEqual([
+      "key --delay 4 U0041 U00e7 U00e3 U006f U0020",
+      { rare: "U6f22" },
+      { rare: "U5b57" },
+      "key --delay 4 U0021",
+      { ends: "line" },
+      "key --delay 4 Tab U0061",
+    ]);
+  });
+
   it("never carries a text as it came, and says it in parts", () => {
     const text = "key exec sh -c ls; ".repeat(4);
-    const said = words({ do: "type", text }) ?? [];
+    const said = stepsFor({ do: "type", text }) ?? [];
     expect(said.length).toBeGreaterThan(1);
     for (const part of said) {
       expect(part).toMatch(/^key --delay 4(?: U[\da-f]{4,6})+$/u);
     }
-    expect(said.join(" ").match(/ U/gu)).toHaveLength(text.length);
+    expect(said.map(String).join(" ").match(/ U/gu)).toHaveLength(text.length);
+  });
+});
+
+describe("the desktop's keyboard", () => {
+  it("has every letter and sign of Portuguese, each on a key of its own", () => {
+    const some = "áàâãçéêíóôõúüÁÀÂÃÇÉÊÍÓÔÕÚÜªº“”‘’–—…€°§";
+    expect(Array.from(some, isQuick)).not.toContain(false);
+    const keys = Array.from(
+      keyboard().matchAll(/^ +key <(?<name>\w+)>/gmu),
+      ({ groups }) => groups?.name
+    );
+    expect(keys).toHaveLength(Math.ceil(LETTERS.length / 2));
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(new Set(LETTERS).size).toBe(LETTERS.length);
+  });
+
+  it.each(["漢", "Ж", "😀", "\n"])("has none for %j", (one) => {
+    expect(isQuick(one)).toBeFalsy();
+  });
+});
+
+describe("the keys lent to what has none", () => {
+  it("leave each character where it was until all the others had their turn", async () => {
+    const put: string[] = [];
+    const spare = new SpareKeys(async (key, code) => {
+      await Promise.resolve();
+      put.push(`${key} ${code}`);
+    });
+    const typed: number[] = [];
+    // One more than there are keys, with the first one again in the middle.
+    const codes = SPARE_KEYS.map((_key, n) => `U${n}`);
+    for (const code of [...codes, "U0", "Unew", "U0", "U2", "U1"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      typed.push(await spare.of(code));
+    }
+    const [first, second, third] = SPARE_KEYS;
+    // The new one takes the second's, which was used longest ago, and the
+    // second then takes the fourth's.
+    expect(typed).toStrictEqual([
+      ...SPARE_KEYS,
+      first,
+      second,
+      first,
+      third,
+      SPARE_KEYS[3],
+    ]);
+    expect(put.slice(SPARE_KEYS.length)).toStrictEqual([
+      `${second} Unew`,
+      `${SPARE_KEYS[3]} U1`,
+    ]);
+  });
+
+  it("forget one that couldn't be put there", async () => {
+    let fails = true;
+    const spare = new SpareKeys(async () => {
+      await Promise.resolve();
+      if (fails) {
+        throw new Error("no");
+      }
+    });
+    await expect(spare.of("U1")).rejects.toThrow("no");
+    fails = false;
+    await expect(spare.of("U1")).resolves.toBe(SPARE_KEYS[0]);
+  });
+});
+
+// Programs that take a while over each, on a clock that only goes when somebody
+// waits.
+const typing = (
+  says: (withinMs: number) => { pid: string; tookMs: number },
+  worksMs: number,
+  // Asleep for one look, before it has done any of it.
+  napsAtMs = -1
+) => {
+  let clock = 0;
+  let idleAt = 0;
+  let napAt = -1;
+  const asked: number[] = [];
+  const ends = new LineEnds({
+    inFront: async (withinMs) => {
+      asked.push(withinMs);
+      const { pid, tookMs } = says(withinMs);
+      clock += tookMs;
+      return await Promise.resolve(pid);
+    },
+    ranBy: (pid) => {
+      const ran = String(Math.min(clock, idleAt));
+      const naps = clock === napAt;
+      return pid === "7" && clock < idleAt && !naps ? undefined : ran;
+    },
+    now: () => clock,
+    wait: async (ms) => {
+      clock += ms;
+      await Promise.resolve();
+    },
+  });
+  const line = async (): Promise<number> => {
+    const from = clock;
+    idleAt = clock + worksMs;
+    napAt = clock + napsAtMs;
+    await ends.rest();
+    return clock - from;
+  };
+  return { asked, line };
+};
+
+describe("the ends of a text's lines", () => {
+  it("wait for the program, which is asked for once", async () => {
+    const { asked, line } = typing(() => ({ pid: "7", tookMs: 5 }), 300);
+    await expect(line()).resolves.toBeGreaterThanOrEqual(300);
+    await expect(line()).resolves.toBeGreaterThanOrEqual(300);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("wait for one that only seemed to rest, with all still to do", async () => {
+    const { line } = typing(() => ({ pid: "7", tookMs: 0 }), 300, 10);
+    await expect(line()).resolves.toBeGreaterThanOrEqual(300);
+  });
+
+  it("wait for one that worked between two looks that found it asleep", async () => {
+    let clock = 0;
+    const ends = new LineEnds({
+      inFront: async () => await Promise.resolve("7"),
+      now: () => clock,
+      ranBy: () => String(Math.min(clock, 300)),
+      wait: async (ms) => {
+        clock += ms;
+        await Promise.resolve();
+      },
+    });
+    await ends.rest();
+    expect(clock).toBeGreaterThanOrEqual(300);
+  });
+
+  it("take no longer than they may with one that sleeps but works on", async () => {
+    let clock = 0;
+    const ends = new LineEnds({
+      inFront: async () => await Promise.resolve("7"),
+      now: () => clock,
+      ranBy: () => String(clock),
+      wait: async (ms) => {
+        clock += ms;
+        await Promise.resolve();
+      },
+    });
+    await ends.rest();
+    expect(clock).toBe(PASSING.lineMs);
+  });
+
+  it("wait again after a time it couldn't be told which program it is", async () => {
+    const answers = ["", "7"];
+    const { asked, line } = typing(
+      () => ({ pid: answers.shift() ?? "", tookMs: 5 }),
+      300
+    );
+    await expect(line()).resolves.toBeLessThan(300);
+    await expect(line()).resolves.toBeGreaterThanOrEqual(300);
+    await expect(line()).resolves.toBeGreaterThanOrEqual(300);
+    expect(asked).toHaveLength(2);
+  });
+
+  it.each([
+    ["never says which it is", ""],
+    ["never rests", "7"],
+  ])("take no longer than they may with one that %s", async (_name, pid) => {
+    const { asked, line } = typing(
+      (withinMs) => ({ pid, tookMs: pid === "" ? withinMs : 5 }),
+      Number.POSITIVE_INFINITY
+    );
+    let all = 0;
+    let longest = 0;
+    for (let n = 0; n < ACT_LIMITS.slow; n += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const took = await line();
+      all += took;
+      longest = Math.max(longest, took);
+    }
+    // One look of ten milliseconds more each, when there is no time left.
+    const looks = ACT_LIMITS.slow * 10;
+    expect(all).toBeGreaterThanOrEqual(PASSING.linesMs);
+    expect(all).toBeLessThanOrEqual(PASSING.linesMs + looks);
+    expect(longest).toBeLessThanOrEqual(2 * PASSING.lineMs + 10);
+    expect(asked.length).toBeLessThanOrEqual(
+      PASSING.linesMs / PASSING.lineMs + 1
+    );
+  });
+});
+
+// The kernel's files, by process: how it is, and how long it ran when counted.
+const kernel =
+  (all: Record<string, { ran?: string; state: string }>) =>
+  (at: string): string => {
+    const [pid = "", file] = at.replace("/proc/", "").split("/");
+    const one = all[pid];
+    const said =
+      file === "schedstat" ? one?.ran : one && `${pid} (a) R (b) ${one.state}`;
+    if (said === undefined) {
+      throw new Error("ENOENT");
+    }
+    return `${said} 20 3\n`;
+  };
+
+describe("how long the desktop's processes have run", () => {
+  it("is told when all of them are asleep", () => {
+    const read = kernel({
+      7: { ran: "100", state: "S" },
+      8: { ran: "50", state: "S" },
+    });
+    expect(ranBy(["7", "8"], read)).toBe("100 50");
+  });
+
+  it.each(["R", "D", "T"])("isn't while one of them is in %s", (state) => {
+    const asleep = { ran: "100", state: "S" };
+    const awake = { ran: "50", state };
+    expect(ranBy(["7", "8"], kernel({ 7: asleep, 8: awake }))).toBeUndefined();
+    expect(ranBy(["7", "8"], kernel({ 7: awake, 8: asleep }))).toBeUndefined();
+  });
+
+  it("goes by whether they are asleep on a kernel that doesn't count it", () => {
+    expect(ranBy(["7"], kernel({ 7: { state: "S" } }))).toBe("");
+    expect(ranBy(["7"], kernel({ 7: { state: "R" } }))).toBeUndefined();
+  });
+
+  it("takes one that ended, or that isn't one, for asleep", () => {
+    const read = kernel({ 7: { ran: "100", state: "S" } });
+    expect(ranBy(["7", "8"], read)).toBe("100 ");
+    expect(ranBy(["../7", "7"], read)).toBe("100");
   });
 });
 
@@ -509,7 +753,7 @@ const place = { x: 0, y: 0 };
 const handsLine = (now: { turn: number }) => {
   const released: number[] = [];
   const desktop = {
-    do: async (_words: readonly string[], goes: () => boolean) =>
+    do: async (_steps: readonly Step[], goes: () => boolean) =>
       await Promise.resolve(goes()),
     pictures: new Pictures(),
     release: async (goes: () => boolean) => {

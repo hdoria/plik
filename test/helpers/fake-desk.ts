@@ -87,10 +87,14 @@ export class FakeDesk extends FakeBox {
     const here = this.attached.get(to);
     const lines = linesOf(
       {
-        do: async (words, goes) => {
+        do: async (steps, goes) => {
           await (this.typing ?? setTimeout(1));
           if (goes()) {
-            this.done.push(...words);
+            this.done.push(
+              ...steps.map((one) =>
+                typeof one === "string" ? one : JSON.stringify(one)
+              )
+            );
           }
           return goes();
         },

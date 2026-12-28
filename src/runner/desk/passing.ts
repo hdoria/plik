@@ -37,6 +37,10 @@ export const PASSING = {
   forceMs: 5000,
   // For one act of the hands.
   handsMs: 5000,
+  // For what a program does with the end of a line, each time and in all of an
+  // act. One that never rests goes on as it can.
+  lineMs: 1000,
+  linesMs: 30_000,
   lookMs: 100,
   // Doing this little for this long, the programs that are left wait for a
   // person. Nobody sees the screen, so nobody will answer if one asks whether to

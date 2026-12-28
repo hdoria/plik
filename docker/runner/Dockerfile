@@ -66,5 +66,5 @@ RUN sed -i 's|^UserInstallation=.*|UserInstallation=file:///work/.state/office|'
 # A shortcut in the folder is a text like any other: with no type of its own, the file manager doesn't start what it
 # names. The programs above are found by their folder.
 RUN node desk/shortcuts.ts && update-mime-database /usr/share/mime && update-desktop-database /usr/share/applications \
- && node desk/close.ts
+ && node desk/keyboard.ts && node desk/close.ts
 CMD ["node", "desk/desk.ts"]
