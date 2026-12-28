@@ -22,11 +22,12 @@ vi.mock('../YouForms', () => ({
   youWords: String,
 }))
 
-type More = Piece['props'] & { secret?: boolean; text?: string; onChange?: (v: string) => void; onSelect?: (v: string) => void; confirm?: string | null; onClosing?: () => void; accessibilityLiveRegion?: string }
+type More = Piece['props'] & { secret?: boolean; text?: string; onChange?: (v: string) => void; onSelect?: (v: string) => void; confirm?: string | null; onClosing?: () => void; header?: string; accessibilityLiveRegion?: string }
 const PAGE = 'https://linear.app/oauth?state=s1'
 const AHEAD = 'Você entra na página do serviço, que abre no navegador. Use uma conta que tenha só o que os agentes precisam.'
 const UNSAFE = 'O serviço deu uma página de entrada que não é um endereço https seguro, então o app não abre. Nada foi conectado.'
 const UNOPENED = 'Não consegui abrir o navegador do celular. Toque em “Abrir a página de entrada” para tentar de novo.'
+const MISSING = 'Preencha o Client ID do aplicativo para continuar.'
 const LATE = 'O prazo de 10 minutos para entrar passou.'
 let out: ConnectOutcome
 let sent: unknown[]
@@ -58,6 +59,16 @@ const ask = async (): Promise<void> => {
   await settled()
 }
 
+const pick = (auth: string): void => shown().find((p) => p.type === 'YouPicker')!.props.onSelect!(auth)
+/** The same by the service's page, from wherever the form is. */
+const askAtItsPage = async (): Promise<void> => {
+  if (shown().some((p) => p.type === 'YouPicker')) pick('oauth')
+  else tap('Conectar pelo endereço')
+  phone.store.connect = async (_: unknown, typed: unknown) => { sent.push(typed); return out }
+  sheet().onConfirm!()
+  await settled()
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
   clearScreen()
@@ -81,11 +92,35 @@ afterEach(() => { vi.useRealTimers() })
 
 describe('connecting a service', () => {
   test('hides the key as it is typed, and nothing else', async () => {
-    out = { kind: 'needsApp' }
+    const answers = held()
     await ask()
     expect(sent).toEqual([{ auth: 'token', token: 'the-key' }])
-    // The address, the name and the key; then what the company's own app is known by.
-    expect(fields().map((f) => f.secret)).toEqual([false, false, true, false, true])
+    // The address, the name and the key.
+    expect(fields().map((f) => f.secret)).toEqual([false, false, true])
+    answers[0]!.fail('No.')
+    await settled()
+    out = { kind: 'needsApp' }
+    await askAtItsPage()
+    // The address, the name, and what the company's own app is known by.
+    expect(fields().map((f) => f.secret)).toEqual([false, false, false, true])
+  })
+
+  test("the company's own app is asked for only with the service's page, and what was typed comes back with it", async () => {
+    out = { kind: 'needsApp' }
+    await askAtItsPage()
+    fields()[3]!.onChange('its-secret')
+    sheet().onConfirm!()
+    await settled()
+    expect(texts()).toContain(MISSING)
+    for (const auth of ['token', 'none']) {
+      pick(auth)
+      expect(texts()).not.toContain(MISSING)
+      expect(shown().some(({ props }) => props.header === 'Um aplicativo da sua empresa')).toBe(false)
+      expect(fields()).toHaveLength(auth === 'token' ? 3 : 2)
+    }
+    pick('oauth')
+    expect(shown().some(({ props }) => props.header === 'Um aplicativo da sua empresa')).toBe(true)
+    expect(fields().map((f) => f.value)).toEqual(['', '', '', 'its-secret'])
   })
 
   test('says before the tap that the page is the service\'s, and only where that is how one signs in', () => {

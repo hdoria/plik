@@ -389,7 +389,7 @@ export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismi
   const { target, typed, waited } = form;
   const app = target?.kind === 'service' ? target.entry.app : target?.kind === 'again' ? (target.entry?.app ?? null) : null;
   const [failed, setFailed] = useState<string | null>(null);
-  const error = failed ?? (form.missingApp ? t('Preencha o Client ID do aplicativo para continuar.') : null);
+  const error = failed ?? (ServiceForm.missingApp(form) ? t('Preencha o Client ID do aplicativo para continuar.') : null);
   const [opening] = useState(() => new PageOpening());
   // From the press that closes it, or from losing the screen it is on.
   useEffect(() => () => opening.leave(), [opening]);
@@ -475,7 +475,7 @@ export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismi
                   <Asked placeholder={f.placeholder} value={typed[f.id] ?? ''} onChange={set(f.id)} secret={f.secret} enabled={!busy} />
                 </YouSection>
               ))}
-              {form.asksApp ? <OwnApp guide={catalog().guide(app, store.connections?.callback ?? '')} callback={store.connections?.callback ?? ''} typed={typed} set={set} busy={busy} /> : null}
+              {ServiceForm.asksApp(form) ? <OwnApp guide={catalog().guide(app, store.connections?.callback ?? '')} callback={store.connections?.callback ?? ''} typed={typed} set={set} busy={busy} /> : null}
               {error !== null ? (
                 <YouSection>
                   <YouErrorLine text={error} />

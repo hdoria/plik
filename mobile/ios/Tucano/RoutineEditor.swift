@@ -43,7 +43,7 @@ struct RoutineEditor: View {
                 if form.keepsSchedule {
                     Section("Quando") {
                         Text("Este agendamento avançado será mantido. Para alterar os horários, abra o Tucano completo.").font(.callout)
-                        if let at = existing?.nextAt { Text(Date(timeIntervalSince1970: at / 1000).formatted()) }
+                        if let at = form.nextRun(fields) { Text(Date(timeIntervalSince1970: at / 1000).formatted()) }
                     }
                 } else {
                     Section("Quando") {

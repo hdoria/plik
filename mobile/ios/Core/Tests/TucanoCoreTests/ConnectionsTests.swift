@@ -216,6 +216,10 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         #expect(ServiceTarget.address.params(typed) == bare.merging(["auth": .string("oauth")]) { $1 })
         #expect(ServiceTarget.address.params(typed.merging(["auth": "none"]) { $1 }) == bare.merging(["auth": .string("none")]) { $1 })
         #expect(ServiceTarget.address.params(typed.merging(["auth": "token"]) { $1 }) == bare.merging(["auth": .string("token"), "token": .string("t")]) { $1 })
+        // The company's own app goes only with the service's page.
+        let app = typed.merging([Typed.appId: "12", Typed.appSecret: "s"]) { $1 }
+        #expect(ServiceTarget.address.params(app)["app"] == .object(["clientId": .string("12"), "clientSecret": .string("s")]))
+        for auth in ["token", "none"] { #expect(ServiceTarget.address.params(app.merging(["auth": auth]) { $1 })["app"] == nil, "\(auth)") }
     }
 
     @Test func toConnectAgainHaveTheTokenOnlyForOneThatSignsInWithIt() throws {
@@ -284,11 +288,29 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         #expect(form.asksApp && !form.missingApp && form.typed == filled().typed)
         form.answered(.needsApp, now: at)
         #expect(form.missingApp)
-        let entry = try catalog().entry("slack")
-        let slack = try #require(entry)
-        #expect(ServiceForm(.service(slack)).asksApp)
+        let own = try catalog().services.filter { $0.app != nil }
+        #expect(own.allSatisfy { ServiceForm(.service($0)).asksApp })
+        let slack = try #require(own.first { $0.id == "slack" })
         // Connecting again asks for it only when it is refused.
-        #expect(try !ServiceForm(.again(one(), slack)).asksApp)
+        var again = ServiceForm(.again(try one(), slack))
+        #expect(!again.asksApp)
+        again.answered(.needsApp, now: at)
+        #expect(again.asksApp)
+    }
+
+    @Test func asksForTheCompanysOwnAppOnlyWithTheServicesPageAndHasItAsItWas() {
+        var form = filled()
+        form.answered(.needsApp, now: at)
+        form.typed[Typed.appId] = "12"
+        form.answered(.needsApp, now: at)
+        #expect(form.asksApp && form.missingApp)
+        for auth in ["token", "none"] {
+            form.typed["auth"] = auth
+            #expect(!form.asksApp && !form.missingApp, "\(auth)")
+            form.typed["auth"] = "oauth"
+            #expect(form.asksApp, "\(auth)")
+            #expect(ServiceTarget.address.params(form.typed)["app"] == .object(["clientId": .string("12"), "clientSecret": .string("other key")]))
+        }
     }
 
     @Test func waitsOnlyForItsOwnSignInAndForAsLongAsTheServerKeepsIt() throws {

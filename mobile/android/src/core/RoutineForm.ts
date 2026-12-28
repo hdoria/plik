@@ -71,6 +71,11 @@ export class RoutineForm {
     return this.existing?.trigger != null || ['date', 'monthDay', 'times'].some((key) => at(s, key) != null)
   }
 
+  /** When a schedule that stays as it is runs next. Null while the routine is off, and until one turned on here is saved: only the server says when. */
+  nextRun(f: RoutineFields): number | null {
+    return f.enabled && this.existing?.enabled === true ? this.existing.nextAt : null
+  }
+
   canSave(f: RoutineFields): boolean {
     return f.name.trim().length > 0 && f.agentId.length > 0 && f.prompt.trim().length > 0 &&
       (this.keepsSchedule || f.days.size > 0)

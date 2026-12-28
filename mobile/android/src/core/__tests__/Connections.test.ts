@@ -189,6 +189,10 @@ describe('what is sent', () => {
     expect(connectParams({ kind: 'address' }, typed)).toEqual({ url: 'https://mcp.example.com', name: 'Mine', auth: 'oauth' })
     expect(connectParams({ kind: 'address' }, { ...typed, auth: 'none' })).toEqual({ url: 'https://mcp.example.com', name: 'Mine', auth: 'none' })
     expect(connectParams({ kind: 'address' }, { ...typed, auth: 'token' })).toEqual({ url: 'https://mcp.example.com', name: 'Mine', auth: 'token', token: 't' })
+    // The company's own app goes only with the service's page.
+    const app = { 'app.id': '12', 'app.secret': 's' }
+    expect(connectParams({ kind: 'address' }, { ...typed, ...app })).toMatchObject({ auth: 'oauth', app: { clientId: '12', clientSecret: 's' } })
+    for (const auth of ['token', 'none']) expect(connectParams({ kind: 'address' }, { ...typed, ...app, auth })).not.toHaveProperty('app')
   })
 
   test('to connect again has the token only for one that signs in with it', () => {
@@ -240,13 +244,29 @@ describe('the form', () => {
     expect(ServiceForm.open(address).typed).toEqual({})
   })
 
+  test("asks for the company's own app only with the service's page, and has it as it was when the person comes back", () => {
+    const typed = ServiceForm.typing(ServiceForm.answered(filled(), { kind: 'needsApp' }, at), 'app.id', '12')
+    const missing = ServiceForm.answered(typed, { kind: 'needsApp' }, at)
+    expect([ServiceForm.asksApp(missing), ServiceForm.missingApp(missing)]).toEqual([true, true])
+    for (const auth of ['token', 'none']) {
+      const other = ServiceForm.typing(missing, 'auth', auth)
+      expect([ServiceForm.asksApp(other), ServiceForm.missingApp(other)]).toEqual([false, false])
+      const back = ServiceForm.typing(other, 'auth', 'oauth')
+      expect(ServiceForm.asksApp(back)).toBe(true)
+      expect(connectParams(address, back.typed)).toMatchObject({ auth: 'oauth', app: { clientId: '12', clientSecret: 'other key' } })
+    }
+  })
+
   test("asks for the company's own app when the server does, with what was typed still there, and says when it is missing", () => {
     const asked = ServiceForm.answered(filled(), { kind: 'needsApp' }, at)
-    expect([asked.asksApp, asked.missingApp, asked.typed]).toEqual([true, false, filled().typed])
-    expect(ServiceForm.answered(asked, { kind: 'needsApp' }, at).missingApp).toBe(true)
-    expect(ServiceForm.open({ kind: 'service', entry: catalog.entry('slack')! }).asksApp).toBe(true)
+    expect([ServiceForm.asksApp(asked), ServiceForm.missingApp(asked), asked.typed]).toEqual([true, false, filled().typed])
+    expect(ServiceForm.missingApp(ServiceForm.answered(asked, { kind: 'needsApp' }, at))).toBe(true)
+    const own = catalog.services.filter((s) => s.app !== null)
+    expect(own.map((s) => s.id)).toContain('slack')
+    expect(own.every((entry) => ServiceForm.asksApp(ServiceForm.open({ kind: 'service', entry })))).toBe(true)
     // Connecting again asks for it only when it is refused.
-    expect(ServiceForm.open({ kind: 'again', connection: one(), entry: catalog.entry('slack')! }).asksApp).toBe(false)
+    const again = ServiceForm.open({ kind: 'again', connection: one(), entry: catalog.entry('slack')! })
+    expect([again, ServiceForm.answered(again, { kind: 'needsApp' }, at)].map(ServiceForm.asksApp)).toEqual([false, true])
   })
 
   test('waits only for its own sign-in, and for as long as the server keeps it', () => {
