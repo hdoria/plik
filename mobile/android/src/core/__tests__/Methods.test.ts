@@ -398,6 +398,22 @@ it("on the iPhone a service's page opens from the tap's answer and from its butt
   expect([times(/\bshow\(/g), times(/\.shared\.open\(/g), times(/\bopenURL\(/g), times(/\bdismiss\(\)/g)]).toEqual([3, 1, 1, 1])
 })
 
+/** How the iPhone says what agents can do in a service. Android's is run (ServiceSheet.test.ts). */
+const ABILITIES: Record<string, RegExp> = {
+  'the core says when, and it comes before what is asked': /\n {12}if let can = target\.abilities \{ Abilities\(can: can\) \}\n {12}Group \{\n/,
+  'and before where one signs in': /Abilities\(can: can\)[\s\S]*if target\.atItsPage\(service\.typed\)/,
+  'a line for reading, and one for changes only where there are any':
+    /\n {12}level\(Text\("Leitura"\), can\.reads\)\n {12}if let writes = can\.writes \{ level\(Text\("Escrita"\), writes, Text\("Cada mudança espera a aprovação de quem fez o pedido\."\)\) \}\n/,
+  'its title, and that no agent has access yet':
+    /header: \{ Text\("O que os agentes poderão fazer"\) \} footer: \{ Text\("Nenhum agente tem acesso até você escolher quais, depois de conectar\. A lista exata de ferramentas também aparece ali\."\) \}/,
+  'VoiceOver reads each line as a whole, and none is cut nor held to a height':
+    /func level\((?:(?!\n {4}\}\n|lineLimit|\.lines\(|\.frame\()[\s\S])*\n {8}\}\n {8}\.accessibilityElement\(children: \.combine\)\n {4}\}\n/,
+}
+
+it.each(Object.entries(ABILITIES))('what agents can do in a service, on the iPhone: %s', (_, how) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano/ServiceSheet.swift'), 'utf8')).toMatch(how)
+})
+
 // The address of the page has a code that works once.
 it.each([
   ['iPhone', ['ios/Tucano/ServiceSheet.swift', 'ios/Core/Sources/TucanoCore/Connections.swift'], /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(/],

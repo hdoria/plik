@@ -10,6 +10,7 @@ import {
   type ConnectionTool,
   type OwnAppGuide,
   type CatalogService,
+  type ServiceAbilities,
   type ServiceTarget,
   type SignInPage,
   type SignInWait,
@@ -22,6 +23,7 @@ import {
   connectionStatus,
   ownAppFields,
   reconnects,
+  serviceAbilities,
   serviceFields,
   signInPage,
   signInWait,
@@ -469,6 +471,7 @@ export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismi
           ) : (
             <>
               <About entry={target.kind === 'address' ? null : target.entry} />
+              <Abilities can={serviceAbilities(target)} />
               {target.kind === 'address' ? <AddressFields typed={typed} set={set} busy={busy} /> : null}
               {serviceFields(target, typed).map((f) => (
                 <YouSection key={f.id} header={f.label ?? t('Token')} footer={f.hint}>
@@ -521,6 +524,33 @@ function About({ entry }: { entry: CatalogService | null }) {
         ),
       )}
     </>
+  );
+}
+
+/** What the service lets agents do, by the two levels of access each may get, in the words of the page (ConnectService.tsx). */
+function Abilities({ can }: { can: ServiceAbilities | null }) {
+  if (can === null) return null;
+  return (
+    <YouSection header={t('O que os agentes poderão fazer')} footer={t('Nenhum agente tem acesso até você escolher quais, depois de conectar. A lista exata de ferramentas também aparece ali.')}>
+      <Level title={t('Leitura')} what={can.reads} />
+      {can.writes !== null ? (
+        <>
+          <YouDivider />
+          <Level title={t('Escrita')} what={can.writes} note={t('Cada mudança espera a aprovação de quem fez o pedido.')} />
+        </>
+      ) : null}
+    </YouSection>
+  );
+}
+
+function Level({ title, what, note = null }: { title: string; what: string; note?: string | null }) {
+  const T = useTheme();
+  return (
+    <View accessible style={{ alignSelf: 'stretch', paddingHorizontal: 16, paddingVertical: 10, gap: 4 }}>
+      <Text style={[body(15, 'medium'), { color: T.text }]}>{title}</Text>
+      <Text style={[body(15), { color: T.text2 }]}>{what}</Text>
+      {note !== null ? <Text style={[body(13), { color: T.text2 }]}>{note}</Text> : null}
+    </View>
   );
 }
 
