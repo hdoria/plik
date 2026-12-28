@@ -1,10 +1,10 @@
-> **PopOS fork.** Build this checkout for the [PostgreSQL server](docs/server.md) and the [desktop client](docs/desktop-client.md). Both clients need the server. Local SQLite data stays on disk. The feature list and the first-run steps below describe upstream Tucano.
+> **Plik fork.** Build this checkout for the [PostgreSQL server](docs/server.md) and the [desktop client](docs/desktop-client.md). Both clients need the server. Local SQLite data stays on disk. The feature list and the first-run steps below describe upstream Tucano.
 
 <div align="center">
 
-<img src="build/icon.png" width="112" alt="Tucano">
+<img src="build/icon.png" width="112" alt="Plik">
 
-# Tucano
+# Plik
 
 **Your team of AI agents, on your computer. Your rules.**
 
@@ -115,13 +115,13 @@ claude auth login
 
 On Windows, in PowerShell: `irm https://claude.ai/install.ps1 | iex`, then `claude auth login`. Prefer Codex? `npm install -g @openai/codex`. You'll sign in from inside Tucano.
 
-**2. Install PopOS.** The desktop app opens your company's PopOS server, so have a sign-in link from whoever runs it. **There is no published installer yet:** the [releases page](https://github.com/hdoria/popos/releases) is empty, and `install.sh` and `install.ps1` download from it, so they fail until the first release. For now, build the app on the computer that will use it, from [this repository's code](#development), with Node 24+ and after `npm install`:
+**2. Install Plik.** The desktop app opens your company's Plik server, so have a sign-in link from whoever runs it. **There is no published installer yet:** the [releases page](https://github.com/hdoria/popos/releases) is empty, and `install.sh` and `install.ps1` download from it, so they fail until the first release. For now, build the app on the computer that will use it, from [this repository's code](#development), with Node 24+ and after `npm install`:
 
 - **On a Mac:** `npm run install-app` builds `PopOS.app` and puts it in **Applications**.
 - **On Linux:** `npm run build && npx electron-builder --linux deb AppImage --publish never` leaves `popos-linux-*.deb` and `popos-linux-*.AppImage` in `dist/`. On Ubuntu 24.04 and later, prefer the .deb: it installs the AppArmor profile Electron apps need there.
 - **On Windows:** `npm run dist:win` leaves the installer in `dist/popos-win-x64.exe`. It isn't code-signed, so if Windows says it protected your PC, click **More info**, then **Run anyway**.
 
-PopOS and Tucano are separate apps: each has its own folder, data and links, and both can be installed on the same computer.
+Plik and Tucano are separate apps: each has its own folder, data and links, and both can be installed on the same computer.
 
 **On a server** (a VPS, say): this fork runs without a window, and people use it from a browser or the [desktop client](docs/desktop-client.md). It needs a PostgreSQL database of its own. Set `TUCANO_DATABASE_URL` and `TUCANO_INSTALLATION_ID`, then build and start the image from this repository with Docker Compose. The server's `owner` command creates the owner once, and `pair` makes a one-time link that signs a device in. See [docs/server.md](docs/server.md).
 

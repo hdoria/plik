@@ -180,7 +180,7 @@ describe("the first screen", () => {
     expect(here).toMatchObject({
       go: { do: "email" },
       host: "popos.example.com",
-      title: "Sign in to PopOS",
+      title: "Sign in to Plik",
     });
     expect(here.error).toBeUndefined();
     const code = await door.act({ do: "email", email: "ana@example.com" });

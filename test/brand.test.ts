@@ -79,7 +79,7 @@ const pageDir = (): string => {
   return dir
 }
 
-const INDEX = '<!doctype html>\n<html lang="pt-BR">\n  <head>\n    <link rel="icon" type="image/png" href="./favicon.png" />\n    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />\n    <title>PopOS</title>\n  </head>\n  <body><div id="root"></div></body>\n</html>'
+const INDEX = '<!doctype html>\n<html lang="pt-BR">\n  <head>\n    <link rel="icon" type="image/png" href="./favicon.png" />\n    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />\n    <title>Plik</title>\n  </head>\n  <body><div id="root"></div></body>\n</html>'
 
 // One request to serveBrand, as the server makes it.
 function get(b: ServerBrand, path: string, method = 'GET'): { handled: boolean; status: number; headers: Record<string, string>; body: string } {
@@ -101,7 +101,7 @@ function get(b: ServerBrand, path: string, method = 'GET'): { handled: boolean; 
 }
 
 describe('installation appearance', () => {
-  it.each(['praia', 'popcode', 'delta'])('fills in only the choices a person has not made for %s', (skin) => {
+  it.each(['praia', 'popcode', 'delta', 'plik'])('fills in only the choices a person has not made for %s', (skin) => {
     const dir = brandDir({ name: 'Acme', defaultSkin: skin, defaultTheme: 'light' })
     try {
       const { appearance } = loadServerBrand({ brandDir: dir, pageDir: dir })
@@ -132,8 +132,9 @@ describe('installation appearance', () => {
 describe('the product manifest (config/product.json)', () => {
   it('is the one place the default name and icons come from', () => {
     expect(PRODUCT.displayName).toBe(product.displayName)
-    expect(PRODUCT.displayName).toBe('PopOS')
-    expect(defaultBrand().name).toBe('PopOS')
+    expect(PRODUCT.displayName).toBe('Plik')
+    expect(PRODUCT.shortName).toBe('Plik')
+    expect(defaultBrand().name).toBe('Plik')
     expect(PRODUCT.basedOn).toEqual({ name: 'Tucano', license: 'Apache-2.0', url: 'https://github.com/eduwxyz/tucano' })
   })
 
@@ -295,17 +296,19 @@ describe('brand.json', () => {
 })
 
 describe('a server with BRAND_DIR', () => {
-  it('without one, shows the product with its own icon and the native theme', () => {
+  it('without one, shows the product with its own icon, keyboard and colors', () => {
     const b = loadServerBrand({ pageDir: pageDir() })
-    expect(b.public).toMatchObject({ name: 'PopOS', custom: false, theme: {}, ownIcon: false, legal: {}, support: {} })
+    expect(b.public).toMatchObject({ name: 'Plik', custom: false, theme: { light: { button: '#ffc928' }, dark: { buttonText: '#1d1e2c' } }, ownIcon: false, legal: {}, support: {} })
     expect(b.public.icon).toMatch(/^\/brand\/icon\.png\?v=/)
-    expect(b.appCss).toBe('')
+    expect(b.appearance?.skin).toBe('plik')
+    expect(b.appCss).toContain('--primary:#ffc928')
+    expect(checkBrandFile({ name: PRODUCT.displayName, theme: b.public.theme }).problems).toStrictEqual([])
   })
 
   it('serves the company name, colors, icon, support and documents, and its web manifest', () => {
     const b = loadServerBrand({ brandDir: acmeDir(), pageDir: pageDir() })
     expect(b.public).toMatchObject({ name: 'Acme Works', shortName: 'Acme', custom: true, ownIcon: true, support: { url: 'https://help.acme.example/', email: 'help@acme.example' }, legal: { terms: '/brand/legal/terms', privacy: '/brand/legal/privacy' } })
-    expect(b.public.product).toEqual({ name: 'PopOS', basedOn: PRODUCT.basedOn })
+    expect(b.public.product).toEqual({ name: 'Plik', basedOn: PRODUCT.basedOn })
     const json = get(b, '/brand.json')
     expect(json.status).toBe(200)
     expect(JSON.parse(json.body).name).toBe('Acme Works')
@@ -465,19 +468,19 @@ describe('the pages, under two brands one after the other', () => {
   })
 
   it('without a brand, say the product name and never the old one', () => {
-    expect(NO_ACCESS_PAGE).toContain('PopOS')
+    expect(NO_ACCESS_PAGE).toContain('Plik')
     expect(NO_ACCESS_PAGE).not.toContain('Tucano')
-    expect(pairPage({ owner: 'Ana', code: 'x' })).toContain('Entrar no PopOS de Ana')
+    expect(pairPage({ owner: 'Ana', code: 'x' })).toContain('Entrar no Plik de Ana')
     expect(inLang('en', () => invitePage({ code: 'c', lang: 'en', info: {}, owner: '' }))).not.toContain('Tucano')
-    expect(inLang('en', () => L('server.index.loadingYourTucano', { product: 'PopOS' }))).toBe('Loading PopOS')
+    expect(inLang('en', () => L('server.index.loadingYourTucano', { product: 'Plik' }))).toBe('Loading Plik')
     expect(inLang('pt', () => L('ui.app.loadingYourTucano', { product: 'Acme Works' }))).toBe('Carregando Acme Works')
   })
 })
 
 describe("the app's copy of the brand", () => {
   it('falls back to the product, whole, when anything in it fails the checks', () => {
-    expect(readPublicBrand({ name: 'Acme', shortName: 'Acme', theme: { light: { accent: 'url(x)', accentText: '#fff' } } }).name).toBe('PopOS')
-    expect(readPublicBrand({ name: '<img src=x>', shortName: 'x' }).name).toBe('PopOS')
+    expect(readPublicBrand({ name: 'Acme', shortName: 'Acme', theme: { light: { accent: 'url(x)', accentText: '#fff' } } }).name).toBe('Plik')
+    expect(readPublicBrand({ name: '<img src=x>', shortName: 'x' }).name).toBe('Plik')
     const b = readPublicBrand({ name: 'Acme', shortName: 'Acme', custom: true, icon: 'https://evil.example/x.png', support: { url: 'javascript:alert(1)' }, legal: { terms: 'https://evil.example' } })
     expect(b).toMatchObject({ name: 'Acme', icon: null, support: {}, legal: {} })
   })

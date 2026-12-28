@@ -181,7 +181,7 @@ private struct OnboardingWait: View {
         if phase == .signedOut { return String(localized: "Peça um novo convite, ou conecte de novo com o QR code.") }
         if stuck {
             return home
-                ? String(localized: "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o aplicativo aberto nele. Se você negou o acesso à rede local, ligue em Ajustes › Tucano › Rede local. Se o computador mudou de rede, volte e leia o QR de novo.")
+                ? String(localized: "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o aplicativo aberto nele. Se você negou o acesso à rede local, ligue em Ajustes › Plik › Rede local. Se o computador mudou de rede, volte e leia o QR de novo.")
                 : String(localized: "Veja se o iPhone está na internet. Continuo tentando enquanto isso.")
         }
         return String(localized: "Só um instante.")

@@ -34243,11 +34243,6 @@
       "count": 1
     }
   },
-  "test/boot-screen.test.ts": {
-    "no-inline-comments": {
-      "count": 1
-    }
-  },
   "test/brand-messages.test.ts": {
     "curly": {
       "count": 1
@@ -34313,9 +34308,6 @@
     },
     "vitest/prefer-strict-equal": {
       "count": 4
-    },
-    "vitest/prefer-to-be-falsy": {
-      "count": 1
     },
     "vitest/prefer-to-be-truthy": {
       "count": 1

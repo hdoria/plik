@@ -1,24 +1,51 @@
 // What the phone apps say about the product (docs/branding.md). A text says the name of the server that is open, or the
-// product's before there is one (src/app/Brand.ts and Brand.swift), or needs no name. The ones below keep "Tucano" on
+// product's before there is one (src/app/Brand.ts and Brand.swift), or needs no name. The ones below keep the system or upstream name on
 // purpose, and only these: test/brand-messages.test.ts does the same for the page.
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test } from "vitest";
 
 import { checkBrandFile } from "../src/shared/brand";
 import { DISPLAY_NAME } from "../src/shared/product";
 
+test("keeps the phone labels and Android manifest in sync with the product", () => {
+  const product: unknown = JSON.parse(
+    readFileSync(path.join(mobile, "../config/product.json"), "utf-8")
+  );
+  const name = "Plik";
+  expect(product).toMatchObject({ displayName: name });
+  expect(JSON.parse(read("android/src/generated/product.json"))).toMatchObject({
+    displayName: name,
+  });
+  expect(JSON.parse(read("android/app.json"))).toMatchObject({
+    expo: { name },
+  });
+  expect(read("ios/project.yml")).toContain(`CFBundleDisplayName: ${name}`);
+  expect(read("ios/Tucano/Info.plist")).toMatch(
+    /<key>CFBundleDisplayName<\/key>\s*<string>Plik<\/string>/u
+  );
+  for (const language of ["pt-BR", "en"]) {
+    expect(JSON.parse(read("ios/Tucano/InfoPlist.xcstrings"))).toMatchObject({
+      strings: {
+        CFBundleDisplayName: {
+          localizations: { [language]: { stringUnit: { value: name } } },
+        },
+      },
+    });
+  }
+});
+
 const KEPT = {
   // The iPhone and Android write this name beside the permission: a person looks for it there
   "the name the system shows": [
-    "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o aplicativo aberto nele. Se você negou o acesso à rede local, ligue em Ajustes › Tucano › Rede local. Se o computador mudou de rede, volte e leia o QR de novo.",
-    "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o aplicativo aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Tucano › Rede local e leia o QR de novo.",
-    "O Tucano não tem acesso à câmera. Libere nas configurações do celular, ou cole um link.",
-    "O Tucano não tem acesso à câmera. Libere nos Ajustes do iPhone, ou cole um link.",
-    "Pra ditar, libere o Microfone pro Tucano nas Configurações do Android.",
-    "Pra ditar, libere o Microfone pro Tucano nos Ajustes do iPhone.",
-    "Pra ditar, libere o Reconhecimento de fala pro Tucano nos Ajustes do iPhone.",
+    "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o aplicativo aberto nele. Se você negou o acesso à rede local, ligue em Ajustes › Plik › Rede local. Se o computador mudou de rede, volte e leia o QR de novo.",
+    "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o aplicativo aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Plik › Rede local e leia o QR de novo.",
+    "O Plik não tem acesso à câmera. Libere nas configurações do celular, ou cole um link.",
+    "O Plik não tem acesso à câmera. Libere nos Ajustes do iPhone, ou cole um link.",
+    "Pra ditar, libere o Microfone pro Plik nas Configurações do Android.",
+    "Pra ditar, libere o Microfone pro Plik nos Ajustes do iPhone.",
+    "Pra ditar, libere o Reconhecimento de fala pro Plik nos Ajustes do iPhone.",
   ],
   // Tucano Pro and tucano.sh: the paid cloud and the site
   "the upstream's cloud and site": [
@@ -35,7 +62,7 @@ const kept = Object.values(KEPT).flat();
 const mobile = path.join(import.meta.dirname, "../mobile");
 const read = (file: string): string =>
   readFileSync(path.join(mobile, file), "utf-8");
-const NAME = /\btucanos?\b/iu;
+const NAME = /\b(?:tucanos?|plik)\b/iu;
 
 /** Every word in a value of the catalogs, at any depth. */
 const words = (value: unknown): string[] => {
@@ -48,7 +75,7 @@ const words = (value: unknown): string[] => {
 };
 const entries = (table: unknown): [string, unknown][] =>
   Object.entries(new Object(table));
-/** The keys of a catalog that name Tucano, in Portuguese or in a translation. */
+/** The keys of a catalog that name the product or upstream, in Portuguese or in a translation. */
 const naming = (table: unknown): string[] =>
   entries(table)
     .filter(([key, said]) => [key, ...words(said)].some((w) => NAME.test(w)))
@@ -80,10 +107,10 @@ const CODE = {
 };
 const COMMENTS = /\/\*[^]*?\*\/|(?<=^|\s)\/\/.*$/gmu;
 /** The capital name as a word: `tucano.sh`, `TucanoCore` and `Tucano.xcodeproj` are no text. */
-const WRITTEN = /\bTucanos?\b/u;
+const WRITTEN = /\b(?:Tucanos?|Plik)\b/u;
 
 describe.each(["iPhone", "Android"] as const)("the texts of the %s", (app) => {
-  it("name Tucano only where it is on the list", () => {
+  it("name the product and upstream only where listed", () => {
     const stray = CATALOGS[app]().filter((key) => !kept.includes(key));
     expect(stray).toStrictEqual([]);
   });

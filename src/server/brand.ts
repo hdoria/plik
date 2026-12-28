@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isAbsolute, join, sep } from 'node:path'
+import { NEW_INSTALL_SKIN } from '../shared/skins'
 import { brandCss, brandPageCss, checkBrandFile, defaultBrand, LEGAL_DOCS, type LegalDoc, type PublicBrand } from '../shared/brand'
 import { parseProduct, PRODUCT, publicIconName, type ProductManifest } from '../shared/product'
 import type { Settings } from '../shared/types'
@@ -143,7 +144,7 @@ export function loadServerBrand(o: { brandDir?: string | undefined; files?: Read
   const productSide = productIconBody ? pngSideOrNone(productIconBody) : undefined
   const productIcon = productIconBody && productSide ? iconOf(productIconBody, productSide) : undefined
   const read = readerOf(o)
-  if (!read) { return assemble(defaultBrand(product), productIcon, new Map()) }
+  if (!read) { return { ...assemble(defaultBrand(product), productIcon, new Map()), appearance: { skin: NEW_INSTALL_SKIN } } }
 
   const problems: string[] = []
   const json = read('brand.json', MAX_BRAND_JSON, 'brand.json', problems)
