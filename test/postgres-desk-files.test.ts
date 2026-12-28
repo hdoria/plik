@@ -193,6 +193,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         return all.length;
       });
     };
+    // Damages the only copy it has.
+    const spoils = ({ disk }: Machine): void => {
+      const folder = path.join(disks(), disk);
+      const [name] = readdirSync(folder);
+      writeFileSync(path.join(folder, name ?? ""), "nothing it would write");
+    };
     const rekeyed = async (one: Machine): Promise<void> => {
       await gone(one);
       await computers.remove(owner, one.id);
@@ -600,12 +606,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // It begins again on the other meanwhile, and stays there.
       await leaves(other, agentId, "a sheet");
       await expect(kept(one, agentId)).resolves.toStrictEqual(copy);
+      const changed = vi.fn<() => void>();
+      desks.changed = changed;
       runners.changed = () => {
         desks.sweep();
       };
       await links(one);
       await vi.waitFor(async () => {
         await expect(kept(one, agentId)).resolves.toBeUndefined();
+      }, SOON);
+      // Whoever looks at it was reading that they were still to go.
+      await vi.waitFor(() => {
+        expect(changed).toHaveBeenCalledWith();
       }, SOON);
       await expect(finds(other, agentId)).resolves.toBe("a sheet");
     }, 60_000);
@@ -860,10 +872,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await vi.waitFor(async () => {
         await expect(kept(one, agentId)).resolves.toBeUndefined();
       }, SOON);
-      // And one that nobody ever saw, after the server started again.
+      // And ones that nobody ever saw, after the server started again. That one
+      // of them went, too damaged to say which it is, says nothing of the other.
+      await puts(one, agentId, "from another day");
       await puts(two, agentId, "from another day");
+      spoils(one);
       await stop();
       await start();
+      await links(one);
+      desks.sweep();
+      await vi.waitFor(async () => {
+        await expect(kept(one, agentId)).resolves.toBeUndefined();
+      }, SOON);
       await links(two);
       desks.sweep();
       await vi.waitFor(async () => {
@@ -903,9 +923,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const one = await machine();
       const agentId = await agent();
       await puts(one, agentId, "a letter");
-      const folder = path.join(disks(), one.disk);
-      const [name] = readdirSync(folder);
-      writeFileSync(path.join(folder, name ?? ""), "nothing it would write");
+      spoils(one);
       await expect(asks(agentId)).resolves.toStrictEqual({
         state: "asks",
         why: "spoiled",
