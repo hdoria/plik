@@ -36,6 +36,12 @@ const SPARE = [
 export const codeOf = (character: string): string =>
   `U${(character.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`;
 
+// A character of a text, or undefined when no key makes it.
+export const keyOf = (character: string): string | undefined =>
+  /[\p{Cc}\p{Cs}\p{Co}\p{Cn}]/u.test(character)
+    ? { "\n": "Return", "\t": "Tab" }[character]
+    : codeOf(character);
+
 const OWN = new Set(LETTERS);
 
 // Whether it can be typed as quickly as the hands go. What is lent a key can't:

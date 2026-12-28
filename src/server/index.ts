@@ -16,6 +16,7 @@ import type { Socket } from 'node:net'
 import { homedir } from 'node:os'
 import { extname, join, normalize, sep } from 'node:path'
 import { BASE_HEADERS, decodedPath, Doors, doorOf, PAGE_HEADERS, PERSON_KEY, sameOrigin, signIn, visitorAddress } from './guard'
+import { isOddPath, refuseOddPath } from './odd-path'
 import { openSite } from './open-site'
 import { askedMinutes, MAX_CODE_MINUTES, PairCodes } from './pair-codes'
 import { cookieFor, htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
@@ -476,6 +477,10 @@ function atSignIn(visit: Omit<CompanyVisit, 'door'>): boolean {
 
 // A request it can't read (a scanner's, a broken client's) gets an answer, never the whole server.
 const server = createServer((req, res) => {
+  if (isOddPath(req.url)) {
+    res.writeHead(400, BASE_HEADERS).end()
+    return
+  }
   try {
     handle(req, res)
   } catch (e) {
@@ -1321,6 +1326,10 @@ try {
 // WebSockets: a runner's live lines (runner-live.ts) and a call's signalling (call-door.ts).
 const runnerLive = new RunnerLive({ runnerOf: async (offered) => await computers?.runnerOf(offered), runners })
 server.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
+  if (isOddPath(req.url)) {
+    refuseOddPath(socket)
+    return
+  }
   if (runnerLive.upgrade(req, socket, head)) {
     return
   }

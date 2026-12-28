@@ -2,23 +2,14 @@
 // (docs/adr/0021), and the same in xdotool's words. Only numbers and names from
 // here reach it: a text goes as the number of each of its characters.
 import { isRecord, isTurn } from "../protocol.ts";
-import { codeOf, isQuick } from "./letters.ts";
+import { ACT_LIMITS } from "./act-limits.ts";
+import { codeOf, isQuick, keyOf } from "./letters.ts";
 import { SIZE } from "./picture.ts";
 
 const BUTTONS = { left: 1, middle: 2, right: 3 } as const;
 type Button = keyof typeof BUTTONS;
 const UP = 4;
 const DOWN = 5;
-
-export const ACT_LIMITS = {
-  clicks: 3,
-  scroll: 30,
-  // Of a text, those that take longer (isQuick). All of it has to fit in the time
-  // the server waits, also in a box with much to do: whoever is told that it
-  // failed, and tries again, would have it twice.
-  slow: 250,
-  text: 2000,
-} as const;
 
 const KEYS: ReadonlyMap<string, string> = new Map([
   ["arrowdown", "Down"],
@@ -54,6 +45,9 @@ export type Act =
   | (Place & { do: "move" })
   | (Place & { do: "press" | "release"; button: Button })
   | (Place & { do: "scroll"; down: number })
+  // Every button and held key let go, where the pointer is: going anywhere with
+  // one still down would drag.
+  | { do: "free" }
   // One key, with what is held down meanwhile.
   | { do: "key"; key: string; with: HeldKey[] }
   | { do: "type"; text: string };
@@ -71,12 +65,6 @@ const isWhole = (v: unknown, least: number, most: number): v is number =>
 
 const buttonOf = (v: unknown): Button | undefined =>
   (["left", "middle", "right"] as const).find((one) => one === v);
-
-// A character of a text, or undefined when no key makes it.
-const keyOf = (character: string): string | undefined =>
-  /[\p{Cc}\p{Cs}\p{Co}\p{Cn}]/u.test(character)
-    ? { "\n": "Return", "\t": "Tab" }[character]
-    : codeOf(character);
 
 const keyAct = (v: Record<string, unknown>): Act | undefined => {
   const { key, with: held = [] } = v;
@@ -128,6 +116,9 @@ const actOf = (v: Record<string, unknown>): Act | undefined => {
   if (v.do === "key") {
     return keyAct(v);
   }
+  if (v.do === "free") {
+    return { do: "free" };
+  }
   return v.do === "type" ? typeAct(v) : placedAct(v);
 };
 
@@ -152,6 +143,13 @@ const CLICK = "click --delay 60 --repeat";
 // Of a text at a time, so that whoever loses the turn stops soon.
 const PART = 25;
 
+// The buttons, and what a key is pressed with, which stays down when the hands
+// are ended in the middle of it.
+export const LET_GO = [
+  ...Object.values(BUTTONS).map((button) => `mouseup ${button}`),
+  ...HELD.map((key) => `keyup ${key}`),
+].join(" ");
+
 // What is done next: something in the hands' words, the end of a line, or a
 // character that no key has, which is lent one first (spare.ts).
 export type Step = string | { ends: "line" } | { rare: string };
@@ -164,6 +162,9 @@ const wordOf = (act: Exclude<Act, { do: "type" }>): string => {
   if (act.do === "key") {
     const key = KEYS.get(act.key) ?? codeOf(act.key);
     return `${KEY} ${[...act.with, key].join("+")}`;
+  }
+  if (act.do === "free") {
+    return LET_GO;
   }
   const place = toPlace(act);
   if (act.do === "move") {
@@ -208,10 +209,3 @@ export function stepsOf(act: Act): Step[] {
   press();
   return steps;
 }
-
-// The buttons, and what a key is pressed with, which stays down when the hands
-// are ended in the middle of it.
-export const LET_GO = [
-  ...Object.values(BUTTONS).map((button) => `mouseup ${button}`),
-  ...HELD.map((key) => `keyup ${key}`),
-].join(" ");

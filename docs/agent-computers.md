@@ -331,9 +331,9 @@ A link from an earlier version doesn't know the step. Build the images again fro
 
 `desk-1` holds a screen with a few programs: files, documents, spreadsheets, slides, text, PDF and pictures. A person uses it, and later an agent will too, in turns. The [decision](adr/0021-area-de-trabalho-dos-agentes.md) explains why, and what each part of it still needs.
 
-> The server already opens it and passes it on, and no page shows it yet. No agent uses it either.
+> No agent uses it yet: only people do, on [the agent's page](#on-the-agents-page).
 >
-> **Starting one gives a desktop to every agent an administrator already let use a computer.** There is no separate choice. On the machine of a server that people use, wait for the page.
+> **Starting one gives a desktop to every agent an administrator already let use a computer.** There is no separate choice. On the machine of a server that people use, wait for the test of its live line behind nginx and Caddy ([#1009](https://github.com/hdoria/popos/issues/1009)).
 
 ```sh
 docker build --file docker/runner/Dockerfile --target desk --tag popos-runner-desk .
@@ -365,7 +365,7 @@ Everything is lost when the environment ends, the folder too. Nothing keeps it y
 
 ### Who sees it and takes it
 
-Taking it is stricter than asking the agent for work, because the desktop may have accounts that somebody else opened. The person has to hold all that [a computer](#who-may-use-it) asks for, and be the owner, an administrator or whoever made the agent. A pause of the agents doesn't close it: what is on it is people's.
+Taking it is stricter than asking the agent for work, because the desktop may have accounts that somebody else opened. The person has to hold all that [a computer](#who-may-use-it) asks for, and be the owner or an administrator. Having made the agent isn't enough. The rule is in one place, `mayUseDesk` in `src/core/postgres/desks.ts`, and the page shows a desktop to whoever the server says has one. A pause of the agents doesn't close it: what is on it is people's.
 
 - **One person is in control at a time, and only they see it.** The others hear who has it. Whoever watches stops at the moment somebody asks to take it, before the box has done anything.
 - **It is shown to the others again only when it is given back.** Two minutes without a request from whoever has it, or the loss of their access, leaves it hidden. Then somebody who may take it does, and finds it as it was left, or closes everything without looking.
@@ -377,6 +377,20 @@ Taking it is stricter than asking the agent for work, because the desktop may ha
 It closes after 15 minutes with nobody using or watching it, and after 12 hours in any case. The limits are in `src/shared/desks.ts` and `src/runner/protocol.ts`. After the server restarts there is none open, and nothing asked of one from before counts for the next.
 
 The page asks for one picture at a time, at `GET /desk/<agent>/picture`, and the answer waits up to 20 seconds for something to change. However many people watch, the box makes each picture once, and is asked for at most ten a second. One that shows what somebody just did may come sooner, so while a person acts there may be up to twice that. What a person does goes to `POST /desk/<agent>/hands`. A click without an answer is never done again, and what already waited behind one that failed isn't done either: a password would go wherever the keyboard was before that click.
+
+### On the agent's page
+
+The tab **Desktop** is there for whoever may use it, while a runner with a desktop is connected. It opens the desktop, shows the screen and who else watches, takes it, gives it back and closes it.
+
+Whoever is in control clicks the screen to use the keyboard there, and `Ctrl+Alt+Enter` leaves it. While the keyboard is there, PopOS's own shortcuts don't work.
+
+- **Keys go as they are pressed.** Each repeat of a key held down is one more. On a Mac, Cmd with a letter that programs use (copy, paste, undo, save and a few others) is Ctrl on the desktop, and any other stays the Mac's own.
+- **What is pasted is typed there,** up to 20,000 characters, in parts that each fit in a request. The page says how much there is to go, and stops when asked. Right after copying on the desktop itself, pasting there pastes that. Characters that no key makes, such as control characters, are left out.
+- **One request at a time.** When one isn't confirmed, the page throws away what waited behind it, says so, and does nothing else until the person looked at the screen and chose to go on.
+- **It never starts with a button held.** A page that opens, or goes on after something wasn't confirmed, first lets go of every mouse button and held key there. Otherwise, the pointer could drag what it goes over.
+- **It warns before anything is lost.** Closing the programs loses what wasn't saved, and somebody who has just asked to save should wait until it finishes. Closing the desktop deletes its files too.
+
+Leaving the page is not giving it back: control ends in two minutes, and the screen stays hidden.
 
 ## Remove it
 
@@ -425,7 +439,7 @@ Don't change `security_opt` to a seccomp profile that allows more than Docker's 
 RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 ```
 
-`test/runner-desk-docker.test.ts` does it for [the desktop](#the-desktop), in CI on the same two kernels: it opens and saves a document by hand, hands the screen over with a program that refuses to close, looks for anything else its user could run, opens a document with a macro, fills the memory and ends the screen in the middle. Who may see it and take it is in `test/postgres-desks.test.ts`, with the database.
+`test/runner-desk-docker.test.ts` does it for [the desktop](#the-desktop), in CI on the same two kernels: it opens and saves a document by hand, hands the screen over with a program that refuses to close, looks for anything else its user could run, opens a document with a macro, fills the memory and ends the screen in the middle. Who may see it and take it is in `test/postgres-desks.test.ts`, with the database, and the page in `test/postgres-web-desks-ui.test.ts`, in a browser.
 
 ## Where the code is
 
@@ -460,6 +474,8 @@ On the server:
 | `src/core/postgres/desks.ts`, `src/core/desk-control.ts` | Who may see and take a desktop, and whose turn it is |
 | `src/core/runners/desk-*.ts` | The server's end of the lines to a desktop |
 | `src/server/postgres-desks.ts` | A desktop's picture and hands, as a page asks for them |
+| `src/renderer/src/components/AgentDesk.tsx`, `DeskScreen.tsx` | A desktop on its agent's page, and its screen |
+| `src/renderer/src/desk-*.ts` | What the page sends of a mouse and a keyboard, and how it asks for pictures |
 | `src/shared/agent-computer-tools.ts` | The tool the model calls, and where the files go |
 | `src/shared/tool-approvals.ts`, `src/core/postgres/tool-approvals.ts` | The request for the internet, and what the person decides |
 | `src/core/postgres/runner-internet.ts` | Whether the internet of a runner is out, and who hears of it |

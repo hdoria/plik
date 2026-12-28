@@ -27,11 +27,12 @@ import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
 import { aiKeys } from "../src/core/postgres/ai-keys";
-import { PostgresComputers } from "../src/core/postgres/computers";
+import { allowedFor, PostgresComputers } from "../src/core/postgres/computers";
 import { PostgresDesks } from "../src/core/postgres/desks";
 import type { DeskTimes, TurnAsk } from "../src/core/postgres/desks";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresTeamHistory } from "../src/core/postgres/team-history";
+import { transaction } from "../src/core/postgres/transaction";
 import { Runners } from "../src/core/runners/runners.ts";
 import { BOX_LIMITS } from "../src/runner/protocol.ts";
 import type { PostgresRoute } from "../src/server/postgres-chat";
@@ -119,9 +120,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       return out.person.id;
     };
-    // A person whose role lets them have an agent use a computer.
-    const holder = async (): Promise<{ person: string; role: string }> => {
-      const person = await joins("member");
+    // By a role that lets them have an agent use a computer.
+    const mayCompute = async (person: string): Promise<void> => {
       const { role } = await admin.createRole(owner, {
         name: `Analysts ${joined}`,
         permissions: ["use_computers"],
@@ -130,15 +130,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         add: [role.id],
         remove: [],
       });
-      return { person, role: role.id };
+    };
+    const holder = async (): Promise<string> => {
+      const person = await joins("member");
+      await mayCompute(person);
+      return person;
+    };
+    // An administrator no more, who may still have an agent use a computer.
+    const demoted = async (person: string): Promise<void> => {
+      await admin.setBaseRole(owner, person, "member");
+      await mayCompute(person);
+    };
+    const madeBy = async (person: string, id: string): Promise<void> => {
+      await sql.query("UPDATE agents SET created_by = $1 WHERE id = $2", [
+        person,
+        id,
+      ]);
     };
     const agent = async (by: string = owner): Promise<string> => {
       const handle = `desk${(joined += 1)}`;
       const { id } = await agents.create(owner, { handle, name: handle });
-      await sql.query("UPDATE agents SET created_by = $1 WHERE id = $2", [
-        by,
-        id,
-      ]);
+      await madeBy(by, id);
       await computers.setAccess(owner, { agentId: id, allowed: true });
       return id;
     };
@@ -195,15 +207,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const opened = async (times?: DeskTimes) => {
       desks = new PostgresDesks(pool, { runners, ...(times && { times }) });
       const { boxes, id: runner, key } = await connected();
-      const { person: maker, role } = await holder();
-      const agentId = await agent(maker);
+      const boss = await joins("admin");
+      const agentId = await agent(boss);
       await desks.open(owner, agentId);
       const [box] = boxes;
       if (box === undefined) {
         throw new Error("No box");
       }
       box.shows = "a letter";
-      return { agentId, box, key, maker, role, runner };
+      return { agentId, boss, box, key, runner };
     };
     const history = async (): Promise<[string, string][]> => {
       const { rows } = await sql.query<{ kind: string; person_id: string }>(
@@ -271,18 +283,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     }, 120_000);
 
-    it("is for the owner, administrators and whoever made the agent", async () => {
-      const { agentId, maker, role } = await opened();
-      const boss = await joins("admin");
-      const { person: colleague } = await holder();
-      for (const by of [owner, boss, maker]) {
+    it("is for the owner and administrators, and not for whoever made the agent", async () => {
+      const { agentId, boss } = await opened();
+      for (const by of [owner, boss]) {
         // oxlint-disable-next-line no-await-in-loop -- one after the other
         await expect(seen(by, await now(owner, agentId))).resolves.toBe(
           "a letter"
         );
       }
+      const maker = await holder();
+      await madeBy(maker, agentId);
       const ask = await now(owner, agentId);
-      for (const by of [member, colleague, "nobody"]) {
+      for (const by of [member, maker, "nobody"]) {
         // oxlint-disable-next-line no-await-in-loop -- as above
         const refused = await Promise.all([
           outcome(desks.open(by, agentId)),
@@ -297,30 +309,58 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         });
       }
 
-      // Whoever made it, only while they may have an agent use a computer.
-      await admin.changePersonRoles(owner, maker, { add: [], remove: [role] });
-      await expect(outcome(seen(maker, ask))).resolves.toBe("not-allowed");
+      // Nor do they open one that is closed.
+      await desks.change(owner, { ...ask, step: "close" });
+      await expect(outcome(desks.open(maker, agentId))).resolves.toBe(
+        "not-allowed"
+      );
+      await expect(desks.view(owner, agentId)).resolves.toStrictEqual({
+        state: "closed",
+      });
+    }, 60_000);
+
+    it("stops at once for whoever made the agent and is no administrator any more", async () => {
+      const { agentId, boss, box } = await opened();
+      const { next } = await watches(box, boss, await now(boss, agentId));
+      await demoted(boss);
+      // They made it, and may still have it use a computer.
+      await expect(
+        transaction(pool, async (c) => await allowedFor(c, boss))
+      ).resolves.toContain(agentId);
+      box.shows = "a secret";
+      await expect(next).resolves.toBe("not-allowed");
+      const ask = await now(owner, agentId);
+      await expect(
+        Promise.all([
+          outcome(seen(boss, ask)),
+          outcome(desks.change(boss, { ...ask, step: "take" })),
+          outcome(desks.open(boss, agentId)),
+        ])
+      ).resolves.toStrictEqual(["not-allowed", "not-allowed", "not-allowed"]);
+      await expect(desks.view(boss, agentId)).resolves.toStrictEqual({
+        state: "none",
+      });
     }, 60_000);
 
     it("shows who watches and tells each time once", async () => {
-      const { agentId, maker } = await opened();
+      const { agentId, boss } = await opened();
       const ask = await now(owner, agentId);
-      await Promise.all([seen(maker, ask), seen(maker, ask)]);
-      await seen(maker, ask);
+      await Promise.all([seen(boss, ask), seen(boss, ask)]);
+      await seen(boss, ask);
       await expect(state(owner, agentId)).resolves.toMatchObject({
         state: "shown",
-        watching: [maker],
+        watching: [boss],
       });
       await expect(history()).resolves.toStrictEqual([
         ["desk.opened", owner],
-        ["desk.watched", maker],
+        ["desk.watched", boss],
       ]);
       const [line] = await new PostgresTeamHistory(pool).activity(owner, {});
-      expect(line).toMatchObject({ kind: "desk.watched", personId: maker });
+      expect(line).toMatchObject({ kind: "desk.watched", personId: boss });
     }, 60_000);
 
     it("gives nothing before the history has it", async () => {
-      const { agentId, maker } = await opened();
+      const { agentId, boss } = await opened();
       const ask = await now(owner, agentId);
       await sql.query(`
         CREATE OR REPLACE FUNCTION fail_telling() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
@@ -329,8 +369,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         CREATE TRIGGER fail_telling BEFORE INSERT ON activity
           FOR EACH ROW EXECUTE FUNCTION fail_telling();
       `);
-      await expect(outcome(seen(maker, ask))).resolves.toBe("not told");
-      await expect(outcome(take(maker, agentId))).resolves.toBe("not told");
+      await expect(outcome(seen(boss, ask))).resolves.toBe("not told");
+      await expect(outcome(take(boss, agentId))).resolves.toBe("not told");
       // As it was, and on a turn that nobody has had.
       await expect(state(owner, agentId)).resolves.toMatchObject({
         state: "shown",
@@ -338,19 +378,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         watching: [],
       });
       await sql.query("DROP TRIGGER fail_telling ON activity");
-      await expect(seen(maker, await now(maker, agentId))).resolves.toBe(
+      await expect(seen(boss, await now(boss, agentId))).resolves.toBe(
         "a letter"
       );
       await expect(history()).resolves.toStrictEqual([
         ["desk.opened", owner],
-        ["desk.watched", maker],
+        ["desk.watched", boss],
       ]);
     }, 60_000);
 
     it("keeps a picture on its way from whoever lost access meanwhile", async () => {
-      const { agentId, box, maker, role } = await opened();
-      const { next } = await watches(box, maker, await now(maker, agentId));
-      await admin.changePersonRoles(owner, maker, { add: [], remove: [role] });
+      const { agentId, boss, box } = await opened();
+      const { next } = await watches(box, boss, await now(boss, agentId));
+      await demoted(boss);
       box.shows = "a secret";
       await expect(next).resolves.toBe("not-allowed");
       await expect(state(owner, agentId)).resolves.toMatchObject({
@@ -359,9 +399,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("cuts whoever watches as soon as somebody takes it", async () => {
-      const { agentId, box, maker } = await opened();
-      const ask = await now(maker, agentId);
-      const { next } = await watches(box, maker, ask);
+      const { agentId, boss, box } = await opened();
+      const ask = await now(boss, agentId);
+      const { next } = await watches(box, boss, ask);
       const { open, until } = gate();
       box.holds = until;
       const from = Date.now();
@@ -370,12 +410,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // would have ended by itself.
       await expect(next).resolves.toContain(L("core.desks.changed"));
       expect(Date.now() - from).toBeLessThan(10_000);
-      await expect(state(maker, agentId)).resolves.toMatchObject({
+      await expect(state(boss, agentId)).resolves.toMatchObject({
         personId: owner,
         state: "changing",
         watching: [],
       });
-      for (const by of [maker, owner]) {
+      for (const by of [boss, owner]) {
         // oxlint-disable-next-line no-await-in-loop -- one after the other
         const early = await now(by, agentId);
         // oxlint-disable-next-line no-await-in-loop -- as above
@@ -387,7 +427,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const mine = await taking;
       box.shows = "a password";
       await expect(seen(owner, mine)).resolves.toBe("a password");
-      await expect(outcome(seen(maker, mine))).resolves.toBe(
+      await expect(outcome(seen(boss, mine))).resolves.toBe(
         L("core.desks.changed")
       );
       // With what was on it, since whoever takes it could see it already.
@@ -399,10 +439,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("goes to one of two who take it together", async () => {
-      const { agentId, maker } = await opened();
+      const { agentId, boss } = await opened();
       const ask = await now(owner, agentId);
       const taken = await Promise.all(
-        [owner, maker].map(
+        [owner, boss].map(
           async (by) =>
             await outcome(desks.change(by, { ...ask, step: "take" }))
         )
@@ -410,7 +450,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(taken.toSorted()).toStrictEqual(
         [L("core.desks.busy"), "ok"].toSorted()
       );
-      const by = taken[0] === "ok" ? owner : maker;
+      const by = taken[0] === "ok" ? owner : boss;
       await expect(state(owner, agentId)).resolves.toMatchObject({
         personId: by,
         state: "held",
@@ -419,7 +459,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const others = told.filter(([kind]) => kind === "desk.taken");
       expect(others).toStrictEqual([["desk.taken", by]]);
       // Nor does the other one close it.
-      const other = by === owner ? maker : owner;
+      const other = by === owner ? boss : owner;
       const again = { ...(await now(other, agentId)), step: "close" } as const;
       await expect(outcome(desks.change(other, again))).resolves.toBe(
         L("core.desks.busy")
@@ -429,8 +469,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it.each(["broken", "timeout"] as const)(
       "closes when passing it on ends as %s",
       async (stuck) => {
-        const { agentId, box, maker } = await opened();
-        const { next } = await watches(box, maker, await now(maker, agentId));
+        const { agentId, boss, box } = await opened();
+        const { next } = await watches(box, boss, await now(boss, agentId));
         box.stuck = stuck;
         await expect(outcome(take(owner, agentId))).resolves.not.toBe("ok");
         await expect(next).resolves.toContain(L("core.desks.changed"));
@@ -477,19 +517,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("goes back as it is, or with nothing on it", async () => {
-      const { agentId, box, maker } = await opened();
+      const { agentId, boss, box } = await opened();
       let mine = await take(owner, agentId);
       box.shows = "a draft";
       await expect(
-        outcome(desks.change(maker, { ...mine, step: "return" }))
+        outcome(desks.change(boss, { ...mine, step: "return" }))
       ).resolves.toBe(L("core.desks.changed"));
       await desks.change(owner, { ...mine, step: "return" });
-      await expect(seen(maker, await now(maker, agentId))).resolves.toBe(
+      await expect(seen(boss, await now(boss, agentId))).resolves.toBe(
         "a draft"
       );
       mine = await take(owner, agentId);
       await desks.change(owner, { ...mine, step: "return-clean" });
-      await expect(seen(maker, await now(maker, agentId))).resolves.toBe(
+      await expect(seen(boss, await now(boss, agentId))).resolves.toBe(
         "nothing"
       );
       // Whoever had it acts no more.
@@ -500,11 +540,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("hides what was left by whoever lost access while in control", async () => {
-      const { agentId, box, maker, role } = await opened();
-      const mine = await take(maker, agentId);
+      const { agentId, boss, box } = await opened();
+      const mine = await take(boss, agentId);
       box.shows = "a password";
-      const { next } = await watches(box, maker, mine);
-      await admin.changePersonRoles(owner, maker, { add: [], remove: [role] });
+      const { next } = await watches(box, boss, mine);
+      await demoted(boss);
       desks.recheck();
       await expect(next).resolves.toContain(L("core.desks.changed"));
       await vi.waitFor(async () => {
@@ -516,7 +556,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(outcome(seen(owner, ask))).resolves.toBe(
         L("core.desks.changed")
       );
-      await expect(outcome(seen(maker, ask))).resolves.not.toBe("ok");
+      await expect(outcome(seen(boss, ask))).resolves.not.toBe("ok");
       // Whoever may take it finds what was left there.
       await expect(seen(owner, await take(owner, agentId))).resolves.toBe(
         "a password"
@@ -524,12 +564,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("hides it after a while without a sign of whoever has it, and clears it unseen", async () => {
-      const { agentId, box, maker } = await opened({
+      const { agentId, boss, box } = await opened({
         checkMs: 50,
         signalMs: 400,
         watchMs: 100,
       });
-      await take(maker, agentId);
+      await take(boss, agentId);
       box.shows = "a password";
       await vi.waitFor(async () => {
         await expect(state(owner, agentId)).resolves.toMatchObject({
@@ -546,15 +586,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("loses nothing to a page that is behind", async () => {
-      const { agentId, box, maker, role } = await opened();
+      const { agentId, boss, box } = await opened();
       const behind = await now(owner, agentId);
-      const mine = await take(maker, agentId);
+      const mine = await take(boss, agentId);
       box.shows = "a draft";
       await expect(
-        outcome(desks.change(maker, { ...behind, step: "close" }))
+        outcome(desks.change(boss, { ...behind, step: "close" }))
       ).resolves.toBe(L("core.desks.changed"));
-      await desks.picture(maker, { ...mine, after: 0 });
-      await admin.changePersonRoles(owner, maker, { add: [], remove: [role] });
+      await desks.picture(boss, { ...mine, after: 0 });
+      await demoted(boss);
       desks.recheck();
       await vi.waitFor(async () => {
         await expect(state(owner, agentId)).resolves.toMatchObject({
@@ -575,20 +615,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("stays with whoever has it while what they asked is being done", async () => {
-      const { agentId, box, maker } = await opened({
+      const { agentId, boss, box } = await opened({
         checkMs: 50,
         signalMs: 300,
         watchMs: 100,
       });
-      const mine = await take(maker, agentId);
+      const mine = await take(boss, agentId);
       const { open, until } = gate();
       box.typing = until;
       const typing = outcome(
-        desks.act(maker, { ...mine, all: [typed("a long text")] })
+        desks.act(boss, { ...mine, all: [typed("a long text")] })
       );
       await setTimeout(1500);
       await expect(state(owner, agentId)).resolves.toMatchObject({
-        personId: maker,
+        personId: boss,
         state: "held",
       });
       open();
@@ -779,7 +819,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("answers a page's requests, and only for a picture that is one", async () => {
-      const { agentId, box, maker } = await opened();
+      const { agentId, boss, box } = await opened();
       let route: PostgresRoute | undefined;
       const failed: unknown[] = [];
       serveDesks(
@@ -851,7 +891,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(
         Promise.all([
           status(shown),
-          status(mine, { by: maker }),
+          status(mine, { by: boss }),
           status(mine, { by: member }),
           status("picture?id=&turn=1&after=0"),
           status(`picture?id=${id}&turn=1`),
