@@ -1,15 +1,23 @@
 // The app itself, from its entry (src/renderer/src/main.tsx), over a core that answers from a list, for a browser to
 // hold Esc down in it (test/held-esc-browser.test.ts), to press the shortcuts of its searches
-// (test/search-shortcuts-browser.test.ts) and the keys of the wiki and of the routines (test/wiki-keys-browser.test.ts,
-// test/routine-keys-browser.test.ts). An installation whose data is in PostgreSQL, or with `?sqlite` one where it is in
-// SQLite, which shows the org chart to who runs it. That one opens in Leve with `leve` too, and has a routine with
-// `routine`.
+// (test/search-shortcuts-browser.test.ts) and the keys of the wiki, of the routines and of the report
+// (test/wiki-keys-browser.test.ts, test/routine-keys-browser.test.ts). An installation whose data is in PostgreSQL, which
+// has the report with `?report`, or with `?sqlite` one where it is in SQLite, which shows the org chart to who runs it.
+// That one opens in Leve with `leve` too, has a routine of each agent with `routine`, and with `member` is seen by someone
+// who doesn't run it.
 import { getState } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
-import type { Method, Request, Result, Snapshot } from "../../src/shared/rpc";
+import type {
+  Method,
+  Params,
+  Request,
+  Result,
+  Snapshot,
+} from "../../src/shared/rpc";
 import type {
   Agent,
   Conversation,
+  Report,
   Routine,
   WikiPage,
 } from "../../src/shared/types";
@@ -62,12 +70,18 @@ const quiet: Routine = {
   schedule: { days: [], time: "09:00" },
   trigger: { kind: "quiet", minutes: 60 },
 };
+const routines: Routine[] = [
+  quiet,
+  { ...quiet, agentId: "fern", id: "water", name: "Water" },
+];
+const asked = new URLSearchParams(location.search);
 const METHODS: Method[] = [
   "createChannel",
   "deleteConversation",
   "docHistory",
   "docText",
   "docs",
+  ...(asked.has("report") ? (["report"] as const) : []),
   "removeTask",
   "renameChannel",
   "saveTask",
@@ -99,22 +113,27 @@ const snapshot = (): Snapshot => ({
   memories: [],
   messages,
   packaged: false,
-  people: [{ about: "", id: "raven", name: "Raven", role: "owner" }],
+  people: [
+    {
+      about: "",
+      id: "raven",
+      name: "Raven",
+      role: asked.has("member") ? "member" : "owner",
+    },
+  ],
   platform: navigator.platform.startsWith("Mac") ? "mac" : "linux",
-  routines: new URLSearchParams(location.search).has("routine") ? [quiet] : [],
+  routines: asked.has("routine") ? routines : [],
   settings: {
     ...getState().settings,
     language: "en",
     // No window comes up on its own over what is being closed.
     looksSeen: true,
     telemetryInvited: true,
-    viewMode: new URLSearchParams(location.search).has("leve")
-      ? "leve"
-      : "completo",
+    viewMode: asked.has("leve") ? "leve" : "completo",
   },
   skills: [],
   you: "raven",
-  ...(new URLSearchParams(location.search).has("sqlite")
+  ...(asked.has("sqlite")
     ? {}
     : {
         postgres: {
@@ -125,6 +144,20 @@ const snapshot = (): Snapshot => ({
         },
       }),
 });
+// The week, from Monday, that has the moment asked for.
+const WEEK = 7 * 86_400_000;
+const FIRST_MONDAY = Date.UTC(1970, 0, 5);
+const report = ({ week = Date.now() }: Params<"report">): Report => {
+  const since = week - ((week - FIRST_MONDAY) % WEEK);
+  return {
+    agents: [],
+    since,
+    skills: [],
+    tools: [],
+    until: since + WEEK,
+    work: [],
+  };
+};
 const wiki = (): Result<"wiki"> => ({
   dir: "",
   findings: 0,
@@ -137,11 +170,12 @@ const wiki = (): Result<"wiki"> => ({
   server: true,
   sources: 0,
 });
-const answers: Partial<Record<Method, () => unknown>> = {
+const answers: Partial<Record<Method, (params: never) => unknown>> = {
   docHistory: () => ({ events: [], versions: [] }),
   docText: () => ({ text: "Signed." }),
   docs: () => docs,
   listInvites: () => [],
+  report,
   searchMessages: () => [],
   snapshot,
   tasks: () => [task],
@@ -156,8 +190,10 @@ const answers: Partial<Record<Method, () => unknown>> = {
 };
 
 const { port1, port2 } = new MessageChannel();
-port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
-  port2.postMessage({ id: data.id, result: answers[data.method]?.() });
+type Asked = Request & { params: never };
+port2.addEventListener("message", ({ data }: MessageEvent<Asked>) => {
+  const result = answers[data.method]?.(data.params);
+  port2.postMessage({ id: data.id, result });
 });
 port2.start();
 const ignore = (): void => {
