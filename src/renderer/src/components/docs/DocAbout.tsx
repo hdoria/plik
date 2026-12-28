@@ -56,7 +56,10 @@ function Fold({ title, meta, children, open }: { title: string; meta?: string; c
   )
 }
 
-export function DocAbout({ doc, folder, tree, words, may, history, historyError, viewing, onView, onClose }: { doc: Doc; folder: DocFolder; tree: DocsTree; words: AccessWords; may: boolean; history: History | null; historyError: string; viewing: number | null; onView: (n: number | null) => void; onClose: () => void }): ReactNode {
+// In narrow windows this column sits below the document (docs.css).
+export const detailsBelow = (): boolean => window.matchMedia('(max-width: 900px)').matches
+
+export function DocAbout({ asked, doc, folder, tree, words, may, history, historyError, viewing, onView, onClose }: { asked: number; doc: Doc; folder: DocFolder; tree: DocsTree; words: AccessWords; may: boolean; history: History | null; historyError: string; viewing: number | null; onView: (n: number | null) => void; onClose: () => void }): ReactNode {
   const admin = useStore(amAdmin)
   const who = useActors()
   const conversation = useStore((s) => (doc.origin.conversationId ? s.conversations.some((c) => c.id === doc.origin.conversationId) : false))
@@ -64,10 +67,11 @@ export function DocAbout({ doc, folder, tree, words, may, history, historyError,
   const [busy, setBusy] = useState<number | null>(null)
   const routine = useRoutineOf(doc.routineId)
   const side = useRef<HTMLElement>(null)
-  // In narrow windows this column sits below the document, so bring it into view when it opens.
+  // Below the document, it comes into view when someone asks for it. A document that opens with it stays at its start,
+  // where its bar is.
   useEffect(() => {
-    if (window.matchMedia('(max-width: 900px)').matches) side.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }, [])
+    if (asked && detailsBelow()) side.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [asked])
 
   const events = history?.events.slice().sort((a, b) => a.at - b.at) ?? []
   const versions = history?.versions.slice().sort((a, b) => b.n - a.n) ?? []
