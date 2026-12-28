@@ -16,7 +16,8 @@ struct Home: View {
     @State private var typing = false // the link goes in a field: the app may not read what was copied
     @State private var typed = ""
     @State private var inviting: Pairing? // an invite: a name first, then in
-    @State private var pending: Pairing? // a link that came from outside: asked about first
+    @State private var pending: Pairing? // a link that came from outside: asked about first, by its address
+    @State private var desk = LinkDesk() // the same link, once the person agreed to its address
     @State private var arrived: URL? // a link from outside while a cover was up: read once it's closed
     @State private var returned: SignInReturn? // back from a service's sign-in, for the open Tucano to finish
     @State private var busy = false // a code being traded at the server
@@ -39,9 +40,9 @@ struct Home: View {
                 picker
             }
         }
-        .overlay { if busy { connecting.transition(.opacity) } }
-        .animation(.easeInOut(duration: 0.2), value: busy)
-        .onChange(of: busy) { if !$1 { openArrived() } }
+        .overlay { if busy || desk.reading { connecting.transition(.opacity) } }
+        .animation(.easeInOut(duration: 0.2), value: busy || desk.reading)
+        .onChange(of: busy || desk.busy) { if !$1 { openArrived() } }
         // Full screen, the camera; what it read is connected after it closes, so an alert or the
         // invite has a screen to come up on.
         .fullScreenCover(isPresented: $scanning, onDismiss: {
@@ -67,9 +68,19 @@ struct Home: View {
             Alert(
                 title: Text("Conectar ao servidor em \(p.name)?"),
                 message: Text("Esse link dá acesso a um servidor: quem tem o link controla os agentes de lá. Conecte só se foi você quem criou esse servidor ou se confia em quem mandou."),
-                primaryButton: .default(Text("Conectar")) { pair(p) },
+                primaryButton: .default(Text("Conectar")) { desk.agreed(to: p, use: pair) },
                 secondaryButton: .cancel(Text("Cancelar"))
             )
+        }
+        // Not one more `Alert`, as the one above: of those, a view may show only the last, and the other question would never come.
+        .alert(
+            desk.asking.map { String(localized: "Conectar ao servidor em \($0.link.name)?") } ?? "",
+            isPresented: Binding(get: { desk.asking != nil }, set: { if !$0 { desk.asking = nil } }), presenting: desk.asking
+        ) { named in
+            Button("Conectar") { pair(named.link) }
+            Button("Cancelar", role: .cancel) {}
+        } message: { named in
+            Text(String(localized: "O servidor diz que se chama “\(named.name)”. Quem cuida dele escolhe esse nome, então confira o endereço."))
         }
         .alert(problem?.title ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } }), presenting: problem) { p in
             if p.settings, let url = URL(string: UIApplication.openSettingsURLString) {
@@ -207,7 +218,7 @@ struct Home: View {
     /// A link from outside. Over the camera or an invite (the person gave up there and tapped the
     /// link in Mail), the alert would have no screen to come up on: that closes first.
     private func opened(_ url: URL) {
-        switch LinkTurn(url.absoluteString, pairing: busy, covered: scanning || inviting != nil) {
+        switch LinkTurn(url.absoluteString, pairing: busy || desk.busy, covered: scanning || inviting != nil) {
         case .never: return
         case .after:
             arrived = url

@@ -201,6 +201,8 @@ In both:
 - **Nothing waits more than a second for it.** After that or 16 KB, with an error, a redirect, a server from before the brand or
   the product's own brand, it goes on as if nothing had been read. A name that comes later is dropped.
 
+The phone apps do the same for a link from outside: see [A connection link from outside](../mobile/README.md#a-connection-link-from-outside).
+
 ## Connecting a service
 
 A [service's sign-in page](postgres-connectors.md#connect-a-service) opens in the system's browser, where the person's
