@@ -200,8 +200,14 @@ describe.skipIf(!ready)("a conversation's files in the desktop app", () => {
     await app.firstWindow();
     // It asks whether to sign in on this server, and where to save a file.
     await app.evaluate(({ app: self, dialog }, folder) => {
-      dialog.showMessageBox = async () =>
-        await Promise.resolve({ checkboxChecked: false, response: 0 });
+      dialog.showMessageBox = async () => {
+        // Too soon after the question came up, no yes counts.
+        // oxlint-disable-next-line promise/avoid-new -- a short wait
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1000);
+        });
+        return { checkboxChecked: false, response: 0 };
+      };
       self.on("session-created", (session) => {
         session.on("will-download", (_event, item) => {
           item.setSavePath(`${folder}/${item.getFilename()}`);
