@@ -7556,6 +7556,7 @@
   "core.ai.personLimit": "Senin aylık yapay zekâ sınırında bunun için yer kalmadı. Bir yönetici Kişiler ve roller’de sınırı yükseltebilir.",
   "core.ai.accountNotYours": "Bunu yalnızca bu abonelikte oturum açan kişi yapabilir.",
   "core.ai.answerCutShort": "Sunucu, yapay zekâ yanıt vermeden durdu. Biraz sonra tekrar dene.",
+  "core.agentDrafts.replaced": "Başka bir taslak istedin ve o bunun yerini aldı. Bunu hâlâ istiyorsan yeniden iste.",
   "core.remote.addressInvalid": "Bu bir sunucu adresi değil. https:// ile başlayan adresin tamamını yapıştır.",
   "core.remote.agentGone": "Bu ajan artık burada değil.",
   "core.computers.away": "Bilgisayar bu sunucuya bağlı değil ya da şu anda yanıt vermiyor.",
