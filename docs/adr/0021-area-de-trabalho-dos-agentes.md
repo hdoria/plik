@@ -101,7 +101,7 @@ Se nenhuma está parada, a resposta entra na espera descrita acima, e ouve a mes
 | A pasta do executor é mais nova que a cópia que vale no servidor | Acontece quando o servidor para antes de anotar que a última cópia terminou. Se o identificador dela é um que ele entregou depois da última escolha, ela vale, e ele a anota. Se não é, a área não abre até quem pode apagá-la escolher, como na linha anterior |
 | O banco foi restaurado de um backup | Nenhuma área abre até o executor ser conectado de novo e quem pode apagá-la confirmar. A tela diz se o executor ainda tem a pasta, de quando ela é e se é mais nova que o backup. A pessoa escolhe entre usar essa pasta, com os logins que estão nela, e começar vazia, o que a apaga |
 | Alguém decide seguir em outro executor, ou sem a pasta | Quem pode apagar a área confirma, numa tela que diz que ela começa vazia. Apagar a antiga fica na fila até aquele executor voltar |
-| Um administrador remove o executor do PopOS | A tela lista os agentes que perdem a área. Com ele conectado, as pastas são apagadas antes. Sem ele, a tela diz que elas continuam naquela máquina e como apagá-las lá |
+| Um administrador remove o executor do PopOS | A tela lista os agentes que perdem a área. Com ele conectado, as pastas são apagadas antes. Sem ele, a tela diz que elas continuam naquela máquina e como apagá-las lá. Até essa tela existir, as pastas ficam na máquina, e a próxima abertura pergunta |
 
 **Cada cópia leva um número e um identificador aleatório.** O servidor escolhe os dois e os grava no banco antes de entregá-los ao elo, que os grava no pacote. O elo recebe adiantados os da cópia seguinte, porque também guarda a pasta quando perde o contato com o servidor. O identificador diz se a cópia vale, e o número só diz qual é mais nova. O número é sempre maior que qualquer um que o servidor já anotou ou viu no executor, mas depois de restaurar o banco ele pode se repetir. O identificador, não.
 
@@ -113,6 +113,10 @@ Se nenhuma está parada, a resposta entra na espera descrita acima, e ouve a mes
 Depois de restaurar o banco, o que ele diz também pode ser antigo. Por isso aquela linha pergunta sempre, sejam quais forem o número e o identificador da pasta.
 
 Uma pasta só é oferecida à instalação e ao agente que a gravaram.
+
+**Quando não está anotado onde a pasta mora, o servidor pergunta a todos os executores conectados antes de abrir.** Isso acontece na primeira abertura, depois de restaurar o banco e quando o executor dela foi removido. Se algum tem uma pasta daquele agente, a área pergunta. Uma área só abre num executor que pode guardar a pasta.
+
+**O que foi mandado apagar de um executor que saiu do PopOS é apagado em qualquer um onde aparecer.** A mesma máquina pode voltar com outra chave, e o identificador é de uma cópia só. O pedido continua gravado também depois de restaurar o banco.
 
 **O PopOS nunca abre uma área vazia no lugar de outra sem alguém confirmar.** Levar a pasta de um executor para outro fica para depois.
 

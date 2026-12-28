@@ -107,6 +107,8 @@ Every [browser session](postgres-browser.md) comes back with nobody allowed to u
 
 A restore removes every [runner](agent-computers.md) and the access of every agent to one, because a key may have been taken away after the snapshot. An administrator connects the computer again, with a new key, and turns on the agents. An ordinary restart changes nothing.
 
+The files of the agents' [desktops](agent-computers.md#its-files) are in no backup: they stay on the runner's machine, and may be newer than the snapshot. So no desktop opens by itself after a restore. Each one asks whether to use the copy that its machine has, and says when it was made, or to begin empty, which erases it. What somebody had asked to be erased before the snapshot still is. The files of an agent deleted after it may stay on the machine, until `down --volumes` [deletes them all](agent-computers.md#remove-it).
+
 ### Reviewing skills
 
 Restoring a copy archives all active skills. An administrator must check the recipe text and agent assignments before reactivating each one. A deleted recipe can reappear in an older backup. An ordinary restart preserves the library as it was.
