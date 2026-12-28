@@ -6,6 +6,7 @@
 import {
   createCipheriv,
   createDecipheriv,
+  createHmac,
   hkdfSync,
   randomBytes,
 } from "node:crypto";
@@ -19,6 +20,10 @@ export interface Sealer {
   // Undefined when it was not sealed here: another server key, another place,
   // or a changed value.
   open: (place: readonly string[], sealed: string) => string | undefined;
+  // Tells a text from another without keeping it: the same text at the same
+  // place has the same mark. Whoever has the database and not the server's key
+  // can't try guesses against it.
+  mark: (place: readonly string[], text: string) => string;
 }
 
 export function sealer(
@@ -29,9 +34,9 @@ export function sealer(
   if (serverKey.length !== 32) {
     throw new Error("the server key must be 32 bytes");
   }
-  const secret = Buffer.from(
-    hkdfSync("sha256", serverKey, installationId, purpose, 32)
-  );
+  const keyFor = (use: string): Buffer =>
+    Buffer.from(hkdfSync("sha256", serverKey, installationId, use, 32));
+  const secret = keyFor(purpose);
   const bound = (place: readonly string[]): Buffer =>
     Buffer.from(JSON.stringify([VERSION, installationId, ...place]));
   const opened = (place: readonly string[], bytes: Buffer): string => {
@@ -49,6 +54,10 @@ export function sealer(
     ]).toString("utf-8");
   };
   return {
+    mark: (place, text) =>
+      createHmac("sha256", keyFor(`${purpose} mark`))
+        .update(JSON.stringify([...place, text]))
+        .digest("hex"),
     open(place, sealed) {
       const [version, body] = sealed.split(".", 2);
       const bytes = Buffer.from(body ?? "", "base64");

@@ -9,7 +9,7 @@
 // module only to the service itself.
 import { randomUUID } from "node:crypto";
 
-import { and, asc, count, eq, gt, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import { AdministrationRefusal } from "../../shared/administration";
@@ -33,6 +33,7 @@ import type { CatalogEntry } from "../../shared/connector-catalog";
 import { ANY_DESTINATION, mayReach, placeOf } from "../../shared/destinations";
 import type { DestinationRules } from "../../shared/destinations";
 import { L } from "../../shared/lang";
+import { canonical } from "../policy";
 import { isAdmin } from "../policy-people";
 import { cleaner } from "../remote-mcp/clean";
 import { fingerprintOf } from "../remote-mcp/fingerprint";
@@ -67,6 +68,8 @@ import {
 } from "./destinations";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
+import { alreadyMade, askedBy, madeBefore, recordMade } from "./made-once";
+import type { Asked } from "./made-once";
 import { reopeningsNow } from "./person-suspension";
 import { Refusal } from "./refusal";
 import { SaidRefusal } from "./said-refusal";
@@ -238,6 +241,20 @@ async function rowOf(db: Tx, id: unknown): Promise<Row> {
   return row ?? refuse("not-found", L("core.remote.gone"));
 }
 
+// The one the same request connected before, whatever its name or its sign-in
+// is now. Removed, it isn't connected again: with `not-found`, asking again on
+// purpose is another request.
+async function connectedThen(db: Tx, made: string[]): Promise<string> {
+  const [row] = await db
+    .select({ id: connectors.id })
+    .from(connectors)
+    .where(inArray(connectors.id, made));
+  if (row === undefined) {
+    throw new Refusal(L("core.remote.gone"), "not-found");
+  }
+  return row.id;
+}
+
 const named = async (
   db: Tx,
   name: string,
@@ -332,6 +349,8 @@ export class PostgresConnectors {
     string,
     { done: Promise<{ name: string }>; personId: string }
   >();
+  // Those being connected now that have an id of their own, by it.
+  private readonly connecting = new Map<string, Promise<string>>();
   // One renewal of a sign-in at a time: a refresh token works once.
   private readonly renewing = new Map<string, Promise<Held>>();
   // Told whose request ended, and where, with nobody deciding it (agentChat).
@@ -707,7 +726,75 @@ export class PostgresConnectors {
       wanted.auth === "token"
         ? { auth: "token", token: typedToken(p), url: wanted.url }
         : { auth: "none", url: wanted.url };
-    return { id: await this.keep(actorId, reopenings, wanted, secret) };
+    const asked = this.asked(actorId, p.clientId, wanted, secret);
+    return {
+      id: await (asked === undefined
+        ? this.keep(actorId, reopenings, wanted, secret)
+        : this.keepOnce(actorId, reopenings, wanted, secret, asked)),
+    };
+  }
+
+  // A key is part of what was asked: another one is another request. So the
+  // receipt holds a mark that only this server can make.
+  private asked(
+    actorId: string,
+    clientId: unknown,
+    wanted: Wanted,
+    secret: Secret
+  ): Asked | undefined {
+    if (typeof clientId !== "string") {
+      return undefined;
+    }
+    const content = this.o.sealer.mark(
+      [actorId, clientId],
+      canonical([wanted.entry?.id ?? null, wanted.name, secret])
+    );
+    return askedBy(actorId, "connectService", clientId, content);
+  }
+
+  // Asked for again after its answer was lost, it is the one connected then,
+  // and the service isn't asked again. One still on its way is waited for, and
+  // when that one ends in a no, this one tries by itself.
+  private async keepOnce(
+    actorId: string,
+    reopenings: number,
+    wanted: Wanted,
+    secret: Secret,
+    asked: Asked
+  ): Promise<string> {
+    const { clientId } = asked.request;
+    const key = JSON.stringify([actorId, clientId]);
+    const under = this.connecting.get(key);
+    if (under !== undefined) {
+      await Promise.allSettled([under]);
+      return await this.keepOnce(actorId, reopenings, wanted, secret, asked);
+    }
+    const first = async (): Promise<string> =>
+      (await this.connectedBefore(actorId, reopenings, asked)) ??
+      (await this.keep(actorId, reopenings, wanted, secret, asked));
+    const connecting = first();
+    this.connecting.set(key, connecting);
+    try {
+      return await connecting;
+    } finally {
+      this.connecting.delete(key);
+    }
+  }
+
+  private async connectedBefore(
+    actorId: string,
+    reopenings: number,
+    { content, request }: Asked
+  ): Promise<string | undefined> {
+    return await transaction(
+      this.pool,
+      async (c) => {
+        await administrator(c, actorId, reopenings);
+        const made = await alreadyMade(c, request, content);
+        return made && (await connectedThen(drizzleOn(c), made));
+      },
+      SNAPSHOT
+    );
   }
 
   private wanted(p: Record<string, unknown>): Wanted {
@@ -947,12 +1034,14 @@ export class PostgresConnectors {
     return { name };
   }
 
-  // Lists the service's tools, and only then keeps it.
+  // Lists the service's tools, and only then keeps it. `asked`: one with an id
+  // of its own, which leaves its receipt with the connector.
   private async keep(
     actorId: string,
     reopenings: number,
     wanted: Wanted,
-    secret: Secret
+    secret: Secret,
+    asked?: Asked
   ): Promise<string> {
     const catalog = wanted.entry?.id ?? null;
     const found = await this.inspect(secret, catalog, {
@@ -960,10 +1049,16 @@ export class PostgresConnectors {
       name: wanted.name,
       target: "connectors",
     });
-    const id = randomUUID();
+    let id: string = randomUUID();
     await this.change(
       actorId,
       async (c, db, now) => {
+        const before =
+          asked && (await madeBefore(c, asked.request, asked.content, now));
+        if (before !== undefined) {
+          id = await connectedThen(db, before);
+          return;
+        }
         const [{ n } = { n: 0 }] = await db
           .select({ n: count() })
           .from(connectors);
@@ -995,6 +1090,9 @@ export class PostgresConnectors {
           kind: "connector.connected",
           target: id,
         });
+        if (asked !== undefined) {
+          await recordMade(c, asked.request, [id]);
+        }
       },
       reopenings
     );
