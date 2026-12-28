@@ -77,12 +77,15 @@ export class RoutineDesk {
     if (this.found !== null) {
       const { sent, now } = this.found
       for (const key of ['name', 'agentId', 'conversationId', 'prompt', 'enabled']) {
-        if (deepEqual(mine[key], sent[key])) mine[key] = at(now, key) ?? mine[key]!
+        if (deepEqual(bare(mine[key]), bare(sent[key]))) mine[key] = at(now, key) ?? mine[key]!
       }
     }
     return this.line.request('saveRoutine', { routine: mine })
   }
 }
+
+/** Without what the server takes off a text's ends, which changes nothing in it. */
+const bare = (value: JSON | undefined): JSON | undefined => (typeof value === 'string' ? value.trim() : value)
 
 /** Without what the server takes off, which makes it no other routine. */
 const tidy = (f: RoutineFields): RoutineFields => ({ ...f, name: f.name.trim(), prompt: f.prompt.trim() })

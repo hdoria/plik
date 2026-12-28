@@ -130,6 +130,17 @@ struct RoutineDeskTests {
         #expect(now["schedule"] == .object(there("12:00")) && now["enabled"] == .bool(true))
     }
 
+    @Test func changedMeanwhileAndSavedAgainWithOnlyASpaceMoreItKeepsWhatWasChanged() async throws {
+        await lose()
+        let theirs: Kept = ["name": .string("Theirs"), "prompt": .string("Another")]
+        server.put("made-1", theirs)
+        try await save(fields { ($0.name, $0.prompt) = (" Morning", "Sum up\n") })
+        #expect(server.calls.count == 3)
+        let now = try only()
+        #expect(theirs.allSatisfy { now[$0.key] == $0.value })
+        #expect(now["schedule"] == .object(there("12:00")))
+    }
+
     @Test(arguments: [there("17:00"), there("09:00", [1]), plus(there("09:00"), ["monthDay": .number(5)])])
     func givenAnotherTimeMeanwhileItStaysWithIt(_ schedule: [String: JSON]) async throws {
         await lose()

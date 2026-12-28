@@ -76,7 +76,7 @@ public final class RoutineDesk {
     private func change(_ routine: [String: JSON]) async throws -> JSON? {
         var mine = routine
         if let found {
-            for key in ["name", "agentId", "conversationId", "prompt", "enabled"] where mine[key] == found.sent[key] {
+            for key in ["name", "agentId", "conversationId", "prompt", "enabled"] where bare(mine[key]) == bare(found.sent[key]) {
                 mine[key] = found.now[key] ?? mine[key]
             }
         }
@@ -90,6 +90,11 @@ private func retimed(_ sent: JSON?, _ now: JSON?) -> Bool {
         if case .object(let s)? = schedule { s[key] ?? .null } else { .null }
     }
     return ["days", "time", "once", "date", "monthDay", "times"].contains { said(sent, $0) != said(now, $0) }
+}
+
+/// Without what the server takes off a text's ends, which changes nothing in it.
+private func bare(_ value: JSON?) -> JSON? {
+    if case .string(let text)? = value { .string(text.trimmingCharacters(in: .whitespacesAndNewlines)) } else { value }
 }
 
 /// Without what the server takes off, which makes it no other routine.

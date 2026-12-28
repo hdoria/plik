@@ -121,6 +121,14 @@ describe('a new routine asked for again', () => {
     expect(only()).toMatchObject({ name: 'Theirs', prompt: 'Another', conversationId: 'c', enabled: true, schedule: there('12:00') })
   })
 
+  test('changed meanwhile, and saved again with only a space more at the ends of its words, keeps what was changed', async () => {
+    await lose()
+    server.put('made-1', { name: 'Theirs', prompt: 'Another' })
+    await save(fields({ name: ' Morning', prompt: 'Sum up\n' }))
+    expect(server.calls).toHaveLength(3)
+    expect(only()).toMatchObject({ name: 'Theirs', prompt: 'Another', schedule: there('12:00') })
+  })
+
   test.each<[string, Kept]>([
     ['another time', there('17:00')],
     ['other days', { days: [1], time: '09:00' }],
