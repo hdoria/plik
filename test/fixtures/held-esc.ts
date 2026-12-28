@@ -81,7 +81,10 @@ const METHODS: Method[] = [
   "docHistory",
   "docText",
   "docs",
-  ...(asked.has("report") ? (["report"] as const) : []),
+  // With what the menus of the account and of the workspace offer.
+  ...(asked.has("report")
+    ? (["report", "myDevices", "removeDevice", "pauseAgents"] as const)
+    : []),
   "removeTask",
   "renameChannel",
   "saveTask",

@@ -183,7 +183,10 @@ export class Door {
           : L("main.door.notOurs", { host: serverName(door.origin) });
       return false;
     }
-    this.#server = { door, name: hello.name };
+    this.#server = {
+      door,
+      ...(hello.name === undefined ? {} : { name: hello.name }),
+    };
     if (!hello.email) {
       this.#withoutEmail();
     }

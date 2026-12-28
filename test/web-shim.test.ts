@@ -166,13 +166,20 @@ describe('the page when its access ends', () => {
     acme.access.answer(401)
     expect(text(acme.body[0]!)).toContain('This device has been signed out of Acme Works.')
     expect(acme.title()).toBe('Acme Works')
-    for (const bad of [JSON.stringify({ name: '<img src=x onerror=alert(1)>' }), JSON.stringify({ name: 'Acme\u202eWorks' }), JSON.stringify({ name: 'x'.repeat(41) }), '{not json', JSON.stringify({ name: 42 })]) {
+    for (const bad of [JSON.stringify({ name: '<img src=x onerror=alert(1)>' }), JSON.stringify({ name: 'Acme\u202eWorks' }), JSON.stringify({ name: 'Acme\u3164Works' }), JSON.stringify({ name: '\u3164' }), JSON.stringify({ name: 'Acme\u034FWorks' }), JSON.stringify({ name: 'x'.repeat(41) }), '{not json', JSON.stringify({ name: 42 })]) {
       const p = page('pt', async () => ({ status: 200 }), bad)
       p.access.answer(401)
       expect(text(p.body[0]!)).toContain(`Este aparelho foi desconectado de ${PRODUCT.displayName}.`)
       expect(text(p.body[0]!)).not.toContain('<img')
       expect(p.title()).toBe(PRODUCT.displayName)
     }
+  })
+
+  it.each(['Açaí & Cia.', 'Ünal İnşaat (İzmir)', '東京サービス', 'شركة النور', 'हिन्दी सेवा'])('says a name in any writing: %s', (name) => {
+    const p = page('en', async () => ({ status: 200 }), JSON.stringify({ name }))
+    p.access.answer(401)
+    expect(text(p.body[0]!)).toContain(`This device has been signed out of ${name}.`)
+    expect(p.title()).toBe(name)
   })
 
   it('keeps the brand on an open page after a refusal and never loads an outside icon', () => {

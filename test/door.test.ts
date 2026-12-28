@@ -168,6 +168,27 @@ describe("the first screen", () => {
     expect(kept).toStrictEqual([]);
   });
 
+  // The app updates by itself, so it can have a rule for names that the server
+  // doesn't have yet.
+  it("signs in to a server of ours whose name it doesn't show", async () => {
+    reply = server({ hello: [200, { ...HELLO, name: "Pomar\u3164" }] });
+    const door = doorTo();
+    const here = await door.act({
+      address: "popos.example.com",
+      do: "address",
+    });
+    expect(here).toMatchObject({
+      go: { do: "email" },
+      host: "popos.example.com",
+      title: "Sign in to PopOS",
+    });
+    expect(here.error).toBeUndefined();
+    const code = await door.act({ do: "email", email: "ana@example.com" });
+    expect(code).toMatchObject({ go: { do: "code" } });
+    await door.act({ code: "123456", do: "code" });
+    expect(kept).toStrictEqual([[ORIGIN, KEY]]);
+  });
+
   it("starts at the email when the app has an address, saying nothing to it before someone asks", async () => {
     const door = doorTo(ORIGIN);
     expect(door.view()).toMatchObject({

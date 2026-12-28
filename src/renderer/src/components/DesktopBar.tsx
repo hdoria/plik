@@ -68,7 +68,7 @@ export function useLayout(ready: boolean, mac: boolean): DesktopLayout {
     const onKey = (e: KeyboardEvent): void => {
       const s = stateRef.current
       if (s.peek && e.key === 'Escape' && !e.isComposing) {
-        if (document.querySelector('.modal, .menu, .mention-menu, .lightbox')) return
+        if (document.querySelector('.modal, [role="menu"], .mention-menu, .lightbox')) return
         show(false)
         e.preventDefault()
         e.stopPropagation()

@@ -132,9 +132,19 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
     if (!open) return
     const outside = (event: MouseEvent): void => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
     document.addEventListener('mousedown', outside)
+    // Also with the keyboard somewhere else, as after a shortcut of the app: while it is open, the keys of the page do nothing.
+    const esc = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        setOpen(false)
+      }
+    }
+    window.addEventListener('keydown', esc)
     const menu = root.current
     ;(menu?.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-checked="true"]') ?? menu?.querySelector<HTMLButtonElement>('[role^="menuitem"]'))?.focus()
-    return () => document.removeEventListener('mousedown', outside)
+    return () => {
+      document.removeEventListener('mousedown', outside)
+      window.removeEventListener('keydown', esc)
+    }
   }, [open])
   const perform = async (action: () => Promise<void>): Promise<void> => {
     setBusy(true)
@@ -174,7 +184,8 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
         </span>}
       </button>
       {open && opens && <div className="workspace-picker__menu ws-menu__list" role="menu" aria-label={name} onKeyDown={(event) => {
-        if (event.key === 'Escape') { setOpen(false); button.current?.focus() }
+        // With Tab, the focus goes on from the button.
+        if (event.key === 'Escape' || event.key === 'Tab') { setOpen(false); button.current?.focus() }
         if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
           event.preventDefault()
           const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]

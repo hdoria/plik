@@ -1,0 +1,53 @@
+import Foundation
+import Testing
+@testable import TucanoCore
+
+/// The ✕ of the lines over the field, as the screen uses it: it draws what is left and says so, then come the taps.
+@Suite("The lines of replies put away for now")
+struct PutAwayTests {
+    private final class Screen {
+        var lines: [AgentReply]
+        var away = PutAway()
+        var left: [String] { away.left(of: lines).map(\.id) }
+
+        init(_ ids: String...) throws { lines = try ids.map(PutAwayTests.reply) }
+        func draw(at now: TimeInterval) { away.seen(left, at: now) }
+        func tap(_ place: Int, at now: TimeInterval) -> Bool {
+            draw(at: now)
+            let done = away.put(left[place], at: now)
+            draw(at: now)
+            return done
+        }
+    }
+    private static func reply(_ id: String) throws -> AgentReply {
+        try JSONDecoder().decode(AgentReply.self, from: Data(#"{"id":"\#(id)","agentId":"a","conversationId":"c","requestId":"m","status":"failed"}"#.utf8))
+    }
+
+    @Test("a second quick tap does not put away the line that took the place of the first", arguments: [(0, "r2"), (1, "r1")])
+    func twice(first: Int, next: String) throws {
+        let screen = try Screen("r1", "r2")
+        screen.draw(at: 1)
+        #expect(screen.tap(first, at: 2))
+        #expect(!screen.tap(0, at: 2.1))
+        #expect(screen.left == [next])
+    }
+
+    @Test("a tap of its own on each puts both away")
+    func apart() throws {
+        let screen = try Screen("r1", "r2")
+        screen.draw(at: 1)
+        #expect(screen.tap(1, at: 1.6))
+        #expect(screen.tap(0, at: 2.2))
+        #expect(screen.left.isEmpty)
+    }
+
+    @Test("one that has just failed is not put away by a tap that was meant for another")
+    func arrived() throws {
+        let screen = try Screen("r1")
+        screen.draw(at: 1)
+        screen.lines.append(try Self.reply("r2"))
+        screen.draw(at: 5)
+        #expect(!screen.tap(1, at: 5.1))
+        #expect(screen.left == ["r1", "r2"])
+    }
+}

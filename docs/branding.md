@@ -59,7 +59,7 @@ BRAND_DIR/
 
 | Field | Rule |
 |---|---|
-| `name` | Required. Up to 40 characters: letters, digits, spaces and `. , & ' ( ) + ! · _ -`. One that reads like an address, such as `acme.com`, isn't shown in [the desktop app's question](desktop-client.md#the-servers-name). |
+| `name` | Required. Up to 40 characters: letters, digits, spaces and `. , & ' ( ) + ! · _ -`, and [none that is hidden](#hidden-characters-in-a-name). One that reads like an address, such as `acme.com`, isn't shown in [the desktop app's question](desktop-client.md#the-servers-name). |
 | `shortName` | Up to 12 characters, same rule. Used by the web manifest. |
 | `theme.light`, `theme.dark` | Each side takes `accent` with `accentText`, and `button` with `buttonText`, as `#rrggbb`. Text on the accent needs 3:1 contrast, text on a button 4.5:1. A side you leave out keeps the native colors. |
 | `defaultSkin` | Optional initial look for chat. One of `mata`, `praia`, `ipe`, `sertao`, `serra`, `cidade`, `olinda`, `papel`, `delta` or `popcode`. Defaults to `papel`. |
@@ -76,6 +76,20 @@ The CSS and the HTML come from the checked values only. Nothing in `brand.json` 
 The legal documents are the company's own text. The product doesn't write or check what they say.
 
 Everything in `BRAND_DIR` is public: it's served before sign-in. On Docker, mount it read-only; [server.md](server.md#a-companys-brand) has the Compose lines.
+
+### Hidden characters in a name
+
+Unicode counts some characters as letters or accents and draws nothing for them, such as `U+3164` and `U+034F`. A name with one could come out blank, or not be what it seems, so it is refused, in `brand.json` and in the product's and a company's app's `displayName` and `shortName`. A name that was copied from somewhere can have one without anyone noticing.
+
+Servers used to accept these names. One that has such a name doesn't start on a version with this rule, and the log says which character it is:
+
+```
+Tucano server cannot start: the brand in BRAND_DIR was refused: name has hidden characters (U+3164): write it again without them
+```
+
+Type the name again in `brand.json`, instead of copying it, and start the server. On an installation made by [`new-client`](new-client.md), `npm run update` says this before it stops anything. Correct the name, run `npm run new-client` for that installation, and then update. A backup with such a name is restored only from a checkout of a version before this rule, and the restore's `--dry-run` doesn't say so.
+
+This also goes for variation selectors, which ask for another drawing of the character before them: `U+FE00` to `U+FE0F`, `U+E0100` to `U+E01EF`, which some Japanese names have, and the Mongolian ones, `U+180B` to `U+180D` and `U+180F`. The name without them is accepted.
 
 ### Colors, light and dark
 
