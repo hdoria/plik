@@ -492,8 +492,9 @@ export class PostgresDesks {
   sweep(agentId?: string): void {
     const all = async (): Promise<void> => {
       try {
-        await this.keeping.sweep(agentId);
-        this.tell();
+        if (await this.keeping.sweep(agentId)) {
+          this.tell();
+        }
       } catch {
         // It is still written down, and is asked for again.
       }

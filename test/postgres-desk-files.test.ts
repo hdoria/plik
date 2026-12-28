@@ -800,6 +800,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await desks.erase(owner, agentId);
       await isEmptied(one, agentId);
       await expect(finds(one, agentId)).resolves.toBe("");
+      // Every page that shows a desktop reads it again when it is told.
+      const changed = vi.fn<() => void>();
+      desks.changed = changed;
+      desks.sweep();
+      await setTimeout(300);
+      expect(changed).not.toHaveBeenCalled();
     }, 60_000);
 
     it("are erased before anybody knew of them", async () => {

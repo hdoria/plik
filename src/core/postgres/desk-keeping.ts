@@ -184,14 +184,16 @@ export class DeskKeeping {
   // or of all. What one doesn't do now waits for the next time. Asked twice at
   // once, it is done once. A copy that was on a runner removed since is looked for
   // once on each one, and again whenever its agent is meant.
-  async sweep(agentId?: string): Promise<void> {
-    await Promise.all(
+  // Says whether anything changed.
+  async sweep(agentId?: string): Promise<boolean> {
+    const done = await Promise.all(
       this.places().map(async (place) => {
         const all = await transaction(
           this.pool,
           async (c) => await erasuresOn(c, place.runnerId)
         );
         const without = this.without.get(place.line);
+        let isDone = false;
         for (const one of all) {
           const isMeant =
             agentId === undefined
@@ -199,11 +201,13 @@ export class DeskKeeping {
               : one.agentId === agentId;
           if (isMeant) {
             // oxlint-disable-next-line no-await-in-loop -- its runner does one at a time
-            await this.erased(place, one);
+            isDone = (await this.erased(place, one)) || isDone;
           }
         }
+        return isDone;
       })
     );
+    return done.includes(true);
   }
 
   private places(): Place[] {
@@ -290,7 +294,11 @@ export class DeskKeeping {
     }
   }
 
-  private async erased({ line, runnerId }: Place, order: Order): Promise<void> {
+  // Whether it is done with there.
+  private async erased(
+    { line, runnerId }: Place,
+    order: Order
+  ): Promise<boolean> {
     const { agentId, ids, isForGood } = order;
     const owner = { agent: agentId, installation: this.installation };
     const isOwn = order.runnerId === runnerId;
@@ -320,10 +328,12 @@ export class DeskKeeping {
         const without = this.without.get(line) ?? new Set();
         this.without.set(line, without.add(keyOf(order)));
       }
+      return erased === true || isOwn;
     } catch (error) {
       if (!(error instanceof JobError)) {
         throw error;
       }
+      return false;
     }
   }
 }
