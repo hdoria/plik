@@ -2,11 +2,10 @@
 // with the version. The same state and actions as Completo's (../Update.tsx).
 import type { ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
+import { RestartButton } from '../RestartButton'
 import { appName, links, status, useUpdate, useWorking, workingNote } from '../Update'
 import { Icon } from '../ui'
 import { productName } from '../../brand'
-
-const restart = (): void => window.tucano.installUpdate()
 
 export function NewVersionCard(): ReactNode {
   const update = useUpdate()
@@ -34,9 +33,9 @@ export function NewVersionCard(): ReactNode {
           </small>
         </span>
       </div>
-      <button className={`lv-btn lv-btn--small ${working > 0 ? '' : 'lv-btn--go'}`} onClick={restart}>
+      <RestartButton className={`lv-btn lv-btn--small ${working > 0 ? '' : 'lv-btn--go'}`}>
         {working > 0 ? L('ui.leve.newVersion.restartAnyway') : L('ui.leve.newVersion.restart')}
-      </button>
+      </RestartButton>
     </div>
   )
 }
@@ -61,9 +60,9 @@ export function VersionRow(): ReactNode {
         </span>
       </span>
       {ready ? (
-        <button className={`lv-btn lv-btn--small ${working > 0 ? '' : 'lv-btn--go'}`} onClick={restart}>
+        <RestartButton className={`lv-btn lv-btn--small ${working > 0 ? '' : 'lv-btn--go'}`}>
           {working > 0 ? L('ui.leve.newVersion.restartAnyway') : L('ui.leve.newVersion.restart')}
-        </button>
+        </RestartButton>
       ) : download === undefined ? (
         <button className="lv-btn lv-btn--small" disabled={update.status === 'off' || busy} onClick={() => window.tucano.checkUpdates()}>
           {L('ui.leve.newVersion.check')}

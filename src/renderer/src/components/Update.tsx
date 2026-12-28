@@ -15,6 +15,7 @@ import { useTurn } from '../use-turn'
 import { LoadFailed } from './agent-answer'
 import { useLooksDue } from './Looks'
 import { Modal } from './Modal'
+import { RestartButton } from './RestartButton'
 import { ago, Icon } from './ui'
 
 const RELEASES = 'https://github.com/hdoria/popos/releases'
@@ -141,9 +142,9 @@ export function UpdateNote(): ReactNode {
         {ready && <ReadyMore u={u} working={working} />}
       </div>
       {ready && (
-        <button className={`btn btn--sm ${working > 0 ? '' : 'btn--primary'}`} onClick={() => window.tucano.installUpdate()}>
+        <RestartButton className={`btn btn--sm ${working > 0 ? '' : 'btn--primary'}`}>
           {working > 0 ? L('ui.update.restartAnyway') : L('ui.update.restart')}
-        </button>
+        </RestartButton>
       )}
       {download !== undefined && (
         <a className="btn btn--sm btn--primary" href={download} target="_blank" rel="noreferrer">
@@ -169,9 +170,9 @@ export function UpdateSettings(): ReactNode {
       </span>
       <div className="row">
         {u.status === 'ready' ? (
-          <button className={`btn btn--sm ${working > 0 ? '' : 'btn--primary'}`} onClick={() => window.tucano.installUpdate()}>
+          <RestartButton className={`btn btn--sm ${working > 0 ? '' : 'btn--primary'}`}>
             {working > 0 ? L('ui.update.restartAnyway') : L('ui.update.restartAndUpdate')}
-          </button>
+          </RestartButton>
         ) : (
           <button className="btn btn--sm" disabled={u.status === 'off' || busy} onClick={() => window.tucano.checkUpdates()}>
             {L('ui.update.checkForUpdates')}
