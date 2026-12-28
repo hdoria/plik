@@ -836,15 +836,38 @@ struct SkillDeskTests {
         try await lose(desk, list: Self.two)
         let (done, save) = try await resend(desk, list: Self.two)
         save.answer.resume(throwing: FakeServer.Refused(why: "Gone.", code: "not-found"))
-        try await look(5, Self.two)
+        await server.settle()
+        try #require(server.asked.count == 4) // it stops there
         #expect(await done.value == false)
         #expect(told(desk) == "refused Gone.")
         #expect(saves == 2)
         let another = Task { await desk.save() }
-        let last = try await server.next(6)
+        let last = try await server.next(5)
         #expect(ids.count == 3 && ids[2] != nil && ids[2] != ids[0])
         last.answer.resume(returning: try first(Self.made))
         #expect(await another.value)
+    }
+
+    @Test("deleted since, it takes only its own id with it: other words sent and never answered keep theirs")
+    func deletedSinceAmongOthers() async throws {
+        let desk = creating()
+        try await lose(desk)
+        desk.form.body = "# Newer"
+        try await lose(desk)
+        let (gone, second) = try await resend(desk)
+        let n = server.asked.count
+        second.answer.resume(throwing: FakeServer.Refused(why: "Gone.", code: "not-found"))
+        // It stops there: nothing is asked or sent after it, for the first ones to take its place if they came late.
+        await server.settle()
+        try #require(server.asked.count == n)
+        #expect(await gone.value == false)
+        #expect(told(desk) == "refused Gone.")
+        #expect(ids[1] != ids[0] && ids[2] == ids[1])
+        desk.form.body = "\n# New"
+        let (done, save) = try await resend(desk)
+        #expect(ids[3] == ids[0])
+        save.answer.resume(returning: try list(Self.renamed))
+        #expect(await done.value)
     }
 
     @Test("typed on while it was asked again, goes over what someone else changed only when this person says so")

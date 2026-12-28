@@ -739,7 +739,6 @@ describe('the store', () => {
         const desk = await lose(creating(), two)
         const gone = await resend(desk, two)
         gone.save.fail(new Refused('That skill no longer exists.', 'not-found'))
-        ;(await next(5)).bring(two.map(raw))
         expect(await gone.done).toBe(false)
         expect(desk.notice).toMatchObject({ kind: 'refused', error: { why: 'That skill no longer exists.' } })
         expect(sent()).toHaveLength(2)
@@ -748,6 +747,26 @@ describe('the store', () => {
         const save = await next(from + 1)
         expect(ids()[2]).not.toBe(ids()[0])
         save.bring(raw(made))
+        expect(await done).toBe(true)
+      })
+
+      it('deleted since, takes with it only its own id: other words sent and never answered keep theirs', async () => {
+        const desk = await lose(creating())
+        desk.edit(typed('# Newer'))
+        await lose(desk)
+        const gone = await resend(desk)
+        gone.save.fail(new Refused('That skill no longer exists.', 'not-found'))
+        expect(await gone.done).toBe(false)
+        // It stops there: nothing is asked or sent after it, for the first ones to take its place if they came late.
+        const from = asked.length
+        await settled()
+        expect(asked).toHaveLength(from)
+        expect(desk.notice).toMatchObject({ kind: 'refused', error: { why: 'That skill no longer exists.' } })
+        desk.edit((f) => f.with(news))
+        const { done, save } = await resend(desk)
+        expect(ids()).toEqual([ids()[0], ids()[1], ids()[1], ids()[0]])
+        expect(ids()[1]).not.toBe(ids()[0])
+        save.bring(raw(renamed))
         expect(await done).toBe(true)
       })
 

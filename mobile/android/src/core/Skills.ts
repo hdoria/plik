@@ -454,10 +454,14 @@ export class SkillDesk {
         }
         this.form = this.form.over(saved)
       } catch (error) {
+        if (clientId !== null && refusedAs(error, 'not-found')) {
+          // Made then, and deleted since: they are told so, and the next save of these words is of another skill. Other
+          // words sent and never answered keep their ids, and none of them takes this one's place now.
+          this.unanswered = this.unanswered.filter((sent) => sent.clientId !== clientId)
+          return { kind: 'refused', error }
+        }
         const no = refused(error)
         if (!no) this.unanswered.push({ clientId, form })
-        // Made then, and deleted since: the server has said so, and the next save is of another skill.
-        else if (clientId !== null && refusedAs(error, 'not-found')) this.unanswered = []
         if (!(await this.look())) return no ? { kind: 'refused', error } : { kind: 'unsure' }
         const landed = this.landed()
         if (landed === 'this') return null

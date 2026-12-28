@@ -393,13 +393,14 @@ public final class SkillDesk {
                 }
                 form = form.over(saved)
             } catch {
-                let no = refused(error)
-                if !no {
-                    unanswered.append(sent)
-                } else if sent.clientId != nil, refusedAs(error, "not-found") {
-                    // Made then, and deleted since: the server has said so, and the next save is of another skill.
-                    unanswered = []
+                if let gone = sent.clientId, refusedAs(error, "not-found") {
+                    // Made then, and deleted since: they are told so, and the next save of these words is of another skill.
+                    // Other words sent and never answered keep their ids, and none of them takes this one's place now.
+                    unanswered.removeAll { $0.clientId == gone }
+                    return .refused(error)
                 }
+                let no = refused(error)
+                if !no { unanswered.append(sent) }
                 guard await look() else { return no ? .refused(error) : .unsure }
                 let end = landed()
                 if end == .this { return nil }
