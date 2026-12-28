@@ -8,6 +8,8 @@ The library accepts Markdown recipes with a name and a description of when to us
 
 The server has no access to a client's local skill folders. It accepts neither linked paths nor archives. The library has no script runner. Agent proposals and terminal discovery are outside this workflow.
 
+The page and the phone apps give each new recipe an id of their own (`clientId`). If the answer is lost and the person saves the same recipe again, the server knows the id. It answers with the recipe it made the first time, as it is now, even if someone renamed, edited or archived it since, and tells no one again. If someone deleted it, the server says so and doesn't make it again; only another save, after that answer, makes a new one. With other words it is a new recipe, with another id. The server keeps the id for seven days, for that person alone, and checks first that they are still an administrator. Importing a file has no such id: saving it again is refused while the name is taken.
+
 Every change to an existing recipe requires the revision the editor saw in `expectedAt`. Editing or restoring saves the previous text in history. Restoring keeps current assignments. If a different active recipe has taken the historical name, the restored recipe keeps its current name. Only administrators and the owner can view older versions. Deletion also deletes those versions.
 
 ## Agent access
