@@ -230,9 +230,16 @@ describe.skipIf(process.platform === "win32")("kept files", () => {
       expect(give).not.toHaveBeenCalled();
     });
 
+    it("outlive a start, whatever their agent is called", async () => {
+      const owner = { ...OWNER, agent: "new" };
+      const kept = await store.save(owner, mark(1), fills("mine"));
+      await expect(store.isReady()).resolves.toBeTruthy();
+      await expect(store.find(owner)).resolves.toStrictEqual(kept);
+    });
+
     it("can be kept where there is a folder, which loses what was half written", async () => {
       await store.save(OWNER, mark(1), fills("mine"));
-      writeFileSync(path.join(folder, "here.agent-1.new"), "half");
+      writeFileSync(path.join(folder, "here.agent-1~new"), "half");
       await expect(store.isReady()).resolves.toBeTruthy();
       expect(readdirSync(folder)).toStrictEqual(["here.agent-1"]);
       const nowhere = new Store(path.join(folder, "none"));
@@ -487,6 +494,31 @@ describe.skipIf(process.platform === "win32")("kept files", () => {
       // As the copy that came with the one that failed.
       await expect(store.find(OWNER)).resolves.toMatchObject(mark(4));
     });
+
+    it.each([
+      ["the link, as it closes", false, mark(4)],
+      ["the server, which asks again", true, mark(5)],
+    ])(
+      "are kept for the last time by %s, when the first try failed",
+      async (_who, asks, last) => {
+        const line = await start();
+        await used(line, "one", {}, "first");
+        await save(line, "one", 1);
+        desk.desktop = "second";
+        desk.unkept = "too-big";
+        const one = await failure(save(line, "one", 3, true));
+        expect(one.code).toBe("too-big");
+        desk.unkept = undefined;
+        if (asks) {
+          await save(line, "one", 5, true);
+        }
+        line.close("one");
+        await closed();
+        await expect(store.find(OWNER)).resolves.toMatchObject(last);
+        await expect(given(store)).resolves.toBe("second");
+        expect(desk.keeps).toHaveLength(2);
+      }
+    );
 
     it("tell whoever runs it when the last changes were lost", async () => {
       const line = await start();

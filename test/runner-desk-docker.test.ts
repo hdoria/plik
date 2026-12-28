@@ -805,6 +805,9 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     await vi.waitFor(() => {
       expect(contents("nota.txt")).toBe("before and after");
     }, 10_000);
+    // One that failed can be tried again, though nobody has it any more.
+    const failed = await link.ask("keep", { ends: true, most: 1000 });
+    expect(failed.error).toBe("too-big");
     const last = await link.ask("keep", { ends: true });
     expect(last.error).toBeUndefined();
     const late = await link.ask("hands", { do: "type", text: "x", turn: 1 });

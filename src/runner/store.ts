@@ -18,8 +18,8 @@ import type { Copy, Mark, Owner } from "./wire.ts";
 const HEAD = 1000;
 // Bytes left for whatever else is on that disk, which may be the server's too.
 const SPARE = 1024 * 1024 * 1024;
-// Of one that isn't whole yet. No owner's name has a dot.
-const NEW = ".new";
+// Of one that isn't whole yet. No owner's id has this sign.
+const NEW = "~new";
 
 const nameOf = ({ agent, installation }: Owner): string =>
   `${installation}.${agent}`;

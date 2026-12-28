@@ -416,10 +416,12 @@ What the server hears when it can't be done:
 | `another` | The copy there isn't the one it named, or there is none | Nothing. No desktop was opened |
 | `spoiled` | The copy is no longer as it was written, or no desktop takes it | They stay on the disk, and no desktop opens with them. They may still be of use to whoever manages the machine |
 | `no-room` as it opens | They don't fit in the desktop, whose disk is smaller now | They stay. Raise `POPOS_DESK_DISK` back, up to `512m`, and open it again |
-| `no-room` when they are kept | The runner's disk is too full | The copy before stays, and the desktop goes on |
-| `too-big` | More than 544 MB or 20,000 files and folders | The same |
+| `no-room` when they are kept | The runner's disk is too full | The copy before stays, and so do the files in the desktop |
+| `too-big` | More than 544 MB or 20,000 files and folders | The same. Whoever has the desktop can delete some of them |
 | `unkept` | The volume isn't there, or can't be written | The same. A desktop with files to keep doesn't open |
 | `broken`, `timeout`, `away` | The box stopped, or took too long | The copy before stays, and the environment ends. Opening it again brings that one |
+
+**A last copy that failed can be tried again.** The person doesn't have the desktop any more by then: it only waits to be kept, with its files, until the server asks for the last copy again or closes the environment. When it closes, the link tries once more, and what it can't keep then is lost.
 
 **Whoever manages that machine can read the files,** which aren't encrypted. Encrypt the machine's disk if that isn't acceptable. No backup of PopOS has them. The volume also stays when an agent is deleted, or the runner is removed in PopOS: `down --volumes` [deletes it](#remove-it), with the files of every agent.
 

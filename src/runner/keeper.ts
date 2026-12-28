@@ -13,7 +13,7 @@ interface Held {
   files: Files;
   // One thing at a time is asked of its box.
   last: Promise<unknown>;
-  // They were kept for the last time, or it was tried.
+  // They were kept for the last time.
   over: boolean;
   // Of the copy the link makes by itself.
   spare: Mark;
@@ -156,12 +156,14 @@ export class Keeper {
     if (box === undefined || one.over) {
       throw new JobError("not-open");
     }
-    one.over = ends;
-    return await this.store.save(
+    const copy = await this.store.save(
       files,
       mark,
       async (to, most) => await box.keep(env, to, { ends, most })
     );
+    // Not before: one that failed may go well when it is tried again.
+    one.over = ends;
+    return copy;
   }
 
   private of(env: string): Held {
