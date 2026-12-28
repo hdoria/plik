@@ -122,6 +122,10 @@ const ABILITIES: Record<string, { reads: string; writes?: string }> = {
     reads: "shared.connectorAbilities.monday.reads",
     writes: "shared.connectorAbilities.monday.writes",
   },
+  monid: {
+    reads: "shared.connectorAbilities.monid.reads",
+    writes: "shared.connectorAbilities.monid.writes",
+  },
   neon: {
     reads: "shared.connectorAbilities.neon.reads",
     writes: "shared.connectorAbilities.neon.writes",

@@ -92,6 +92,12 @@ test.each(['completo', 'leve'] as const)('shows a file an agent made as one a pe
   expect(store.saveArtifact).toHaveBeenCalledWith(fake.artifacts[0])
 })
 
+test('shows the file of a reply once in Leve', async () => {
+  fake = { ...fake, settings: { ...fake.settings, viewMode: 'leve' }, artifacts: [{ ...file('plan.docx', 'file'), agentId: 'maker' }] }
+  await render({ ...made, run: { status: 'done', steps: [], artifactIds: ['plan.docx'] } })
+  expect(host.querySelectorAll('.artifact-card__main')).toHaveLength(1)
+})
+
 test('keeps a file an agent made in Documents, and shows none under what a routine writes', async () => {
   fake = { ...fake, artifacts: [file('plan.docx', 'file')] }
   await render(made)

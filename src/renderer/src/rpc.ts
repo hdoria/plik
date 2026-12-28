@@ -5,7 +5,7 @@ import type { UpdateState } from '../../shared/types'
 import type { OmarchyState } from '../../shared/omarchy'
 import type { WorkspaceList, WorkspaceParts } from '../../shared/workspaces'
 import type { DesktopPlaces, Place, ServerFace } from '../../shared/servers'
-import { FailedError, NoAnswer, Refused } from './rpc-errors'
+import { FailedError, NoAnswer, Refused, RpcRejection } from './rpc-errors'
 import { serves } from './served'
 
 export type NotifyState = 'on' | 'ask' | 'blocked' | 'insecure' | 'unsupported'
@@ -44,7 +44,7 @@ declare global {
       }
       pathOf?: (file: File) => string // a dropped or picked file's path on this computer (desktop only)
       upload?: (file: File, purpose?: 'message') => Promise<string> // a file sent to the server, and where it landed there (server only)
-      onNavigate: (cb: (conversationId: string, threadId?: string) => void) => void
+      onNavigate: (cb: (conversationId: string, threadId?: string, messageId?: string) => void) => void
       onNavigatePage?: (cb: (page: 'approvals' | 'skills' | 'servers' | 'connectors') => void) => void // desktop; on a server's page in the app, Connectors (where its lent computer gets its agents)
       // A server's page: a notice of a file, touched with the page open.
       onNavigateDocument?: (cb: (folderId: string, documentId: string) => void) => void
@@ -108,7 +108,7 @@ const turnedDown = (words: string, code: string | undefined): Error => {
   if (code === FAILED) {
     return new FailedError(words)
   }
-  return code ? new Refused(words, code) : new Error(words)
+  return code ? new Refused(words, code) : new RpcRejection(words)
 }
 
 // Resolves once the core's port arrives. Events flow to onEvent from then on.
@@ -124,7 +124,7 @@ export function connect(onEvent: (e: CoreEvent) => void): Promise<void> {
         const p = pending.get(data.id)
         if (!p) return
         pending.delete(data.id)
-        if ('transport' in data) p.reject(data.transport === 413 ? new Error(L('ui.rpc.tooLarge')) : new NoAnswer(L('ui.rpc.noConfirmation')))
+        if ('transport' in data) p.reject(data.transport === 413 ? new RpcRejection(L('ui.rpc.tooLarge')) : new NoAnswer(L('ui.rpc.noConfirmation')))
         else if (data.error !== undefined) p.reject(turnedDown(data.error, data.code))
         else p.resolve(data.result)
       }
@@ -145,18 +145,27 @@ export function disconnect(): void {
   pending.clear()
 }
 
-export function call<M extends Method>(method: M, ...params: Params<M> extends undefined ? [] : [Params<M>]): Promise<Result<M>> {
-  if (!port) return Promise.reject(down ? downError() : new Error(L('ui.rpc.tucanoIsStillStartingTry')))
+type Args<M extends Method> = Params<M> extends undefined ? [] : [Params<M>]
+
+// What makes a reply: with no answer in this long, the person is told, and nothing is sent again.
+const STARTS_A_REPLY: ReadonlySet<Method> = new Set<Method>(['sendMessage', 'openDm', 'retryAgentReply', 'continueAgentReply'])
+
+export function call<M extends Method>(method: M, ...params: Args<M>): Promise<Result<M>> {
+  return callWithTimeout(STARTS_A_REPLY.has(method) ? 120_000 : undefined, method, ...params)
+}
+
+export function callWithTimeout<M extends Method>(timeoutMs: number | undefined, method: M, ...params: Args<M>): Promise<Result<M>> {
+  if (!port) return Promise.reject(new RpcRejection(down ? downError().message : L('ui.rpc.tucanoIsStillStartingTry')))
   // Not answered on this server (served.ts): said here, without asking.
-  if (!serves(method)) return Promise.reject(new Error(L('ui.rpc.notOnThisServerYet')))
+  if (!serves(method)) return Promise.reject(new RpcRejection(L('ui.rpc.notOnThisServerYet')))
   const id = ++seq
   const req: Request = { id, method, params: params[0] }
   return new Promise((resolve, reject) => {
     // A successful POST can still lose its reply on the event stream. Never retry a send automatically.
-    const timer = method === 'sendMessage' || method === 'openDm' || method === 'retryAgentReply' || method === 'continueAgentReply' ? setTimeout(() => {
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
       pending.delete(id)
       reject(new NoAnswer(L('ui.rpc.noConfirmation')))
-    }, 120_000) : undefined
+    }, timeoutMs)
     pending.set(id, {
       resolve: (value) => { clearTimeout(timer); resolve(value as Result<M>) },
       reject: (error) => { clearTimeout(timer); reject(error) }

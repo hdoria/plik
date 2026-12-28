@@ -550,6 +550,15 @@
     "name": "Exa"
    },
    {
+    "about": "TikTok, YouTube and Reddit data and research endpoints",
+    "auth": "oauth",
+    "category": "research",
+    "fields": [],
+    "id": "monid",
+    "name": "Monid",
+    "warning": "Monid is a paid gateway: queries go through its servers and some cost money from your prepaid Monid wallet. Prices appear before each run."
+   },
+   {
     "about": "Web search and pages as Markdown",
     "auth": "none",
     "category": "research",
@@ -1140,6 +1149,15 @@
     "fields": [],
     "id": "exa",
     "name": "Exa"
+   },
+   {
+    "about": "Dados e endpoints de pesquisa do TikTok, YouTube e Reddit",
+    "auth": "oauth",
+    "category": "research",
+    "fields": [],
+    "id": "monid",
+    "name": "Monid",
+    "warning": "O Monid é um gateway pago: as consultas passam pelos servidores dele e algumas custam dinheiro da sua carteira pré-paga no Monid. Os preços aparecem antes de cada execução."
    },
    {
     "about": "Busca na web e páginas em Markdown",

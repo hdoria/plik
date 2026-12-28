@@ -48,7 +48,8 @@ const call = vi.fn(async (method: Method, _params?: unknown): Promise<unknown> =
   throw new Error('Unexpected RPC ' + method)
 })
 vi.mock('../src/renderer/src/rpc', () => ({
-  connect: async (apply: typeof emit) => void (emit = apply), disconnect() {}, call
+  connect: async (apply: typeof emit) => void (emit = apply), disconnect() {}, call,
+  callWithTimeout: async (_ms: number, method: Method, params: unknown) => await call(method, params)
 }))
 const { createRoot } = await import('react-dom/client')
 const store = await import('../src/renderer/src/store')
@@ -364,4 +365,48 @@ test('opens on the skill it is given, and on the list when that one is gone', as
     await Promise.resolve()
   })
   expect(lists()).toBeTruthy()
+})
+
+test('lets go of a picked skill that another admin archived, even if it comes back', async () => {
+  await update({ ...archived, state: 'active', updatedAt: 6 })
+  store.selectSkills(new Set([skill.id, archived.id]))
+  await update({ ...skill, state: 'archived', updatedAt: 7 })
+  expect([...store.getState().selectedSkills]).toStrictEqual([archived.id])
+  await update({ ...skill, updatedAt: 8 })
+  expect([...store.getState().selectedSkills]).toStrictEqual([archived.id])
+})
+
+test('keeps what is picked when the list could not be read', async () => {
+  store.selectSkills(new Set([skill.id]))
+  call.mockRejectedValueOnce(new NoAnswer('No answer'))
+  await update(skill)
+  expect(store.getState().skills).toStrictEqual([])
+  expect([...store.getState().selectedSkills]).toStrictEqual([skill.id])
+})
+
+test('archives every picked skill when the list is being read again halfway', async () => {
+  const second = { ...skill, id: 'three', name: 'monthly' }
+  rows = [skill, second]
+  await update(second)
+  store.selectSkills(new Set([skill.id, second.id]))
+  call.mockImplementation(async (method, params): Promise<unknown> => {
+    if (method === 'listSkills') {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 5)
+      })
+      return rows
+    }
+    if (method !== 'archiveSkill' || !isRecord(params)) {
+      throw new Error(`Unexpected RPC ${method}`)
+    }
+    rows = rows.map((k) => (k.id === params.id ? { ...k, state: 'archived' } : k))
+    // A change to an agent withdraws the list until it is read again.
+    emit({ type: 'agent', agent: { ...agent, archived: store.getState().agents.every((a) => a.id !== agent.id || !a.archived) } })
+    return null
+  })
+  await act(async () => {
+    await store.archiveSkills(async () => true)
+  })
+  expect(call.mock.calls.flatMap(([method, params]) => (method === 'archiveSkill' && isRecord(params) ? [params.id] : []))).toStrictEqual([skill.id, second.id])
+  expect(store.getState().selectedSkills.size).toBe(0)
 })

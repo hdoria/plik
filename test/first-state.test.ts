@@ -477,7 +477,7 @@ describe("the page's first request", () => {
   it("stays, and tells the app, when the server says no to the state", async () => {
     const page = await load(204);
     await page.fails(FIRST);
-    expect(page.app()).toStrictEqual(new Error(AGAIN));
+    expect(page.app()).toMatchObject({ name: "RpcRejection", message: AGAIN });
     page.line.says("ping");
     page.line.says("ping");
     page.line.says("ping");

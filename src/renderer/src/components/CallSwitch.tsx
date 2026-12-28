@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { L } from "../../../shared/lang";
 import { inTheApp } from "../call-devices";
 import type { DeviceKind, SharedKind, Trouble } from "../call-devices";
+import { useEnterLetGo } from "../enter-let-go";
 import { Icon } from "./ui";
 
 const wordsOf = (kind: SharedKind, on: boolean): string => {
@@ -29,6 +30,9 @@ export const CallSwitch = ({
   onChange: (on: boolean) => void;
 }): ReactNode => {
   const words = wordsOf(kind, on);
+  // On a Mac that hides the screen, the app asks with "Open settings" already
+  // chosen (systemLets, src/main/server-screen.ts).
+  const enter = useEnterLetGo();
   const icons = {
     camera: on ? "camera" : "cameraOff",
     microphone: on ? "mic" : "micOff",
@@ -39,6 +43,7 @@ export const CallSwitch = ({
   const onLook = kind === "screen" ? "is-sharing" : "";
   return (
     <button
+      {...(kind === "screen" ? enter : {})}
       aria-label={words}
       className={`call-switch ${on ? onLook : offLook}`}
       disabled={disabled}

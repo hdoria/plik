@@ -218,23 +218,30 @@ async function renderUpdate() {
   $('download').hidden = !download
   if (download) Object.assign($('download'), { href: download.url, textContent: download.label })
 }
-// Enter asks as it is let go, like Space: held down, it would go on to answer the app's question.
-let pressed = false
 $('restart').onclick = () => api.installUpdate()
-$('restart').onkeydown = (e) => {
-  if (e.key !== 'Enter') return
-  e.preventDefault()
-  if (!e.repeat) pressed = true
+// Enter presses the button as it is let go, like Space: held down, it would go on to answer the question the app opens.
+function asLetGo(place, button) {
+  let pressed = false
+  place.onkeydown = (e) => {
+    // The Enter that ends a character being composed is not for the button. And a Mac never says that a key was let go
+    // with Cmd down, as it may be just after pasting: that one acts as it goes down, once.
+    if (e.key !== 'Enter' || e.isComposing || (e.metaKey && !e.repeat)) return
+    e.preventDefault()
+    if (!e.repeat) pressed = true
+  }
+  // Only its own: whoever types fast may let Tab go with Enter already down.
+  place.onkeyup = (e) => {
+    if (e.key !== 'Enter' || !pressed) return
+    pressed = false
+    button.click()
+  }
+  place.onblur = () => {
+    pressed = false
+  }
 }
-// Only its own: whoever types fast may let Tab go with Enter already down.
-$('restart').onkeyup = (e) => {
-  if (e.key !== 'Enter' || !pressed) return
-  pressed = false
-  api.installUpdate()
-}
-$('restart').onblur = () => {
-  pressed = false
-}
+asLetGo($('restart'), $('restart'))
+asLetGo($('link'), $('connect'))
+asLetGo($('connect'), $('connect'))
 $('back').onclick = () => api.back()
 api.onChanged(render)
 api.onUpdate(renderUpdate)
