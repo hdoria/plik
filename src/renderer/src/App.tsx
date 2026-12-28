@@ -68,10 +68,18 @@ const PostgresAgentPage = lazy(async () => {
 })
 const PeopleRolesPage = lazy(() => import('./components/PeopleRoles').then((m) => ({ default: m.PeopleRolesPage })))
 
-// The search takes the place of the app's own window (`dialog`). Any other would stay, such as a question, and be the one
-// that hears Esc and Tab. Leve's sheets leave Esc to the search (use-sheet-focus.ts).
-const staysOverSearch = (dialog: Dialog | null): boolean =>
-  document.querySelectorAll('[aria-modal="true"]:not(.lv-sheet__box)').length > (dialog ? 1 : 0)
+// What a shortcut opens takes the place of the app's own window (`dialog`). Any other would stay, and then it opens
+// nothing: a question waits over it for its answer, and a window of the page keeps Esc and Tab from the search. The
+// search is the one window of the app that isn't `aria-modal`. Leve's sheets leave Esc to it (use-sheet-focus.ts).
+const anotherStays = (dialog: Dialog | null): boolean =>
+  document.querySelectorAll('[aria-modal="true"]:not(.lv-sheet__box)').length > (dialog && dialog.kind !== 'search' ? 1 : 0)
+
+// The window a shortcut asks for or, with null, the one it closes. Held down, it would open and close again and again.
+const openByKey = (e: KeyboardEvent, dialog: Dialog | null): void => {
+  if (!e.repeat && !anotherStays(getState().dialog)) {
+    openDialog(dialog)
+  }
+}
 
 export function App(): ReactNode {
   const view = useStore((s) => s.view)
@@ -155,7 +163,7 @@ export function App(): ReactNode {
       if (!mod || e.altKey || intro) return
       const s = getState()
       const channel = /^[1-9]$/.test(e.key) && document.querySelectorAll<HTMLButtonElement>('.channel-row .nav-item')[Number(e.key) - 1]
-      if (e.code === 'Slash' && !e.shiftKey && !isLeve(s)) openDialog(s.dialog?.kind === 'shortcuts' ? null : { kind: 'shortcuts' })
+      if (e.code === 'Slash' && !e.shiftKey && !isLeve(s)) openByKey(e, s.dialog?.kind === 'shortcuts' ? null : { kind: 'shortcuts' })
       else if (e.key.toLowerCase() === 'f' && !e.shiftKey && s.view?.kind === 'conversation' && (!s.dialog || s.dialog.kind === 'search') && !document.querySelector('[aria-modal="true"]')) {
         // Over the search too, whose list offers it, and over no other window. Held down, it would start over again and
         // again, without what was typed.
@@ -164,17 +172,10 @@ export function App(): ReactNode {
         }
       }
       else if (e.key.toLowerCase() === 'k' && !e.shiftKey) {
-        // Held down, it would open and close again and again. It is taken also where it does nothing: the browser would go
-        // to its address bar.
-        if (!e.repeat) {
-          if (s.dialog?.kind === 'search') {
-            openDialog(null)
-          } else if (!staysOverSearch(s.dialog)) {
-            openDialog({ kind: 'search' })
-          }
-        }
+        // Taken also where it does nothing: the browser would go to its address bar.
+        openByKey(e, s.dialog?.kind === 'search' ? null : { kind: 'search' })
       }
-      else if (e.key === 'n' && !e.shiftKey && !isLeve(s) && serves('createChannel')) openDialog({ kind: 'new-channel' })
+      else if (e.key.toLowerCase() === 'n' && !e.shiftKey && !isLeve(s) && serves('createChannel')) openByKey(e, { kind: 'new-channel' })
       else if (e.key === ',' && serves('updateSettings')) navigate({ kind: 'settings' })
       else if (e.key === '[') goBack()
       else if (e.key === ']') goForward()
