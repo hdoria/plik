@@ -190,8 +190,9 @@ with one whose name doesn't pass.
 Up to date, without internet, when it only failed to look, or without `TUCANO_UPDATE_URL`, the connection page says nothing.
 The words come from `src/main/update-note.ts`. They come in without moving the focus from what is being typed.
 
-Restarting is always asked in a dialog of the app's own, whichever page the button is on, with one question open at a time. On
-the connection page Enter asks as it is let go, so a key held down doesn't go on to answer it.
+Restarting is always asked in a dialog of the app's own, whichever page the button is on, with one question open at a time.
+On the connection page and on a server's page (`src/renderer/src/components/RestartButton.tsx`), Enter asks as it is let go, so
+a key held down doesn't go on to answer it.
 
 ## Isolation
 
@@ -274,6 +275,7 @@ the connection page Enter asks as it is let go, so a key held down doesn't go on
 - `test/desktop-client-page.test.ts` runs the connection page's script against a stand-in bridge.
 - `test/desktop-update-page.test.ts` runs that page in a browser with a newer version: where the keyboard stays, what is read
   aloud and a key held down. `test/app-window.test.ts` checks who may read that and ask to restart.
+- `test/restart-enter-browser.test.ts` presses the keys of the button to restart on a server's page, in a browser.
 - `test/update-links-ui.test.tsx` checks what a server's page says of a newer version, what it calls the app, and where it
   links to, in PopOS and in a company's own app. `test/postgres-news-ui.test.tsx` checks it in the whole page on PostgreSQL.
 - `test/update-note-layout.test.tsx` measures in a browser the note at the sidebar's foot: no room with nothing to say, and a

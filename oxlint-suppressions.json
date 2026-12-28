@@ -21304,13 +21304,13 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 6
+      "count": 4
     },
     "typescript/consistent-return": {
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 8
+      "count": 6
     },
     "typescript/strict-boolean-expressions": {
       "count": 8
@@ -24087,10 +24087,10 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 3
+      "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 2
+      "count": 1
     }
   },
   "src/renderer/src/components/leve/Numbers.tsx": {
