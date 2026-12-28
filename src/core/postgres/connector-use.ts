@@ -169,24 +169,42 @@ const inFull = (
     : say([{ ...rest, argumentsOmitted: "too long to show here" }]);
 };
 
-// The tools asked for: whole while they fit, then named, then counted.
+// The tools whose texts have all of a query's words, or else the ones it names.
+function matching(tools: readonly ToolRow[], query: string): ToolRow[] {
+  const words = query
+    .toLowerCase()
+    .split(/[\s,]+/u)
+    .filter(Boolean);
+  const found = tools.filter((t) => {
+    const text = `${t.name} ${t.description}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+  return found.length > 0
+    ? found
+    : tools.filter((t) => words.includes(t.name.toLowerCase()));
+}
+
+// The tools asked for: whole while they fit, then named, then counted. With
+// none found it lists them all: the query may be in another language than the
+// service, and an agent takes an empty list for a service it can't reach.
 function listed(
   tools: readonly ToolRow[],
   level: KeptLevel,
   query: string
 ): string {
   const exact = tools.find((t) => t.name === query);
-  const words = query.toLowerCase().split(/\s+/u).filter(Boolean);
-  const found =
-    exact === undefined
-      ? tools.filter((t) => {
-          const text = `${t.name} ${t.description}`.toLowerCase();
-          return words.every((w) => text.includes(w));
-        })
-      : [exact];
+  const matched = exact === undefined ? matching(tools, query) : [exact];
+  const none = matched.length === 0 && tools.length > 0;
+  const found = none ? tools : matched;
   const say = (list: unknown[]): string =>
     JSON.stringify({
       note: UNTRUSTED,
+      ...(none
+        ? {
+            noMatch:
+              "No tool matches the query, so the list isn't filtered. notShown counts the ones left out, if any.",
+          }
+        : {}),
       tools: list,
       ...(list.length < found.length
         ? { notShown: found.length - list.length }
