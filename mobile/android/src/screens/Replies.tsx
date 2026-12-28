@@ -8,6 +8,7 @@ import { AgentFace } from '../ui/Components';
 import { Field, Icon, Icons, PillButton, WorkingDots } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { Sheet } from '../ui/Scaffolds';
+import { useStanding } from '../ui/Standing';
 import { body, useTheme } from '../ui/Theme';
 import { TalkText } from './TalkText';
 
@@ -100,6 +101,8 @@ export function ReplyAttempts({ conversationId, threadRootId }: { conversationId
   const [trying, setTrying] = useState<AgentReply | null>(null);
   const over = store.replyOver(conversationId, threadRootId);
   const ended = [...store.replyAttempts(conversationId, threadRootId), ...(over != null ? [over] : [])].filter((r) => !away.has(r.id));
+  // With one gone another takes its place at once, and a second quick tap would put it away unread.
+  const takes = useStanding(ended.map((r) => r.id).join());
   return (
     <>
       {ended.map((reply) => (
@@ -115,7 +118,7 @@ export function ReplyAttempts({ conversationId, threadRootId }: { conversationId
             />
           ) : null}
           <Pressable
-            onPress={() => setAway((now) => new Set(now).add(reply.id))}
+            onPress={() => { if (takes()) setAway((now) => new Set(now).add(reply.id)); }}
             accessibilityRole="button"
             accessibilityLabel={t('Dispensar')}
             style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}

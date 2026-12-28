@@ -80,14 +80,14 @@ struct ReplyAttempts: View {
     let conversationId: String
     let thread: String?
     @Environment(Store.self) private var store
-    @State private var away: Set<String> = []
+    @State private var away = PutAway()
     @State private var trying: AgentReply?
 
     var body: some View {
         let over = store.replyOver(conversationId, thread: thread)
-        let ended = store.replyAttempts(conversationId, thread: thread) + [over].compactMap { $0 }
+        let lines = away.left(of: store.replyAttempts(conversationId, thread: thread) + [over].compactMap { $0 })
         VStack(spacing: 8) {
-            ForEach(ended.filter { !away.contains($0.id) }) { reply in
+            ForEach(lines) { reply in
                 HStack(spacing: 8) {
                     Text(text(reply, over: reply.id == over?.id)).textStyle(.detail).foregroundStyle(Theme.text2).frame(maxWidth: .infinity, alignment: .leading)
                     if reply.id == over?.id {
@@ -97,7 +97,7 @@ struct ReplyAttempts: View {
                     } else {
                         ReplyPill(title: "Tentar de novo", icon: "arrow.clockwise", fill: Theme.accentSoft, text: Theme.actionText) { trying = reply }
                     }
-                    Button { away.insert(reply.id) } label: {
+                    Button { dismiss(reply) } label: {
                         Image(systemName: "xmark").fixedSymbol(13, .semibold).foregroundStyle(Theme.text3).frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).accessibilityLabel("Dispensar")
@@ -107,7 +107,12 @@ struct ReplyAttempts: View {
                 .padding(.horizontal, 12)
             }
         }
+        .onChange(of: lines.map(\.id), initial: true) { _, ids in away.seen(ids, at: ProcessInfo.processInfo.systemUptime) }
         .sheet(item: $trying) { AttemptSheet(reply: $0) }
+    }
+
+    private func dismiss(_ reply: AgentReply) {
+        if !away.put(reply.id, at: ProcessInfo.processInfo.systemUptime) { store.tellIgnoredTap() }
     }
 
     private func text(_ reply: AgentReply, over: Bool) -> String {
