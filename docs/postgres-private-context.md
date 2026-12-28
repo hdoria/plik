@@ -31,6 +31,8 @@ The server serializes changes for each person and sends events only to that pers
 - A request that failed leaves no receipt.
 - Without a `clientId`, each request makes a note. The SQLite core doesn't use the field.
 
+The page and the apps send the same id when the person writes the same words again before the first request was confirmed. The words stay in the field until then. The page forgets the id when it is reloaded, the app when it closes, and both when the person signs out. Once a note was confirmed, writing the same words again makes another.
+
 ## Summaries
 
 Edit the summary to save it without calling a model. Summarize now sends the text of up to 12 recent top-level messages in that DM, within the same character limit. The request has no tools, attachments or personal notes. The server allows one generation per person at a time. Someone else can generate a summary in a separate DM while the first request is running.

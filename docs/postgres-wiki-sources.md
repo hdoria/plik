@@ -32,7 +32,7 @@ A inclusão só termina quando há texto para ler. A fonte fica com `status: 'do
 - Em `wikiKeepMessage`, o conteúdo é a mensagem escolhida. O servidor confere de novo, antes do recibo, tudo o que confere na primeira vez: a permissão da pessoa, se a mensagem ainda existe e tem texto, e se todos podem ler o canal. Se a mensagem foi apagada ou o canal foi fechado depois do primeiro pedido, a pessoa ouve a mesma recusa de quem nunca guardou, sem saber se a nota existe. Se a mensagem foi editada, a nota continua com o texto que tinha quando foi guardada. A resposta é `0`, como na primeira vez.
 - Sem `clientId`, cada pedido cria uma fonte. O núcleo SQLite não usa o campo.
 
-A página e os apps repetem o identificador quando a pessoa manda o mesmo conteúdo de novo sem que o anterior tenha sido confirmado. A página o lembra enquanto a wiki está aberta, e o app até fechar ou a pessoa sair da conta. Depois de confirmado, guardar o mesmo conteúdo cria outra fonte.
+A página e os apps repetem o identificador quando a pessoa manda o mesmo conteúdo de novo sem que o anterior tenha sido confirmado. A página o lembra enquanto a wiki está aberta, e o de uma mensagem até ser recarregada ou a pessoa sair da conta. O app o lembra até fechar ou a pessoa sair da conta. Uma mensagem editada entre as duas vezes conta como outro conteúdo: guardar de novo faz outra nota, com o texto que a pessoa vê. Depois de confirmado, guardar o mesmo conteúdo cria outra fonte.
 
 ## Links públicos
 
