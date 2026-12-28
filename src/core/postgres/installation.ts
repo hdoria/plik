@@ -48,7 +48,8 @@ const CONNECTION_CODE =
 // The code each pool last lost a connection with while someone had it.
 const lostInUse = new WeakMap<Pool, string>()
 
-function codeOf(error: unknown): string | undefined {
+// The code of what failed, when it looks like one.
+export function codeOf(error: unknown): string | undefined {
   const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
   return typeof code === 'string' && /^[A-Z0-9_]{1,24}$/u.test(code) ? code : undefined
 }

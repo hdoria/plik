@@ -12,6 +12,7 @@ import { AgentVoice } from "../core/postgres/agent-voice";
 import type { AiServices } from "../core/postgres/ai-services";
 import type { Caller } from "../core/postgres/call-store";
 import type { PostgresCalls } from "../core/postgres/calls";
+import { codeOf } from "../core/postgres/installation";
 import { asksWhy, CallDoor } from "./call-door";
 import { MediaError } from "./media-error";
 import { serveCalls } from "./postgres-calls";
@@ -41,13 +42,13 @@ function worded(error: unknown): string {
   if (!(error instanceof Error)) {
     return typeof error;
   }
-  const code = "code" in error ? error.code : undefined;
-  return typeof code === "string" && /^[A-Z0-9_]{1,24}$/u.test(code)
-    ? `${error.name} ${code}`
-    : error.name;
+  // `fetch` fails with the same TypeError whatever happened to the connection,
+  // and the network's code is in its cause.
+  const code = codeOf(error) ?? codeOf(error.cause);
+  return code === undefined ? error.name : `${error.name} ${code}`;
 }
 
-function reporter(): (error: unknown) => void {
+export function reporter(): (error: unknown) => void {
   const said = new Map<string, number>();
   return (error) => {
     const line = worded(error);
