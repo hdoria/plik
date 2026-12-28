@@ -133,7 +133,7 @@ private struct OnboardingWait: View {
     var body: some View {
         VStack(spacing: 22) {
             Spacer()
-            ToucanOnBlob(blob: 150, toucan: 110, shape: BlobShape(h: (0.44, 0.56, 0.52, 0.48), v: (0.50, 0.44, 0.56, 0.50)))
+            ProductOnBlob(blob: 150, iconSize: 110, shape: BlobShape(h: (0.44, 0.56, 0.52, 0.48), v: (0.50, 0.44, 0.56, 0.50)))
                 .scaleEffect(breathe ? 1.04 : 0.97)
             VStack(spacing: 8) {
                 Text(title).titleStyle(.person).foregroundStyle(Theme.text).multilineTextAlignment(.center)
@@ -202,7 +202,7 @@ private struct FoundStep: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ZStack(alignment: .bottomTrailing) {
-                        ToucanOnBlob(blob: 180, toucan: 132, shape: BlobShape(h: (0.44, 0.56, 0.52, 0.48), v: (0.50, 0.44, 0.56, 0.50)))
+                        ProductOnBlob(blob: 180, iconSize: 132, shape: BlobShape(h: (0.44, 0.56, 0.52, 0.48), v: (0.50, 0.44, 0.56, 0.50)))
                         Image(systemName: "checkmark").fixedSymbol(20, .heavy).foregroundStyle(.white)
                             .frame(width: 46, height: 46).background(Theme.good, in: Circle())
                             .overlay(Circle().strokeBorder(Theme.bg, lineWidth: 4))

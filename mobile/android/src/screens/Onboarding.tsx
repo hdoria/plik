@@ -37,7 +37,7 @@ import {
   BlobShape,
   OnboardingBar,
   OnboardingMemo,
-  ToucanOnBlob,
+  ProductOnBlob,
   animate,
   listAnd,
   reduceMotion,
@@ -270,7 +270,7 @@ function OnboardingWait({ phase, home, leave }: { phase: Phase; home: boolean; l
   return (
     <View style={{ flex: 1, alignItems: 'center' }}>
       <View style={{ flex: 1 }} />
-      <ToucanOnBlob blob={150} toucan={110} shape={BlobShape.small} style={{ transform: [{ scale: still ? 1 : b }] }} />
+      <ProductOnBlob blob={150} iconSize={110} shape={BlobShape.small} style={{ transform: [{ scale: still ? 1 : b }] }} />
       <View style={{ paddingHorizontal: 32, paddingTop: 22, alignItems: 'center', gap: 8 }}>
         <Text style={[display(24, 'black'), { color: T.text, textAlign: 'center' }]}>{title}</Text>
         <Text style={[body(15), { color: T.text2, textAlign: 'center' }]}>{subtitle}</Text>
@@ -335,7 +335,7 @@ function FoundStep({ next, notThis, back }: { next: () => void; notThis: () => v
     >
       <View style={{ alignSelf: 'stretch', paddingHorizontal: 24, alignItems: 'center' }}>
         <View style={{ marginTop: 30, width: 180, height: 180 }}>
-          <ToucanOnBlob blob={180} toucan={132} shape={BlobShape.small} />
+          <ProductOnBlob blob={180} iconSize={132} shape={BlobShape.small} />
           <View
             importantForAccessibility="no-hide-descendants"
             accessibilityElementsHidden

@@ -513,7 +513,7 @@ struct MoreScreen: View {
             if let me = store.me {
                 PersonFace(person: me, size: 64)
             } else {
-                Image("Toucan").resizable().frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                Image("ProductMark").resizable().frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(store.me?.name.ifEmpty(String(localized: "Você")) ?? store.settings.workspaceName.ifEmpty(BrandNames.shared.name))

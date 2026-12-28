@@ -36,6 +36,9 @@ test("keeps the phone labels and Android manifest in sync with the product", () 
   }
 });
 
+const HOSTED =
+  "A gente hospeda o seu Tucano. Entre nele pelo link do e-mail de boas-vindas, no navegador, e abra Configurações › Pessoas › Conectar um celular. Aí é só ler o QR.";
+
 const KEPT = {
   // The iPhone and Android write this name beside the permission: a person looks for it there
   "the name the system shows": [
@@ -50,7 +53,7 @@ const KEPT = {
   // Tucano Pro and tucano.sh: the paid cloud and the site
   "the upstream's cloud and site": [
     "**Num servidor ou no Tucano Pro:** entre no navegador (no Pro, pelo link do e-mail de boas-vindas) e abra Configurações › Pessoas › Conectar um celular.",
-    "A gente hospeda o seu Tucano. Entre nele pelo link do e-mail de boas-vindas, no navegador, e abra Configurações › Pessoas › Conectar um celular. Aí é só ler o QR.",
+    HOSTED,
     "Conhecer o Tucano em tucano.sh",
     "No computador: Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor ou no Tucano Pro: no navegador, Configurações › Pessoas › Conectar um celular.",
     "Tucano Pro",
@@ -93,6 +96,24 @@ const CATALOGS = {
     return naming(Reflect.get(new Object(said), "strings"));
   },
 };
+
+test("keeps the hosted service separate from the phone app in English", () => {
+  const translation: unknown = expect.stringContaining("We host your Tucano.");
+  const ios: unknown = JSON.parse(read("ios/Tucano/Localizable.xcstrings"));
+  const android: unknown = JSON.parse(
+    read("android/src/generated/strings.json")
+  );
+  expect(ios).toMatchObject({
+    strings: {
+      [HOSTED]: {
+        localizations: { en: { stringUnit: { value: translation } } },
+      },
+    },
+  });
+  expect(android).toMatchObject({
+    en: { [HOSTED]: { other: translation } },
+  });
+});
 
 const files = (folder: string, ending: RegExp): string[] =>
   readdirSync(path.join(mobile, folder), { recursive: true })
