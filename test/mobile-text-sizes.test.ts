@@ -36,6 +36,64 @@ const viewsWith = (modifier: RegExp): string[] =>
     })
   );
 
+const PAIRS = new Map([
+  ["(", ")"],
+  ["{", "}"],
+]);
+
+/** Where what opens at `start`, a parenthesis or a brace, is over. */
+const closed = (source: string, start: number): number => {
+  const open = source[start] ?? "";
+  const close = PAIRS.get(open);
+  let depth = 0;
+  for (let at = start; at < source.length; at += 1) {
+    if (source[at] === open) {
+      depth += 1;
+    } else if (source[at] === close) {
+      depth -= 1;
+      if (depth === 0) {
+        return at + 1;
+      }
+    }
+  }
+  return source.length;
+};
+
+/** A view as it is written, from its name to the last of its own modifiers. */
+const whole = (source: string, start: number): string => {
+  let end = closed(source, source.indexOf("(", start));
+  for (;;) {
+    const [next] = /^\s*(?:\.\w+(?=[({])|\.\w+| (?=\{))/u.exec(
+      source.slice(end, end + 200)
+    ) ?? [""];
+    if (next === "") {
+      return source.slice(start, end);
+    }
+    end += next.length;
+    if (PAIRS.has(source[end] ?? "")) {
+      end = closed(source, end);
+    }
+  }
+};
+
+/** What a view is directly in: "HStack(spacing: 8)". An `if` or a `ForEach` around it changes nothing. */
+const container = (source: string, start: number): string => {
+  let depth = 0;
+  for (let at = start; at > 0; at -= 1) {
+    if (source[at] === "}") {
+      depth += 1;
+    } else if (source[at] === "{" && depth > 0) {
+      depth -= 1;
+    } else if (source[at] === "{") {
+      const line = source.slice(source.lastIndexOf("\n", at) + 1, at);
+      if (!/\bif\b|\belse\b|\bForEach\b/u.test(line)) {
+        return line.trim().replace(/^return /u, "");
+      }
+    }
+  }
+  return "";
+};
+
 describe("text sizes in the iPhone app", () => {
   it("no screen writes a size of its own", () => {
     const written = screens.flatMap(({ file, source }) =>
@@ -68,6 +126,49 @@ describe("text sizes in the iPhone app", () => {
       // How many of the team are left out, in a square like the faces beside it. The team is on the screen Time.
       String.raw`Today.swift: Text("+\(team.count - 4)")`,
     ]);
+  });
+
+  it("text that grows isn't in a frame that doesn't", () => {
+    // `minWidth` and `minHeight` are the way: the frame is as large as before, and grows with the text.
+    // This sees the frame of the text itself. One around a whole group may scroll, or have room to spare.
+    const held = screens.flatMap(({ file, source }) =>
+      [...source.matchAll(/\b(?:Label|Text|TextField)\(/gu)]
+        .map(({ index }) => whole(source, index))
+        .filter(
+          (view) =>
+            /\.frame\([^)]*\b(?:width|height|maxHeight): (?!\.infinity|nil)/u.test(
+              view
+            ) && !view.includes(".fixedSymbol(")
+        )
+        .map((view) => `${file}: ${view}`)
+    );
+
+    expect(held).toStrictEqual([]);
+  });
+
+  it("text goes to another line, or scrolls, before it leaves the screen", () => {
+    // `.fixedSize(horizontal: false, vertical: true)` is the way for a text, and `WideAsText` for a field.
+    expect(
+      viewsWith(/\.fixedSize\((?:\)|[^)]*horizontal: true)/gu)
+    ).toStrictEqual([
+      // Two words in a pill, with a line of its own when the text is large: the next test.
+      `AgentTest.swift: Text("Em teste")`,
+    ]);
+  });
+
+  it("the pill of an agent in test has a line of its own as soon as the text is large", () => {
+    const beside = screens.flatMap(({ file, source }) =>
+      [...source.matchAll(/\bTestBadge\(/gu)]
+        .map(({ index }) => container(source, index))
+        .filter(
+          (around) =>
+            !around.startsWith("VStack(") &&
+            !/^SideOrStack\(.*from: .*\.xLarge/u.test(around)
+        )
+        .map((around) => `${file}: ${around}`)
+    );
+
+    expect(beside).toStrictEqual([]);
   });
 
   it("the styles for reading grow to the end, and each of the others stops where it was decided", () => {
