@@ -15,10 +15,11 @@ import { canInvoke } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { conversationAt } from './chat'
 import { drizzleOn, type Tx } from './drizzle'
+import { madeBefore, recordMade } from './made-once'
 import type { Ended } from './message-edits'
 import { sees } from './opening'
 import { Refusal } from './refusal'
-import { cleanRoutine, datePassed, scheduleNext } from './routine-rules'
+import { cleanRoutine, datePassed, routineAsked, scheduleNext } from './routine-rules'
 import { endRequests } from './routine-requests'
 import { endRuns, outdatesRuns } from './routine-runs'
 import { agents, conversationPeople, conversations, routines, routineUsedSources, routineWatchers } from './schema'
@@ -227,6 +228,37 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   return { routine, ended }
 }
 
+// A new routine whose request has an id of its own (made-once.ts). Asked again, it is the one made the first time, as this
+// person's list has it by now: nothing is turned on or scheduled again. What the list no longer has isn't made again.
+// The receipt is looked at once the person may ask for this, and before the agent's turn (requireRoutineRoom), the last
+// one of all: whoever waits for the receipt holds nothing that the one writing it still needs.
+async function makeRoutine(c: PoolClient, personId: string, clientId: string, input: RoutineInput, now: number): Promise<{ before: boolean; routine: Routine }> {
+  const { id, name, agentId, conversationId, prompt, schedule, enabled, scope = 'me' } = routineAsked(input)
+  if (id !== undefined) {
+    throw new Refusal(L('shared.rpcShapes.invalidRequestField', { field: 'clientId' }))
+  }
+  await shareAdministration(c)
+  const person = await actor(c, personId)
+  const ownerId = await ownerIdIn(c)
+  const destination = (await conversationAt(c, conversationId, 'FOR SHARE')) ?? gone()
+  if (!(await canManageRoutine(c, person, ownerId, destination, { scope, owner: personId, conversationId, agentId }))) {
+    return gone()
+  }
+  const request = { clientId, method: 'saveRoutine' as const, personId }
+  const made = await madeBefore(c, request, JSON.stringify([name, agentId, conversationId, prompt, schedule, enabled, scope]), now)
+  if (made !== undefined) {
+    const theirs = await routinesFor(c, personId)
+    const routine = theirs.find((r) => made.includes(r.id))
+    if (routine === undefined) {
+      throw new Refusal(L('core.index.thatRoutineNoLongerExists'), 'not-found')
+    }
+    return { before: true, routine }
+  }
+  const { routine } = await saveRoutine(c, personId, input, now)
+  await recordMade(c, request, [routine.id])
+  return { before: false, routine }
+}
+
 export class PostgresRoutines {
   private readonly pool: Pool
   private readonly ended: ((replies: Ended[]) => void) | undefined
@@ -254,6 +286,11 @@ export class PostgresRoutines {
       this.ended?.(ended)
     }
     return routine
+  }
+
+  // `before`: it was made by an earlier request with the same `clientId`, and everyone was told then.
+  async make(personId: string, clientId: string, input: RoutineInput, now = Date.now()): Promise<{ before: boolean; routine: Routine }> {
+    return await transaction(this.pool, async (c) => await makeRoutine(c, personId, clientId, input, now))
   }
 
   // Its runs waiting or under way end with it, as in a save that outdates them.

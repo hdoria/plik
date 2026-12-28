@@ -194,7 +194,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   routineSources: { id: 's' },
   routineRuns: { from: 'n', before: 'n?' },
   listSkills: {},
-  saveRoutine: { routine: 'o' },
+  saveRoutine: { routine: 'o', clientId: 's?' },
   setJevKey: { key: 's|null' },
   probeEndpoint: { baseUrl: 's', key: 's?' },
   setEndpoint: { baseUrl: 's', models: 'S', key: 's|null?' },
@@ -646,6 +646,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   wikiAddNote: { text: MB, title: 200 },
   wikiAddFile: { name: 300, data: MAX_WIKI_FILE_B64 },
   importSkill: { name: 300, data: MAX_WIKI_FILE_B64 },
+  saveRoutine: { clientId: 100 },
   wikiAddLink: { url: 4_000 },
   docAddVersion: { name: 300, data: Math.ceil(MAX_SERVER_DOC_BYTES / 3) * 4 },
   docAdd: { name: 300, data: MAX_WIKI_FILE_B64, summary: 2_000 }, // a document is up to the same 20 MB (shared/docs.ts MAX_DOC_BYTES)
