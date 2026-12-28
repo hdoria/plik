@@ -702,6 +702,7 @@ export function BoardPage(): ReactNode {
   return (
     <div className={`bd ${group === 'none' ? 'flat' : ''}`} ref={root}>
       <BeforeChange onChange={lookAgain} />
+      <div className="bd-drag" />
       <div className="bd-top">
         <header className="bd-head">
           <div>
