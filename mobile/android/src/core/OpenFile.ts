@@ -65,7 +65,7 @@ export class NotSaved extends Error {
   get why(): string {
     switch (this.kind) {
       case 'offline':
-        return L.t('Sem conexão com o seu Tucano.')
+        return L.t('Sem conexão com o seu servidor.')
       case 'signedOut':
         return L.t('Entre de novo para baixar este arquivo.')
       case 'unavailable':

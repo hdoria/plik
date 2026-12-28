@@ -238,7 +238,7 @@ struct PeopleContent: View {
                         // An admin takes someone out of the Tucano (abuse, or they left the company).
                         if store.isAdmin && p.role != "owner" {
                             Menu {
-                                Button("Remover do Tucano", systemImage: "person.badge.minus", role: .destructive) { removing = p }
+                                Button("Remover do servidor", systemImage: "person.badge.minus", role: .destructive) { removing = p }
                             } label: {
                                 Image(systemName: "ellipsis").fixedSymbol(15, .bold).foregroundStyle(Theme.text2)
                                     .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -250,7 +250,7 @@ struct PeopleContent: View {
                     .contentShape(Rectangle())
                     .contextMenu {
                         if store.isAdmin && p.role != "owner" {
-                            Button("Remover do Tucano", systemImage: "person.badge.minus", role: .destructive) { removing = p }
+                            Button("Remover do servidor", systemImage: "person.badge.minus", role: .destructive) { removing = p }
                         }
                     }
                 }
@@ -278,10 +278,10 @@ struct PeopleContent: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 if store.isOwner {
-                    Text("Este Tucano é seu: ele não tem como sair de você. Pra apagar tudo, desligue o servidor e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o servidor em Você › Trocar de servidor.")
+                    Text("Este servidor é seu: ele não tem como sair de você. Pra apagar tudo, desligue e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o servidor em Você › Trocar de servidor.")
                         .textStyle(.note).foregroundStyle(Theme.text3).padding(.horizontal, 4)
                 } else {
-                    Button("Sair deste Tucano", role: .destructive) { leaving = true }
+                    Button("Sair deste servidor", role: .destructive) { leaving = true }
                         .buttonStyle(SoftButtonStyle(color: Theme.chip, text: Theme.danger))
                     Text("Seu acesso acaba na hora, em todos os aparelhos. Suas conversas diretas, memórias e rotinas são apagadas. O que você disse nos canais fica com o time.")
                         .textStyle(.note).foregroundStyle(Theme.text3).padding(.horizontal, 4)
@@ -290,7 +290,7 @@ struct PeopleContent: View {
             }
             .padding(.top, 18)
         }
-        .confirmationDialog("Sair deste Tucano?", isPresented: $leaving, titleVisibility: .visible) {
+        .confirmationDialog("Sair deste servidor?", isPresented: $leaving, titleVisibility: .visible) {
             Button("Sair e apagar meus dados", role: .destructive) {
                 Task {
                     do {
@@ -304,7 +304,7 @@ struct PeopleContent: View {
         } message: {
             Text("Suas conversas diretas, memórias e rotinas vão embora agora, e não dá pra desfazer. Pra voltar, só com um convite novo.")
         }
-        .confirmationDialog(String(localized: "Remover \(removing?.name ?? "") do Tucano?"), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+        .confirmationDialog(String(localized: "Remover \(removing?.name ?? "") do servidor?"), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Remover", role: .destructive) {
                 guard let p = removing else { return }
                 Task {

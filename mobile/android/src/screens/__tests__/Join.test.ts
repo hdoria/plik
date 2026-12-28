@@ -255,7 +255,7 @@ describe("coming in by a link for several people", () => {
   it("goes from who invited to the email, the code, the name, and in", async () => {
     const card = await texts();
     expect(card).toContain("%@ te chamou pro time|Ana");
-    expect(card).toContain("Tucano de %@|Bia");
+    expect(card).toContain("Servidor de %@|Bia");
     expect(card).toContain("You join as a Member.");
     expect(await piece("BigButton", "Receber código")).toMatchObject({
       enabled: false,
@@ -366,7 +366,7 @@ describe("coming in by a link for several people", () => {
       )?.props.children;
       expect(problem).toMatchObject({
         props: {
-          text: "Não consegui falar com o seu Tucano. Confira a internet e tente de novo.",
+          text: "Não consegui falar com o seu servidor. Confira a internet e tente de novo.",
         },
       });
     };
@@ -377,7 +377,7 @@ describe("coming in by a link for several people", () => {
     const again = await piece("BigButton");
     again?.onClick?.();
     again?.onClick?.();
-    expect(await texts()).toContain("Tucano de %@|Bia");
+    expect(await texts()).toContain("Servidor de %@|Bia");
     await expect(piece("BigField")).resolves.toMatchObject({
       placeholder: "E-mail",
     });

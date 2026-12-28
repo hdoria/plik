@@ -110,7 +110,7 @@ export function Home({ servers }: { servers: Servers }) {
   const connect = (text: string) => {
     const p = Pairing.parse(text)
     if (p == null) {
-      setProblem(HomeProblem(t('Esse não é um link do Tucano. Leia o QR que o seu Tucano mostra, ou cole o link de convite que te mandaram.') + '\n\n' + Help.whereToConnect))
+      setProblem(HomeProblem(t('Esse não é um link de conexão. Leia o QR de conexão, ou cole o link de convite que te mandaram.') + '\n\n' + Help.whereToConnect))
       return
     }
     if (p.invite != null) {
@@ -128,7 +128,7 @@ export function Home({ servers }: { servers: Servers }) {
       } catch {}
       // Nothing copied: say what to copy, without reading it.
       if (!has) {
-        setProblem(HomeProblem(t('Copie o link do convite que te mandaram (ou o de conexão do seu Tucano) e toque aqui de novo.')))
+        setProblem(HomeProblem(t('Copie o link do convite que te mandaram (ou o de conexão do seu servidor) e toque aqui de novo.')))
         return
       }
       let text = ''
@@ -157,7 +157,7 @@ export function Home({ servers }: { servers: Servers }) {
     setProblem(null)
     const p = Pairing.parse(url)
     if (p == null) {
-      setProblem(HomeProblem(Help.whereToConnect, t('Esse não é um link de conexão do Tucano')))
+      setProblem(HomeProblem(Help.whereToConnect, t('Esse não é um link de conexão')))
       return
     }
     if (p.invite != null) setInviting(p)
@@ -331,8 +331,8 @@ export function Home({ servers }: { servers: Servers }) {
       </View>
       {pending != null ? (
         <Confirm
-          title={t('Conectar ao Tucano em %@?', pending.name)}
-          message={t('Esse link dá acesso a um Tucano num servidor: quem tem o link controla os agentes de lá. Conecte só se foi você quem criou esse servidor ou se confia em quem mandou.')}
+          title={t('Conectar ao servidor em %@?', pending.name)}
+          message={t('Esse link dá acesso a um servidor: quem tem o link controla os agentes de lá. Conecte só se foi você quem criou esse servidor ou se confia em quem mandou.')}
           action={t('Conectar')}
           onDismiss={() => setPending(null)}
           onConfirm={() => pair(pending)}
@@ -377,7 +377,7 @@ function Appear({ visible, how, children }: { visible: boolean; how: 'slide' | '
 /** While a code is traded (up to 20 s, more for a computer at home): a wait, and nothing to tap under it. */
 function Connecting() {
   const T = useTheme()
-  const label = t('Conectando ao seu Tucano…')
+  const label = t('Conectando ao seu servidor…')
   return (
     <Pressable
       onPress={() => {}}
@@ -441,14 +441,14 @@ function Picker({
     <View style={{ flex: 1, backgroundColor: T.bg }}>
       <TopBar onBack={null} actions={active != null ? <BarAction title={t('Fechar')} onClick={close} /> : null} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 24 + insets.bottom }}>
-        <Text style={[display(34, 'black'), { color: T.text, paddingLeft: 4, paddingBottom: 14 }]}>{t('Seus Tucanos')}</Text>
+        <Text style={[display(34, 'black'), { color: T.text, paddingLeft: 4, paddingBottom: 14 }]}>{t('Seus servidores')}</Text>
         <View style={{ alignSelf: 'stretch', borderRadius: 22, overflow: 'hidden', backgroundColor: T.panel }}>
           {servers.map((s) => (
             <PickerRow key={s.id} s={s} open={s.id === active?.id} choose={() => choose(s)} forget={() => forget(s)} />
           ))}
         </View>
         <Text style={[body(13), { color: T.text3, paddingHorizontal: 16, paddingVertical: 8 }]}>
-          {t('Deslize pra esquerda pra esquecer um servidor neste celular. O Tucano dele continua lá, com tudo.')}
+          {t('Deslize pra esquerda pra esquecer um servidor neste celular. Ele continua no ar, com tudo.')}
         </Text>
         <View style={{ paddingTop: 18, gap: 10 }}>
           <SoftButton title={t('Ler QR code')} style={{ alignSelf: 'stretch' }} icon={Icons.QrCodeScanner} onClick={scan} />
@@ -538,7 +538,7 @@ function Welcome({ scan, paste }: { scan: () => void; paste: () => void }) {
   const maxWidth = width - insets.left - insets.right
   const maxHeight = height - insets.top - insets.bottom
   const scale = Math.min(1, (maxWidth - 48) / 342, Math.max(0.6, (maxHeight - (copiedLink ? 474 : 400)) / 330))
-  const label = t('Ler o QR code do seu Tucano')
+  const label = t('Ler o QR code de conexão')
 
   return (
     <View style={{ flex: 1, backgroundColor: T.bg, paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }}>
@@ -632,7 +632,7 @@ async function clipboardLooksLikeLink(): Promise<boolean> {
   }
 }
 
-/** "Link do Tucano copiado": shown when the clipboard looks like it holds a link. */
+/** "Há um link copiado": shown when the clipboard looks like it holds a link. */
 function ClipboardCard({ paste, style }: { paste: () => void; style?: StyleProp<ViewStyle> }) {
   const T = useTheme()
   return (
@@ -644,7 +644,7 @@ function ClipboardCard({ paste, style }: { paste: () => void; style?: StyleProp<
     >
       <IconTile icon={Icons.Link} size={36} />
       <View style={{ flex: 1, gap: 1 }}>
-        <Text style={[body(15, 'semibold'), { color: T.text }]}>{t('Link do Tucano copiado')}</Text>
+        <Text style={[body(15, 'semibold'), { color: T.text }]}>{t('Há um link copiado')}</Text>
         <Text style={[body(13), { color: T.text3 }]}>{t('Toque pra conectar com ele')}</Text>
       </View>
       <Text style={[body(15, 'bold'), { color: T.actionText }]}>{t('Conectar')}</Text>
@@ -758,7 +758,7 @@ function NoTucanoSheet({ onDismiss }: { onDismiss: () => void }) {
             <Icon name={Icons.Close} size={18} color={T.text2} />
           </Pressable>
         </View>
-        <Headline title={t('Ainda não tem um Tucano?')} subtitle={t('O app conecta num Tucano que já existe. Ele pode vir de dois lugares.')} size={30} style={{ marginTop: 4 }} />
+        <Headline title={t('Ainda não tem um Tucano?')} subtitle={t('O app conecta num servidor que já existe. Ele pode vir de dois lugares.')} size={30} style={{ marginTop: 4 }} />
         <View style={{ paddingTop: 26, gap: 18 }}>
           <WayRow
             icon={Icons.MailOutline}
@@ -816,7 +816,7 @@ export function AccessGoneBanner({ server, reconnect }: { server: Server; reconn
     <View style={{ marginTop: 4, backgroundColor: alpha(T.panel, 0.96), borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, alignItems: 'center', gap: 8 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Icon name={Icons.KeyOff} size={16} color={T.danger} />
-        <Text style={[body(13, 'semibold'), { color: T.danger }]}>{t('O acesso a este Tucano não vale mais')}</Text>
+        <Text style={[body(13, 'semibold'), { color: T.danger }]}>{t('O acesso a este servidor não vale mais')}</Text>
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <SmallBordered title={t('Conectar de novo')} tint={T.actionText} onClick={reconnect} />
@@ -825,7 +825,7 @@ export function AccessGoneBanner({ server, reconnect }: { server: Server; reconn
       {asking ? (
         <Confirm
           title={t('Esquecer %@ neste celular?', server.name)}
-          message={t('O Tucano dele continua lá, com tudo.')}
+          message={t('O servidor continua no ar, com tudo.')}
           action={t('Esquecer')}
           destructive
           onDismiss={() => setAsking(false)}

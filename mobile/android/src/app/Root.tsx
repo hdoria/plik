@@ -378,7 +378,7 @@ function Destination({ entry }: { entry: Entry }) {
 /** How the line is: connecting, away from the computer, offline, the key taken off. */
 function Status({ store, switchServer }: { store: Store; switchServer: () => void }) {
   const T = useTheme()
-  if (store.phase === 'connecting' && store.agents.length === 0) return <Banner text={t('Conectando ao seu Tucano…')} icon={Icons.WifiTethering} color={T.text2} />
+  if (store.phase === 'connecting' && store.agents.length === 0) return <Banner text={t('Conectando ao seu servidor…')} icon={Icons.WifiTethering} color={T.text2} />
   if (store.phase === 'offline' && store.server.pin !== null)
     return <Banner text={t('Longe do computador: só no Wi-Fi de casa. Se ele mudou de rede, leia o QR de novo.')} icon={Icons.SignalWifiStatusbarConnectedNoInternet4} color={T.warn} />
   if (store.phase === 'offline') return <Banner text={t('Sem conexão: tentando de novo')} icon={Icons.SignalWifiStatusbarConnectedNoInternet4} color={T.warn} />

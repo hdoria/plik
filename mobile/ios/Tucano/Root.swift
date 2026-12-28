@@ -334,7 +334,7 @@ struct RootView: View {
     @ViewBuilder private var status: some View {
         switch store.phase {
         case .connecting where store.agents.isEmpty:
-            Label("Conectando ao seu Tucano…", systemImage: "antenna.radiowaves.left.and.right").banner()
+            Label("Conectando ao seu servidor…", systemImage: "antenna.radiowaves.left.and.right").banner()
         case .offline where store.server.pin != nil:
             // A Tucano on a computer at home: only on its Wi-Fi, with the computer on.
             Label("Longe do computador: só no Wi-Fi de casa. Se ele mudou de rede, leia o QR de novo.", systemImage: "wifi.exclamationmark").banner(Theme.warn)
@@ -485,10 +485,10 @@ struct MoreScreen: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     group {
-                        Button { full = true } label: { row(String(localized: "Tucano completo"), "macwindow", "", trailing: "chevron.right") }
+                        Button { full = true } label: { row(String(localized: "Página completa"), "macwindow", "", trailing: "chevron.right") }
                         Button(action: switchServer) { row(String(localized: "Trocar de servidor"), "square.stack.fill", "", trailing: "chevron.right") }
                     }
-                    footnote("O Tucano completo é a tela do seu Tucano, como no computador.")
+                    footnote("A página completa é a tela do seu servidor, como no computador.")
                 }
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 28)

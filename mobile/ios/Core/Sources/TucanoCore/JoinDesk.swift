@@ -316,7 +316,7 @@ public extension JoinDesk.Problem {
         case .used: String(localized: "Esse convite já foi usado ou passou do prazo. Peça um novo a quem te convidou.", bundle: bundle)
         case .tooMany: String(localized: "Tentativas demais. Espere uns minutos e tente de novo.", bundle: bundle)
         case .moved: String(localized: "O endereço deste link leva a outro lugar, e o app não segue para lá. Peça um link com o endereço certo, ou tente em outra rede.", bundle: bundle)
-        case .noAnswer: String(localized: "Não consegui falar com o seu Tucano. Confira a internet e tente de novo.", bundle: bundle)
+        case .noAnswer: String(localized: "Não consegui falar com o seu servidor. Confira a internet e tente de novo.", bundle: bundle)
         }
     }
 }

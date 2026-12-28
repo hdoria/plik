@@ -43,7 +43,7 @@ export class Server {
 /** A computer at home that didn't answer the pairing, even after waiting. */
 export class HomeUnreachable extends Error {
   constructor() {
-    super(t('Não achei seu computador. Deixe o celular no mesmo Wi-Fi, com o Tucano aberto no computador, e leia o QR de novo.'));
+    super(t('Não achei seu computador. Deixe o celular no mesmo Wi-Fi, com o aplicativo aberto no computador, e leia o QR de novo.'));
     this.name = 'HomeUnreachable';
   }
 }
@@ -176,9 +176,9 @@ export function useServers(servers: Servers): readonly Server[] {
 /** What the person reads when the code didn't work (Kotlin's Pairing.RedeemError.words). */
 export function redeemErrorWords(e: Error): string {
   if (e instanceof Pairing.RedeemError.Refused) {
-    return t('Esse código já foi usado ou passou do prazo. Gere outro no seu Tucano e tente de novo.') + '\n\n' + Help.whereToConnect;
+    return t('Esse código já foi usado ou passou do prazo. Gere outro e tente de novo.') + '\n\n' + Help.whereToConnect;
   }
-  if (e instanceof Pairing.RedeemError.Unreachable) return t('Não consegui falar com o seu Tucano. Confira a internet e tente de novo.');
+  if (e instanceof Pairing.RedeemError.Unreachable) return t('Não consegui falar com o seu servidor. Confira a internet e tente de novo.');
   if (e instanceof Pairing.RedeemError.Said) return e.why;
   return e.message ?? '';
 }

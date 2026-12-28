@@ -123,7 +123,7 @@ enum Keychain {
 /// A computer at home that didn't answer the pairing, even after the local network question.
 struct HomeUnreachable: LocalizedError {
     var errorDescription: String? {
-        String(localized: "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o Tucano aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Tucano › Rede local e leia o QR de novo.")
+        String(localized: "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o aplicativo aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Tucano › Rede local e leia o QR de novo.")
     }
 }
 
@@ -131,8 +131,8 @@ extension Pairing.RedeemError {
     /// What the person reads when the code didn't work.
     var words: String {
         switch self {
-        case .refused: String(localized: "Esse código já foi usado ou passou do prazo. Gere outro no seu Tucano e tente de novo.") + "\n\n" + Help.whereToConnect
-        case .unreachable: String(localized: "Não consegui falar com o seu Tucano. Confira a internet e tente de novo.")
+        case .refused: String(localized: "Esse código já foi usado ou passou do prazo. Gere outro e tente de novo.") + "\n\n" + Help.whereToConnect
+        case .unreachable: String(localized: "Não consegui falar com o seu servidor. Confira a internet e tente de novo.")
         case .said(let why): why
         }
     }

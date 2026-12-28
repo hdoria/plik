@@ -1331,7 +1331,7 @@ final class Store: PreferenceKeeper {
         switch await change(write, has: { sent.saved(in: self.me) }) {
         case .saved: return
         case .refused(let why): throw Refusal(why)
-        case .left: throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true)
+        case .left: throw Refusal(String(localized: "Sem conexão com o seu servidor."), offline: true)
         case .unsure: throw Refusal(String(localized: "Não deu para saber se o perfil foi salvo. Confira antes de tentar de novo."), offline: true)
         }
     }
@@ -1425,14 +1425,14 @@ final class Store: PreferenceKeeper {
     /// The page of the server's to open in the app (an artifact, a preview), or nil.
     var page: URL?
 
-    // MARK: what the "Tucano completo" did, now here: the same calls its page makes
+    // MARK: what the "Página completa" did, now here: the same calls its page makes
 
     /// A call whose refusal the form shows: it throws the server's own words. `late`: what to say when
     /// the answer takes too long, for a call that may. An answer too late, empty or that can't be read says its own
     /// words too, and is no refusal (`failed`): the server may have done what was asked.
     @discardableResult
     func request(_ method: String, _ params: [String: JSON] = [:], late: String? = nil) async throws -> JSON? {
-        do { return try await link.call(method, params) } catch Link.Failure.refused(let why, let code) { throw Refusal(why, code: code) } catch Link.Failure.timeout where late != nil { throw Refusal(late ?? "", code: "failed") } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
+        do { return try await link.call(method, params) } catch Link.Failure.refused(let why, let code) { throw Refusal(why, code: code) } catch Link.Failure.timeout where late != nil { throw Refusal(late ?? "", code: "failed") } catch { throw Refusal(String(localized: "Sem conexão com o seu servidor."), offline: true) }
     }
 
     /// As the invites ask (InviteLine): a protocol takes no default.

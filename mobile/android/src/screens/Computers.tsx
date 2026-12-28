@@ -67,7 +67,7 @@ export function ComputersScreen() {
         {view === null && !computers.lost ? <YouLoading /> : null}
         {view !== null ? (
           <>
-            <YouSection footer={t('Pra conectar, testar ou remover um computador, abra o Tucano completo, em Pessoas e papéis.')}>
+            <YouSection footer={t('Pra conectar, testar ou remover um computador, abra a página completa, em Pessoas e papéis.')}>
               <YouText text={t('Um lugar isolado, sem rede, para os agentes executarem código e trabalharem em arquivos. Ele roda em um programa separado e fica desligado até você conectar um.')} color={T.text2} />
               {view.runners.length === 0 ? <YouText text={t('Nenhum computador está conectado ainda.')} /> : null}
               <YouRows items={view.runners} row={RunnerRow} keyOf={(r) => r.id} />

@@ -297,7 +297,7 @@ struct WikiPageScreen: View {
         } catch TucanoCore.Link.Failure.refused(let why, _) {
             if why == String(localized: "vazio", comment: "the server answered nothing") { missing = true } else if page == nil { failed = why }
         } catch {
-            if page == nil { failed = String(localized: "Sem conexão com o seu Tucano.") }
+            if page == nil { failed = String(localized: "Sem conexão com o seu servidor.") }
         }
     }
 }

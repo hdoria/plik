@@ -102,7 +102,7 @@ export function StartScanner({ found, paste = null, close }: { found: (text: str
       <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom + 8, paddingLeft: insets.left, paddingRight: insets.right, alignItems: 'center' }}>
         <View style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 8 }}>
           <Round icon={Icons.Close} label={t('Fechar')} onClick={close} />
-          <Text style={[body(16, 'bold'), { color: WHITE, textAlign: 'center', flex: 1 }]}>{t('Ler o QR do Tucano')}</Text>
+          <Text style={[body(16, 'bold'), { color: WHITE, textAlign: 'center', flex: 1 }]}>{t('Ler o QR de conexão')}</Text>
           {hasTorch ? (
             <Round icon={torch ? Icons.FlashlightOn : Icons.FlashlightOff} label={t('Lanterna')} selected={torch} onClick={() => setTorch(!torch)} />
           ) : (
@@ -113,7 +113,7 @@ export function StartScanner({ found, paste = null, close }: { found: (text: str
         <Corners size={frame} still={still} color={blob} />
         <Text style={[body(15), { color: alpha(WHITE, 0.82), textAlign: 'center', paddingHorizontal: 40, paddingTop: 22 }]}>
           {on || asking
-            ? t('Aponte pro QR que o seu Tucano mostra')
+            ? t('Aponte pro QR de conexão')
             : denied
               ? t('O Tucano não tem acesso à câmera. Libere nas configurações do celular, ou cole um link.')
               : t('Neste aparelho a câmera não está disponível. Use Colar um link.')}
