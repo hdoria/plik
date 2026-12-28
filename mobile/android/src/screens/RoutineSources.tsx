@@ -6,6 +6,7 @@ import type { RoutineChoice } from '../core/RoutineForm';
 import { SourcesShelf, saySources } from '../core/RoutineSources';
 import { L10n, t } from '../ui/L10n';
 import { body, useTheme } from '../ui/Theme';
+import { WholeTitle } from '../ui/Scaffolds';
 import { FormColumn, FormSection, FormSheet, SmallButton } from './TeamKit';
 
 /** What a routine can look up by itself (RoutineSources.swift), read while it's on screen. `choice`: what is picked in its form. */
@@ -43,6 +44,7 @@ export function RoutineSourcesSheet({ routine, onDismiss }: { routine: Routine; 
   return (
     <FormSheet onDismiss={onDismiss} title={routine.name} dirty={false}>
       <FormColumn>
+        <WholeTitle />
         <RoutineSources routine={routine} />
       </FormColumn>
     </FormSheet>

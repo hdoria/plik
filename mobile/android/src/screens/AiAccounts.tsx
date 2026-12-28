@@ -31,7 +31,7 @@ import { SignInDesk, type SignInFailure } from '../core/SignInDesk';
 import aiCatalog from '../generated/ai-catalog.json';
 import { Icon, Icons, Pill } from '../ui/Design';
 import { L10n, t } from '../ui/L10n';
-import { Confirm, Screen, Sheet } from '../ui/Scaffolds';
+import { Confirm, Screen, Sheet, WholeTitle } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme, type Color, type Palette } from '../ui/Theme';
 import {
   YouAction,
@@ -540,6 +540,7 @@ function AddSheet({ again, replacing, onDismiss }: { again?: Subscription; repla
       }}
     >
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
+        <WholeTitle style={{ paddingBottom: 12 }} />
         {kind === 'choose' ? (
           <Choose onPlan={pick} onKey={left.length > 0 ? () => setKind('key') : null} />
         ) : kind === 'key' ? (

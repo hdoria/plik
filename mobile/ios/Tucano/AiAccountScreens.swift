@@ -413,6 +413,7 @@ struct AddAiSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                WholeTitle()
                 switch kind {
                 case .choose: choose
                 case .key: key
@@ -420,7 +421,7 @@ struct AddAiSheet: View {
                 }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .formTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if kind != .choose, again == nil, replacing == nil { Button("Voltar", action: back).disabled(kind == .key && busy) }

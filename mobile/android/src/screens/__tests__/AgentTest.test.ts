@@ -27,7 +27,7 @@ vi.mock('../../app/Store', () => ({ NameTaken: phone.NameTaken, Refusal: phone.R
 vi.mock('../../ui/Avatars', () => named('LiveAvatar', 'StillAvatar'))
 vi.mock('../../ui/Design', () => ({ ...named('BigButton', 'Field', 'Icon', 'QuietButton'), Icons: { AutoMirrored: { Rounded: {} } } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
-vi.mock('../../ui/Scaffolds', () => named('Confirm', 'Notice', 'Sheet'))
+vi.mock('../../ui/Scaffolds', () => named('Confirm', 'Notice', 'Sheet', 'WholeTitle'))
 vi.mock('../../ui/Theme', () => ({
   alpha: () => '', body: () => ({}), display: () => ({}), lerp: () => '', Theme: { agent: () => '', hex: () => '' }, useTheme: () => ({ agent: () => '', agentSoft: () => '', agentText: () => '' }),
 }))
