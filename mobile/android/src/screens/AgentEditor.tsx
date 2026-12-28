@@ -1,6 +1,5 @@
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, type TextInput, View, useWindowDimensions } from 'react-native';
-import { Image } from 'expo-image';
 import { NameTaken, Refusal, useStore } from '../app/Store';
 import {
   type AgentFields, AgentLimits, JobDraft, type Known, Overwrite, type SentField, agentFields, askDraft, clip, dropDraft, firstAsked, formProblem, handleFrom, inTest, knownOf, openForm, readsWiki, savesForm, takeDraft, wikiChoices, wikiKnown, withAvatar, withColor, withWiki,
@@ -10,7 +9,7 @@ import { isOn, turn } from '../core/ChannelAgents';
 import { at, deepEqual, obj, plain, type Agent, type JSON } from '../core/Models';
 import aiCatalog from '../generated/ai-catalog.json';
 import { avatars } from '../generated/avatar';
-import { AvatarArt, LiveAvatar } from '../ui/Avatars';
+import { LiveAvatar, StillAvatar } from '../ui/Avatars';
 import { Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { Confirm, Notice, Sheet } from '../ui/Scaffolds';
@@ -520,25 +519,10 @@ export function CharacterPicker({ color, selected, enabled, onSelect, onDismiss 
   );
 }
 
-/** The still picture of a character, redrawn once it comes in (AvatarArt draws it off screen). */
-function useArt(def: JSON | null, color: string): string | null {
-  const [, redraw] = useState(0);
-  const img = def != null ? AvatarArt.image(def, color) : null;
-  useEffect(() => {
-    if (def == null || img != null) return;
-    const timer = setInterval(() => {
-      if (AvatarArt.image(def, color) != null) { clearInterval(timer); redraw((n) => n + 1); }
-    }, 200);
-    return () => clearInterval(timer);
-  }, [def, color, img]);
-  return img;
-}
-
 function CharacterTile({ def, color, selected, enabled, onClick }: { def: JSON | null; color: string; selected: JSON | null; enabled: boolean; onClick: () => void }) {
   const T = useTheme();
   const on = Characters.id(def) === Characters.id(selected);
   const name = def != null ? Characters.name(def) : t('Rosto simples');
-  const img = useArt(def, color);
   return (
     <Pressable
       onPress={onClick}
@@ -553,10 +537,8 @@ function CharacterTile({ def, color, selected, enabled, onClick }: { def: JSON |
       <View style={{ width: 64, height: 64, alignItems: 'center', justifyContent: 'center' }}>
         {def == null ? (
           <Icon name={Icons.SentimentSatisfied} size={40} color={T.text3} />
-        ) : img != null ? (
-          <Image source={{ uri: img }} contentFit="contain" style={{ width: 64, height: 64 }} />
         ) : (
-          <ActivityIndicator size={20} color={T.text3} />
+          <StillAvatar definition={def} color={color} style={{ width: 64, height: 64 }} coming={<ActivityIndicator size={20} color={T.text3} />} />
         )}
       </View>
       <Text numberOfLines={1} ellipsizeMode="tail" style={[body(11), { color: T.text2 }]}>{name}</Text>
