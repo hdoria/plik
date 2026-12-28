@@ -390,8 +390,8 @@ A handover takes about a second when the programs close by themselves, and up to
 
 Everything is lost when the environment ends, the folder too. The box can already give the person's files to the link, and take them back when it opens again, but nothing in the link asks for that yet:
 
-- **`keep`** gives them all as one run of bytes, up to 544 MB and 20,000 files and folders, with a digest at the end. While the desktop is in use, its programs stand still until the copy is done, so that it is of one moment. The hands wait meanwhile, and the screen doesn't change. As it closes, the programs are ended first, as in steps 1 to 3 above, and nobody has that desktop again.
-- **`bring`** puts them back, before anybody has the desktop. What doesn't match its digest, or doesn't fit, ends the environment: nobody gets half of the files.
+- **`keep`** gives them all as one run of bytes, up to 544 MB and 20,000 files and folders, with a digest at the end. It gives nothing that the folder couldn't take back: a file with holes counts whole, and one with several names counts once for each. While the desktop is in use, its programs stand still until the copy is done, so that it is of one moment. The hands wait meanwhile, and the screen doesn't change. As it closes, the programs are ended first, as in steps 1 to 3 above, and nobody has that desktop again.
+- **`bring`** puts them back, before anybody has the desktop: whoever asks for it meanwhile waits. What doesn't match its digest, or doesn't fit, ends the environment: nobody gets half of the files.
 
 Only the files and folders of step 3 go in, and the same rule goes over them again when they come back, because the box that packed them may have been taken over. A file keeps the day it was changed, and no other property.
 

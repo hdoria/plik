@@ -248,14 +248,32 @@ const does = {
     kept = { parts, size: await keeping };
     return { seq: kept.size };
   },
-  bring: async ({ made, wrong }) => {
+  // passes: that turn is asked for with half of it still to come.
+  bring: async ({ made, passes, wrong }) => {
     if (made) {
       const inside = Buffer.from(made);
       const parts = [inside, createHash("sha256").update(inside).digest()];
       kept = { parts, size: inside.length + 32 };
     }
     if (wrong) kept.parts.at(-1)[0] ^= 1;
-    await box.bring(env, Readable.from(kept.parts), kept.size);
+    if (passes === undefined) {
+      await box.bring(env, Readable.from(kept.parts), kept.size);
+      return;
+    }
+    const order = [];
+    let passing;
+    const from = async function* () {
+      const half = Math.floor(kept.parts.length / 2);
+      yield* kept.parts.slice(0, half);
+      passing = box.pass(env, passes, true).finally(() => { order.push("passed"); });
+      passing.catch(() => {});
+      await new Promise((r) => setTimeout(r, 3000));
+      order.push("rest");
+      yield* kept.parts.slice(half);
+    };
+    await box.bring(env, Readable.from(from()), kept.size);
+    await passing;
+    return { seq: order.indexOf("passed") };
   },
   close: async () => { lines.clear(); await box.close(env); },
   // In the middle of passing on.
@@ -852,6 +870,75 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     const were = numbers();
     expect(Math.min(...were)).toBeGreaterThan(0);
     expect(Math.max(...were) - Math.min(...were)).toBeLessThan(2);
+  }, 120_000);
+
+  // What is given takes the place of the one before it.
+  it("gives nothing that it can't take back", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    const megabytes = 1024 * 1024;
+    // More than the folder holds, and less than a package may have.
+    asUser(`
+      fs.writeFileSync("${FILES}/holes", "");
+      fs.truncateSync("${FILES}/holes", 530 * ${megabytes});
+    `);
+    const holes = await link.ask("keep", { ends: false });
+    expect(holes.error).toBe("too-big");
+    asUser(`
+      fs.rmSync("${FILES}/holes");
+      fs.writeFileSync("${FILES}/0", Buffer.alloc(26.5 * ${megabytes}));
+      for (let n = 1; n < 20; n += 1) fs.linkSync("${FILES}/0", "${FILES}/" + n);
+    `);
+    const names = await link.ask("keep", { ends: false });
+    expect(names.error).toBe("too-big");
+  }, 120_000);
+
+  // Days that a file has here, and not on the disk of who runs the other tests.
+  it("takes back as much as there is room for, of any day", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    asUser(`
+      for (const [name, day] of [["late", 9400000000000], ["early", -1000]]) {
+        fs.writeFileSync("${FILES}/" + name, "x");
+        fs.utimesSync("${FILES}/" + name, day, day);
+      }
+      const { blocks, bsize } = fs.statfsSync("${FILES}");
+      fs.writeFileSync("${FILES}/full", "");
+      fs.truncateSync("${FILES}/full", (blocks - 2) * bsize);
+    `);
+    const full = await link.ask("keep", { ends: true });
+    expect(full.error).toBeUndefined();
+    await link.ask("close");
+    await link.ask("open", { lifeMs: 600_000 });
+    const back = await link.ask("bring");
+    expect(back.error).toBeUndefined();
+    const passed = await link.ask("pass", { fresh: true, turn: 1 });
+    expect(passed.error).toBeUndefined();
+    expect(listed(FILES)).toStrictEqual(["early", "full", "late"]);
+    // A full desktop is one to make room in.
+    await link.starts(1, FILE_MANAGER);
+    await shows("pcmanfm");
+  }, 180_000);
+
+  it("is nobody's until all of its files are back", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    asUser(`
+      for (let n = 0; n < 40; n += 1) {
+        fs.writeFileSync("${FILES}/" + n, Buffer.alloc(1024 * 1024, "popos"));
+      }
+    `);
+    const kept = await link.ask("keep", { ends: true });
+    expect(kept.error).toBeUndefined();
+    await link.ask("close");
+    await link.ask("open", { lifeMs: 600_000 });
+    const back = await link.ask("bring", { passes: 1 });
+    expect(back.error).toBeUndefined();
+    // After the rest of them came.
+    expect(back.seq).toBe(1);
+    expect(listed(FILES)).toHaveLength(40);
+    const first = await link.ask("screen", { after: 0, turn: 1 });
+    expect(first.error).toBeUndefined();
   }, 120_000);
 
   it("takes back only what may be there, whoever packed it", async () => {

@@ -108,6 +108,14 @@ export class Turns {
     return this.is(turn);
   }
 
+  // Before the first turn, which waits for it. When it fails there is none, also
+  // for whoever waits.
+  async first(act: () => Promise<void>): Promise<void> {
+    const own = act();
+    this.passing = own;
+    await own;
+  }
+
   // Between two handovers, and never during one. The next one waits for it.
   async between(act: () => Promise<void>): Promise<void> {
     const before = this.passing;

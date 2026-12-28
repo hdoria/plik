@@ -102,11 +102,16 @@ async function answer(
       return;
     }
     isUsed = true;
-    const wrong = await bring(request.size, link);
-    if (wrong === undefined) {
+    let wrong: BoxRefusal | undefined = "timeout";
+    try {
+      await turns.first(async () => {
+        wrong = await bring(request.size, link);
+        if (wrong !== undefined) {
+          throw new Error("Not all of the files are there");
+        }
+      });
       link.end(lineOf({ ok: true }));
-    } else {
-      // Half of the files may be there.
+    } catch {
       refuse(wrong);
       leave();
     }

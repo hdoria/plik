@@ -4,8 +4,9 @@
 // too, in base64, since a program may give one that is no text. The last bytes
 // are the digest of all before them.
 //
-// Only files and folders go in, and a program may have made any of it, or the
-// whole package. So whoever takes one out counts and checks everything again,
+// What is given has to come back, since it takes the place of the one before: what
+// the folder can't hold again is never packed. Only files and folders go in, and a
+// program may have made any of it, or the whole package. So whoever takes one out counts and checks everything again,
 // and tidy.ts what may stay in the folder.
 import { createHash } from "node:crypto";
 import type { Hash } from "node:crypto";
@@ -19,6 +20,7 @@ import {
   mkdirSync,
   openSync,
   readSync,
+  statfsSync,
   writeSync,
 } from "node:fs";
 import { Transform } from "node:stream";
@@ -37,11 +39,17 @@ export const PACKAGE = {
 } as const;
 
 const SLASH = Buffer.from("/");
+// A file may say any day, also one that is no whole number any more.
+const LAST_DAY = Number.MAX_SAFE_INTEGER;
 const newHash = (): Hash => createHash("sha256");
 
 // ---------- into one ----------
 
-type Thing = { line: string } & ({ at: Buffer; size: number } | { at?: never });
+// isOne: a file or a folder, and not where a folder ends.
+type Thing = { isOne: boolean; line: string } & (
+  | { at: Buffer; size: number }
+  | { at?: never }
+);
 
 // It is the person's own, whatever a program did to its permissions.
 const opened = (at: Buffer): number => {
@@ -63,17 +71,17 @@ function* thingsIn(folder: Buffer): Generator<Thing> {
       continue;
     }
     if (it.isDirectory()) {
-      yield { line: lineOf({ folder: called }) };
+      yield { isOne: true, line: lineOf({ folder: called }) };
       yield* thingsIn(at);
-      yield { line: lineOf({ up: true }) };
+      yield { isOne: false, line: lineOf({ up: true }) };
     } else {
       const { mtimeMs, size } = it;
       const line = lineOf({
-        changed: Math.max(0, Math.trunc(mtimeMs)),
+        changed: Math.min(LAST_DAY, Math.max(0, Math.trunc(mtimeMs))),
         file: called,
         size,
       });
-      yield { at, line, size };
+      yield { at, isOne: true, line, size };
     }
   }
   // The caller says where it ends.
@@ -104,19 +112,39 @@ export interface Packed {
   size: number;
 }
 
+// All there is where the folder is, and not what is left: when the files come
+// back, nothing else is there.
+export interface Room {
+  block: number;
+  blocks: number;
+}
+const roomAt = (folder: Buffer): Room => {
+  const { blocks, bsize } = statfsSync(folder);
+  return { block: bsize, blocks };
+};
+
 // Nothing may change in the folder until its parts were read. Undefined: more
-// than `most` bytes, or too many things.
-export function packed(folder: Buffer, most: number): Packed | undefined {
+// than `most` bytes, too many things, or files that wouldn't fit there again.
+// One with holes, or with many names, takes more by then than it does now.
+export function packed(
+  folder: Buffer,
+  most: number,
+  { block, blocks }: Room = roomAt(folder)
+): Packed | undefined {
   const things: Thing[] = [];
+  let count = 0;
+  let left = blocks;
   let size = PACKAGE.digest;
-  const end = { line: lineOf({ end: true }) };
+  const end = { isOne: false, line: lineOf({ end: true }) };
   const adds = (thing: Thing): boolean => {
     things.push(thing);
     size += Buffer.byteLength(thing.line) + (thing.at ? thing.size : 0);
     return size <= most;
   };
   for (const thing of thingsIn(folder)) {
-    if (!adds(thing) || things.length > PACKAGE.things) {
+    count += thing.isOne ? 1 : 0;
+    left -= thing.at ? Math.ceil(thing.size / block) : 0;
+    if (!adds(thing) || count > PACKAGE.things || left < 0) {
       return undefined;
     }
   }
@@ -280,17 +308,12 @@ export async function unpack(
     whole.destroy(error);
   });
   const folders = [folder];
-  const inside = (name: Buffer): Buffer => {
-    const here = folders.at(-1);
-    if (here === undefined) {
-      throw new Error("Up from the first folder");
-    }
-    return Buffer.concat([here, SLASH, name]);
-  };
-  for (let n = 0; ; n += 1) {
+  const inside = (name: Buffer): Buffer =>
+    Buffer.concat([folders.at(-1) ?? folder, SLASH, name]);
+  for (let count = 0; ;) {
     // oxlint-disable-next-line no-await-in-loop -- one thing after the other
     const said = saidOf(await firstLine(whole, PACKAGE.line));
-    if (said === undefined || n > 2 * PACKAGE.things) {
+    if (said === undefined) {
       throw new Error("Not a package");
     }
     if ("end" in said) {
@@ -298,7 +321,16 @@ export async function unpack(
     }
     if ("up" in said) {
       folders.pop();
-    } else if ("folder" in said) {
+      if (folders.length === 0) {
+        throw new Error("Up from the first folder");
+      }
+      continue;
+    }
+    count += 1;
+    if (count > PACKAGE.things) {
+      throw new Error("Not a package");
+    }
+    if ("folder" in said) {
       const at = inside(said.folder);
       mkdirSync(at, 0o700);
       folders.push(at);

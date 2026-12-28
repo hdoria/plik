@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -12,6 +13,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -119,6 +121,40 @@ describe.skipIf(process.platform === "win32")("a desktop's files", () => {
     expect(bytesOf(from, size)).toHaveLength(size);
     expect(packed(Buffer.from(from), size - 1)).toBeUndefined();
   });
+
+  // What is packed takes the place of the one before, which would be lost.
+  it("are packed only when they would fit there again", () => {
+    const fits = (blocks: number): boolean =>
+      packed(Buffer.from(from), MOST, { block: 4096, blocks }) !== undefined;
+    // Each takes whole blocks.
+    writeFileSync(path.join(from, "a"), "x");
+    writeFileSync(path.join(from, "b"), "x".repeat(4097));
+    writeFileSync(path.join(from, "nothing"), "");
+    expect([fits(2), fits(3)]).toStrictEqual([false, true]);
+    // One with a hole in it is written whole, and one with two names twice.
+    truncateSync(path.join(from, "a"), 10 * 4096);
+    expect([fits(11), fits(12)]).toStrictEqual([false, true]);
+    linkSync(path.join(from, "a"), path.join(from, "c"));
+    expect([fits(21), fits(22)]).toStrictEqual([false, true]);
+  });
+
+  it("are as many as they may, folders too", async () => {
+    const folders = Array.from({ length: PACKAGE.things }, (_, n) => `${n}`);
+    for (const name of folders) {
+      mkdirSync(path.join(from, name));
+    }
+    await comes(bytesOf(from) ?? Buffer.alloc(0));
+    expect(readdirSync(to)).toHaveLength(PACKAGE.things);
+    mkdirSync(path.join(from, "more"));
+    expect(packed(Buffer.from(from), MOST)).toBeUndefined();
+    rmSync(to, { recursive: true });
+    mkdirSync(to);
+    const lines = [...folders, "more"].flatMap((name) => [
+      { folder: named(name) },
+      { up: true },
+    ]);
+    await expect(comes(sealed(...lines, end))).rejects.toThrow("Not a package");
+  }, 60_000);
 
   it("are taken only whole", async () => {
     writeFileSync(path.join(from, "a"), "x".repeat(5000));

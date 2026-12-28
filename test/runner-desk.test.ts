@@ -329,6 +329,36 @@ describe("a desktop whose files are kept", () => {
     expect(at.turns.is(2)).toBeTruthy();
   });
 
+  it("is nobody's before they are back", async () => {
+    const { open, wait } = gate();
+    const at = screen();
+    const bringing = at.turns.first(async () => {
+      await wait;
+    });
+    const passing = at.turns.pass(1, true);
+    await Promise.resolve();
+    expect(at.did()).toStrictEqual([]);
+    open();
+    await bringing;
+    await expect(passing).resolves.toBeTruthy();
+    expect(at.did()).toContain("start");
+  });
+
+  it("is nobody's when they couldn't be brought back", async () => {
+    const at = screen();
+    const bringing = at.turns.first(async () => {
+      await Promise.reject(new Error("no room"));
+    });
+    const both = [bringing, at.turns.pass(1, true)];
+    const ended = await Promise.allSettled(both);
+    expect(ended.map(({ status }) => status)).toStrictEqual([
+      "rejected",
+      "rejected",
+    ]);
+    expect(at.did()).toStrictEqual([]);
+    expect(at.turns.is(1)).toBeFalsy();
+  });
+
   it("still passes on after they couldn't be", async () => {
     const at = screen();
     await at.turns.pass(1, true);
