@@ -7710,7 +7710,7 @@
   "ui.memory.stillTrue2": "Ainda vale",
   "ui.memory.teachItSomethingAboutYou": "Ensinar algo sobre você. Ex.: {me} prefere PRs pequenos.",
   "ui.memory.viewPreviousVersion": "Ver a anterior",
-  "ui.memory.privateDMs": "Numa conversa privada, o serviço de IA pode receber suas notas recentes e buscar até 5 outras notas por palavra-chave. As notas ficam fora dos canais. Use Esquecer pra tirar uma nota dos próximos pedidos.",
+  "ui.memory.privateDMs": "Na conversa privada com um agente, a IA pode receber suas notas recentes e até 3 notas antigas ligadas à mensagem. O agente pode buscar até 5 outras por palavra-chave. Canais e rotinas não recebem notas. Use Esquecer pra tirar uma nota dos próximos pedidos.",
   "ui.conversation.privateSummaryHint": "Escreva um resumo ou envie até 12 mensagens recentes desta conversa ao serviço de IA pra substituir o resumo. O agente pode usar o que você salvar nas próximas respostas aqui.",
   "ui.myEmail.askAgain": "Esse código não vale mais. Peça outro.",
   "ui.myEmail.change": "Trocar",
