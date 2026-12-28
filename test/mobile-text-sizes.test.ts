@@ -146,6 +146,30 @@ describe("text sizes in the iPhone app", () => {
     expect(held).toStrictEqual([]);
   });
 
+  it("a symbol that grows isn't in a frame that doesn't", () => {
+    const held = screens.flatMap(({ file, source }) =>
+      [...source.matchAll(/\bImage\(systemName:/gu)]
+        .map(({ index }) => whole(source, index))
+        .filter(
+          (view) =>
+            /\.frame\([^)]*\b(?:width|height): /u.test(view) &&
+            !/\.fixedSymbol\(/u.test(view)
+        )
+        .map((view) => `${file}: ${view.replace(/\)\..*/u, ")")}`)
+    );
+
+    // Each has room for the largest it gets, seen on a phone.
+    expect(held).toStrictEqual([
+      // In place of a picture.
+      `Artifacts.swift: Image(systemName: "photo")`,
+      // Taken off the favorites.
+      `Chat.swift: Image(systemName: "xmark")`,
+      // Clears a search, in a field whose text stops growing.
+      `Screens.swift: Image(systemName: "xmark.circle.fill")`,
+      `WikiScreens.swift: Image(systemName: "xmark.circle.fill")`,
+    ]);
+  });
+
   it("a part that stops at a height scrolls there", () => {
     const stopped = screens.flatMap(({ file, source }) =>
       [
