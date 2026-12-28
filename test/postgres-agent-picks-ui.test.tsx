@@ -847,6 +847,26 @@ describe("the channels and skills on an agent's page", () => {
     expect(editsOf("desk")).toStrictEqual({});
   });
 
+  it("says why one was refused, too, when the network goes at the next", async () => {
+    refused.set("buying", "Not yours to change");
+    lost.add("money");
+    await others();
+    await flip("#buying");
+    await flip("#money");
+    await flip("report");
+    await save();
+    const both = `#buying: Not yours to change #money: ${L("ui.rpc.noConfirmation")}`;
+    expect(why()).toBe(both);
+    expect(editsOf("desk")).toStrictEqual({
+      "channel:buying": false,
+      "channel:money": true,
+      "skill:report": true,
+    });
+    // Whatever else the page hears.
+    await skillNow("shared", { body: "New steps" });
+    expect(why()).toBe(both);
+  });
+
   it("keeps the reason on screen when what it refused left the page", async () => {
     refused.set("buying", "Not yours to change");
     before = () => {
