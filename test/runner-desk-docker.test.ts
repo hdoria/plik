@@ -41,6 +41,8 @@ import {
 } from "../src/runner/desk/programs.ts";
 import { SPARE_KEYS } from "../src/runner/desk/spare.ts";
 import { isRecord } from "../src/runner/protocol.ts";
+import type { Files, JobRequest } from "../src/runner/wire.ts";
+import { runnerServer } from "./helpers/runner-server.ts";
 
 const REPO = path.join(import.meta.dirname, "..");
 const PROJECT = `popos-desk-proof-${process.pid}`;
@@ -58,19 +60,25 @@ interface Ended {
   said: string;
 }
 
-const docker = (args: readonly string[]): Ended => {
+const docker = (
+  args: readonly string[],
+  env: Record<string, string> = {}
+): Ended => {
   const { status, stderr, stdout } = spawnSync("docker", args, {
     cwd: REPO,
     encoding: "utf-8",
-    env: { ...process.env, ...images },
+    env: { ...process.env, ...images, ...env },
     maxBuffer: 64_000_000,
     timeout: 900_000,
   });
   return { code: status, said: status === 0 ? stdout.trim() : stderr.trim() };
 };
 
-const must = (args: readonly string[]): string => {
-  const { code, said } = docker(args);
+const must = (
+  args: readonly string[],
+  env?: Record<string, string>
+): string => {
+  const { code, said } = docker(args, env);
   if (code !== 0) {
     throw new Error(said.slice(-3000));
   }
@@ -988,6 +996,60 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     const next = await link.ask("pass", { fresh: true, turn: 1 });
     expect(next.error).toBeDefined();
   }, 120_000);
+
+  // With the check of the box, so on the machines this is for.
+  it("has its files on the next one, also when the link was stopped in between", async () => {
+    // For what every test ends with.
+    link = new Link();
+    const server = await runnerServer();
+    const { line } = server;
+    const ask = async (request: JobRequest): Promise<void> => {
+      await line.ask(request, "desk", { ms: 200_000 });
+    };
+    const connected = async (): Promise<void> => {
+      must(
+        [...COMPOSE, ...server.files, "up", "--detach", "--no-deps", "link"],
+        server.env
+      );
+      await vi.waitFor(
+        () => {
+          expect(line.free("desk")).toBe(1);
+        },
+        { interval: 200, timeout: 100_000 }
+      );
+    };
+    const owner = { agent: "agent-1", installation: "here" };
+    const begins = async (env: string, files: Partial<Files>) => {
+      const spare = { id: `${env}-last`, n: 1 };
+      await ask({
+        env,
+        files: { ...owner, spare, ...files },
+        lifeMs: 600_000,
+        op: "open",
+      });
+      await ask({ env, fresh: true, op: "pass", turn: 1 });
+    };
+    try {
+      await connected();
+      await begins("first", {});
+      write("nota.txt", "kept");
+      // As an update does. Docker waits for it to keep the files.
+      must([...COMPOSE, "rm", "--force", "--stop", "link"]);
+      await connected();
+      await begins("second", { opens: "first-last" });
+      expect(contents("nota.txt")).toBe("kept");
+      // Nobody else has them.
+      line.close("second");
+      await vi.waitFor(async () => {
+        const agent = "agent-2";
+        await begins("third", { agent });
+      }, 60_000);
+      expect(listed(FILES)).toStrictEqual([]);
+    } finally {
+      docker([...COMPOSE, "rm", "--force", "--stop", "link"]);
+      server.close();
+    }
+  }, 300_000);
 
   it("lets a program finish what it was saving", async () => {
     await opened();

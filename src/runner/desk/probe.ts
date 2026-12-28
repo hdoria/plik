@@ -8,6 +8,7 @@ import {
   lstatSync,
   readdirSync,
   readFileSync,
+  statfsSync,
 } from "node:fs";
 import path from "node:path";
 
@@ -76,6 +77,8 @@ const keeps = [...KEPT, "kernel/shmmni"].filter(
     !/(?:^|\s)0$/u.test(readFileSync(`/proc/sys/${name}`, "utf-8").trim())
 );
 
+const { blocks, bsize } = statfsSync("/work");
+
 process.stdout.write(
   JSON.stringify({
     hidden,
@@ -86,6 +89,8 @@ process.stdout.write(
         settings.includes(`oor:name="${name}" oor:finalized="true"`)
       ),
     programs,
+    // Bytes its folder may have, in all.
+    room: blocks * bsize,
     // The folders it can write in from which something could be run.
     runs: readFileSync("/proc/self/mountinfo", "utf-8")
       .split("\n")

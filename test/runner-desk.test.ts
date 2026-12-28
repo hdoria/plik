@@ -39,7 +39,7 @@ import {
 import { isExpected, isProgram, runs } from "../src/runner/desk/programs.ts";
 import { SPARE_KEYS, SpareKeys } from "../src/runner/desk/spare.ts";
 import { BOX_LIMITS, boxRequest, firstLine } from "../src/runner/protocol.ts";
-import { nextOf } from "../src/runner/wire.ts";
+import { jobRequest, nextOf } from "../src/runner/wire.ts";
 import { CLOSED, CLOSED_DESK, mount } from "./helpers/fake-box";
 
 const FORCED = PASSING.forceMs / PASSING.lookMs;
@@ -1016,7 +1016,7 @@ describe("what a desktop is asked", () => {
     const open = { env: "one", lifeMs: BOX_LIMITS.deskMs, op: "open" };
     expect(boxRequest(open)).toStrictEqual(open);
     expect(
-      boxRequest({ ...open, lifeMs: BOX_LIMITS.deskMs + 1 })
+      jobRequest({ ...open, lifeMs: BOX_LIMITS.deskMs + 1 })
     ).toBeUndefined();
   });
 });

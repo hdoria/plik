@@ -18,7 +18,9 @@ RUN echo '{"type":"module"}' > package.json && chmod -R a+rX .
 # Talks to the server and to the boxes, and never runs an agent's code. The ways out (out.ts) are made from it too, as
 # another user and without its key.
 FROM base AS link
-RUN groupadd -g 10001 link && useradd -u 10001 -g link -M link
+# The files of agents' desktops are kept in the last one, by the link alone (src/runner/store.ts).
+RUN groupadd -g 10001 link && useradd -u 10001 -g link -M link \
+ && install -d -o link -g link -m 0700 /kept
 COPY --from=runner /program /opt
 WORKDIR /opt/runner
 USER link
