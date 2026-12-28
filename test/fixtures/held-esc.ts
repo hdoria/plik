@@ -200,9 +200,30 @@ const ignore = (): void => {
   // Nothing of this happens here.
 };
 // `heard`: how many times what is behind everything on the page heard Esc. `copies`: the next key is the one before, said
-// again, as a Mac says the Esc that gives up on an accent.
-const heldEsc = { ask, copies: false, heard: 0 };
+// again, as a Mac says the Esc that gives up on an accent. `holds`: what the core is asked for and doesn't answer until each
+// of `held` is called.
+const heldEsc: {
+  ask: typeof ask;
+  copies: boolean;
+  heard: number;
+  held: (() => void)[];
+  holds?: Method;
+} = { ask, copies: false, heard: 0, held: [] };
 export type HeldEsc = typeof heldEsc;
+// Hears it before the one that answers.
+port2.addEventListener(
+  "message",
+  (event: MessageEvent<Request>) => {
+    const { id, method } = event.data;
+    if (heldEsc.holds === method) {
+      event.stopImmediatePropagation();
+      heldEsc.held.push(() => {
+        port2.postMessage({ id });
+      });
+    }
+  },
+  true
+);
 Object.assign(window, {
   // The page of a server: the address says which screen opens.
   __TUCANO_WEB__: true,
