@@ -30,8 +30,11 @@ export const CallSwitch = ({
   onChange: (on: boolean) => void;
 }): ReactNode => {
   const words = wordsOf(kind, on);
-  // On a Mac that hides the screen, the app asks with "Open settings" already
-  // chosen (systemLets, src/main/server-screen.ts).
+  // The desktop app may answer these with a question of its own: whether this
+  // server gets the camera, with the no already chosen (askForCamera,
+  // src/main/server-media.ts), and, on a Mac that hides the screen, one with
+  // "Open settings" chosen (systemLets, src/main/server-screen.ts). It asks
+  // nothing for the microphone, and muting doesn't wait.
   const enter = useEnterLetGo();
   const icons = {
     camera: on ? "camera" : "cameraOff",
@@ -43,7 +46,7 @@ export const CallSwitch = ({
   const onLook = kind === "screen" ? "is-sharing" : "";
   return (
     <button
-      {...(kind === "screen" ? enter : {})}
+      {...(kind === "microphone" ? {} : enter)}
       aria-label={words}
       className={`call-switch ${on ? onLook : offLook}`}
       disabled={disabled}
