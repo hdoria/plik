@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import {
   type AskedOfConnections, type Connection, Connections, ConnectionTool, ConnectionWork, PageOpening, ServiceCatalog, ServiceForm, type ServiceTarget, SignInReturn, SignInsUnderWay,
-  askedToConnect, atItsPage, checks, connectionPlace, connectionStatus, connectOutcome, connectParams, howItWent, ownAppFields, reconnects, refusedSignIn, serviceFields, signInPage, signInWait, whereToFinish,
+  askedToConnect, atItsPage, checks, connectionPlace, connectionStatus, connectOutcome, connectParams, howItWent, ownAppFields, reconnects, refusedSignIn, serviceAbilities, serviceFields, signInPage, signInWait, whereToFinish,
 } from '../Connections'
 import { Link } from '../Link'
 import { DecodingError, type JSON as Json } from '../Models'
@@ -507,5 +507,45 @@ describe('the services that can be connected', () => {
     expect(google.steps.some((s) => s.text.includes(back))).toBe(true)
     expect(JSON.stringify(google)).not.toContain('RETURNADDRESS')
     expect(catalog.guide('other', back)).toBeNull()
+  })
+})
+
+describe('what a service lets agents do', () => {
+  const read = (language: 'pt' | 'en') => ServiceCatalog.decode(JSON.parse(readFileSync(join(__dirname, '../../generated/connector-catalog.json'), 'utf8')) as Json, language)
+  const service = (id: string, language: 'pt' | 'en' = 'en'): ServiceTarget => ({ kind: 'service', entry: read(language).entry(id)! })
+  /** A catalog with one service, which has these fields and what every service has. */
+  const only = (more: Record<string, string>): ServiceTarget => {
+    const words = { services: [{ id: 'x', name: 'X', category: 'dev', about: '', auth: 'oauth', fields: [], ...more }], categories: [], guides: {} }
+    return { kind: 'service', entry: ServiceCatalog.decode({ en: words }, 'en').entry('x')! }
+  }
+
+  test('is what they can read and change there, in the language of the app', () => {
+    const said = serviceAbilities(service('linear'))!
+    const dito = serviceAbilities(service('linear', 'pt'))!
+    expect(said).toEqual({ reads: 'Issues, projects, initiatives, documents and comments', writes: 'Create and edit issues, projects, initiatives and comments' })
+    expect(dito.writes).toEqual(expect.any(String))
+    expect([dito.reads, dito.writes]).not.toEqual([said.reads, said.writes])
+  })
+
+  test('has nothing to change where they only read', () => {
+    for (const language of ['en', 'pt'] as const) expect(serviceAbilities(service('context7', language))).toEqual({ reads: expect.stringMatching(/./), writes: null })
+  })
+
+  test('is said of every service of the catalog', () => {
+    expect(catalog.services.filter((entry) => serviceAbilities({ kind: 'service', entry }) === null).map((s) => s.id)).toEqual([])
+  })
+
+  test('is not said connecting again nor by the address', () => {
+    const entry = catalog.entry('linear')!
+    expect(entry.reads).not.toBeNull()
+    expect(serviceAbilities({ kind: 'again', connection: one(), entry })).toBeNull()
+    expect(serviceAbilities({ kind: 'again', connection: one(), entry: null })).toBeNull()
+    expect(serviceAbilities({ kind: 'address' })).toBeNull()
+  })
+
+  test('is nothing for a service with no list, as in a catalog from before it', () => {
+    expect(serviceAbilities(only({}))).toBeNull()
+    expect(serviceAbilities(only({ writes: 'Send' }))).toBeNull()
+    expect(serviceAbilities(only({ reads: 'Look' }))).toEqual({ reads: 'Look', writes: null })
   })
 })

@@ -14,7 +14,7 @@ Pick it in the catalog, or give its MCP address. There are three ways to sign in
 | A token | It is pasted once, and sent to that service only |
 | None | For a service open to whoever reaches it |
 
-For a service of the catalog, the window first says what agents can do there, with one line for reading and one for changes. The texts are in `src/shared/connector-abilities.ts`, written from each service's own documentation. The tools the service gives after connecting are what counts.
+For a service of the catalog, the window first says what agents can do there, with one line for reading and one for changes. The phone apps say the same. It isn't there when a service is connected again or by its address. The texts are in `src/shared/connector-abilities.ts`, written from each service's own documentation. The tools the service gives after connecting are what counts.
 
 Some services register no app on their own: Google, Slack and Figma. The window shows how to create the company's app there, with the return address to paste.
 

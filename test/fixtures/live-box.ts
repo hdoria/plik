@@ -2,6 +2,7 @@
 // link asks of it is answered as box.ts would, its check says that it is
 // closed, and it takes live lines. It runs nothing.
 //   echo   gives back what it gets
+//   say    writes 4 MB and ends the line
 //   pour   writes for as long as it is there, whether anybody reads or not
 import { chmodSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -12,6 +13,7 @@ import { CLOSED } from "../helpers/fake-box.ts";
 
 const SOCKET = "/link/box.sock";
 const PART = Buffer.alloc(64 * 1024, "popos");
+const SAID = 4 * 1024 * 1024;
 let environment: string | undefined;
 
 const pour = (to: Socket): void => {
@@ -39,6 +41,8 @@ async function answer(link: Socket): Promise<void> {
     link.write(lineOf({ ok: true }));
     if (request.to === "pour") {
       pour(link.resume());
+    } else if (request.to === "say") {
+      link.resume().end(Buffer.alloc(SAID, "popos"));
     } else {
       link.pipe(link);
     }

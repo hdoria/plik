@@ -78,7 +78,33 @@ A person also needs the permission to use the agents' computer (`use_computers`)
 
 The link calls the server, so nothing has to reach the runner's machine. It uses `https`. It accepts `http` only for a name inside your network, such as `http://server:7337`, and it never follows a redirect. One link uses a key at a time: a second one with the same key waits. A server takes up to five runners.
 
-If the server is behind a proxy, let requests to `/runner/` take 60 seconds and carry 33 MB. Caddy already does. In nginx, set `proxy_read_timeout` and `client_max_body_size`. [Live lines](#live-lines), which nothing uses yet, are WebSockets at `/runner/live`: Caddy lets them through, and nginx needs `proxy_http_version 1.1` and the `Upgrade` and `Connection` headers there.
+If the server is behind a proxy, let requests to `/runner/` take 60 seconds and carry 33 MB, and let `/runner/live` become a WebSocket, which the [desktop](#the-desktop) needs. Caddy already does. In nginx, add this to the site, with the server's own address:
+
+```nginx
+location /runner/ {
+  proxy_pass http://127.0.0.1:7337;
+  proxy_http_version 1.1;
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_set_header Connection "";
+  proxy_read_timeout 60s;
+  client_max_body_size 33m;
+}
+
+location = /runner/live {
+  proxy_pass http://127.0.0.1:7337;
+  proxy_http_version 1.1;
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_set_header Upgrade $http_upgrade;
+  proxy_set_header Connection "upgrade";
+  proxy_read_timeout 60s;
+}
+```
+
+Keep the two `X-Forwarded` lines in both. nginx takes none of the site's own headers into a part that sets any, so without them a visitor could say to be at another address each time, and the server would never count their wrong guesses together.
 
 To see what the link says, run `docker compose --file deploy/runner.yaml logs link`. It never writes the key, a command or a file there.
 
@@ -316,6 +342,7 @@ What the two sides may count on:
 - **It ends with the server.** When the server stops, or dies, the line closes at once on both sides. The environment ends when the link hears from a server that knows nothing of it, or after 60 seconds with none. A machine that disappears without closing its connections is noticed in up to a minute.
 - **A cut takes nothing back.** What had already left may still reach the box, even once another line is open there. So whatever must not act late has to say so itself: each click and key of [the desktop](#the-desktop) carries the number of the turn it belongs to, and the box refuses one of a turn that is over.
 - **It never comes back by itself.** Whoever still wants it asks for another. That goes through the checks again.
+- **Caddy cuts it when its settings change,** as when `new-client` adds a company to the same machine. nginx keeps it. The [desktop](#the-desktop) asks for another with the next picture or act. In the [proof](#the-proof) both proxies took their new settings and had a new line within 0.2 seconds. What a person was doing at that very moment may not be confirmed, and the page then says so and waits.
 - **It is cut with the environment:** when the computer closes, when its time is over, when the runner's key is taken away, and when [someone may no longer use it](#who-may-use-it), which is checked every 5 seconds also with no step under way.
 - **A line that can't be had leaves the environment as it was,** unless the runner is away or the environment is gone.
 
@@ -333,7 +360,7 @@ A link from an earlier version doesn't know the step. Build the images again fro
 
 > No agent uses it yet: only people do, on [the agent's page](#on-the-agents-page).
 >
-> **Starting one gives a desktop to every agent an administrator already let use a computer.** There is no separate choice. On the machine of a server that people use, wait for the test of its live line behind nginx and Caddy ([#1009](https://github.com/hdoria/popos/issues/1009)).
+> **Starting one gives a desktop to every agent an administrator already let use a computer.** There is no separate choice. If the server is behind nginx, [its settings](#connect-it-to-a-server) need the part for `/runner/live` first.
 
 ```sh
 docker build --file docker/runner/Dockerfile --target desk --tag popos-runner-desk .
@@ -440,6 +467,8 @@ RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 ```
 
 `test/runner-desk-docker.test.ts` does it for [the desktop](#the-desktop), in CI on the same two kernels: it opens and saves a document by hand, hands the screen over with a program that refuses to close, looks for anything else its user could run, opens a document with a macro, fills the memory and ends the screen in the middle. Who may see it and take it is in `test/postgres-desks.test.ts`, with the database, and the page in `test/postgres-web-desks-ui.test.ts`, in a browser.
+
+`test/runner-proxies-docker.test.ts` puts the published link behind Caddy, with the site that [`new-client`](new-client.md) writes, and behind nginx, with the settings [above](#connect-it-to-a-server), over `https`. It sees that a [live line](#live-lines) passes each word at once and 8 MB whole, stays open for 75 seconds with nothing to say and beside others that nobody reads, and gives all that came before an end. It sees too that neither lets a visitor say where they are. It also adds a site to Caddy, has both read their settings again, kills both, and has a new line each time. What answers there is a box made for the proof, not the desktop.
 
 ## Where the code is
 

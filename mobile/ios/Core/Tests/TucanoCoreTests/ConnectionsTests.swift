@@ -588,3 +588,43 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         #expect(en.guide("other", callback: back) == nil && en.guide(nil, callback: back) == nil)
     }
 }
+
+@Suite struct ServiceAbilitiesTests {
+    /// A catalog with one service, which has these fields and what every service has.
+    private func only(_ more: String) throws -> ServiceTarget {
+        let service = #"{"id":"x","name":"X","category":"dev","about":"","auth":"oauth","fields":[]\#(more)}"#
+        let c = try ServiceCatalog(Data(#"{"en":{"services":[\#(service)],"categories":[],"guides":{}}}"#.utf8), language: .en)
+        return .service(try #require(c.entry("x")))
+    }
+
+    @Test func areWhatAgentsCanReadAndChangeInTheLanguageOfTheApp() throws {
+        let en = try #require(try catalog().entry("linear")), pt = try #require(try catalog(.pt).entry("linear"))
+        let said = try #require(ServiceTarget.service(en).abilities), dito = try #require(ServiceTarget.service(pt).abilities)
+        #expect(said == ServiceAbilities(reads: "Issues, projects, initiatives, documents and comments", writes: "Create and edit issues, projects, initiatives and comments"))
+        #expect(dito.reads != said.reads && dito.writes != nil && dito.writes != said.writes)
+    }
+
+    @Test func haveNothingToChangeWhereAgentsOnlyRead() throws {
+        for language in [ServiceCatalog.Language.en, .pt] {
+            let context7 = try #require(try catalog(language).entry("context7"))
+            let can = try #require(ServiceTarget.service(context7).abilities)
+            #expect(!can.reads.isEmpty && can.writes == nil)
+        }
+    }
+
+    @Test func areSaidOfEveryServiceOfTheCatalog() throws {
+        #expect(try catalog().services.filter { ServiceTarget.service($0).abilities == nil }.map(\.id) == [])
+    }
+
+    @Test func areNotSaidConnectingAgainNorByTheAddress() throws {
+        let linear = try catalog().entry("linear")
+        #expect(linear?.reads != nil && ServiceTarget.address.abilities == nil)
+        #expect(try ServiceTarget.again(one(), linear).abilities == nil && ServiceTarget.again(one(), nil).abilities == nil)
+    }
+
+    @Test func areNothingForAServiceWithNoListAsInACatalogFromBeforeIt() throws {
+        #expect(try only("").abilities == nil)
+        #expect(try only(#","writes":"Send""#).abilities == nil)
+        #expect(try only(#","reads":"Look""#).abilities == ServiceAbilities(reads: "Look", writes: nil))
+    }
+}
