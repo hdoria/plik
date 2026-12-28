@@ -44,6 +44,23 @@ function hearEsc(e: KeyboardEvent, close: () => void): void {
   }
 }
 
+// For what is over the page as a window is, and isn't one: the search ("Go to"). Wherever the keyboard is, Esc closes it
+// and goes no further. A window that opened over it since is on top, and has its own. Returns what to call as it closes.
+export function takeEsc(close: () => void): () => void {
+  const me = {}
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && openModals.at(-1) === me) {
+      hearEsc(e, close)
+    }
+  }
+  openModals.push(me)
+  window.addEventListener('keydown', onKey, true)
+  return () => {
+    window.removeEventListener('keydown', onKey, true)
+    openModals.splice(openModals.indexOf(me), 1)
+  }
+}
+
 // `className`: a card of another size (the news after an update). `variant: 'form'`: a form
 // that draws its own heading (a routine, a skill). `actions`: buttons beside the close one. `usage`: which
 // window it is, for the usage data (usage.ts), which also hears whether anything in it was used. The windows
