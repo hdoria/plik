@@ -41,7 +41,7 @@ const PASSED_ON: Record<string, string[]> = {
     'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)', 'Store.swift: act(method)',
     'Store.swift: call(message)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: perform(call.method)',
     'Store.swift: request(call.method)', 'Store.swift: request(call.method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
-    'Store.swift: request(method)', 'WikiDesk.swift: request(call)', 'WikiSourceDesk.swift: request(call)',
+    'Store.swift: request(method)', 'Unconfirmed.swift: request(call)', 'WikiDesk.swift: request(call)',
   ],
   Android: [
     'Store.ts: act(method)', 'Store.ts: call(method)', 'Store.ts: call(method)', 'Store.ts: request(method)', 'Store.ts: request(method)',
