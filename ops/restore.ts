@@ -12,6 +12,7 @@ import { loadMigrations, pendingMigrations } from '../src/core/postgres/migratio
 import { checkRegistry, type CheckedRegistry, markOf } from '../src/core/postgres/revocations'
 import { parseAccessList } from '../src/core/postgres/standing'
 import type { Lowered } from '../src/core/postgres/restore'
+import { BrandError, loadServerBrand } from '../src/server/brand'
 import type { ReconcileInput, ReconcileReport } from '../src/server/reconcile'
 import { Age, checkKey, counted, opening, readAll, start, together } from './age'
 import { command, DATABASE_FILE, isBrandFile, type Manifest, MANIFEST_FILE, REGISTRY_FILE } from './backup'
@@ -114,6 +115,9 @@ export function checkExtends(entries: CheckedRegistry['entries'], known: Indexed
 // The same copy fetched into two folders is one, and a whole one stands for a damaged one.
 const oneOfEach = (copies: Copy[]): Copy[] => [...new Map([...copies].sort((a, b) => Number(isGood(a)) - Number(isGood(b))).map((c) => [c.name, c])).values()]
 
+// What comes from the copy, so that nothing in it reaches the terminal as a command to it.
+const printable = (text: string): string => text.replace(/[\p{Cc}\p{Cf}]/gu, '')
+
 const when = (at: number): string => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`
 
 function checkManifest(text: string, copy: GoodCopy, slug: string): Manifest {
@@ -124,6 +128,18 @@ function checkManifest(text: string, copy: GoodCopy, slug: string): Manifest {
   }
   for (const name of Object.keys(m.brand)) if (!isBrandFile(name)) throw new Error(`${copy.dir} has a brand file it should not: ${JSON.stringify(name)}`)
   return m
+}
+
+// The brand as the server will read it, from what is already open: a dry run refuses what the restore would, and
+// neither has written anything yet.
+function checkCopiedBrand(copy: GoodCopy, brand: Manifest['brand']): void {
+  const files = new Map(Object.entries(brand).map(([name, body]) => [name, Buffer.from(body, 'base64')]))
+  try {
+    loadServerBrand({ files, pageDir: join(REPO, 'src', 'renderer', 'public') })
+  } catch (error) {
+    if (!(error instanceof BrandError)) { throw error }
+    throw new Error(`This checkout refuses the brand inside ${copy.dir}, and nothing inside a copy can be corrected. Restore it with a checkout of the version that made it, and correct the installation's brand before you update it. Nothing was restored. The brand's problems: ${printable(error.problems.join('; '))}`, { cause: error })
+  }
 }
 
 // What a restore that did not finish made, and only that: its marker's id is on each volume. The network to the proxy
@@ -206,6 +222,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   if (identity.id !== own.id) throw new Error('installation.env in the copy is of another installation')
   const password = manifest.files['postgres-password'] ?? ''
   if (!/^[0-9a-f]{64}$/.test(password)) throw new Error('postgres-password in the copy is not one that new-client makes')
+  checkCopiedBrand(backup, manifest.brand)
   const unfinished = existsSync(layout.restoring)
   if (!unfinished) {
     const why = await taken(slug, layout, run)
@@ -283,6 +300,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
       chmodSync(path, 0o644)
       for (const dir of [brandDir, dirname(path)]) chmodSync(dir, 0o755)
     }
+    // Its content passed before anything was written. This is whether the server can read it here.
     checkBrand(brandDir, REPO)
     const stagingSettings = join(layout.restoring, 'settings.env')
     const saveSettings = (dir: string, more: Env = {}): void =>
@@ -407,7 +425,7 @@ export function reportText(people: Lowered | undefined, at: { backup: number; re
     )
   }
   lines.push('Never repeated, with or without that list: documents, messages and wiki pages deleted since are back, and a document moved to a narrower folder is in the one it was in. Move or delete them again.')
-  return lines.map((l) => l.replace(/[\p{Cc}\p{Cf}]/gu, '')).join('\n') + '\n'
+  return lines.map(printable).join('\n') + '\n'
 }
 
 function tellNext(slug: string, layout: Layout, say: (line: string) => void): void {
