@@ -108,19 +108,63 @@ function ready(): Promise<void> {
   return new Promise((resolve) => readyWaiters.push(resolve));
 }
 
-function folder(): Directory | null {
+/** The pictures kept, each of them whole. */
+const KEPT = 'agent-drawings';
+/**
+ * Where a picture is written before it goes to KEPT. The versions before kept them here, some cut short under the name
+ * of a finished one. So nothing is read from here, and what is left goes with the first picture asked for.
+ */
+const WRITING = 'avatars';
+let swept = false;
+
+function folder(name: string): Directory {
+  const d = new Directory(Paths.cache, name);
+  if (!d.exists) d.create({ intermediates: true, idempotent: true });
+  return d;
+}
+
+/** Where the picture is kept, or goes. Null: the phone has no place for it. */
+function place(key: string): File | null {
   try {
-    const d = new Directory(Paths.cache, 'avatars');
-    if (!d.exists) d.create({ intermediates: true, idempotent: true });
-    return d;
+    if (!swept) {
+      swept = true;
+      const left = new Directory(Paths.cache, WRITING);
+      if (left.exists) left.delete();
+    }
+  } catch {
+    // left there, and still not read
+  }
+  try {
+    return new File(folder(KEPT), `${key}.png`);
   } catch {
     return null;
   }
 }
 
+/** Keeps the picture, under its name only once it's whole. False: it couldn't, and nothing is left of it. */
+function keep(file: File, base64: string): boolean {
+  let writing: File | null = null;
+  try {
+    writing = new File(folder(WRITING), file.name);
+    // Not `write`, which gives control back before the file has anything, and fails later, with no one listening.
+    writing.writeSync(base64, { encoding: 'base64' });
+    writing.moveSync(file, { overwrite: true });
+    return true;
+  } catch {
+    // The phone copies what it can't move, and a copy can stop halfway too.
+    for (const left of [writing, file]) {
+      try {
+        if (left?.exists) left.delete();
+      } catch {
+        // nothing more to do about it
+      }
+    }
+    return false;
+  }
+}
+
 async function draw(source: string, color: string, key: string): Promise<boolean> {
-  const dir = folder();
-  const file = dir ? new File(dir, `${key}.png`) : null;
+  const file = place(key);
   try {
     if (file?.exists) { images.set(key, file.uri); changed(); return true; }
   } catch {
@@ -148,12 +192,8 @@ async function draw(source: string, color: string, key: string): Promise<boolean
     w.injectJavaScript(js);
   });
   if (url == null || !url.startsWith('data:image/png')) return false;
-  try {
-    file?.write(url.slice(url.indexOf(',') + 1), { encoding: 'base64' });
-  } catch {
-    // kept in memory only
-  }
-  images.set(key, file?.exists ? file.uri : url);
+  // Not kept, it shows from memory, and gets drawn again when the app opens.
+  images.set(key, file !== null && keep(file, url.slice(url.indexOf(',') + 1)) ? file.uri : url);
   changed();
   return true;
 }
