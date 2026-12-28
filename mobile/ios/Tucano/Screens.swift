@@ -151,12 +151,13 @@ struct ChatsScreen: View {
         let author = last.flatMap { store.agent($0.author.agentId) }
         let work = store.working.first { $0.conversationId == c.id }
         let busy = work != nil
+        let agent = c.isChannel ? nil : store.agent(c.name)
         return HStack(spacing: 14) {
             face(c, busy)
             VStack(alignment: .leading, spacing: 2) {
-                SideOrStack(alignment: .firstTextBaseline, spacing: 8, stacked: 2) {
+                SideOrStack(alignment: .firstTextBaseline, spacing: 8, stacked: 2, from: agent?.shownInTest == true ? .xLarge : .accessibility1) {
                     Text(c.isChannel ? "# \(c.name)" : store.title(of: c)).textStyle(.message, .bold).foregroundStyle(Theme.text).lines(1)
-                    if !c.isChannel, let a = store.agent(c.name) { TestBadge(agent: a) }
+                    if let agent { TestBadge(agent: agent) }
                     SideOnly { Spacer(minLength: 0) }
                     if store.chatPins.contains(c.id) {
                         Image(systemName: "pin.fill").font(.caption).foregroundStyle(Theme.text2)
@@ -255,7 +256,11 @@ struct TeamScreen: View {
     @State private var meeting = false // the Tuca making a new agent with you
     @State private var inviting = false
     @Namespace private var segment
-    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 12), count: chosen.isAccessibilitySize ? 1 : 2) }
+    /// Two, or one when larger text leaves no room in half the width for a word of ten letters and the card's margins.
+    private var columns: [GridItem] {
+        if chosen > .large, !chosen.isAccessibilitySize { return [GridItem(.adaptive(minimum: TextStyle.card.points(at: chosen) * 6 + 32), spacing: 12)] }
+        return Array(repeating: GridItem(.flexible(), spacing: 12), count: chosen.isAccessibilitySize ? 1 : 2)
+    }
     @Environment(\.dynamicTypeSize) private var chosen
 
     var body: some View {
@@ -363,9 +368,9 @@ struct TeamScreen: View {
         let presence = store.presence(of: a.id)
         let working = presence.isWorking
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top) {
+            SideOrStack(alignment: .top, stacked: 10, from: .xLarge) {
                 AgentFace(agent: a, size: 64, working: working)
-                Spacer(minLength: 0)
+                SideOnly { Spacer(minLength: 0) }
                 TestBadge(agent: a)
             }
             Text(a.name).titleStyle(.card).foregroundStyle(Theme.text).lines(1, shrink: 0.8).padding(.top, 14)

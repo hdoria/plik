@@ -139,17 +139,18 @@ extension View {
 }
 
 /// Side by side with the normal sizes of text, and one under the other with the accessibility ones, where a line has
-/// no room for both.
+/// no room for both, or already `from` a smaller size where the place is narrow.
 struct SideOrStack<Content: View>: View {
     var alignment: VerticalAlignment = .center
     var spacing: CGFloat?
     var stacked: CGFloat = 4 // between them, one under the other
     var margin: CGFloat = 0 // over and under them, with larger text: a row's height no longer gives it
+    var from = DynamicTypeSize.accessibility1
     @ViewBuilder var content: Content
     @Environment(\.dynamicTypeSize) private var chosen
 
     var body: some View {
-        let stacks = chosen.isAccessibilitySize
+        let stacks = chosen >= from
         let layout = stacks
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: stacked))
             : AnyLayout(HStackLayout(alignment: alignment, spacing: spacing))
@@ -158,16 +159,27 @@ struct SideOrStack<Content: View>: View {
             .frame(maxWidth: stacks ? .infinity : nil, alignment: .leading)
             // Inside a button or a link, a text that wraps goes to the middle on its own.
             .transformEnvironment(\.multilineTextAlignment) { if chosen > .large { $0 = .leading } }
+            .environment(\.stacked, stacks)
+    }
+}
+
+/// Whether the `SideOrStack` around it has one thing under the other.
+private struct StackedKey: EnvironmentKey { static let defaultValue = false }
+
+private extension EnvironmentValues {
+    var stacked: Bool {
+        get { self[StackedKey.self] }
+        set { self[StackedKey.self] = newValue }
     }
 }
 
 /// What only makes sense side by side: the space or the line between two texts in a `SideOrStack`.
 struct SideOnly<Content: View>: View {
     @ViewBuilder var content: Content
-    @Environment(\.dynamicTypeSize) private var chosen
+    @Environment(\.stacked) private var stacked
 
     var body: some View {
-        if !chosen.isAccessibilitySize { content }
+        if !stacked { content }
     }
 }
 
