@@ -153,6 +153,13 @@ describe('whose a file is when the place is slow to tell', () => {
     expect(toldLate(ranStep('bash', 'npm run codegen', 99_900, stopped))).toStrictEqual(FILE)
     expect(toldLate(ranStep('write_file', 'src/b.txt', 99_900, stopped))).toStrictEqual(FILE)
     expect(toldLate(ranStep('bash', 'cat src/b.txt', 99_900, stopped))).toStrictEqual([])
+    // Cut off long before, with its reply, it isn't still at it: whoever came next has what it wrote.
+    const cut = ranStep('bash', 'npx vitest run src/b.txt', 50_000, stopped)
+    const make = ranStep('bash', 'make', 99_900)
+    expect(toldLate(make, [cut])).toStrictEqual(FILE)
+    expect(toldLate(make, [{ run: { ...cut.run!, endedAt: 60_000 } }])).toStrictEqual(FILE)
+    expect(toldLate(make, [{ run: { ...cut.run!, endedAt: 99_000 } }])).toStrictEqual([])
+    expect(toldLate(make, [{ run: { ...cut.run!, status: 'working' } }])).toStrictEqual([])
   })
 
   it('a file tool is no command, and of a command kept cut short nobody knows the rest', () => {

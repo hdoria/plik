@@ -278,7 +278,13 @@ export interface Told {
   at: ReadonlyMap<string, number>
 }
 export function touchedBy(m: Worked, read: Read, now: number, asked = now, others: readonly Worked[] = [], told: readonly Told[] = []): string[] {
-  const endOf = (s: Ran): number => (s.status === 'running' || s.ms === undefined ? now : s.at + s.ms)
+  // One cut off halfway keeps no time of its own: it was over when its reply was.
+  const endOf = (s: Ran, w: Worked): number => {
+    if (s.status === 'running' || (s.ms === undefined && w.run?.status === 'working')) {
+      return now
+    }
+    return s.ms === undefined ? (w.run?.endedAt ?? s.at) : s.at + s.ms
+  }
   const teller = (w: Worked): { names: (f: FileChange) => boolean; during: (f: FileChange) => Ran[]; took: (f: FileChange) => boolean } => {
     const ran = ranIn(w)
     const wrote = ran.filter(mayWrite)
@@ -291,7 +297,7 @@ export function touchedBy(m: Worked, read: Read, now: number, asked = now, other
         wrote.filter((s) =>
           (read.ages?.[f.path] ?? []).some((age) => {
             const [from, to] = [asked - age * 1000 - SLACK_MS, now - age * 1000 + SLACK_MS]
-            return to >= s.at && from <= endOf(s)
+            return to >= s.at && from <= endOf(s, w)
           })
         )
     }
@@ -306,7 +312,7 @@ export function touchedBy(m: Worked, read: Read, now: number, asked = now, other
     }
     const then = me.during(f)
     // Theirs, when they were at it at the same time: a test run while its file was being written names it too.
-    const atOnce = (s: Ran, w: Worked): boolean => ranIn(w).some((o) => mayWrite(o) && textOf(o).includes(name) && o.at <= endOf(s) && s.at <= endOf(o))
+    const atOnce = (s: Ran, w: Worked): boolean => ranIn(w).some((o) => mayWrite(o) && textOf(o).includes(name) && o.at <= endOf(s, m) && s.at <= endOf(o, w))
     return (
       then.length > 0 &&
       (me.names(f) || !rest.some((o) => o.during(f).length > 0 && o.names(f))) &&
