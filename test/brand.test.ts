@@ -324,6 +324,39 @@ describe('a server with BRAND_DIR', () => {
     expect(() => loadServerBrand({ brandDir: 'relative/brand', pageDir: pageDir() })).toThrow(BrandError)
   })
 
+  it('reads files in memory as it reads the folder, and refuses them in the same words', () => {
+    const read = (o: { brandDir: string } | { files: Map<string, Buffer> }): unknown => {
+      try {
+        return loadServerBrand({ ...o, pageDir: page })
+      } catch (error) {
+        if (error instanceof BrandError) { return error.problems }
+        throw error
+      }
+    }
+    const page = pageDir()
+    const icon = { name: 'Acme', icon: 'art/icon.png' }
+    const terms = { name: 'Acme', legal: { terms: 'legal/terms.md' } }
+    const brands: [unknown, Record<string, Buffer | string>][] = [
+      [ACME, { 'art/icon.png': png(256), 'legal/terms.md': 'Terms', 'legal/privacy.md': 'Privacy' }],
+      [ACME, {}],
+      ['{not json', {}],
+      [{ name: 'Acme', support: { email: 'x'.repeat(16 * 1024) } }, {}],
+      [{ name: 'Ac\u3164me' }, {}],
+      [icon, { 'art/icon.png': png(100) }],
+      [icon, { 'art/icon.png': Buffer.alloc(256 * 1024 + 1) }],
+      [terms, { 'legal/terms.md': 'x'.repeat(64 * 1024) }],
+      [terms, { 'legal/terms.md': 'x'.repeat(64 * 1024 + 1) }],
+      [terms, { 'legal/terms.md': '' }]
+    ]
+    const told = brands.map(([brand, files]) => {
+      const inMemory = { 'brand.json': typeof brand === 'string' ? brand : JSON.stringify(brand), ...files }
+      const fromMemory = read({ files: new Map(Object.entries(inMemory).map(([name, body]) => [name, Buffer.from(body)])) })
+      expect(fromMemory).toStrictEqual(read({ brandDir: brandDir(brand, files) }))
+      return Array.isArray(fromMemory) ? fromMemory.length : 'taken'
+    })
+    expect(told).toStrictEqual(['taken', 3, 1, 1, 1, 1, 1, 'taken', 1, 'taken'])
+  })
+
   it('says which hidden character stops the server, since the name looks right', () => {
     const refused = brandDir({ name: 'Acme\u3164', shortName: 'Ac\u034Fme' })
     const typedAgain = brandDir({ name: 'Acme', shortName: 'Acme' })

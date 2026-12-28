@@ -101,29 +101,52 @@ function brandFile(root: string, rel: string, max: number, field: string, proble
   return readFileSync(path)
 }
 
+// Reads a file of the brand by its path there, or says in `problems` why not.
+type BrandReader = (rel: string, max: number, field: string, problems: string[]) => Buffer | undefined
+
+function folderReader(dir: string): BrandReader {
+  if (!isAbsolute(dir)) { throw new BrandError(['BRAND_DIR must be an absolute path']) }
+  let root: string
+  try {
+    root = realpathSync(dir)
+    if (!statSync(root).isDirectory()) { throw new Error() }
+  } catch {
+    throw new BrandError(['BRAND_DIR is not a folder'])
+  }
+  return (rel, max, field, problems) => brandFile(root, rel, max, field, problems)
+}
+
+// The same files, already read. It refuses what brandFile would, in the same words.
+const memoryReader = (files: ReadonlyMap<string, Buffer>): BrandReader => (rel, max, field, problems) => {
+  const body = files.get(rel)
+  const fits = body !== undefined && body.length <= max
+  if (!fits) { problems.push(`${field}: ${rel} ${body ? `is over ${max / 1024} KB` : 'is not in BRAND_DIR'}`) }
+  return fits ? body : undefined
+}
+
+function readerOf(o: { brandDir?: string | undefined; files?: ReadonlyMap<string, Buffer> }): BrandReader | undefined {
+  if (o.files) { return memoryReader(o.files) }
+  return o.brandDir ? folderReader(o.brandDir) : undefined
+}
+
 const iconOf = (body: Buffer, size: number): Icon => ({ body, size, etag: createHash('sha256').update(body).digest('base64url').slice(0, 16) })
 
 // The brand of this server: the product's alone without BRAND_DIR, else the company's fields over it.
+// `files` are a brand's files by their path in its folder, for one that isn't on the disk: the one in a copy, which
+// ops/restore.ts checks before it writes anything.
 // Throws BrandError with every problem found.
-export function loadServerBrand(o: { brandDir?: string | undefined; product?: ProductManifest; pageDir: string }): ServerBrand {
+export function loadServerBrand(o: { brandDir?: string | undefined; files?: ReadonlyMap<string, Buffer>; product?: ProductManifest; pageDir: string }): ServerBrand {
   const product = o.product ?? PRODUCT
   // The product's icon, where the web build serves it.
   const productIconFile = join(o.pageDir, publicIconName(product.icons.web))
   const productIconBody = existsSync(productIconFile) ? readFileSync(productIconFile) : undefined
   const productSide = productIconBody ? pngSideOrNone(productIconBody) : undefined
   const productIcon = productIconBody && productSide ? iconOf(productIconBody, productSide) : undefined
-  if (!o.brandDir) return assemble(defaultBrand(product), productIcon, new Map())
+  const read = readerOf(o)
+  if (!read) { return assemble(defaultBrand(product), productIcon, new Map()) }
 
   const problems: string[] = []
-  if (!isAbsolute(o.brandDir)) throw new BrandError(['BRAND_DIR must be an absolute path'])
-  let root: string
-  try {
-    root = realpathSync(o.brandDir)
-    if (!statSync(root).isDirectory()) throw new Error()
-  } catch {
-    throw new BrandError(['BRAND_DIR is not a folder'])
-  }
-  const json = brandFile(root, 'brand.json', MAX_BRAND_JSON, 'brand.json', problems)
+  const json = read('brand.json', MAX_BRAND_JSON, 'brand.json', problems)
   if (!json) throw new BrandError(problems)
   let raw: unknown
   try {
@@ -137,7 +160,7 @@ export function loadServerBrand(o: { brandDir?: string | undefined; product?: Pr
 
   let icon = productIcon
   if (file.icon) {
-    const body = brandFile(root, file.icon, MAX_ICON, 'icon', problems)
+    const body = read(file.icon, MAX_ICON, 'icon', problems)
     const side = body ? pngSide(body) : undefined
     if (typeof side === 'string') problems.push(`icon: ${file.icon} ${side}`)
     else if (body && side) icon = iconOf(body, side)
@@ -146,7 +169,7 @@ export function loadServerBrand(o: { brandDir?: string | undefined; product?: Pr
   for (const doc of LEGAL_DOCS) {
     const rel = file.legal?.[doc]
     if (!rel) continue
-    const body = brandFile(root, rel, MAX_LEGAL, `legal.${doc}`, problems)
+    const body = read(rel, MAX_LEGAL, `legal.${doc}`, problems)
     if (!body) continue
     try {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(body)
