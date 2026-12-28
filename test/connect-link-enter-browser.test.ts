@@ -1,6 +1,7 @@
-// The keys on the link of a server, on the app's own page (src/main/connect-page.ts), in a browser, under its own policy
-// and against a stand-in for its bridge. The app answers a link with a question outside the page, "Connect" already
-// chosen, so an Enter still down as it opens would answer it: the page sends the link only as the key is let go.
+// The keys on the link of a server and on the button that forgets one, on the app's own page (src/main/connect-page.ts),
+// in a browser, under its own policy and against a stand-in for its bridge. The app answers each with a question outside
+// the page, "Connect" or "Cancel" already chosen, so an Enter still down as it opens would answer it: the page asks only
+// as the key is let go.
 import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
@@ -13,6 +14,10 @@ import { inLang } from "../src/shared/lang";
 interface Paired {
   // The person closes the question: only then the page may send again.
   answer: () => void;
+  // The app says that something changed, and the page draws its servers again.
+  changed: () => void;
+  // The servers it asked to forget.
+  forgotten: string[];
   links: string[];
   refusals: number;
 }
@@ -44,6 +49,10 @@ const bridge = (): void => {
     answer: () => {
       throw new Error("No question is open");
     },
+    changed: () => {
+      throw new Error("The page doesn't listen");
+    },
+    forgotten: [],
     links: [],
     refusals: 0,
   };
@@ -59,8 +68,16 @@ const bridge = (): void => {
     paired,
     tucanoConnect: {
       door: () => ({ fields: [], links: [], text: "", title: "Sign in" }),
-      list: () => [],
-      onChanged: () => true,
+      forget: (id: string) => {
+        paired.forgotten.push(id);
+      },
+      list: () => [
+        { id: "ana", name: "ana.example" },
+        { id: "team", name: "team.example" },
+      ],
+      onChanged: (draw: () => void) => {
+        paired.changed = draw;
+      },
       onUpdate: () => true,
       pair: async (link: string) => {
         paired.links.push(link);
@@ -271,6 +288,82 @@ describe.skipIf(!browser)("the link of a server, by the keyboard", () => {
       expect(kept).toBeTruthy();
       await keys(page, "-Enter");
       await expect(sent(page)).resolves.toStrictEqual([]);
+    });
+  });
+});
+
+const FORGET = "#servers li:last-child button:last-child";
+const forgotten = async (page: Page): Promise<string[]> =>
+  await page.evaluate(() => window.paired.forgotten);
+// The servers are drawn again, as when another one is forgotten: every button there is another one.
+const redraw = async (page: Page): Promise<void> => {
+  const earlier = await page.locator(FORGET).elementHandle();
+  await page.evaluate(() => {
+    window.paired.changed();
+  });
+  await page.waitForFunction(
+    (one) => one !== null && !one.isConnected,
+    earlier
+  );
+};
+
+describe.skipIf(!browser)("forgetting a server, by the keyboard", () => {
+  it("is asked once for an Enter held down, and only as it is let go", async () => {
+    await visit(async ({ page }) => {
+      await page.locator(FORGET).focus();
+      await keys(page, "+Enter +Enter +Enter");
+      await expect(forgotten(page)).resolves.toStrictEqual([]);
+      await keys(page, "-Enter");
+      await expect(forgotten(page)).resolves.toStrictEqual(["team"]);
+    });
+  });
+
+  it("is asked once for a short Enter, for Space and for a click", async () => {
+    await visit(async ({ page }) => {
+      const button = page.locator(FORGET);
+      await button.press("Enter");
+      await expect(forgotten(page)).resolves.toHaveLength(1);
+      await button.press("Space");
+      await expect(forgotten(page)).resolves.toHaveLength(2);
+      await button.click();
+      await expect(forgotten(page)).resolves.toStrictEqual([
+        "team",
+        "team",
+        "team",
+      ]);
+    });
+  });
+
+  it("is not asked again by the Enter that answered the question", async () => {
+    await visit(async ({ page }) => {
+      await page.locator(FORGET).press("Enter");
+      // It went down on the question, which closed: what comes to the page is that it goes on, and its end.
+      await page.evaluate(() => {
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            bubbles: true,
+            cancelable: true,
+            key: "Enter",
+            repeat: true,
+          })
+        );
+      });
+      await keys(page, "-Enter");
+      await expect(forgotten(page)).resolves.toStrictEqual(["team"]);
+    });
+  });
+
+  it("is not asked for an Enter held down while the servers are drawn again, and is by the next one", async () => {
+    await visit(async ({ page }) => {
+      await page.locator(FORGET).focus();
+      await keys(page, "+Enter");
+      await redraw(page);
+      await keys(page, "+Enter");
+      await page.locator(FORGET).focus();
+      await keys(page, "+Enter -Enter");
+      await expect(forgotten(page)).resolves.toStrictEqual([]);
+      await page.locator(FORGET).press("Enter");
+      await expect(forgotten(page)).resolves.toStrictEqual(["team"]);
     });
   });
 });

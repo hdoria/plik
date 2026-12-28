@@ -517,20 +517,40 @@ export function takenAway(command: string): string[] {
   return [...new Set(out)]
 }
 
-// A command that only looks: every one in it reads or prints, and nothing is sent to a file.
-const LOOKS_ONLY = new Set(['cat', 'sed', 'grep', 'egrep', 'rg', 'head', 'tail', 'ls', 'wc', 'find', 'cd', 'echo', 'printf', 'nl', 'awk', 'sort', 'uniq', 'cut', 'tr', 'jq', 'pwd', 'test', '[', 'which', 'file', 'stat', 'tree', 'diff', 'true', 'less', 'column', 'xargs', 'set', 'date', 'basename', 'dirname'])
+// What only reads or prints.
+const LOOKS_ONLY = new Set(['cat', 'sed', 'grep', 'egrep', 'rg', 'head', 'tail', 'ls', 'wc', 'find', 'cd', 'echo', 'printf', 'nl', 'awk', 'sort', 'uniq', 'cut', 'tr', 'jq', 'pwd', 'test', '[', 'which', 'file', 'stat', 'tree', 'diff', 'true', 'less', 'column', 'xargs', 'set', 'date', 'basename', 'dirname', 'read', '[[', ':', 'exit', 'break', 'continue'])
 const GIT_LOOKS = new Set(['show', 'log', 'diff', 'status', 'grep', 'blame', 'branch', 'ls-files', 'rev-parse', 'merge-base', 'worktree', 'remote', 'fetch'])
+// What a loop or a condition runs comes right after one of these: `do sed -i …` changes files.
+const BEFORE_COMMAND = new Set(['while', 'until', 'do', 'if', 'then', 'else', 'elif', '!'])
+const looks = (words: string[]): boolean => {
+  const w = words.slice(Math.max(0, words.findIndex((x) => !/^[A-Za-z_]\w*=/.test(x))))
+  const head = w[0] ?? ''
+  if (/^[A-Za-z_]\w*=/.test(head) || /^(for|done|fi|in)$/.test(head)) return true
+  if (BEFORE_COMMAND.has(head)) {
+    return w.length === 1 || looks(w.slice(1))
+  }
+  if (head === 'command') {
+    return w[1] === '-v' || looks(w.slice(1))
+  }
+  if (head === 'git') return GIT_LOOKS.has(gitSub(w.slice(1)).sub) && !w.some((x) => x.startsWith('--output'))
+  if (head === 'sed') return !w.some((x) => /^-[a-zA-Z]*i/.test(x) || x.startsWith('--in-place'))
+  if (head === 'find') return !w.some((x) => /^-(?:delete|exec|ok|fprint|fls)/u.test(x))
+  if (head === 'sort') {
+    return !w.some((x) => /^-[a-zA-Z]*o/u.test(x) || x.startsWith('--output'))
+  }
+  if (head === 'awk') {
+    return !w.some((x) => x.startsWith('-i'))
+  }
+  if (head === 'xargs') {
+    // It runs what follows its own options.
+    const command = w.slice(1).findIndex((x) => !x.startsWith('-') && !/^\d+$/.test(x))
+    return command === -1 || looks(w.slice(command + 1))
+  }
+  return LOOKS_ONLY.has(head)
+}
+// A command that only looks: every one in it reads or prints, and nothing is sent to a file.
 export function onlyLooks(command: string): boolean {
   if (/(^|[^=\-<&0-9])[12]?>>?\s*(?!&|\/dev\/null)[^\s=]/.test(command)) return false
   const all = simpleCommands(command.replace(/\d?>&\d/g, ' '))
-  return all.length > 0 && all.every((words) => {
-    const w = words.slice(Math.max(0, words.findIndex((x) => !/^[A-Za-z_]\w*=/.test(x))))
-    const head = w[0] ?? ''
-    if (/^[A-Za-z_]\w*=/.test(head) || /^(for|while|do|done|if|then|else|elif|fi|in|!)$/.test(head)) return true
-    if (head === 'git') return GIT_LOOKS.has(gitSub(w.slice(1)).sub)
-    if (head === 'sed') return !w.some((x) => /^-[a-zA-Z]*i/.test(x) || x === '--in-place')
-    if (head === 'find') return !w.some((x) => x === '-delete' || x.startsWith('-exec'))
-    if (head === 'xargs') return LOOKS_ONLY.has(w.slice(1).find((x) => !x.startsWith('-') && !/^\d+$/.test(x)) ?? 'echo')
-    return LOOKS_ONLY.has(head)
-  })
+  return all.length > 0 && all.every(looks)
 }
