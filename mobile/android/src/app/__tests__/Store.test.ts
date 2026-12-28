@@ -31,6 +31,7 @@ const { erased, line, Refused, Timeout } = vi.hoisted(() => ({
   },
   Timeout: class {},
 }))
+vi.mock('expo-crypto', () => import('./phone'))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...with_: unknown[]) => [x, ...with_].join('|'), L10n: { isEnglish: false } }))
 vi.mock('../Notifications', () => ({ Notifications: { liveServer: null, token: async () => null, watchToken: () => () => {}, leave: async () => {} } }))
@@ -1573,10 +1574,10 @@ describe('what goes up', () => {
     await store.runWikiReview()
     await store.dismissFinding('f1')
     expect(sent()).toEqual([
-      ['wikiAddNote', { text: 'Closed on Mondays' }],
-      ['wikiAddNote', { text: 'Closed on Mondays', title: 'Hours' }],
-      ['wikiAddLink', { url: 'https://example.com' }],
-      ['wikiAddFile', { name: 'a.txt', data: 'AA' }],
+      ['wikiAddNote', { text: 'Closed on Mondays', clientId: expect.any(String) }],
+      ['wikiAddNote', { text: 'Closed on Mondays', title: 'Hours', clientId: expect.any(String) }],
+      ['wikiAddLink', { url: 'https://example.com', clientId: expect.any(String) }],
+      ['wikiAddFile', { name: 'a.txt', data: 'AA', clientId: expect.any(String) }],
       ['wikiIngestAgain', { id: 's1' }],
       ['wikiRemove', { title: 'Prices', expectedHash: 'h1' }],
       ['wikiRestore', { id: 3, expectedHash: 'h2' }],

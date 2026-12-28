@@ -16,6 +16,7 @@ const { call, Refused } = vi.hoisted(() => ({
 }))
 /** What leaves a change in doubt: its answer never came, or the server failed on the way. */
 const DOUBTS = [['whose answer was lost', () => new Error('the line fell')], ['the server failed on', () => new Refused('Try again.', 'failed')]] as const
+vi.mock('expo-crypto', () => import('../../app/__tests__/phone'))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
 vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null, leave() {} } }))

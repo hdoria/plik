@@ -1,5 +1,6 @@
 import { Offline, eraseOffline, type MediaDraft, type PendingSend } from './Offline'
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { delay } from '../core/L'
 import { Link } from '../core/Link'
@@ -63,6 +64,7 @@ import { ChannelSummary, OpenSummary } from '../core/Summaries'
 import { type ThreadStanding, threadForReply, ThreadRoots } from '../core/ThreadRoots'
 import { Turns } from '../core/Turns'
 import { WikiDesk } from '../core/WikiDesk'
+import { WikiSourceDesk } from '../core/WikiSourceDesk'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
 import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
@@ -270,6 +272,7 @@ export class Store {
       this.artifacts = []
       this.s.revision++
       this.replyBook.left()
+      this.wikiSourceDesk.left()
       this.toldWell = new Told()
       this.toldBadly = new Told()
       this.ownWords.clear()
@@ -1856,9 +1859,10 @@ export class Store {
   // the wiki's pages, what it is made from and its review
   readonly wikiDesk = new WikiDesk(this)
   async saveWikiSchema(text: string): Promise<void> { await this.request('wikiSaveSchema', { text }) }
-  async addWikiNote(text: string, title: string): Promise<void> { await this.request('wikiAddNote', { text, ...(title.length > 0 && { title }) }) }
-  async addWikiLink(url: string): Promise<void> { await this.request('wikiAddLink', { url }) }
-  async addWikiFile(name: string, data: string): Promise<void> { await this.request('wikiAddFile', { name, data }) }
+  private readonly wikiSourceDesk = new WikiSourceDesk(this, (text) => digestStringAsync(CryptoDigestAlgorithm.SHA256, text))
+  addWikiNote(text: string, title: string): Promise<void> { return this.wikiSourceDesk.note(text, title) }
+  addWikiLink(url: string): Promise<void> { return this.wikiSourceDesk.link(url) }
+  addWikiFile(name: string, data: string): Promise<void> { return this.wikiSourceDesk.file(name, data) }
   ingestAgain(source: string): Promise<void> { return this.act('wikiIngestAgain', { id: source }, t('Não consegui.')) }
   runWikiReview(): Promise<void> { return this.act('wikiRunReview', {}, t('Não consegui começar a revisão.')) }
   dismissFinding(id: string): Promise<void> { return this.act('wikiDismissFinding', { id }, t('Não consegui.')) }

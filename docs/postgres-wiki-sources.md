@@ -31,7 +31,7 @@ A inclusão só termina quando há texto para ler. A fonte fica com `status: 'do
 - Um link já guardado não abre o site de novo, e um PDF, Word ou Excel já guardado não é lido de novo. A resposta é a fonte guardada, mesmo que o site tenha saído do ar ou da lista de destinos permitidos. Se o primeiro pedido ainda está lendo a página, o segundo ouve que a leitura de links está ocupada, e a tentativa seguinte recebe a fonte.
 - Sem `clientId`, cada pedido cria uma fonte. O núcleo SQLite não usa o campo.
 
-A página e os apps repetem o identificador quando a pessoa manda o mesmo conteúdo de novo, na mesma tela, sem que o anterior tenha sido confirmado. Depois de confirmado, guardar o mesmo conteúdo cria outra fonte. `wikiKeepMessage` ainda não tem identificador: repetido, cria outra nota.
+A página e os apps repetem o identificador quando a pessoa manda o mesmo conteúdo de novo sem que o anterior tenha sido confirmado. A página o lembra enquanto a wiki está aberta, e o app até fechar ou a pessoa sair da conta. Depois de confirmado, guardar o mesmo conteúdo cria outra fonte. `wikiKeepMessage` ainda não tem identificador: repetido, cria outra nota.
 
 ## Links públicos
 

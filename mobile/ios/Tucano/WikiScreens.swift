@@ -179,7 +179,7 @@ struct WikiAddMenu<Label: View>: View {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 guard let data = try? Data(contentsOf: url) else { return }
                 do {
-                    try await store.request(.wikiAddFile(url.lastPathComponent, data))
+                    try await store.wikiSourceDesk.add(.wikiAddFile(url.lastPathComponent, data))
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                 } catch { store.problem = error.localizedDescription }
             }
