@@ -1561,6 +1561,7 @@ export class AgentReplies implements ChatAgents {
     }
     const only = readFrom(state.uses)
     const served = await this.options.services?.serve(asked, {
+      thread: row.thread_id,
       permit: async (c) => await this.permitted(c, row, call, state),
       signal: AbortSignal.any([signal, AbortSignal.timeout(left)]),
       ...(state.asking?.may === 'waits' ? { reads: true } : {}),
@@ -2315,7 +2316,14 @@ export class AgentReplies implements ChatAgents {
       return
     }
     if (!written) await this.end(row, 'refused', 'revoked', now)
-    else this.tell(row.requested_by, row.conversation_id)
+    else {
+      this.rememberPages(status, carries.uses)
+      this.tell(row.requested_by, row.conversation_id)
+    }
+  }
+
+  private rememberPages(status: 'done' | 'failed', uses: ServiceUse[] | undefined): void {
+    if (status === 'done' && uses) this.options.services?.pages.published(uses)
   }
 
   // Ends a reply that is still running, without a message. Whatever ended it, when the agent the AI chose went meanwhile
