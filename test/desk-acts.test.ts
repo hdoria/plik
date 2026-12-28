@@ -39,6 +39,7 @@ const key = (
 const types = (text: string): Act => ({ do: "type", text });
 const move = (x: number): Act => ({ do: "move", x, y: 0 });
 const click = (x: number): Act => ({ button: "left", do: "press", x, y: 0 });
+const letGo = (x: number): Act => ({ button: "left", do: "release", x, y: 0 });
 const boxHears = (act: unknown): Act | undefined =>
   askingOf(typeof act === "object" ? { ...act, turn: 1 } : act)?.act;
 const wheel = (down: number): Act => ({ do: "scroll", down, x: 0, y: 0 });
@@ -235,6 +236,55 @@ describe("the hands on an agent's desktop", () => {
     expect(said.at(-1)).toStrictEqual(AT_REST);
     hands.do(types("again"));
     expect(sent.at(-1)).toStrictEqual([types("again")]);
+  });
+
+  it("let go of a button that waited behind a press nobody confirmed", async () => {
+    const { answered, failed, hands, sent } = handsOver();
+    hands.do(click(0.1));
+    hands.do(move(0.2), letGo(0.3), types("a password"));
+    await failed(0);
+    expect(sent).toHaveLength(1);
+
+    hands.resume();
+    hands.do(types("again"));
+    expect(sent.slice(1)).toStrictEqual([[letGo(0.3)]]);
+    // And if that isn't confirmed either, it stops there once more.
+    await failed(1);
+    expect(sent).toHaveLength(2);
+    hands.resume();
+    expect(sent.slice(2)).toStrictEqual([[letGo(0.3)]]);
+    await answered(2);
+    // It is surely up by now.
+    hands.do(types("and again"));
+    await failed(3);
+    hands.do(letGo(0.4));
+    hands.resume();
+    expect(sent).toHaveLength(4);
+  });
+
+  it("let go of a button that came up while they were stopped", async () => {
+    const { answered, failed, hands, sent } = handsOver();
+    hands.do(click(0.1));
+    await answered(0);
+    hands.do(wheel(1));
+    await failed(1);
+    hands.do(letGo(0.3));
+    // What is done over a screen that is stopped does nothing there.
+    hands.do(click(0.6), letGo(0.6));
+    hands.resume();
+    expect(sent.slice(2)).toStrictEqual([[letGo(0.3)]]);
+  });
+
+  it("let go of a button when the rest of a text is given up", async () => {
+    const { answered, hands, sent } = handsOver();
+    const text = typeActs("a".repeat(ACT_LIMITS.text * 3));
+    hands.do(click(0.1), ...text, letGo(0.3), click(0.6), letGo(0.6));
+    await answered(0);
+    hands.drop();
+    await answered(1);
+    expect(sent.slice(2)).toStrictEqual([[letGo(0.3)]]);
+    await answered(2);
+    expect(sent).toHaveLength(3);
   });
 
   it("go on after a pointer that only moved", async () => {
