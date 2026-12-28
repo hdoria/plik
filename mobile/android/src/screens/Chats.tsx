@@ -290,7 +290,8 @@ function ChatFace({ store, c, busy }: { store: Store; c: Conversation; busy: boo
   const agent = store.agent(c.name);
   if (agent != null) return <AgentFace agent={agent} size={52} working={busy} />;
   const person = store.person(c.name);
-  if (person != null) return <PersonFace person={person} size={52} />;
+  // The title is the agent's name, and of a person only "Conversa".
+  if (person != null) return <PersonFace person={person} size={52} alone />;
   return <AgentFace agent={null} size={52} />;
 }
 

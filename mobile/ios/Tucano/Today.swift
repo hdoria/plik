@@ -499,7 +499,7 @@ struct RoutineLine: View {
     @Environment(Store.self) private var store
     var body: some View {
         HStack(spacing: 12) {
-            AgentFace(agent: store.agent(routine.agentId), size: 32)
+            AgentFace(agent: store.agent(routine.agentId), size: 32, alone: true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(routine.name).font(.subheadline.weight(.semibold)).lines(1)
                 Text(routine.nextAt.map { When.ahead($0) } ?? (routine.trigger != nil ? String(localized: "quando acontecer") : String(localized: "desligada"))).font(.caption).foregroundStyle(Theme.text3)

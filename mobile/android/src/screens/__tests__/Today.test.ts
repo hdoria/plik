@@ -4,7 +4,7 @@ import { Question, WaitingDocument, type JSON as Json } from '../../core/Models'
 import { AgentReply } from '../../core/Replies'
 import { followsFinger } from '../../ui/Standing'
 import * as Haptics from 'expo-haptics'
-import { AskBar, InboxScreen, NeedsYou } from '../Today'
+import { AskBar, InboxScreen, NeedsYou, TeamLine } from '../Today'
 import { SameSend } from '../../core/SameSend'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
@@ -240,6 +240,21 @@ describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, a secon
     now += 100
     await tap(place, 'Aprovar')
     expect(sent).toEqual(['first'])
+  })
+})
+
+// The line is one button, and a screen reader says its sentence in place of what is in it: a face it doesn't name says who it is.
+describe('the team in Today', () => {
+  test.each([
+    ['nobody works', [], ['Caio', 'Lia', 'Téo']],
+    ['one works, and is named', ['Lia'], ['Caio', 'Téo']],
+    ['three work, and only two are named', ['Caio', 'Lia', 'Téo'], ['Téo']],
+  ])('says who the sentence leaves out when %s', (_what, busy, left) => {
+    const isWorking = (id: string) => busy.includes(id)
+    Object.assign(phone.store, { isWorking, team: ['Caio', 'Lia', 'Téo'].map((name) => ({ id: name, name })), working: [] })
+    const faces = onScreen(h(TeamLine, { openConversation: () => {} })).filter((p) => p.type === 'AgentFace')
+    const said = faces.map(({ props }) => props as { agent: { name: string }; alone: boolean })
+    expect(said.filter((face) => face.alone).map((face) => face.agent.name)).toEqual(left)
   })
 })
 
