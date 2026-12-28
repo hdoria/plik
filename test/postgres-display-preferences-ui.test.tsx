@@ -80,11 +80,14 @@ it('offers every look, starts on the plain one and shows the picked one at once'
   await act(async () => root.render(<PeopleRolesPage />))
   const looks = () => [...document.querySelectorAll<HTMLButtonElement>('.people-roles .skins__one')]
   const on = () => looks().filter(el => el.getAttribute('aria-checked') === 'true').map(el => el.textContent)
-  expect(looks().map(el => el.textContent)).toStrictEqual(['Mata', 'Praia', 'Ipê', 'Sertão', 'Serra', 'Cidade', 'Olinda', 'Papel', 'Delta'])
+  expect(looks().map(el => el.textContent)).toStrictEqual(['Mata', 'Praia', 'Ipê', 'Sertão', 'Serra', 'Cidade', 'Olinda', 'Papel', 'Delta', 'Popcode'])
   expect(on()).toStrictEqual(['Papel'])
   await click(looks()[8]!)
   expect(write).toHaveBeenCalledExactlyOnceWith('setMySkin', { skin: 'delta' })
   expect(on()).toStrictEqual(['Delta'])
+  await click(looks()[9]!)
+  expect(write).toHaveBeenLastCalledWith('setMySkin', { skin: 'popcode' })
+  expect(on()).toStrictEqual(['Popcode'])
 })
 
 it('writes only the clicked section and interprets the archived mark as open', async () => {

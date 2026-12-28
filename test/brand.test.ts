@@ -101,16 +101,16 @@ function get(b: ServerBrand, path: string, method = 'GET'): { handled: boolean; 
 }
 
 describe('installation appearance', () => {
-  it('fills in only the choices a person has not made', () => {
-    const dir = brandDir({ name: 'Acme', defaultSkin: 'praia', defaultTheme: 'light' })
+  it.each(['praia', 'popcode', 'delta'])('fills in only the choices a person has not made for %s', (skin) => {
+    const dir = brandDir({ name: 'Acme', defaultSkin: skin, defaultTheme: 'light' })
     try {
       const { appearance } = loadServerBrand({ brandDir: dir, pageDir: dir })
       const settings = (prefs: Record<string, unknown>) => postgresSettings({ name: 'Ana', installation: 'Acme', appearance, prefs })
-      expect(settings({})).toMatchObject({ skin: 'praia', theme: 'light' })
+      expect(settings({})).toMatchObject({ skin, theme: 'light' })
       expect(settings({ skin: 'papel' })).toMatchObject({ skin: 'papel', theme: 'light' })
-      expect(settings({ theme: 'system' })).toMatchObject({ skin: 'praia', theme: 'system' })
-      expect(settings({ skin: 'delta', theme: 'dark' })).toMatchObject({ skin: 'delta', theme: 'dark' })
-      expect(settings({ skin: 'invalid', theme: false })).toMatchObject({ skin: 'praia', theme: 'light' })
+      expect(settings({ theme: 'system' })).toMatchObject({ skin, theme: 'system' })
+      expect(settings({ skin: 'mata', theme: 'dark' })).toMatchObject({ skin: 'mata', theme: 'dark' })
+      expect(settings({ skin: 'invalid', theme: false })).toMatchObject({ skin, theme: 'light' })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

@@ -5,6 +5,7 @@ import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLang } from '../src/shared/lang'
+import { SKINS } from '../src/shared/skins'
 import type { Agent, Conversation, Settings } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
 
@@ -103,10 +104,15 @@ describe('trying the looks on', () => {
     expect(document.querySelector('.looks-stage')!.textContent).toContain('vendas')
     expect(document.querySelector('.looks-stage')!.textContent).toContain('Lia')
     expect(document.querySelector('.looks-stage')!.textContent).not.toContain('ana:bia')
-    expect(document.querySelectorAll('.looks .skins__one')).toHaveLength(9)
+    expect(document.querySelectorAll('.looks .skins__one')).toHaveLength(SKINS.length)
     await click(document.querySelectorAll('.looks .skins__one')[6]!)
     expect(worn()).toBe('olinda')
     expect(button('Ficar com Olinda')).toBeTruthy()
+    await click(document.querySelectorAll('.looks .skins__one')[SKINS.indexOf('popcode')]!)
+    expect(worn()).toBe('popcode')
+    const gradients = [...document.querySelectorAll('.looks linearGradient')].map(el => el.id)
+    expect(gradients.length).toBeGreaterThan(0)
+    expect(new Set(gradients).size).toBe(gradients.length)
     expect(store.updateSettings).not.toHaveBeenCalled()
   })
 
