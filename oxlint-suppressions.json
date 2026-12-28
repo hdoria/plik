@@ -11623,9 +11623,6 @@
     "no-nested-ternary": {
       "count": 1
     },
-    "no-use-before-define": {
-      "count": 3
-    },
     "prefer-template": {
       "count": 1
     },

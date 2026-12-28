@@ -14,6 +14,7 @@ import { canContinue } from '../../../shared/run-progress'
 import { boardCards, costOf, dayStart, liveStep, sameForCards, stepsOf, storyOf, tasksOf, type BoardCard, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
 import { dropRepeats } from '../held-key'
+import { saveTaskOnce } from '../made-once'
 import { isRepeat, ownClick } from '../repeat-click'
 import { cardAt, useBoardFocus } from '../use-board-focus'
 import { useRequestFocus } from '../use-request-focus'
@@ -318,7 +319,7 @@ export function BoardPage(): ReactNode {
   const save = async (task: Partial<Task> & { title: string }): Promise<Task | undefined> => {
     if (!canSave) return undefined
     try {
-      return await call('saveTask', { task })
+      return await saveTaskOnce(task)
     } catch (e) {
       // Leaving a field saves it, and so does the click that left it: refused twice, it is said once.
       const why = e instanceof Error ? e.message : L('ui.board.couldntSaveTheTask')
