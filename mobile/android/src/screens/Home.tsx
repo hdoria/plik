@@ -19,6 +19,7 @@ import {
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as Clipboard from 'expo-clipboard'
+import { brand } from '../app/Brand'
 import { Help } from '../app/Help'
 import { Links, useArrived } from '../app/Links'
 import { useOpening } from '../app/Notifications'
@@ -580,7 +581,7 @@ function Welcome({ scan, paste }: { scan: () => void; paste: () => void }) {
           <ClipboardCard paste={paste} style={{ marginBottom: 14 }} />
         </RiseIn>
         <BigButton title={t('Tenho um convite')} onClick={paste} />
-        <QuietButton title={t('Ainda não tenho um Tucano')} style={{ minHeight: 52, marginTop: 6 }} color={T.text} onClick={() => setNoTucano(true)} />
+        <QuietButton title={t('Ainda não tenho %@', brand.product)} style={{ minHeight: 52, marginTop: 6 }} color={T.text} onClick={() => setNoTucano(true)} />
       </View>
       {noTucano ? <NoTucanoSheet onDismiss={() => setNoTucano(false)} /> : null}
     </View>
@@ -739,7 +740,7 @@ function HeroFace({ color, size, rotation, left, top, float }: { color: string; 
   )
 }
 
-/** "Ainda não tenho um Tucano": where one comes from. What each way is, and the site. */
+/** "Ainda não tenho…": where one comes from. What each way is, and the site. */
 function NoTucanoSheet({ onDismiss }: { onDismiss: () => void }) {
   const T = useTheme()
   const close = t('Fechar')
@@ -758,7 +759,7 @@ function NoTucanoSheet({ onDismiss }: { onDismiss: () => void }) {
             <Icon name={Icons.Close} size={18} color={T.text2} />
           </Pressable>
         </View>
-        <Headline title={t('Ainda não tem um Tucano?')} subtitle={t('O app conecta num servidor que já existe. Ele pode vir de dois lugares.')} size={30} style={{ marginTop: 4 }} />
+        <Headline title={t('Ainda não tem %@?', brand.product)} subtitle={t('O app conecta num servidor que já existe. Ele pode vir de dois lugares.')} size={30} style={{ marginTop: 4 }} />
         <View style={{ paddingTop: 26, gap: 18 }}>
           <WayRow
             icon={Icons.MailOutline}
@@ -772,7 +773,7 @@ function NoTucanoSheet({ onDismiss }: { onDismiss: () => void }) {
             tint={T.text2}
             fill={T.sunk}
             title={t('No seu computador ou servidor')}
-            text={t('Instale o Tucano e abra Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor, é em Configurações › Pessoas › Conectar um celular. Aí é só ler o QR.')}
+            text={t('Instale %@ e abra Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor, é em Configurações › Pessoas › Conectar um celular. Aí é só ler o QR.', brand.product)}
           />
         </View>
         <View style={{ height: 32 }} />

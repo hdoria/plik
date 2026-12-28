@@ -304,7 +304,7 @@ struct Welcome: View {
                 if copiedLink { clipboardCard.padding(.bottom, 14).transition(.move(edge: .bottom).combined(with: .opacity)) }
 
                 Button("Tenho um convite", action: paste).buttonStyle(.big)
-                Button("Ainda não tenho um Tucano") { noTucano = true }
+                Button("Ainda não tenho \(BrandNames.shared.product)") { noTucano = true }
                     .buttonStyle(QuietButtonStyle(color: Theme.text))
                     .frame(minHeight: 52)
                     .padding(.top, 6)
@@ -392,7 +392,7 @@ private struct WelcomeHero: View {
     }
 }
 
-/// "Ainda não tenho um Tucano": where one comes from. No prices and no buying here (App Store 3.1.1):
+/// "Ainda não tenho…": where one comes from. No prices and no buying here (App Store 3.1.1):
 /// what each way is, and the site.
 private struct NoTucanoSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -408,7 +408,7 @@ private struct NoTucanoSheet: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Fechar"))
             }
-            Headline(title: String(localized: "Ainda não tem um Tucano?"), subtitle: String(localized: "O app conecta num servidor que já existe. Ele pode vir de dois lugares."), style: .page)
+            Headline(title: String(localized: "Ainda não tem \(BrandNames.shared.product)?"), subtitle: String(localized: "O app conecta num servidor que já existe. Ele pode vir de dois lugares."), style: .page)
                 .padding(.top, 4)
             VStack(alignment: .leading, spacing: 18) {
                 row("envelope", tint: Theme.actionText, fill: Theme.accentSoft,
@@ -416,7 +416,7 @@ private struct NoTucanoSheet: View {
                     String(localized: "A gente hospeda o seu Tucano. Entre nele pelo link do e-mail de boas-vindas, no navegador, e abra Configurações › Pessoas › Conectar um celular. Aí é só ler o QR."))
                 row("desktopcomputer", tint: Theme.text2, fill: Theme.sunk,
                     String(localized: "No seu computador ou servidor"),
-                    String(localized: "Instale o Tucano e abra Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor, é em Configurações › Pessoas › Conectar um celular. Aí é só ler o QR."))
+                    String(localized: "Instale \(BrandNames.shared.product) e abra Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor, é em Configurações › Pessoas › Conectar um celular. Aí é só ler o QR."))
             }
             .padding(.top, 26)
             Spacer(minLength: 20)

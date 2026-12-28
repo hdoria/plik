@@ -3,6 +3,7 @@ import { useKeyboardHeight } from '../ui/Scaffolds'
 import { AppState, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { Image } from 'expo-image'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { useBrandName } from '../app/Brand'
 import { Notifications } from '../app/Notifications'
 import { Help } from '../app/Help'
 import { Links, useAppearance, type Appearance } from '../app/Links'
@@ -29,6 +30,7 @@ const toucan = require('../../assets/toucan.png')
 export function MoreScreen({ switchServer }: { switchServer: () => void }) {
   const store = useStore()
   const nav = useNav()
+  const name = useBrandName()
   const insets = useSafeAreaInsets()
   const T = useTheme()
   const [diagnostics, setDiagnostics] = useState(false)
@@ -83,7 +85,7 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
         {/* The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'. */}
         {store.isAdmin ? (
           <View style={{ gap: 8 }}>
-            <GroupLabel text={t('O Tucano')} style={{ paddingHorizontal: 6 }} />
+            <GroupLabel text={name} style={{ paddingHorizontal: 6 }} />
             <Group>
               {store.managesConnections ? (
                 <Link
@@ -169,9 +171,10 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
 function Header({ store, edit }: { store: Store; edit: () => void }) {
   const T = useTheme()
   const me = store.me
-  const workspace = store.settings.workspaceName.length > 0 ? store.settings.workspaceName : 'Tucano'
+  const name = useBrandName()
+  const workspace = store.settings.workspaceName.length > 0 ? store.settings.workspaceName : name
   const line = me != null ? [role(me.role), me.about.length > 0 ? me.about : null].filter((x): x is string => x != null).join(' · ') : ''
-  const tucano = tucanoLine(store)
+  const tucano = tucanoLine(store, name)
   const company = pictureOf(store.settings.workspacePicture)
   return (
     <Pressable
@@ -205,8 +208,8 @@ function Header({ store, edit }: { store: Store; edit: () => void }) {
 }
 
 /** The Tucano's name, and the server's when it says something else. */
-function tucanoLine(store: Store): string {
-  const name = store.settings.workspaceName.length > 0 ? store.settings.workspaceName : 'Tucano'
+function tucanoLine(store: Store, brandName: string): string {
+  const name = store.settings.workspaceName.length > 0 ? store.settings.workspaceName : brandName
   if (store.me == null) return store.server.name.length > 0 ? store.server.name : name // the title already says the Tucano's name
   return name === store.server.name || store.server.name.length === 0 ? name : `${name} · ${store.server.name}`
 }

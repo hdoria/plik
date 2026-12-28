@@ -405,7 +405,7 @@ struct MoreScreen: View {
                 // The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'.
                 if store.isAdmin {
                     VStack(alignment: .leading, spacing: 8) {
-                        GroupLabel(text: String(localized: "O Tucano")).padding(.horizontal, 6)
+                        GroupLabel(text: BrandNames.shared.name).padding(.horizontal, 6)
                         group {
                             if store.managesConnections {
                                 link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", store.connections.map { "\($0.list.count)" } ?? "")
@@ -516,7 +516,7 @@ struct MoreScreen: View {
                 Image("Toucan").resizable().frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(store.me?.name.ifEmpty(String(localized: "Você")) ?? store.settings.workspaceName.ifEmpty("Tucano"))
+                Text(store.me?.name.ifEmpty(String(localized: "Você")) ?? store.settings.workspaceName.ifEmpty(BrandNames.shared.name))
                     .titleStyle(.person).foregroundStyle(Theme.text).lines(2)
                 if let me = store.me {
                     Text([role(me.role), me.about.isEmpty ? nil : me.about].compactMap { $0 }.joined(separator: " · "))
@@ -540,7 +540,7 @@ struct MoreScreen: View {
 
     /// The Tucano's name, and the server's when it says something else.
     private var tucanoLine: String {
-        let name = store.settings.workspaceName.ifEmpty("Tucano")
+        let name = store.settings.workspaceName.ifEmpty(BrandNames.shared.name)
         if store.me == nil { return store.server.name.ifEmpty(name) } // the title already says the Tucano's name
         return name == store.server.name || store.server.name.isEmpty ? name : "\(name) · \(store.server.name)"
     }

@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import { clearScreen, onScreen } from "../../screens/__tests__/onScreen";
 import { brand, loadBrands, useBrandName, useServerBrand } from "../Brand";
+import { Help } from "../Help";
 import { eraseOffline } from "../Offline";
 import type { Store } from "../Store";
 import { storage } from "./phone";
@@ -25,6 +26,7 @@ vi.mock(
 );
 vi.mock("expo-crypto", async () => await import("./phone"));
 vi.mock("expo-file-system", async () => await import("./phone"));
+vi.mock("expo-localization", async () => await import("./phone"));
 vi.mock("../ExportFile", () => ({ eraseExports: () => null }));
 vi.mock("../Links", () => ({ Links: { setAppearance: () => null } }));
 vi.mock("../../core/Brand", async (original) => ({
@@ -128,6 +130,21 @@ describe("with a server open", () => {
     expect(shown({ id: "one", phase: "offline" })).toBe("Acme Works");
     expect(shown()).toBe(brand.product);
   });
+});
+
+test("an e-mail about a problem says the name of the server that is open", async () => {
+  expect(decodeURIComponent(Help.contact)).toContain(
+    `subject=${brand.product} no Android`
+  );
+  shown({ id: "one", phase: "live" });
+  await answer("one", "Acme Works");
+  expect(decodeURIComponent(Help.contact)).toContain(
+    "subject=Acme Works no Android"
+  );
+  const report = Help.report({ id: "m1", text: "Oi" }, "Lia", "acme.test");
+  expect(decodeURIComponent(report)).toMatch(
+    /subject=Denúncia: uma mensagem em Acme Works&body=[^]*\nServidor: acme\.test\n/u
+  );
 });
 
 describe("a server forgotten", () => {
