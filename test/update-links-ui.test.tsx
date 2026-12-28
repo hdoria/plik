@@ -264,6 +264,7 @@ describe("the name an app says", () => {
     ["markup", "<b>Acme</b>"],
     ["another line", "Acme\nWorks"],
     ["what turns the line around", "Acme\u202EWorks"],
+    ["what doesn't show", "\u3164"],
     ["a number", 7],
     ["an object", { toString: () => "Acme Works" }],
     ["null", null],

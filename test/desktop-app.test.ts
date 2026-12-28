@@ -117,6 +117,11 @@ test.each([
     /server must be/u,
   ],
   ["markup in the name", { displayName: "<b>Acme</b>" }, /displayName/u],
+  [
+    "a name with a hidden character",
+    { displayName: "Acme\u3164" },
+    /displayName has hidden characters \(U\+3164\)/u,
+  ],
   ["another scheme", { scheme: "acme" }, /scheme is not a field/u],
 ])("refuses %s", (_what, change, reason) => {
   write({ ...ACME, ...change });

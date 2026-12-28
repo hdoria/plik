@@ -24,12 +24,22 @@ export class ProductManifestError extends Error {
   }
 }
 
+// Drawn as nothing, though Unicode counts some of these as letters or accents (U+3164, U+034F). The ones
+// by number are in no class of it: three that only tell how to draw the ones beside them, and two blanks.
+const HIDDEN = /[\u2D7F\u{1107F}\u{16FE4}\p{Default_Ignorable_Code_Point}\u{13441}\u{13442}]/gu
+
 // A name a person reads: letters, digits, spaces and plain punctuation, nothing that draws markup,
-// changes a line's direction or hides itself.
-export const DISPLAY_NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .,&'’()+!·_-]*$/u
+// changes a line's direction or hides itself. The whole rule is in this one expression, for the `u`
+// flag: src/server/web-shim.ts writes it into the page.
+export const DISPLAY_NAME = new RegExp(String.raw`^(?!.*${HIDDEN.source})[\p{L}\p{N}][\p{L}\p{M}\p{N} .,&'’()+!·_-]*$`, 'u')
 
 export function displayNameProblem(value: unknown, field: string, max: number): string | undefined {
   if (typeof value !== 'string') return `${field} must be text`
+  // First, and by number: whoever wrote the name sees nothing wrong with it, nor with its length.
+  const hidden = [...new Set(value.match(HIDDEN))].map((sign) => `U+${Number(sign.codePointAt(0)).toString(16).toUpperCase().padStart(4, '0')}`)
+  if (hidden.length > 0) {
+    return `${field} has hidden characters (${hidden.join(', ')}): write it again without them`
+  }
   if (value !== value.trim()) return `${field} has spaces at its ends`
   if (!value) return `${field} is empty`
   if ([...value].length > max) return `${field} is longer than ${max} characters`

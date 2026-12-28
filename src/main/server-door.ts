@@ -13,7 +13,9 @@ const FLOW = /^[\w-]{16,256}$/u;
 
 export interface Hello {
   email: boolean;
-  name: string;
+  // Unset when this app wouldn't show it: an older server may have a name that
+  // today's rule refuses, and it is still one of ours.
+  name?: string;
 }
 export interface InviteWords {
   about?: string;
@@ -141,12 +143,12 @@ export class ServerDoor {
     if (
       answer.status !== 200 ||
       server !== "popos" ||
-      typeof name !== "string" ||
-      displayNameProblem(name, "name", 40) !== undefined
+      typeof name !== "string"
     ) {
       return false;
     }
-    return { email: email === true, name };
+    const isShown = displayNameProblem(name, "name", 40) === undefined;
+    return { email: email === true, ...(isShown ? { name } : {}) };
   }
 
   // `by.flow`: the request another code is asked for. `by.link`: the code of the
