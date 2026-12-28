@@ -26,6 +26,22 @@ Whoever signs people in for a service must identify itself by the address it was
 
 A sign-in at the service's page works once, for the person who started it, within 10 minutes. If the same link arrives again in the 10 minutes after it ends well, that person hears that the service is connected, and nothing is done twice. It ends where that person is signed in to this server. The desktop app opens the link in the system's browser, which may not be: the page it comes back to then has **Open in the app**, and [the app finishes the sign-in](desktop-client.md#connecting-a-service). The phone apps work the same way, with the phone's browser: **Connect** opens the page as soon as the server gives its address, and only if it is on https and the person is still on that screen. The screen that waits has a button to open the page again, and says so if the phone couldn't open a browser. The browser never goes back to the app by itself. Tap **Open in the app** if the page shows it, or go back to the app when the page says that the service is connected. For such a link a phone app opens another server than the one on the screen only when a sign-in was started on that phone, for that server, in the last 10 minutes. A server in a folder of an address has no such button, because the app reaches none. Nor has the page in a browser signed in as someone else: sign out there first, or start in that browser. When the service refuses, the page says so and that sign-in ends: go back to the app and start again. The phone apps hear of it at once, for up to 10 minutes after, and offer to start again. Only the person who started that sign-in is told.
 
+### Asking again after a lost answer
+
+`connectService` takes a `clientId`, the id that the page gives each request, with up to 100 visible characters. The same request sent again with the same id connects nothing more, also when both arrive together. It answers with the connector that the first one made. The receipt stays in `made_receipts` for 7 days ([made-once.ts](../src/core/postgres/made-once.ts)). It is written with the connector, so a request that failed leaves none.
+
+- The server checks first that the person still manages connectors, with the refusal of any other request. Then comes the receipt, and only then the allowed destinations, the limit of connectors and the name. Whoever lost that access hears nothing of what was connected.
+- The service isn't asked again. While the first request is still with the service, the same one waits for it. If the first ends in a refusal, the second tries by itself.
+- The key is part of the request, like the service, its address, its name and the way to sign in. The same id with any of these changed is refused. The page sends a corrected key as another request, so the service is always asked about it.
+- A connector renamed meanwhile keeps its new name. One connected again with another key keeps that key: the older request doesn't put its own back.
+- One that was removed isn't connected again. The refusal has the code `not-found`, and what the page sends next is another request.
+- Pages read the list again after each answer, also the repeated one, which may be the first that this page gets.
+- Without a `clientId`, each request connects a service, as before.
+
+A sign-in at the service's page uses no id. Asking for the page again only starts another sign-in, and [the link back works once](#connect-a-service). `reconnectService` needs none either: it changes the connector that it names, and the same key sent again leaves it the same.
+
+The page sends the same id while what is typed is the same and the first request wasn't confirmed, also from the window closed and opened again. It knows the request by a digest, not by the key. It forgets the id when it is reloaded and when the person signs out. The phone apps send no id: after a lost answer they read the list again.
+
 ## What a connector shows
 
 | State | Meaning |
@@ -104,13 +120,16 @@ Each entry is a whole origin, without a path. The server doesn't start with one 
 
 What signs in to a service is encrypted under the installation's `server.key`, for that connector only. No page, log, event, error or history entry gets it. The [team history](postgres-team-history.md) records `connector.connected`, `.reconnected`, `.checked`, `.renamed`, `.removed` and `.access`, with the names of the connector and the agent. It also records each reading that was sent (`connector.used`) and each decision on a request (`connector.action`), with who asked, the agent, the connector, the tool and the outcome, and what the card said may have come before it: code, or a file, a document, a web page or a service, never which one. A reading in a routine's run and a decision on what one asked for say so, under the person it ran for. The owner and administrators see these for private conversations too, without anything that was said.
 
+The receipt of a [request to connect](#asking-again-after-a-lost-answer) holds no key, address or name. It holds a mark of them made with a key that comes from `server.key`, which isn't in the database or its backups. So a copy of the database is no help to try guesses of the service's key, and two requests with the same key have different marks.
+
 The arguments of a request stay with it in `tool_approvals`, and only the person who asked reads them. The server discards the rows after the answer. For read tools with a cursor, it can keep a nextCursor from a complete JSON result in memory for 30 minutes after publishing. To continue, the agent repeats the same filters and page size with `"cursor":"popos:continue"`. A fresh reading omits the cursor. Only the same person, agent, conversation, thread, grant, sign-in and tool can resume. Routines cannot resume. Each server holds up to 256 positions and loses them on restart. A missing position returns an error without calling the tool. What the agent wrote from them stays in the conversation. Migration `0057_connector_use.sql` adds the new kinds of request, outcome and receipt.
 
 ## Verification
 
 ```bash
 npx vitest run test/remote-mcp.test.ts test/connector-catalog.test.ts test/agent-service-tools.test.ts
-POSTGRES_PROOF=1 npx vitest run test/postgres-connectors.test.ts test/postgres-connector-use.test.ts
+npx vitest run test/connect-service-tab-ui.test.tsx test/connect-service-made-once-ui.test.tsx
+POSTGRES_PROOF=1 npx vitest run test/postgres-connectors.test.ts test/postgres-connector-made-once.test.ts test/postgres-connector-use.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-web-connectors-ui.test.ts test/postgres-web-connector-use-ui.test.ts
 ```
 

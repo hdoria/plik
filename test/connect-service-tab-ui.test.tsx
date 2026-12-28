@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ConnectionView } from "../src/shared/connections";
 import { L } from "../src/shared/lang";
+import { digestsDone, followed } from "./helpers/digests";
 
 const { document, window } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
@@ -43,6 +44,9 @@ Object.assign(window, {
   },
 });
 
+vi.mock(import("../src/renderer/src/digest"), async (original) =>
+  followed(await original())
+);
 const { createRoot } = await import("react-dom/client");
 const { ConnectServiceDialog } =
   await import("../src/renderer/src/components/ConnectService");
@@ -153,13 +157,13 @@ const press = async (): Promise<void> => {
       ?.dispatchEvent(
         new window.Event("submit", { bubbles: true, cancelable: true })
       );
-    await Promise.resolve();
+    await digestsDone();
   });
 };
 const answered = async (answer: object): Promise<void> => {
   await act(async () => {
     reply(answer);
-    await Promise.resolve();
+    await digestsDone();
   });
 };
 const linked = (): string | null | undefined =>
@@ -322,12 +326,13 @@ describe("the company's own app, of a service by its address", () => {
     await pick("token");
     await type(document.querySelector("form input[type=password]"), "a-key");
     await press();
-    expect(sent.at(-1)).toStrictEqual({
+    expect(sent.at(-1)).toMatchObject({
       auth: "token",
       name: "",
       token: "a-key",
       url: "https://a.example/mcp",
     });
+    expect(sent.at(-1)).not.toHaveProperty("app");
   });
 
   it("isn't missed when the answer comes after another way to sign in was picked", async () => {

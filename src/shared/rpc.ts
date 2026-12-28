@@ -650,7 +650,9 @@ export interface Api {
   connections: () => ConnectionsView
   // From the catalog, with what it asks for, or by its address. Asked for its tools, then kept; or the service's page
   // to sign in at, which comes back to the server's own address.
-  connectService: (p: { catalog?: string; values?: Record<string, string>; url?: string; name?: string; auth?: ConnectionAuth; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  // clientId: the page's own id for this one, as in sendMessage. Asked again with the same id and the same fields, it
+  // connects nothing more and answers with the one it connected, as it is now. Not used with the service's page.
+  connectService: (p: { catalog?: string; values?: Record<string, string>; url?: string; name?: string; auth?: ConnectionAuth; token?: string; app?: ConnectionApp; clientId?: string }) => ConnectOutcome
   // The same service, signed in to again. Which agents use it stays.
   reconnectService: (p: { id: string; token?: string; app?: ConnectionApp }) => ConnectOutcome
   // Asked for its tools again. What a restored copy waits for.

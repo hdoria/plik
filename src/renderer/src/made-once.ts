@@ -1,7 +1,8 @@
+import type { ConnectOutcome } from "../../shared/connections";
 import type { Doc, DocFolder } from "../../shared/docs";
-// A memory of mine, a message kept in the wiki, an agent, and a file or a new folder
-// of Documentos: on PostgreSQL, each is made once however many times it is sent
-// before the server confirms it
+// A memory of mine, a message kept in the wiki, an agent, a file or a new folder of
+// Documentos, and a service connected: on PostgreSQL, each is made once however many
+// times it is sent before the server confirms it
 // (unconfirmed-requests.ts). Held for the whole page, since the screen that asked
 // may be left and opened again meanwhile.
 import { cleanName } from "../../shared/names";
@@ -17,6 +18,7 @@ const unconfirmed = new UnconfirmedRequests();
 const agents = new UnconfirmedRequests<Agent>();
 const docs = new UnconfirmedRequests<Doc>();
 const folders = new UnconfirmedRequests<DocFolder>();
+const services = new UnconfirmedRequests<ConnectOutcome>();
 // The names of the agents asked for whose answer was lost: each may have been made.
 let lostNames = new Set<string>();
 
@@ -26,6 +28,7 @@ export const forgetUnconfirmed = (): void => {
   agents.clear();
   docs.clear();
   folders.clear();
+  services.clear();
   lostNames = new Set();
 };
 
@@ -154,3 +157,18 @@ export const createFolderOnce = async (
     async (clientId) => await call("docFolderSave", { ...asked, clientId })
   );
 };
+
+// PostgreSQL only, for a service kept as soon as it answers: one that signs people in at its own page is only started
+// again. Its key is part of what tells it from another, so what stays here is a digest and never the key. The server
+// doesn't keep the spaces around what was typed.
+export const connectServiceOnce = async (
+  asked: Omit<Params<"connectService">, "app" | "clientId">
+): Promise<ConnectOutcome> =>
+  await services.send(
+    digestOf(
+      JSON.stringify(["connectService", asked], (_field, value: unknown) =>
+        typeof value === "string" ? value.trim() : value
+      )
+    ),
+    async (clientId) => await call("connectService", { ...asked, clientId })
+  );
