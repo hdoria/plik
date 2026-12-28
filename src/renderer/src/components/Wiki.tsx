@@ -1329,7 +1329,8 @@ function WikiSettingsDialog({ data, onClose, onImport }: { data: WikiData | null
   const pick = (window.tucano as unknown as { pickFolder?: () => Promise<string | null> }).pickFolder
   const move = (to: string | null): void => void call('setWikiDir', { dir: to }).then((d) => (setDir(d), setError('')), (e: Error) => setError(e.message))
   useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => void (e.key === 'Escape' && onClose())
+    // Not the one that closed the app's search over it (App.tsx).
+    const onKey = (e: KeyboardEvent): void => void (e.key === 'Escape' && !e.defaultPrevented && onClose())
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   })

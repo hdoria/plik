@@ -86,6 +86,17 @@ const hasFocus = async (what: string): Promise<boolean> =>
     (selector) => document.activeElement?.matches(selector) ?? false,
     what
   );
+// Whether the page took the last shortcut for itself. What it left is the browser's, such as finding a word in the page.
+const took = async (): Promise<boolean> => {
+  await page.waitForTimeout(150);
+  return await page.evaluate(() => document.body.dataset.took === "true");
+};
+// Asks whether the channel goes.
+const askToDelete = async (): Promise<void> => {
+  await page.locator(".channel-row").click({ button: "right" });
+  await page.getByText("Delete channel").click();
+  await page.locator(WINDOW).waitFor();
+};
 
 // The app comes in one piece, with no network on the way. A development server gives each of its files by itself, and
 // one that is lost leaves the page blank.
@@ -166,23 +177,24 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
     await page.goto(`${ADDRESS}${search}#/${screen}`);
     await page.locator(there).first().waitFor();
   };
-  // Whether the page took the shortcut for itself. What it left is the browser's, such as finding a word in the page.
   const press = async (letter: string): Promise<boolean> => {
     await page.keyboard.press(`${key}+${letter}`);
-    await page.waitForTimeout(150);
-    return await page.evaluate(() => document.body.dataset.took === "true");
+    return await took();
   };
-  // Held down a little longer than a press: the browser says it again and again.
-  const holdOn = async (letter: string): Promise<void> => {
+  // Held down a little longer than a press: the browser says it again and again. An even number of times, or a search
+  // that opens and closes with each would end as with one. Whether the page took the last.
+  const holdOn = async (letter: string): Promise<boolean> => {
     await page.keyboard.down(key);
-    for (let times = 0; times < 5; times += 1) {
+    for (let times = 0; times < 6; times += 1) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
       await page.keyboard.down(letter);
       // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
       await page.waitForTimeout(40);
     }
+    const last = await took();
     await page.keyboard.up(letter);
     await page.keyboard.up(key);
+    return last;
   };
 
   describe("the one of a conversation", () => {
@@ -264,9 +276,7 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
       await expect(page.locator(WINDOW).count()).resolves.toBe(1);
       await page.keyboard.press("Escape");
       await page.locator(WINDOW).waitFor({ state: "detached" });
-      await page.locator(".channel-row").click({ button: "right" });
-      await page.getByText("Delete channel").click();
-      await page.locator(WINDOW).waitFor();
+      await askToDelete();
       await expect(press("f")).resolves.toBeFalsy();
       await expect.poll(searches).toStrictEqual(NONE);
       await page.close();
@@ -357,6 +367,90 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
       await expect.poll(searches).toStrictEqual(NONE);
     });
 
+    it("opens or closes the app's once while it is held down", async () => {
+      await open("c/sales", MESSAGE);
+      await expect(holdOn("k")).resolves.toBeTruthy();
+      await expect(searches()).resolves.toStrictEqual(APPS);
+      await field(APP).fill("proposal");
+      await expect(holdOn("k")).resolves.toBeTruthy();
+      await expect(searches()).resolves.toStrictEqual(NONE);
+      await expect(press("k")).resolves.toBeTruthy();
+      await expect(searches()).resolves.toStrictEqual(APPS);
+    });
+
+    it("opens and closes the app's with Caps Lock on, and with Shift is the browser's", async () => {
+      await open("c/sales", MESSAGE);
+      // As the browser says it then: the capital letter, without Shift.
+      await expect(press("K")).resolves.toBeTruthy();
+      await expect(searches()).resolves.toStrictEqual(APPS);
+      await expect(press("K")).resolves.toBeTruthy();
+      await expect(searches()).resolves.toStrictEqual(NONE);
+      await expect(press("Shift+K")).resolves.toBeFalsy();
+      await expect(searches()).resolves.toStrictEqual(NONE);
+    });
+
+    it.each([
+      {
+        ask: async (): Promise<void> => {
+          await open("c/sales", MESSAGE);
+          await askToDelete();
+        },
+        after: APPS,
+        where: "in a conversation",
+      },
+      {
+        ask: async (): Promise<void> => {
+          await open("wiki/page/Prices", ".wk-page", "?sqlite");
+          await page.locator(".wk-page__tools").getByTitle("Delete").click();
+          await page.locator(WINDOW).waitFor();
+        },
+        after: { app: 0, typed: "", wiki: 1 },
+        where: "in the wiki",
+      },
+    ])(
+      "opens nothing under a question $where, and leaves it to be answered",
+      async ({ after, ask }) => {
+        await ask();
+        // Taken all the same: the browser would go to its address bar.
+        await expect(press("k")).resolves.toBeTruthy();
+        await expect(searches()).resolves.toStrictEqual(NONE);
+        await expect(page.locator(WINDOW).count()).resolves.toBe(1);
+        await page.keyboard.press("Escape");
+        await page.locator(WINDOW).waitFor({ state: "detached" });
+        await press("k");
+        await expect.poll(searches).toStrictEqual(after);
+      }
+    );
+
+    it("takes the place of a window of the app, with no other open", async () => {
+      await open("c/sales", MESSAGE);
+      await press("/");
+      await page.locator(WINDOW).waitFor();
+      await expect(press("k")).resolves.toBeTruthy();
+      await expect(searches()).resolves.toStrictEqual(APPS);
+      await expect(page.locator(WINDOW).count()).resolves.toBe(0);
+      await expect(hasFocus(`${APP} input`)).resolves.toBeTruthy();
+      await page.keyboard.press("Escape");
+      await expect.poll(searches).toStrictEqual(NONE);
+      await askToDelete();
+      await press("/");
+      await expect(page.locator(WINDOW).count()).resolves.toBe(2);
+      await expect(press("k")).resolves.toBeTruthy();
+      await expect(searches()).resolves.toStrictEqual(NONE);
+      await expect(page.locator(WINDOW).count()).resolves.toBe(2);
+    });
+
+    it("is the app's over a sheet of Leve, which leaves it Esc", async () => {
+      await open("settings", ".lv-set__foot", "?sqlite&leve");
+      await page.getByRole("switch", { name: "Show everything" }).click();
+      await page.locator(WINDOW).waitFor();
+      await expect(press("k")).resolves.toBeTruthy();
+      await expect.poll(searches).toStrictEqual(APPS);
+      await page.keyboard.press("Escape");
+      await expect.poll(searches).toStrictEqual(NONE);
+      await expect(page.locator(WINDOW).count()).resolves.toBe(1);
+    });
+
     it("closes the app's over the wiki, and held down opens no other", async () => {
       await open("wiki", ".wk-stage");
       await inRail("Go to").click();
@@ -371,18 +465,16 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
 
     it("is one, the app's, with a window over the wiki", async () => {
       await open("wiki/page/Prices", ".wk-page", "?sqlite");
-      await page.locator(".wk-page__tools").getByTitle("Delete").click();
-      await page.locator(WINDOW).waitFor();
+      await page.getByTitle("Wiki settings").click();
+      const settings = page.locator(".wk-settings");
+      await settings.waitFor();
       await press("k");
       await expect.poll(searches).toStrictEqual(APPS);
-      await page.keyboard.press("Escape");
-      await page.locator(WINDOW).waitFor({ state: "detached" });
       await page.keyboard.press("Escape");
       await expect.poll(searches).toStrictEqual(NONE);
-      await page.getByTitle("Wiki settings").click();
-      await page.locator(".wk-settings").waitFor();
-      await press("k");
-      await expect.poll(searches).toStrictEqual(APPS);
+      await expect(settings.count()).resolves.toBe(1);
+      await page.keyboard.press("Escape");
+      await settings.waitFor({ state: "detached" });
     });
 
     it("is one with a window over the wiki's own search", async () => {
