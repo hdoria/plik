@@ -67,6 +67,24 @@ const drop = (...names: string[]) => act(async () => {
   const files = names.map(name => new File(['A'], name))
   document.querySelector('.dc-dropzone')!.dispatchEvent(Object.assign(new window.Event('drop', { bubbles: true }), { dataTransfer: { files } }))
 })
+// A file is read and told from others before it goes.
+const sent = async (total: number) => {
+  await vi.waitFor(async () => {
+    await act(async () => { await Promise.resolve() })
+    expect(add).toHaveBeenCalledTimes(total)
+    expect(document.querySelector('.dc-send')).toBeNull()
+  })
+}
+// Each with an id of its own, left out of what is compared.
+const added = () => {
+  const ids = new Set<string>()
+  const params = add.mock.calls.flatMap((given: { clientId?: string }[]) => given.map(({ clientId = '', ...rest }) => {
+    ids.add(clientId)
+    return rest
+  }))
+  expect(ids.size).toBe(params.length)
+  return params
+}
 const choose = () => press(L('ui.docs.docArrivals.chooseAFolder'))
 const toggle = '[role=switch]'
 
@@ -80,6 +98,7 @@ beforeEach(() => {
     agents: [{ id: 'bot', name: 'Cedar' } as State['agents'][number]]
   }
   vi.clearAllMocks()
+  add.mockResolvedValue(doc)
   root = createRoot(document.getElementById('root')!)
 })
 afterEach(async () => {
@@ -99,20 +118,22 @@ it('asks for each valid file before reading it and never carries consent over to
   expect(read).not.toHaveBeenCalled()
   expect(add).not.toHaveBeenCalled()
   await press(L('ui.docs.arrivalServer.saveAndAsk'))
+  await sent(1)
   expect(dialog()).toContain('two.txt')
   expect(document.querySelector(toggle)?.getAttribute('aria-checked')).toBe('false')
   await press(L('ui.docs.arrivalServer.save'))
+  await sent(2)
   expect(dialog()).toContain('three.txt')
   await cancel()
   expect(dialog()).toBeUndefined()
   expect(read.mock.calls).toEqual([['one.txt'], ['two.txt']])
-  expect(add.mock.calls).toEqual([[{ name: 'one.txt', data: 'QQ==', consent: true }], [{ name: 'two.txt', data: 'QQ==' }]])
+  expect(added()).toEqual([{ name: 'one.txt', data: 'QQ==', consent: true }, { name: 'two.txt', data: 'QQ==' }])
   expect(move).not.toHaveBeenCalled()
 })
 
 it('waits for the first catalogue response before asking about the next file, including a later drop', async () => {
   let finish!: () => void
-  add.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
+  add.mockReturnValueOnce(new Promise<Doc>(resolve => { finish = () => { resolve(doc) } }))
   await show()
   await drop('first.txt', 'next.txt')
   await click(toggle)
@@ -121,14 +142,16 @@ it('waits for the first catalogue response before asking about the next file, in
   expect(document.querySelector('.dc-send')?.textContent).toContain('first.txt')
   await drop('last.txt')
   expect(dialog()).toBeUndefined()
-  expect(add).toHaveBeenCalledTimes(1)
+  await vi.waitFor(() => { expect(add).toHaveBeenCalledTimes(1) })
   await act(async () => finish())
+  await sent(1)
   expect(dialog()).toContain('next.txt')
   await click(toggle)
   await confirm()
+  await sent(2)
   expect(dialog()).toContain('last.txt')
   await cancel()
-  expect(add.mock.calls).toEqual([[{ name: 'first.txt', data: 'QQ==', consent: true }], [{ name: 'next.txt', data: 'QQ==', consent: true }]])
+  expect(added()).toEqual([{ name: 'first.txt', data: 'QQ==', consent: true }, { name: 'next.txt', data: 'QQ==', consent: true }])
 })
 
 it('clears an opt-in on service changes and still offers private storage without the service', async () => {
@@ -141,7 +164,8 @@ it('clears an opt-in on service changes and still offers private storage without
   expect(document.querySelector(toggle)?.getAttribute('aria-checked')).toBe('false')
   await act(async () => setAgentAccess({ service: 'unavailable', manage: false }))
   await confirm()
-  expect(add.mock.calls).toEqual([[{ name: 'notes.txt', data: 'QQ==' }]])
+  await sent(1)
+  expect(added()).toEqual([{ name: 'notes.txt', data: 'QQ==' }])
 })
 
 it('also asks for picked files and never offers AI for an image', async () => {
@@ -155,7 +179,8 @@ it('also asks for picked files and never offers AI for an image', async () => {
   expect(document.querySelector(toggle)).toBeNull()
   expect(add).not.toHaveBeenCalled()
   await confirm()
-  expect(add.mock.calls).toEqual([[{ name: 'sample.png', data: 'QQ==' }]])
+  await sent(1)
+  expect(added()).toEqual([{ name: 'sample.png', data: 'QQ==' }])
 })
 
 it('proposes an editable folder, previews known readers and lets the sender review the suggested name', async () => {

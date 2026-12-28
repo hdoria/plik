@@ -13,8 +13,8 @@ test('offers what is connected here, the subscriptions first', () => {
   const entries = options.entries(catalog, null)
   expect(entries[0]).toEqual({ key: '', value: null, name: 'Claude Sonnet 5.6', from: '', gone: false })
   expect(entries[1]).toMatchObject({ value: { provider: 'openai', model: 'gpt-6.2-sol', account: 'c1' }, name: 'GPT-6.2 Sol', from: 'ChatGPT do time' })
-  // A subscription offers less than the key.
-  expect(entries.filter((e) => e.value?.account === 'c1')).toHaveLength(3)
+  const subscription = entries.filter((e) => e.value?.account === 'c1')
+  expect(subscription.map((e) => e.value?.model)).toEqual(['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.3-astra'])
   expect(entries.filter((e) => e.value?.provider === 'anthropic' && e.from === 'Anthropic')).toHaveLength(4)
   // A provider this app doesn't know has no models to show.
   expect(entries.some((e) => e.value?.provider === 'um-novo')).toBe(false)

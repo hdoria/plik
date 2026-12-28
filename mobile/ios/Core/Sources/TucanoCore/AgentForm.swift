@@ -328,13 +328,18 @@ public struct AgentForm: Equatable, Sendable {
     }
 }
 
-/// A creation whose answer never came: what it asked for, who was here before it, and what was sent of it since.
+/// A creation whose answer never came: what it asked for, and as it was `sent`, who was here before it, and what was sent
+/// of it since.
 public struct LostCreation: Sendable {
     public let asked: AgentFields
+    public let sent: [String: JSON]
     private let before: Set<String>
     private var since: [AgentFields.Known] = []
 
-    public init(asked: AgentFields, before: Set<String>) { self.asked = asked; self.before = before }
+    public init(asked: AgentFields, sent: [String: JSON] = [:], before: Set<String>) { self.asked = asked; self.sent = sent; self.before = before }
+
+    /// Whether this is the name it asked for.
+    public func isOf(_ name: String) -> Bool { name.nameKey == asked.name.nameKey }
 
     /// What is known of that agent, in the order it came to be: what was sent of it since, and what this form knows (`form`).
     public func known(with form: [AgentFields.Known]) -> [AgentFields.Known] { since + form.filter { !since.contains($0) } }
@@ -343,14 +348,14 @@ public struct LostCreation: Sendable {
 
     /// The agent it made after all: new here, with the name and the instructions it asked for.
     public func made(named name: String, among agents: [Agent]) -> Agent? {
-        guard name.nameKey == asked.name.nameKey else { return nil }
-        return agents.first { !before.contains($0.id) && $0.name.nameKey == name.nameKey && $0.raw["instructions"]?.text == asked.instructions.trimmed }
+        guard isOf(name) else { return nil }
+        return agents.first { !before.contains($0.id) && !$0.deleted && $0.name.nameKey == name.nameKey && $0.raw["instructions"]?.text == asked.instructions.trimmed }
     }
 
     /// A name in use may be of the agent it made: this person sees only some of the agents, or they couldn't be read again
     /// (`read`). Whoever sees them all, and just read them, would see it.
     public func mayBeMade(named name: String, me: Person?, read: Bool) -> Bool {
-        name.nameKey == asked.name.nameKey && (!read || me?.limited != false)
+        isOf(name) && (!read || me?.limited != false)
     }
 }
 

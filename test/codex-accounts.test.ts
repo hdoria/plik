@@ -1210,6 +1210,10 @@ describe("Codex on the server", () => {
 
   it("offers the models Codex has, which take no PDF", () => {
     const models = modelsOf({ account: ONE, provider: "openai" });
+    const astra = { account: ONE, model: "gpt-6.3-astra", provider: "openai" };
+    expect(aiChoice(astra)).toStrictEqual(astra);
+    expect(models.find((m) => m.id === astra.model)?.efforts).toContain("high");
+    expect(models[0].id).toBe("gpt-6.2-sol");
     const byKey = new Set(AI_CATALOG.openai.models.map((m) => m.id));
     expect(models.every((m) => byKey.has(m.id) && !m.pdfs)).toBeTruthy();
     const mini = { model: "gpt-5.4-mini", provider: "openai" };

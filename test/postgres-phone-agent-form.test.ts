@@ -192,7 +192,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       return agents.find((a) => a.id === id);
     };
     /** What the form does when its answer never comes, and the person taps again once the line is back. */
-    const twice = async (who: Person, name: string): Promise<string | null> => {
+    const twice = async (
+      who: Person,
+      name: string
+    ): Promise<{ id: string | null; problem: string | null }> => {
       const fields = { ...app.newAgent, instructions: "Escreva.", name };
       const store = await phoneOf(who);
       lost = { name, who };
@@ -201,17 +204,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ).rejects.toMatchObject({ offline: true });
       expect(lost).toBeNull();
       await waitFor("the line is back", () => store.phase === "live");
-      return await store.createAgent(fields, false, false);
+      const id = await store.createAgent(fields, false, false);
+      return { id, problem: store.problem };
     };
 
     it("goes on with the agent it made when the answer was lost, and makes no other", async () => {
-      const id = await twice(owner, "Vera");
+      const { id } = await twice(owner, "Vera");
       await expect(named("Vera")).resolves.toStrictEqual([id]);
     }, 90_000);
 
-    it("makes no other for who can't see the one it made, and says only what it knows", async () => {
-      await expect(twice(picked, "Nico")).rejects.toThrow(
-        "talvez pelo agente que você acabou de criar"
+    it("makes no other for who can't see the one it made, and says it was made, as the first answer would have", async () => {
+      const { id, problem } = await twice(picked, "Nico");
+      expect(id).toBeNull();
+      expect(problem).toContain(
+        "foi criado, mas você ainda não vê esse agente"
       );
       await expect(named("Nico")).resolves.toHaveLength(1);
     }, 90_000);

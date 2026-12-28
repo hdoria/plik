@@ -195,7 +195,11 @@ export interface Api {
   // PostgreSQL only (src/server/postgres-agents.ts): an agent made or changed by whoever may manage agents, and the
   // replies this person asked for in a conversation they read, newest first. The SQLite core refuses them.
   // `testing`: only whoever manages agents sees it until releaseAgent gives it to the team.
-  createAgent(p: { name: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null; first?: boolean; testing?: boolean }): Agent
+  // clientId: the page's own id for this one, as in sendMessage. Asked again with the same id and the same fields, it makes
+  // no other agent, and answers with the first one as it is now, or, to whoever doesn't see it, with only what they asked
+  // for (src/core/postgres/made-once.ts). Deleted since, it is refused with the code 'not-found'. With `first` it isn't
+  // read: the first agent is found without one.
+  createAgent(p: { name: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null; first?: boolean; testing?: boolean; clientId?: string }): Agent
   releaseAgent: (p: { id: string }) => void
   // Instructions, a role and the access it may need, from what the person says of the agent's job. It saves nothing.
   draftAgent: (p: { job: string; ai?: AiChoice | null }) => Promise<AgentDraft>
@@ -465,9 +469,10 @@ export interface Api {
   docs(): DocsTree // what I see: folders, documents (the trashed too), and what I may do in each folder
   // No id: makes one, with its parentId, name and rule, and maybe who gets in (access). With an id: what is left out stays as
   // it is, and who gets in changes row by row (accessChange). Access and approval: owner and admins only.
-  docFolderSave(p: { id?: string; parentId?: string | null; name?: string; rule?: string; access?: FolderAccessInput | null; accessChange?: FolderAccessChange; needsApproval?: boolean }): DocFolder
+  // clientId names a request that makes something: the same one again finds what the first made. PostgreSQL only.
+  docFolderSave(p: { id?: string; parentId?: string | null; name?: string; rule?: string; access?: FolderAccessInput | null; accessChange?: FolderAccessChange; needsApproval?: boolean; clientId?: string }): DocFolder
   docFolderRemove(p: { id: string }): void // an empty one
-  docAdd(p: { folderId: string; name: string; data: string; summary?: string }): Promise<Doc> // data: base64
+  docAdd(p: { folderId: string; name: string; data: string; summary?: string; clientId?: string }): Promise<Doc> // data: base64
   docSaveArtifact(p: { artifactId: string; folderId: string; consent?: boolean; audience?: string }): Promise<Doc> // keeps a file from chat, or returns a visible copy
   docMove(p: { id: string; folderId: string; name?: string; version?: number; audience?: string }): Doc
   docRename(p: { id: string; name: string }): Doc
@@ -484,7 +489,7 @@ export interface Api {
   docByArtifact(): Record<string, { docId: string; folderId: string }> // artifacts kept as documents, for "Guardado em…" in the chat
   docDecide(p: { id: string; ok: boolean; note?: string; version: number }): Promise<Doc> // approves what waits, or asks for changes (note required); the agent that made it is told
   docMakeOfficial(p: { id: string; version: number }): Doc // a draft (or one waiting) that counts as it is
-  docInboxAdd(p: { name: string; data: string; consent?: boolean }): Promise<Doc> // a file dropped for the cataloguer to put away; data: base64
+  docInboxAdd(p: { name: string; data: string; consent?: boolean; clientId?: string }): Promise<Doc> // a file dropped for the cataloguer to put away; data: base64
   docUnfile(p: { id: string; version?: number }): Doc // takes back what was put away: back to my personal folder
   docDateDismiss(p: { id: string }): void // a date found in a document that I don't want to hear about
   docRemind(p: { id: string; conversationId?: string; consent?: boolean }): Promise<{ routineId: string }> // a reminder routine for a date found in a document

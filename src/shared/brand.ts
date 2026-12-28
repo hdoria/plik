@@ -115,11 +115,47 @@ function checkTheme(raw: unknown, problems: string[]): BrandTheme | undefined {
   return theme
 }
 
-// A path inside BRAND_DIR's `folder`, as the file names it: no way up, no absolute path, plain names.
-function brandPath(value: unknown, folder: 'art' | 'legal', ext: RegExp, field: string, problems: string[]): string | undefined {
-  if (typeof value !== 'string' || !new RegExp(`^${folder}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}$`).test(value) || value.includes('..') || !ext.test(value))
-    return void problems.push(`${field} must be a file in ${folder}/ (${ext.source.replace(/[\\$()]/g, '').replace(/\|/g, ', ')})`)
+// The folders of BRAND_DIR that brand.json names files in, and how those files end.
+const FOLDERS = { art: /\.png$/, legal: /\.(md|txt)$/ } as const
+type Folder = keyof typeof FOLDERS
+
+// A path inside BRAND_DIR's `folder`: no way up, no absolute path, plain names.
+const isIn = (folder: Folder, path: string): boolean => new RegExp(`^${folder}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}$`).test(path) && !path.includes('..') && FOLDERS[folder].test(path)
+
+// Every file a brand can have, by its path in BRAND_DIR. A backup takes these and a restore lets no other in, so what a
+// server reads is always in its copies (ops/backup.ts, ops/restore.ts).
+export const isBrandFile = (path: string): boolean => path === 'brand.json' || isIn('art', path) || isIn('legal', path)
+
+function brandPath(value: unknown, folder: Folder, field: string, problems: string[]): string | undefined {
+  if (typeof value !== 'string' || !isIn(folder, value))
+    return void problems.push(`${field} must be a file in ${folder}/ (${FOLDERS[folder].source.replace(/[\\$()]/g, '').replace(/\|/g, ', ')})`)
   return value
+}
+
+export interface MissingFile {
+  field: string
+  path: string
+}
+
+// brand.json without the fields that name a file `has` doesn't know, and which ones those are. Whatever else is wrong
+// with it stays, for whoever reads it next to refuse, and with nothing missing it is returned as it was written.
+export function withoutMissingFiles(json: string, has: (path: string) => boolean): { json: string; missing: MissingFile[] } {
+  let raw: unknown
+  try {
+    raw = JSON.parse(json)
+  } catch {
+    return { json, missing: [] }
+  }
+  const missing: MissingFile[] = []
+  const check = (of: unknown, key: string, folder: Folder, field: string): void => {
+    const path = isObject(of) ? of[key] : undefined
+    if (!isObject(of) || typeof path !== 'string' || !isIn(folder, path) || has(path)) { return }
+    missing.push({ field, path })
+    Reflect.deleteProperty(of, key)
+  }
+  check(raw, 'icon', 'art', 'icon')
+  for (const doc of LEGAL_DOCS) { check(isObject(raw) ? raw.legal : undefined, doc, 'legal', `legal.${doc}`) }
+  return { json: missing.length ? `${JSON.stringify(raw, null, 2)}\n` : json, missing }
 }
 
 // brand.json, checked field by field: anything unknown, misspelled or unsafe is a problem, and a
@@ -142,7 +178,7 @@ export function checkBrandFile(raw: unknown): { brand?: BrandFile; problems: str
     problems.push('defaultTheme must be light, dark or system')
   }
   const theme = checkTheme(raw['theme'], problems)
-  const icon = raw['icon'] === undefined ? undefined : brandPath(raw['icon'], 'art', /\.png$/, 'icon', problems)
+  const icon = raw['icon'] === undefined ? undefined : brandPath(raw['icon'], 'art', 'icon', problems)
   let support: BrandFile['support']
   if (raw['support'] !== undefined) {
     const s = raw['support']
@@ -168,7 +204,7 @@ export function checkBrandFile(raw: unknown): { brand?: BrandFile; problems: str
     else {
       unknownKeys(l, LEGAL_DOCS, 'legal.', problems)
       legal = {}
-      for (const doc of LEGAL_DOCS) if (l[doc] !== undefined) legal[doc] = brandPath(l[doc], 'legal', /\.(md|txt)$/, `legal.${doc}`, problems)
+      for (const doc of LEGAL_DOCS) if (l[doc] !== undefined) legal[doc] = brandPath(l[doc], 'legal', `legal.${doc}`, problems)
     }
   }
   if (problems.length) return { problems }

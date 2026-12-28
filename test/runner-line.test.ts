@@ -105,6 +105,12 @@ const cooking = (outs: Out[]): { ready: () => void } => {
 };
 const noPort: Reach = async () => await Promise.resolve("port");
 
+// The link reads `openMs` again at each opening, and when a way out stops
+// answering. A short one is only for an opening that has to give up: a busy
+// machine can take all of it before the link tries a single box, and then a free
+// one looks taken.
+type Times = NonNullable<ServeOptions["times"]>;
+
 describe("a runner connected to a server", () => {
   let runners: Runners;
   let server: Server;
@@ -646,14 +652,18 @@ describe("a runner connected to a server", () => {
     for (const box of boxes) {
       box.slow = true;
     }
-    start(boxes, KEY, { times: { openMs: 50 } });
+    const times: Times = {};
+    start(boxes, KEY, { times });
     const line = await connected();
+    times.openMs = 50;
     await expect(problem(ask(line, open("one")))).resolves.toBe("away");
     for (const box of boxes) {
       box.slow = false;
     }
+    delete times.openMs;
     await ask(line, open("two"));
     await ask(line, open("three"));
+    times.openMs = 50;
     await expect(problem(ask(line, open("four")))).resolves.toBe("taken");
   });
 
@@ -1060,7 +1070,8 @@ describe("a runner connected to a server", () => {
 
     it("goes with the way out of one environment, and not of the other", async () => {
       const outs = await ways();
-      start(boxes, KEY, { outs, times: { lookMs: 50, openMs: 400 } });
+      const times: Times = { lookMs: 50 };
+      start(boxes, KEY, { outs, times });
       const line = await connected();
       const reach = vi.fn<Reach>(async () => await Promise.resolve("port"));
       for (const env of ["one", "two"]) {
@@ -1072,6 +1083,8 @@ describe("a runner connected to a server", () => {
         boxes.find((box) => box.env === env)
       );
       const at = boxes.findIndex(({ name }) => name === first?.name);
+      // As long as the link waits for a way out to come back, too.
+      times.openMs = 400;
       closes[at]?.();
       await expect(first?.wants("example.com:22")).resolves.toBe("502");
       await expect(second?.wants("example.com:22")).resolves.toBe("403");
@@ -1087,6 +1100,7 @@ describe("a runner connected to a server", () => {
       line.close("one");
       const request = { ...open("three"), network: true } as const;
       await expect(problem(ask(line, request))).resolves.toBe("taken");
+      delete times.openMs;
       await ask(line, open("four"));
       expect(new Set(openIn(boxes))).toStrictEqual(new Set(["two", "four"]));
     });
@@ -1114,7 +1128,7 @@ describe("a runner connected to a server", () => {
       vi.spyOn(second, "open")
         .mockRejectedValueOnce(new Error("away"))
         .mockImplementation(opens);
-      start(boxes, KEY, { outs, times: { openMs: 2500 } });
+      start(boxes, KEY, { outs });
       const line = await connected();
       const request = { ...open("one"), network: true } as const;
       await line.ask(request, "code", { ms: 5000, reach: async () => "yes" });
@@ -1419,7 +1433,7 @@ describe("a runner connected to a server", () => {
       for (const { close } of enders) {
         close();
       }
-      start(boxes, KEY, { outs, times: { openMs: 1000 } });
+      start(boxes, KEY, { outs });
       const line = await connected();
       const request = { ...open("one"), network: true } as const;
       await expect(problem(ask(line, request))).resolves.toBe("away");
@@ -1433,7 +1447,8 @@ describe("a runner connected to a server", () => {
       const outs = await ways();
       cooking(outs);
       const looks = outs.map((out) => vi.spyOn(out, "isThere"));
-      start(boxes, KEY, { outs, times: { lookMs: 50, openMs: 500 } });
+      const times: Times = { lookMs: 50 };
+      start(boxes, KEY, { outs, times });
       const line = await connected();
       // What it says of itself comes with its next question, so it is given
       // something to do.
@@ -1446,6 +1461,7 @@ describe("a runner connected to a server", () => {
       const net = (env: string) => ({ ...open(env), network: true }) as const;
       // One box is in use, which is what makes it look busy.
       await ask(line, open("plain"));
+      times.openMs = 500;
       const waiting = problem(ask(line, net("one")));
       await pause(100);
       for (const look of looks) {
@@ -1466,13 +1482,16 @@ describe("a runner connected to a server", () => {
 
     it("has none again when nobody says that the one before is over", async () => {
       const outs = await ways();
-      start(boxes, KEY, { outs, times: { lookMs: 50, openMs: 600 } });
+      const times: Times = { lookMs: 50 };
+      start(boxes, KEY, { outs, times });
       const line = await connected();
       const reach = vi.fn<Reach>(async () => await Promise.resolve("port"));
       const request = { ...open("one"), network: true } as const;
       await line.ask(request, "code", { ms: 5000, reach });
       const box = boxes.find(({ env }) => env === "one");
       const at = boxes.findIndex(({ name }) => name === box?.name);
+      // As long as the link waits for a way out to come back, too.
+      times.openMs = 600;
       enders[at]?.close();
       // The one under way keeps what it has.
       await expect(box?.wants("example.com:22")).resolves.toBe("403");
@@ -1480,6 +1499,7 @@ describe("a runner connected to a server", () => {
       await soon(() => {
         expect(said).toContain(`code ${box?.name}: lost its way out`);
       });
+      delete times.openMs;
       // The other's is there still, and this box goes on without.
       const next = { ...open("two"), network: true } as const;
       await line.ask(next, "code", { ms: 5000, reach });

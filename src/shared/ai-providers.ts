@@ -224,6 +224,7 @@ const PLAN_MODELS: Partial<
     model("gpt-6.2-sol", "GPT-6.2 Sol", "images"),
     model("gpt-6.1-terra", "GPT-6.1 Terra", "images"),
     model("gpt-6-luna", "GPT-6 Luna", "images"),
+    model("gpt-6.3-astra", "GPT-6.3 Astra", "images"),
   ],
 };
 

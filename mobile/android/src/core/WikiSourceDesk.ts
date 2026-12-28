@@ -11,22 +11,22 @@ export class WikiSourceDesk {
   ) {}
 
   /** These throw what the server refused, or that no answer came. */
-  note(text: string, title: string): Promise<void> {
+  async note(text: string, title: string): Promise<void> {
     const note = { text, ...(title.length > 0 && { title }) }
-    return this.unconfirmed.send(note, (clientId) => this.line.request('wikiAddNote', { ...note, clientId }))
+    await this.unconfirmed.send(note, (clientId) => this.line.request('wikiAddNote', { ...note, clientId }))
   }
 
-  link(url: string): Promise<void> {
-    return this.unconfirmed.send({ url }, (clientId) => this.line.request('wikiAddLink', { url, clientId }))
+  async link(url: string): Promise<void> {
+    await this.unconfirmed.send({ url }, (clientId) => this.line.request('wikiAddLink', { url, clientId }))
   }
 
-  file(name: string, data: string): Promise<void> {
-    return this.unconfirmed.send({ name, data }, (clientId) => this.line.request('wikiAddFile', { name, data, clientId }), this.digest)
+  async file(name: string, data: string): Promise<void> {
+    await this.unconfirmed.send({ name, data }, (clientId) => this.line.request('wikiAddFile', { name, data, clientId }), this.digest)
   }
 
   /** `text`: as the person sees it. One edited since is another: what they see now is what they ask to keep. */
-  message(messageId: string, text: string): Promise<void> {
-    return this.unconfirmed.send({ messageId, text }, (clientId) => this.line.request('wikiKeepMessage', { messageId, clientId }))
+  async message(messageId: string, text: string): Promise<void> {
+    await this.unconfirmed.send({ messageId, text }, (clientId) => this.line.request('wikiKeepMessage', { messageId, clientId }))
   }
 
   /** Signed out: nothing of what was sent stays, and what is on its way leaves nothing. */

@@ -616,5 +616,9 @@ struct AgentFormTests {
         // One that was here before, or that someone else made with the same name, is another.
         #expect(LostCreation(asked: asked, before: ["novo"]).made(named: "Ana", among: [made]) == nil)
         #expect(lost.made(named: "Ana", among: [try read(#"{"id":"x","name":"Ana","instructions":"Outra coisa."}"#)]) == nil)
+        // Deleted since, it is no agent to go on with: what deleting leaves has no instructions, as one asked for without them.
+        var blank = AgentFields()
+        blank.name = "Ana"
+        #expect(LostCreation(asked: blank, before: []).made(named: "Ana", among: [try read(#"{"id":"novo","name":"Ana","instructions":"","deleted":true}"#)]) == nil)
     }
 }

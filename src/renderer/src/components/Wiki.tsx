@@ -2373,6 +2373,11 @@ export function WikiChip({ id }: { id: string }): ReactNode {
 export function KeepInWiki({ message: { id: messageId, text }, icon = false }: { message: Pick<Message, 'id' | 'text'>; icon?: boolean }): ReactNode {
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'none'>('idle')
   const [error, setError] = useState('')
+  // The message may be edited while the window asks: what the server copies is what it says once the person confirms.
+  const now = useRef(text)
+  useLayoutEffect(() => {
+    now.current = text
+  }, [text])
   if (state === 'done' || !serves('wikiKeepMessage')) return null
   const copy = onPostgres()
   const label = copy ? L('ui.wiki.keepText') : L('ui.wiki.saveToWiki')
@@ -2383,7 +2388,7 @@ export function KeepInWiki({ message: { id: messageId, text }, icon = false }: {
     try {
       if (copy && !(await confirmDialog({ title: label, body: L('ui.wiki.confirmKeepText'), confirm: label }))) return setState('idle')
       if (copy) {
-        await keepMessageOnce({ id: messageId, text })
+        await keepMessageOnce({ id: messageId, text: now.current })
         toast(L('ui.wiki.textKept'))
         setState('done')
         return

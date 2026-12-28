@@ -599,6 +599,122 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(all[0]).not.toContain("You sent");
     }, 60_000);
 
+    it("resumes a page only after a delivered answer with the same grant and filters", async () => {
+      const properties = {
+        ...READ.inputSchema.properties,
+        cursor: { type: "string" },
+      };
+      const fake = await service({
+        tools: [{ ...READ, inputSchema: { properties, type: "object" } }],
+      });
+      const s = await server();
+      const d = await desk(s, { fake });
+      const resume = { ...PEAR, cursor: "popos:continue" };
+      fake.answers[READ.name] = () =>
+        text('{"items":[1],"nextCursor":"after-one"}');
+      await d.ask([list(), read(), say("One so far")]);
+      fake.answers[READ.name] = () => text('{"items":[2],"nextCursor":null}');
+      await d.ask([read({ ...resume, q: "apple" }), say("No other page")]);
+      await d.ask([list(), read(resume), say("Two in all")], "Continue");
+      await d.ask([read(resume), say("No more")]);
+      expect(fake.calls.map((c) => c.args)).toStrictEqual([
+        PEAR,
+        { ...PEAR, cursor: "after-one" },
+      ]);
+      fake.answers[READ.name] = () => text('{"nextCursor":"old-grant"}');
+      await d.ask([read(), say("One again")]);
+      await d.grant("none", d.id);
+      await d.grant("read", d.id);
+      await d.ask([read(resume), say("No previous page")]);
+      expect(fake.calls).toHaveLength(3);
+      expect(JSON.stringify(logged)).not.toContain("old-grant");
+    }, 60_000);
+
+    it("keeps the last published page when a proposal hides the next one", async () => {
+      const properties = {
+        ...READ.inputSchema.properties,
+        cursor: { type: "string" },
+      };
+      const fake = await service({
+        tools: [
+          { ...READ, inputSchema: { properties, type: "object" } },
+          WRITE,
+        ],
+      });
+      const s = await server();
+      const d = await desk(s, { fake });
+      const resume = { ...PEAR, cursor: "popos:continue" };
+      fake.answers[READ.name] = () => text('{"items":[1],"nextCursor":"two"}');
+      await d.ask([read(), say("One so far")]);
+      fake.answers[READ.name] = () =>
+        text('{"items":[2],"nextCursor":"three"}');
+      await d.ask([read(resume), propose({}), say("")]);
+      const asked = await d.ask([read(resume), propose()]);
+      expect(asked?.proposal?.status).toBe("pending");
+      await d.ask([read(resume), say("Two so far")], "Continue");
+      fake.answers[READ.name] = () => text('{"items":[3],"nextCursor":null}');
+      await d.ask([read(resume), say("Three in all")], "Continue");
+      expect(fake.calls.map((c) => c.args)).toStrictEqual([
+        PEAR,
+        { ...PEAR, cursor: "two" },
+        { ...PEAR, cursor: "two" },
+        { ...PEAR, cursor: "two" },
+        { ...PEAR, cursor: "three" },
+      ]);
+    }, 60_000);
+
+    it("resumes a page only in the thread opened by this person", async () => {
+      const properties = {
+        ...READ.inputSchema.properties,
+        cursor: { type: "string" },
+      };
+      const fake = await service({
+        tools: [{ ...READ, inputSchema: { properties, type: "object" } }],
+      });
+      const s = await server();
+      const d = await desk(s, { fake });
+      const other = await joins(s);
+      const conversationId = FIXTURE.closed;
+      await s.chat.setChannelPeople(
+        { id: owner },
+        { id: conversationId, people: [owner, d.actor, other] }
+      );
+      const textOf = `@${d.handle} find issues`;
+      fake.answers[READ.name] = () => text('{"nextCursor":"page-two"}');
+      s.steps.push(read(), say("One so far"));
+      const firstMessage = await s.chat.sendMessage(
+        { id: d.actor },
+        { conversationId, text: textOf }
+      );
+      await d.settle();
+      if (!firstMessage) {
+        throw new Error("missing thread root");
+      }
+      const continueIn = async (id: string, threadId?: string) => {
+        s.steps.push(
+          read({ ...PEAR, cursor: "popos:continue" }),
+          say("Checked")
+        );
+        await s.chat.sendMessage(
+          { id },
+          {
+            conversationId,
+            text: textOf,
+            ...(threadId === undefined ? {} : { threadId }),
+          }
+        );
+        await d.settle();
+      };
+      await continueIn(other, firstMessage.id);
+      await continueIn(d.actor);
+      expect(fake.calls).toHaveLength(1);
+      await continueIn(d.actor, firstMessage.id);
+      expect(fake.calls.map((c) => c.args)).toStrictEqual([
+        PEAR,
+        { ...PEAR, cursor: "page-two" },
+      ]);
+    }, 60_000);
+
     it("says which service it is using, by the name the team gave it", async () => {
       const fake = await service();
       const s = await server();

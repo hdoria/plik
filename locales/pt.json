@@ -9784,6 +9784,7 @@
   "ui.newAgent.back": "Voltar",
   "ui.newAgent.continue": "Continuar",
   "ui.newAgent.madeUnseen": "{name} já existe, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.",
+  "ui.newAgent.maybeMade": "Esse nome já está em uso, talvez pelo agente que você acabou de criar e ainda não vê. Confirme com o dono ou um administrador antes de criar outro.",
   "ui.agentTest.badge": "Em teste",
   "ui.agentTest.banner": "Em teste. Só quem gerencia agentes vê {name}, e só em conversa privada.",
   "ui.agentTest.openToAll": "Até ser liberado, não lê o que está aberto a todos os agentes.",

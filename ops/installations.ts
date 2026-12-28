@@ -274,6 +274,13 @@ function backupProblems(
         ? `${what}: never made`
         : `${what}: the newest good copy is ${hours(o.now - at)} old`;
     });
+  for (const { lacks, what } of rows) {
+    if (lacks) {
+      problems.push(
+        `${what}: the newest one lacks ${lacks.join(", ")}, which its brand.json names`
+      );
+    }
+  }
   return {
     at: rows[0]?.at ?? (rows[0]?.damaged ? "damaged" : "never"),
     problems: sends ? problems : [...problems, NOT_SENT],
