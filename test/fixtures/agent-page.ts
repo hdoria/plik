@@ -68,8 +68,13 @@ const answers: Partial<Record<Method, () => unknown>> = {
 };
 
 const { port1, port2 } = new MessageChannel();
+let refusal: string | undefined;
 port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
-  port2.postMessage({ id: data.id, result: answers[data.method]?.() });
+  port2.postMessage(
+    data.method === "updateAgent" && refusal !== undefined
+      ? { error: refusal, id: data.id }
+      : { id: data.id, result: answers[data.method]?.() }
+  );
 });
 port2.start();
 const ignore = (): void => {
@@ -82,10 +87,16 @@ const otherSaves = (change: Partial<Agent>): void => {
   port2.postMessage({ event });
 };
 export type OtherSaves = typeof otherSaves;
+// From here on, a save of this person's is refused, and this is why.
+const refuseSaves = (why: string): void => {
+  refusal = why;
+};
+export type RefuseSaves = typeof refuseSaves;
 Object.assign(window, {
   // The page of a server: the address says which screen opens.
   __TUCANO_WEB__: true,
   otherSaves,
+  refuseSaves,
   tucano: {
     connect: () => {
       window.postMessage("core:port", "*", [port1]);

@@ -512,8 +512,7 @@
   bottom: 12px;
   z-index: 3;
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
   margin-top: 18px;
   padding: 10px 10px 10px 16px;
@@ -523,6 +522,13 @@
   box-shadow: 0 6px 20px rgba(var(--shadow-tint), 0.12);
   font-size: 13px;
 }
+.agent-page__save-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 /* The line being typed stays above the bar. Not while the keyboard is in the bar, which is always in view: the page
    would move at each of its buttons. */
 .page__scroll:has(.agent-page__save:not(:focus-within)) {
@@ -531,21 +537,34 @@
 .page__scroll:has(.agent-page__save:not(:focus-within) .agent-page__changed) {
   scroll-padding-bottom: 50vh;
 }
+/* All of the bar fits in that room, with the 12px under it and a little over it: what they made of the fields scrolls,
+   and beside a long refusal, which leaves it only the room of one short field, so does the bar. */
+.agent-page__save:has(.agent-page__changed) {
+  max-height: calc(50vh - 20px);
+  overflow-y: auto;
+  scroll-padding: 10px;
+}
+/* There a refusal goes over the buttons: beside them, a phone's width makes it several times taller. */
+.agent-page__changed + .agent-page__save-row .field__error {
+  flex-basis: 100%;
+}
 .agent-page__save .field__error {
   margin: 0;
 }
-/* What someone else made of a field, over the buttons: long instructions scroll inside. */
+/* What someone else made of a field, over the buttons: it scrolls when it is long, and long instructions do inside it.
+   Room for the focus ring, which a scrolling box would cut. */
 .agent-page__changed {
-  flex: 1 0 100%;
-  min-width: 0;
+  min-height: 64px;
+  margin: -4px;
+  padding: 4px;
+  overflow-y: auto;
+  scroll-padding: 4px;
 }
 .agent-page__changed ul {
   display: grid;
   gap: 8px;
-  max-height: 34vh;
   margin: 8px 0 0;
   padding: 0;
-  overflow-y: auto;
   list-style: none;
 }
 .agent-page__changed li {
