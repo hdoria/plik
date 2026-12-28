@@ -2,7 +2,7 @@
 /// (Unconfirmed.swift). (WikiSourceDesk.ts)
 @MainActor
 public final class WikiSourceDesk {
-    private let unconfirmed = Unconfirmed()
+    private let unconfirmed = Unconfirmed<Void>()
     private unowned let server: any WikiServer
 
     public init(_ server: any WikiServer) { self.server = server }

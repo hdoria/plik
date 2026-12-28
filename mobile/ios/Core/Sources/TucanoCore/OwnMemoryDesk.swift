@@ -3,7 +3,7 @@ import Foundation
 /// What this person writes for the agents to remember about them, each saved once (Unconfirmed.swift). (OwnMemoryDesk.ts)
 @MainActor
 public final class OwnMemoryDesk {
-    private let unconfirmed = Unconfirmed()
+    private let unconfirmed = Unconfirmed<Void>()
     private unowned let server: any WikiServer
 
     public init(_ server: any WikiServer) { self.server = server }

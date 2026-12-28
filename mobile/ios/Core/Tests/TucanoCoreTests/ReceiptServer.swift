@@ -29,17 +29,20 @@ final class ReceiptServer: WikiServer {
         if fate == .refused { throw Failure(why: "no room") }
         let id = call.params["clientId"] ?? .null
         let content = ServerCall(call.method, call.params.filter { $0.key != "clientId" })
+        let item: String
         if knowsIds, let before = receipts[id] {
+            item = before.made
             if before.content != content { throw Failure(why: "another content", code: "conflict") }
             if !made.contains(before.made) { throw Failure(why: "gone", code: "not-found") }
         } else {
             count += 1
-            made.append("item-\(count)")
-            receipts[id] = (content, "item-\(count)")
+            item = "item-\(count)"
+            made.append(item)
+            receipts[id] = (content, item)
         }
         while holds { await Task.yield() }
         if fate == .lost { throw Failure(why: "offline") }
         if fate == .failed { throw Failure(why: "it broke", code: "failed") }
-        return .object([:])
+        return .object(["id": .string(item)])
     }
 }

@@ -705,7 +705,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
   // Which failure is a no is the Core's to say (InviteDeskTests.swift); the Store of Android has these in Store.test.ts.
   'a server that failed is a doubt, as an answer that never came, and only its no takes away what was here': [
     ['Store.swift', /do \{ try await request\("decideApproval", decision\) \} catch \{ failed = error \}(?:(?!\n {4}\}\n)[\s\S])*\n {12}let lost = \(failed as\? Refusal\)\.map \{ !refused\(\$0\) \} \?\? false\n/],
-    ['Store.swift', /as: Agent\.self\)\.id\n {8}\} catch let r as Refusal where !refused\(r\) \{\n {12}if visit == self\.visit \{ lostCreation = /],
+    ['Store.swift', /let id = try await agentDesk\.make\(sent, first: first\)\n[^\n]*\n[^\n]*\n {8}\} catch let r as Refusal where !refused\(r\) \{\n {12}if visit == self\.visit \{ lostCreation = /],
     ['Store.swift', /as: Connections\.self\) \}\n[^\n]*\n {8}catch \{ no = refused\(error\) \}\n[^\n]*\n {8}connectionsUnread = now == nil\n {8}if now != nil \|\| no \{ connections = now \}\n {8}return \(now, no\)\n/],
     ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == connectionWork\.session \{\n {12}let has = await askConnections\(\)\n/],
     ['Store.swift', /link\.call\("myAiAccounts"\)[^\n]*\n {8}\} catch \{ no = refused\(error\) \}\n(?:[^\n]*\n){2} {8}aiUnread = read == nil\n {8}if read != nil \|\| no \{ ai = read \}\n/],
@@ -779,6 +779,16 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /try await keeping\.run\(m\.id\) \{\n[^\n]*\n {12}try await wikiSourceDesk\.keep\(m\.id, text: m\.text\)\n/],
     ['WikiMore.swift', /^(?:(?!request\(\.wikiAdd)[\s\S])*$/],
     ['WikiScreens.swift', /^(?:(?!request\(\.wikiAdd)[\s\S])*$/],
+  ],
+  // What makes it one is the Core's (AgentDeskTests.swift); the Store of Android has these in Agents.test.ts.
+  'an agent asked for again is the one already made, found here or by the server': [
+    ['Store.swift', /lazy var agentDesk = AgentDesk \{ \[unowned self\] in try await request\("createAgent", \$0, as: Agent\.self\)\.id \}\n/],
+    ['Store.swift', /if phase == \.signedOut \{(?:(?!\n {12}\}\n)[\s\S])*\n {16}lostCreation = nil\n {16}agentDesk\.left\(\)\n/],
+    ['Store.swift', /lostCreation = nil\n {16}agentDesk\.found\(lost\.sent\)\n {16}return made\.id\n/],
+    ['Store.swift', /let sent = f\.creation\(handleTyped: handleTyped\)\n[^\n]*\n {8}func settled\(\) \{ if visit == self\.visit, lostCreation\?\.isOf\(f\.name\) == true \{ lostCreation = nil \} \}\n/],
+    ['Store.swift', /agentDesk\.make\(sent, first: first\)\n {12}settled\(\)\n {12}return id\n/],
+    ['Store.swift', /lostCreation = LostCreation\(asked: f, sent: sent, before: before\)/],
+    ['Store.swift', /where refusedAs\(r, "not-found"\) \{\n {12}settled\(\)\n {12}throw r\n/],
   ],
   // How it is sent again with its id is the Core's (OwnMemoryDeskTests.swift); on Android the Store has it in Leaving.test.ts.
   'a memory written by hand, sent again after a lost answer, goes through the same desk, emptied as the person leaves': [

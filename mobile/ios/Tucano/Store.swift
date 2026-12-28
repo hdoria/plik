@@ -55,6 +55,7 @@ final class Store: PreferenceKeeper {
                 showInbox()
                 agentAccess = AgentAccess()
                 lostCreation = nil
+                agentDesk.left()
                 agentReleases.forget()
                 memories = []
                 people = []
@@ -1515,8 +1516,10 @@ final class Store: PreferenceKeeper {
     }
     /// The agent with this name that a creation made though its answer never came.
     func madeBefore(_ name: String) -> Agent? { lostCreation?.made(named: name, among: agents) }
-    /// Makes the agent; asked again after an answer that never came, goes on with the one it made. Nil when this phone was
-    /// signed out meanwhile: nothing more is sent, since it would go as whoever comes next.
+    @ObservationIgnored private lazy var agentDesk = AgentDesk { [unowned self] in try await request("createAgent", $0, as: Agent.self).id }
+    /// Makes the agent; asked again after an answer that never came, goes on with the one it made: found among the agents
+    /// here, or by the server, for who doesn't see it. Nil when this phone was signed out meanwhile: nothing more is sent,
+    /// since it would go as whoever comes next.
     private func makeAgent(_ f: AgentFields, handleTyped: Bool, first: Bool, known: [AgentFields.Known]) async throws -> String? {
         let visit = visit
         var read = true
@@ -1535,16 +1538,23 @@ final class Store: PreferenceKeeper {
                     guard visit == self.visit else { return nil }
                 }
                 lostCreation = nil
+                agentDesk.found(lost.sent)
                 return made.id
             }
         }
         let before = Set(agents.map(\.id))
+        let sent = f.creation(handleTyped: handleTyped)
+        // Made for sure, or gone: nothing with this name is in doubt any more.
+        func settled() { if visit == self.visit, lostCreation?.isOf(f.name) == true { lostCreation = nil } }
         do {
-            var p = f.creation(handleTyped: handleTyped)
-            if first { p["first"] = .bool(true) }
-            return try await request("createAgent", p, as: Agent.self).id
+            let id = try await agentDesk.make(sent, first: first)
+            settled()
+            return id
         } catch let r as Refusal where !refused(r) {
-            if visit == self.visit { lostCreation = LostCreation(asked: f, before: before) }
+            if visit == self.visit { lostCreation = LostCreation(asked: f, sent: sent, before: before) }
+            throw r
+        } catch let r as Refusal where refusedAs(r, "not-found") {
+            settled()
             throw r
         } catch let r as Refusal where nameTaken(r) {
             guard lostCreation?.mayBeMade(named: f.name, me: me, read: read) == true else { throw NameTaken(why: r.why) }
