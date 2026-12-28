@@ -414,6 +414,7 @@ Whoever is in control clicks the screen to use the keyboard there, and `Ctrl+Alt
 - **Keys go as they are pressed.** Each repeat of a key held down is one more. On a Mac, Cmd with a letter that programs use (copy, paste, undo, save and a few others) is Ctrl on the desktop, and any other stays the Mac's own.
 - **What is pasted is typed there,** up to 20,000 characters, in parts that each fit in a request. The page says how much there is to go, and stops when asked. Right after copying on the desktop itself, pasting there pastes that. Characters that no key makes, such as control characters, are left out.
 - **One request at a time.** When one isn't confirmed, the page throws away what waited behind it, says so, and does nothing else until the person looked at the screen and chose to go on.
+- **It never starts with a button held.** A page that opens, or goes on after something wasn't confirmed, first lets go of every mouse button and held key there. Otherwise, the pointer could drag what it goes over.
 - **It warns before anything is lost.** Closing the programs loses what wasn't saved, and somebody who has just asked to save should wait until it finishes. Closing the desktop deletes its files too.
 
 Leaving the page is not giving it back: control ends in two minutes, and the screen stays hidden.

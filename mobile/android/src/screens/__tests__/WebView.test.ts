@@ -9,13 +9,17 @@ type Take = (url: string, disposition: string | null, mime: string | null) => vo
 const phone = vi.hoisted(() => ({ take: null as Take | null, answer: { status: 200, bytes: new Uint8Array() } }))
 vi.stubGlobal('__DEV__', false)
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
-vi.mock('react-native', () => ({ BackHandler: {}, Linking: {}, Platform: { OS: 'android' }, TurboModuleRegistry: {} }))
+vi.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove: () => {} }) }, BackHandler: {}, Linking: {}, Platform: { OS: 'android' }, TurboModuleRegistry: {}, View: 'View' }))
 vi.mock('react-native-webview', () => ({ default: 'WebView' }))
 vi.mock('expo-crypto', () => import('../../app/__tests__/phone'))
 vi.mock('expo-file-system', () => import('../../app/__tests__/phone'))
 vi.mock('expo-sharing', () => ({}))
+vi.mock('../../app/Secrets', () => ({ Secrets: {} }))
 vi.mock('../../app/Servers', () => ({ Servers: {} }))
 vi.mock('../../core/Http', () => ({ Http: { default: { request: async () => phone.answer } } }))
+vi.mock('../../ui/Design', () => ({ Icons: {} }))
+vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
+vi.mock('../YouForms', () => ({}))
 vi.mock('../../../modules/tucano-pin', () => ({
   default: {},
   takeDownloads: async (_: unknown, take: Take) => {
@@ -25,7 +29,7 @@ vi.mock('../../../modules/tucano-pin', () => ({
 }))
 
 const FILE = 'https://ana.example.com/artifact/a1/plan.pdf'
-let shown: string[]
+let shown: (string | null)[]
 /** Each file offered, with what it had at that moment. */
 let offered: [name: string, bytes: unknown][]
 
@@ -38,7 +42,7 @@ const view = () =>
       onShown: (url) => shown.push(url),
       onDownloaded: (file) => offered.push([file.name, disk.get((file as unknown as { path: string }).path)]),
     }),
-  )[0]!.props as unknown as { onLoadStart: (e: { nativeEvent: { url: string } }) => void }
+  ).find((p) => p.type === 'WebView')!.props as unknown as { onLoadStart: (e: { nativeEvent: { url: string } }) => void }
 const goes = (url: string): void => view().onLoadStart({ nativeEvent: { url } })
 const downloads = async (): Promise<void> => {
   phone.take!(FILE, null, 'application/pdf')

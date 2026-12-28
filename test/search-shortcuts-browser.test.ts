@@ -126,6 +126,9 @@ const layout = async (): Promise<Layout> =>
     };
   });
 const WHOLE: Layout = { focus: false, sidebar: true };
+// Whether the sidebar is over the page, which is how it comes out in focus mode.
+const isOver = async (): Promise<boolean> =>
+  (await page.locator(".app.is-peeking").count()) > 0;
 const SHORTCUTS = "Keyboard shortcuts";
 const NEW_CHANNEL = "New channel";
 const QUESTION = "Delete #sales?";
@@ -265,6 +268,12 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
     const last = await took();
     await page.keyboard.up(letter);
     await page.keyboard.up(key);
+    return last;
+  };
+  const holdWithShift = async (letter: string): Promise<boolean> => {
+    await page.keyboard.down("Shift");
+    const last = await holdOn(letter);
+    await page.keyboard.up("Shift");
     return last;
   };
 
@@ -811,6 +820,54 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
     ])("leave $what alone, in their places", async ({ one }) => {
       await open("c/sales", MESSAGE);
       await expect(pressOn(one)).resolves.toBeFalsy();
+      await expect(layout()).resolves.toStrictEqual(WHOLE);
+    });
+  });
+
+  describe("the ones of the sidebar and of focus mode, held down", () => {
+    it.each<{ letter: string; once: Layout; what: string }>([
+      {
+        letter: "B",
+        once: { focus: false, sidebar: false },
+        what: "hide the sidebar",
+      },
+      {
+        letter: "F",
+        once: { focus: true, sidebar: true },
+        what: "go into focus mode",
+      },
+    ])(
+      "$what once, keep the repeats from the browser, and undo it once pressed again",
+      async ({ letter, once }) => {
+        await open("c/sales", MESSAGE);
+        await expect(layout()).resolves.toStrictEqual(WHOLE);
+        await expect(holdWithShift(letter)).resolves.toBeTruthy();
+        await expect(layout()).resolves.toStrictEqual(once);
+        await expect(press(`Shift+${letter}`)).resolves.toBeTruthy();
+        await expect(layout()).resolves.toStrictEqual(WHOLE);
+        await expect(holdWithShift(letter)).resolves.toBeTruthy();
+        await expect(layout()).resolves.toStrictEqual(once);
+        await expect(holdWithShift(letter)).resolves.toBeTruthy();
+        await expect(layout()).resolves.toStrictEqual(WHOLE);
+      }
+    );
+
+    it("bring the sidebar out over the page once in focus mode, and take it back", async () => {
+      await open("c/sales", MESSAGE);
+      await press("Shift+F");
+      await expect(isOver()).resolves.toBeFalsy();
+      await expect(holdWithShift("B")).resolves.toBeTruthy();
+      await expect(isOver()).resolves.toBeTruthy();
+      await expect(holdWithShift("B")).resolves.toBeTruthy();
+      await expect(isOver()).resolves.toBeFalsy();
+    });
+
+    it("do nothing under a window, and leave its keys to the browser", async () => {
+      await open("c/sales", MESSAGE);
+      await press("/");
+      await expect.poll(windows).toStrictEqual([SHORTCUTS]);
+      await expect(holdWithShift("B")).resolves.toBeFalsy();
+      await expect(holdWithShift("F")).resolves.toBeFalsy();
       await expect(layout()).resolves.toStrictEqual(WHOLE);
     });
   });

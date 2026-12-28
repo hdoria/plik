@@ -12,8 +12,8 @@ import type { PostgresChatPages } from './postgres-chat'
 export const WIKI_SOURCE_METHODS = ['wikiSources', 'wikiSource', 'wikiRemoveSource', 'wikiAddNote', 'wikiAddFile', 'wikiAddLink', 'wikiOpenOriginal', 'wikiSchema', 'wikiSaveSchema', 'wikiIngestAgain', 'wikiRedoChange'] as const satisfies readonly Method[]
 
 export function serveWikiSources(pages: Pick<PostgresChatPages, 'onAccess' | 'register' | 'tell'>, pool: Pool, options: WikiSourcesOptions & { service?: AiSource } = {}): PostgresWikiSources {
-  const store = new PostgresWikiSources(pool, { extract: options.extract ?? documentReader(), readLink: options.readLink ?? linkReader() })
   const changed = (): void => pages.tell({ type: 'wiki' })
+  const store = new PostgresWikiSources(pool, { added: changed, extract: options.extract ?? documentReader(), readLink: options.readLink ?? linkReader() })
   pages.onAccess(() => {
     store.accessMoved()
   })
@@ -26,21 +26,9 @@ export function serveWikiSources(pages: Pick<PostgresChatPages, 'onAccess' | 're
   pages.register('wikiRemoveSource', async ({ person, params, now }) => {
     if (await store.removeSource(person.id, checked('wikiRemoveSource', params).id, now)) changed()
   })
-  pages.register('wikiAddNote', async ({ person, params, now }) => {
-    const source = await store.addNote(person.id, checked('wikiAddNote', params), now)
-    changed()
-    return source
-  })
-  pages.register('wikiAddFile', async ({ person, params, now, stopped }) => {
-    const source = await store.addFile(person.id, checked('wikiAddFile', params), now, stopped)
-    changed()
-    return source
-  })
-  pages.register('wikiAddLink', async ({ person, params, now, stopped }) => {
-    const source = await store.addLink(person.id, checked('wikiAddLink', params), now, stopped)
-    changed()
-    return source
-  })
+  pages.register('wikiAddNote', async ({ person, params, now }) => await store.addNote(person.id, checked('wikiAddNote', params), now))
+  pages.register('wikiAddFile', async ({ person, params, now, stopped }) => await store.addFile(person.id, checked('wikiAddFile', params), now, stopped))
+  pages.register('wikiAddLink', async ({ person, params, now, stopped }) => await store.addLink(person.id, checked('wikiAddLink', params), now, stopped))
   pages.register('wikiSchema', async ({ person, params }) => {
     checked('wikiSchema', params)
     return store.schema(person.id)

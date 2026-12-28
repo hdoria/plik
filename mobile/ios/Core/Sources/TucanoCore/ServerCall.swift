@@ -7,6 +7,8 @@ public struct ServerCall: Hashable, Sendable {
     public let method: String
     public let params: [String: JSON]
     init(_ method: String, _ params: [String: JSON] = [:]) { self.method = method; self.params = params }
+    /// With an id of its own: asked again with it, the server does it once.
+    func known(by clientId: String) -> Self { Self(method, params.merging(["clientId": .string(clientId)]) { $1 }) }
 }
 
 extension Link {

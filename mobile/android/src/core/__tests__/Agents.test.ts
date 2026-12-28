@@ -8,6 +8,7 @@ import { Agent, Conversation, type JSON, Person, Snapshot } from '../Models'
 import { Event } from '../Wire'
 
 const { call } = vi.hoisted(() => ({ call: vi.fn() }))
+vi.mock('expo-crypto', () => import('../../app/__tests__/phone'))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...args: unknown[]) => [x, ...args].join('|') }))
 vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null, leave() {} } }))

@@ -82,9 +82,12 @@ export function useLayout(ready: boolean, mac: boolean): DesktopLayout {
         return
       }
       if (!s.ready || getState().dialog || !e.shiftKey || e.altKey || !(s.mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return
-      if (asksFor(e, 'B')) toggle()
-      else if (asksFor(e, 'F')) (used('focus_mode'), concentrate((f) => !f))
-      else return
+      // Held down, each acts once. The repeats are the app's too: the browser has shortcuts of its own there.
+      if (asksFor(e, 'B')) {
+        if (!e.repeat) toggle()
+      } else if (asksFor(e, 'F')) {
+        if (!e.repeat) (used('focus_mode'), concentrate((f) => !f))
+      } else return
       e.preventDefault()
       e.stopPropagation()
     }

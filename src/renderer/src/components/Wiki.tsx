@@ -25,6 +25,7 @@ import { AgentAvatar, Icon, type IconName } from './ui'
 import { screenOf } from '../../../shared/screens'
 import { onPostgres, serves } from '../served'
 import { hasWindowOver, isPageBehind } from '../window-over'
+import { WikiRequests } from '../wiki-requests'
 
 const DEFAULT_KINDS = (): string[] => [L('ui.wiki.person'), L('ui.wiki.project'), L('ui.wiki.topic'), L('ui.wiki.decision')]
 const CODE = /```[\s\S]*?```|`[^`\n]*`/g
@@ -888,6 +889,8 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   const [wide, setWide] = useState(false)
   useEffect(() => void (!panel && setWide(false)), [panel])
   const close = (): void => navigate({ kind: 'wiki' })
+  // Held here, and not where a source is added: a file dropped on the map may be sent again from the sources.
+  const requests = useRef(new WikiRequests())
   const [imported, setImported] = useState<WikiImport | { error: string } | 'busy' | null>(null)
   const startImport = (): void => {
     const failed = (e: Error): void => setImported({ error: e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') })
@@ -973,7 +976,7 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
       e.preventDefault()
       setDropping(0)
       const fs = [...e.dataTransfer.files]
-      if (fs.length) void addWikiFiles(fs).then((errs) => (setDropError(errs), navigate({ kind: 'wiki', tab: 'sources' })))
+      if (fs.length) void addWikiFiles(fs, requests.current).then((errs) => (setDropError(errs), navigate({ kind: 'wiki', tab: 'sources' })))
     }
   }
 
@@ -995,7 +998,7 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
     else if (pendingError) curating = <p className="field__error" role="alert">{pendingError}</p>
     else if (pendingLoaded) curating = <WikiPending list={pending} />
   }
-  const content = view.source && sourced ? <WikiSourceView key={view.source} id={view.source} /> : view.title ? <WikiPageView key={view.title} title={view.title} data={data} /> : view.tab === 'sources' && sourced ? <WikiSources errors={dropError} /> : curating
+  const content = view.source && sourced ? <WikiSourceView key={view.source} id={view.source} /> : view.title ? <WikiPageView key={view.title} title={view.title} data={data} /> : view.tab === 'sources' && sourced ? <WikiSources errors={dropError} requests={requests} /> : curating
 
   return (
     <Sheet
@@ -2000,7 +2003,7 @@ function WikiReviewPane(): ReactNode {
 const ACCEPT = '.pdf,.docx,.xlsx,.csv,.txt,.md,.markdown,.json'
 
 // Files as base64, one after the other; what fails says why.
-export async function addWikiFiles(files: File[]): Promise<string[]> {
+async function addWikiFiles(files: File[], requests: WikiRequests): Promise<string[]> {
   const errors: string[] = []
   for (const f of files) {
     if (onPostgres() && f.size > MAX_SERVER_DOC_BYTES) {
@@ -2014,7 +2017,7 @@ export async function addWikiFiles(files: File[]): Promise<string[]> {
         r.onerror = () => rej(r.error ?? new Error('read'))
         r.readAsDataURL(f)
       })
-      await call('wikiAddFile', { name: f.name, data })
+      await requests.add('wikiAddFile', { name: f.name, data })
     } catch (e) {
       errors.push(`${f.name}: ${e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e)}`)
     }
@@ -2059,7 +2062,7 @@ function SourceStatus({ s }: { s: WikiSource }): ReactNode {
   return null
 }
 
-function AddSources({ errors: dropped }: { errors: string[] }): ReactNode {
+function AddSources({ errors: dropped, requests }: { errors: string[]; requests: React.RefObject<WikiRequests> }): ReactNode {
   const [link, setLink] = useState('')
   const importingLink = useRef(false)
   const pg = onPostgres()
@@ -2070,7 +2073,7 @@ function AddSources({ errors: dropped }: { errors: string[] }): ReactNode {
   const files = (list: FileList | null): void => {
     if (!list?.length || busy) return
     setBusy(L('ui.wiki.readingTheFiles'))
-    void addWikiFiles([...list]).then((errs) => (setErrors(errs), setBusy('')))
+    void addWikiFiles([...list], requests.current).then((errs) => (setErrors(errs), setBusy('')))
   }
   const addLink = (): void => {
     if (busy || importingLink.current || !link.trim()) return
@@ -2080,7 +2083,7 @@ function AddSources({ errors: dropped }: { errors: string[] }): ReactNode {
       setErrors([])
     }
     setBusy(L('ui.wiki.fetchingThePage'))
-    void call('wikiAddLink', { url: pg ? link.trim() : link }).then(
+    void requests.current.add('wikiAddLink', { url: pg ? link.trim() : link }).then(
       () => (setLink(''), setBusy(''), setErrors([])),
       (e: Error) => (setBusy(''), setErrors([e.message]))
     ).finally(() => { importingLink.current = false })
@@ -2088,7 +2091,7 @@ function AddSources({ errors: dropped }: { errors: string[] }): ReactNode {
   const addNote = (): void => {
     if (busy || !note.trim()) return
     setBusy(L('ui.wiki.saving'))
-    void call('wikiAddNote', { text: note }).then(
+    void requests.current.add('wikiAddNote', { text: note }).then(
       () => (setNote(''), setBusy(''), setErrors([])),
       (e: Error) => (setBusy(''), setErrors([e.message]))
     )
@@ -2160,7 +2163,7 @@ function AddSources({ errors: dropped }: { errors: string[] }): ReactNode {
   )
 }
 
-function WikiSources({ errors }: { errors: string[] }): ReactNode {
+function WikiSources({ errors, requests }: { errors: string[]; requests: React.RefObject<WikiRequests> }): ReactNode {
   const rev = useStore((s) => s.wikiRev)
   const [list, setList] = useState<WikiSource[] | null>(null)
   const [error, setError] = useState('')
@@ -2176,7 +2179,7 @@ function WikiSources({ errors }: { errors: string[] }): ReactNode {
     <div className="wk-pane">
       <PaneHead icon="book" title={L('ui.wiki.sources')} lede={onPostgres() ? L('ui.wiki.teamSources') : L('ui.wiki.curatorUsesTheseSourcesTo')} />
       {error && <p className="field__error" role="alert">{error}</p>}
-      <AddSources errors={errors} />
+      <AddSources errors={errors} requests={requests} />
       {list && list.length > 0 && (
         <div className="wk-sources">
           {list.map((s) => (

@@ -30,6 +30,34 @@ const receiptOf = ({ clientId, method, personId }: MadeRequest) =>
     eq(madeReceipts.clientId, clientId)
   );
 
+const digestOf = ({ clientId }: MadeRequest, content: string): string => {
+  if (!isClientId(clientId)) {
+    throw new Refusal(
+      L("shared.rpcShapes.invalidRequestField", { field: "clientId" })
+    );
+  }
+  return createHash("sha256").update(content).digest("hex");
+};
+
+// What this request made before, if it is done, writing nothing and waiting for
+// no one: for whoever has long work to do before `madeBefore`, which still has
+// the last word. The caller has checked that the person may ask.
+export async function alreadyMade(
+  c: PoolClient,
+  request: MadeRequest,
+  content: string
+): Promise<string[] | undefined> {
+  const contentHash = digestOf(request, content);
+  const [before] = await drizzleOn(c)
+    .select({ contentHash: madeReceipts.contentHash, made: madeReceipts.made })
+    .from(madeReceipts)
+    .where(receiptOf(request));
+  if (before !== undefined && before.contentHash !== contentHash) {
+    throw new Refusal(L("core.madeOnce.conflict"));
+  }
+  return before?.made;
+}
+
 // The ids of what this request made before, or nothing when it is the first, and
 // then `recordMade` says in the same transaction what it made. One being written
 // is waited for: its receipt holds the place until it commits, or fails and gives
@@ -41,15 +69,9 @@ export async function madeBefore(
   content: string,
   now: number
 ): Promise<string[] | undefined> {
-  if (!isClientId(request.clientId)) {
-    throw new Refusal(
-      L("shared.rpcShapes.invalidRequestField", { field: "clientId" })
-    );
-  }
-  const contentHash = createHash("sha256").update(content).digest("hex");
-  const db = drizzleOn(c);
+  const contentHash = digestOf(request, content);
   const { clientId, method, personId } = request;
-  const taken = await db
+  const taken = await drizzleOn(c)
     .insert(madeReceipts)
     .values({ at: now, clientId, contentHash, method, personId })
     .onConflictDoNothing()
@@ -57,17 +79,11 @@ export async function madeBefore(
   if (taken.length > 0) {
     return undefined;
   }
-  const [before] = await db
-    .select({ contentHash: madeReceipts.contentHash, made: madeReceipts.made })
-    .from(madeReceipts)
-    .where(receiptOf(request));
+  const before = await alreadyMade(c, request, content);
   if (before === undefined) {
     throw new Error("The receipt went away while it was read");
   }
-  if (before.contentHash !== contentHash) {
-    throw new Refusal(L("core.madeOnce.conflict"));
-  }
-  return before.made;
+  return before;
 }
 
 export async function recordMade(
