@@ -557,6 +557,31 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(finds(one, agentId)).resolves.toBe("");
     }, 60_000);
 
+    it("are erased for an agent that was put away, and the history has its name", async () => {
+      const one = await machine();
+      const agentId = await agent();
+      await leaves(one, agentId, "a letter");
+      await agents.archive(owner, agentId, true);
+      await desks.erase(owner, agentId);
+      await vi.waitFor(async () => {
+        await expect(kept(one, agentId)).resolves.toBeUndefined();
+      }, SOON);
+      const history = async (): Promise<unknown[]> => {
+        const { rows } = await sql.query<{ named: boolean }>(
+          "SELECT detail::jsonb->>'agent' = a.name AS named FROM activity JOIN agents a ON a.id = target WHERE kind = 'desk.erased' AND target = $1",
+          [agentId]
+        );
+        return rows;
+      };
+      await expect(history()).resolves.toStrictEqual([{ named: true }]);
+      // Nor is one that isn't there named, or written about.
+      await agents.delete(owner, agentId);
+      await expect(outcome(desks.erase(owner, agentId))).resolves.toBe(
+        "not-found"
+      );
+      await expect(history()).resolves.toHaveLength(1);
+    }, 60_000);
+
     it("are erased when their runner comes, and are nobody's until then", async () => {
       const one = await machine();
       const agentId = await agent();

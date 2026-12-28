@@ -160,12 +160,19 @@ async function erase(
   o: { agentId: string; found?: Asking["found"]; personId: string }
 ): Promise<void> {
   const { agentId, found, personId } = o;
-  const agent = await activeAgent(c, agentId);
+  // Put away or not.
+  const [agent] = await drizzleOn(c)
+    .select({ name: agents.name })
+    .from(agents)
+    .where(and(eq(agents.id, agentId), isNull(agents.deletedAt)));
+  if (agent === undefined) {
+    refuse("not-found");
+  }
   const at = Date.now();
   await audit(c, {
     actor: personId,
     at,
-    detail: { agent: agent?.name ?? "" },
+    detail: { agent: agent.name },
     kind: "desk.erased",
     target: agentId,
   });
