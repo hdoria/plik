@@ -86,24 +86,21 @@ interface Desk {
   usedAt: number;
 }
 
-// Who may see an agent's desktop and take it, all in this one place: whoever may
-// have the agent use a computer, and is the owner, an administrator or the one
-// who made the agent. The desktop has accounts that others opened, so it takes
-// more than asking the agent for work.
+// Who may see an agent's desktop and take it, all in this one place: the server
+// asks here at each picture and each gesture, and the page shows a desktop to
+// whoever `view` says one to. The owner and administrators, for an agent that may
+// use a computer. The desktop has accounts that others opened, so it takes more
+// than asking the agent for work, or than having made it (docs/adr/0021).
 export async function mayUseDesk(
   c: PoolClient,
   who: { agentId: string; personId: string }
 ): Promise<boolean> {
-  const allowed = await allowedFor(c, who.personId);
   const person = await presentPerson(c, who.personId);
-  if (person === undefined || !allowed.includes(who.agentId)) {
+  if (person === undefined || !isAdmin(person)) {
     return false;
   }
-  const [agent] = await drizzleOn(c)
-    .select({ by: agents.createdBy })
-    .from(agents)
-    .where(eq(agents.id, who.agentId));
-  return isAdmin(person) || agent?.by === who.personId;
+  const allowed = await allowedFor(c, who.personId);
+  return allowed.includes(who.agentId);
 }
 
 // Whether the agent may still have one at all, whoever opened it. A pause of the

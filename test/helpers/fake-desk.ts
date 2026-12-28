@@ -39,7 +39,7 @@ export const wordsIn = (jpeg: Buffer | undefined): string =>
 export class FakeDesk extends FakeBox {
   // What its screen shows, and how it makes a picture of that.
   shows = "at first";
-  draws = jpegOf;
+  draws: (words: string) => Buffer | Promise<Buffer> = jpegOf;
   // What the hands did, in the words of the program that does it.
   readonly done: string[] = [];
   // Set, a handover waits for it.

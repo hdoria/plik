@@ -19,12 +19,8 @@ import { duplexPair } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { openDoors } from "../src/runner/closed.ts";
-import {
-  ACT_LIMITS,
-  askingOf,
-  LET_GO,
-  stepsOf,
-} from "../src/runner/desk/acts.ts";
+import { ACT_LIMITS } from "../src/runner/desk/act-limits.ts";
+import { askingOf, LET_GO, stepsOf } from "../src/runner/desk/acts.ts";
 import type { Step } from "../src/runner/desk/acts.ts";
 import { empty, keepFiles, remove } from "../src/runner/desk/files.ts";
 import { ranBy } from "../src/runner/desk/kernel.ts";
@@ -325,6 +321,8 @@ describe("what a hand may do", () => {
       { do: "scroll", down: -3, x: 0, y: 0 },
       "mousemove 0 0 click --delay 8 --repeat 3 4",
     ],
+    // Where the pointer is.
+    [{ do: "free", x: 1, y: 1 }, LET_GO],
     [{ do: "key", key: "enter" }, "key --delay 4 Return"],
     [{ do: "key", key: "s", with: ["ctrl"] }, "key --delay 4 ctrl+U0073"],
     [{ do: "type", text: "é" }, "key --delay 4 U00e9"],

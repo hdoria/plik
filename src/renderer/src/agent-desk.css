@@ -1,0 +1,97 @@
+/* An agent's desktop on its page (components/AgentDesk.tsx): the screen takes all
+   the room there is, so that what is written on it can be read. */
+.page-body:has(.desk-view) {
+  max-width: calc(1280px + 104px);
+}
+.page-body:has(.desk-view) .agent-hero {
+  max-width: none;
+}
+.desk-view__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.desk-view__bar p {
+  flex-basis: 260px;
+  margin: 0;
+}
+.desk-screen {
+  position: relative;
+  /* As wide as a window this tall can show whole, with the bar over it. */
+  width: min(100%, max(320px, calc((100dvh - 210px) * 1.6)));
+  aspect-ratio: 8 / 5;
+  margin-inline: auto;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: #1d1d1f;
+}
+.desk-screen + p {
+  margin-top: 12px;
+}
+.desk-screen canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.desk-screen--mine:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.desk-screen__hands {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  user-select: none;
+}
+/* It hears the keyboard, under what the pointer touches. */
+.desk-screen__keys {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  opacity: 0;
+  resize: none;
+  pointer-events: none;
+}
+.desk-screen__note,
+.desk-screen__stop:not([hidden]),
+.desk-screen__lost:not(:empty) {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  margin: 0;
+  padding: 8px 12px;
+  transform: translateX(-50%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--shadow-lg);
+  font-size: 13px;
+}
+/* It has nothing to press, and what is under it still has. */
+.desk-screen__lost {
+  pointer-events: none;
+}
+/* What stopped leaves the screen in sight, which is where to look. */
+.desk-screen__stop:not([hidden]) {
+  border-color: var(--accent);
+}
+.desk-screen__stop p {
+  margin: 0;
+}
+.desk-return {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
