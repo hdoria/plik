@@ -1,0 +1,53 @@
+# A live line (docs/adr/0021) behind the proxies that stand in front of a server: Caddy with the site that new-client
+# writes, and nginx with what docs/agent-computers.md says to add.
+name: Proxies proof
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &paths
+      - ".github/workflows/proxies-proof.yml"
+      - "deploy/proxy.yaml"
+      - "docker/runner/**"
+      - "docs/agent-computers.md"
+      - "ops/installation.ts"
+      - "src/core/runners/**"
+      - "src/runner/live*.ts"
+      - "src/runner/link.ts"
+      - "src/runner/serve.ts"
+      - "src/server/runner-door.ts"
+      - "src/server/runner-live.ts"
+      - "test/fixtures/live-box.ts"
+      - "test/fixtures/runner-proxies.yaml"
+      - "test/helpers/certificates.ts"
+      - "test/runner-proxies-docker.test.ts"
+      - "package-lock.json"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proxies-proof-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lines:
+    name: Live lines behind Caddy and nginx
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Try both
+        env:
+          RUNNER_PROOF: "1"
+        run: npx vitest run --reporter=verbose test/runner-proxies-docker.test.ts
