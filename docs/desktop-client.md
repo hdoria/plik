@@ -138,11 +138,14 @@ people ([ADR 0020](adr/0020-link-de-convite-geral.md)) the app asks for the emai
 from before either of them shows the server's answer: open the link in the browser.
 
 1. Main shows its own dialog with the server's address, and [the name the server gives itself](#the-servers-name). Nothing is
-   spent before the person confirms. No Enter should confirm it before they read the address:
+   spent before the person confirms. The button already chosen depends on who brought the link:
    - **On the connection page**, Enter in the link's field and on its button sends the link as it is let go, so a key held down
-     doesn't go on to answer the dialog, which opens with **Connect** chosen.
+     doesn't go on to answer the dialog, which opens with **Connect** chosen. With Cmd down it acts as it goes down, because a
+     Mac doesn't tell the page when it is let go.
    - **A link the system hands over** opens the dialog over whatever the person is typing, in any program. Both of its
      questions open with **Cancel** chosen.
+   - **Connect with the copied link**, in the menu, takes an Enter as it goes down, and shows the address only in the dialog.
+     It opens with **Cancel** chosen too.
 2. `redeemCode` (`src/main/redeem.ts`) posts the code to `<origin>/pair` and gets a device key back. A used, expired or
    rate-limited code returns `used`, and the page shows why.
 3. The key is sealed with `safeStorage`. When the system's store is unavailable (or Linux's `basic_text`), nothing is

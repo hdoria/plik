@@ -163,6 +163,26 @@ describe.skipIf(!browser)("the button that shows the screen in a call", () => {
     });
   });
 
+  // A Mac never says that Enter was let go with Cmd down.
+  it("leaves an Enter with Cmd down to the browser, once", async () => {
+    await visit("screen", async (page, button) => {
+      await button.focus();
+      await page.evaluate(() => {
+        window.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") {
+            window.call?.asked.push(!event.defaultPrevented);
+          }
+        });
+      });
+      await page.keyboard.down("Meta");
+      await page.keyboard.down("Enter");
+      await page.keyboard.down("Enter");
+      await page.keyboard.up("Meta");
+      await page.keyboard.up("Enter");
+      await expect(asked(page)).resolves.toStrictEqual([true, false]);
+    });
+  });
+
   // No question of the app's opens over these with the yes chosen, and muting doesn't wait.
   it.each(["microphone", "camera"])(
     "leaves the %s as it was, on the press",

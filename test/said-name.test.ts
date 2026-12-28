@@ -444,11 +444,29 @@ describe("what the person did not agree to", () => {
   });
 });
 
+// Picks the copied link in the menu, and waits for its question.
+const fromTheMenu = async (origin: string): Promise<void> => {
+  const opened = latch();
+  showMessageBox.mockImplementation(async () => {
+    opened.open();
+    return { response: NO };
+  });
+  const copied = servers()
+    .menu(() => linkTo(origin))
+    .find(({ label }) => label === L("main.servers.connectWithTheCopiedLink"));
+  const { click }: { click?: unknown } = { ...copied };
+  if (typeof click !== "function") {
+    throw new TypeError("The menu has no copied link");
+  }
+  Reflect.apply(click, undefined, []);
+  await opened.opened;
+};
+
 describe("the button already chosen", () => {
   const connect = L("main.servers.connect");
   const cancel = L("main.servers.cancel");
 
-  it("connects by a link the person brought", async () => {
+  it("connects by a link the person pasted", async () => {
     const origin = await serverThat(sends(brand("Acme Works")));
     await pasted(linkTo(origin));
     const unnamed = await serverThat(sends(brand("PopOS", false)));
@@ -457,6 +475,13 @@ describe("the button already chosen", () => {
       { enter: connect, esc: cancel },
       { enter: connect, esc: cancel },
     ]);
+  });
+
+  // The Enter that picks it in the menu may still be down.
+  it("refuses the copied link that the menu takes", async () => {
+    const origin = await serverThat(sends(brand("Acme Works")));
+    await fromTheMenu(origin);
+    expect(taken()).toStrictEqual([{ enter: cancel, esc: cancel }]);
   });
 
   // It opens over whatever they are typing, and that may be about to end in Enter.
@@ -474,22 +499,7 @@ describe("the button already chosen", () => {
 describe("the question", () => {
   it("the menu's copied link is one the person brought", async () => {
     const origin = await serverThat(sends(brand("Acme Works")));
-    const opened = latch();
-    showMessageBox.mockImplementation(async () => {
-      opened.open();
-      return { response: NO };
-    });
-    const copied = servers()
-      .menu(() => linkTo(origin))
-      .find(
-        ({ label }) => label === L("main.servers.connectWithTheCopiedLink")
-      );
-    const { click }: { click?: unknown } = { ...copied };
-    if (typeof click !== "function") {
-      throw new TypeError("The menu has no copied link");
-    }
-    Reflect.apply(click, undefined, []);
-    await opened.opened;
+    await fromTheMenu(origin);
     expect(questions()).toStrictEqual([
       question(origin, withName("Acme Works")),
     ]);

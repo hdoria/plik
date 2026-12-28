@@ -238,6 +238,22 @@ describe.skipIf(!browser)("the link of a server, by the keyboard", () => {
     });
   });
 
+  // A Mac never says that Enter was let go with Cmd down, as it may be just after pasting.
+  it("is left to the browser for an Enter with Cmd down, once", async () => {
+    await visit(async ({ field, page }) => {
+      await field.focus();
+      await page.evaluate(() => {
+        window.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") {
+            window.paired.links.push(event.defaultPrevented ? "held" : "left");
+          }
+        });
+      });
+      await keys(page, "+Meta +Enter +Enter -Meta -Enter");
+      await expect(sent(page)).resolves.toStrictEqual(["left", "held"]);
+    });
+  });
+
   it("is not sent by the Enter that ends a character being composed", async () => {
     await visit(async ({ field, page }) => {
       await field.focus();

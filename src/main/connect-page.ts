@@ -223,8 +223,9 @@ $('restart').onclick = () => api.installUpdate()
 function asLetGo(place, button) {
   let pressed = false
   place.onkeydown = (e) => {
-    // The Enter that ends a character being composed is not for the button.
-    if (e.key !== 'Enter' || e.isComposing) return
+    // The Enter that ends a character being composed is not for the button. And a Mac never says that a key was let go
+    // with Cmd down, as it may be just after pasting: that one acts as it goes down, once.
+    if (e.key !== 'Enter' || e.isComposing || (e.metaKey && !e.repeat)) return
     e.preventDefault()
     if (!e.repeat) pressed = true
   }

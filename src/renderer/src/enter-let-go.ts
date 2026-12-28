@@ -17,7 +17,8 @@ export const useEnterLetGo = (): EnterKeys => {
       isPressed.current = false;
     },
     onKeyDown: (event) => {
-      if (event.key !== "Enter") {
+      // A Mac never says that a key was let go with Cmd down: that one acts as it goes down, once.
+      if (event.key !== "Enter" || (event.metaKey && !event.repeat)) {
         return;
       }
       // Not the click that each repeat of it makes.

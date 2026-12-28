@@ -66,8 +66,9 @@ export interface ServerInfo {
 // invite (the person said yes to an invite's server: the app's page asks their name)
 export type PairResult = 'invite' | 'paired' | 'cancelled' | 'invalid' | 'unsafe' | 'used' | 'unreachable'
 
-// Who a link comes from: the person, who pasted it, or the system, which any web page can have open one.
-type Brought = 'person' | 'system'
+// Who a link comes from: the person, who pasted it, or who took it from the clipboard by the menu, or the system, which
+// any web page can have open one.
+type Brought = 'menu' | 'person' | 'system'
 
 export interface ServersDeps {
   dataDir: () => string
@@ -112,14 +113,14 @@ function guard(ses: Session, origin: string, page: Page): void {
   ses.setDevicePermissionHandler(() => false)
 }
 
-// The address is always the question; anything else about the server comes after it. A link that the system hands over
-// opens it over whatever the person is typing, in this app or in another, and that may end in Enter: the yes isn't
-// chosen already then.
+// The address is always the question; anything else about the server comes after it. The yes is already chosen only for a
+// link pasted on the connection page, which waits for Enter to be let go. One that the system hands over opens the question
+// over whatever the person is typing, in any program, and in the menu Enter picks as it goes down.
 const saysYes = async (origin: string, detail: string, from: Brought): Promise<boolean> => {
   const { response } = await dialog.showMessageBox({
     type: 'question',
     buttons: [L('main.servers.connect'), L('main.servers.cancel')],
-    defaultId: from === 'system' ? 1 : 0,
+    defaultId: from === 'person' ? 0 : 1,
     cancelId: 1,
     message: L('main.servers.connectToTheTucanoAtName', { name: serverName(origin) }),
     detail
@@ -847,7 +848,7 @@ export class Servers {
       { label: L('main.servers.thisComputer'), click: () => (this.showLocal(), this.deps.showLocal()) },
       ...this.windowsMenu(),
       { type: 'separator' },
-      { label: L('main.servers.connectWithTheCopiedLink'), click: () => void Promise.resolve(pasted()).then((t) => this.pairFromOutside(t, 'person')) },
+      { label: L('main.servers.connectWithTheCopiedLink'), click: () => void Promise.resolve(pasted()).then((t) => this.pairFromOutside(t, 'menu')) },
       ...(list.length
         ? [{ label: L('main.servers.forgetAServer'), submenu: list.map((s): MenuItemConstructorOptions => ({ label: serverName(s.origin), click: () => void this.forget(s.id, true) })) }]
         : [])
