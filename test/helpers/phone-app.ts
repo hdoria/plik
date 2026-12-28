@@ -158,6 +158,18 @@ export interface PhoneRoutineForm {
   ) => { routine: Record<string, unknown> };
 }
 
+/** The way of a routine's form to the server, a lost answer included. */
+export interface PhoneRoutineDesk {
+  save: (
+    form: PhoneRoutineForm,
+    fields: object,
+    conversationId: string,
+    routines: readonly object[]
+  ) => Promise<void>;
+  /** It is there, and its time is still to be put right. */
+  readonly saved: boolean;
+}
+
 /** What a person turned on and off in a list others change too. */
 export interface PhoneChoice {
   readonly add: readonly string[];
@@ -622,6 +634,7 @@ export interface PhoneApp {
     decode: (json: unknown) => object;
     list: PhoneDecoder<object[]>;
   };
+  RoutineDesk: new (line: Pick<PhoneStore, "request">) => PhoneRoutineDesk;
   /** `phoneOffset`: the phone's clock, in minutes from UTC. */
   RoutineForm: new (
     existing: object | null,
@@ -711,6 +724,7 @@ const FROM = {
   "core/JoinDesk.ts": ["JoinDesk"],
   "core/JoinDoor.ts": ["serverJoinDoor"],
   "core/LineWait.ts": ["LineWait"],
+  "core/RoutineDesk.ts": ["RoutineDesk"],
   "core/RoutineForm.ts": ["RoutineForm"],
   "core/SharedInviteDesk.ts": ["SharedInviteDesk"],
   "core/SignInDesk.ts": ["SignInDesk"],

@@ -720,7 +720,13 @@ const KEPT: Record<string, [string, RegExp][]> = {
   'a routine is asked for at set times only, and one that something else starts shows none and keeps what starts it': [
     ['RoutineEditor.swift', /if form\.keepsSchedule \{\s+Section\("Quando"\) \{\s+Text\("Este agendamento avançado será mantido\.[^\n]*\n[^\n]*\n\s+\}\n\s+\} else \{\s+Section\("Quando"\) \{\s+DatePicker\("Hora", selection: time, /],
     ['RoutineEditor.swift', /^(?:(?!\.segmented)[\s\S])*$/],
-    ['RoutineEditor.swift', /request\(\.saveRoutine\(form\.routine\(f, in: conversation, by: clock\)\)\)/],
+  ],
+  // How it is saved, and asked for again once an answer is lost, is the Core's (RoutineDeskTests.swift).
+  'a routine asked for again after a lost answer goes through the same desk, kept while the form is open': [
+    ['RoutineEditor.swift', /@State private var desk: RoutineDesk\?/],
+    ['RoutineEditor.swift', /let sending = desk \?\? RoutineDesk\(store\)\n\s+desk = sending\n\s+try await sending\.save\(form, f, in: conversation, store\.routines\)\n/],
+    ['RoutineEditor.swift', /^(?:(?!\.saveRoutine\()[\s\S])*$/],
+    ['RoutineEditor.swift', /self\.error = desk\?\.saved != true \? error\.localizedDescription : String\(localized: "Rotina salva\. Falta ajustar o horário\./],
   ],
   // What is kept and which message opens are the Core's to say (ReadingPlacesTests.swift, ReturnPlaceTests.swift); on Android the
   // Store has these in Leaving.test.ts, the notice in Notices.test.ts and the list in ReadingPlace.test.ts.

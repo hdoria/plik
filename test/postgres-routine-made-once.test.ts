@@ -1,7 +1,9 @@
 // A new routine asked for again after its answer was lost (saveRoutine's
-// clientId, src/core/postgres/made-once.ts), through signed-in pages: one
-// routine, whatever was done to it meanwhile, and nothing for whoever may no
-// longer make one. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
+// clientId, src/core/postgres/made-once.ts), through signed-in pages and the
+// Android app's own form: one routine, whatever was done to it meanwhile, and
+// nothing for whoever may no longer make one. Real PostgreSQL in Docker: only
+// with POSTGRES_PROOF=1.
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
@@ -32,6 +34,8 @@ import { PostgresChatPages } from "../src/server/postgres-chat";
 import { L } from "../src/shared/lang";
 import { MAX_AGENT_ROUTINES } from "../src/shared/types";
 import type { Person, Routine, RoutineInput } from "../src/shared/types";
+import { phoneApp } from "./helpers/phone-app";
+import type { PhoneApp, PhoneStore } from "./helpers/phone-app";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
 import {
@@ -117,6 +121,7 @@ test("reads what was asked also once its date passed, and refuses that date only
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "a routine asked for again on PostgreSQL",
   () => {
+    let app: PhoneApp;
     let root = "";
     let sql: Pool;
     let pool: Pool;
@@ -125,6 +130,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let base = "";
     let mine: Page;
     let theirs: Page;
+    const phones: PhoneStore[] = [];
 
     const pageOf = async (who: Person): Promise<Page> =>
       await openPage(base, { "x-person": who.id });
@@ -133,6 +139,57 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     // How many times the other page was told that the routines changed.
     const told = (): number =>
       theirs.events().filter(({ type }) => type === "routines_changed").length;
+
+    // A new routine in the phone's form: nine there, which is noon on the server.
+    const phoneForm = async () => {
+      const store = new app.Store(
+        { id: randomUUID(), origin: base, pin: null },
+        owner.id
+      );
+      phones.push(store);
+      store.start();
+      await waitFor("the phone opens", () => store.phase === "live");
+      const form = new app.RoutineForm(
+        null,
+        -new Date().getTimezoneOffset() - 180
+      );
+      const fields = {
+        ...form.opened("scribe", () => false, []),
+        name: "Digest",
+        prompt: "Sum up the week",
+      };
+      const desk = new app.RoutineDesk(store);
+      const save = async (): Promise<void> => {
+        const list = await listed();
+        await desk.save(
+          form,
+          fields,
+          FIXTURE.general,
+          list.map((routine) => app.Routine.decode(routine))
+        );
+      };
+      // The next save is done there, `meanwhile` happens, and its answer never comes.
+      const lose = async (
+        meanwhile: (made: Routine) => Promise<unknown>
+      ): Promise<void> => {
+        const { request } = store;
+        store.request = async (method, params) => {
+          const answer = await request.call(store, method, params);
+          if (method !== "saveRoutine") {
+            return answer;
+          }
+          store.request = request;
+          const [made] = await listed();
+          if (made === undefined) {
+            throw new Error("Nothing was made");
+          }
+          await meanwhile(made);
+          throw Object.assign(new Error("the line fell"), { offline: true });
+        };
+        await expect(save()).rejects.toThrow("the line fell");
+      };
+      return { lose, save };
+    };
 
     beforeAll(async () => {
       root = path.join(mkdtempSync(path.join(tmpdir(), "pg-once-")), "proof");
@@ -163,8 +220,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await pages.start();
       http = createServer((req, res) => {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
-        // The server's sign-in, in short: whom the header names.
-        const who = PEOPLE.get(String(req.headers["x-person"]));
+        // The server's sign-in, in short: whom the header names, or a phone's cookie.
+        const who = PEOPLE.get(
+          String(
+            req.headers["x-person"] ??
+              req.headers.cookie?.replace(/^tucano=/u, "")
+          )
+        );
         if (who === undefined || !pages.handles(url.pathname)) {
           res.writeHead(401).end();
           return;
@@ -176,6 +238,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // oxlint-disable-next-line no-unsafe-type-assertion -- it listens on a port, never on a pipe
       const { port } = http.address() as AddressInfo;
       base = `http://127.0.0.1:${port}`;
+      app = await phoneApp();
     }, 300_000);
 
     beforeEach(async () => {
@@ -196,6 +259,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     afterEach(() => {
       mine.close();
       theirs.close();
+      for (const phone of phones.splice(0)) {
+        phone.stop();
+      }
     });
 
     afterAll(async () => {
@@ -421,6 +487,48 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(listed()).resolves.toStrictEqual([]);
       const made = await create(mine, "one");
       await expect(listed()).resolves.toStrictEqual([made]);
+    });
+
+    describe("from the phone's form, three hours behind the server", () => {
+      it("is one, with its time put right and what was changed meanwhile kept", async () => {
+        const { lose, save } = await phoneForm();
+        await lose(
+          async (made) =>
+            await create(mine, undefined, { ...made, name: "Mine" })
+        );
+        await save();
+        const now = await listed();
+        expect(now).toHaveLength(1);
+        expect(now[0]).toMatchObject({
+          enabled: true,
+          name: "Mine",
+          schedule: { time: "12:00" },
+        });
+      }, 60_000);
+
+      it("is one, still off when it was turned off meanwhile", async () => {
+        const { lose, save } = await phoneForm();
+        await lose(
+          async (made) =>
+            await create(mine, undefined, { ...made, enabled: false })
+        );
+        await save();
+        const now = await listed();
+        expect(now).toHaveLength(1);
+        expect(now[0]).toMatchObject({ enabled: false });
+      }, 60_000);
+
+      it("is said to be gone when it was deleted meanwhile, and made only when saved once more", async () => {
+        const { lose, save } = await phoneForm();
+        await lose(async ({ id }) => await mine.call("removeRoutine", { id }));
+        const said = await refusal(save());
+        expect(said.code).toBe("not-found");
+        await expect(listed()).resolves.toStrictEqual([]);
+        await save();
+        const now = await listed();
+        expect(now).toHaveLength(1);
+        expect(now[0]).toMatchObject({ schedule: { time: "12:00" } });
+      }, 60_000);
     });
   }
 );

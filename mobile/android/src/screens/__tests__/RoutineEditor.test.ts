@@ -1,6 +1,7 @@
 import { createElement as h } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { type JSON as Json, Routine } from '../../core/Models'
+import { Refusal } from '../../app/Store'
 import { RoutineEditor } from '../RoutineEditor'
 import { clearScreen, onScreen } from './onScreen'
 
@@ -12,7 +13,7 @@ vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await
 vi.mock('react-native', () => ({ ...names('Modal', 'Pressable', 'ScrollView', 'Text', 'View'), useWindowDimensions: () => ({ width: 400 }) }))
 vi.mock('../../app/Store', () => ({
   Refusal: class extends Error {
-    constructor(readonly why: string) { super(why) }
+    constructor(readonly why: string, readonly offline = false) { super(why) }
   },
   useStore: () => phone.store,
 }))
@@ -65,6 +66,33 @@ test("a first routine is put right on the server's clock, even when its news com
   save.onConfirm()
   await settled()
   expect(sent.map((r) => [r.id, r.conversationId, (r.schedule as { time: string }).time])).toEqual([[undefined, 'dm', '09:00'], ['new', 'dm', '15:00']])
+  expect(done).toHaveBeenCalledTimes(1)
+})
+
+test('a first routine whose answer is lost stays open, and saved again is that same one, then put right', async () => {
+  const store = phone.store as { request: (method: string, params: { routine: Record<string, Json>; clientId?: string }) => Promise<unknown> }
+  const { request } = store
+  const ids: unknown[] = []
+  store.request = async (method, params) => {
+    const answer = await request(method, params)
+    ids.push(params.clientId)
+    if (ids.length === 1) throw new Refusal('No connection', true)
+    return answer
+  }
+  const press = async (): Promise<void> => {
+    ;(draw().find((p) => p.type === 'FormSheet')!.props as unknown as { onConfirm: () => void }).onConfirm()
+    await settled()
+  }
+  draw()
+  type(0, 'Morning')
+  type(1, 'Sum up')
+  await press()
+  expect(done).not.toHaveBeenCalled()
+  expect(draw().find((p) => p.type === 'FormError')!.props).toEqual({ text: 'No connection' })
+  await press()
+  expect(sent[1]).toEqual(sent[0])
+  expect(sent[2]).toEqual({ ...sent[0], id: 'new', schedule: { days: [1, 2, 3, 4, 5], time: '15:00' } })
+  expect(ids).toEqual([expect.any(String), ids[0], undefined])
   expect(done).toHaveBeenCalledTimes(1)
 })
 
