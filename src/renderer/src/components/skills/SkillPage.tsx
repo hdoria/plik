@@ -5,7 +5,7 @@ import { useContext, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import { safeUrl } from '../../links'
 import remarkGfm from 'remark-gfm'
-import { archiveSkill, saveSkill, type Skill, type SkillReport } from '../../store'
+import { archiveSkill, saveSkill, useStore, type Skill, type SkillReport } from '../../store'
 import { onPostgres, serves } from '../../served'
 import { RECOMMENDED_SKILL_BODY_LENGTH, skillLengthNote } from '../../../../shared/skills'
 import { InHub } from '../hub-context'
@@ -40,6 +40,7 @@ export function SkillPage({ skill: k, admin, stat, onBack, onEdit }: { skill: Sk
   const [picking, setPicking] = useState(false)
   const pg = onPostgres()
   const hub = useContext(InHub)
+  const inBatch = useStore((s) => !!s.skillArchive && s.selectedSkills.has(k.id))
   const setAgents = (agents: string[]): void => void saveSkill({ id: k.id, name: k.name, description: k.description, body: k.body, agents, source: k.source })
   const changed = stat?.changedAt && stat.before && stat.since && stat.before.replies + stat.since.replies > 0
   const pct = (r: { replies: number; ok: number }): string => (r.replies ? `${Math.round((r.ok / r.replies) * 100)}%` : '—')
@@ -55,7 +56,7 @@ export function SkillPage({ skill: k, admin, stat, onBack, onEdit }: { skill: Sk
               {L('ui.skills.skillPage.edit')}
             </button>
             {serves('archiveSkill') && (
-              <button className="text-btn" onClick={() => (archiveSkill(k.id, true, pg ? k.updatedAt : undefined), onBack())}>
+              <button className="text-btn" disabled={inBatch} onClick={() => (archiveSkill(k.id, true, pg ? k.updatedAt : undefined), onBack())}>
                 {L('ui.skills.skillPage.archive')}
               </button>
             )}

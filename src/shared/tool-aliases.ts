@@ -3,6 +3,8 @@
 // `navegador_abrir`, a model that remembers it, an approval or an "always allow" saved before. This is
 // the one place that knows the old words, and it turns a call made with them into today's call.
 
+import { ownValue } from './own-value'
+
 // Old tool name → today's.
 export const TOOL_RENAMES: Readonly<Record<string, string>> = {
   apps_listar: 'app_list',
@@ -162,11 +164,8 @@ const VALUE_RENAMES: Readonly<Record<string, Readonly<Record<string, string>>>> 
   where: { 'menu de contexto': 'context_menu', 'barra de menus': 'menu_bar' } // an app click's approval
 }
 
-// What a table has under a word of its own: a name from the model may be one that every object has.
-const own = <T>(table: Readonly<Record<string, T>>, word: string): T | undefined => (Object.hasOwn(table, word) ? table[word] : undefined)
-
 // Today's name for a tool, whether it was called by the old one or not.
-export const toolName = (name: string): string => own(TOOL_RENAMES, name) ?? name
+export const toolName = (name: string): string => ownValue(TOOL_RENAMES, name) ?? name
 
 // A connector:tool pair (an "always allow"), with the tool under today's name.
 export const toolKey = (key: string): string => {
@@ -175,10 +174,10 @@ export const toolKey = (key: string): string => {
 }
 
 const renameValue = (key: string, v: unknown): unknown => {
-  const values = own(VALUE_RENAMES, key)
+  const values = ownValue(VALUE_RENAMES, key)
   if (!values) return v
-  if (typeof v === 'string') return own(values, v) ?? v
-  if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? (own(values, x) ?? x) : x))
+  if (typeof v === 'string') return ownValue(values, v) ?? v
+  if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? (ownValue(values, x) ?? x) : x))
   return v
 }
 
@@ -191,9 +190,9 @@ const renameArgs = (v: unknown): unknown => {
     if (k === '__proto__') {
       continue
     }
-    const key = own(ARG_RENAMES, k) ?? k
+    const key = ownValue(ARG_RENAMES, k) ?? k
     // Today's word wins when a call somehow has both.
-    if (key !== k && key in (v as Record<string, unknown>)) continue
+    if (key !== k && Object.hasOwn(v as Record<string, unknown>, key)) continue
     out[key] = renameValue(key, renameArgs(x))
   }
   return out
@@ -202,6 +201,6 @@ const renameArgs = (v: unknown): unknown => {
 // A call as it is made today. Only a call under an old name has its arguments renamed: today's tools
 // take today's words, and an argument of today's that happens to look Portuguese is left alone.
 export function upgradeCall(name: string, args: Record<string, unknown>): { name: string; args: Record<string, unknown> } {
-  const now = own(TOOL_RENAMES, name)
+  const now = ownValue(TOOL_RENAMES, name)
   return now ? { name: now, args: renameArgs(args) as Record<string, unknown> } : { name, args }
 }
