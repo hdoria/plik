@@ -1,14 +1,19 @@
 // A box of the runner's that is only an object: what its probe finds when it is
 // closed, and files and commands that go nowhere.
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { connect, createServer } from "node:net";
 import type { Socket } from "node:net";
-import { text } from "node:stream/consumers";
+import { Readable } from "node:stream";
+import type { Writable } from "node:stream";
+import { buffer, text } from "node:stream/consumers";
+import { pipeline } from "node:stream/promises";
 import { setTimeout } from "node:timers/promises";
 
 import { BoxError } from "../../src/runner/box-error.ts";
 import type { BoxProblem } from "../../src/runner/box-error.ts";
 import type { AnyBox } from "../../src/runner/boxes.ts";
+import { BOX_LIMITS } from "../../src/runner/protocol.ts";
 import type { BoxKind, Ran } from "../../src/runner/protocol.ts";
 
 export const mount = (at: string): Record<string, unknown> => ({
@@ -55,6 +60,7 @@ export const CLOSED_DESK = {
   macros: false,
   mounts: [...CLOSED.mounts, mount("/screen")],
   programs: ["/usr/bin/icewm", "/usr/lib/libreoffice/program/soffice.bin"],
+  room: 512 * 1024 * 1024,
   runs: [],
   user: 10_005,
 };
@@ -93,6 +99,12 @@ const pair = async (): Promise<[Socket, Socket]> => {
     throw new Error("Nobody called");
   }
   return [line, other];
+};
+
+// As a desktop's files are kept: what they are, and then its digest.
+export const packageOf = (desktop: string): Buffer => {
+  const inside = Buffer.from(desktop);
+  return Buffer.concat([inside, createHash("sha256").update(inside).digest()]);
 };
 
 export class FakeBox implements AnyBox {
@@ -146,6 +158,51 @@ export class FakeBox implements AnyBox {
     this.passes.push({ fresh, turn });
   }
 
+  // What a person's files on it are, all in one.
+  desktop = "";
+  // Each time they were kept, and whether it was for the last time.
+  readonly keeps: { desktop: string; ends: boolean }[] = [];
+  // Set, they can't be kept, or can't be brought, and why.
+  unkept: BoxProblem | undefined;
+  unbrought: BoxProblem | undefined;
+  // What keeping them waits for.
+  keepsAfter: Promise<unknown> = Promise.resolve();
+
+  async keep(
+    env: string,
+    to: Writable,
+    { ends, most = Number.POSITIVE_INFINITY }: { ends: boolean; most?: number }
+  ): Promise<number> {
+    this.mine(env);
+    const { desktop } = this;
+    await this.keepsAfter;
+    this.mine(env);
+    if (this.unkept !== undefined) {
+      throw new BoxError(this.unkept);
+    }
+    const all = packageOf(desktop);
+    if (all.length > most) {
+      throw new BoxError("too-big");
+    }
+    await pipeline(Readable.from([all]), to);
+    this.keeps.push({ desktop, ends });
+    return all.length;
+  }
+
+  async bring(env: string, from: Readable, size: number): Promise<void> {
+    this.mine(env);
+    const all = await buffer(from);
+    this.mine(env);
+    if (this.unbrought !== undefined) {
+      throw new BoxError(this.unbrought);
+    }
+    const desktop = all.toString("utf-8", 0, size - 32);
+    if (!all.equals(packageOf(desktop))) {
+      throw new BoxError("invalid");
+    }
+    this.desktop = desktop;
+  }
+
   // Whether the environment it was last opened for has a network.
   network = false;
   // How many times the link asked for a call of the code's.
@@ -153,11 +210,18 @@ export class FakeBox implements AnyBox {
   // The link's calls that wait for the code to say something.
   private lines: ((call: Socket) => void)[] = [];
 
-  async open(env: string, _lifeMs = 0, network = false): Promise<void> {
+  // For how long it was last opened.
+  lifeMs = 0;
+
+  async open(env: string, lifeMs = 0, network = false): Promise<void> {
     if (this.env !== undefined) {
       throw new BoxError("taken");
     }
+    if (lifeMs > BOX_LIMITS.deskMs + BOX_LIMITS.leaveMs) {
+      throw new BoxError("invalid");
+    }
     this.env = env;
+    this.lifeMs = lifeMs;
     this.network = network;
     this.opened.push(env);
     await setTimeout(0);
@@ -272,6 +336,7 @@ export class FakeBox implements AnyBox {
     this.mine(env);
     this.env = undefined;
     this.files.clear();
+    this.desktop = "";
     for (const end of this.ended) {
       end();
     }

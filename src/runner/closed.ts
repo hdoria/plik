@@ -7,7 +7,7 @@ import { setTimeout } from "node:timers/promises";
 import { BoxError } from "./box-error.ts";
 import type { AnyBox } from "./boxes.ts";
 import { isExpected } from "./desk/programs.ts";
-import { isRecord } from "./protocol.ts";
+import { BOX_LIMITS, isRecord } from "./protocol.ts";
 import type { BoxKind } from "./protocol.ts";
 import type { BoxStanding } from "./wire.ts";
 
@@ -107,6 +107,9 @@ const DOORS: Record<string, Shut> = {
 // Of a desktop, where a program left by one use would read the keys of the next
 // (docs/adr/0021).
 const DESK_DOORS: Record<string, Shut> = {
+  // Its files would be lost when it closes (store.ts).
+  "a folder too large to be kept": (f) =>
+    typeof f.room === "number" && f.room <= BOX_LIMITS.files,
   "a folder where a program could be": (f) => empty(f.hidden) && empty(f.runs),
   "a program that isn't on its list": (f) =>
     Array.isArray(f.programs) &&

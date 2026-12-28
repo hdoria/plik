@@ -7,11 +7,18 @@ import { randomUUID } from "node:crypto";
 import type { Duplex } from "node:stream";
 
 import { LIVE } from "../../runner/live.ts";
-import { boxRequest, ranOf } from "../../runner/protocol.ts";
+import { ranOf } from "../../runner/protocol.ts";
 import type { BoxKind, Ran } from "../../runner/protocol.ts";
-import { JobError, refusedOf, WIRE } from "../../runner/wire.ts";
+import {
+  copyOf,
+  JobError,
+  jobRequest,
+  refusedOf,
+  WIRE,
+} from "../../runner/wire.ts";
 import type {
   BoxState,
+  Copy,
   Job,
   JobProblem,
   JobRequest,
@@ -24,6 +31,8 @@ import type {
 // How a job went, as its link said and checked against what was asked.
 export interface Done {
   file?: Uint8Array;
+  // The copy that was made of a desktop's files.
+  kept?: Copy;
   // A line to something in the box. Whoever asked ends it, and it is cut with
   // the environment. It closes without an error.
   live?: Duplex;
@@ -273,7 +282,9 @@ export class RunnerLine {
 
   answered(
     id: string,
-    answer: { file: Uint8Array } | { ran?: unknown; refused?: unknown }
+    answer:
+      | { file: Uint8Array }
+      | { kept?: unknown; ran?: unknown; refused?: unknown }
   ): void {
     const asked = this.asked.get(id);
     if (asked === undefined) {
@@ -295,6 +306,13 @@ export class RunnerLine {
       }
       const refused = "refused" in answer ? refusedOf(answer.refused) : [];
       asked.resolve({ ran, refused });
+    } else if (job.op === "save") {
+      const kept = "kept" in answer ? copyOf(answer.kept) : undefined;
+      if (kept?.id !== job.mark.id) {
+        this.failed(id, "broken");
+        return;
+      }
+      asked.resolve({ kept });
     } else if (job.op === "attach") {
       // The line is the only yes to that.
       this.failed(id, "broken");
@@ -306,13 +324,13 @@ export class RunnerLine {
   }
 
   // What only this job got wrong leaves its environment open.
-  failed(id: string, code: JobProblem): void {
+  failed(id: string, code: JobProblem, kept?: Copy): void {
     const asked = this.asked.get(id);
     if (asked === undefined) {
       return;
     }
     this.forget(id);
-    asked.reject(new JobError(code));
+    asked.reject(new JobError(code, kept));
     const { op } = asked.job;
     const ended = op === "attach" ? NONE_LEFT : ENDED;
     // A desktop that couldn't be passed on may show what the one before left.
@@ -335,7 +353,7 @@ export class RunnerLine {
   ): Promise<Done> {
     const { env } = request;
     // The link would refuse it.
-    if (boxRequest(request) === undefined) {
+    if (jobRequest(request, kind) === undefined) {
       throw new JobError("invalid");
     }
     if (!this.connected) {

@@ -91,7 +91,11 @@ export async function bring(
   const stop = (): void => {
     child.kill("SIGKILL");
   };
-  const late = setTimeout(stop, BOX_LIMITS.keepMs);
+  let isLate = false;
+  const late = setTimeout(() => {
+    isLate = true;
+    stop();
+  }, BOX_LIMITS.keepMs);
   link.once("close", stop);
   // How it ended says the rest.
   child.stdin?.on("error", () => {
@@ -105,6 +109,10 @@ export async function bring(
   link.off("close", stop);
   if (code === 0) {
     return undefined;
+  }
+  // Nothing is wrong with files that only took long.
+  if (isLate) {
+    return "timeout";
   }
   return code === NO_ROOM ? "no-room" : "invalid";
 }

@@ -9,17 +9,21 @@ import { setTimeout as wait } from "node:timers/promises";
 import { BoxError } from "./box-error.ts";
 import type { AnyBox } from "./boxes.ts";
 import { checked, openClosed } from "./closed.ts";
+import { Keeper } from "./keeper.ts";
 import { Kept } from "./kept.ts";
 import { dialLive, join } from "./live-dial.ts";
 import type { Address } from "./names.ts";
 import type { Range } from "./out-protocol.ts";
 import type { AnyOut } from "./outs.ts";
+import { BOX_LIMITS } from "./protocol.ts";
 import type { BoxKind } from "./protocol.ts";
+import type { Store } from "./store.ts";
 import { WayOut } from "./way-out.ts";
 import { bareName, JobError, nextOf, verdictOf, WIRE } from "./wire.ts";
 import type {
   BoxStanding,
   BoxState,
+  Files,
   Job,
   JobProblem,
   Next,
@@ -41,6 +45,8 @@ export interface ServeOptions {
   // One line for whoever runs it: never a key, a command or what one said.
   say: (line: string) => void;
   signal: AbortSignal;
+  // Where the files of desktops are kept. Undefined: none are.
+  store?: Store | undefined;
   // Shorter waits, for a test.
   times?: {
     firstMs?: number;
@@ -111,8 +117,13 @@ class Link {
   // The kinds of box that ever had one, since the link started.
   private readonly led = new Set<BoxKind>();
   private readonly id = randomUUID();
+  // Undefined: no files are kept here.
+  private keeper: Keeper | undefined;
   private readonly kept: Kept;
   private lastSaid = "";
+  // The environments whose files are being kept for the last time, and the kind
+  // of each one's box.
+  private readonly leaving = new Set<{ kind: BoxKind; over: Promise<void> }>();
   // The live lines of each environment, by the box's end of them.
   private readonly lines = new Map<string, Set<Socket>>();
   private lost: NodeJS.Timeout | undefined;
@@ -140,7 +151,10 @@ class Link {
   }
 
   async run(): Promise<void> {
-    const { signal } = this.o;
+    const { signal, store } = this.o;
+    if (store !== undefined && (await store.isReady())) {
+      this.keeper = new Keeper(store);
+    }
     await this.look();
     void this.keepLooking();
     let pause = this.firstMs;
@@ -162,6 +176,11 @@ class Link {
     }
     clearTimeout(this.lost);
     this.endAll();
+    await Promise.all(
+      [...this.leaving].map(async ({ over }) => {
+        await over;
+      })
+    );
   }
 
   // ---------- the server ----------
@@ -198,6 +217,7 @@ class Link {
       kind: box.kind,
       name: box.name,
       standing: this.standings.get(box) ?? "silent",
+      ...(this.keeper && box.kind === "desk" ? { keeps: true } : {}),
       ...(this.outOf(box) === undefined ? {} : { network: true }),
     }));
     this.nth += 1;
@@ -259,7 +279,8 @@ class Link {
       }
       answer = await this.done(job);
     } catch (error) {
-      answer = JSON.stringify({ error: problemOf(error) });
+      const kept = error instanceof JobError ? error.kept : undefined;
+      answer = JSON.stringify({ error: problemOf(error), kept });
     }
     await this.answer(job.id, answer);
   }
@@ -281,9 +302,19 @@ class Link {
       const refused = this.ways.get(env)?.told() ?? [];
       return JSON.stringify({ ok: true, ran, refused });
     }
+    if (job.op === "save") {
+      if (this.keeper === undefined) {
+        throw new JobError("unkept");
+      }
+      return JSON.stringify({ kept: await this.keeper.save(job), ok: true });
+    }
     if (job.op === "pass") {
+      const { env, fresh, turn } = job;
+      const act = async (): Promise<void> => {
+        await box.pass(env, turn, fresh);
+      };
       try {
-        await box.pass(job.env, job.turn, job.fresh);
+        await (this.keeper?.pass(env, act) ?? act());
       } catch (error) {
         // Whatever is on it is nobody's, unless a later turn has it already.
         if (problemOf(error) !== "invalid") {
@@ -360,17 +391,49 @@ class Link {
   // ---------- the boxes ----------
 
   private async open(job: Job & { op: "open" }): Promise<void> {
-    const { env, kind, lifeMs, network = false } = job;
+    const { env, files, kind, lifeMs, network = false } = job;
     if (network && !this.hasOut(kind)) {
       throw new JobError(this.led.has(kind) ? "offline" : "away");
     }
     const asker = { env, isTrying: false, kind, network };
-    this.askers.add(asker);
+    const until = Date.now() + (this.o.times?.openMs ?? OPEN_MS);
     try {
-      await this.opened(asker, lifeMs);
+      if (files !== undefined) {
+        await this.claimed(env, files, until);
+      }
+      this.askers.add(asker);
+      const leaveMs = files === undefined ? 0 : BOX_LIMITS.leaveMs;
+      await this.opened(asker, lifeMs + leaveMs, until);
     } finally {
       this.askers.delete(asker);
+      this.keeper?.drop(env);
     }
+  }
+
+  // The files are this one's, and are the ones the server means. The desktop
+  // that had them may still be on its way out.
+  private async claimed(
+    env: string,
+    files: Files,
+    until: number
+  ): Promise<void> {
+    const { keeper } = this;
+    if (keeper === undefined) {
+      throw new JobError("unkept");
+    }
+    while (!keeper.claim(env, files)) {
+      if (this.isOver(env, until)) {
+        throw new JobError("taken");
+      }
+      // oxlint-disable-next-line no-await-in-loop -- one look after the other
+      await this.rest(AGAIN_MS);
+    }
+    await keeper.expect(env);
+  }
+
+  // Or the server gave up on it.
+  private isOver(env: string, until: number): boolean {
+    return Date.now() >= until || !this.hold.has(env) || this.o.signal.aborted;
   }
 
   // A box goes to who came first among those who can use it now. Who asked for a
@@ -395,12 +458,13 @@ class Link {
     return this.isFirst(asker, isReady);
   }
 
-  private async opened(asker: Asker, lifeMs: number): Promise<void> {
+  private async opened(
+    asker: Asker,
+    lifeMs: number,
+    until: number
+  ): Promise<void> {
     const { env, kind, network } = asker;
-    const until = Date.now() + (this.o.times?.openMs ?? OPEN_MS);
-    // Or the server gave up on it.
-    const isOver = (): boolean =>
-      Date.now() >= until || !this.hold.has(env) || this.o.signal.aborted;
+    const isOver = (): boolean => this.isOver(env, until);
     let refused = 0;
     do {
       // Found gone while it waited.
@@ -437,8 +501,11 @@ class Link {
     if (network && !(await this.answersOut(kind))) {
       throw new JobError("offline");
     }
-    const busy = [...this.envs.values()].some((box) => box.kind === kind);
-    throw new JobError(busy ? "taken" : "away");
+    const kinds = [
+      ...[...this.envs.values()].map((box) => box.kind),
+      ...[...this.leaving].map((one) => one.kind),
+    ];
+    throw new JobError(kinds.includes(kind) ? "taken" : "away");
   }
 
   // The ones that passed their last check first, and of those the ones without
@@ -521,7 +588,22 @@ class Link {
       this.end(env);
       return "no";
     }
+    await this.bring(box, env);
     return "open";
+  }
+
+  // The files it begins with, before the server hears that it is open.
+  private async bring(box: AnyBox, env: string): Promise<void> {
+    try {
+      await this.keeper?.bring(env, box);
+    } catch (error) {
+      this.end(env);
+      throw error;
+    }
+    // The environment ended meanwhile.
+    if (this.envs.get(env) !== box) {
+      throw new JobError("not-open");
+    }
   }
 
   private async letOut(box: AnyBox, env: string): Promise<boolean> {
@@ -582,9 +664,29 @@ class Link {
     for (const out of this.o.outs ?? []) {
       out.close(env);
     }
-    this.using.delete(box);
-    // It ends by itself at its time if it doesn't answer.
-    box.close(env).catch(() => null);
+    const close = (): void => {
+      this.using.delete(box);
+      // It ends by itself at its time if it doesn't answer.
+      box.close(env).catch(() => null);
+    };
+    const kept = this.keeper?.leave(env);
+    if (kept === undefined) {
+      close();
+      return;
+    }
+    const one = { kind: box.kind, over: Promise.resolve() };
+    this.leaving.add(one);
+    one.over = (async (): Promise<void> => {
+      try {
+        await kept;
+      } catch (error) {
+        this.o.say(
+          `${box.kind} ${box.name}: its last changes weren't kept: ${problemOf(error)}`
+        );
+      }
+      close();
+      this.leaving.delete(one);
+    })();
   }
 
   private endAll(): void {
