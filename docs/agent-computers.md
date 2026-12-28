@@ -365,7 +365,7 @@ Everything is lost when the environment ends, the folder too. Nothing keeps it y
 
 ### Who sees it and takes it
 
-Taking it is stricter than asking the agent for work, because the desktop may have accounts that somebody else opened. The person has to hold all that [a computer](#who-may-use-it) asks for, and be the owner or an administrator. Whether whoever made the agent may too isn't decided yet, so for now they may not. The rule is in one place, `mayUseDesk` in `src/core/postgres/desks.ts`, and the page shows a desktop to whoever the server says has one. A pause of the agents doesn't close it: what is on it is people's.
+Taking it is stricter than asking the agent for work, because the desktop may have accounts that somebody else opened. The person has to hold all that [a computer](#who-may-use-it) asks for, and be the owner or an administrator. Having made the agent isn't enough. The rule is in one place, `mayUseDesk` in `src/core/postgres/desks.ts`, and the page shows a desktop to whoever the server says has one. A pause of the agents doesn't close it: what is on it is people's.
 
 - **One person is in control at a time, and only they see it.** The others hear who has it. Whoever watches stops at the moment somebody asks to take it, before the box has done anything.
 - **It is shown to the others again only when it is given back.** Two minutes without a request from whoever has it, or the loss of their access, leaves it hidden. Then somebody who may take it does, and finds it as it was left, or closes everything without looking.

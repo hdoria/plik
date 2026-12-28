@@ -90,8 +90,7 @@ interface Desk {
 // asks here at each picture and each gesture, and the page shows a desktop to
 // whoever `view` says one to. The owner and administrators, for an agent that may
 // use a computer. The desktop has accounts that others opened, so it takes more
-// than asking the agent for work. Whether whoever made the agent may too, without
-// being an administrator, isn't decided yet (docs/adr/0021): for now, no.
+// than asking the agent for work, or than having made it (docs/adr/0021).
 export async function mayUseDesk(
   c: PoolClient,
   who: { agentId: string; personId: string }

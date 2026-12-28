@@ -24,26 +24,25 @@ Como a área guarda contas que outras pessoas abriram, **controlar é mais restr
 | Quem | Pede trabalho nela | Vê a tela | Assume o controle |
 | --- | --- | --- | --- |
 | Dono e administradores | Sim | Sim, menos com outra pessoa no controle | Sim |
-| Quem criou o agente | Sim | Sim, menos com outra pessoa no controle | Sim |
 | Quem pediu o trabalho em andamento | Sim | Enquanto ele dura, menos com alguém no controle | Não |
 | As outras | Não | Não | Não |
 
-**Quem criou o agente e não é administrador ainda não vê nem assume a tela.** Falta decidir se deve poder, porque pode ser um membro comum. Até lá, só o dono e os administradores veem e assumem, e o que este texto diz de quem criou o agente fica à espera dessa decisão. A regra está num lugar só (`mayUseDesk`, em `src/core/postgres/desks.ts`): o servidor a consulta a cada imagem e a cada gesto, e a página mostra o que ele responder.
+**Ter criado o agente não dá direito à tela** (decidido em 28/12/2026; antes, este texto dava). A área é uma só para a equipe toda, com contas que outras pessoas podem ter aberto. Quem criou o agente sem ser administrador fica na linha que lhe cabe: a de quem pediu o trabalho ou a das outras pessoas. A regra está num lugar só (`mayUseDesk`, em `src/core/postgres/desks.ts`): o servidor a consulta a cada imagem e a cada gesto, e a página mostra o que ele responder.
 
 **Com alguém no controle, só essa pessoa vê a tela**, porque pode haver uma senha sendo digitada. As outras veem que ela está ocupada, e com quem. Isso vale para todas as linhas da tabela, inclusive o dono.
 
 Quando precisa de uma pessoa, para entrar numa conta por exemplo, o agente só chama quem pode assumir. Se ninguém pode, ele diz isso.
 
-Pedir trabalho exige também o que o computador que roda código já exige: a escolha do agente por um administrador e a permissão `use_computers`. Quem criou o agente só vê e assume enquanto tem essa permissão e acesso ao agente.
+Pedir trabalho exige também o que o computador que roda código já exige: a escolha do agente por um administrador e a permissão `use_computers`. Ver e assumir exige o mesmo, além de ser dono ou administrador.
 
 Consequências, que a tela precisa dizer a quem vai entrar numa conta:
 
 - **Quem pede trabalho ao agente faz ele agir com as contas abertas ali**, mesmo sem poder assumir. Uma conta pessoal não deve ser aberta num agente que outras pessoas usam.
-- **Dono, administradores e quem criou o agente veem a tela** enquanto ele trabalha para outra pessoa, mesmo que o pedido tenha vindo de uma conversa privada. Isso é mais do que veem hoje, porque não entram em conversas privadas alheias. Quem criou o agente pode ser um membro comum. O aviso antes do primeiro uso diz isso e dá o nome de quem criou o agente. **A própria tela mostra quem está assistindo naquele momento**, e cada vez que alguém assiste ou assume entra no histórico da equipe, antes da primeira imagem ou do controle. Se o registro não pode ser gravado, nada é entregue.
+- **Dono e administradores veem a tela** enquanto ele trabalha para outra pessoa, mesmo que o pedido tenha vindo de uma conversa privada. Isso é mais do que veem hoje, porque não entram em conversas privadas alheias. O aviso antes do primeiro uso diz isso. **A própria tela mostra quem está assistindo naquele momento**, e cada vez que alguém assiste ou assume entra no histórico da equipe, antes da primeira imagem ou do controle. Se o registro não pode ser gravado, nada é entregue.
 
 **Quem perde o acesso** (removido, suspenso, sem a permissão ou sem ver o agente) para de ver e de controlar na hora. Se estava no controle, ele [termina](#quando-o-controle-termina) e a tela fica escondida. As contas que essa pessoa abriu **continuam na área**, porque são do agente. O PopOS não consegue sair delas no site. A tela de remoção lembra disso e oferece apagar a área.
 
-**Apagar** é do dono, dos administradores e de quem criou o agente. Apaga tudo: arquivos, logins e programas abertos. Arquivar o agente fecha a área, e excluí-lo apaga. Se o executor está desconectado, o pedido fica na fila, e a tela diz que ainda não foi apagado.
+**Apagar** é do dono e dos administradores. Apaga tudo: arquivos, logins e programas abertos. Arquivar o agente fecha a área, e excluí-lo apaga. Se o executor está desconectado, o pedido fica na fila, e a tela diz que ainda não foi apagado.
 
 ## Uma resposta por vez
 
