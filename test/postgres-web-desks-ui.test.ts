@@ -278,7 +278,7 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
         viewport: WIDE,
       });
       const page = await settings.newPage();
-      await page.goto(`${server.url}/`);
+      await firstNavigation(page, `${server.url}/`);
       await page.getByRole("button", { name: "Pessoas e papéis" }).click();
       const card = page.locator(".card").filter({
         has: page.getByRole("heading", { name: "Computador dos agentes" }),
