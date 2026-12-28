@@ -111,7 +111,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     };
 
     // A server. `alias`: an address of the catalog's that is the test's service.
-    const serving = (o: { alias?: string; serverKey?: Buffer } = {}) => {
+    // `over`: how it reaches the database.
+    const serving = (
+      o: { alias?: string; over?: Pool; serverKey?: Buffer } = {}
+    ) => {
       const methods = new Map<Method, PostgresMethod>();
       const told = vi.fn<() => void>();
       const internal = [
@@ -119,7 +122,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ...(o.alias === undefined ? [] : [new URL(o.alias).origin]),
       ];
       const real = remoteFetch({ internal });
-      const connectors = new PostgresConnectors(pool, {
+      const connectors = new PostgresConnectors(o.over ?? pool, {
         callback: CALLBACK,
         fetch: async (url, init) =>
           await real(String(url) === o.alias ? fake.url : String(url), init),
@@ -429,6 +432,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         refusal(s.connect("there", { token: OTHER_TOKEN }, person)),
         refusal(s.connect("removed", {}, person)),
         refusal(s.connect("never", {}, person)),
+        // Not even that what they typed is no address.
+        refusal(s.connect("there", { url: "no address" }, person)),
       ]);
       expect(answers).toStrictEqual(answers.map(() => NOT_ALLOWED));
       expect(asks(fake)).toBe(before);
@@ -494,6 +499,29 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         NOT_ALLOWED,
       ]);
       await expect(s.names()).resolves.toStrictEqual([]);
+    }, 60_000);
+
+    it("tells nothing to who lost access since it was let in", async () => {
+      const person = await joins("admin");
+      await serving().connect("lost", {}, person);
+      // Let in by its first transaction, and suspended before the next.
+      let begun = 0;
+      const slow = new Proxy(pool, {
+        get: (real, key): unknown =>
+          key === "connect"
+            ? async () => {
+                begun += 1;
+                if (begun === 2) {
+                  await admin.suspendPerson(owner, person);
+                }
+                return await real.connect();
+              }
+            : Reflect.get(real, key),
+      });
+      const s = serving({ over: slow });
+      await expect(
+        refusal(s.connect("lost", {}, person))
+      ).resolves.toStrictEqual(NOT_ALLOWED);
     }, 60_000);
 
     it("leaves no receipt when nothing was connected", async () => {
