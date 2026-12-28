@@ -2040,6 +2040,10 @@ export class Store {
   }
 
   // routines
+  /** As they are by now: asked for, where the server only says that they changed, and here already where it sends each change. */
+  async routinesNow(): Promise<readonly Routine[]> {
+    return this.onPostgres ? await this.request('listRoutines', {}, Routine.list) : this.routines
+  }
   async removeRoutine(id: string): Promise<void> { await this.request('removeRoutine', { id }) }
 
   // the connected services

@@ -405,7 +405,7 @@ describe('what a routine can look up, with something else picked in its form', (
   async function opened(existing: Routine, answer: Json = wiki) {
     const { server, shelf } = await shelfWith(answer)
     server.routines = [existing]
-    const form = new RoutineForm(existing, 0)
+    const form = new RoutineForm(existing, 0, null)
     const fields = form.opened('fern', isChannel, server.routines)
     return { server, shelf, says: (picked: Partial<RoutineFields> = {}) => shelf.shown(form.chosen({ ...fields, ...picked }, isChannel)).kind }
   }

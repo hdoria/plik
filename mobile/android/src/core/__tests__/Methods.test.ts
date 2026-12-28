@@ -746,9 +746,16 @@ const KEPT: Record<string, [string, RegExp][]> = {
   // How it is saved, and asked for again once an answer is lost, is the Core's (RoutineDeskTests.swift).
   'a routine asked for again after a lost answer goes through the same desk, kept while the form is open': [
     ['RoutineEditor.swift', /@State private var desk: RoutineDesk\?/],
+    // With the fields as they opened, for it to know what was changed: a schedule nobody touched goes as it came.
+    ['RoutineEditor.swift', /private var form: RoutineForm \{ RoutineForm\(existing, start: start\) \}/],
+    ['RoutineEditor.swift', /fields = form\.opened\([^\n]*\n\s+start = fields\n/],
     ['RoutineEditor.swift', /let sending = desk \?\? RoutineDesk\(store\)\n\s+desk = sending\n\s+try await sending\.save\(form, f, in: conversation, store\.routines\)\n/],
     ['RoutineEditor.swift', /^(?:(?!\.saveRoutine\()[\s\S])*$/],
     ['RoutineEditor.swift', /self\.error = desk\?\.saved != true \? error\.localizedDescription : String\(localized: "Rotina salva\. Falta ajustar o horário\./],
+  ],
+  // Android's is drawn in Store.test.ts.
+  'how the routines are by now is asked of a server that only says they changed, and is here already with one that sends each change': [
+    ['Store.swift', /func routinesNow\(\) async throws -> \[Routine\] \{ onPostgres \? try await request\(\.listRoutines, as: \[Routine\]\.self\) : routines \}/],
   ],
   // What is kept and which message opens are the Core's to say (ReadingPlacesTests.swift, ReturnPlaceTests.swift); on Android the
   // Store has these in Leaving.test.ts, the notice in Notices.test.ts and the list in ReadingPlace.test.ts.
