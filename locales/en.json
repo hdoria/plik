@@ -4778,6 +4778,7 @@
   "ui.conversation.pausedIHitThisReplysCeiling": "Paused: I hit this reply’s ceiling ({tokens} tokens). Shall I pick up where I left off?",
   "ui.conversation.people": "{peopleCount, plural, =1 {person} other {people}}",
   "ui.conversation.person": "person",
+  "ui.conversation.channelPeople": "People in this channel",
   "ui.conversation.press": "Press",
   "ui.conversation.questionForYou": "A question for you",
   "ui.conversation.queuedUntilAReplyEnds": "Queued until a reply ends",

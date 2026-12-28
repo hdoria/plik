@@ -4,6 +4,10 @@ import { CODE_SPANS } from './types'
 
 export const MENTION = /(^|[^\w@])@([a-z0-9][a-z0-9_-]{1,31})\b/gi
 
+// Keep these in the list of handles a message addresses, so a channel's default agent stays quiet.
+export const CHANNEL_MENTIONS: readonly string[] = ['everyone', 'all']
+export const isChannelMention = (handle: string): boolean => CHANNEL_MENTIONS.includes(handle.toLowerCase())
+
 export type MentionPart = { text: string } | { handle: string; text: string }
 
 function splitPlain(text: string, parts: MentionPart[]): void {

@@ -17,6 +17,7 @@ import type { Agent, Conversation, Person, PersonAccess, Role } from '../../shar
 import type { AiChoice } from '../../shared/ai-providers'
 import { aiChoice, sameChoice } from '../../shared/ai-providers'
 import { L } from '../../shared/lang'
+import { isChannelMention } from '../../shared/mention-text'
 import { canonical } from '../policy'
 import { isAdmin } from '../policy-people'
 import type { AiServices } from './ai-services'
@@ -100,6 +101,9 @@ async function checkIdentity(c: PoolClient, name: string, handle: string, action
   // name, just as while the agent is active. Restoration does not claim a new identity.
   if (action !== 'restore' && await matchesPerson(c, name, handle)) refuseAgent('name-taken')
   const rows = await drizzleOn(c).select({ id: agents.id, name: agents.name, handle: agents.handle, archived: agents.archivedAt }).from(agents).where(isNull(agents.deletedAt))
+  if (isChannelMention(handle) && !rows.some((r) => r.id === id && r.handle === handle)) {
+    refuseAgent('name-taken')
+  }
   const key = agentNameKey(name)
   const renaming = action === 'create' || (action === 'edit' && rows.find(r => r.id === id)?.name !== name)
   if (rows.some((r) => r.id !== id && (r.handle === handle || (renaming && agentNameKey(r.name) === key)))) refuseAgent('name-taken')

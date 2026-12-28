@@ -25,6 +25,25 @@ struct AgentFilesTests {
     private static let pdf = Data("%PDF-1.4 made up".utf8), notes = Data("plain notes, and no more".utf8)
     private static func pdf(_ size: Int) -> Data { Data("%PDF-".utf8) + Data(count: size - 5) }
 
+    @Test("one channel mention is offered, only in a channel")
+    func channelMention() {
+        #expect(Person(id: "p", name: "All Lima").handle == "alllima")
+        #expect(Mentions.channel("", in: Self.channel()) == "everyone")
+        #expect(Mentions.channel("ev", in: Self.channel()) == "everyone")
+        #expect(Mentions.channel("al", in: Self.channel()) == "all")
+        #expect(Mentions.channel("alex", in: Self.channel()) == nil)
+        for c in [nil, Self.dm("lia"), Self.channel(#","pair":true"#), Self.channel(#","archived":true"#)] {
+            #expect(Mentions.channel("", in: c) == nil)
+        }
+    }
+
+    @Test("a channel mention never sends files to an agent, even one with the same handle")
+    func peopleOnly() {
+        let team = agents + [Self.agent("all"), Self.agent("everyone")]
+        #expect(Mentions.called(by: "@ALL @everyone", in: Self.channel(), agents: team, shared: false).isEmpty)
+        #expect(Mentions.called(by: "@everyone @lia", in: Self.channel(), agents: team, shared: true).map(\.id) == ["lia"])
+    }
+
     @Test("a direct conversation calls its agent, whatever is written")
     func direct() {
         #expect(says("hi @bob", Self.dm("lia")) == ["lia"])

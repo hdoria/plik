@@ -499,6 +499,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     });
 
+    it("gives imported agents a free handle when theirs mentions the channel", async () => {
+      const boss = await pageOf(owner);
+      const preview = await boss.call<AgentFilePreview>("previewAgentFile", {
+        text: file(["Everyone", "All"]),
+      });
+      expect(preview.agents.map(({ handle }) => handle)).toStrictEqual([
+        "everyone-2",
+        "all-2",
+      ]);
+    });
+
     it("shows what would come in, and keeps none of it", async () => {
       const boss = await pageOf(owner);
       await make(boss, "Faro");
