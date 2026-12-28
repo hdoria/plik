@@ -107,7 +107,7 @@ export class PostgresAgentPages {
         'createAgent',
         async ({ person, params, now }) => {
           const p = checked('createAgent', params)
-          return agents.create(person.id, { ...(p.testing === undefined ? {} : { testing: p.testing }), name: p.name, ...(p.handle != null ? { handle: p.handle } : {}), ...(typeof p.role === 'string' ? { role: p.role } : {}), ...(p.look === undefined ? {} : { look: p.look }), ...(p.effort === undefined ? {} : { effort: p.effort }), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai === undefined ? {} : { ai: p.ai }), ...(p.first === undefined ? {} : { first: p.first }) }, now)
+          return agents.create(person.id, { ...(p.testing === undefined ? {} : { testing: p.testing }), name: p.name, ...(p.handle != null ? { handle: p.handle } : {}), ...(typeof p.role === 'string' ? { role: p.role } : {}), ...(p.look === undefined ? {} : { look: p.look }), ...(p.effort === undefined ? {} : { effort: p.effort }), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai === undefined ? {} : { ai: p.ai }), ...(p.first === undefined ? {} : { first: p.first }), ...(p.clientId === undefined ? {} : { clientId: p.clientId }) }, now)
         }
       ],
       [

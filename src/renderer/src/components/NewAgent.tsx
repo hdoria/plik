@@ -13,9 +13,9 @@ import type { AiChoice } from "../../../shared/ai-providers";
 import type { AgentEffort } from "../../../shared/effort";
 import { L } from "../../../shared/lang";
 import { cleanName } from "../../../shared/names";
+import { createAgentOnce, mayBeMade } from "../made-once";
 import { useAgentAccess } from "../postgres-agents";
 import { isRepeat } from "../repeat-click";
-import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
 import { serves } from "../served";
 import {
@@ -275,6 +275,7 @@ export const NewAgentDialog = ({
 }): ReactNode => {
   const access = useAgentAccess();
   const agents = useStore((s) => s.agents);
+  const limited = useStore((s) => restricted(youPerson(s)));
   const [step, setStep] = useState<"who" | "job">("who");
   const [who, setWho] = useState<Who>(() => ({ look: newLook(), name: "" }));
   const [options, setOptions] = useState<Options>({ wiki: false });
@@ -347,7 +348,7 @@ export const NewAgentDialog = ({
     setError(null);
     const { ai, effort, wiki } = options;
     try {
-      const { id } = await call("createAgent", {
+      const { id } = await createAgentOnce({
         instructions: job.instructions,
         look: who.look,
         name: who.name.trim(),
@@ -366,8 +367,14 @@ export const NewAgentDialog = ({
     } catch (error_) {
       sent.current = false;
       setSaving(false);
-      setError(message(error_));
-      if (error_ instanceof Refused && error_.code === "name-taken") {
+      const taken = error_ instanceof Refused && error_.code === "name-taken";
+      // Whoever sees them all would see the one they made.
+      setError(
+        taken && limited && mayBeMade(who.name)
+          ? L("ui.newAgent.maybeMade")
+          : message(error_)
+      );
+      if (taken) {
         setStep("who");
       }
     }

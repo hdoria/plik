@@ -51,7 +51,7 @@ import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
 import { KeptFiles } from '../core/KeptFiles'
 import { inSession } from '../core/InSession'
-import { refused } from '../core/InviteDesk'
+import { refused, refusedAs } from '../core/InviteDesk'
 import { ReadingPlaces, placeName } from '../core/ReadingPlaces'
 import { Reread } from '../core/Reread'
 import { type AskedOfState, stateShows } from '../core/StateDoubt'
@@ -69,7 +69,8 @@ import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
 import { OwnMemoryDesk } from '../core/OwnMemoryDesk'
 import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
-import { type AgentFields, type AgentLine, JobDraft, type Known, type LostCreation, channelChanges, creation, editsChannel, inTest, knownSince, madeAfterAll, mayBeMade, saveOver, unseen } from '../core/AgentForm'
+import { AgentDesk } from '../core/AgentDesk'
+import { type AgentFields, type AgentLine, JobDraft, type Known, type LostCreation, channelChanges, creation, editsChannel, inTest, knownSince, madeAfterAll, mayBeMade, saveOver, unseen, withoutLost } from '../core/AgentForm'
 import { AgentReleases } from '../core/AgentRelease'
 import { type Choice, changeAgents } from '../core/ChannelAgents'
 import { AiHere, type AiReach, type AskedOfAi, type Audience, type Subscription, hasTypedKey, wentThrough } from '../core/AiAccounts'
@@ -259,6 +260,7 @@ export class Store {
       this.timeInbox()
       this.s.agentAccess = new AgentAccess()
       this.lostCreation = null
+      this.agentDesk.left()
       this.agentReleases.forget()
       this.s.agents = []
       this.s.conversations = []
@@ -1929,7 +1931,9 @@ export class Store {
     if (said.length > 0) this.problem = said.join(' ')
     return id
   }
-  private lostCreation: LostCreation | null = null
+  private readonly agentDesk = new AgentDesk(async (params) => (await this.request('createAgent', params, Agent)).id)
+  /** With what was sent for it, as the desk above knows it. */
+  private lostCreation: (LostCreation & { readonly sent: Record<string, JSON> }) | null = null
   /** The agent with this name that a creation made though its answer never came. */
   madeBefore(name: string): Agent | null { return madeAfterAll(this.lostCreation, name, this.agents) }
   /** Tells the refusal of a name apart from the others. */
@@ -1937,8 +1941,9 @@ export class Store {
     try { return await call } catch (e) { throw e instanceof Refusal && nameTaken(e) ? new NameTaken(e.why) : e }
   }
   /**
-   * Makes the agent; asked again after an answer that never came, goes on with the one it made. Null when this phone was
-   * signed out meanwhile: nothing more is sent, since it would go as whoever comes next.
+   * Makes the agent; asked again after an answer that never came, goes on with the one it made: found among the agents
+   * here, or by the server, for who doesn't see it. Null when this phone was signed out meanwhile: nothing more is sent,
+   * since it would go as whoever comes next.
    */
   private async makeAgent(f: AgentFields, handleTyped: boolean, first: boolean, known: readonly Known[]): Promise<string | null> {
     const { visit } = this
@@ -1959,16 +1964,23 @@ export class Store {
         if (visit !== this.visit) return null
       }
       this.lostCreation = null
+      this.agentDesk.found(lost.sent)
       return made.id
     }
     const before = new Set(this.agents.map((a) => a.id))
+    const sent = creation(f, handleTyped)
+    // Made for sure, or gone: nothing with this name is in doubt any more.
+    const settled = () => { if (visit === this.visit) this.lostCreation = withoutLost(this.lostCreation, f.name) }
     try {
-      return (await this.naming(this.request('createAgent', { ...creation(f, handleTyped), ...(first && { first }) }, Agent))).id
+      const id = await this.naming(this.agentDesk.make(sent, first))
+      settled()
+      return id
     } catch (e) {
+      if (refusedAs(e, 'not-found')) settled()
       if (e instanceof NameTaken && mayBeMade(lost, f.name, this.me, read)) {
         throw new NameTaken(t('Esse nome já está em uso, talvez pelo agente que você acabou de criar e ainda não vê. Confirme com o dono ou um administrador antes de criar outro.'))
       }
-      if (e instanceof Refusal && !refused(e) && visit === this.visit) this.lostCreation = { asked: f, before }
+      if (e instanceof Refusal && !refused(e) && visit === this.visit) this.lostCreation = { asked: f, sent, before }
       throw e
     }
   }

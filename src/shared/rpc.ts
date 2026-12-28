@@ -195,7 +195,11 @@ export interface Api {
   // PostgreSQL only (src/server/postgres-agents.ts): an agent made or changed by whoever may manage agents, and the
   // replies this person asked for in a conversation they read, newest first. The SQLite core refuses them.
   // `testing`: only whoever manages agents sees it until releaseAgent gives it to the team.
-  createAgent(p: { name: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null; first?: boolean; testing?: boolean }): Agent
+  // clientId: the page's own id for this one, as in sendMessage. Asked again with the same id and the same fields, it makes
+  // no other agent, and answers with the first one as it is now, or, to whoever doesn't see it, with only what they asked
+  // for (src/core/postgres/made-once.ts). Deleted since, it is refused with the code 'not-found'. With `first` it isn't
+  // read: the first agent is found without one.
+  createAgent(p: { name: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null; first?: boolean; testing?: boolean; clientId?: string }): Agent
   releaseAgent: (p: { id: string }) => void
   // Instructions, a role and the access it may need, from what the person says of the agent's job. It saves nothing.
   draftAgent: (p: { job: string; ai?: AiChoice | null }) => Promise<AgentDraft>

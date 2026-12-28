@@ -320,10 +320,15 @@ export function knownSince(lost: LostCreation, form: readonly Known[]): readonly
   return [...since, ...form.filter((known) => !since.includes(known))]
 }
 
+const isOf = <T extends LostCreation>(lost: T | null, name: string): lost is T => lost !== null && nameKey(name) === nameKey(lost.asked.name)
+
+/** What is left of a creation in doubt once the agent with this name is known to be made, or gone. */
+export const withoutLost = <T extends LostCreation>(lost: T | null, name: string): T | null => (isOf(lost, name) ? null : lost)
+
 /** The agent that creation made after all: new here, with the name and the instructions it asked for. */
 export function madeAfterAll(lost: LostCreation | null, name: string, agents: readonly Agent[]): Agent | null {
-  if (lost === null || nameKey(name) !== nameKey(lost.asked.name)) return null
-  return agents.find((a) => !lost.before.has(a.id) && nameKey(a.name) === nameKey(name) && str(at(a.raw, 'instructions')) === lost.asked.instructions.trim()) ?? null
+  if (!isOf(lost, name)) return null
+  return agents.find((a) => !lost.before.has(a.id) && !a.deleted && nameKey(a.name) === nameKey(name) && str(at(a.raw, 'instructions')) === lost.asked.instructions.trim()) ?? null
 }
 
 /**
@@ -331,7 +336,7 @@ export function madeAfterAll(lost: LostCreation | null, name: string, agents: re
  * read again (`read`). Whoever sees them all, and just read them, would see it.
  */
 export const mayBeMade = (lost: LostCreation | null, name: string, me: Person | null, read: boolean): boolean =>
-  lost !== null && nameKey(name) === nameKey(lost.asked.name) && (!read || me === null || me.limited)
+  isOf(lost, name) && (!read || me === null || me.limited)
 
 /** Why an agent just made isn't shown: this person has no access to it, or the agents couldn't be read after it (`read`). */
 export const unseen = (f: AgentFields, read: boolean): 'no-access' | 'not-read' | 'not-read-nor-placed' =>

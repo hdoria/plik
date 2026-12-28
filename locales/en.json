@@ -9784,6 +9784,7 @@
   "ui.newAgent.back": "Back",
   "ui.newAgent.continue": "Continue",
   "ui.newAgent.madeUnseen": "{name} was made, but you can't see it yet. Ask the owner or an administrator for access.",
+  "ui.newAgent.maybeMade": "That name is already in use, maybe by the agent you just made and can't see yet. Check with the owner or an administrator before making another.",
   "ui.agentTest.badge": "In test",
   "ui.agentTest.banner": "In test. Only people who manage agents see {name}, and only in private conversations.",
   "ui.agentTest.openToAll": "Until its release, it can't read what is open to every agent.",
