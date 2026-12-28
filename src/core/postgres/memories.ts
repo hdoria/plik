@@ -1,13 +1,14 @@
 // Only notes the person wrote for themselves. The server has one writer per installation.
 // Keep each person's updates and notifications in order, even if two pages save at once.
 import { randomUUID } from 'node:crypto'
-import { and, count, desc, eq, ne, sql } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, ne, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { L } from '../../shared/lang'
 import type { CoreEvent } from '../../shared/rpc'
 import { isStale, personScope, splitForPrompt, type Memory } from '../../shared/types'
 import { shareAdministration } from './administration'
 import { drizzleOn } from './drizzle'
+import { askedBy, madeBefore, recordMade } from './made-once'
 import { Refusal } from './refusal'
 import { people, personalMemories as notes } from './schema'
 import { transaction } from './transaction'
@@ -71,13 +72,23 @@ export function privateContext(prompt: Memory[], summary: string | undefined, ro
 }
 
 export type MemoryChange =
-  | { op: 'add'; scope: string; text: string }
+  // clientId: the request's own id. Asked again with it, the memory is the one the first made (made-once.ts).
+  | { op: 'add'; scope: string; text: string; clientId?: string | undefined }
   | { op: 'edit'; id: string; text: string }
   | { op: 'confirm' | 'purge'; id: string }
   | { op: 'forget'; id: string; reason?: string }
 
 const denied = (): never => { throw new Refusal(L('core.index.onlyAPersonKeepsMemories')) }
 const invalid = (): never => { throw new Refusal(L('core.postgresTasks.invalid')) }
+
+// What a request to add made before, as it is now: changed or forgotten since, it stays so. One deleted isn't made again.
+async function madeMemory(c: PoolClient, owner: string, made: string[]): Promise<CoreEvent> {
+  const [memory] = await drizzleOn(c).select().from(notes).where(and(eq(notes.owner, owner), inArray(notes.id, made)))
+  if (memory === undefined) {
+    throw new Refusal(L('core.policyPeople.thatMemoryNoLongerExists'), 'not-found')
+  }
+  return { memory: view(memory), type: 'memory' }
+}
 
 async function change(c: PoolClient, owner: string, action: MemoryChange, now: number): Promise<CoreEvent> {
   await shareAdministration(c)
@@ -87,6 +98,12 @@ async function change(c: PoolClient, owner: string, action: MemoryChange, now: n
   if (!who) denied()
   if ('text' in action && (!action.text.trim() || action.text.includes('\0') || action.text.length > 5000)) invalid()
   if (action.op === 'add' && action.scope !== 'me' && action.scope !== personScope(owner)) denied()
+  const asked = action.op === 'add' ? askedBy(owner, 'addMemory', action.clientId, action.text.trim()) : undefined
+  // Looked for ahead of the room there is, which the one it made may have ended.
+  const before = asked && (await madeBefore(c, asked.request, asked.content, now))
+  if (before !== undefined) {
+    return await madeMemory(c, owner, before)
+  }
   if (action.op === 'add' || action.op === 'edit') {
     // Include forgotten notes in both bounds. Purging one frees space.
     const [usage] = await db.select({ n: count(), characters: sql<number>`coalesce(sum(length(${notes.body})), 0)`.mapWith(Number) })
@@ -94,7 +111,11 @@ async function change(c: PoolClient, owner: string, action: MemoryChange, now: n
     if (usage!.n >= 200 || usage!.characters + action.text.trim().length > 100_000) throw new Refusal(L('core.postgresTasks.tooMany'))
   }
   if (action.op === 'add') {
-    const [made] = await db.insert(notes).values({ id: randomUUID(), owner, body: action.text.trim(), createdAt: now, confirmedAt: now }).returning()
+    const id = randomUUID()
+    const [made] = await db.insert(notes).values({ id, owner, body: action.text.trim(), createdAt: now, confirmedAt: now }).returning()
+    if (asked) {
+      await recordMade(c, asked.request, [id])
+    }
     return { type: 'memory', memory: view(made!) }
   }
   const own = and(eq(notes.owner, owner), eq(notes.id, action.id))
@@ -119,6 +140,7 @@ export class PersonalMemories {
   save(owner: string, action: MemoryChange, now: number): Promise<void> {
     const write = async (): Promise<void> => {
       const event = await transaction(this.pool, (c) => change(c, owner, action, now))
+      // One added before is told again: a page whose line fell as it asked has it now, in the place it had.
       this.tell(event, owner)
     }
     const turn = (this.turns.get(owner) ?? Promise.resolve()).then(write, write)

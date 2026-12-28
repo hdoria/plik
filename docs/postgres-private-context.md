@@ -20,6 +20,17 @@ The session identifies the owner. Only that person can read a note, change it, c
 
 The server serializes changes for each person and sends events only to that person's pages after commit. A dispatch reads current notes under a shared row lock. A removal from the installation clears the person's notes and private summaries in the removal transaction.
 
+### Saving a note again after a lost answer
+
+`addMemory` takes a `clientId`, the id that the page or the app gives each request, with up to 100 visible characters. The same request sent again with the same id makes no other note, also when both arrive together. The receipt stays in `made_receipts` for 7 days ([made-once.ts](../src/core/postgres/made-once.ts)), with a digest of what was sent and not its words.
+
+- The server checks first that the person still has access, then the receipt, and only then the limits. Whoever filled the last place gets their note.
+- The note comes as it is now. One changed meanwhile keeps the new words, and one forgotten stays forgotten. The person's pages are told of it again, so the one that asked shows it even if it missed the first event. Nothing else is read again.
+- The same id with other words is refused.
+- A note deleted meanwhile doesn't come back. The refusal has the code `not-found`, and what the page or the app sends next is another request.
+- A request that failed leaves no receipt.
+- Without a `clientId`, each request makes a note. The SQLite core doesn't use the field.
+
 ## Summaries
 
 Edit the summary to save it without calling a model. Summarize now sends the text of up to 12 recent top-level messages in that DM, within the same character limit. The request has no tools, attachments or personal notes. The server allows one generation per person at a time. Someone else can generate a summary in a separate DM while the first request is running.
@@ -32,5 +43,5 @@ Migration `0019_private_context.sql` adds the notes table and the summary fields
 
 ```sh
 npm run build
-POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-private-context.test.ts test/postgres-agent-knowledge.test.ts test/memory-search.test.ts test/postgres-web-board-ui.test.ts --maxWorkers=1
+POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-private-context.test.ts test/postgres-memory-made-once.test.ts test/postgres-agent-knowledge.test.ts test/memory-search.test.ts test/postgres-web-board-ui.test.ts --maxWorkers=1
 ```

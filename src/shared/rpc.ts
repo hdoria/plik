@@ -307,7 +307,9 @@ export interface Api {
   miniAppCall(p: { appId: string; name: string; args: Record<string, unknown>; confirmed?: boolean }): Promise<MiniAppCallResult> // a mini-app's call; one that writes only once confirmed in the window
   miniAppData(p: { appId: string; op: MiniAppDataOp }): Promise<MiniAppCallResult> // what a mini-app keeps of its own: its records and its summary line
   pinMiniApp(p: { id: string; pinned: boolean }): void // in my sidebar, or out of it
-  addMemory(p: { scope: MemoryScope; text: string }): void
+  // clientId: on PostgreSQL, the page's own id for this one, as in wikiAddNote. Asked again with the same id and the same
+  // words, it makes no other memory, and the page has the first one again, as it is now.
+  addMemory(p: { scope: MemoryScope; text: string; clientId?: string }): void
   editMemory(p: { id: string; text: string }): void
   confirmMemory(p: { id: string }): void // "still valid"
   decideMemory(p: { id: string; accept: boolean }): void // a pending one
