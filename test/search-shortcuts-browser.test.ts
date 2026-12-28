@@ -1,5 +1,5 @@
-// The shortcuts of the searches, in the app itself and in a real browser: which of two listeners on the page hears a key
-// first is only there what it is in the product. The page is the whole app (test/fixtures/held-esc.ts). Playwright's
+// The shortcuts of the searches, and of the app's windows beside them, in the app itself and in a real browser: which of two
+// listeners on the page hears a key first is only there what it is in the product. The page is the whole app (test/fixtures/held-esc.ts). Playwright's
 // Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -90,6 +90,24 @@ const hasFocus = async (what: string): Promise<boolean> =>
 const took = async (): Promise<boolean> => {
   await page.waitForTimeout(150);
   return await page.evaluate(() => document.body.dataset.took === "true");
+};
+// The name of each window of the page, but the searches.
+const windows = async (): Promise<(string | null)[]> =>
+  await page.evaluate(
+    (selector) =>
+      [...document.querySelectorAll(selector)].map((one) =>
+        one.getAttribute("aria-label")
+      ),
+    WINDOW
+  );
+const SHORTCUTS = "Keyboard shortcuts";
+const NEW_CHANNEL = "New channel";
+const QUESTION = "Delete #sales?";
+// The same question, coming up over whatever is open: some come only once the server answers.
+const askOver = async (): Promise<void> => {
+  await page.locator(".channel-row").dispatchEvent("contextmenu");
+  await page.getByText("Delete channel").dispatchEvent("click");
+  await expect.poll(windows).toContain(QUESTION);
 };
 // Asks whether the channel goes.
 const askToDelete = async (): Promise<void> => {
@@ -432,12 +450,11 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
       await expect(hasFocus(`${APP} input`)).resolves.toBeTruthy();
       await page.keyboard.press("Escape");
       await expect.poll(searches).toStrictEqual(NONE);
-      await askToDelete();
       await press("/");
-      await expect(page.locator(WINDOW).count()).resolves.toBe(2);
+      await askOver();
       await expect(press("k")).resolves.toBeTruthy();
       await expect(searches()).resolves.toStrictEqual(NONE);
-      await expect(page.locator(WINDOW).count()).resolves.toBe(2);
+      await expect(windows()).resolves.toStrictEqual([SHORTCUTS, QUESTION]);
     });
 
     it("is the app's over a sheet of Leve, which leaves it Esc", async () => {
@@ -487,5 +504,105 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
       await page.keyboard.press("Escape");
       await expect.poll(searches).toStrictEqual(NONE);
     });
+  });
+
+  describe.each([
+    { letter: "/", name: SHORTCUTS },
+    { letter: "n", name: NEW_CHANNEL },
+  ])("the one of $name", ({ letter, name }) => {
+    it("opens nothing under a question, and leaves it to be answered", async () => {
+      await open("c/sales", MESSAGE);
+      await askToDelete();
+      await expect(press(letter)).resolves.toBeTruthy();
+      await expect(windows()).resolves.toStrictEqual([QUESTION]);
+      await page.keyboard.press("Escape");
+      await expect.poll(windows).toStrictEqual([]);
+      await press(letter);
+      await expect.poll(windows).toStrictEqual([name]);
+    });
+
+    it("takes the place of the search and of a window of the app", async () => {
+      await open("c/sales", MESSAGE);
+      await press("k");
+      await expect.poll(searches).toStrictEqual(APPS);
+      await press(letter);
+      await expect.poll(windows).toStrictEqual([name]);
+      await expect(searches()).resolves.toStrictEqual(NONE);
+      await page.keyboard.press("Escape");
+      await expect.poll(windows).toStrictEqual([]);
+      await page.locator(".topbar__name").click();
+      await expect.poll(windows).toStrictEqual(["#sales settings"]);
+      await press(letter);
+      await expect.poll(windows).toStrictEqual([name]);
+    });
+
+    it("opens over the wiki's settings, which stay", async () => {
+      await open("wiki/page/Prices", ".wk-page", "?sqlite");
+      await page.getByTitle("Wiki settings").click();
+      const settings = page.locator(".wk-settings");
+      await settings.waitFor();
+      await press(letter);
+      await expect.poll(windows).toStrictEqual([name]);
+      await page.keyboard.press("Escape");
+      await expect.poll(windows).toStrictEqual([]);
+      await expect(settings.count()).resolves.toBe(1);
+    });
+  });
+
+  describe.each(["/", "k", "n"])("the one of the key %s", (letter) => {
+    it.each([
+      { before: [], letter: "k", what: "the search" },
+      { before: [SHORTCUTS], letter: "/", what: "the shortcuts" },
+      { before: [NEW_CHANNEL], letter: "n", what: "a new channel" },
+    ])(
+      "changes nothing under a question that came up over $what",
+      async ({ before, letter: first }) => {
+        await open("c/sales", MESSAGE);
+        await press(first);
+        await askOver();
+        const there = await searches();
+        await press(letter);
+        await expect(windows()).resolves.toStrictEqual([...before, QUESTION]);
+        await expect(searches()).resolves.toStrictEqual(there);
+        await expect(hasFocus(`${WINDOW} *`)).resolves.toBeTruthy();
+        await page.keyboard.press("Escape");
+        await expect.poll(windows).toStrictEqual(before);
+      }
+    );
+
+    it("opens nothing with a window of the page open", async () => {
+      await open("routines", ".cal__day", "?sqlite");
+      await page.keyboard.press("n");
+      await page.locator(WINDOW).waitFor();
+      const before = await windows();
+      await expect(press(letter)).resolves.toBeTruthy();
+      await expect(windows()).resolves.toStrictEqual(before);
+      await expect(searches()).resolves.toStrictEqual(NONE);
+      await page.keyboard.press("Escape");
+      await expect.poll(windows).toStrictEqual([]);
+    });
+  });
+
+  it("opens or closes the keyboard shortcuts once while theirs is held down", async () => {
+    await open("c/sales", MESSAGE);
+    await expect(holdOn("/")).resolves.toBeTruthy();
+    await expect(windows()).resolves.toStrictEqual([SHORTCUTS]);
+    await expect(holdOn("/")).resolves.toBeTruthy();
+    await expect.poll(windows).toStrictEqual([]);
+  });
+
+  it("opens a new channel with Caps Lock on, and with Shift is left alone", async () => {
+    await open("c/sales", MESSAGE);
+    await expect(press("Shift+N")).resolves.toBeFalsy();
+    await expect(windows()).resolves.toStrictEqual([]);
+    // As the browser says it then: the capital letter, without Shift.
+    await expect(press("N")).resolves.toBeTruthy();
+    await expect.poll(windows).toStrictEqual([NEW_CHANNEL]);
+    // Again, it keeps what is typed.
+    await page.locator(`${WINDOW} input`).first().fill("harvest");
+    await press("N");
+    await expect(
+      page.locator(`${WINDOW} input`).first().inputValue()
+    ).resolves.toBe("harvest");
   });
 });
