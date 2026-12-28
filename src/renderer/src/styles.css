@@ -3165,7 +3165,10 @@ p.group-start__title {
   height: 100%;
   min-height: 0;
 }
+/* Positioned, so a note only for a screen reader (.sr-only) scrolls with the page. Placed from outside, it hangs below
+   the window, and to bring it into view the browser scrolls .main, which nobody can scroll back. */
 .page__scroll {
+  position: relative;
   flex: 1;
   overflow-y: auto;
 }

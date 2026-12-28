@@ -34,7 +34,7 @@ const SECRET = 'PLAYBOOK-INTERNO: nunca citar as margens'
 const SHOTS = process.env['POSTGRES_UI_SHOTS']
 
 // The agent's card, from its name over the conversation. Playwright scrolls to a name that keeps moving, as it does while
-// the page comes in, and the page has a point left to scroll to (#1136): the card closed as soon as it opened.
+// the page comes in, and when that scrolls anything around it, the card closes as soon as it opens.
 const openCard = async (page: Page): Promise<void> => {
   await untilStill(page)
   await page.locator('button.topbar__name').click()
