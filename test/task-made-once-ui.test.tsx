@@ -81,7 +81,7 @@ const { L } = await import("../src/shared/lang");
 
 const METHODS: Method[] = ["snapshot", "tasks", "saveTask", "removeTask"];
 const TEXT = "Ask for the price";
-const GONE = L("core.index.thatTaskNoLongerExists");
+const GONE = L("core.postgresTasks.madeAndGone");
 const host = document.querySelector("#root");
 if (host === null) {
   throw new Error("The page has no root");

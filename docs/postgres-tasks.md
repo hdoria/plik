@@ -73,7 +73,7 @@ A refusal writes nothing and tells no page.
 
 - The server checks first that the person is still here. Then comes the receipt, and only then the agent, the channel, the limit and the place on the list. A list that is full, or an agent set aside meanwhile, doesn't hide the to-do that was made.
 - The title, notes, agent, destination, due date and position are part of the request. A field left out and one cleared are the same. The same id with any of these changed is refused.
-- One that was removed or started meanwhile isn't made again. Both get "That task no longer exists.", with the code `not-found`. What the page sends next is another request.
+- One that was removed or started meanwhile isn't made again. Both get "That task was already added and is no longer on your board. Send it again to add another.", with the code `not-found`. What the page sends next is another request.
 - The person's own pages get the `tasks` event after a repeated answer too, which may be the first news that this page gets.
 - A change to a to-do takes no `clientId`, and one that brings it is refused. A to-do that an agent proposed has none either: the decision is approved once.
 

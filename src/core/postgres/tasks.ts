@@ -213,9 +213,9 @@ async function saveIn(c: PoolClient, actorId: string, a: Asked, now: number, lim
   const made = once && (await madeBefore(c, once.request, once.content, now))
   if (made) {
     const [row] = await db.select().from(tasks).where(and(inArray(tasks.id, made), eq(tasks.owner, actor.id)))
-    // Removed since, or started: it isn't made again.
+    // Removed since, or started, which takes it off the list too: it isn't made again.
     if (!row) {
-      throw new Refusal(L('core.index.thatTaskNoLongerExists'), 'not-found')
+      throw new Refusal(L('core.postgresTasks.madeAndGone'), 'not-found')
     }
     return shown(row, seen)
   }

@@ -306,7 +306,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await mine.call("removeTask", { id });
       await expect(create(mine, "one")).rejects.toMatchObject({
         code: "not-found",
-        message: L("core.index.thatTaskNoLongerExists"),
+        message: L("core.postgresTasks.madeAndGone"),
       });
       await expect(listed(mine)).resolves.toStrictEqual([]);
       await expect(create(mine, "two")).resolves.toMatchObject(wanted);
@@ -317,6 +317,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await mine.call("startTask", { id });
       await expect(create(mine, "one")).rejects.toMatchObject({
         code: "not-found",
+        message: L("core.postgresTasks.madeAndGone"),
       });
       await expect(listed(mine)).resolves.toStrictEqual([]);
       await pages.replies.idle();
