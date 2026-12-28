@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import type { AgentReplyView, ReplyStep } from "../../../shared/agents";
 import { L } from "../../../shared/lang";
 import { useAgentAccess, useAgentReplies, writing } from "../postgres-agents";
+import { isRepeat } from "../repeat-click";
 import { call } from "../rpc";
 import { serves } from "../served";
 import { openThread, toast, useStore } from "../store";
@@ -53,6 +54,10 @@ function doing(reply: AgentReplyView): [string, string] {
     : ["ui.conversation.thinking", "ui.postgresAgents.writing"];
 }
 
+// The one someone last asked to stop. The second click of a double click may fall on another that came to its place, and
+// does nothing there. On this one it asks again, as when the server refused the first.
+let lastAsked: string | undefined;
+
 function StopReply({ id }: { id: string }): ReactNode {
   const [asking, setAsking] = useState(false);
   // Until the server's news, nothing else changes.
@@ -70,8 +75,11 @@ function StopReply({ id }: { id: string }): ReactNode {
       aria-label={L("ui.postgresAgents.cancelReply")}
       className="btn btn--xs btn--ghost"
       disabled={asking}
-      onClick={() => {
-        void stop();
+      onClick={(event) => {
+        if (lastAsked === id || !isRepeat(event)) {
+          lastAsked = id;
+          void stop();
+        }
       }}
       type="button"
     >

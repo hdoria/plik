@@ -1055,3 +1055,12 @@ it.each([
 ])('a reply that failed, on the iPhone: %s', (_, code) => {
   expect(readFileSync(join(mobile, 'ios/Tucano/Replies.swift'), 'utf8')).toMatch(code)
 })
+
+// Whether a tap on Stop was meant for the reply is the Core's (StandingTests.swift). Android's is run (Replies.test.ts).
+it.each([
+  ['its Stop says which ones are on screen', /let going = store\.goingReplies\(conversationId, thread: thread\)\n {8}ForEach\(going\) \{ reply in\n[^]*ReplyPill\(title: "Parar"[^\n]*\{ stop\(reply, of: going\) \}\n/],
+  ['a tap meant for another stops nothing, and is said', /func stop\(_ reply: AgentReply, of going: \[AgentReply\]\) \{\n {8}guard stops\.takes\(reply\.id, among: going\.map\(\\\.id\), at: ProcessInfo\.processInfo\.systemUptime\) else \{ return store\.tellIgnoredTap\(\) \}\n/],
+  ['and nowhere else is one stopped', /^(?:(?!store\.stop\()[^])*stopping\.insert\(reply\.id\)\n {8}Task \{\n {12}await store\.stop\(reply\)\n(?:(?!store\.stop\()[^])*$/],
+])('a reply on its way, on the iPhone: %s', (_, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano/Replies.swift'), 'utf8')).toMatch(code)
+})
