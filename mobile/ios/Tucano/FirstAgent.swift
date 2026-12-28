@@ -286,12 +286,13 @@ private struct AgentBirth: View {
             BigFace(color: plan.color)
             HStack(spacing: 8) {
                 if naming {
-                    TextField("Nome", text: Binding(get: { plan.name }, set: { if !busy { plan.name = $0.clipped(to: AgentLimits.name) } }))
-                        .titleStyle(.step).multilineTextAlignment(.center)
-                        .textInputAutocapitalization(.words).autocorrectionDisabled()
-                        .focused($nameFocused).submitLabel(.done)
-                        .onSubmit { naming = false }
-                        .fixedSize()
+                    WideAsText {
+                        TextField("Nome", text: Binding(get: { plan.name }, set: { if !busy { plan.name = $0.clipped(to: AgentLimits.name) } }))
+                            .titleStyle(.step).multilineTextAlignment(.center)
+                            .textInputAutocapitalization(.words).autocorrectionDisabled()
+                            .focused($nameFocused).submitLabel(.done)
+                            .onSubmit { naming = false }
+                    }
                 } else {
                     Text(plan.name).titleStyle(.step).foregroundStyle(Theme.text)
                 }

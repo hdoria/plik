@@ -133,6 +133,18 @@ struct OnboardingWrap: Layout {
     }
 }
 
+/// A field as wide as what is written in it, up to the width there is: then it scrolls inside. With `.fixedSize()`
+/// a long text takes the field, and the whole screen with it, past the sides.
+struct WideAsText: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.size(within: proposal.width ?? .infinity) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 extension LayoutSubview {
     /// On one line, or on more when large text makes that line wider than there is room for.
     func size(within width: CGFloat) -> CGSize {
