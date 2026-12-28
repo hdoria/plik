@@ -6,12 +6,12 @@
 // same one is on its way, it doesn't go: both hear the one answer.
 import { Refused } from "./rpc-errors";
 
-type Ask = (clientId: string) => Promise<unknown>;
+type Ask<Answer> = (clientId: string) => Promise<Answer>;
 // What tells it from another: a file's is still being worked out as it is asked for.
 type Content = string | Promise<string>;
-interface UnderWay {
+interface UnderWay<Answer> {
   content: Content;
-  ended: Promise<void>;
+  ended: Promise<Answer>;
 }
 
 const isThat = async (content: Content, asked: string): Promise<boolean> => {
@@ -23,18 +23,18 @@ const isThat = async (content: Content, asked: string): Promise<boolean> => {
   }
 };
 
-export class UnconfirmedRequests {
+export class UnconfirmedRequests<Answer = unknown> {
   private readonly ids = new Map<string, string>();
-  private readonly underWay = new Set<UnderWay>();
+  private readonly underWay = new Set<UnderWay<Answer>>();
 
-  // Rejects as `ask` does.
-  async send(content: Content, ask: Ask): Promise<void> {
+  // Resolves and rejects as `ask` does.
+  async send(content: Content, ask: Ask<Answer>): Promise<Answer> {
     // The ones on their way as this one is asked for, even when they are answered before its content is known.
     const before = [...this.underWay];
     const going = { content, ended: this.follow(before, content, ask) };
     this.underWay.add(going);
     try {
-      await going.ended;
+      return await going.ended;
     } finally {
       this.underWay.delete(going);
     }
@@ -46,23 +46,23 @@ export class UnconfirmedRequests {
   }
 
   private async follow(
-    before: UnderWay[],
+    before: UnderWay<Answer>[],
     content: Content,
-    ask: Ask
-  ): Promise<void> {
+    ask: Ask<Answer>
+  ): Promise<Answer> {
     const asked = typeof content === "string" ? content : await content;
     for (const other of before) {
       // oxlint-disable-next-line no-await-in-loop -- each was asked for before this one, and is only being read
       if (await isThat(other.content, asked)) {
         // oxlint-disable-next-line no-await-in-loop -- the loop ends here
-        await other.ended;
-        return;
+        return await other.ended;
       }
     }
     const clientId = this.ids.get(asked) ?? crypto.randomUUID();
     this.ids.set(asked, clientId);
+    let answer: Answer;
     try {
-      await ask(clientId);
+      answer = await ask(clientId);
     } catch (error) {
       // Made then, and removed since: the person reads it now, and the next one they send is another. After any other
       // no, an earlier try whose answer was lost may still be there.
@@ -72,5 +72,6 @@ export class UnconfirmedRequests {
       throw error;
     }
     this.ids.delete(asked);
+    return answer;
   }
 }
