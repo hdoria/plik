@@ -99,6 +99,23 @@ The code is in `src/core/postgres/agent-drafts.ts`.
 
 The agent's conversation opens next. If the person may not write to agents, the agent's page opens instead. Someone whose access covers only some agents may not see the new one, and a notice says so. While that conversation is empty, whoever manages agents sees a shortcut to the agent's page. The owner and administrators also see the documents and the connectors (`AgentFirstSteps.tsx`). If the agent's role is still a template's and an AI is connected, whoever manages agents also sees three questions to start with, and one click sends one (`StarterQuestions.tsx`).
 
+### Asking for an agent again after a lost answer
+
+`createAgent` takes a `clientId`, the id that the page or the app gives each request, with up to 100 visible characters. The same request sent again with the same id makes no other agent, also when both arrive together. The receipt stays in `made_receipts` for 7 days ([made-once.ts](../src/core/postgres/made-once.ts)), with a digest of what was sent and not its words. It is written with the agent, so a request that failed leaves none.
+
+- The server checks first that the person still manages agents, then the receipt, and only then the name, the handle and the limits, which are the ones of the agent it made.
+- Whoever sees the agent gets it as it is now, archived or not. An archived agent still holds its name, so another couldn't be made in its place.
+- Whoever doesn't see it gets only what they asked for, with the id and the date from the first answer. What was changed since stays out of it, and the page and the apps say the same as after the first answer: it was made, and they can't see it yet.
+- The same id with other content is refused.
+- An agent deleted meanwhile doesn't come back. The refusal has the code `not-found`, and what the page or the app sends next is another request.
+- No one is told of the agent again.
+- With `first: true` the id isn't used: the server finds [the first agent](first-setup.md) by itself.
+- Without a `clientId`, the name is what stops a second agent, as before. The SQLite core doesn't use the field.
+
+The page and the apps send the same id while the form asks for the same agent and the first request wasn't confirmed. The form stays filled until then. With the form changed, it is another request, and the server says that the name is in use. To someone who sees only some agents, the page and the apps say that the name may be of the agent they just made. The form put back as it was finds it. The page forgets the id when it is reloaded, the app when it closes, and both when the person signs out.
+
+The apps look for the agent among the ones the person sees before they ask again. When it is there, they go on with it: they send only what changed in the form since, release it if the person unchecked the test, and put it in its channels.
+
 ### Testing before the team sees it
 
 When there is more than one person, and whoever makes the agent sees every agent, the second step also offers **Test it before releasing it to the team**, already checked. An agent made that way stays in test until someone chooses **Release to the team**, in its conversation or on its page. The iPhone and Android apps offer the same choice and the same release.
@@ -693,7 +710,7 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | Method | What it does | Who |
 |---|---|---|
 | `openDm({ agentId })` | Returns the person's own conversation with that agent, the same one every time | `talk_to_agents` and `dm_agents` |
-| `createAgent({ name, handle?, role?, look?, instructions?, wiki?, ai?, testing? })` | Makes an agent, [in test](#testing-before-the-team-sees-it) with `testing: true` | `manage_agents` |
+| `createAgent({ name, handle?, role?, look?, instructions?, wiki?, ai?, testing?, clientId? })` | Makes an agent, [in test](#testing-before-the-team-sees-it) with `testing: true`. The same `clientId` makes it [once](#asking-for-an-agent-again-after-a-lost-answer) | `manage_agents` |
 | `releaseAgent({ id })` | Releases an agent in test to the team. On a released one it changes nothing | `manage_agents` |
 | `draftAgent({ job, ai? })` | Writes instructions, a role and suggested accesses from a description, and saves nothing | `manage_agents` |
 | `updateAgent({ id, was?, name?, handle?, role?, look?, effort?, instructions?, wiki?, web?, webSearch?, ai? })` | Changes what the call names. `look: null` goes back to the color from its ID. `was`: what the page had [read of those fields](#two-people-on-the-same-agent) | `manage_agents`; `web` and `webSearch`, the owner or an administrator |
