@@ -40,6 +40,7 @@ beforeEach(() => {
     team: [{ id: 'a', name: 'Ana' }], conversations: [{ id: 'c', name: 'sales', isChannel: true, members: ['a'] }], routines: [] as Routine[],
     conversation: () => ({ isChannel: true }), agent: () => ({ id: 'a' }), dm: async () => 'dm', serves: () => false,
     launch: (work: () => Promise<unknown>) => void work(),
+    routinesNow: async () => store.routines,
     request: async (_: string, { routine }: { routine: Record<string, Json> }) => {
       sent.push(routine)
       const [hour, minute] = (routine.schedule as { time: string }).time.split(':').map(Number)
@@ -91,7 +92,7 @@ test('a first routine whose answer is lost stays open, and saved again is that s
   expect(draw().find((p) => p.type === 'FormError')!.props).toEqual({ text: 'No connection' })
   await press()
   expect(sent[1]).toEqual(sent[0])
-  expect(sent[2]).toEqual({ ...sent[0], id: 'new', schedule: { days: [1, 2, 3, 4, 5], time: '15:00' } })
+  expect(sent[2]).toEqual({ ...sent[0], id: 'new', schedule: { days: [1, 2, 3, 4, 5], time: '15:00' }, wasEnabled: true, wasSchedule: { days: [1, 2, 3, 4, 5], time: '15:00' } })
   expect(ids).toEqual([expect.any(String), ids[0], undefined])
   expect(done).toHaveBeenCalledTimes(1)
 })
@@ -141,7 +142,21 @@ test.each([
   expect(save.confirmEnabled).toBe(true)
   save.onConfirm()
   await settled()
-  expect(sent).toEqual([{ id: 'r', name: 'New issues', agentId: 'a', conversationId: 'c', prompt: 'Sum up', enabled: true, schedule: { days: [], time: '' }, trigger }])
+  expect(sent).toEqual([{ id: 'r', name: 'New issues', agentId: 'a', conversationId: 'c', prompt: 'Sum up', enabled: true, schedule: { days: [], time: '' }, trigger, wasEnabled: true, wasSchedule: { days: [], time: '' } }])
+  expect(done).toHaveBeenCalledTimes(1)
+})
+
+test('one that ran with its form open is renamed as it came: on as it showed, and by the times it had', async () => {
+  // It runs only once, at nine on the server, and nothing told the server's clock as it opened.
+  const schedule = { days: [3, 1], time: '09:00', once: true }
+  const existing = Routine.decode({ id: 'r', name: 'Morning', agentId: 'a', conversationId: 'c', prompt: 'Sum up', enabled: true, schedule })
+  onScreen(h(RoutineEditor, { existing, onDismiss: done }))
+  phone.store.routines = [Routine.decode({ id: 'x', enabled: true, schedule: { days: [1], time: '09:00' }, nextAt: 100 * 24 * HOUR + (9 * 60 - ahead) * 60_000 })]
+  const screen = () => onScreen(h(RoutineEditor, { existing, onDismiss: done }))
+  ;(screen().filter((p) => p.type === 'FormField')[0]!.props as unknown as { onValueChange: (x: string) => void }).onValueChange('Daily')
+  ;(screen().find((p) => p.type === 'FormSheet')!.props as unknown as { onConfirm: () => void }).onConfirm()
+  await settled()
+  expect(sent).toStrictEqual([{ id: 'r', name: 'Daily', agentId: 'a', conversationId: 'c', prompt: 'Sum up', enabled: true, schedule, wasEnabled: true, wasSchedule: schedule }])
   expect(done).toHaveBeenCalledTimes(1)
 })
 

@@ -143,6 +143,17 @@ export interface PhoneSourcesShelf {
   sources: { kinds: string[]; review: boolean } | null;
 }
 
+/** What the form of a routine keeps, of what the tests change. */
+export interface PhoneRoutineFields {
+  readonly days: ReadonlySet<number>;
+  readonly enabled: boolean;
+  readonly name: string;
+  readonly once: boolean;
+  readonly prompt: string;
+  /** Minutes since midnight, on the phone's clock. */
+  readonly time: number;
+}
+
 /** The form of a routine, new or one there is, and what it sends up. */
 export interface PhoneRoutineForm {
   clock: (routines: readonly object[]) => object;
@@ -150,7 +161,7 @@ export interface PhoneRoutineForm {
     firstAgent: string | undefined,
     isChannel: (conversationId: string) => boolean,
     routines: readonly object[]
-  ) => { name: string };
+  ) => PhoneRoutineFields;
   params: (
     fields: object,
     conversationId: string,
@@ -423,6 +434,8 @@ export interface PhoneStore {
   ) => Promise<unknown>;
   /** The person comes back to the app. */
   resume: () => void;
+  /** As they are by now, asked for. Throws when no answer comes. */
+  routinesNow: () => Promise<readonly object[]>;
   retryPending: (item: PhoneSend) => void;
   /** What a conversation's screen shows, or a thread's. */
   rows: (conversationId: string, thread: string | null) => PhoneMessage[];
@@ -635,11 +648,14 @@ export interface PhoneApp {
     decode: (json: unknown) => object;
     list: PhoneDecoder<object[]>;
   };
-  RoutineDesk: new (line: Pick<PhoneStore, "request">) => PhoneRoutineDesk;
-  /** `phoneOffset`: the phone's clock, in minutes from UTC. */
+  RoutineDesk: new (
+    line: Pick<PhoneStore, "request" | "routinesNow">
+  ) => PhoneRoutineDesk;
+  /** `phoneOffset`: the phone's clock, in minutes from UTC. `start`: the fields as it opened, null until it did. */
   RoutineForm: new (
     existing: object | null,
-    phoneOffset: number
+    phoneOffset: number,
+    start: object | null
   ) => PhoneRoutineForm;
   Snapshot: PhoneDecoder<{
     conversations: { id: string; isChannel: boolean }[];
