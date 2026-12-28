@@ -42,6 +42,11 @@ async function saysGone(answer: Response): Promise<boolean> {
 const unexpected = (what: string): MediaError =>
   new MediaError(`The voice service gave an unexpected answer to ${what}`);
 
+// The time a request had is over. It tells nothing of the service, only that it
+// hadn't answered yet.
+const outOfTime = (error: unknown): boolean =>
+  error instanceof Error && error.name === "TimeoutError";
+
 export class VoiceService {
   private readonly config: Pick<VoiceConfig, "service" | "token">;
   // Whose calls these are, for a service that more than one installation uses.
@@ -154,12 +159,14 @@ export class VoiceService {
   }
 
   // Resolves only once the room doesn't have them. Asking twice is the same as
-  // once, so it is asked again for a few seconds before it counts as failed.
+  // once, so it is asked again for a few seconds before it counts as failed. It
+  // fails with the last thing that went wrong, which running out of time doesn't
+  // replace: that is the reason only when nothing else is known.
   async putOut(callId: string, personId: string): Promise<void> {
     const what = "take someone out of a room";
     const path = `/${callId}/people/${encodeURIComponent(PERSON + personId)}`;
     const signal = AbortSignal.timeout(OUT_MS);
-    let failure: unknown = unexpected(what);
+    let failure: unknown;
     while (!signal.aborted) {
       try {
         // oxlint-disable-next-line no-await-in-loop -- one after the other
@@ -169,8 +176,11 @@ export class VoiceService {
         if (inside?.includes(personId) !== true) {
           return;
         }
+        failure = unexpected(what);
       } catch (error) {
-        failure = error;
+        if (failure === undefined || !outOfTime(error)) {
+          failure = error;
+        }
       }
       // oxlint-disable-next-line no-await-in-loop -- the wait between two tries
       await wait(RETRY_MS);
