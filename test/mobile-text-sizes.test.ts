@@ -146,6 +146,74 @@ describe("text sizes in the iPhone app", () => {
     expect(held).toStrictEqual([]);
   });
 
+  it("a symbol that grows isn't in a frame that doesn't", () => {
+    const held = screens.flatMap(({ file, source }) =>
+      [...source.matchAll(/\bImage\(systemName:/gu)]
+        .map(({ index }) => whole(source, index))
+        .filter(
+          (view) =>
+            /\.frame\([^)]*\b(?:width|height): /u.test(view) &&
+            !/\.fixedSymbol\(/u.test(view)
+        )
+        .map((view) => `${file}: ${view.replace(/\)\..*/u, ")")}`)
+    );
+
+    // Each has room for the largest it gets, seen on a phone.
+    expect(held).toStrictEqual([
+      // In place of a picture.
+      `Artifacts.swift: Image(systemName: "photo")`,
+      // Taken off the favorites.
+      `Chat.swift: Image(systemName: "xmark")`,
+      // Clears a search, in a field whose text stops growing.
+      `Screens.swift: Image(systemName: "xmark.circle.fill")`,
+      `WikiScreens.swift: Image(systemName: "xmark.circle.fill")`,
+    ]);
+  });
+
+  it("an address is drawn with its places to break, and VoiceOver reads it without them", () => {
+    const drawn = screens.flatMap(({ file, source }) =>
+      source
+        .split("\n")
+        .filter((line) => line.includes("AddressBreaks."))
+        .map((line) => `${file}: ${line.trim()}`)
+    );
+
+    // The only one, in a view of its own that can't be selected to copy.
+    expect(drawn).toStrictEqual([
+      "Invites.swift: var body: some View { Text(verbatim: AddressBreaks.drawn(text)).accessibilityLabel(Text(verbatim: text)) }",
+    ]);
+    expect(
+      screens.filter(({ source }) =>
+        /AddressText\(.*\.textSelection\(/u.test(source)
+      )
+    ).toStrictEqual([]);
+  });
+
+  it("the whole title is the first thing in each form about something with a name", () => {
+    const forms = screens.flatMap(({ file, source }) =>
+      source.includes(".formTitle(") && file !== "Forms.swift"
+        ? [`${file}: ${source.match(/\bWholeTitle\(\)/gu)?.length ?? 0}`]
+        : []
+    );
+
+    expect(forms).toStrictEqual([
+      "AgentEditor.swift: 1",
+      "AiAccountScreens.swift: 1",
+      "RoutineSources.swift: 1",
+      // What it asks for, and the wait for the sign-in.
+      "ServiceSheet.swift: 2",
+      "WikiReview.swift: 1",
+    ]);
+
+    // VoiceOver already reads it whole at the top, and with the normal size of text the form is as it was.
+    const source = read("Forms.swift");
+    const title = source.slice(source.indexOf("struct WholeTitle"));
+    expect(title.slice(0, title.indexOf("\n}\n"))).toContain(
+      ".accessibilityHidden(true)"
+    );
+    expect(source).toContain("large && cut ? title : nil");
+  });
+
   it("a part that stops at a height scrolls there", () => {
     const stopped = screens.flatMap(({ file, source }) =>
       [
@@ -157,7 +225,7 @@ describe("text sizes in the iPhone app", () => {
       // A picture.
       "Artifacts.swift: 280, alignment: .leading",
       // The messages not sent yet. With larger text it leaves room for what can be done with one.
-      "Offline.swift: max(items.count == 1 ? 80 : 150, one)",
+      "Offline.swift: max(items.count == 1 ? 80 : 150, size.isAccessibilitySize ? one + line : one)",
       // A proposal over the field of its conversation.
       "Proposals.swift: 340",
     ]);
@@ -310,6 +378,8 @@ describe("text sizes in the iPhone app", () => {
       "Chat.swift: Text(work.map(Activity.word) ?? a.role)",
       // The range of the answer's field, by its name.
       "Decisions.swift: TextField(placeholder, text: text, axis: .vertical)",
+      // The title at the top of a form, between its two buttons. When it is cut, the form begins with all of it.
+      "Forms.swift: Text(verbatim: title)",
       // A long proposal shows its beginning, says so and opens whole.
       "Proposals.swift: Text(verbatim: text)",
       "TabBar.swift: Text(title)",

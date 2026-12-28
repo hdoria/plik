@@ -27,6 +27,7 @@ struct ServiceSheet: View {
             Group {
                 if let waited = service.waited, let wait {
                     Form {
+                        WholeTitle()
                         SignInStep(page: waited.page, wait: wait, unopened: service.unopened, open: { page in Task { await show(page) } }) { start(service.target) }
                         // What else went wrong meanwhile: the app's own banner is under the sheet.
                         if wait == .waiting, let problem = store.problem { Section { Text(problem).foregroundStyle(Theme.danger) } }
@@ -36,7 +37,7 @@ struct ServiceSheet: View {
                 else { ServiceCatalogList(pick: start) }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .formTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if service.waited != nil { Button("Fechar") { close() } }
@@ -84,6 +85,7 @@ struct ServiceSheet: View {
 
     private func form(_ target: ServiceTarget) -> some View {
         Form {
+            WholeTitle()
             if let entry = entry(target) {
                 Section {
                     HStack(spacing: 12) {
