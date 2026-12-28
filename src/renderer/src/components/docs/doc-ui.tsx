@@ -7,6 +7,7 @@ import { sectorOf } from '../../../../shared/org'
 import { call } from '../../rpc'
 import { initials, type State } from '../../store'
 import { radioKeys } from '../../radio-keys'
+import { ownClick } from '../../repeat-click'
 import { message } from '../Invite'
 import type { MenuItem, MenuState } from '../Dialogs'
 import { Modal } from '../Modal'
@@ -111,7 +112,7 @@ export function Sending({ upload, folderId }: { upload: Pick<ReturnType<typeof u
         <div key={r.key} className="dc-refused" role="alert">
           <Icon name="hand" size={14} />
           <span>{r.text}</span>
-          <button className="icon-btn icon-btn--sm" title={L('ui.docs.docUi.closeNotice')} onClick={() => upload.dismiss(r.key)}>
+          <button className="icon-btn icon-btn--sm" title={L('ui.docs.docUi.closeNotice')} onClick={ownClick(() => upload.dismiss(r.key))}>
             <Icon name="x" size={12} />
           </button>
         </div>
