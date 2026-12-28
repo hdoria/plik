@@ -12,7 +12,7 @@ import { drizzleOn } from './drizzle'
 import { reopenAllRestored } from './person-suspension'
 import { forgetWordsOf } from './proposal-words'
 import type { RevocationLog } from './revocations'
-import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, browserSessionPeople, browserSessionTeams, callPeople, calls, companyAccounts, companySignIn, computerAccess, connectorAccess, connectors, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routines, runners, skills, toolApprovals, webSearch, whatsappNumbers } from './schema'
+import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, browserSessionPeople, browserSessionTeams, callPeople, calls, companyAccounts, companySignIn, computerAccess, connectorAccess, connectors, deskErasures, deskHomes, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routines, runners, skills, toolApprovals, webSearch, whatsappNumbers } from './schema'
 import { type AccessList, checkAccessList, folderLevels, lesser, permissionsOf, readAccessList, seenBy } from './standing'
 import { transaction } from './transaction'
 
@@ -111,6 +111,10 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     // A runner's key may have been taken away since the copy. Each one is connected again, with a new key.
     await db.delete(runners)
     await db.delete(computerAccess)
+    // Whatever its runner has of a desktop's files may be newer than the copy, or somebody may have had them erased. Each
+    // desktop waits for somebody to choose. An erasure left in the copy is of a runner that no longer comes back.
+    await db.update(deskHomes).set({ unsure: true })
+    await db.delete(deskErasures)
     // A phone may have been unlinked since the copy. Its grants, contacts, messages and events cascade.
     await db.delete(whatsappNumbers)
     // The recipe or its assignments may have been withdrawn after the copy.
