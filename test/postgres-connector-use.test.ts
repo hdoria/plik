@@ -630,6 +630,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(JSON.stringify(logged)).not.toContain("old-grant");
     }, 60_000);
 
+    it("keeps the last published page when a proposal hides the next one", async () => {
+      const properties = {
+        ...READ.inputSchema.properties,
+        cursor: { type: "string" },
+      };
+      const fake = await service({
+        tools: [
+          { ...READ, inputSchema: { properties, type: "object" } },
+          WRITE,
+        ],
+      });
+      const s = await server();
+      const d = await desk(s, { fake });
+      const resume = { ...PEAR, cursor: "popos:continue" };
+      fake.answers[READ.name] = () => text('{"items":[1],"nextCursor":"two"}');
+      await d.ask([read(), say("One so far")]);
+      fake.answers[READ.name] = () =>
+        text('{"items":[2],"nextCursor":"three"}');
+      await d.ask([read(resume), propose({}), say("")]);
+      const asked = await d.ask([read(resume), propose()]);
+      expect(asked?.proposal?.status).toBe("pending");
+      await d.ask([read(resume), say("Two so far")], "Continue");
+      fake.answers[READ.name] = () => text('{"items":[3],"nextCursor":null}');
+      await d.ask([read(resume), say("Three in all")], "Continue");
+      expect(fake.calls.map((c) => c.args)).toStrictEqual([
+        PEAR,
+        { ...PEAR, cursor: "two" },
+        { ...PEAR, cursor: "two" },
+        { ...PEAR, cursor: "two" },
+        { ...PEAR, cursor: "three" },
+      ]);
+    }, 60_000);
+
     it("resumes a page only in the thread opened by this person", async () => {
       const properties = {
         ...READ.inputSchema.properties,
