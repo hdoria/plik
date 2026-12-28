@@ -62,11 +62,12 @@ export function useLayout(ready: boolean, mac: boolean): DesktopLayout {
   }
 
   // Capture phase so Esc over a peeking sidebar closes ONLY the sidebar,
-  // never leaking through to close an open thread panel underneath.
+  // never leaking through to close an open thread panel underneath. The one that only gives up on an accent is the
+  // keyboard's: the name of a group is written in there, and would be saved as it is once the sidebar goes.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const s = stateRef.current
-      if (s.peek && e.key === 'Escape') {
+      if (s.peek && e.key === 'Escape' && !e.isComposing) {
         if (document.querySelector('.modal, .menu, .mention-menu, .lightbox')) return
         show(false)
         e.preventDefault()
