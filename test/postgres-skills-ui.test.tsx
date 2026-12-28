@@ -6,6 +6,8 @@ import { toAgent } from '../src/shared/agents'
 import { L, setLang } from '../src/shared/lang'
 import type { CoreEvent, Method } from '../src/shared/rpc'
 import type { Role, Skill, SkillVersion } from '../src/shared/types'
+import { isRecord } from '../src/core/ai/service'
+import { NoAnswer, Refused } from '../src/renderer/src/rpc-errors'
 import { setServed } from '../src/renderer/src/served'
 
 const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
@@ -144,10 +146,53 @@ it('creates a team recipe for selected active agents without passing an edit rev
   await type(body!, 'List the decisions.')
   await click('Selected agents')
   await click('Create skill')
-  expect(call).toHaveBeenCalledWith('saveSkill', { skill: {
+  expect(call).toHaveBeenCalledWith('saveSkill', expect.objectContaining({ skill: {
     name: 'summary', description: 'After a meeting', body: 'List the decisions.', agents: [agent.id]
-  } })
+  } }))
+  expect(call).not.toHaveBeenCalledWith('saveSkill', expect.objectContaining({ expectedAt: expect.anything() as unknown }))
   expect(el.querySelector('[role=dialog]')).toBeNull()
+})
+
+const ids = (): unknown[] => call.mock.calls.flatMap(([method, params]) => method === 'saveSkill' ? [isRecord(params) ? params.clientId : undefined] : [])
+
+test('sends the same new skill again with the same id, another one with another, and a change with none', async () => {
+  const fails = async (error: Error) => {
+    call.mockRejectedValueOnce(error)
+    await click('Create skill')
+    expect(text()).toContain(error.message)
+  }
+  await render()
+  await click('New skill')
+  const [name, description, body] = el.querySelectorAll('.agent-form input, .agent-form textarea')
+  await type(name!, 'summary')
+  await type(description!, 'After a meeting')
+  await type(body!, 'List the decisions.')
+  await fails(new NoAnswer('No answer'))
+  await fails(new Refused('Not now', 'not-allowed'))
+  await type(body!, 'List the doubts.')
+  await fails(new NoAnswer('No answer'))
+  await type(body!, 'List the decisions.')
+  await fails(new Refused('Deleted', 'not-found'))
+  await click('Create skill')
+  const [first, again, otherWords, back, anew] = ids()
+  expect(first).toMatch(/^[\w-]{1,100}$/u)
+  expect([again, back]).toStrictEqual([first, first])
+  expect(new Set([first, otherWords, anew]).size).toBe(3)
+  expect(el.querySelector('[role=dialog]')).toBeNull()
+
+  await click('New skill')
+  const fields = el.querySelectorAll('.agent-form input, .agent-form textarea')
+  await type(fields[0]!, 'summary')
+  await type(fields[1]!, 'After a meeting')
+  await type(fields[2]!, 'List the decisions.')
+  await click('Create skill')
+  expect(ids().slice(0, 5)).not.toContain(ids()[5])
+
+  await open()
+  await click('Edit')
+  await click('Save')
+  expect(ids()).toHaveLength(7)
+  expect(ids()[6]).toBeUndefined()
 })
 
 it('shows an archived assignment and lets an admin replace it without selecting everyone', async () => {

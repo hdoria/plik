@@ -2776,7 +2776,8 @@ export const setEndpoint = (baseUrl: string, models: string[], key?: string | nu
 export const setClassifierKey = (id: string, key: string | null): Promise<void> => call('setClassifierKey', { id, key })
 export const engineModels = (engine: EngineId): Promise<{ models: string[]; labels?: Record<string, { label: string; hint?: string }>; error?: string }> => call('engineModels', { engine })
 export const testEngine = (model: string): Promise<{ ok: boolean; message: string; seconds?: number }> => call('testEngine', { model })
-export const saveSkill = (skill: SkillInput, expectedAt?: number): Promise<Skill> => call('saveSkill', { skill, ...(expectedAt === undefined ? {} : { expectedAt }) })
+// `clientId`: a new skill's own id, the same when the same one is sent again after its answer was lost (SkillForm.tsx).
+export const saveSkill = (skill: SkillInput, expectedAt?: number, clientId?: string): Promise<Skill> => call('saveSkill', { skill, ...(expectedAt === undefined ? {} : { expectedAt }), ...(clientId === undefined ? {} : { clientId }) })
 // What a save answered shows before the list is read again (syncSkills), never over a newer one.
 export const keepSkill = (saved: Skill): void => {
   set((s) => ({ ...s, skills: s.skills.map((k) => (k.id === saved.id && k.updatedAt < saved.updatedAt ? saved : k)) }))

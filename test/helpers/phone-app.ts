@@ -405,6 +405,7 @@ export interface PhoneStore {
   proposals: (conversationId?: string) => PhoneReply[];
   putOffFirstSetup: () => Promise<void>;
   reload: () => Promise<void>;
+  archiveSkill: (skill: PhoneSkill, archived: boolean) => Promise<boolean>;
   removeSkill: (skill: PhoneSkill) => Promise<boolean>;
   /** What shows a button to try again or to go on. */
   replyAttempts: (
