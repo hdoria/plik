@@ -3,14 +3,12 @@
 // or that this is you, is still there. Playwright's Chromium when this machine has it, otherwise the Chrome installed;
 // with neither, skipped.
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
-import { createServer } from "vite";
-import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
 
 const FIXTURE = "test/fixtures/room-names.ts";
 const launch = async (): Promise<Browser | undefined> => {
@@ -25,8 +23,7 @@ const launch = async (): Promise<Browser | undefined> => {
 const browser = await launch();
 vi.setConfig({ hookTimeout: 120_000, testTimeout: 120_000 });
 
-let server: ViteDevServer;
-let address = "";
+let serve: Awaited<ReturnType<typeof fixturePage>>;
 
 interface Words {
   // Whether they don't fit, and so end in an ellipsis.
@@ -94,9 +91,12 @@ const visit = async (
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
-    await page.goto(`${address}?you=${you}#/c/vendas`);
+    await serve(page.context());
     const button = page.locator(".topbar__who");
-    await button.waitFor();
+    await untilReady(page, "button of who is in the channel", async () => {
+      await page.goto(`${FIXTURE_PAGE}?you=${you}#/c/vendas`);
+      await button.waitFor();
+    });
     // A narrow window opens it only when asked.
     if ((await button.getAttribute("aria-pressed")) === "false") {
       await button.click();
@@ -123,35 +123,15 @@ const PEOPLE = [
 
 describe.skipIf(!browser)("the names of who is in a channel", () => {
   beforeAll(async () => {
-    server = await createServer({
-      appType: "custom",
-      cacheDir: path.join(tmpdir(), "room-names-vite"),
-      configFile: false,
-      optimizeDeps: {
-        entries: [FIXTURE],
-        include: ["react/jsx-runtime", "react/jsx-dev-runtime"],
-      },
-      oxc: { jsx: { runtime: "automatic" } },
-      resolve: { dedupe: ["react", "react-dom"] },
-      server: { hmr: false, host: "127.0.0.1", port: 0 },
-    });
-    server.middlewares.use((request, response, next) => {
-      if (!/^\/(?:\?.*)?$/u.test(request.url ?? "")) {
-        next();
-        return;
-      }
-      response.setHeader("Content-Type", "text/html");
-      response.end(
-        `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div><script type="module" src="/${FIXTURE}"></script></body></html>`
-      );
-    });
-    await server.listen();
-    address = server.resolvedUrls?.local[0] ?? "";
+    serve = await fixturePage(
+      FIXTURE,
+      (code) =>
+        `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`
+    );
   });
 
   afterAll(async () => {
     await browser?.close();
-    await server.close();
   });
 
   it.each([1280, 390, 320])(

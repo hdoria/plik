@@ -58781,13 +58781,7 @@
     }
   },
   "test/thought-boundary.test.ts": {
-    "curly": {
-      "count": 1
-    },
     "no-shadow": {
-      "count": 1
-    },
-    "typescript/no-confusing-void-expression": {
       "count": 1
     },
     "typescript/no-explicit-any": {
@@ -58803,16 +58797,10 @@
       "count": 6
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 9
+      "count": 8
     },
     "typescript/promise-function-async": {
       "count": 10
-    },
-    "typescript/strict-boolean-expressions": {
-      "count": 1
-    },
-    "unicorn/import-style": {
-      "count": 1
     },
     "vitest/consistent-test-it": {
       "count": 1

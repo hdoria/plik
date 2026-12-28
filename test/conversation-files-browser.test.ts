@@ -3,14 +3,12 @@
 // to a line, each with its whole name and who sent it. Playwright's Chromium when this machine has it, otherwise the
 // Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
-import { createServer } from "vite";
-import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
 
 const FIXTURE = "test/fixtures/conversation-files.ts";
 const launch = async (): Promise<Browser | undefined> => {
@@ -25,8 +23,7 @@ const launch = async (): Promise<Browser | undefined> => {
 const browser = await launch();
 vi.setConfig({ hookTimeout: 120_000, testTimeout: 120_000 });
 
-let server: ViteDevServer;
-let address = "";
+let serve: Awaited<ReturnType<typeof fixturePage>>;
 
 // The channel in a window this wide, with a message that calls an agent.
 const visit = async (
@@ -39,9 +36,12 @@ const visit = async (
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
-    await page.goto(`${address}?lang=${lang}#/c/planejamento`);
-    await page.locator(".composer textarea").fill("@lia compare the two");
-    await page.locator(".composer__files > button").waitFor();
+    await serve(page.context());
+    await untilReady(page, "files to choose by the message field", async () => {
+      await page.goto(`${FIXTURE_PAGE}?lang=${lang}#/c/planejamento`);
+      await page.locator(".composer textarea").fill("@lia compare the two");
+      await page.locator(".composer__files > button").waitFor();
+    });
     await page.evaluate(async () => {
       await document.fonts.ready;
     });
@@ -89,35 +89,15 @@ const outside = async (page: Page): Promise<string[]> =>
 
 describe.skipIf(!browser)("choosing files of a channel for an agent", () => {
   beforeAll(async () => {
-    server = await createServer({
-      appType: "custom",
-      cacheDir: path.join(tmpdir(), "conversation-files-vite"),
-      configFile: false,
-      optimizeDeps: {
-        entries: [FIXTURE],
-        include: ["react/jsx-runtime", "react/jsx-dev-runtime"],
-      },
-      oxc: { jsx: { runtime: "automatic" } },
-      resolve: { dedupe: ["react", "react-dom"] },
-      server: { hmr: false, host: "127.0.0.1", port: 0 },
-    });
-    server.middlewares.use((request, response, next) => {
-      if (!/^\/(?:\?.*)?$/u.test(request.url ?? "")) {
-        next();
-        return;
-      }
-      response.setHeader("Content-Type", "text/html");
-      response.end(
-        `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div><script type="module" src="/${FIXTURE}"></script></body></html>`
-      );
-    });
-    await server.listen();
-    address = server.resolvedUrls?.local[0] ?? "";
+    serve = await fixturePage(
+      FIXTURE,
+      (code) =>
+        `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`
+    );
   });
 
   afterAll(async () => {
     await browser?.close();
-    await server.close();
   });
 
   it.each([1280, 390, 320])(
