@@ -1071,11 +1071,18 @@ function syncSkills(e: CoreEvent): void {
   // Never keep a private history or an archived recipe across a role change.
   if (e.type !== 'skills_changed') set(s => ({ ...s, skills: [] }))
   const accept = (skills: Skill[]): void => {
-    if (read !== skillRead) return
+    if (read !== skillRead) {
+      return
+    }
     // What another admin archived meanwhile is no longer picked, even if it comes back.
     set(s => ({ ...s, skills, selectedSkills: new Set([...s.selectedSkills].filter((id) => skills.some((k) => k.id === id && k.state === 'active'))) }))
   }
-  skillsRead = call('listSkills').then(accept, () => accept([]))
+  const withdraw = (): void => {
+    if (read === skillRead) {
+      set(s => ({ ...s, skills: [] }))
+    }
+  }
+  skillsRead = callWithTimeout(15_000, 'listSkills').then(accept, withdraw)
 }
 // While the list is read again there are no skills here, and that is no answer about any of them.
 async function skillsSettled(): Promise<void> {
@@ -2868,7 +2875,7 @@ export async function archiveSkills(confirm: (count: number) => Promise<boolean>
       // There the page hears only that skills changed: what was archived is read before it is counted.
       async () => {
         if (!onPostgres()) return
-        const skills = await call('listSkills').catch(() => undefined)
+        const skills = await callWithTimeout(15_000, 'listSkills').catch(() => undefined)
         if (skills && current()) set((s) => ({ ...s, skills }))
       }
     )

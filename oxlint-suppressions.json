@@ -28053,7 +28053,7 @@
       "count": 7
     },
     "curly": {
-      "count": 220
+      "count": 219
     },
     "default-case": {
       "count": 1
@@ -28131,7 +28131,7 @@
       "count": 3
     },
     "typescript/no-confusing-void-expression": {
-      "count": 47
+      "count": 46
     },
     "typescript/no-meaningless-void-operator": {
       "count": 4

@@ -376,6 +376,14 @@ test('lets go of a picked skill that another admin archived, even if it comes ba
   expect([...store.getState().selectedSkills]).toStrictEqual([archived.id])
 })
 
+test('keeps what is picked when the list could not be read', async () => {
+  store.selectSkills(new Set([skill.id]))
+  call.mockRejectedValueOnce(new NoAnswer('No answer'))
+  await update(skill)
+  expect(store.getState().skills).toStrictEqual([])
+  expect([...store.getState().selectedSkills]).toStrictEqual([skill.id])
+})
+
 test('archives every picked skill when the list is being read again halfway', async () => {
   const second = { ...skill, id: 'three', name: 'monthly' }
   rows = [skill, second]
