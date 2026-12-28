@@ -558,10 +558,21 @@ describe("while a character is being composed", () => {
   });
 
   it("the org chart keeps the agent picked, who is being asked something", async () => {
+    // With no card picked, the box asks whoever takes what comes to the team.
+    state = {
+      ...state,
+      agents: [
+        { ...LIA, entry: true },
+        { ...LIA, handle: "theo", id: "theo", name: "Theo", reportsTo: "lia" },
+      ],
+    };
     await open(ASKED);
+    const who = (): string | null | undefined =>
+      document.querySelector(ASKED.at)?.getAttribute("aria-label");
+    expect(who()).toContain("Lia");
     await settled(() => {
       for (const [type, on] of [
-        ["pointerdown", document.querySelector(".org-card:not(.org-card--me)")],
+        ["pointerdown", document.querySelector('.org-card[data-org="theo"]')],
         ["pointerup", document],
       ] as const) {
         on?.dispatchEvent(
@@ -573,12 +584,16 @@ describe("while a character is being composed", () => {
         );
       }
     });
+    expect(who()).toContain("Theo");
     expect(document.querySelector(".org-side")).not.toBeNull();
+
     await expect(press("Escape", { isComposing: true })).resolves.toBeFalsy();
+    expect(who()).toContain("Theo");
     expect(document.querySelector(".org-side")).not.toBeNull();
     expect(words(ASKED.at)).toBe("caf");
 
     await press("Escape");
+    expect(who()).toContain("Lia");
     expect(document.querySelector(".org-side")).toBeNull();
   });
 });
