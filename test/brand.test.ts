@@ -104,7 +104,8 @@ describe('installation appearance', () => {
   it.each(['praia', 'popcode', 'delta', 'plik'])('fills in only the choices a person has not made for %s', (skin) => {
     const dir = brandDir({ name: 'Acme', defaultSkin: skin, defaultTheme: 'light' })
     try {
-      const { appearance } = loadServerBrand({ brandDir: dir, pageDir: dir })
+      const { appearance, page } = loadServerBrand({ brandDir: dir, pageDir: dir })
+      expect(page.skin).toBe(skin)
       const settings = (prefs: Record<string, unknown>) => postgresSettings({ name: 'Ana', installation: 'Acme', appearance, prefs })
       expect(settings({})).toMatchObject({ skin, theme: 'light' })
       expect(settings({ skin: 'papel' })).toMatchObject({ skin: 'papel', theme: 'light' })
@@ -301,6 +302,7 @@ describe('a server with BRAND_DIR', () => {
     expect(b.public).toMatchObject({ name: 'Plik', custom: false, theme: { light: { button: '#ffc928' }, dark: { buttonText: '#1d1e2c' } }, ownIcon: false, legal: {}, support: {} })
     expect(b.public.icon).toMatch(/^\/brand\/icon\.png\?v=/)
     expect(b.appearance?.skin).toBe('plik')
+    expect(b.page.skin).toBe('plik')
     expect(b.appCss).toContain('--primary:#ffc928')
     expect(checkBrandFile({ name: PRODUCT.displayName, theme: b.public.theme }).problems).toStrictEqual([])
   })
@@ -309,6 +311,7 @@ describe('a server with BRAND_DIR', () => {
     const b = loadServerBrand({ brandDir: acmeDir(), pageDir: pageDir() })
     expect(b.public).toMatchObject({ name: 'Acme Works', shortName: 'Acme', custom: true, ownIcon: true, support: { url: 'https://help.acme.example/', email: 'help@acme.example' }, legal: { terms: '/brand/legal/terms', privacy: '/brand/legal/privacy' } })
     expect(b.public.product).toEqual({ name: 'Plik', basedOn: PRODUCT.basedOn })
+    expect(b.page.skin).toBeUndefined()
     const json = get(b, '/brand.json')
     expect(json.status).toBe(200)
     expect(JSON.parse(json.body).name).toBe('Acme Works')
